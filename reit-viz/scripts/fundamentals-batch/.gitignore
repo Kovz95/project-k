@@ -1,0 +1,2 @@
+# built workbooks are reproducible from manifests/ + values/ (the upload record is the values file)
+out/

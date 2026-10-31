@@ -58,6 +58,22 @@ import { fixedNoNegZero } from "@/lib/dataService";
 
 import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_CAP, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows } from "@/lib/heatmapEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { REPORTED_KPI_COLUMNS } from "@/lib/reportedTemplates";
+
+// Built-in template: the headline reported KPIs as columns (every covered
+// company, period chip per cell), sorted by the first one so covered names
+// float to the top. Columns are the cross-company `Reported ·` names, so a new
+// upload joins without configuration (plan P7).
+const REPORTED_KPI_TEMPLATE = {
+  name: "Reported KPIs",
+  title: "Same-store NOI growth, occupancy, cash leasing spread, FFO/share YoY, AFFO/share TTM YoY and net debt / EBITDA from the uploaded fundamentals",
+  config: {
+    viewMode: "metrics",
+    extraCols: REPORTED_KPI_COLUMNS.map((c) => ({ key: `x:${c.metric}`, label: c.metric, metric: c.metric, short: c.short, lowerIsGreen: c.lowerIsGreen })),
+    sortCol: `x:${REPORTED_KPI_COLUMNS[0].metric}`,
+    sortDir: "desc",
+  },
+};
 
 // ── Lookback presets ──
 const LOOKBACK_PRESETS = [
@@ -685,7 +701,9 @@ export default function Heatmap() {
           label="Templates"
           testIdPrefix="heatmap-presets"
           capture={serializeHeatmap}
-          apply={(cfg) => { if (cfg) restoreHeatmap(cfg); }}
+          // a template / preset column whose metric no loaded name backs is dropped (a new universe or no fundamentals yet)
+          apply={(cfg) => { if (cfg) restoreHeatmap({ ...cfg, extraCols: Array.isArray(cfg.extraCols) ? cfg.extraCols.filter((c: any) => c && !isMetricUnavailable(c.metric)) : cfg.extraCols }); }}
+          builtins={[REPORTED_KPI_TEMPLATE]}
         />
 
         {/* View mode: metrics table vs pairwise ratio-dislocation matrix */}

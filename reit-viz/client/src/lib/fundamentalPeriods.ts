@@ -95,6 +95,15 @@ export async function hasFundamentals(ticker: string): Promise<boolean> {
   return (await fundamentalTickers()).has(ticker.toUpperCase());
 }
 
+/** The company's most recent print across both cadences (by print date), or null when it has none. */
+export function latestPrint(all: AllPeriods | null, ticker: string): PeriodLabel | null {
+  const c = all?.[ticker.toUpperCase()];
+  if (!c) return null;
+  let best: StampedPeriod | undefined;
+  for (const p of [...c.Q, ...c.FY]) if (p.print && (!best || p.print > best.print!)) best = p;
+  return toLabel(best);
+}
+
 const toLabel = (p: StampedPeriod | undefined): PeriodLabel | null =>
   p && p.print ? { label: p.label, full: fullText(p), print: p.print } : null;
 

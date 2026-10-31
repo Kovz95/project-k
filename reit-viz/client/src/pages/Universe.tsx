@@ -39,6 +39,7 @@ import { excludeTicker, excludeTickersBulk, restoreExcludedTicker, restoreAllExc
 import { fmtUsdMM, parseNumericFilter } from "@/lib/numericFilter";
 import { Undo2 } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 export default function Universe() {
@@ -62,6 +63,9 @@ export default function Universe() {
     exchangeOptions,
     advFilter,
     setAdvFilter,
+    fundamentalsOnly,
+    setFundamentalsOnly,
+    coveredTickers,
     advWindow,
     setAdvWindow,
     advValueOf,
@@ -276,9 +280,13 @@ export default function Universe() {
       { key: "exchange", type: "cat", label: "Exchange", get: (r: any) => exchangeOf(r.ticker) || null },
       { key: "advUsd", type: "num", label: "$ ADV 90d", scale: 1e6, get: (r: any) => advMap.get(String(r.ticker).toUpperCase())?.dollarVolMM ?? null },
       { key: "advUsd30", type: "num", label: "$ ADV 30d", scale: 1e6, get: (r: any) => adv30Map.get(String(r.ticker).toUpperCase())?.advUsdMM ?? null },
+      { key: "fundamentals", type: "cat", label: "Reported", get: (r: any) => (coveredTickers.has(String(r.ticker).toUpperCase()) ? "on file" : "none") },
       ...ALL_CLASS_KEYS.filter((k) => tax.isVisible(k)).map((k) => cls(k, k)),
     ];
-  }, [nationOf, exchangeOf, advMap, adv30Map, tax]);
+  }, [nationOf, exchangeOf, advMap, adv30Map, tax, coveredTickers]);
+  // Uploaded fundamentals: the last print per company ("2Q26") for the Reported column.
+  const fundPeriods = useFundamentalPeriods();
+  const lastPrintOf = useCallback((t: string) => latestPrint(fundPeriods, t), [fundPeriods]);
   const cf = useColumnFilters(universeFilterColumns, { persistKey: "universe" });
 
   // ── Workspace save/restore: this page's OWN view state only. The master
@@ -322,7 +330,9 @@ export default function Universe() {
         ? (r: any) => nationOf(r.ticker) || ""
         : sortCol === "exchange"
           ? (r: any) => exchangeOf(r.ticker) || ""
-          : (r: any) => r[sortCol] || "";
+          : sortCol === "fundamentals"
+            ? (r: any) => lastPrintOf(r.ticker)?.print || ""
+            : (r: any) => r[sortCol] || "";
     rows.sort((a: any, b: any) => {
       const aVal = strOf(a).toLowerCase();
       const bVal = strOf(b).toLowerCase();
@@ -330,7 +340,7 @@ export default function Universe() {
       return sortDir === "asc" ? cmp : -cmp;
     });
     return rows;
-  }, [colFilteredRows, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf]);
+  }, [colFilteredRows, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf, lastPrintOf]);
 
   const filteredSet = useMemo(
     () => new Set(filteredTickersList.map((t: any) => t.ticker)),
@@ -542,6 +552,13 @@ export default function Universe() {
               </button>
             ))}
           </div>
+          <label
+            className={`inline-flex items-center gap-1 h-6 px-1.5 rounded border text-[10px] font-mono cursor-pointer select-none ${fundamentalsOnly ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+            title={`Keep only the ${coveredTickers.size} name(s) with uploaded fundamentals on file — applies to every tab`}
+          >
+            <input type="checkbox" className="h-3 w-3 accent-primary" checked={fundamentalsOnly} onChange={(e) => setFundamentalsOnly(e.target.checked)} data-testid="universe-fundamentals-only" />
+            Reported only ({coveredTickers.size})
+          </label>
           <button
             type="button"
             onClick={refreshAdv}
@@ -788,6 +805,7 @@ export default function Universe() {
                   </span>
                 </span>
               </th>
+              {SortableHeader({ col: "fundamentals", label: "Reported", className: "w-20" })}
               {classColumns.map(({ key, label }) => (
                 SortableHeader({ col: key, label })
               ))}
@@ -916,6 +934,14 @@ export default function Universe() {
                         }
                       >
                         {has30 ? fmtUsdMM(dv30) : "—"}
+                      </td>
+                    );
+                  })()}
+                  {(() => {
+                    const lp = lastPrintOf(ticker.ticker);
+                    return (
+                      <td className="py-1 px-2 font-mono" data-testid={`universe-fund-${ticker.ticker}`} title={lp ? `Uploaded fundamentals on file — last print ${lp.full} (${lp.print.slice(0, 10)})` : "No uploaded fundamentals for this name"}>
+                        {lp ? <span className="px-1 rounded bg-primary/10 text-primary">{lp.label}</span> : <span className="opacity-50 italic">—</span>}
                       </td>
                     );
                   })()}

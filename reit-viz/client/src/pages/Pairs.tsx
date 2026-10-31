@@ -35,7 +35,8 @@ import { useTickerClassFilter, ClassFilterRow } from "@/components/Classificatio
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
-import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
+import { getBasketMetricSeries, basketMetricCoverage } from "@/lib/basketMetricSeries";
+import { REPORTED_PAIR_TEMPLATES } from "@/lib/reportedTemplates";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { resolveRatioLeg, matchBasketsByName, splitRatioQuery } from "@/lib/ratioLegSearch";
 import { alignSeries, computeRollingBetaAdjSpread } from "@/lib/pairMath";
@@ -127,6 +128,8 @@ const PAIRS_TEMPLATES: { label: string; metricA: string; metricB: string }[] = [
   { label: "P/E FY2 / P/E FY2", metricA: "P/E FY2", metricB: "P/E FY2" },
   { label: "Price / P/FFO FY2", metricA: "close", metricB: "P/FFO FY2" },
   { label: "FFO Yield FY2 / Div Yield", metricA: "FFO Yield FY2", metricB: "Dividend Yield" },
+  // Reported concepts (uploaded fundamentals): each leg resolves to that company's own row; sparse prints are carried forward before the ratio
+  ...REPORTED_PAIR_TEMPLATES,
 ];
 
 // ── Predictive Signals (pair signal analyzer) ──
@@ -1660,6 +1663,17 @@ export default function Pairs() {
 
         <span className="text-xs font-semibold text-muted-foreground">B</span>
         <TickerPicker value={tickerB} onChange={setTickerB} tickers={tickers || []} baskets={baskets} testId="pairs-ticker-b" onPair={(a, b) => { setTickerA(a); setTickerB(b); }} />
+        {/* A basket leg on a reported metric: how many members actually back it (the others drop out of the average) */}
+        {([["a", tickerA, metricA], ["b", tickerB, metricB]] as const).map(([leg, tk, m]) => {
+          if (!isBasketTicker(tk) || !pairsData) return null;
+          const cov = basketMetricCoverage(extractBasketId(tk) ?? "", m);
+          if (!cov || cov.missing.length === 0) return null;
+          return (
+            <span key={leg} className="text-[10px] font-mono px-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400" title={`${m}: ${cov.covered.length} of ${cov.covered.length + cov.missing.length} members have it — missing ${cov.missing.join(", ")}`} data-testid={`pairs-basket-coverage-${leg}`}>
+              {leg.toUpperCase()} {cov.covered.length}/{cov.covered.length + cov.missing.length} members
+            </span>
+          );
+        })}
 
         <div className="h-5 w-px bg-border mx-1" />
 

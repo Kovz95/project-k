@@ -42,6 +42,7 @@ import { navigateToTicker } from "@/lib/navigateToPairs";
 import { isPercentMetric } from "@/lib/metricHelpers";
 import { getDates, metricMultiplier, formatMetricDisplay } from "@/lib/dataService";
 import { allMetricsAvailable } from "@/lib/metricCategories";
+import { REPORTED_SCATTER_PRESETS } from "@/lib/reportedTemplates";
 import MetricPicker from "@/components/MetricPicker";
 import { filterScatterPoints } from "@/lib/filterHelpers";
 import { defaultClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/filterHelpers";
@@ -133,6 +134,8 @@ const PRESET_VIEWS = [
   { label: "Yield vs 52wk Drawdown", x: "% off 52wk High", y: "Dividend Yield" },
   { label: "6M vs 1M Momentum", x: "6M Price Chg%", y: "1M Price Chg%" },
   { label: "Valuation vs Size", x: "P/FFO FY2", y: "Dividend Yield", z: "Enterprise Value" },
+  // Reported numbers vs the Street's multiple (uploaded fundamentals; hidden until a company maps the concept)
+  ...REPORTED_SCATTER_PRESETS,
 ];
 
 const BT_STEPS = [
@@ -1905,7 +1908,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card flex-wrap">
         <DropdownMenu onOpenChange={(open) => { if (open) setSavedPresets(loadSavedPresets()); }}>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px] px-2">
+            <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px] px-2" data-testid="scatter-templates-btn">
               <LayoutGrid className="w-3 h-3" />
               Templates
             </Button>
@@ -1955,6 +1958,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
                   if ((preset as any).z) setMetricZ((preset as any).z);
                   else setMetricZ("none");
                 }}
+                data-testid={`scatter-preset-view-${preset.label.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}`}
               >
                 {preset.label}
               </DropdownMenuItem>

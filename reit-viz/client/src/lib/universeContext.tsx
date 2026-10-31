@@ -23,6 +23,7 @@ import { useBaskets } from "@/lib/useBaskets";
 import { useGlobalAdvMap, useGlobalGeoMap, type GeoInfo } from "@/lib/globalUniverse";
 import { useWorkbookAdv, type AdvEntry as RawAdvEntry } from "@/lib/workbookAdv";
 import { parseNumericFilter } from "@/lib/numericFilter";
+import { useFundamentalPeriods } from "@/lib/fundamentalPeriods";
 
 /** Effective per-ticker liquidity, with real trailing-90d ADV (Yahoo) preferred
  *  over the static global-universe estimate. */
@@ -89,6 +90,11 @@ export interface UniverseContextValue {
    *  Values are average daily dollar volume in $ millions, joined from the global universe dataset. */
   advFilter: string;
   setAdvFilter: (s: string) => void;
+  /** Keep only the names with uploaded fundamentals on file (every tab). */
+  fundamentalsOnly: boolean;
+  setFundamentalsOnly: (on: boolean) => void;
+  /** UPPER-cased tickers with uploaded fundamentals (the periods table's companies). */
+  coveredTickers: Set<string>;
   /** Which ADV window the liquidity filter (and its bulk-exclude) targets. */
   advWindow: 30 | 90;
   setAdvWindow: (w: 30 | 90) => void;
@@ -138,6 +144,9 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
   const [search, setSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const [advFilter, setAdvFilter] = useState("");
+  const [fundamentalsOnly, setFundamentalsOnly] = useState(false);
+  const fundPeriods = useFundamentalPeriods();
+  const coveredTickers = useMemo(() => new Set(Object.keys(fundPeriods ?? {}).map((t) => t.toUpperCase())), [fundPeriods]);
   // Which ADV window the liquidity filter (and its bulk-exclude) targets.
   const [advWindow, setAdvWindow] = useState<30 | 90>(90);
   // Nation / exchange whitelists (joined from the global universe dataset).
@@ -307,8 +316,11 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     if (advPredicate) {
       filtered = filtered.filter((t) => advPredicate(advValueOf(t.ticker)));
     }
+    if (fundamentalsOnly) {
+      filtered = filtered.filter((t) => coveredTickers.has(t.ticker.toUpperCase()));
+    }
     return filtered;
-  }, [allTickers, basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, geoMap, advPredicate, advValueOf]);
+  }, [allTickers, basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, geoMap, advPredicate, advValueOf, fundamentalsOnly, coveredTickers]);
 
   const isFiltered = useMemo(() => {
     return (
@@ -319,9 +331,10 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
       excludedTickers.size > 0 ||
       nationFilter.size > 0 ||
       exchangeFilter.size > 0 ||
-      advPredicate !== null
+      advPredicate !== null ||
+      fundamentalsOnly
     );
-  }, [basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, advPredicate]);
+  }, [basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, advPredicate, fundamentalsOnly]);
 
   const universeTickers = useMemo(() => {
     if (!isFiltered) return null;
@@ -341,10 +354,11 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
       nationFilter: [...nationFilter],
       exchangeFilter: [...exchangeFilter],
       advFilter,
+      fundamentalsOnly,
       advWindow,
       universeBasketId,
     };
-  }, [filters, search, manualTickers, nationFilter, exchangeFilter, advFilter, advWindow, universeBasketId]);
+  }, [filters, search, manualTickers, nationFilter, exchangeFilter, advFilter, fundamentalsOnly, advWindow, universeBasketId]);
 
   const restore = useCallback((data: any) => {
     if (!data) return;
@@ -364,6 +378,7 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     setNationFilter(new Set(Array.isArray(data.nationFilter) ? data.nationFilter : []));
     setExchangeFilter(new Set(Array.isArray(data.exchangeFilter) ? data.exchangeFilter : []));
     setAdvFilter(typeof data.advFilter === "string" ? data.advFilter : "");
+    setFundamentalsOnly(data.fundamentalsOnly === true);
     setAdvWindow(data.advWindow === 30 ? 30 : 90);
     setUniverseBasketId(typeof data.universeBasketId === "string" ? data.universeBasketId : "");
   }, []);
@@ -375,6 +390,7 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     setNationFilter(new Set());
     setExchangeFilter(new Set());
     setAdvFilter("");
+    setFundamentalsOnly(false);
     setUniverseBasketId("");
   }, []);
 
@@ -399,6 +415,9 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     exchangeOptions,
     advFilter,
     setAdvFilter,
+    fundamentalsOnly,
+    setFundamentalsOnly,
+    coveredTickers,
     advWindow,
     setAdvWindow,
     advValueOf,

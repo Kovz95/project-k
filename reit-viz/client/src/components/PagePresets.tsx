@@ -33,6 +33,13 @@ function loadLocal(storageKey: string): PagePreset[] {
   }
 }
 
+export interface BuiltinPreset {
+  name: string;
+  /** a partial config `apply` understands */
+  config: any;
+  title?: string;
+}
+
 export function PagePresets({
   storageKey,
   capture,
@@ -40,6 +47,7 @@ export function PagePresets({
   label = "Presets",
   testIdPrefix = "presets",
   className = "",
+  builtins = [],
 }: {
   /** prefs-KV key, e.g. "reit-viz:mtf-setups:presets". */
   storageKey: string;
@@ -48,6 +56,8 @@ export function PagePresets({
   label?: string;
   testIdPrefix?: string;
   className?: string;
+  /** Ready-made templates listed above the saved presets (not editable, not saved). */
+  builtins?: BuiltinPreset[];
 }) {
   const [presets, setPresets] = useState<PagePreset[]>(() => loadLocal(storageKey));
   const [name, setName] = useState("");
@@ -111,6 +121,22 @@ export function PagePresets({
             Save
           </Button>
         </div>
+        {builtins.length > 0 && (
+          <div className="space-y-0.5 pb-1 border-b border-border" data-testid={`${testIdPrefix}-builtins`}>
+            <div className="text-[10px] text-muted-foreground px-1">Built-in</div>
+            {builtins.map((b) => (
+              <button
+                key={b.name}
+                className="w-full text-left truncate px-1 py-0.5 rounded hover:bg-accent hover:text-primary text-[11px]"
+                onClick={() => { apply(b.config); setOpen(false); }}
+                title={b.title}
+                data-testid={`${testIdPrefix}-builtin-${b.name.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}`}
+              >
+                {b.name}
+              </button>
+            ))}
+          </div>
+        )}
         {shown.length === 0 ? (
           <div className="text-[10px] text-muted-foreground">
             No presets yet — configure the page, then save the setup to recall it in one click on any computer.

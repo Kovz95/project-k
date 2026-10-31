@@ -611,6 +611,65 @@ beside the reaction) — the tear sheet and the fundamentals-print alert already
 (the Event Lab family covers the view); an NQ FFO/AFFO consensus row in the market workbook (ask FactSet / Bloomberg —
 until then REIT per-share surprises fall to the FY and YoY stand-ins, which the UI labels).
 
+## 12. Phase E status (2026-10-31, built — see the commit for the verify results)
+
+Built with the §6 defaults (coverage target = the 76-name workbook universe by sub-industry, starting with the
+sub-industries of the three names already loaded). Everything is spelled with the cross-company `Reported ·` names /
+the unified derived API, so any future upload joins the templates without configuration.
+
+**P7 cross-section templates (`client/src/lib/reportedTemplates.ts` — one list each):**
+* **Heatmap "Reported KPIs"** — a built-in template (new `PagePresets` `builtins` prop, listed above the saved
+  presets): same-store NOI growth, occupancy, cash leasing spread, FFO/share YoY, AFFO/share TTM YoY, net debt / EBITDA
+  as columns, sorted by the first so covered names float up; every cell carries its period chip. Columns no loaded
+  name backs are dropped on apply (a sheet without leasing spreads simply has no such column).
+* **Ranking "Reported growth & quality"** — FFO/share and AFFO/share TTM YoY (weight 2), SS NOI growth (1.5),
+  occupancy, cash leasing spread (1), net debt / reported EBITDA (1.5, lower is better), reported AFFO payout (0.5,
+  lower is better). `RankingTemplate` gained `metricWeights`; the template dropdown applies them.
+* **Scatter presets** — reported FFO / AFFO growth vs P/FFO / P/AFFO, SS NOI growth vs P/FFO, reported leverage vs
+  P/FFO, occupancy vs implied cap rate (hidden until the axes are backed, like every preset). Items now carry
+  `scatter-preset-view-<slug>` testids; the Templates button `scatter-templates-btn`.
+* **Pairs** — four reported A/B templates (occupancy, NOI margin, SS NOI growth, P / Reported FFO (TTM)).
+  `getPairsData` now CARRIES a print leg forward over its freshness window before the date join (two companies never
+  print on the same day, so the raw join produced an empty ratio), and a leg the slim record does not store (a
+  transform, a reported × market ratio) comes through `getMetricSeries`. The shared predicate is
+  `isPrintSeriesMetric(metric)` = `maxStaleLag ≥ 378` (shared/derivedMetrics).
+* **Baskets** — `basketWeightedMetricSeries` carries print legs onto the union of the members' print dates
+  (`carryLegsForward`, ≤ 548 calendar days) before the weighted average, and records which members backed the
+  metric (`basketMetricCoverage(basketId, metric)`); the Pairs page shows "A 3/5 members" next to a basket leg on a
+  reported metric. Members without the row drop out of the average (the ≥ half-the-members rule still applies).
+* **Universe hub / pickers** — a "Reported" column on the Universe page (last print per company, sortable, column
+  filter "on file / none"), a "Reported only (n)" toggle in the universe filter bar that feeds EVERY tab
+  (`UniverseContext.fundamentalsOnly` / `coveredTickers`, saved with the workspace), and a `Reported 2Q26` badge on
+  every `UnifiedTickerPicker` row for covered names.
+
+**P9 coverage:**
+* **Coverage panel** (Data Management › Fundamentals box 4, `components/FundamentalsCoveragePanel.tsx`): covered /
+  total per classification level (sub-industry by default), a bar, each covered name as a chip with its last print
+  and age (⚠ when > 120 days; click → the Data Explorer tear sheet via `lib/dataExplorerHandoff` — sessionStorage +
+  window event, and the dialog closes), the missing names with a copy button, and the names uploaded off-universe.
+  Counts come from the same `/api/fundamentals/status` companies the status line shows; the classification join is
+  client-side.
+* **Batch pipeline** `scripts/fundamentals-batch/`: one canonical manifest per sub-industry (`data-center.json`,
+  `timber.json`, `net-lease.json` — headline rows tagged with concept ids, sector KPIs, guidance rows), one Daloopa
+  values file per company (the skill's shape), `build-batch.py` (narrows the manifest's periods to the company's
+  report dates → assemble → build → validate → `--check`: parse + `concept-check.ts`, the concept map the app would
+  build). The kpi skill's SKILL.md points at it ("Batch mode").
+* **Data runs (2026-10-31):** EQIX (Data Center) and RYN (Land / Timber) pulled from Daloopa (~900 datapoints),
+  built, parsed (26 / 21 rows), concept-checked (EQIX 21 concepts incl. the three guidance families; RYN 8) and
+  uploaded to prod in merge mode → the Data Center and Timber sub-industries are fully covered. Daloopa gaps recorded
+  in the values files: no worldwide cabinets-billing total, no net debt / leverage and no EPS series for EQIX; no
+  CAD per share, no net debt and no usable annual guidance for RYN (its "Guidance | Adjusted EBITDA" series is not
+  the outlook). The 13 remaining NNN names (≈ 6,000 datapoints) are left for a run when the Daloopa allowance
+  permits (13.7k of 60k remained at the time).
+
+**Verify:** `npx tsx scripts/test-reported-templates.ts` (template names, print-series predicate, carry-forward),
+`node verify-fundamentals.mjs --port=5392` (160), `node verify-fundamentals-ui.mjs --port=5395 --vite=5212` (section
+C5: coverage panel + tear-sheet hand-off, Universe column / toggle, picker badge, Heatmap / Ranking / Scatter / Pairs
+templates, pair ratio + basket average on carried prints in the real client), prod read-only probe.
+
+**Left for later:** Validate on print dates only (P11, Phase F); a "has fundamentals" chip in the classification
+chip row (the picker badge and the universe toggle cover the need).
+
 ## 11. Non-goals
 
 * No return to the removed `Fund: ` / `xl:` ingest; everything goes through the shared period tables.

@@ -75,6 +75,11 @@ export function maxStaleLag(metric: string): number {
   return 63;
 }
 
+/** A series that prints once a quarter / year (parsed fundamentals, their transforms, the reported × market
+ *  ratios, guidance): sparse on the daily axis, so cross-company joins (basket averages, pair ratios) carry each
+ *  print forward instead of matching exact dates. */
+export const isPrintSeriesMetric = (metric: string): boolean => maxStaleLag(metric) >= 378;
+
 /** True when a value stamped at `valueIdx` is still current at `targetIdx`. */
 export function isFreshAt(metric: string, valueIdx: number, targetIdx: number): boolean {
   return targetIdx - valueIdx <= maxStaleLag(metric);

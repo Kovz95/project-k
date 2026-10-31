@@ -12,7 +12,7 @@ import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
-import { derivedPairs, derivedSeriesSources, isDerivedSeriesMetric, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { derivedPairs, derivedSeriesSources, isDerivedSeriesMetric, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, isPrintSeriesMetric, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseFundamentalName, parseTransformName, transformVariants, companionSeriesName } from "@shared/fundamentalTransforms";
 import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog, reportedMetricNames, resolveReportedMetric, isReportedMetric, conceptRowFor } from "@/lib/metricCatalog";
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
@@ -1458,21 +1458,42 @@ export async function getPairsData(
     return m;
   };
 
+  // A reported (print) leg is sparse — one point per report date — so the
+  // date join below would only keep days both companies printed on. Carry each
+  // print forward over the metric's freshness window first (a basket leg's
+  // weighted average already is, lib/basketMetricSeries).
+  const carry = (m: Map<number, number>, metric: string): Map<number, number> => {
+    if (!isPrintSeriesMetric(metric) || m.size === 0) return m;
+    const lag = maxStaleLag(metric);
+    const out = new Map<number, number>();
+    const idxs = [...m.keys()].sort((a, b) => a - b);
+    for (let k = 0; k < idxs.length; k++) {
+      const end = Math.min(k + 1 < idxs.length ? idxs[k + 1] - 1 : idxs[k] + lag, idxs[k] + lag, dates.length - 1);
+      for (let i = idxs[k]; i <= end; i++) out.set(i, m.get(idxs[k])!);
+    }
+    return out;
+  };
+  // A leg the slim record does not store (a transform, a reported × market
+  // ratio resolved per company, a client-derived series) comes through
+  // getMetricSeries, which computes it; stored legs keep the raw tuples.
+  const legMap = async (ticker: string, metric: string): Promise<Map<number, number>> => {
+    const raw = await getTickerRawSlim(ticker, [metric]); // one series per leg
+    if (raw[metric]) return carry(toIndexMap(raw[metric]), metric);
+    const pts = await getMetricSeries(ticker, metric, { slim: true }).catch(() => [] as TimeValue[]);
+    if (!pts.length) throw new Error(`${metric} not found for ${ticker}`);
+    return carry(overrideToMap({ dates: pts.map((p) => p.time), values: pts.map((p) => p.value) }), metric);
+  };
   let mapA: Map<number, number>;
   if (overrides?.a) {
     mapA = overrideToMap(overrides.a);
   } else {
-    const rawA = await getTickerRawSlim(tickerA, [metricA]); // one series per leg
-    if (!rawA[metricA]) throw new Error(`${metricA} not found for ${tickerA}`);
-    mapA = toIndexMap(rawA[metricA]);
+    mapA = await legMap(tickerA, metricA);
   }
   let mapB: Map<number, number>;
   if (overrides?.b) {
     mapB = overrideToMap(overrides.b);
   } else {
-    const rawB = await getTickerRawSlim(tickerB, [metricB]);
-    if (!rawB[metricB]) throw new Error(`${metricB} not found for ${tickerB}`);
-    mapB = toIndexMap(rawB[metricB]);
+    mapB = await legMap(tickerB, metricB);
   }
 
   const priceA: TimeValue[] = [];

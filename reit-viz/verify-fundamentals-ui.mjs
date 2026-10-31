@@ -737,6 +737,109 @@ try {
   await sleep(300);
   check("Earnings family: 'Reported actual vs Street' basis selectable, metric list = the concept-backed metrics, no bars select", (await page.$eval('[data-testid="earnings-surprise-basis"]', (e) => e.value)) === "reported" && (await page.$$eval('[data-testid="earnings-surprise-metric"] option', (els) => els.map((e) => e.value))).join(",") === "auto,FFO,AFFO,EPS,Sales,EBITDA,DPS" && !(await exists('[data-testid="earnings-surprise-bars"]')), await page.$$eval('[data-testid="earnings-surprise-metric"] option', (els) => els.map((e) => e.value)));
 
+  // ── C5. Phase E — cross-section templates + coverage (docs/fundamentals-integration-plan.md §12) ──
+  console.log("C5 Phase E — coverage panel");
+  await boot("#/");
+  await page.click('[data-testid="data-manager-btn"]');
+  await waitFor('[data-testid="fund-coverage"]');
+  let covSummary = null;
+  for (let i = 0; i < 30 && !/2 of 2 names/.test(covSummary ?? ""); i++) { covSummary = await text('[data-testid="fund-coverage-summary"]'); if (!/2 of 2 names/.test(covSummary ?? "")) await sleep(300); }
+  check("coverage summary: 2 of 2 names, 2 of 2 groups complete", /2 of 2 names · 2 of 2 groups complete/.test(covSummary ?? ""), covSummary);
+  check("groups per sub-industry: Office REITs 1/1 (AAA), Retail REITs 1/1 (BBB)", (await page.$eval('[data-testid="fund-coverage-group-office-reits"]', (e) => e.dataset.covered + "/" + e.dataset.total)) === "1/1" && (await page.$eval('[data-testid="fund-coverage-group-retail-reits"]', (e) => e.dataset.covered + "/" + e.dataset.total)) === "1/1" && (await exists('[data-testid="fund-coverage-covered-AAA"]')) && (await exists('[data-testid="fund-coverage-covered-BBB"]')));
+  check("covered chip carries the last print label", /AAA\s+(4Q24|FY24)/.test((await text('[data-testid="fund-coverage-covered-AAA"]')) ?? ""), await text('[data-testid="fund-coverage-covered-AAA"]'));
+  check("no missing-names list when every name is covered", !(await exists('[data-testid^="fund-coverage-missing-"]')));
+  check("level selector offers the classification levels", (await page.$$eval('[data-testid="fund-coverage-level"] option', (els) => els.length)) >= 1);
+  await shot("c5-coverage");
+  await page.click('[data-testid="fund-coverage-covered-BBB"]');
+  await sleep(1200);
+  check("chip click: Data Management closes and the Data Explorer opens on that name's tear sheet", !(await exists('[data-testid="fundamentals-panel"]')) && /^#\/data/.test(await page.evaluate(() => location.hash)) && /BBB/.test((await text('[data-testid="fund-sheet-head"]')) ?? ""), [await page.evaluate(() => location.hash), await text('[data-testid="fund-sheet-head"]')]);
+
+  console.log("C5 Phase E — Universe column + filter, picker badge");
+  await boot("#/universe");
+  await waitFor('[data-testid="universe-row-AAA"]');
+  await sleep(500);
+  check("Universe 'Reported' column: last print per covered name", /^(4Q24|FY24)$/.test((await text('[data-testid="universe-fund-AAA"]')) ?? "") && /^(4Q24|FY24)$/.test((await text('[data-testid="universe-fund-BBB"]')) ?? ""), [await text('[data-testid="universe-fund-AAA"]'), await text('[data-testid="universe-fund-BBB"]')]);
+  const onlyLabel = await page.evaluate(() => document.querySelector('[data-testid="universe-fundamentals-only"]')?.closest("label")?.innerText.trim());
+  check("'Reported only' toggle counts the covered names", /Reported only \(2\)/.test(onlyLabel ?? ""), onlyLabel);
+  await page.click('[data-testid="universe-fundamentals-only"]');
+  await sleep(500);
+  check("toggle on: both covered names stay listed (the filter now feeds every tab)", (await exists('[data-testid="universe-row-AAA"]')) && (await exists('[data-testid="universe-row-BBB"]')) && (await page.$eval('[data-testid="universe-fundamentals-only"]', (e) => e.checked)));
+  await page.click('[data-testid="universe-fundamentals-only"]');
+  await boot("#/event-lab");
+  await page.click('[data-testid="eventlab-family-study"]');
+  await waitFor('[data-testid="study-picker-single"]');
+  await sleep(800);
+  await page.click('[data-testid="study-picker-single"] input');
+  await sleep(600);
+  // the study picker is a UnifiedTickerPicker with the default testId, so the badge is input-ticker-unified-reported-<T>
+  check("ticker picker rows carry a 'Reported <period>' badge for covered names", (await exists('[data-testid="input-ticker-unified-reported-AAA"]')) && /Reported (4Q24|FY24)/.test((await text('[data-testid="input-ticker-unified-reported-AAA"]')) ?? ""), await text('[data-testid="input-ticker-unified-reported-AAA"]'));
+  await page.keyboard.press("Escape");
+
+  console.log("C5 Phase E — Heatmap / Ranking / Scatter / Pairs templates");
+  await boot("#/heatmap");
+  await waitFor('[data-testid="heatmap-page"]');
+  await waitFor('[data-testid="heatmap-row-AAA"]', 60000);
+  await page.click('[data-testid="heatmap-presets"]');
+  await waitFor('[data-testid="heatmap-presets-builtin-reported-kpis"]');
+  await page.click('[data-testid="heatmap-presets-builtin-reported-kpis"]');
+  await sleep(2500);
+  const repCols = await page.$$eval('[data-testid^="heatmap-sort-x:Reported"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("heatmap-sort-x:".length)));
+  check("'Reported KPIs' template adds the reported columns the fixture backs (SS NOI growth, occupancy, FFO/sh YoY, net debt / EBITDA) and drops the unbacked ones (leasing spread, AFFO)", repCols.length === 4 && repCols.includes("Reported · Same-store NOI growth (Q)") && repCols.includes("Reported · Occupancy (Q)") && repCols.includes("Reported · FFO per share (Q) YoY %") && repCols.includes("Reported · Net debt / EBITDA (Q)"), repCols);
+  let rowAAA = null;
+  for (let i = 0; i < 30 && !/\dQ\d\d/.test(rowAAA ?? ""); i++) { rowAAA = await text('[data-testid="heatmap-row-AAA"]'); if (!/\dQ\d\d/.test(rowAAA ?? "")) await sleep(500); }
+  check("AAA's row shows reported values with period chips", /\dQ\d\d/.test(rowAAA ?? ""), rowAAA?.slice(0, 200));
+  await shot("c5-heatmap");
+  await boot("#/ranking");
+  await waitFor('[data-testid="ranking-page"]');
+  await page.click('[data-testid="template-dropdown"]');
+  await waitFor('[data-testid="template-reported-growth-&-quality"]');
+  await page.click('[data-testid="template-reported-growth-&-quality"]');
+  await sleep(2500);
+  const rankChips = await page.$$eval('[data-testid^="rank-metric-chip-"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("rank-metric-chip-".length)));
+  check("'Reported growth & quality' template: the backed reported metrics become the ranking columns (FFO/sh TTM YoY, SS NOI growth, occupancy, leverage; AFFO / leasing spread / payout dropped as unbacked)", rankChips.length === 4 && rankChips.includes("Reported · FFO per share (Q) TTM YoY %") && rankChips.includes("Reported · Same-store NOI growth (Q)") && rankChips.includes("Reported · Occupancy (Q)") && rankChips.includes("Net debt / Reported EBITDA (annualised)"), rankChips);
+  let rankRows = [];
+  for (let i = 0; i < 40 && rankRows.length < 2; i++) { rankRows = await page.$$eval('[data-testid^="rank-row-"]', (els) => els.map((e) => e.innerText.replace(/\s+/g, " ").trim())); if (rankRows.length < 2) await sleep(500); }
+  check("both fixture names rank on the reported columns", rankRows.length === 2 && rankRows.every((r) => /\dQ\d\d|FY\d\d/.test(r)), rankRows.map((r) => r.slice(0, 120)));
+  await shot("c5-ranking");
+  await boot("#/scatter");
+  await waitFor('[data-testid="scatter-page"]');
+  await sleep(1500);
+  await page.click('[data-testid="scatter-templates-btn"]');
+  await sleep(500);
+  // The market fixture has no P/FFO / P/AFFO / Implied Cap Rate, so every reported preset is hidden here by its
+  // MARKET axis (the prod probe sees them); the reported axes themselves must be backed.
+  const scatterPresets = await page.$$eval('[data-testid^="scatter-preset-view-"]', (els) => els.map((e) => e.innerText.trim()));
+  const axes = await page.evaluate(async () => { const mc = await import("/src/lib/metricCategories.ts"); return { ssNoi: mc.allMetricsAvailable(["Reported · Same-store NOI growth (Q)"]), ffoTtm: mc.allMetricsAvailable(["Reported · FFO per share (Q) TTM YoY %"]), lev: mc.allMetricsAvailable(["Net debt / Reported EBITDA (annualised)"]), pffo: mc.allMetricsAvailable(["P/FFO FY2"]) }; });
+  check("Scatter: the reported axes are backed in the fixture while the market axes are not, so the reported presets stay hidden like any unbacked preset", axes.ssNoi && axes.ffoTtm && axes.lev && !axes.pffo && !scatterPresets.some((t) => /^Reported/.test(t)), { axes, scatterPresets });
+  await page.keyboard.press("Escape");
+  // Pairs: a reported A/B ratio joins on carried-forward prints (two companies never print the same day), a
+  // basket leg on a reported metric averages the members that have it and records the coverage
+  await boot("#/pairs");
+  await waitFor('[data-testid="pairs-page"]');
+  const pairRes = await page.evaluate(async () => {
+    const ds = await import("/src/lib/dataService.ts");
+    const out = {};
+    const r = await ds.getPairsData("AAA", "BBB", "Reported · Occupancy (Q)", "Reported · Occupancy (Q)", 20);
+    out.n = r.ratio.length; out.first = r.ratio[0]; out.last = r.ratio[r.ratio.length - 1];
+    try { const r2 = await ds.getPairsData("AAA", "BBB", "P / Reported FFO (TTM)", "P / Reported FFO (TTM)", 20); out.ttmN = r2.ratio.length; out.ttmLast = r2.ratio[r2.ratio.length - 1]; } catch (e) { out.ttmErr = String(e?.message ?? e); }
+    const bm = await import("/src/lib/basketMetricSeries.ts");
+    const basket = { id: "t-e", name: "t", tickers: ["AAA", "BBB"], weighting: "equal", rebalance: "none", customWeights: {}, volLookback: 60, createdAt: 0, updatedAt: 0 };
+    const s = await bm.basketWeightedMetricSeries(basket, "Reported · Occupancy (Q)");
+    out.basketN = s.length; out.basketLast = s[s.length - 1]; out.cov = bm.basketMetricCoverage("t-e", "Reported · Occupancy (Q)");
+    const s2 = await bm.basketWeightedMetricSeries({ ...basket, id: "t-e2" }, "Reported · Cash leasing spread (Q)");
+    out.unbackedN = s2.length; out.cov2 = bm.basketMetricCoverage("t-e2", "Reported · Cash leasing spread (Q)");
+    return out;
+  });
+  check("pair ratio of a reported concept: daily series over the carried prints (far more bars than the 8 prints), ratio ≈ AAA / BBB occupancy", pairRes.n > 100 && pairRes.last && pairRes.last.value > 0.5 && pairRes.last.value < 2, pairRes);
+  check("…a reported × market ratio leg (P / Reported FFO (TTM), computed client-side) pairs too", pairRes.ttmN > 50 && !pairRes.ttmErr, [pairRes.ttmN, pairRes.ttmErr]);
+  check("basket average of a reported concept: carried member legs, both members covered, value between the two occupancies", pairRes.basketN >= 8 && pairRes.cov && pairRes.cov.covered.length === 2 && pairRes.cov.missing.length === 0 && pairRes.basketLast && pairRes.basketLast.value > 80 && pairRes.basketLast.value < 100, pairRes);
+  check("…a concept no member maps: empty series, coverage lists both as missing", pairRes.unbackedN === 0 && pairRes.cov2 && pairRes.cov2.missing.length === 2, pairRes.cov2);
+  await page.click('[data-testid="pairs-template-btn"]');
+  await sleep(400);
+  const pairTpl = await page.$$eval('[data-testid^="pairs-template-"]', (els) => els.map((e) => e.innerText.trim()).filter((t) => /^Reported|P \/ Reported/.test(t)));
+  check("Pairs metric presets include the reported A/B templates", pairTpl.length === 4, pairTpl);
+  await page.keyboard.press("Escape");
+
   // ── D. Remove ─────────────────────────────────────────────────────────
   console.log("D Remove");
   await boot("#/");

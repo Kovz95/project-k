@@ -84,6 +84,7 @@ import {
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
+import { REPORTED_RANKING_TEMPLATE } from "@/lib/reportedTemplates";
 
 // ── Ranking Templates ──
 interface RankingTemplate {
@@ -93,6 +94,8 @@ interface RankingTemplate {
   revMetric?: string;
   /** Composite signs seeded by the template (−1 = lower is better). */
   metricDirections?: Record<string, number>;
+  /** Composite weights seeded by the template (relative; absent = equal). */
+  metricWeights?: Record<string, number>;
   /** Column toggles / sort / history window the template turns on. */
   colVis?: Partial<Pick<ColumnVisibility, "value" | "zScore" | "histPctile" | "histZScore" | "sparkline">>;
   sortCol?: string;
@@ -117,6 +120,15 @@ interface CustomTemplate {
 const isDeployed = API_BASE !== "";
 
 const RANKING_TEMPLATES: RankingTemplate[] = [
+  // Reported numbers (uploaded fundamentals): growth of the per-share cash
+  // metrics, operating quality, leverage — the cross-company `Reported ·`
+  // names, so every covered company ranks (plan P7).
+  {
+    label: "Reported growth & quality",
+    metrics: REPORTED_RANKING_TEMPLATE.metrics,
+    metricDirections: REPORTED_RANKING_TEMPLATE.metricDirections,
+    metricWeights: REPORTED_RANKING_TEMPLATE.metricWeights,
+  },
   {
     label: "Rel Value",
     metrics: [
@@ -1088,7 +1100,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     if (t.showRevisions !== undefined) setShowRevisions(t.showRevisions);
     else setShowRevisions(false);
     if (t.revMetric) setRevMetric(t.revMetric);
-    setMetricWeights({});
+    setMetricWeights(t.metricWeights ?? {});
     setMetricDirections(t.metricDirections ?? {});
     if (t.colVis) setColVis((prev) => ({ ...prev, ...t.colVis }));
     if (t.sparklineLookback) setSparklineLookback(t.sparklineLookback);

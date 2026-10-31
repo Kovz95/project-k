@@ -123,6 +123,17 @@ Give the user, in this order:
    candidates existed.
 4. "Data sourced from Daloopa".
 
+## Batch mode (a whole sub-industry)
+
+For many companies in one sub-industry, skip the per-company cheat sheet and
+use the canonical row set in `reit-viz/scripts/fundamentals-batch/manifests/`
+(one manifest per sub-industry, concept ids on the headline rows). Fill one
+`values/<sub-industry>/<TICKER>.json` per company exactly as in step 3, then
+`python scripts/fundamentals-batch/build-batch.py <manifest> <values_dir> <out_dir> --check`
+builds, validates and parses every workbook and prints the concept map the
+app will build from it. The Data Management › Fundamentals coverage box lists
+the names still missing per sub-industry. Details in that folder's README.
+
 ## Judgement calls
 
 - **Units follow the cheat sheet's definitions, not Daloopa's labels.**

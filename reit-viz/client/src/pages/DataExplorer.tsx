@@ -15,6 +15,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import FundamentalsTable from "@/components/FundamentalsTable";
+import { takeDataExplorerTicker, DATA_EXPLORER_TICKER_EVENT } from "@/lib/dataExplorerHandoff";
 import FundamentalsTearSheet from "@/components/FundamentalsTearSheet";
 import { fundamentalInfo, useShowTransforms, ttmEligible } from "@/lib/metricCatalog";
 import { transformVariants, parseTransformName } from "@shared/fundamentalTransforms";
@@ -503,6 +504,16 @@ export default function DataExplorer() {
     if (typeof saved.basketId === "string") setDataBasketId(saved.basketId);
   }, [restoreState, setDataBasketId]);
   useWorkspaceTab("data-explorer", serializeDataExplorer, restoreDataExplorer);
+
+  // Hand-off from other surfaces (the coverage panel's tear-sheet links): a
+  // pending ticker on mount (after the workspace restore above), then live.
+  useEffect(() => {
+    const pending = takeDataExplorerTicker();
+    if (pending) setActiveTicker(pending);
+    const onTicker = (e: Event) => { const t = (e as CustomEvent<string>).detail; if (t) setActiveTicker(t); };
+    window.addEventListener(DATA_EXPLORER_TICKER_EVENT, onTicker);
+    return () => window.removeEventListener(DATA_EXPLORER_TICKER_EVENT, onTicker);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

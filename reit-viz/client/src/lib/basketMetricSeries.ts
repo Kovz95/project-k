@@ -13,6 +13,34 @@ import { getMetricSeries } from "@/lib/dataService";
 import { buildBasketOhlc, getBasketOhlc, type BasketOhlcResult } from "@/lib/basketOhlc";
 import { computeBasketWeights, fetchBasketWeights } from "@/lib/basketWeights";
 import type { Basket } from "@/lib/useBaskets";
+import { isPrintSeriesMetric } from "@shared/derivedMetrics";
+
+/** Reported (print) series are sparse — one point per print, on each company's
+ *  own report dates — so a date-matched average of members would almost never
+ *  find two members on the same day. Each leg is carried forward onto the
+ *  union of the legs' dates, at most `maxCarryDays` calendar days past its last
+ *  print (≈ the 378-bar freshness window), before the weighted average. */
+export const PRINT_CARRY_DAYS = 548;
+export function carryLegsForward(legs: TimeValue[][], maxCarryDays = PRINT_CARRY_DAYS): TimeValue[][] {
+  const grid = [...new Set(legs.flatMap((l) => l.map((p) => p.time)))].sort();
+  const dayOf = (iso: string) => Date.parse(iso.slice(0, 10) + "T00:00:00Z") / 86_400_000;
+  return legs.map((leg) => {
+    if (leg.length === 0) return leg;
+    const sorted = [...leg].filter((p) => Number.isFinite(p.value)).sort((a, b) => a.time.localeCompare(b.time));
+    const out: TimeValue[] = [];
+    let p = 0, last: TimeValue | null = null;
+    for (const t of grid) {
+      while (p < sorted.length && sorted[p].time <= t) last = sorted[p++];
+      if (last && dayOf(t) - dayOf(last.time) <= maxCarryDays) out.push({ time: t, value: last.value });
+    }
+    return out;
+  });
+}
+
+export interface BasketMetricCoverage { covered: string[]; missing: string[] }
+const coverageMemo = new Map<string, BasketMetricCoverage>();
+/** Which members of a basket backed `metric` in its last weighted-average build (null before one ran). */
+export const basketMetricCoverage = (basketId: string, metric: string): BasketMetricCoverage | null => coverageMemo.get(`${basketId}|${metric}`) ?? null;
 
 export type TimeValue = { time: string; value: number };
 
@@ -90,11 +118,16 @@ export async function basketWeightedMetricSeries(basket: Basket, metric: string)
   if (!basket?.tickers?.length) return [];
   // Weight schedule in parallel with the legs (slim: only this metric's series).
   const schedP = fetchBasketWeights({ ...basket });
-  const legs = await Promise.all(
+  let legs = await Promise.all(
     basket.tickers.map((t) => getMetricSeries(t, metric, { slim: true }).catch(() => [] as TimeValue[]))
   );
+  coverageMemo.set(`${basket.id}|${metric}`, {
+    covered: basket.tickers.filter((_, i) => legs[i].length > 0),
+    missing: basket.tickers.filter((_, i) => legs[i].length === 0),
+  });
   const withData = legs.filter((l) => l.length > 0).length;
   if (withData === 0) return [];
+  if (isPrintSeriesMetric(metric)) legs = carryLegsForward(legs);
   // Weights per date: the index's holdings from the last schedule point on or
   // before that date (ascending walk), else one static set for every date.
   const sched = await schedP;

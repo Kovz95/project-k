@@ -22,6 +22,7 @@ import { clearAllCaches } from "@/lib/dataService";
 import { DATA_MODES, DATA_MODE_LABEL, type DataMode } from "@/lib/dataMode";
 import { useShowTransforms, setShowTransforms, type MetricCatalog } from "@/lib/metricCatalog";
 import FundamentalsConceptEditor from "@/components/FundamentalsConceptEditor";
+import FundamentalsCoveragePanel from "@/components/FundamentalsCoveragePanel";
 
 interface PreviewTicker {
   ticker: string; sheet: string; quarters: number; years: number;
@@ -559,6 +560,9 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
 
       {/* ── Box 3: cross-company concept map (which row is "the" FFO/share, occupancy, …) ── */}
       <FundamentalsConceptEditor companies={Object.keys(status?.companies ?? {}).sort()} />
+
+      {/* ── Box 4: coverage of the universe by classification level (covered / total, last print, missing names) ── */}
+      <FundamentalsCoveragePanel companies={status?.companies ?? {}} />
     </div>
   );
 }

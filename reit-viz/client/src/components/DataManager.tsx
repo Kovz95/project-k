@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { OPEN_DATA_MANAGER_EVENT } from "@/components/StaleDataBanner";
+import { CLOSE_DATA_MANAGER_EVENT } from "@/lib/dataExplorerHandoff";
 import { Button } from "@/components/ui/button";
 import { Database, Upload, CheckCircle2, AlertCircle, Loader2, GitMerge, Replace, RefreshCw, ArrowRight, Check, X, ChevronDown, ChevronRight, FileSpreadsheet, Search, Clock, Trash2 } from "lucide-react";
 import { apiRequest, API_BASE, queryClient } from "@/lib/queryClient";
@@ -391,8 +392,10 @@ export default function DataManager() {
   handleOpenRef.current = handleOpen;
   useEffect(() => {
     const onOpen = () => handleOpenRef.current(true);
+    const onClose = () => handleOpenRef.current(false);
     window.addEventListener(OPEN_DATA_MANAGER_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_DATA_MANAGER_EVENT, onOpen);
+    window.addEventListener(CLOSE_DATA_MANAGER_EVENT, onClose);
+    return () => { window.removeEventListener(OPEN_DATA_MANAGER_EVENT, onOpen); window.removeEventListener(CLOSE_DATA_MANAGER_EVENT, onClose); };
   }, []);
 
   // Helper: inject parsed data directly into client caches (static mode fallback)

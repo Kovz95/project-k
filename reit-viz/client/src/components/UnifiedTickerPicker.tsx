@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 
 // Callers usually pass full TickerMeta objects; classification fields (economy,
 // sector, …) are read structurally when present to power the chip filter row.
@@ -40,6 +41,8 @@ function UnifiedTickerPicker({
   const [inputValue, setInputValue] = useState(value || "");
   const [open, setOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
+  // Names with uploaded fundamentals get a "Reported" marker (last print in the title).
+  const fundPeriods = useFundamentalPeriods();
   // Enter only takes the highlighted row after explicit arrow navigation.
   // Otherwise the typed text wins (exact workbook symbol first, then raw
   // Yahoo symbol) — previously "DIA"+Enter selected AKR because "AcaDIA
@@ -208,6 +211,14 @@ function UnifiedTickerPicker({
                     >
                       {entry.name || ""}
                     </span>
+                    {(() => {
+                      const lp = latestPrint(fundPeriods, entry.ticker);
+                      return lp ? (
+                        <span className="text-[9px] font-mono px-1 rounded bg-primary/15 text-primary shrink-0" title={`Uploaded fundamentals on file — last print ${lp.full}`} data-testid={`${testId}-reported-${entry.ticker}`}>
+                          Reported {lp.label}
+                        </span>
+                      ) : null;
+                    })()}
                     <span className="text-[9px] font-mono px-1 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 shrink-0">
                       Universe
                     </span>
