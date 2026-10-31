@@ -15,7 +15,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import FundamentalsTable from "@/components/FundamentalsTable";
-import { takeDataExplorerTicker, DATA_EXPLORER_TICKER_EVENT } from "@/lib/dataExplorerHandoff";
+import { takeDataExplorerTicker, markHandoffApplied, recentHandoff, DATA_EXPLORER_TICKER_EVENT } from "@/lib/dataExplorerHandoff";
 import FundamentalsTearSheet from "@/components/FundamentalsTearSheet";
 import { fundamentalInfo, useShowTransforms, ttmEligible } from "@/lib/metricCatalog";
 import { transformVariants, parseTransformName } from "@shared/fundamentalTransforms";
@@ -432,7 +432,10 @@ export default function DataExplorer() {
   );
 
   const restoreState = useCallback((saved: any) => {
-    if (saved.activeTicker) setActiveTicker(saved.activeTicker);
+    // a tear-sheet hand-off applied moments ago (lib/dataExplorerHandoff) beats the workspace's saved ticker
+    const handoff = recentHandoff();
+    if (handoff) setActiveTicker(handoff);
+    else if (saved.activeTicker) setActiveTicker(saved.activeTicker);
     if (typeof saved.sortAsc === "boolean") setSortAsc(saved.sortAsc);
     if (Array.isArray(saved.pinnedMetrics)) setPinnedMetrics(new Set(saved.pinnedMetrics));
     if (saved.visibleMetrics === null) {
@@ -509,8 +512,8 @@ export default function DataExplorer() {
   // pending ticker on mount (after the workspace restore above), then live.
   useEffect(() => {
     const pending = takeDataExplorerTicker();
-    if (pending) setActiveTicker(pending);
-    const onTicker = (e: Event) => { const t = (e as CustomEvent<string>).detail; if (t) setActiveTicker(t); };
+    if (pending) { markHandoffApplied(pending); setActiveTicker(pending); }
+    const onTicker = (e: Event) => { const t = (e as CustomEvent<string>).detail; if (t) { markHandoffApplied(t); setActiveTicker(t); } };
     window.addEventListener(DATA_EXPLORER_TICKER_EVENT, onTicker);
     return () => window.removeEventListener(DATA_EXPLORER_TICKER_EVENT, onTicker);
   }, []);

@@ -753,6 +753,12 @@ try {
   await page.click('[data-testid="fund-coverage-covered-BBB"]');
   await sleep(1200);
   check("chip click: Data Management closes and the Data Explorer opens on that name's tear sheet", !(await exists('[data-testid="fundamentals-panel"]')) && /^#\/data/.test(await page.evaluate(() => location.hash)) && /BBB/.test((await text('[data-testid="fund-sheet-head"]')) ?? ""), [await page.evaluate(() => location.hash), await text('[data-testid="fund-sheet-head"]')]);
+  // a hand-off into a COLD-loaded explorer (from another page) must beat the workspace's saved ticker (BBB was just saved; ask for AAA)
+  await boot("#/");
+  await page.evaluate(() => { sessionStorage.setItem("reit-viz:data-explorer-ticker", "AAA"); location.hash = "#/data"; });
+  await waitFor('[data-testid="fund-sheet-head"]', 30000);
+  await sleep(1500);
+  check("cold-load hand-off wins over the restored workspace ticker", /AAA/.test((await text('[data-testid="fund-sheet-head"]')) ?? ""), await text('[data-testid="fund-sheet-head"]'));
 
   console.log("C5 Phase E — Universe column + filter, picker badge");
   await boot("#/universe");

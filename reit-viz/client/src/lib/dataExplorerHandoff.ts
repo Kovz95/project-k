@@ -25,3 +25,13 @@ export function takeDataExplorerTicker(): string | null {
     return t || null;
   } catch { return null; }
 }
+
+// A cold-loaded explorer restores its saved workspace (its own active ticker)
+// around the same time it applies a hand-off; the hand-off is the user's last
+// click, so a restore within a few seconds of one must not override it.
+let applied: { ticker: string; at: number } | null = null;
+export function markHandoffApplied(ticker: string): void { applied = { ticker: ticker.toUpperCase(), at: Date.now() }; }
+/** The ticker of a hand-off applied in the last `maxMs` (default 10 s), else null. */
+export function recentHandoff(maxMs = 10_000): string | null {
+  return applied && Date.now() - applied.at <= maxMs ? applied.ticker : null;
+}
