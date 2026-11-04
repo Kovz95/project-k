@@ -4,6 +4,7 @@
 // worker chunks; the kernel is the same scorePairChunk) → the user's saved
 // manual overrides → aggregate → order.
 import { getMetricSeries, type TimeValue } from "@/lib/dataService";
+import { loadPairSeries, hourlyBasisOk, HOURLY_BASIS_NOTE } from "@/lib/pairRankSeries";
 import { loadServerPref } from "@/lib/serverPrefs";
 import { catalogJudges, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
@@ -35,9 +36,11 @@ export interface PairRankOrderResult {
 
 export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, specs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
   const spread = cfg.basisMode === "spread";
+  if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
   const closes = new Map<string, TimeValue[]>();
+  // Hourly specs read 60m price bars (lib/pairRankSeries); daily/weekly the metric series.
   for (const leg of legs) {
-    try { closes.set(leg, (await getMetricSeries(leg, cfg.basis)).filter((p) => Number.isFinite(p.value) && (spread || p.value > 0))); } catch { /* skip leg */ }
+    try { closes.set(leg, await loadPairSeries(leg, cfg.basis, spread ? "spread" : "ratio", cfg.freq ?? "daily")); } catch { /* skip leg */ }
   }
   // Judges with their own series (plan C0): one closes map per distinct (metric, mode).
   const extraCloses = new Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>();

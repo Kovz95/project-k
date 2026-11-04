@@ -12,7 +12,7 @@
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useMemo, useEffect, useRef, useCallback, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, getMetricSeries, isPercentMetric, type TickerMeta, type TimeValue } from "@/lib/dataService";
+import { getTickers, isPercentMetric, type TickerMeta, type TimeValue } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useTickerClassFilter, ClassFilterRow, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
@@ -38,7 +38,7 @@ import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/l
 import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
-  monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
+  rebalanceIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval, FREQUENCIES, FREQ_LABEL, freqCal, horizonLabel,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
   COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
@@ -47,6 +47,7 @@ import {
 } from "@/lib/pairRank";
 import { useClassTaxonomy, visibleClassKey, type ClassKey } from "@/lib/classLevels";
 import { PairLevelValidation } from "@/components/pairRank/PairLevelValidation";
+import { loadPairSeries, sessionCloses, fmtAxisKey, hourlyBasisOk, HOURLY_BASIS_NOTE } from "@/lib/pairRankSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairRankTriangle";
 import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
@@ -154,11 +155,12 @@ interface Snapshot { id: string; date: string; key: string; presetLabel: string;
 
 type Tab = "rank" | "ratios" | "matrix" | "logic" | "calls" | "validate";
 const TAB_KEYS: Tab[] = ["rank", "ratios", "matrix", "logic", "calls", "validate"];
-const VAL_HORIZONS = [21, 63];
 const VAL_TOP_KS = [10, 25];
 const VAL_NAME_CAP = 3;
 interface ValidationEntry {
   label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number;
+  /** Compute frequency of the validated panel (hourly = 60m bars, week-end rebalances, 1W/1M horizons). */
+  freq: Frequency;
   /** Within-group validation: group count + level label. */
   groups?: number; level?: string;
   /** Per-member walk-forward (each judge's votes alone, same aggregation) — which member carries the signal. */
@@ -446,9 +448,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // Judges with their own series: one closes map per distinct (metric, mode), cached across runs.
   const extraClosesRef = useRef<Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>>(new Map());
   const judgeSeries = useMemo(() => distinctJudgeSeries(activeSpecs), [activeSpecs]);
-  const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void, mode: BasisMode = "ratio", cache: Map<string, TimeValue[]> = closesRef.current) => {
+  const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void, mode: BasisMode = "ratio", cache: Map<string, TimeValue[]> = closesRef.current, freq: Frequency = "daily") => {
     const map = new Map<string, TimeValue[]>();
-    const cacheKey = `${basis}|${mode}`;
+    const cacheKey = `${basis}|${mode}|${freq}`;
     let idx = 0, done = 0;
     const worker = async () => {
       for (;;) {
@@ -458,8 +460,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         const cached = cache.get(leg);
         if (cached && cacheKey === (cache as any).__basis) { map.set(leg, cached); }
         else {
-          // Ratio basis needs positive values (log); spread keeps any finite value.
-          try { map.set(leg, (await getMetricSeries(leg, basis)).filter((p) => Number.isFinite(p.value) && (mode === "spread" || p.value > 0))); } catch { /* skip leg */ }
+          // Ratio basis needs positive values (log); spread keeps any finite value. Hourly = 60m price bars.
+          try { map.set(leg, await loadPairSeries(leg, basis, mode, freq)); } catch { /* skip leg */ }
         }
         done++; onProgress(done);
       }
@@ -490,7 +492,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     try {
       const loadTotal = legs.length * (1 + judgeSeries.length);
       setProgress({ phase: "load", done: 0, total: loadTotal });
-      const closes = await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done, total: loadTotal }), effBasisMode);
+      if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
+      const closes = await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done, total: loadTotal }), effBasisMode, closesRef.current, cfg.freq);
       if (cancelRef.current) { setNote("Cancelled."); return; }
       const extraCloses = await loadJudgeSeries(legs, (done) => setProgress({ phase: "load", done, total: loadTotal }), legs.length);
       if (cancelRef.current) { setNote("Cancelled."); return; }
@@ -598,6 +601,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [valYears, setValYears] = usePersistedState<number>("reit-viz:pair-rank:val-years", 5);
   const [valAll, setValAll] = usePersistedState<boolean>("reit-viz:pair-rank:val-all", false);
   const [valEntries, setValEntries] = useState<ValidationEntry[]>([]);
+  // Horizon labels of the shown validation (all entries of one validation share a frequency).
+  const valH1 = horizonLabel(valEntries[0]?.wf.summaries[0]?.horizon ?? freqCal(cfg.freq).horizons[0], valEntries[0]?.freq ?? cfg.freq);
+  const valH2 = horizonLabel(valEntries[0]?.wf.summaries[1]?.horizon ?? freqCal(cfg.freq).horizons[1], valEntries[0]?.freq ?? cfg.freq);
   const [valOpen, setValOpen] = useState<number>(0);
   const valCancelRef = useRef(false);
 
@@ -607,7 +613,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     setValBusy(true); valCancelRef.current = false; setValNote(null);
     try {
       setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
-      const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }), effBasisMode);
+      if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
+      const cal = freqCal(cfg.freq);
+      const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }), effBasisMode, closesRef.current, cfg.freq);
       closesRef.current = closes; setClosesVersion((v) => v + 1);
       const extraCloses = await loadJudgeSeries(useLegs, (done) => setValProgress({ label: "loading judge series", done, total: useLegs.length * (1 + judgeSeries.length) }), useLegs.length);
       const withHistory = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
@@ -634,14 +642,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         setValProgress({ label: "loading prices", done: 0, total: usable.length });
         const priceMap = new Map<string, TimeValue[]>();
         let pi = 0;
-        await Promise.all(Array.from({ length: 8 }, async () => { for (;;) { const k = pi++; if (k >= usable.length) return; try { priceMap.set(usable[k], (await getMetricSeries(usable[k], "close")).filter((x) => Number.isFinite(x.value) && x.value > 0)); } catch { /* skip */ } setValProgress({ label: "loading prices", done: k + 1, total: usable.length }); } }));
+        await Promise.all(Array.from({ length: 8 }, async () => { for (;;) { const k = pi++; if (k >= usable.length) return; try { priceMap.set(usable[k], await loadPairSeries(usable[k], "close", "ratio", cfg.freq)); } catch { /* skip */ } setValProgress({ label: "loading prices", done: k + 1, total: usable.length }); } }));
         returnSeries = alignPanelTo(panel.dates, buildPanel(usable, priceMap));
       }
       const T = panel.dates.length;
       const warm = cfg.minBars + 60;
-      const all = monthEndIndices(panel.dates).filter((i) => i + 1 >= warm && i + VAL_HORIZONS[0] < T).map((i) => i + 1);
-      const endIdxs = all.slice(-Math.max(6, Math.round(valYears * 12)));
-      if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable month-ends — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
+      const all = rebalanceIndices(panel.dates, cfg.freq).filter((i) => i + 1 >= warm && i + cal.horizons[0] < T).map((i) => i + 1);
+      const endIdxs = all.slice(-Math.max(6, Math.round(valYears * cal.periodsPerYear)));
+      if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable ${cal.rebalanceLabel} — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
       const wantBasis = cfg.basis === "close" ? "close" : "multiple";
       const sets = valAll
         ? JUDGE_PRESETS.filter((p) => p.basis === wantBasis).map((p) => ({ label: p.label, presetId: p.id, specs: p.specs, tau: p.tau, confMin: within ? Math.max(p.confMin, WITHIN_CONF_MIN) : p.confMin }))
@@ -690,26 +698,26 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
           // Rank-average rule: post-pass per rebalance date over that date's votes.
           if (combineCfg.rule === "rankMean" && merged.parts) merged.s = merged.parts.map((pt) => rankMeanFromParts(pt, pairCount(usable.length), set.specs, extra));
-          const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined);
-          const pw = pairWalkForwardEval(panel, merged, VAL_HORIZONS, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP);
+          const wf = walkForwardEval(panel, merged, cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal);
+          const pw = pairWalkForwardEval(panel, merged, cal.horizons, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP, cal);
           // Per-member walk-forward: each judge's own votes (from the kept parts), same aggregation — which member carries the signal.
           const cat = catalogJudges();
           const voterSpecs = set.specs.map((sp, k) => ({ sp, k })).filter(({ sp }) => !isGateSpec(sp, cat));
           const byJudge = merged.parts && voterSpecs.length > 1
             ? voterSpecs.map(({ sp, k }) => ({
               label: getJudge(sp.id, cat)?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign,
-              wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined),
+              wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal),
             }))
             : undefined;
           // Fitted weights: walk-forward ridge of 1M forward returns on the voters' as-of scores (a proposal, applied only on click).
           let fit: ValidationEntry["fit"];
           if (byJudge && merged.parts) {
             const voterIdx = voterSpecs.map(({ k }) => k);
-            const rowsFit = buildFitRows(panel, merged, set.specs.length, voterIdx, cfg.aggregation, set.tau, set.confMin, returnSeries, VAL_HORIZONS[0], within ? valGroups : undefined);
+            const rowsFit = buildFitRows(panel, merged, set.specs.length, voterIdx, cfg.aggregation, set.tau, set.confMin, returnSeries, cal.horizons[0], within ? valGroups : undefined);
             const f = fitMemberWeights(rowsFit, voterIdx.length, 0.1);
             if (f) fit = { ...f, specs: set.specs, voterIdx };
           }
-          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined, byJudge, fit });
+          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, freq: cfg.freq, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined, byJudge, fit });
           setValEntries(entries.slice());
         }
       } finally { pool.terminate(); }
@@ -731,15 +739,18 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (!missing.length) return;
     const basis = result?.basis ?? cfg.basis;
     const spread = (result ? result.basisMode ?? "ratio" : effBasisMode) === "spread";
-    await Promise.all(missing.map(async (s) => { try { closesRef.current.set(s, (await getMetricSeries(s, basis)).filter((p) => Number.isFinite(p.value) && (spread || p.value > 0))); } catch { /* skip */ } }));
+    const freq = result?.freq ?? cfg.freq;
+    await Promise.all(missing.map(async (s) => { try { closesRef.current.set(s, await loadPairSeries(s, basis, spread ? "spread" : "ratio", freq)); } catch { /* skip */ } }));
     setClosesVersion((v) => v + 1);
-  }, [result?.basis, result?.basisMode, cfg.basis, effBasisMode]);
+  }, [result?.basis, result?.basisMode, result?.freq, cfg.basis, cfg.freq, effBasisMode]);
   const detailSpread = (result ? result.basisMode ?? "ratio" : effBasisMode) === "spread";
   useEffect(() => { if (detail) void ensureCloses([detail.a, detail.b]); }, [detail, ensureCloses]);
   const detailData = useMemo(() => {
     if (!detail) return null;
-    const ca = closesRef.current.get(detail.a), cb = closesRef.current.get(detail.b);
-    if (!ca || !cb) return null;
+    const ca0 = closesRef.current.get(detail.a), cb0 = closesRef.current.get(detail.b);
+    if (!ca0 || !cb0) return null;
+    // Hourly runs: the pair charts take business-day keys, so show the session closes of the same 60m series.
+    const ca = sessionCloses(ca0), cb = sessionCloses(cb0);
     const bmap = new Map(cb.map((p) => [p.time, p.value]));
     const ratio: TimeValue[] = [];
     // Pair series = A/B (ratio basis) or A − B (spread basis), exactly what the judges scored.
@@ -1054,13 +1065,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           {within && scopeSkipped.unclassified.length > 0 && <span className="text-amber-400" title={scopeSkipped.unclassified.join(", ")}> · {scopeSkipped.unclassified.length} without a {pairingLevelLabel}</span>}
         </span>
         <div className="h-5 w-px bg-border mx-0.5" />
-        <div className="inline-flex rounded border border-border overflow-hidden h-7" title="Compute frequency">
-          {(["daily", "weekly"] as Frequency[]).map((f) => (
-            <button key={f} onClick={() => patch({ freq: f })} data-testid={`prk-freq-${f}`}
-              className={`px-2 text-xs ${f === "weekly" ? "border-l border-border" : ""} ${cfg.freq === f ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{f === "daily" ? "D" : "W"}</button>
+        <div className="inline-flex rounded border border-border overflow-hidden h-7" title={`Compute frequency — H: 60-minute price bars (≈7 per session; lookbacks and min bars count those bars; Validate rebalances at week-ends over 1W / 1M). D: daily. W: week-end closes.`}>
+          {FREQUENCIES.map((f, fi) => (
+            <button key={f} onClick={() => patch(f === "hourly" && !hourlyBasisOk(cfg.basis) ? { freq: f, basis: "close" } : { freq: f })} data-testid={`prk-freq-${f}`}
+              title={f === "hourly" ? "Hourly: 60-minute price bars (price basis only)" : f === "daily" ? "Daily closes" : "Weekly: last close of each week"}
+              className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${cfg.freq === f ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button>
           ))}
         </div>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1">basis
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title={cfg.freq === "hourly" ? HOURLY_BASIS_NOTE : undefined}>basis
           <MetricPicker
             value={cfg.basis}
             onChange={(m) => patch({ basis: m })}
@@ -1068,6 +1080,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             testId="prk-basis"
             triggerClassName="h-7 text-xs"
             panelClassName="w-[320px]"
+            disabled={cfg.freq === "hourly"}
           />
         </label>
         <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="How the two legs' series become one pair chart. Ratio: x = ln(A/B) — needs positive values (prices, multiples). Spread: x = A − B — for additive metrics (yields, growth, margins; any sign). Auto = spread for %-type metrics, ratio otherwise. Every judge scores x, so both are exactly antisymmetric.">as
@@ -1268,7 +1281,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           {result && derived && (
             <>
               <span className="text-muted-foreground" data-testid="prk-run-meta">
-                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.freq === "daily" ? "D" : "W"} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {result.lastDate} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
+                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {FREQ_LABEL[result.freq] ?? "D"} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate)} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
               </span>
               <span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency" title="1 − cyclic/decided triangles (Kendall's coefficient of consistency)">
                 consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
@@ -1573,7 +1586,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <div className="p-3 space-y-3" data-testid="prk-validate">
             <div className="flex items-center gap-3 flex-wrap text-[11px]">
               <span className="text-muted-foreground max-w-[720px]">
-                Walk-forward: at each month-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next 1M / 3M realised returns. IC = Spearman(score, forward return). Q1−Q5 = mean forward log return of the top fifth minus the bottom fifth. Nothing here peeks.
+                Walk-forward: at each {freqCal(cfg.freq).rebalance}-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next {freqCal(cfg.freq).horizons.map((h) => horizonLabel(h, cfg.freq)).join(" / ")} realised returns{cfg.freq === "hourly" ? " (60-minute bars: 35 ≈ 1 week, 147 ≈ 1 month)" : ""}. IC = Spearman(score, forward return). Q1−Q5 = mean forward log return of the top fifth minus the bottom fifth. Nothing here peeks.
               </span>
               <label className="flex items-center gap-1 text-muted-foreground">years
                 <Input type="number" step="1" min={1} max={15} value={valYears} onChange={(e) => setValYears(Math.max(1, Math.min(15, +e.target.value || 5)))} className="h-7 w-14 text-xs" data-testid="prk-val-years" />
@@ -1586,7 +1599,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               ) : (
                 <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
               )}
-              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {cfg.freq === "daily" ? "D" : "W"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
+              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
               {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
             </div>
@@ -1595,11 +1608,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <thead className="text-[10px] text-muted-foreground bg-card/60"><tr>
                   <th className="text-left px-2 py-1">Judge</th>
                   <th className="text-right px-2">Periods</th>
-                  <th className="text-right px-2">IC 1M</th><th className="text-right px-2">t</th><th className="text-right px-2">Hit</th><th className="text-right px-2">Q1−Q5 1M ann.</th>
-                  <th className="text-right px-2">IC 3M</th><th className="text-right px-2">t</th><th className="text-right px-2">Q1−Q5 3M ann.</th>
-                  <th className="text-right px-2 border-l border-border" title="Pair level: IC of the pair verdicts vs the ratio's forward 1M move">Pair IC 1M</th>
-                  <th className="text-right px-2" title="IC of the excess (pair-only) part of the verdict, 1M; t across month-ends">Excess IC 1M</th><th className="text-right px-2">t</th>
-                  <th className="text-right px-2" title="Top-10 pair book (direct verdict, name-capped), 1M, annualised">Top-10 ann.</th>
+                  <th className="text-right px-2">IC {valH1}</th><th className="text-right px-2">t</th><th className="text-right px-2">Hit</th><th className="text-right px-2">Q1−Q5 {valH1} ann.</th>
+                  <th className="text-right px-2">IC {valH2}</th><th className="text-right px-2">t</th><th className="text-right px-2">Q1−Q5 {valH2} ann.</th>
+                  <th className="text-right px-2 border-l border-border" title={`Pair level: IC of the pair verdicts vs the ratio's forward ${valH1} move`}>Pair IC {valH1}</th>
+                  <th className="text-right px-2" title={`IC of the excess (pair-only) part of the verdict, ${valH1}; t across ${freqCal(valEntries[0]?.freq).rebalanceLabel}`}>Excess IC {valH1}</th><th className="text-right px-2">t</th>
+                  <th className="text-right px-2" title={`Top-10 pair book (direct verdict, name-capped), ${valH1}, annualised`}>Top-10 ann.</th>
                   <th className="text-right px-2" title="Share of verdict variance the name ranking can't reproduce">Excess share</th>
                 </tr></thead>
                 <tbody>
@@ -1641,12 +1654,12 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <div className="border border-border rounded" data-testid="prk-val-result">
                   <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-3 flex-wrap">
                     <b>{en.label}</b>
-                    <span className="text-muted-foreground">{en.n} legs{en.groups ? <> in {en.groups} {en.level} groups (IC on pooled within-group ranks)</> : null} · {wf.rows.length} month-ends ({wf.rows[0]?.date} → {wf.rows[wf.rows.length - 1]?.date}) · {en.basis === "close" ? "price" : en.basis} · τ {en.tau} · conf≥{en.confMin} · {(en.ms / 1000).toFixed(1)}s</span>
+                    <span className="text-muted-foreground">{en.n} legs{en.groups ? <> in {en.groups} {en.level} groups (IC on pooled within-group ranks)</> : null} · {wf.rows.length} {freqCal(en.freq).rebalanceLabel} ({fmtAxisKey(wf.rows[0]?.date ?? "")} → {fmtAxisKey(wf.rows[wf.rows.length - 1]?.date ?? "")}) · {en.basis === "close" ? "price" : en.basis} · τ {en.tau} · conf≥{en.confMin} · {(en.ms / 1000).toFixed(1)}s</span>
                   </div>
                   <div className="grid grid-cols-2 gap-3 p-3">
                     {wf.summaries.map((sm) => (
                       <div key={sm.horizon} className="border border-border/60 rounded p-2 text-[11px]" data-testid={`prk-val-summary-${sm.horizon}`}>
-                        <div className="font-semibold mb-1">{sm.horizon === 21 ? "1 month" : sm.horizon === 63 ? "3 months" : `${sm.horizon} bars`} forward · {sm.periods} periods</div>
+                        <div className="font-semibold mb-1">{horizonLabel(sm.horizon, en.freq, true)} forward · {sm.periods} periods</div>
                         <div className="grid grid-cols-3 gap-x-3 gap-y-1">
                           <div><div className="text-muted-foreground">mean IC</div><div className={`font-mono text-sm ${(sm.meanIc ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(sm.meanIc)}</div></div>
                           <div><div className="text-muted-foreground">IC t-stat</div><div className={`font-mono text-sm ${Math.abs(sm.icT ?? 0) >= 2 ? "text-foreground" : "text-muted-foreground"}`}>{num2(sm.icT)}</div></div>
@@ -1670,7 +1683,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       <div className="px-3 pb-2" data-testid="prk-fit">
                         <div className="text-[11px] flex items-center gap-2 flex-wrap">
                           <b>Fitted weights</b>
-                          <span className="text-muted-foreground">walk-forward ridge (λ {f.lambda}) of 1M forward returns on the voters' as-of scores · {f.rows.toLocaleString()} name-dates over {f.dates} month-ends · fits on earlier dates only:</span>
+                          <span className="text-muted-foreground">walk-forward ridge (λ {f.lambda}) of {horizonLabel(wf.summaries[0].horizon, en.freq)} forward returns on the voters' as-of scores · {f.rows.toLocaleString()} name-dates over {f.dates} {freqCal(en.freq).rebalanceLabel} · fits on earlier dates only:</span>
                           <span className={`font-mono ${good ? "text-emerald-400" : "text-muted-foreground"}`} data-testid="prk-fit-oos">OOS IC {num2(f.oosIc)} (t {num2(f.oosT)}, {f.oosPeriods} periods)</span>
                           <span className="text-muted-foreground">· in-sample {num2(f.inIc)} · composite as run {num2(en.wf.summaries[0].meanIc)}</span>
                           <Button size="sm" variant={good ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={apply} data-testid="prk-fit-apply" title="Replace the voters' weights / signs with the fitted proposal (becomes a Custom composite). A suggestion — read the OOS IC first.">Apply to composite</Button>
@@ -1692,8 +1705,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       <table className="text-[11px] w-full">
                         <thead className="text-[10px] text-muted-foreground"><tr>
                           <th className="text-left pr-2 py-0.5">Judge</th><th className="text-left pr-2">Series</th><th className="text-right pr-2">w</th>
-                          <th className="text-right pr-2">IC 1M</th><th className="text-right pr-2">t</th><th className="text-right pr-2">IC &gt; 0</th><th className="text-right pr-2">Q1−Q5 1M</th>
-                          <th className="text-right pr-2">IC 3M</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Q1−Q5 3M</th>
+                          <th className="text-right pr-2">IC {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right pr-2">t</th><th className="text-right pr-2">IC &gt; 0</th><th className="text-right pr-2">Q1−Q5 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th>
+                          <th className="text-right pr-2">IC {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Q1−Q5 {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th>
                         </tr></thead>
                         <tbody>
                           {[{ label: `Composite (${en.label})`, series: null as string | null, weight: null as number | null, sign: 1 as 1 | -1, wf: en.wf, composite: true }, ...en.byJudge.map((j) => ({ ...j, composite: false }))].map((j, k) => {
@@ -1714,18 +1727,18 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       </table>
                     </div>
                   )}
-                  <div className="px-3 pb-2 text-[10px] text-muted-foreground">Cumulative top-minus-bottom quintile spread, 1M horizon, each month-end (log return, not compounded)</div>
+                  <div className="px-3 pb-2 text-[10px] text-muted-foreground">Cumulative top-minus-bottom quintile spread, {horizonLabel(wf.summaries[0].horizon, en.freq)} horizon, each {freqCal(en.freq).rebalance}-end (log return, not compounded)</div>
                   <div className="px-3 pb-3"><svg width={W} height={H} className="block" data-testid="prk-val-spark">
                     <line x1={0} x2={W} y1={sy(0)} y2={sy(0)} stroke="rgba(148,163,184,0.35)" strokeDasharray="3 3" />
                     <path d={path} fill="none" stroke={cum[cum.length - 1] >= 0 ? "#10b981" : "#f43f5e"} strokeWidth={1.5} />
                   </svg></div>
-                  {en.pw && <PairLevelValidation pw={en.pw} />}
+                  {en.pw && <PairLevelValidation pw={en.pw} freq={en.freq} />}
                   <div className="max-h-[360px] overflow-auto border-t border-border">
                     <table className="w-full text-[11px]">
                       <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground"><tr>
                         <th className="text-left px-2 py-1">Rebalance</th><th className="text-right px-2">n</th>
-                        <th className="text-right px-2">IC 1M</th><th className="text-right px-2">Q1 1M</th><th className="text-right px-2">Q5 1M</th><th className="text-right px-2">Q1−Q5 1M</th>
-                        <th className="text-right px-2">IC 3M</th><th className="text-right px-2">Q1−Q5 3M</th>
+                        <th className="text-right px-2">IC {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right px-2">Q1 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right px-2">Q5 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right px-2">Q1−Q5 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th>
+                        <th className="text-right px-2">IC {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th><th className="text-right px-2">Q1−Q5 {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th>
                       </tr></thead>
                       <tbody>
                         {wf.rows.slice().reverse().map((row) => (
@@ -1888,7 +1901,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               <PairDetailCharts
                 ratioSeries={detailData.ratio}
                 zScoreSeries={detailData.z}
-                ratioTitle={`${detailSpread ? "Spread" : "Ratio"}: ${detail.a} ${detailSpread ? "−" : "/"} ${detail.b} — ${result?.basis === "close" || !result ? "Price" : result.basis} (${detailData.ratio.length} pts)`}
+                ratioTitle={`${detailSpread ? "Spread" : "Ratio"}: ${detail.a} ${detailSpread ? "−" : "/"} ${detail.b} — ${result?.basis === "close" || !result ? "Price" : result.basis}${(result?.freq ?? cfg.freq) === "hourly" ? " · hourly run, session closes" : ""} (${detailData.ratio.length} pts)`}
                 zScoreTitle={`${detailSpread ? "Spread" : "Ratio"} Z (expanding, sample σ)`}
                 indicatorsMap={detailIndicators}
                 onChangeIndicatorsMap={setDetailIndicators}

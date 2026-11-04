@@ -1,7 +1,7 @@
 // Pair-level walk-forward readout for the Pair Rank Validate tab (Pair Book, Phase 0).
 // Answers: do the pair verdicts themselves predict the ratio's forward move, and
 // does the part the name ranking can't express ("excess") carry anything?
-import type { PairWFResult, PairSignal, PairStat } from "@/lib/pairRank";
+import { horizonLabel, freqCal, type PairWFResult, type PairSignal, type PairStat, type Frequency } from "@/lib/pairRank";
 
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const pct2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
@@ -18,9 +18,7 @@ const SIGNAL_HINT: Record<PairSignal, string> = {
 const SIGNAL_COLOR: Record<PairSignal, string> = { direct: "#60a5fa", implied: "#a78bfa", excess: "#f59e0b" };
 const SIGNALS: PairSignal[] = ["direct", "implied", "excess"];
 
-function horizonLabel(h: number) { return h === 21 ? "1M" : h === 63 ? "3M" : `${h}b`; }
-
-export function PairLevelValidation({ pw }: { pw: PairWFResult }) {
+export function PairLevelValidation({ pw, freq }: { pw: PairWFResult; freq?: Frequency }) {
   const s1 = pw.summaries[0];
   const W = 520, H = 90;
   const paths = SIGNALS.map((sg) => ({ sg, cum: s1.top[sg][0].cum }));
@@ -35,7 +33,7 @@ export function PairLevelValidation({ pw }: { pw: PairWFResult }) {
       <div className="px-3 py-2 text-[11px] flex items-center gap-3 flex-wrap">
         <b>Pair level</b>
         <span className="text-muted-foreground">
-          each decided pair traded as a ratio; forward return = Δlog(A/B) · ~{Math.round(pw.meanDecided)} decided pairs per month-end · top-K books cap each name at {pw.nameCap} · t across month-ends (t<sub>NW</sub> adjusts overlapping 3M windows)
+          each decided pair traded as a ratio; forward return = Δlog(A/B) · ~{Math.round(pw.meanDecided)} decided pairs per {freqCal(freq).rebalance}-end · top-K books cap each name at {pw.nameCap} · t across {freqCal(freq).rebalanceLabel} (t<sub>NW</sub> adjusts overlapping {horizonLabel(pw.summaries[pw.summaries.length - 1]?.horizon ?? 0, freq)} windows)
         </span>
         <span className="ml-auto" data-testid="prk-val-excess-share" title="Share of verdict variance (conf-weighted, atanh space) that one score per name cannot reproduce. ≈0 → the pair list is just the name ranking restated.">
           excess share <b className={share !== null && share < 0.05 ? "text-muted-foreground" : "text-amber-300"}>{pct1(share)}</b>
@@ -49,7 +47,7 @@ export function PairLevelValidation({ pw }: { pw: PairWFResult }) {
       <div className="grid grid-cols-2 gap-3 px-3 pb-2">
         {pw.summaries.map((sm) => (
           <div key={sm.horizon} className="border border-border/60 rounded text-[11px]" data-testid={`prk-val-pairs-${sm.horizon}`}>
-            <div className="px-2 py-1 font-semibold border-b border-border/40">{sm.horizon === 21 ? "1 month" : sm.horizon === 63 ? "3 months" : `${sm.horizon} bars`} forward · {sm.ic.direct.periods} periods{sm.nwLag ? ` · NW lag ${sm.nwLag}` : ""}</div>
+            <div className="px-2 py-1 font-semibold border-b border-border/40">{horizonLabel(sm.horizon, freq, true)} forward · {sm.ic.direct.periods} periods{sm.nwLag ? ` · NW lag ${sm.nwLag}` : ""}</div>
             <table className="w-full">
               <thead className="text-[10px] text-muted-foreground"><tr>
                 <th className="text-left px-2 py-0.5">Signal</th>
@@ -67,7 +65,7 @@ export function PairLevelValidation({ pw }: { pw: PairWFResult }) {
                       <td className={`text-right px-1 ${tStrong(ic.t)}`}>{num2(ic.t)}</td>
                       <td className={`text-right px-1 ${tStrong(ic.tNW)}`}>{num2(ic.tNW)}</td>
                       <td className="text-right px-1">{pct1(ic.hit)}</td>
-                      {sm.top[sg].map((b) => <td key={b.k} className={`text-right px-1 ${tone(b.ann)}`} title={`${pct2(b.mean)} per ${horizonLabel(sm.horizon)} period · hit ${pct1(b.hit)} · ${b.periods} periods`}>{pct1(b.ann)}</td>)}
+                      {sm.top[sg].map((b) => <td key={b.k} className={`text-right px-1 ${tone(b.ann)}`} title={`${pct2(b.mean)} per ${horizonLabel(sm.horizon, freq)} period · hit ${pct1(b.hit)} · ${b.periods} periods`}>{pct1(b.ann)}</td>)}
                       {sm.top[sg].map((b) => <td key={`t${b.k}`} className={`text-right px-1 ${tStrong(b.tNW)}`}>{num2(b.tNW)}</td>)}
                     </tr>
                   );
@@ -78,7 +76,7 @@ export function PairLevelValidation({ pw }: { pw: PairWFResult }) {
         ))}
       </div>
       <div className="px-3 pb-1 text-[10px] text-muted-foreground flex items-center gap-3">
-        Cumulative top-{pw.topKs[0]} pair book, 1M horizon (log, not compounded)
+        Cumulative top-{pw.topKs[0]} pair book, {horizonLabel(pw.summaries[0]?.horizon ?? 0, freq)} horizon (log, not compounded)
         {SIGNALS.map((sg) => <span key={sg} className="flex items-center gap-1"><span className="inline-block w-3 h-0.5" style={{ background: SIGNAL_COLOR[sg] }} />{SIGNAL_LABEL[sg]}</span>)}
       </div>
       <div className="px-3 pb-3"><svg width={W} height={H} className="block" data-testid="prk-val-pairs-spark">

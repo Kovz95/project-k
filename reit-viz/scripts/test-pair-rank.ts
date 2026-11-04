@@ -8,6 +8,7 @@ import {
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate, isGateSpec, rankMeanFromParts, setMatrixFromPairs, DEFAULT_COMBINE,
   decayedEventSeries, EARNINGS_DRIFT_METRIC, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, ridgeSolve,
+  FREQ_CAL, freqCal, horizonLabel, intradayTimeKey, isIntradayAxis, alignDailyToIntraday, weekEndIndices, rebalanceIndices,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -708,6 +709,61 @@ console.log("21. fitted weights (C4b): walk-forward ridge finds the member that 
   check(fr.length > 100 && fr.every((row) => row.x.length === 2), `fit rows from kept parts: ${fr.length} name-dates × 2 voters (gate excluded)`);
   const f2 = fitMemberWeights(fr, 2, 0.1)!;
   check(!!f2 && f2.signs[0] === 1 && f2.weights[0] === 1 && f2.signs[1] === -1, `on drifting walks: momentum keeps weight 1 / sign +, the fade member is proposed flipped (raw ${f2.raw.map((v) => v.toExponential(1)).join(", ")})`);
+}
+
+console.log("22. hourly frequency: 60m bars score as-is, daily judge series carry forward without look-ahead, week-end validation calendar");
+{
+  // Two sessions × 7 slots (09:30 … 15:30 ET = 14:30 … 20:30 UTC in winter), then a Monday.
+  const slots = [14, 15, 16, 17, 18, 19, 20].map((h) => `T${String(h).padStart(2, "0")}:30`);
+  const sessions = ["2026-01-08", "2026-01-09", "2026-01-12"];
+  const dates = sessions.flatMap((d) => slots.map((sl) => d + sl));
+  check(isIntradayAxis(dates) && !isIntradayAxis(["2026-01-08"]), "intraday axis detected by key length");
+  check(intradayTimeKey(Date.UTC(2026, 0, 8, 14, 30) / 1000) === "2026-01-08T14:30", `intradayTimeKey → ${intradayTimeKey(Date.UTC(2026, 0, 8, 14, 30) / 1000)}`);
+  check([...dates].sort().join() === dates.join(), "hourly keys sort chronologically as strings");
+  // Kernel: hourly = every aligned bar (same path as daily); weekly still collapses by the key's date part.
+  const a = Float64Array.from(dates.map((_, i) => i)), b = new Float64Array(dates.length);
+  const hourly = alignedLogRatio(a, b, null);
+  const weekly = alignedLogRatio(a, b, Int32Array.from(dates, weekKey));
+  check(hourly.length === dates.length, `hourly keeps all ${hourly.length} bars`);
+  check(weekly.length === 2 && weekly[0] === 13 && weekly[1] === 20, `weekKey on hourly keys collapses to week-ends: [${Array.from(weekly)}]`);
+  check(monthEndIndices(dates).length === 1 && monthEndIndices(dates)[0] === dates.length - 1, "monthEndIndices works on hourly keys");
+  const we = weekEndIndices(dates);
+  check(we.length === 2 && we[0] === 13 && we[1] === 20, `weekEndIndices → last bar of each week [${we}]`);
+  check(rebalanceIndices(dates, "hourly").join() === we.join() && rebalanceIndices(dates, "daily").join() === monthEndIndices(dates).join(), "rebalanceIndices follows the frequency calendar");
+  // Carry-forward: a daily point dated D is visible from the FIRST bar of the next session, never during D.
+  const daily = buildPanel(["X"], new Map([["X", [{ time: "2026-01-07", value: 10 }, { time: "2026-01-08", value: 20 }, { time: "2026-01-09", value: 30 }]]]), false);
+  const al = alignDailyToIntraday(dates, daily)[0];
+  check(al[0] === 10 && al[6] === 10, "during Jan 8 the bars see Jan 7's value (Jan 8 not yet printed)");
+  check(al[7] === 20 && al[13] === 20, "Jan 9's bars see Jan 8's value");
+  check(al[14] === 30 && al[20] === 30, "Jan 12's bars see Jan 9's value");
+  const none = alignDailyToIntraday(dates, buildPanel(["X"], new Map([["X", [{ time: "2026-01-09", value: 1 }]]]), false))[0];
+  check(Number.isNaN(none[0]) && Number.isNaN(none[13]) && none[14] === 1, "NaN until the first daily point is strictly in the past");
+  // extraPanelsFor picks the carry-forward alignment automatically on an intraday axis.
+  const ex = extraPanelsFor(["X"], dates, new Map([["m", { series: { metric: "m", mode: "spread" as const }, closes: new Map([["X", [{ time: "2026-01-08", value: 5 }]]]) }]]));
+  check(Number.isNaN(ex["m"][0][0]) && ex["m"][0][7] === 5, "extraPanelsFor carries daily judge series onto the hourly axis");
+  // Calendar + labels.
+  const h = freqCal("hourly");
+  check(h.rebalance === "week" && h.horizons[0] === 35 && h.horizons[1] === 147 && h.stepBars === 35 && h.barsPerYear === 252 * 7, "hourly calendar: week-ends, 1W / 1M horizons, 7 bars a session");
+  check(freqCal("daily").horizons[0] === 21 && freqCal("weekly").horizons[1] === 63 && FREQ_CAL.weekly.rebalance === "month", "daily / weekly keep the month-end 1M / 3M calendar");
+  check(horizonLabel(35, "hourly") === "1W" && horizonLabel(147, "hourly", true) === "1 month" && horizonLabel(21) === "1M" && horizonLabel(21, "hourly") === "21b", "horizon labels follow the frequency");
+  // Walk-forward annualisation scales with the calendar (same rows, hourly bars → ×7 per year).
+  const legs = ["A", "B", "C", "D", "E", "F"]; const n = legs.length;
+  const T = 7 * 5 * 30; // 30 weeks of hourly bars
+  const hd: string[] = []; { let d = Date.UTC(2025, 0, 6); while (hd.length < T) { const dow = new Date(d).getUTCDay(); if (dow >= 1 && dow <= 5) for (const sl of slots) hd.push(new Date(d).toISOString().slice(0, 10) + sl); d += 86400000; } }
+  const closes = new Map(legs.map((l, i) => [l, hd.map((t, k) => ({ time: t, value: Math.exp(randomWalk(T, 500 + i, (i - 2.5) * 0.0004, 0.004)[k]) }))]));
+  const panel = buildPanel(legs, closes);
+  const preset = JUDGE_PRESETS[0];
+  const ends = rebalanceIndices(panel.dates, "hourly").filter((i) => i + 1 >= 200 && i + 35 < T).map((i) => i + 1);
+  const val = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs: preset.specs, n, minBars: 126, freq: "hourly", endIdxs: ends });
+  const wfD = walkForwardEval(panel, val, h.horizons, "mean", preset.tau, preset.confMin);
+  const wfH = walkForwardEval(panel, val, h.horizons, "mean", preset.tau, preset.confMin, panel.series, undefined, h);
+  check(wfH.rows.length === ends.length && wfH.rows.length >= 6, `${wfH.rows.length} week-end rebalances scored`);
+  check(wfH.summaries[0].meanIc === wfD.summaries[0].meanIc, "IC does not depend on the calendar");
+  const r = (wfH.summaries[0].annSpread ?? 0) / (wfD.summaries[0].annSpread ?? 1);
+  check(Math.abs(r - 7) < 1e-9, `annualised spread scales by bars-per-year (hourly/daily = ${r.toFixed(3)})`);
+  const pwH = pairWalkForwardEval(panel, val, h.horizons, preset.tau, preset.confMin, panel.series, [5], 2, h);
+  check(pwH.summaries[1].nwLag === Math.round(147 / 35) - 1 && pwH.summaries[0].nwLag === 0, `NW lag from the step: [${pwH.summaries.map((x) => x.nwLag)}]`);
+  check(wfH.summaries.every((sm) => sm.cumSpread.length === wfH.rows.length), "cumulative path has one point per rebalance");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
