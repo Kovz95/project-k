@@ -10,8 +10,8 @@ import { catalogJudges, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
   buildPanel, pairCount, scorePairChunk, applyOverrides, aggregate, aggregateGrouped, orderByScore, judgeHash, scopeHash,
   partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN, basisKey, distinctJudgeSeries, judgeSeriesKey, extraPanelsFor,
-  rankMeanFromParts, setMatrixFromPairs,
-  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode, type JudgeSeries, type CombineCfg,
+  rankMeanFromParts, setMatrixFromPairs, sortRungs, rungSpecs, combineRungs,
+  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode, type JudgeSeries, type CombineCfg, type LadderCfg,
 } from "@/lib/pairRank";
 
 /** Same key the page syncs overrides under (scope hash : judge hash → overrides). */
@@ -23,6 +23,10 @@ export interface PairRankRunCfg {
   basisMode?: BasisMode;
   /** Combination rule (plan C3); absent = weighted mean. */
   combine?: CombineCfg;
+  /** Top-down ladder (docs/pair-rank-mtf-plan.md L4): rungs + rule (+ per-rung presets); `freq` is then ignored. */
+  ladder?: LadderCfg;
+  /** Weekly / monthly: include the forming period (default false = closed bars only). */
+  partial?: boolean;
 }
 
 /** A within-group alert stores its groups resolved at creation time (like `legs`). */
@@ -30,28 +34,39 @@ export interface PairRankAlertGroup { label: string; legs: string[] }
 
 export interface PairRankOrderResult {
   order: string[]; scores: number[]; dropped: string[]; lastDate: string;
+  /** Ladder run: mean rungs agreeing with the top over each name's top-decided pairs, and the rung count. */
+  aligned?: Record<string, number>; rungCount?: number;
   /** Within-group run: one ranking per group (label order). */
   groups?: Array<{ label: string; order: string[]; scores: number[] }>;
 }
 
 export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, specs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
   const spread = cfg.basisMode === "spread";
-  if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
-  const closes = new Map<string, TimeValue[]>();
-  // Hourly specs read 60m price bars (lib/pairRankSeries); daily/weekly the metric series.
-  for (const leg of legs) {
-    try { closes.set(leg, await loadPairSeries(leg, cfg.basis, spread ? "spread" : "ratio", cfg.freq ?? "daily")); } catch { /* skip leg */ }
-  }
-  // Judges with their own series (plan C0): one closes map per distinct (metric, mode).
+  // Ladder (L4): one tournament per rung, combined top-down — same kernel as the page.
+  const lad: LadderCfg | null = cfg.ladder && sortRungs(cfg.ladder.rungs).length >= 2 ? { ...cfg.ladder, rungs: sortRungs(cfg.ladder.rungs) } : null;
+  const rungs: Frequency[] = lad ? lad.rungs : [cfg.freq ?? "daily"];
+  const needH = rungs.includes("hourly"), needD = rungs.some((f) => f !== "hourly");
+  if (needH && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
+  const load = async (freq: Frequency) => {
+    const m = new Map<string, TimeValue[]>();
+    for (const leg of legs) { try { m.set(leg, await loadPairSeries(leg, cfg.basis, spread ? "spread" : "ratio", freq)); } catch { /* skip leg */ } }
+    return m;
+  };
+  // D / W / M rungs read the daily feed (W / M collapse in the kernel); the H rung reads 60m bars.
+  const closesD = needD ? await load("daily") : null;
+  const closesH = needH ? await load("hourly") : null;
+  const closes = closesD ?? closesH!;
+  // Judges with their own series (plan C0): one closes map per distinct (metric, mode), across every rung's judges.
+  const allSpecs = rungs.flatMap((f) => rungSpecs(lad, f, specs));
   const extraCloses = new Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>();
-  for (const sr of distinctJudgeSeries(specs)) {
+  for (const sr of distinctJudgeSeries(allSpecs)) {
     const m = new Map<string, TimeValue[]>();
     for (const leg of legs) {
       try { m.set(leg, (await getMetricSeries(leg, sr.metric)).filter((p) => Number.isFinite(p.value) && (sr.mode === "spread" || p.value > 0))); } catch { /* skip leg */ }
     }
     extraCloses.set(judgeSeriesKey(sr), { series: sr, closes: m });
   }
-  const withHistory = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
+  const withHistory = legs.filter((l) => (!closesD || (closesD.get(l)?.length ?? 0) >= cfg.minBars) && (!closesH || (closesH.get(l)?.length ?? 0) >= cfg.minBars));
   const dropped = legs.filter((l) => !withHistory.includes(l));
   // Same group discipline as the page's run: one tournament per group
   // (all-pairs = one group over every leg), re-partitioned after the history
@@ -71,29 +86,43 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
     groups = [{ label: "", idx: usable.map((_, i) => i) }];
   }
   const n = usable.length;
-  const extra = specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
-  const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes, !spread));
-  const parts = groups.map((g, gi) => {
-    const panel = panels[gi]; const ng = g.idx.length;
-    const gl = g.idx.map((i) => usable[i]);
-    const extraPanels = extraCloses.size ? extraPanelsFor(gl, panel.dates, extraCloses) : undefined;
-    return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, panels: extraPanels, specs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: cfg.freq, combine: cfg.combine }, extra)] };
+  const extra = allSpecs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+  const effConfMin = within ? Math.max(cfg.confMin, WITHIN_CONF_MIN) : cfg.confMin;
+  const today = new Date().toISOString().slice(0, 10);
+  const panelsD = closesD ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesD, !spread)) : null;
+  const panelsH = closesH ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesH, !spread)) : null;
+  const matrices = rungs.map((f) => {
+    const rs = rungSpecs(lad, f, specs);
+    const parts = groups.map((g, gi) => {
+      const panel = (f === "hourly" ? panelsH! : panelsD!)[gi]; const ng = g.idx.length;
+      const gl = g.idx.map((i) => usable[i]);
+      const extraPanels = extraCloses.size ? extraPanelsFor(gl, panel.dates, extraCloses) : undefined;
+      return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, panels: extraPanels, specs: rs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: cfg.combine }, extra)] };
+    });
+    const st = stitchGroupChunks(n, rs.length, parts);
+    if (cfg.combine?.rule === "rankMean") setMatrixFromPairs(st.m, rankMeanFromParts(st.parts, pairCount(n), rs, extra));
+    return st.m;
   });
-  const st = stitchGroupChunks(n, specs.length, parts);
-  const m = st.m;
-  if (cfg.combine?.rule === "rankMean") setMatrixFromPairs(m, rankMeanFromParts(st.parts, pairCount(n), specs, extra));
+  const ladRes = lad ? combineRungs(matrices, lad.rule, cfg.tau, effConfMin) : null;
+  const m = ladRes ? ladRes.m : matrices[0];
+  let aligned: Record<string, number> | undefined;
+  if (ladRes) {
+    aligned = {};
+    for (let i = 0; i < n; i++) { let sum = 0, cnt = 0; for (let j = 0; j < n; j++) { if (i === j) continue; const a = ladRes.align[i * n + j]; if (a > 0) { sum += a; cnt++; } } if (cnt) aligned[usable[i]] = sum / cnt; }
+  }
   const all = (await loadServerPref<Record<string, Override[]>>(PAIR_RANK_OVERRIDES_KEY)) ?? {};
-  const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, cfg.freq, basisKey(cfg.basis, spread ? "spread" : "ratio"), cfg.minBars, cfg.combine)}`] ?? [];
+  const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, rungs[0], basisKey(cfg.basis, spread ? "spread" : "ratio"), cfg.minBars, cfg.combine, lad, cfg.partial)}`] ?? [];
   const matrix = applyOverrides(m, usable, overrides);
-  const lastDate = panels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
+  const lastDate = [...(panelsD ?? []), ...(panelsH ?? [])].reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
+  const meta = { dropped, lastDate, ...(ladRes ? { aligned, rungCount: rungs.length } : {}) };
   if (within) {
-    const ga = aggregateGrouped(matrix, groups, usable, cfg.aggregation, cfg.tau, Math.max(cfg.confMin, WITHIN_CONF_MIN));
+    const ga = aggregateGrouped(matrix, groups, usable, cfg.aggregation, cfg.tau, effConfMin);
     return {
-      order: ga.order.map((i) => usable[i]), scores: ga.order.map((i) => ga.scores[i]), dropped, lastDate,
+      order: ga.order.map((i) => usable[i]), scores: ga.order.map((i) => ga.scores[i]), ...meta,
       groups: groups.map((g, gi) => ({ label: g.label, order: ga.groupOrders[gi].map((i) => usable[i]), scores: ga.groupOrders[gi].map((i) => ga.scores[i]) })),
     };
   }
   const scores = aggregate(matrix, cfg.aggregation, cfg.tau, cfg.confMin);
   const orderIdx = orderByScore(scores, usable);
-  return { order: orderIdx.map((i) => usable[i]), scores: orderIdx.map((i) => scores[i]), dropped, lastDate };
+  return { order: orderIdx.map((i) => usable[i]), scores: orderIdx.map((i) => scores[i]), ...meta };
 }

@@ -41,6 +41,7 @@ import {
   rebalanceIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval, FREQUENCIES, FREQ_LABEL, freqCal, horizonLabel,
   RUNG_ORDER, LADDER_RULES, DEFAULT_LADDER, sortRungs, ladderLabel, combineRungs, type LadderCfg, type LadderRule,
   combineValidateRungs, hourlyEndIdxFor, alignmentBuckets, ALIGN_BUCKETS, type AlignBucketResult,
+  rungSpecs, ladderPresetLabel, classicPresets, PRESET_SHORT,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
   COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
@@ -305,7 +306,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const effLadder: LadderCfg | null = useMemo(() => {
     if (cfg.mode !== "ladder") return null;
     const rungs = sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs);
-    return rungs.length >= 2 ? { rungs, rule: cfg.ladder?.rule ?? "ladder" } : null;
+    return rungs.length >= 2 ? { rungs, rule: cfg.ladder?.rule ?? "ladder", ...(cfg.ladder?.presets ? { presets: cfg.ladder.presets } : {}) } : null;
   }, [cfg.mode, cfg.ladder]);
   /** Frequency the run is keyed under: the top rung of a ladder, else the single frequency. */
   const effFreq: Frequency = effLadder ? effLadder.rungs[0] : cfg.freq;
@@ -500,7 +501,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // ── Run ──────────────────────────────────────────────────────────────────
   // Judges with their own series: one closes map per distinct (metric, mode), cached across runs.
   const extraClosesRef = useRef<Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>>(new Map());
-  const judgeSeries = useMemo(() => distinctJudgeSeries(activeSpecs), [activeSpecs]);
+  const judgeSeries = useMemo(() => distinctJudgeSeries(effLadder ? effLadder.rungs.flatMap((f) => rungSpecs(effLadder, f, activeSpecs)) : activeSpecs), [activeSpecs, effLadder]);
   const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void, mode: BasisMode = "ratio", cache: Map<string, TimeValue[]> = closesRef.current, freq: Frequency = "daily") => {
     const map = new Map<string, TimeValue[]>();
     const cacheKey = `${basis}|${mode}|${freq}`;
@@ -583,8 +584,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         skipped = undefined;
       }
       const n = usable.length; const P = groupPairCount(groups);
-      const specs = activeSpecs;
-      const extra = specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+      // Plan L4: a rung may score with its own preset (e.g. W trend + H pullback); the top rung's judges are the result's.
+      const specsFor = (f: Frequency) => rungSpecs(effLadder, f, activeSpecs);
+      const specs = specsFor(rungs[0]);
+      const extra = rungs.flatMap(specsFor).some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
       const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
       // One sub-panel per group PER FEED; jobs are per-group × per-rung pair ranges sized so the pool stays busy.
       const panelsD = closesD ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesD, effBasisMode !== "spread")) : null;
@@ -608,7 +611,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           const job = jobs[next++];
           if (!job) return;
           const f = rungs[job.r]; const panel = panelFor(f, job.g);
-          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraFor(f, job.g), specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg };
+          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraFor(f, job.g), specs: specsFor(f), start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg };
           const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
           if (r) chunksBy[job.r][job.g].push(r);
           done += job.end - job.start;
@@ -619,8 +622,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       pool.terminate();
       if (cancelRef.current) { setNote("Cancelled."); return; }
       // Stitch each rung into its own N×N; rank-average rule is a per-rung post-pass.
-      const sts = rungs.map((_, r) => stitchGroupChunks(n, specs.length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[r][gi] }))));
-      if (combineCfg.rule === "rankMean") sts.forEach((st) => setMatrixFromPairs(st.m, rankMeanFromParts(st.parts, P, specs, extra)));
+      const sts = rungs.map((f, r) => stitchGroupChunks(n, specsFor(f).length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[r][gi] }))));
+      if (combineCfg.rule === "rankMean") sts.forEach((st, r) => setMatrixFromPairs(st.m, rankMeanFromParts(st.parts, P, specsFor(rungs[r]), extra)));
       const st = sts[0];
       // Ladder: combine top-down; parts / whys / bars reported are the TOP rung's (judge ranks read the top rung).
       const lad = effLadder ? combineRungs(sts.map((x) => x.m), effLadder.rule, cfg.tau, effConfMin) : null;
@@ -740,8 +743,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable ${cal.rebalanceLabel} — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
     // The H rung scores as-of the same dates on its own axis: every bar of the as-of session in, the next session out.
     const endIdxsH = panelH ? endIdxs.map((e) => hourlyEndIdxFor(panelH.dates, panel.dates[e - 1])) : null;
-    const specs = activeSpecs;
-    const extra = specs.some((sp) => sp.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+    const specsFor = (f: Frequency) => rungSpecs(lad, f, activeSpecs);
+    const extra = rungs.flatMap(specsFor).some((sp) => sp.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
     const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
     const entries: ValidationEntry[] = [];
     const t0 = performance.now();
@@ -766,7 +769,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             const k = nextJob++; const job = jobs[k];
             if (!job) return;
             const panelsFor = ex ? Object.fromEntries(Object.entries(ex).map(([key, arrs]) => [key, job.g.idx.map((i) => arrs[i])])) : undefined;
-            const payload: ValidatePayload = { dates: pnl.dates, series: job.g.idx.map((i) => pnl.series[i]), panels: panelsFor, specs, n: job.g.idx.length, minBars: cfg.minBars, freq: f, partial: false, endIdxs: job.slice, keepParts: combineCfg.rule === "rankMean", combine: combineCfg };
+            const payload: ValidatePayload = { dates: pnl.dates, series: job.g.idx.map((i) => pnl.series[i]), panels: panelsFor, specs: specsFor(f), n: job.g.idx.length, minBars: cfg.minBars, freq: f, partial: false, endIdxs: job.slice, keepParts: combineCfg.rule === "rankMean", combine: combineCfg };
             const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
             outs.push({ gi: job.gi, r: r ?? null });
           }
@@ -782,7 +785,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         };
         const perGroup = valGroups.map((g, gi) => ({ idx: g.idx, val: mergeDates(outs.filter((x) => x.gi === gi).map((x) => x.r)) }));
         const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
-        if (combineCfg.rule === "rankMean" && merged.parts) merged.s = merged.parts.map((pt) => rankMeanFromParts(pt, pairCount(usable.length), specs, extra));
+        if (combineCfg.rule === "rankMean" && merged.parts) merged.s = merged.parts.map((pt) => rankMeanFromParts(pt, pairCount(usable.length), specsFor(f), extra));
         // Re-key the H rung onto the daily rebalance indices so every rung lines up on the return axis.
         if (useH) merged.endIdxs = endIdxs.slice();
         rungVals.push(merged);
@@ -796,11 +799,12 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         ladder: ladderMeta, buckets,
       });
       // The chosen rule first (with alignment buckets), the other rules, then each rung alone.
-      const lab = ladderLabel(lad);
+      const pl = ladderPresetLabel(lad);
+      const lab = ladderLabel(lad) + (pl ? ` (${pl})` : "");
       const chosen = combineValidateRungs(rungVals, lad.rule, cfg.tau, effConfMin);
       entries.push(mkEntry(`${lab} ${lad.rule}`, chosen.val, { label: lab, rule: lad.rule, rungs }, alignmentBuckets(panel, chosen, cal.horizons, returnSeries, rungs.length)));
       for (const r of LADDER_RULES) if (r.value !== lad.rule) entries.push(mkEntry(`${lab} ${r.value}`, combineValidateRungs(rungVals, r.value, cfg.tau, effConfMin).val, { label: lab, rule: r.value, rungs }));
-      rungs.forEach((f, k) => entries.push(mkEntry(`${FREQ_LABEL[f]} alone`, rungVals[k], { label: FREQ_LABEL[f], rule: null, rungs: [f] })));
+      rungs.forEach((f, k) => { const id = lad.presets?.[f]; entries.push(mkEntry(`${FREQ_LABEL[f]} alone${id && id !== "run" ? ` (${PRESET_SHORT[id] ?? id})` : ""}`, rungVals[k], { label: FREQ_LABEL[f], rule: null, rungs: [f] })); });
       setValEntries(entries.slice());
     } finally { pool.terminate(); }
     setValOpen(0);
@@ -1309,6 +1313,22 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               title={LADDER_RULES.map((r) => `${r.label}: ${r.hint}`).join("\n")}>
               {LADDER_RULES.map((r) => <option key={r.value} value={r.value} title={r.hint}>{r.label}</option>)}
             </select>
+            {/* Plan L4: each rung may score with its own preset; the classic setup is top = trend, lowest = fade (pullback). */}
+            <div className="inline-flex items-center gap-1" data-testid="prk-rung-presets" title="Judges per rung: the run's own judges ('run') or a preset. Classic: ride the top rung's trend, enter on the lowest rung's pullback (use the Confluence rule so the pullback vote only counts WITH the trend).">
+              {sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs).map((f) => (
+                <label key={f} className="text-[11px] text-muted-foreground flex items-center gap-0.5">{FREQ_LABEL[f]}
+                  <select value={cfg.ladder?.presets?.[f] ?? "run"} data-testid={`prk-rung-preset-${f}`}
+                    onChange={(e) => { const presets = { ...(cfg.ladder?.presets ?? {}) }; if (e.target.value === "run") delete presets[f]; else presets[f] = e.target.value; patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), presets } }); }}
+                    className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[120px]">
+                    <option value="run">run judges</option>
+                    {JUDGE_PRESETS.filter((p) => p.basis === (cfg.basis === "close" ? "close" : "multiple")).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </label>
+              ))}
+              <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" data-testid="prk-ladder-classic"
+                title="Top rung: Ride relative strength · lowest rung: Fade the extreme · rule: Confluence"
+                onClick={() => { const rungs = sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs); patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), rungs, rule: "confluence", presets: classicPresets(rungs) } }); }}>trend ▸ pullback</Button>
+            </div>
           </>
         )}
         {usesPeriods && (
@@ -1371,21 +1391,21 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
             getSpec={() => {
               if (!canRun) return { error: within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope." };
-              if (effLadder) return { error: "Ladder alerts arrive in phase L4 — switch to Single to create an alert." };
-              const runCfg = { aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin, freq: cfg.freq, basis: cfg.basis, basisMode: effBasisMode, minBars: cfg.minBars, combine: combineCfg };
+              const runCfg = { aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin, freq: effFreq, basis: cfg.basis, basisMode: effBasisMode, minBars: cfg.minBars, combine: combineCfg, ...(effLadder ? { ladder: effLadder } : {}), ...(cfg.partial ? { partial: true } : {}) };
+              const judgeLabel = effLadder ? `${ladderLabel(effLadder)} ${effLadder.rule} ladder${ladderPresetLabel(effLadder) ? ` (${ladderPresetLabel(effLadder)})` : ""} on ${presetLabel}` : presetLabel;
               if (within && scope.partition) {
                 // Groups resolved now (like legs), so the nightly run never depends on live classification data.
                 const groups = scope.partition.groups.map((g) => ({ label: g.label, legs: g.idx.map((i) => legs[i]) }));
                 const edge = 5;
                 return {
                   spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg, pairing, groups },
-                  summary: `Every night: re-rank these ${legs.length} names within their ${groupCount} ${pairingLevelLabel} ${groupCount === 1 ? "group" : "groups"} with ${presetLabel} and report names that enter the top or bottom of their group (up to ${edge} a side, ⌊n/3⌋ for small groups).`,
+                  summary: `Every night: re-rank these ${legs.length} names within their ${groupCount} ${pairingLevelLabel} ${groupCount === 1 ? "group" : "groups"} with ${judgeLabel} and report names that enter the top or bottom of their group (up to ${edge} a side, ⌊n/3⌋ for small groups).`,
                 };
               }
               const edge = Math.min(5, Math.floor(legs.length / 3));
               return {
                 spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg },
-                summary: `Every night: re-rank these ${legs.length} names with ${presetLabel} and report names that enter the top ${edge} or bottom ${edge}.`,
+                summary: `Every night: re-rank these ${legs.length} names with ${judgeLabel} and report names that enter the top ${edge} or bottom ${edge}.`,
               };
             }}
             getConfig={() => ({ cfg, legEdits, colFilters: cf.filters, callsColFilters: cfCalls.filters })}
@@ -1526,7 +1546,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           {result && derived && (
             <>
               <span className="text-muted-foreground" data-testid="prk-run-meta">
-                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.ladder ? <span data-testid="prk-run-ladder" title={`Top-down ladder (${LADDER_RULES.find((r) => r.value === result.ladder!.rule)?.label ?? result.ladder.rule}): the highest timeframe decides, lower rungs confirm`}>{ladderLabel(result.ladder)} {result.ladder.rule}</span> : (FREQ_LABEL[result.freq] ?? "D")}{result.partial ? " (forming bar)" : ""} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate)} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
+                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.ladder ? <span data-testid="prk-run-ladder" title={`Top-down ladder (${LADDER_RULES.find((r) => r.value === result.ladder!.rule)?.label ?? result.ladder.rule}): the highest timeframe decides, lower rungs confirm`}>{ladderLabel(result.ladder)} {result.ladder.rule}{ladderPresetLabel(result.ladder) ? ` (${ladderPresetLabel(result.ladder)})` : ""}</span> : (FREQ_LABEL[result.freq] ?? "D")}{result.partial ? " (forming bar)" : ""} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate)} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
               </span>
               <span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency" title="1 − cyclic/decided triangles (Kendall's coefficient of consistency)">
                 consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
@@ -1862,7 +1882,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               ) : (
                 <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} title={effLadder ? `Ladder: scores every rung as-of each month-end (closed bars only), combines under all three rules and each rung alone — ${effLadder.rungs.length + 2} rows` : undefined} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
               )}
-              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll && !effLadder ? "all presets" : presetLabel}</b> · {effLadder ? <span data-testid="prk-val-ladder-label" title="Ladder validation: all three rules + each rung alone, month-end rebalances on the daily axis">{ladderLabel(effLadder)} ladder</span> : FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
+              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll && !effLadder ? "all presets" : presetLabel}</b> · {effLadder ? <span data-testid="prk-val-ladder-label" title="Ladder validation: all three rules + each rung alone, month-end rebalances on the daily axis">{ladderLabel(effLadder)} ladder{ladderPresetLabel(effLadder) ? ` (${ladderPresetLabel(effLadder)})` : ""}</span> : FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
               {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
             </div>

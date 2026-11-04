@@ -713,7 +713,7 @@ const pairRank: Adapter = async (spec) => {
         label: `${arrow(end === "top" ? "up" : "down")} #${i + 1} of ${n}${g.label ? ` in ${g.label}` : ""} (${end} ${edge}) · ${spec.presetLabel}`,
         direction: end === "top" ? 1 : -1,
         date: r.lastDate || undefined,
-        detail: `score ${fmt(g.scores[i])}`,
+        detail: `score ${fmt(g.scores[i])}${r.aligned && r.aligned[t] !== undefined ? ` · aligned ${r.aligned[t].toFixed(1)}/${r.rungCount}` : ""}`,
       });
     });
   }
