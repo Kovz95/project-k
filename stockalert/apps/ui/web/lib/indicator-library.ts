@@ -597,6 +597,22 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         ],
       },
       {
+        key: "macd_sr",
+        name: "MACD Support & Resistance",
+        description:
+          "Port of the TradingView MACD Support and Resistance script: each MACD/signal bearish cross stamps a resistance level at the recent N-bar high, each bullish cross a support level at the N-bar low. Levels stay live until price trades through them (or the level cap drops the oldest). Oscillator and signal MA can each be EMA or SMA.",
+        signals: [
+          { value: "break_support", label: "Price breaks below a support level", example: "macd_sr_break_down(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
+          { value: "break_resistance", label: "Price breaks above a resistance level", example: "macd_sr_break_up(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
+          { value: "new_support", label: "New support level (MACD bullish cross)", example: "macd_sr_new_support(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
+          { value: "new_resistance", label: "New resistance level (MACD bearish cross)", example: "macd_sr_new_resistance(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
+          { value: "near_support", label: "Close within % of nearest support", example: "macd_sr_support_dist(fast=12, slow=26, signal=9, lookback=6)[-1] <= 1" },
+          { value: "near_resistance", label: "Close within % of nearest resistance", example: "macd_sr_resistance_dist(fast=12, slow=26, signal=9, lookback=6)[-1] <= 1" },
+          { value: "has_support", label: "At least N live support levels", example: "macd_sr_support_count(fast=12, slow=26, signal=9, lookback=6)[-1] >= 1" },
+          { value: "has_resistance", label: "At least N live resistance levels", example: "macd_sr_resistance_count(fast=12, slow=26, signal=9, lookback=6)[-1] >= 1" },
+        ],
+      },
+      {
         key: "adx",
         name: "ADX",
         description: "Average Directional Index trend strength with +DI / −DI crosses.",

@@ -144,6 +144,7 @@ var overlayIndicators = map[string]bool{
 	"ichimoku_span_b": true, "ichimoku_lagging": true,
 	"ichimoku_cloud_top": true, "ichimoku_cloud_bottom": true,
 	"auto_trendline_upper": true, "auto_trendline_lower": true,
+	"macd_sr_support": true, "macd_sr_resistance": true,
 	"trend_magic": true, "pivot_sr": true,
 }
 
@@ -157,6 +158,8 @@ func PaneFor(name string) (pane string, overlay bool) {
 		return "price", true
 	}
 	switch {
+	case strings.HasPrefix(n, "macd_sr_"): // dist / count / pulse series (support & resistance are overlays)
+		return "macd_sr", false
 	case strings.HasPrefix(n, "macd"):
 		return "macd", false
 	case strings.HasPrefix(n, "harsi"):

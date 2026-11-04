@@ -465,6 +465,17 @@ func remapPositionalParams(op *Operand) {
 		}
 	}
 
+	// macd_sr_*(fast, slow, signal, lookback) — the MACD support/resistance
+	// family shares one positional layout (see indicator/macd_sr.go).
+	if strings.HasPrefix(ind, "macd_sr_") {
+		for src, dst := range map[string]string{"period": "fast", "_pos_1": "slow", "_pos_2": "signal", "_pos_3": "lookback"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
+		}
+	}
+
 	// Handle multi-positional indicators
 	switch ind {
 	case "macd":
