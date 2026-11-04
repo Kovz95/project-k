@@ -381,7 +381,8 @@ lookback` positional or keyword, plus `max_levels`, `ma_type`, `signal_ma_type`)
 `macd_sr_support`, `macd_sr_resistance` (nearest live level price),
 `macd_sr_support_dist`, `macd_sr_resistance_dist` (% from close),
 `macd_sr_break_down`, `macd_sr_break_up`, `macd_sr_new_support`,
-`macd_sr_new_resistance` (0/1 pulses), `macd_sr_support_count`,
+`macd_sr_new_resistance`, `macd_sr_new_level` (0/1 pulses; `new_level` is
+either cross), `macd_sr_support_count`,
 `macd_sr_resistance_count`
 
 **Trend Magic:**

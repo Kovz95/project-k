@@ -166,6 +166,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("macd_sr_break_up", MACDSRBreakUp)
 	r.Register("macd_sr_new_support", MACDSRNewSupport)
 	r.Register("macd_sr_new_resistance", MACDSRNewResistance)
+	r.Register("macd_sr_new_level", MACDSRNewLevel)
 	r.Register("macd_sr_support_count", MACDSRSupportCount)
 	r.Register("macd_sr_resistance_count", MACDSRResistanceCount)
 

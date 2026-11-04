@@ -216,7 +216,7 @@ func TestMACDSRRegisteredAndShaped(t *testing.T) {
 	for _, name := range []string{
 		"macd_sr_support", "macd_sr_resistance", "macd_sr_support_dist", "macd_sr_resistance_dist",
 		"macd_sr_break_down", "macd_sr_break_up", "macd_sr_new_support", "macd_sr_new_resistance",
-		"macd_sr_support_count", "macd_sr_resistance_count",
+		"macd_sr_new_level", "macd_sr_support_count", "macd_sr_resistance_count",
 	} {
 		fn, ok := reg.Get(name)
 		if !ok {
@@ -229,5 +229,28 @@ func TestMACDSRRegisteredAndShaped(t *testing.T) {
 		if len(out) != data.Len() {
 			t.Fatalf("%s: len %d != %d", name, len(out), data.Len())
 		}
+	}
+}
+
+// TestMACDSRNewLevelIsUnionOfCrosses checks the either-direction pulse is
+// exactly new_support OR new_resistance, bar for bar, and fires at least once.
+func TestMACDSRNewLevelIsUnionOfCrosses(t *testing.T) {
+	data := macdSRWave(300)
+	r := computeMACDSR(data, parseMACDSRParams(macdSRTestParams()))
+	fired := 0
+	for i := range r.newLevel {
+		want := 0.0
+		if r.newSupport[i] == 1 || r.newResistance[i] == 1 {
+			want = 1
+		}
+		if r.newLevel[i] != want {
+			t.Fatalf("bar %d: new_level=%v, new_support=%v new_resistance=%v", i, r.newLevel[i], r.newSupport[i], r.newResistance[i])
+		}
+		if want == 1 {
+			fired++
+		}
+	}
+	if fired == 0 {
+		t.Fatal("new_level never fired on the test wave")
 	}
 }

@@ -47,6 +47,7 @@ type macdSRResult struct {
 	supportDist, resistanceDist []float64 // % distance from close to that level (NaN when none)
 	breakDown, breakUp          []float64 // 1 on bars where a support / resistance was broken
 	newSupport, newResistance   []float64 // 1 on bars where a level was created
+	newLevel                    []float64 // 1 on bars where a level of either kind was created (any MACD cross)
 	supportCount, resistCount   []float64 // live level counts after processing the bar
 }
 
@@ -138,6 +139,7 @@ func computeMACDSR(data *OHLCV, p macdSRParams) macdSRResult {
 		breakUp:        make([]float64, n),
 		newSupport:     make([]float64, n),
 		newResistance:  make([]float64, n),
+		newLevel:       make([]float64, n),
 		supportCount:   make([]float64, n),
 		resistCount:    make([]float64, n),
 	}
@@ -158,10 +160,12 @@ func computeMACDSR(data *OHLCV, p macdSRParams) macdSRResult {
 		if dn[i] == 1 && !math.IsNaN(hi[i]) {
 			levels = append(levels, macdSRLevel{price: hi[i], isSupport: false, createdAt: i})
 			r.newResistance[i] = 1
+			r.newLevel[i] = 1
 		}
 		if up[i] == 1 && !math.IsNaN(lo[i]) {
 			levels = append(levels, macdSRLevel{price: lo[i], isSupport: true, createdAt: i})
 			r.newSupport[i] = 1
+			r.newLevel[i] = 1
 		}
 
 		// 2. Cap the book, oldest first.
@@ -271,6 +275,12 @@ func MACDSRNewSupport(data *OHLCV, params map[string]interface{}) ([]float64, er
 // MACDSRNewResistance is 1 on bars where a MACD bearish cross created a resistance level.
 func MACDSRNewResistance(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return macdSRSeries(data, params, func(r macdSRResult) []float64 { return r.newResistance })
+}
+
+// MACDSRNewLevel is 1 on bars where a MACD cross in either direction created
+// a level (the script's line-colour flip: blue→orange or orange→blue).
+func MACDSRNewLevel(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	return macdSRSeries(data, params, func(r macdSRResult) []float64 { return r.newLevel })
 }
 
 // MACDSRSupportCount is the number of live support levels.
