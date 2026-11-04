@@ -269,3 +269,28 @@ L0 → L1 → L3 is the minimum that answers the question; L2 / L4 are the tradi
   bucket, +1.31% / t 2.4 on 3.3k pair-dates). Honest answer, as §1.1 warned: on this
   universe and window, weekly-first ranking adds nothing measurable over daily or
   hourly alone. The table exists to keep saying so (or not) as data accrues.
+
+## 9. Build notes — L4 per-rung presets + ladder alerts (2026-11-04)
+
+- **Kernel:** `LadderCfg.presets` (per-rung JUDGE_PRESETS id; absent / "run" = the
+  run's judges), `rungSpecs(lad, freq, runSpecs)`, `ladderPresets` / `ladderPresetLabel`
+  ("W: trend · H: fade"), `classicPresets(rungs)` (top = trend, lowest = reversion),
+  `PRESET_SHORT`. `ladderKey` appends `|p:weekly=trend,hourly=reversion` only when
+  presets are set, so plain ladders keep their hashes.
+- **Page:** per-rung preset selects (`prk-rung-preset-<freq>`) and a **trend ▸ pullback**
+  button (`prk-ladder-classic`: classic presets + the Confluence rule, so the hourly
+  fade vote only counts WITH the weekly trend). The run scores each rung with its own
+  judges (result `specs` / parts / judge ranks = the top rung's); judge-series loading
+  covers every rung's judges. Banner and Validate header carry the preset label; the
+  rung-alone Validate rows are tagged (`W alone (trend)`, `H alone (fade)`).
+- **Alert:** `PairRankRunCfg.ladder` + `partial`; `runPairRankOrder` runs the rung loop
+  inline (daily feed + 60m feed when H is a rung, per-rung judges, `combineRungs`,
+  overrides under the ladder hash) and returns `aligned` per name + `rungCount`; the
+  adapter appends `· aligned a/R` to each hit. Alert-me no longer refuses ladder mode;
+  the spec summary names the ladder.
+- **Tests:** `scripts/test-pair-rank.ts` §26. Probe `verify-pair-rank-l4.mjs` (page +
+  in-page alert engine; 73 legs, classic run 31 s cold, 10-leg alert run 1.2 s).
+- **First read, classic W trend ▸ H fade, confluence, 73 REITs / 2 y:** 1M IC t −0.18;
+  H alone (fade) −1.0; the plain-judges ladder of §8 still sits at ≈ 0.2. The
+  pullback-entry framing does not rescue the thesis on this universe either — which is
+  exactly what the alignment buckets of §8 (pullback bucket −0.6% / month) predicted.

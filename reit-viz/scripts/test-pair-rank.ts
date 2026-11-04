@@ -11,6 +11,7 @@ import {
   FREQ_CAL, freqCal, horizonLabel, intradayTimeKey, isIntradayAxis, alignDailyToIntraday, weekEndIndices, rebalanceIndices,
   monthKey, periodKeys, isPeriodComplete, partialTailKey, combineRungs, sortRungs, ladderKey, ladderLabel, DEFAULT_LADDER, RUNG_ORDER,
   combineRungPairs, combineValidateRungs, hourlyEndIdxFor, alignmentBuckets, ALIGN_BUCKETS,
+  rungSpecs, ladderPresets, ladderPresetLabel, classicPresets, PRESET_SHORT, getPreset,
   type VerdictMatrix as VM, type LadderRule,
 } from "../client/src/lib/pairRank";
 
@@ -903,6 +904,21 @@ console.log("25. ladder Validate (L3): pair-array core ≡ matrix combine, hourl
   const topNeg = { ...top, s: top.s.map((a) => a.map((v) => -v)) };
   const ab2 = alignmentBuckets(panel, combineValidateRungs([topNeg, low], "ladder", 0.1, 0.5), [21], panel.series, 2);
   check(ab2.buckets.every((b) => b.stats[0].pairs === 0 || (b.stats[0].mean ?? 0) < 0 && b.stats[0].hit === 0), "a wrong top rung → every bucket's return in its direction is negative (buckets re-form around the new sign)");
+}
+
+console.log("26. per-rung presets (L4): resolution, labels, hash, classic setup");
+{
+  const run = JUDGE_PRESETS[2].specs; // "Catch the break" as the run's judges
+  const lad = { rungs: ["hourly", "weekly", "daily"] as const, rule: "confluence" as const, presets: { weekly: "trend", hourly: "reversion", daily: "run" } };
+  const l = { ...lad, rungs: [...lad.rungs] };
+  check(rungSpecs(l, "weekly", run) === getPreset("trend")!.specs && rungSpecs(l, "hourly", run) === getPreset("reversion")!.specs, "rung presets resolve to JUDGE_PRESETS specs");
+  check(rungSpecs(l, "daily", run) === run && rungSpecs(null, "weekly", run) === run && rungSpecs({ rungs: ["weekly", "daily"], rule: "ladder", presets: { weekly: "nope" } }, "weekly", run) === run, "'run' / absent / unknown preset → the run's judges");
+  check(ladderPresets(l).map(([f, id]) => `${f}=${id}`).join() === "weekly=trend,hourly=reversion" && ladderPresetLabel(l) === "W: trend · H: fade", `presets listed top-down, label "${ladderPresetLabel(l)}"`);
+  check(ladderKey(l) === "weekly>daily>hourly|confluence|p:weekly=trend,hourly=reversion" && ladderKey({ rungs: ["weekly", "daily"], rule: "ladder" }) === "weekly>daily|ladder", `ladderKey carries presets only when set (${ladderKey(l)})`);
+  check(judgeHash(run, "weekly", "close", 126, undefined, l) !== judgeHash(run, "weekly", "close", 126, undefined, { rungs: [...l.rungs], rule: "confluence" }), "per-rung presets change the judge hash");
+  const c = classicPresets(["daily", "hourly", "monthly"]);
+  check(c.monthly === "trend" && c.hourly === "reversion" && c.daily === undefined && Object.keys(classicPresets(["daily"])).length === 0, "classic = top trend + lowest fade; nothing for a single rung");
+  check(PRESET_SHORT.reversion === "fade" && JUDGE_PRESETS.every((p) => PRESET_SHORT[p.id]), "every preset has a short tag");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

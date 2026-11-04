@@ -105,6 +105,31 @@ export interface LadderCfg {
   /** Rungs, any order — always read highest timeframe first (RUNG_ORDER). ≥ 2 distinct. */
   rungs: Frequency[];
   rule: LadderRule;
+  /** Plan L4: per-rung judge preset id (JUDGE_PRESETS) — absent / "run" = the run's own judges.
+   *  The classic top-down setup is top rung "trend", lowest rung "reversion" (ride the
+   *  weekly trend, enter on the hourly pullback — the pullback vote only counts when it
+   *  points WITH the top under the confluence rule). */
+  presets?: Partial<Record<Frequency, string>>;
+}
+/** Short preset tags for banners / row labels. */
+export const PRESET_SHORT: Record<string, string> = { trend: "trend", reversion: "fade", breakout: "break", relval: "relval" };
+/** Per-rung preset entries that differ from the run's judges (top-down order). */
+export function ladderPresets(l: LadderCfg): Array<[Frequency, string]> {
+  return sortRungs(l.rungs).flatMap((f) => { const id = l.presets?.[f]; return id && id !== "run" ? [[f, id] as [Frequency, string]] : []; });
+}
+/** The judges a rung scores with: its own preset when set, else the run's. */
+export function rungSpecs(l: LadderCfg | null | undefined, freq: Frequency, runSpecs: JudgeSpec[]): JudgeSpec[] {
+  const id = l?.presets?.[freq];
+  if (!id || id === "run") return runSpecs;
+  return getPreset(id)?.specs ?? runSpecs;
+}
+/** "W: trend · H: fade" or "". */
+export const ladderPresetLabel = (l: LadderCfg): string => ladderPresets(l).map(([f, id]) => `${FREQ_LABEL[f]}: ${PRESET_SHORT[id] ?? id}`).join(" · ");
+/** The classic setup for a rung set: top = trend, lowest = reversion (pullback). */
+export function classicPresets(rungs: Frequency[]): Partial<Record<Frequency, string>> {
+  const r = sortRungs(rungs);
+  if (r.length < 2) return {};
+  return { [r[0]]: "trend", [r[r.length - 1]]: "reversion" };
 }
 export const LADDER_RULES: Array<{ value: LadderRule; label: string; hint: string }> = [
   { value: "ladder", label: "Ladder", hint: "The highest timeframe with an opinion (|s| ≥ τ, conf ≥ floor) decides; lower rungs only speak when it is neutral." },
@@ -116,7 +141,7 @@ export const DEFAULT_LADDER: LadderCfg = { rungs: ["weekly", "daily", "hourly"],
 export function sortRungs(rungs: Frequency[]): Frequency[] {
   return RUNG_ORDER.filter((f) => rungs.includes(f));
 }
-export const ladderKey = (l: LadderCfg): string => `${sortRungs(l.rungs).join(">")}|${l.rule}`;
+export const ladderKey = (l: LadderCfg): string => { const p = ladderPresets(l); return `${sortRungs(l.rungs).join(">")}|${l.rule}${p.length ? `|p:${p.map(([f, id]) => `${f}=${id}`).join(",")}` : ""}`; };
 export const ladderLabel = (l: LadderCfg): string => sortRungs(l.rungs).map((f) => FREQ_LABEL[f]).join("▸");
 
 export interface LadderResult {
