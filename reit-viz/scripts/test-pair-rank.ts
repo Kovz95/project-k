@@ -9,6 +9,8 @@ import {
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate, isGateSpec, rankMeanFromParts, setMatrixFromPairs, DEFAULT_COMBINE,
   decayedEventSeries, EARNINGS_DRIFT_METRIC, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, ridgeSolve,
   FREQ_CAL, freqCal, horizonLabel, intradayTimeKey, isIntradayAxis, alignDailyToIntraday, weekEndIndices, rebalanceIndices,
+  monthKey, periodKeys, isPeriodComplete, partialTailKey, combineRungs, sortRungs, ladderKey, ladderLabel, DEFAULT_LADDER, RUNG_ORDER,
+  type VerdictMatrix as VM, type LadderRule,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -764,6 +766,90 @@ console.log("22. hourly frequency: 60m bars score as-is, daily judge series carr
   const pwH = pairWalkForwardEval(panel, val, h.horizons, preset.tau, preset.confMin, panel.series, [5], 2, h);
   check(pwH.summaries[1].nwLag === Math.round(147 / 35) - 1 && pwH.summaries[0].nwLag === 0, `NW lag from the step: [${pwH.summaries.map((x) => x.nwLag)}]`);
   check(wfH.summaries.every((sm) => sm.cumSpread.length === wfH.rows.length), "cumulative path has one point per rebalance");
+}
+
+console.log("23. monthly frequency + completed-bar cut (L0)");
+{
+  // Jan 28 – Feb 3 2026 daily bars: Jan 28 Wed, 29 Thu, 30 Fri, Feb 2 Mon, 3 Tue.
+  const dates = ["2026-01-28", "2026-01-29", "2026-01-30", "2026-02-02", "2026-02-03"];
+  check(monthKey("2026-01-30") === monthKey("2026-01-02") && monthKey("2026-02-02") === monthKey("2026-01-30") + 1, "monthKey: calendar months, consecutive");
+  check(periodKeys(dates, "daily") === null && periodKeys(dates, "hourly") === null && periodKeys(dates, "monthly")!.length === 5, "periodKeys only for weekly / monthly");
+  const a = Float64Array.from([1, 2, 3, 4, 5]), b = new Float64Array(5);
+  const mAll = alignedLogRatio(a, b, periodKeys(dates, "monthly"));
+  check(mAll.length === 2 && mAll[0] === 3 && mAll[1] === 5, `monthly collapses to month-ends [${Array.from(mAll)}]`);
+  // Live tail: Tue Feb 3 — the week and the month are both forming.
+  check(partialTailKey(dates, "weekly", 5, "2026-02-03") === weekKey("2026-02-03"), "weekly: Tuesday tail is a forming week");
+  check(partialTailKey(dates, "weekly", 5, "2026-02-07") === null, "weekly: same tail is complete once Friday has passed (holiday Friday)");
+  check(partialTailKey(dates, "monthly", 5, "2026-02-03") === monthKey("2026-02-03"), "monthly: Feb 3 tail is a forming month");
+  check(partialTailKey(dates, "monthly", 5, "2026-03-01") === null, "monthly: forming month closes once the calendar month ends");
+  check(partialTailKey(dates, "weekly", 3, "2026-01-30") === null, "weekly: Friday Jan 30 closes its week (as-of, next bar is a new week)");
+  check(partialTailKey(dates, "weekly", 2, "2026-01-29") === weekKey("2026-01-29"), "weekly: as-of Thursday the week is still forming (next bar same week)");
+  check(partialTailKey(dates, "daily", 5) === null && partialTailKey(dates, "hourly", 5) === null, "no cut for bar-native frequencies");
+  check(isPeriodComplete("2026-01-31", "monthly", "2026-01-31") && !isPeriodComplete("2026-01-30", "monthly", "2026-01-30"), "isPeriodComplete monthly by last calendar day");
+  const mCut = alignedLogRatio(a, b, periodKeys(dates, "monthly"), partialTailKey(dates, "monthly", 5, "2026-02-03"));
+  check(mCut.length === 1 && mCut[0] === 3, `completed-only monthly drops the forming February bar [${Array.from(mCut)}]`);
+  const wCut = alignedLogRatio(a, b, periodKeys(dates, "weekly"), partialTailKey(dates, "weekly", 5, "2026-02-03"));
+  check(wCut.length === 1 && wCut[0] === 3, `completed-only weekly keeps only the closed week [${Array.from(wCut)}]`);
+  // scorePairChunk honours partial / today, and the hash only changes when the forming bar is included.
+  const legs = ["A", "B", "C"]; const n = 3;
+  const T = 400; const ax: string[] = []; { let d = Date.UTC(2024, 0, 1); while (ax.length < T) { const w = new Date(d).getUTCDay(); if (w >= 1 && w <= 5) ax.push(new Date(d).toISOString().slice(0, 10)); d += 86400000; } }
+  const closes = new Map(legs.map((l, i) => [l, ax.map((t, k) => ({ time: t, value: Math.exp(randomWalk(T, 900 + i, 0, 0.01)[k]) }))]));
+  const panel = buildPanel(legs, closes);
+  const lastDow = new Date(ax[T - 1]).getUTCDay();
+  const specs = JUDGE_PRESETS[0].specs;
+  const cut = scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: 3, n, minBars: 30, freq: "weekly", today: ax[T - 1] });
+  const inc = scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: 3, n, minBars: 30, freq: "weekly", partial: true, today: ax[T - 1] });
+  check(lastDow === 5 ? cut.bars[0] === inc.bars[0] : cut.bars[0] === inc.bars[0] - 1, `weekly bars: completed ${cut.bars[0]} vs forming-included ${inc.bars[0]} (last bar dow ${lastDow})`);
+  check(judgeHash(specs, "weekly", "close", 126) === judgeHash(specs, "weekly", "close", 126, undefined, undefined, false) && judgeHash(specs, "weekly", "close", 126) !== judgeHash(specs, "weekly", "close", 126, undefined, undefined, true), "hash unchanged by default; forming-bar option enters it");
+  check(freqCal("monthly").rebalance === "month" && FREQ_CAL.monthly.horizons[0] === 21, "monthly validates on the daily calendar");
+}
+
+console.log("24. top-down ladder (L1): combineRungs rules, antisymmetry, alignment, hash");
+{
+  const n = 6; const r = rng(77);
+  const mk = (scale = 1): VM => { const s = new Float32Array(n * n), conf = new Float32Array(n * n); for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const v = (r() * 2 - 1) * scale, c = 0.3 + 0.7 * r(); s[i * n + j] = v; s[j * n + i] = -v; conf[i * n + j] = c; conf[j * n + i] = c; } return { n, s, conf }; };
+  const W = mk(), D = mk(), H = mk();
+  const flip = (m: VM): VM => ({ n, s: m.s.map((v) => -v), conf: m.conf });
+  for (const rule of ["ladder", "confluence", "stack"] as LadderRule[]) {
+    const out = combineRungs([W, D, H], rule, 0.1, 0.5);
+    const neg = combineRungs([flip(W), flip(D), flip(H)], rule, 0.1, 0.5);
+    let anti = true, odd = true, sym = true, bounded = true;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const k = i * n + j, kj = j * n + i;
+      if (Math.abs(out.m.s[k] + out.m.s[kj]) > 1e-7 || Math.abs(out.m.conf[k] - out.m.conf[kj]) > 1e-7) anti = false;
+      if (Math.abs(out.m.s[k] + neg.m.s[k]) > 1e-7 || out.align[k] !== neg.align[k]) odd = false;
+      if (out.align[k] !== out.align[kj] || out.topDecided[k] !== out.topDecided[kj]) sym = false;
+      if (Math.abs(out.m.s[k]) > 1 + 1e-7) bounded = false;
+    }
+    check(anti && odd && sym && bounded, `${rule}: antisymmetric, odd in every rung, align/topDecided symmetric, |s| ≤ 1`);
+  }
+  // Ladder with one rung reproduces it; with the top undecided it falls through.
+  const one = combineRungs([W], "ladder", 0.1, 0.5);
+  check(Array.from(one.m.s).every((v, k) => v === W.s[k]) && Array.from(one.m.conf).every((v, k) => v === W.conf[k]), "ladder over one rung ≡ that rung");
+  const Wneutral: VM = { n, s: new Float32Array(n * n), conf: W.conf };
+  const ft = combineRungs([Wneutral, D, H], "ladder", 0.1, 0.5);
+  let fell = true; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const k = i * n + j; const dDec = Math.abs(D.s[k]) >= 0.1 && D.conf[k] >= 0.5; const hDec = Math.abs(H.s[k]) >= 0.1 && H.conf[k] >= 0.5; const want = dDec ? D.s[k] : hDec ? H.s[k] : 0; if (ft.m.s[k] !== want || ft.align[k] !== 0 || ft.topDecided[k] !== 0) fell = false; }
+  check(fell, "ladder: neutral top rung falls through to D, then H; align 0 and topDecided 0");
+  // Alignment counts agreeing decided rungs; confluence ignores counter-trend rungs; stack scales by agreement.
+  const topDec = (k: number) => Math.abs(W.s[k]) >= 0.1 && W.conf[k] >= 0.5;
+  const lad = combineRungs([W, D, H], "ladder", 0.1, 0.5), con = combineRungs([W, D, H], "confluence", 0.1, 0.5), stk = combineRungs([W, D, H], "stack", 0.1, 0.5);
+  let okA = true, okC = true, okS = true;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const k = i * n + j; if (!topDec(k)) continue;
+    const sgn = Math.sign(W.s[k]);
+    let a = 1, sum = Math.abs(W.s[k]);
+    for (const m of [D, H]) { const dec = Math.abs(m.s[k]) >= 0.1 && m.conf[k] >= 0.5; if (dec && Math.sign(m.s[k]) === sgn) a++; if (sgn * m.s[k] > 0) sum += sgn * m.s[k]; }
+    if (lad.align[k] !== a || lad.m.s[k] !== W.s[k]) okA = false;
+    if (Math.abs(con.m.s[k] - sgn * Math.min(1, sum / 3)) > 1e-6 || Math.sign(con.m.s[k]) !== sgn) okC = false;
+    if (Math.abs(stk.m.s[k] - W.s[k] * (a / 3)) > 1e-6) okS = false;
+  }
+  check(okA, "ladder: top decides, align = 1 + agreeing decided lower rungs");
+  check(okC, "confluence: sign from the top, agreeing rungs add, counter-trend rungs add nothing");
+  check(okS, "stack: top × align / R");
+  check(sortRungs(["hourly", "weekly", "daily", "weekly"]).join() === "weekly,daily,hourly" && RUNG_ORDER[0] === "monthly", "sortRungs: highest first, distinct");
+  check(ladderKey(DEFAULT_LADDER) === "weekly>daily>hourly|ladder" && ladderLabel(DEFAULT_LADDER) === "W▸D▸H", `ladderKey / label (${ladderLabel(DEFAULT_LADDER)})`);
+  const specs = JUDGE_PRESETS[0].specs;
+  check(judgeHash(specs, "weekly", "close", 126) !== judgeHash(specs, "weekly", "close", 126, undefined, DEFAULT_LADDER) && judgeHash(specs, "weekly", "close", 126, undefined, DEFAULT_LADDER) !== judgeHash(specs, "weekly", "close", 126, undefined, { ...DEFAULT_LADDER, rule: "stack" }), "ladder enters the judge hash (rungs + rule)");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
