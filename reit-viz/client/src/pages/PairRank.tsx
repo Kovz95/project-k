@@ -40,6 +40,7 @@ import {
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   rebalanceIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval, FREQUENCIES, FREQ_LABEL, freqCal, horizonLabel,
   RUNG_ORDER, LADDER_RULES, DEFAULT_LADDER, sortRungs, ladderLabel, combineRungs, type LadderCfg, type LadderRule,
+  combineValidateRungs, hourlyEndIdxFor, alignmentBuckets, ALIGN_BUCKETS, type AlignBucketResult,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
   COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
@@ -171,6 +172,8 @@ interface Snapshot { id: string; date: string; key: string; presetLabel: string;
 type Tab = "rank" | "ratios" | "matrix" | "logic" | "calls" | "validate";
 const TAB_KEYS: Tab[] = ["rank", "ratios", "matrix", "logic", "calls", "validate"];
 const VAL_TOP_KS = [10, 25];
+const ALIGN_BUCKETS_HINT: Record<string, string> = Object.fromEntries(ALIGN_BUCKETS.map((b) => [b.key, b.hint]));
+const pct2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
 const VAL_NAME_CAP = 3;
 interface ValidationEntry {
   label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number;
@@ -182,6 +185,10 @@ interface ValidationEntry {
   byJudge?: Array<{ label: string; series: string | null; weight: number; sign: 1 | -1; wf: WalkForwardResult }>;
   /** Walk-forward ridge proposal for the voters' weights (plan C4): a suggestion with its own OOS IC, applied only on click. */
   fit?: FitWeightsResult & { specs: JudgeSpec[]; voterIdx: number[] };
+  /** Ladder validation (plan L3): the rung set + rule this row scored with ("single:<freq>" rows are one rung alone). */
+  ladder?: { label: string; rule: LadderRule | null; rungs: Frequency[] };
+  /** Forward pair returns in the top rung's direction, bucketed by lower-rung alignment (the chosen rule's row only). */
+  buckets?: AlignBucketResult;
 }
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
@@ -681,13 +688,131 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [valOpen, setValOpen] = useState<number>(0);
   const valCancelRef = useRef(false);
 
+  /** Ladder walk-forward (plan L3): month-ends on the daily axis; each rung scored
+   *  as-of (closed W / M bars only; the H rung on the 60m panel cut at the session
+   *  boundary), combined date by date under every rule, plus each rung alone — one
+   *  table answers "does top-down beat the best single frequency?". The chosen
+   *  rule's row also carries the alignment buckets. */
+  const runLadderValidation = useCallback(async (useLegs: string[], lad: LadderCfg) => {
+    const rungs = lad.rungs;
+    const wantHourly = rungs.includes("hourly");
+    const needsDaily = rungs.some((f) => f !== "hourly");
+    if (wantHourly && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
+    const cal = freqCal("daily");
+    const loadTotal = useLegs.length * ((needsDaily ? 1 : 0) + (wantHourly ? 1 : 0) + judgeSeries.length);
+    let loaded = 0;
+    // Returns and the validation calendar live on the daily axis; the H rung needs the daily feed too.
+    const closesD = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done: loaded + done, total: loadTotal }), effBasisMode, closesRef.current, "daily");
+    loaded += useLegs.length;
+    closesRef.current = closesD; setClosesVersion((v) => v + 1);
+    const closesH = wantHourly ? await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading 60m bars", done: loaded + done, total: loadTotal }), effBasisMode, hourlyClosesRef.current, "hourly") : null;
+    if (closesH) { hourlyClosesRef.current = closesH; loaded += useLegs.length; }
+    const extraCloses = await loadJudgeSeries(useLegs, (done) => setValProgress({ label: "loading judge series", done: loaded + done, total: loadTotal }), 0);
+    const withHistory = useLegs.filter((l) => (closesD.get(l)?.length ?? 0) >= cfg.minBars && (!closesH || (closesH.get(l)?.length ?? 0) >= cfg.minBars));
+    let usable: string[]; let valGroups: PairGroup[];
+    if (within) {
+      const minGroup = (pairing as { minGroup: number }).minGroup;
+      const pre = partitionLegs(withHistory, groupOf, minGroup);
+      usable = pre.groups.flatMap((g) => g.idx.map((i) => withHistory[i])).sort();
+      valGroups = partitionLegs(usable, groupOf, minGroup).groups;
+      if (!valGroups.length || usable.length < 5) throw new Error(`Only ${usable.length} name(s) in ${pairingLevelLabel} groups with ≥${cfg.minBars} bars of "${cfg.basis}".`);
+    } else {
+      usable = withHistory;
+      if (usable.length < 5) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}".`);
+      valGroups = [{ label: "", idx: usable.map((_, i) => i) }];
+    }
+    const panel = buildPanel(usable, closesD, effBasisMode !== "spread");
+    const panelH = closesH ? buildPanel(usable, closesH, effBasisMode !== "spread") : null;
+    const extraD = extraCloses.size ? extraPanelsFor(usable, panel.dates, extraCloses) : null;
+    const extraH = panelH && extraCloses.size ? extraPanelsFor(usable, panelH.dates, extraCloses) : null;
+    let returnSeries = panel.series;
+    if (cfg.basis !== "close") {
+      setValProgress({ label: "loading prices", done: 0, total: usable.length });
+      const priceMap = new Map<string, TimeValue[]>();
+      let pi = 0;
+      await Promise.all(Array.from({ length: 8 }, async () => { for (;;) { const k = pi++; if (k >= usable.length) return; try { priceMap.set(usable[k], await loadPairSeries(usable[k], "close", "ratio", "daily")); } catch { /* skip */ } setValProgress({ label: "loading prices", done: k + 1, total: usable.length }); } }));
+      returnSeries = alignPanelTo(panel.dates, buildPanel(usable, priceMap));
+    }
+    const T = panel.dates.length;
+    const warm = cfg.minBars + 60;
+    const all = rebalanceIndices(panel.dates, "daily").filter((i) => i + 1 >= warm && i + cal.horizons[0] < T).map((i) => i + 1);
+    const endIdxs = all.slice(-Math.max(6, Math.round(valYears * cal.periodsPerYear)));
+    if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable ${cal.rebalanceLabel} — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
+    // The H rung scores as-of the same dates on its own axis: every bar of the as-of session in, the next session out.
+    const endIdxsH = panelH ? endIdxs.map((e) => hourlyEndIdxFor(panelH.dates, panel.dates[e - 1])) : null;
+    const specs = activeSpecs;
+    const extra = specs.some((sp) => sp.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+    const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+    const entries: ValidationEntry[] = [];
+    const t0 = performance.now();
+    try {
+      // One as-of result per rung (same job / lane scaffolding as the single path).
+      const rungVals: ValidateResult[] = [];
+      for (const f of rungs) {
+        if (valCancelRef.current) break;
+        const useH = f === "hourly";
+        const pnl = useH ? panelH! : panel; const ex = useH ? extraH : extraD; const ends = useH ? endIdxsH! : endIdxs;
+        const dateSlices: number[][] = Array.from({ length: Math.min(pool.size, ends.length) }, () => []);
+        ends.forEach((e, k) => dateSlices[k % dateSlices.length].push(e));
+        const jobs = valGroups.flatMap((g, gi) => dateSlices.map((slice) => ({ gi, g, slice })));
+        const doneBy = new Array<number>(jobs.length).fill(0);
+        const total = ends.length * valGroups.length;
+        const report = () => setValProgress({ label: `${FREQ_LABEL[f]} rung`, done: doneBy.reduce((a, b) => a + b, 0), total });
+        report();
+        const outs: Array<{ gi: number; r: ValidateResult | null }> = [];
+        let nextJob = 0;
+        const lane = async () => {
+          while (!valCancelRef.current) {
+            const k = nextJob++; const job = jobs[k];
+            if (!job) return;
+            const panelsFor = ex ? Object.fromEntries(Object.entries(ex).map(([key, arrs]) => [key, job.g.idx.map((i) => arrs[i])])) : undefined;
+            const payload: ValidatePayload = { dates: pnl.dates, series: job.g.idx.map((i) => pnl.series[i]), panels: panelsFor, specs, n: job.g.idx.length, minBars: cfg.minBars, freq: f, partial: false, endIdxs: job.slice, keepParts: combineCfg.rule === "rankMean", combine: combineCfg };
+            const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
+            outs.push({ gi: job.gi, r: r ?? null });
+          }
+        };
+        await Promise.all(Array.from({ length: pool.size }, lane));
+        if (valCancelRef.current) break;
+        const mergeDates = (rs: Array<ValidateResult | null>): ValidateResult => {
+          const flat: Array<{ e: number; s: Float32Array; c: Float32Array; p?: Float32Array }> = [];
+          rs.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k], p: r.parts?.[k] })); });
+          flat.sort((a, b) => a.e - b.e);
+          const allParts = flat.length > 0 && flat.every((x) => !!x.p);
+          return { endIdxs: flat.map((x) => x.e), s: flat.map((x) => x.s), conf: flat.map((x) => x.c), ...(allParts ? { parts: flat.map((x) => x.p!) } : {}) };
+        };
+        const perGroup = valGroups.map((g, gi) => ({ idx: g.idx, val: mergeDates(outs.filter((x) => x.gi === gi).map((x) => x.r)) }));
+        const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
+        if (combineCfg.rule === "rankMean" && merged.parts) merged.s = merged.parts.map((pt) => rankMeanFromParts(pt, pairCount(usable.length), specs, extra));
+        // Re-key the H rung onto the daily rebalance indices so every rung lines up on the return axis.
+        if (useH) merged.endIdxs = endIdxs.slice();
+        rungVals.push(merged);
+      }
+      if (valCancelRef.current || rungVals.length !== rungs.length) { setValNote("Validation cancelled."); return; }
+      const mkEntry = (label: string, val: ValidateResult, ladderMeta: ValidationEntry["ladder"], buckets?: AlignBucketResult): ValidationEntry => ({
+        label, presetId: cfg.presetId, basis: cfg.basis, freq: "daily", aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin,
+        wf: walkForwardEval(panel, val, cal.horizons, cfg.aggregation, cfg.tau, effConfMin, returnSeries, within ? valGroups : undefined, cal),
+        pw: pairWalkForwardEval(panel, val, cal.horizons, cfg.tau, effConfMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP, cal),
+        n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined,
+        ladder: ladderMeta, buckets,
+      });
+      // The chosen rule first (with alignment buckets), the other rules, then each rung alone.
+      const lab = ladderLabel(lad);
+      const chosen = combineValidateRungs(rungVals, lad.rule, cfg.tau, effConfMin);
+      entries.push(mkEntry(`${lab} ${lad.rule}`, chosen.val, { label: lab, rule: lad.rule, rungs }, alignmentBuckets(panel, chosen, cal.horizons, returnSeries, rungs.length)));
+      for (const r of LADDER_RULES) if (r.value !== lad.rule) entries.push(mkEntry(`${lab} ${r.value}`, combineValidateRungs(rungVals, r.value, cfg.tau, effConfMin).val, { label: lab, rule: r.value, rungs }));
+      rungs.forEach((f, k) => entries.push(mkEntry(`${FREQ_LABEL[f]} alone`, rungVals[k], { label: FREQ_LABEL[f], rule: null, rungs: [f] })));
+      setValEntries(entries.slice());
+    } finally { pool.terminate(); }
+    setValOpen(0);
+  }, [cfg, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode, combineCfg, valYears]);
+
   const runValidation = useCallback(async () => {
     const useLegs = result?.legs ?? legs;
     if (useLegs.length < 5) { setValNote("Need at least 5 legs to validate."); return; }
     setValBusy(true); valCancelRef.current = false; setValNote(null);
     try {
       setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
-      if (effLadder) throw new Error("Ladder validation arrives in phase L3 — switch to Single to validate one frequency.");
+      if (effLadder) { await runLadderValidation(useLegs, effLadder); return; }
       if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
       const cal = freqCal(cfg.freq);
       const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }), effBasisMode, closesRef.current, cfg.freq);
@@ -804,7 +929,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }
-  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode, combineCfg, effLadder]);
+  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode, combineCfg, effLadder, runLadderValidation]);
 
   // ── Pair detail overlay ──────────────────────────────────────────────────
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
@@ -1722,7 +1847,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <div className="p-3 space-y-3" data-testid="prk-validate">
             <div className="flex items-center gap-3 flex-wrap text-[11px]">
               <span className="text-muted-foreground max-w-[720px]">
-                Walk-forward: at each {freqCal(cfg.freq).rebalance}-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next {freqCal(cfg.freq).horizons.map((h) => horizonLabel(h, cfg.freq)).join(" / ")} realised returns{cfg.freq === "hourly" ? " (60-minute bars: 35 ≈ 1 week, 147 ≈ 1 month)" : ""}. IC = Spearman(score, forward return). Q1−Q5 = mean forward log return of the top fifth minus the bottom fifth. Nothing here peeks.
+                {effLadder
+                  ? <>Ladder walk-forward: at each month-end over the trailing window, every rung ({ladderLabel(effLadder)}) is re-scored as-of that date (closed W / M bars only; the H rung cut at the session boundary), combined top-down under <b>every</b> rule and also scored alone, and each ranking is checked against the next 1M / 3M realised returns. The chosen rule's row also buckets forward pair returns by how the lower rungs lined up — the direct test of trading the highest timeframe's trend. Nothing here peeks.</>
+                  : <>Walk-forward: at each {freqCal(cfg.freq).rebalance}-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next {freqCal(cfg.freq).horizons.map((h) => horizonLabel(h, cfg.freq)).join(" / ")} realised returns{cfg.freq === "hourly" ? " (60-minute bars: 35 ≈ 1 week, 147 ≈ 1 month)" : ""}. IC = Spearman(score, forward return). Q1−Q5 = mean forward log return of the top fifth minus the bottom fifth. Nothing here peeks.</>}
               </span>
               <label className="flex items-center gap-1 text-muted-foreground">years
                 <Input type="number" step="1" min={1} max={15} value={valYears} onChange={(e) => setValYears(Math.max(1, Math.min(15, +e.target.value || 5)))} className="h-7 w-14 text-xs" data-testid="prk-val-years" />
@@ -1733,9 +1860,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               {valBusy ? (
                 <Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={() => { valCancelRef.current = true; }} data-testid="prk-val-cancel"><Square className="w-3 h-3" /> Cancel {valProgress ? `(${valProgress.label} ${valProgress.done}/${valProgress.total})` : ""}</Button>
               ) : (
-                <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5 || !!effLadder} title={effLadder ? "Ladder validation arrives in phase L3 — switch to Single to validate one frequency" : undefined} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
+                <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} title={effLadder ? `Ladder: scores every rung as-of each month-end (closed bars only), combines under all three rules and each rung alone — ${effLadder.rungs.length + 2} rows` : undefined} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
               )}
-              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {effLadder ? `${ladderLabel(effLadder)} (ladder Validate: L3)` : FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
+              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll && !effLadder ? "all presets" : presetLabel}</b> · {effLadder ? <span data-testid="prk-val-ladder-label" title="Ladder validation: all three rules + each rung alone, month-end rebalances on the daily axis">{ladderLabel(effLadder)} ladder</span> : FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
               {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
             </div>
@@ -1807,6 +1934,30 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       </div>
                     ))}
                   </div>
+                  {en.buckets && (
+                    <div className="px-3 pb-3" data-testid="prk-val-align">
+                      <div className="text-[11px] mb-1"><b>By alignment</b> <span className="text-muted-foreground">— forward return of each top-decided pair, taken in the top rung's direction, grouped by how the lower rungs lined up at the rebalance date (≈{en.buckets.topDecidedPairs.toLocaleString()} pairs per date). Pooled over pairs; t across {freqCal(en.freq).rebalanceLabel}. Bold t = |t| ≥ 2.</span></div>
+                      <table className="text-[11px] w-full max-w-[900px]">
+                        <thead className="text-[10px] text-muted-foreground"><tr>
+                          <th className="text-left pr-2 py-0.5">Bucket</th>
+                          {en.buckets.horizons.map((h) => <Fragment key={h}><th className="text-right pr-2">{horizonLabel(h, en.freq)} mean</th><th className="text-right pr-2">hit</th><th className="text-right pr-2">t</th><th className="text-right pr-2">pairs</th></Fragment>)}
+                        </tr></thead>
+                        <tbody>
+                          {en.buckets.buckets.map((b) => (
+                            <tr key={b.key} className="border-t border-border/40" data-testid={`prk-val-align-${b.key}`} title={ALIGN_BUCKETS_HINT[b.key]}>
+                              <td className="pr-2 py-0.5 font-medium">{b.label}</td>
+                              {b.stats.map((st, hi) => <Fragment key={hi}>
+                                <td className={`text-right pr-2 font-mono ${(st.mean ?? 0) > 0 ? "text-emerald-400" : (st.mean ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground"}`}>{pct2(st.mean)}</td>
+                                <td className="text-right pr-2 font-mono">{pct1(st.hit)}</td>
+                                <td className={`text-right pr-2 font-mono ${Math.abs(st.t ?? 0) >= 2 ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{num2(st.t)}</td>
+                                <td className="text-right pr-2 font-mono text-muted-foreground">{st.pairs.toLocaleString()}</td>
+                              </Fragment>)}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                   {en.fit && en.byJudge && (() => {
                     const f = en.fit;
                     const proposed = f.voterIdx.map((k, vi) => ({ k, label: en.byJudge![vi].label, cur: f.specs[k], w: Math.round(f.weights[vi] * 100) / 100, flip: f.signs[vi] < 0 }));
