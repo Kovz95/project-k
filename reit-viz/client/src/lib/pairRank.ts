@@ -126,23 +126,24 @@ export interface LadderResult {
   /** n×n, symmetric: 1 when the top rung decided the pair. */
   topDecided: Uint8Array;
 }
-/** Combine per-rung matrices (top rung first) into one verdict matrix. */
-export function combineRungs(rungs: VerdictMatrix[], rule: LadderRule, tau: number, confMin: number): LadderResult {
-  if (!rungs.length) throw new Error("combineRungs: no rungs");
-  const n = rungs[0].n, R = rungs.length;
-  for (const r of rungs) if (r.n !== n) throw new Error("combineRungs: rung size mismatch");
-  const s = new Float32Array(n * n), conf = new Float32Array(n * n);
-  const align = new Int8Array(n * n), topDecided = new Uint8Array(n * n);
-  const decided = (r: VerdictMatrix, k: number) => Math.abs(r.s[k]) >= tau && r.conf[k] >= confMin;
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-    const k = i * n + j, kj = j * n + i;
+/** One pair's combined verdict from its rung readings (top first). */
+export interface RungPairCombo { s: Float32Array; conf: Float32Array; align: Int8Array; topDecided: Uint8Array; /** 1 when the LOWEST rung decided and agrees with the top. */ lowestAgrees: Uint8Array }
+/** Combine per-rung pair arrays (canonical i<j order, top rung first). */
+export function combineRungPairs(rungs: Array<{ s: ArrayLike<number>; conf: ArrayLike<number> }>, rule: LadderRule, tau: number, confMin: number): RungPairCombo {
+  if (!rungs.length) throw new Error("combineRungPairs: no rungs");
+  const P = rungs[0].s.length, R = rungs.length;
+  for (const r of rungs) if (r.s.length !== P) throw new Error("combineRungPairs: rung size mismatch");
+  const s = new Float32Array(P), conf = new Float32Array(P), align = new Int8Array(P), topDecided = new Uint8Array(P), lowestAgrees = new Uint8Array(P);
+  const decided = (r: number, k: number) => Math.abs(rungs[r].s[k]) >= tau && rungs[r].conf[k] >= confMin;
+  for (let k = 0; k < P; k++) {
     const top = rungs[0];
     let v = 0, c = 0, a = 0;
-    if (decided(top, k)) {
-      topDecided[k] = 1; topDecided[kj] = 1;
+    if (decided(0, k)) {
+      topDecided[k] = 1;
       const sgn = top.s[k] > 0 ? 1 : -1;
       a = 1;
-      for (let r = 1; r < R; r++) if (decided(rungs[r], k) && Math.sign(rungs[r].s[k]) === sgn) a++;
+      for (let r = 1; r < R; r++) if (decided(r, k) && Math.sign(rungs[r].s[k]) === sgn) a++;
+      if (R > 1 && decided(R - 1, k) && Math.sign(rungs[R - 1].s[k]) === sgn) lowestAgrees[k] = 1;
       if (rule === "ladder") { v = top.s[k]; c = top.conf[k]; }
       else if (rule === "confluence") {
         // Top at full strength; each agreeing lower rung adds its |s|; counter-trend rungs add 0. Mean over R.
@@ -156,12 +157,96 @@ export function combineRungs(rungs: VerdictMatrix[], rule: LadderRule, tau: numb
       // reading is kept — still neutral to the aggregation, and a one-rung
       // ladder is then identical to that rung.
       let hit = false;
-      if (rule === "ladder") for (let r = 1; r < R; r++) if (decided(rungs[r], k)) { v = rungs[r].s[k]; c = rungs[r].conf[k]; hit = true; break; }
+      if (rule === "ladder") for (let r = 1; r < R; r++) if (decided(r, k)) { v = rungs[r].s[k]; c = rungs[r].conf[k]; hit = true; break; }
       if (!hit) { v = top.s[k]; c = top.conf[k]; }
     }
-    s[k] = v; s[kj] = -v; conf[k] = c; conf[kj] = c; align[k] = a; align[kj] = a;
+    s[k] = v; conf[k] = c; align[k] = a;
+  }
+  return { s, conf, align, topDecided, lowestAgrees };
+}
+/** Combine per-rung matrices (top rung first) into one verdict matrix. */
+export function combineRungs(rungs: VerdictMatrix[], rule: LadderRule, tau: number, confMin: number): LadderResult {
+  if (!rungs.length) throw new Error("combineRungs: no rungs");
+  const n = rungs[0].n;
+  for (const r of rungs) if (r.n !== n) throw new Error("combineRungs: rung size mismatch");
+  const P = pairCount(n);
+  const pairs = rungs.map((r) => { const s = new Float32Array(P), conf = new Float32Array(P); let p = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) { s[p] = r.s[i * n + j]; conf[p] = r.conf[i * n + j]; } return { s, conf }; });
+  const c = combineRungPairs(pairs, rule, tau, confMin);
+  const s = new Float32Array(n * n), conf = new Float32Array(n * n), align = new Int8Array(n * n), topDecided = new Uint8Array(n * n);
+  let p = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) {
+    const k = i * n + j, kj = j * n + i;
+    s[k] = c.s[p]; s[kj] = -c.s[p]; conf[k] = c.conf[p]; conf[kj] = c.conf[p]; align[k] = c.align[p]; align[kj] = c.align[p]; topDecided[k] = c.topDecided[p]; topDecided[kj] = c.topDecided[p];
   }
   return { m: { n, s, conf }, align, topDecided };
+}
+
+/** Ladder walk-forward: combine each rung's as-of pair arrays date by date. */
+export interface LadderValidate { val: ValidateResult; combos: RungPairCombo[] }
+export function combineValidateRungs(rungVals: ValidateResult[], rule: LadderRule, tau: number, confMin: number): LadderValidate {
+  const top = rungVals[0];
+  const combos = top.endIdxs.map((_, d) => combineRungPairs(rungVals.map((rv) => ({ s: rv.s[d], conf: rv.conf[d] })), rule, tau, confMin));
+  return { val: { endIdxs: top.endIdxs.slice(), s: combos.map((c) => c.s), conf: combos.map((c) => c.conf) }, combos };
+}
+
+/** Exclusive hourly end index for an as-of daily date: bars whose session date ≤ asOf
+ *  are in, the next session's first bar is out (strictly no look-ahead). */
+export function hourlyEndIdxFor(datesH: string[], asOf: string): number {
+  const day = asOf.slice(0, 10);
+  let lo = 0, hi = datesH.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (datesH[mid].slice(0, 10) <= day) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** Forward pair returns in the TOP rung's direction, bucketed by how the lower
+ *  rungs line up at each rebalance date — the direct test of "trade the trend of
+ *  the highest timeframe". Pooled mean / hit over pairs; t across dates on the
+ *  per-date means. Pairs the top rung did not decide are skipped. */
+export type AlignBucketKey = "aligned" | "pullback" | "mixed" | "counter";
+export const ALIGN_BUCKETS: Array<{ key: AlignBucketKey; label: string; hint: string }> = [
+  { key: "aligned", label: "All rungs agree", hint: "Every rung decided in the top rung's direction" },
+  { key: "pullback", label: "Pullback (lowest dissents)", hint: "All agree except the lowest rung, which is neutral or opposed — the classic entry" },
+  { key: "mixed", label: "Middle rung dissents", hint: "One dissenter that is not the lowest rung (3+ rungs only)" },
+  { key: "counter", label: "Counter-trend (≥2 dissent)", hint: "Two or more lower rungs are neutral or opposed to the top rung" },
+];
+export interface AlignBucketStat { pairs: number; periods: number; mean: number | null; hit: number | null; t: number | null }
+export interface AlignBucketResult { horizons: number[]; R: number; topDecidedPairs: number; buckets: Array<{ key: AlignBucketKey; label: string; stats: AlignBucketStat[] }> }
+export function alignmentBuckets(panel: Panel, lv: LadderValidate, horizons: number[], returnSeries: Float64Array[] = panel.series, R = 2): AlignBucketResult {
+  const n = panel.legs.length, T = panel.dates.length;
+  const acc = new Map<AlignBucketKey, Array<{ sum: number; hits: number; cnt: number; dateMeans: number[] }>>();
+  for (const b of ALIGN_BUCKETS) acc.set(b.key, horizons.map(() => ({ sum: 0, hits: 0, cnt: 0, dateMeans: [] })));
+  let topDecidedPairs = 0;
+  lv.val.endIdxs.forEach((endIdx, d) => {
+    const t = endIdx - 1; const c = lv.combos[d];
+    const perDate = new Map<AlignBucketKey, Array<{ sum: number; cnt: number }>>();
+    for (const b of ALIGN_BUCKETS) perDate.set(b.key, horizons.map(() => ({ sum: 0, cnt: 0 })));
+    let p = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) {
+      if (!c.topDecided[p]) continue;
+      topDecidedPairs++;
+      const a = c.align[p];
+      const key: AlignBucketKey = a >= R ? "aligned" : a === R - 1 ? (c.lowestAgrees[p] ? "mixed" : "pullback") : "counter";
+      const sgn = c.s[p] > 0 ? 1 : c.s[p] < 0 ? -1 : 0;
+      if (!sgn) continue;
+      horizons.forEach((h, hi) => {
+        if (t + h >= T) return;
+        const a0 = returnSeries[i][t], a1 = returnSeries[i][t + h], b0 = returnSeries[j][t], b1 = returnSeries[j][t + h];
+        if (!Number.isFinite(a0) || !Number.isFinite(a1) || !Number.isFinite(b0) || !Number.isFinite(b1)) return;
+        const f = sgn * ((a1 - a0) - (b1 - b0));
+        const g = acc.get(key)![hi]; g.sum += f; g.cnt++; if (f > 0) g.hits++;
+        const pd = perDate.get(key)![hi]; pd.sum += f; pd.cnt++;
+      });
+    }
+    for (const b of ALIGN_BUCKETS) horizons.forEach((_, hi) => { const pd = perDate.get(b.key)![hi]; if (pd.cnt) acc.get(b.key)![hi].dateMeans.push(pd.sum / pd.cnt); });
+  });
+  const tStat = (v: number[]): number | null => { if (v.length < 3) return null; const m = v.reduce((a, b) => a + b, 0) / v.length; const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length - 1)); return sd > 0 ? m / (sd / Math.sqrt(v.length)) : null; };
+  return {
+    horizons, R, topDecidedPairs: lv.val.endIdxs.length ? Math.round(topDecidedPairs / lv.val.endIdxs.length) : 0,
+    buckets: ALIGN_BUCKETS.filter((b) => R >= 3 || b.key !== "mixed").map((b) => ({
+      key: b.key, label: b.label,
+      stats: horizons.map((_, hi) => { const g = acc.get(b.key)![hi]; return { pairs: g.cnt, periods: g.dateMeans.length, mean: g.cnt ? g.sum / g.cnt : null, hit: g.cnt ? g.hits / g.cnt : null, t: tStat(g.dateMeans) }; }),
+    })),
+  };
 }
 
 // ── Combination rules (composite plan C3) ────────────────────────────────────

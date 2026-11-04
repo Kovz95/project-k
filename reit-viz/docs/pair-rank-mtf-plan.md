@@ -238,3 +238,34 @@ L0 → L1 → L3 is the minimum that answers the question; L2 / L4 are the tradi
   frequency** (as for hourly), so at M the default 126 means 10.5 years of closed
   months — lower it (≈ 36–60) for a monthly run or an M rung, or younger names' pairs
   stay neutral ("only N aligned bars").
+
+## 8. Build notes — L3 ladder Validate (2026-11-04)
+
+- **Kernel:** `combineRungPairs` is now the core (per-pair arrays, canonical i<j order)
+  and `combineRungs` wraps it for matrices; it also reports `lowestAgrees`.
+  `combineValidateRungs(rungVals, rule, tau, confMin)` combines each rung's as-of
+  pair arrays date by date; `hourlyEndIdxFor(datesH, asOf)` is the strict
+  session-boundary cut for the H rung (bars of the as-of day in, next session out);
+  `alignmentBuckets(panel, lv, horizons, returnSeries, R)` buckets forward pair
+  returns taken in the top rung's direction: **aligned** (all rungs agree),
+  **pullback** (only the lowest rung dissents), **mixed** (a middle rung dissents,
+  R ≥ 3), **counter** (≥ 2 dissent). Pooled mean / hit over pairs, t across dates
+  on per-date means.
+- **Page:** `runLadderValidation` — month-end rebalances on the daily axis (closed
+  W / M bars only; the H rung scored on the 60m panel with `hourlyEndIdxFor`, then
+  re-keyed onto the daily indices so every row shares the return axis and period
+  count). One as-of result per rung, then rows for **the chosen rule, the other two
+  rules, and each rung alone** (`<lab> ladder|confluence|stack`, `<F> alone`) in the
+  existing compare table, ranked by 1M IC t. The chosen rule's entry carries the
+  **By alignment** block (`prk-val-align`, rows `prk-val-align-<bucket>`). "Compare
+  all presets" is ignored in ladder mode (the rung set is the comparison).
+- **Tests:** `scripts/test-pair-rank.ts` §25 — pair core ≡ matrix combine for all
+  rules, `lowestAgrees`, `hourlyEndIdxFor` strictness, date-by-date combine, bucket
+  counts / sign on a planted panel.
+- **First read on the 73 REITs, 2 y, trend preset, W▸D▸H** (`verify-pair-rank-ladder-val.mjs`,
+  35 s): no rule beats the best single rung — **H alone** had the strongest 1M IC t,
+  and the buckets do not line up with the thesis (aligned 1M +0.60% / 51% hit / t 1.2;
+  pullback −0.64% / t −1.2; the only |t| ≥ 2 is the small "middle rung dissents"
+  bucket, +1.31% / t 2.4 on 3.3k pair-dates). Honest answer, as §1.1 warned: on this
+  universe and window, weekly-first ranking adds nothing measurable over daily or
+  hourly alone. The table exists to keep saying so (or not) as data accrues.

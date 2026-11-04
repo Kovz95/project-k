@@ -10,6 +10,7 @@ import {
   decayedEventSeries, EARNINGS_DRIFT_METRIC, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, ridgeSolve,
   FREQ_CAL, freqCal, horizonLabel, intradayTimeKey, isIntradayAxis, alignDailyToIntraday, weekEndIndices, rebalanceIndices,
   monthKey, periodKeys, isPeriodComplete, partialTailKey, combineRungs, sortRungs, ladderKey, ladderLabel, DEFAULT_LADDER, RUNG_ORDER,
+  combineRungPairs, combineValidateRungs, hourlyEndIdxFor, alignmentBuckets, ALIGN_BUCKETS,
   type VerdictMatrix as VM, type LadderRule,
 } from "../client/src/lib/pairRank";
 
@@ -850,6 +851,58 @@ console.log("24. top-down ladder (L1): combineRungs rules, antisymmetry, alignme
   check(ladderKey(DEFAULT_LADDER) === "weekly>daily>hourly|ladder" && ladderLabel(DEFAULT_LADDER) === "W▸D▸H", `ladderKey / label (${ladderLabel(DEFAULT_LADDER)})`);
   const specs = JUDGE_PRESETS[0].specs;
   check(judgeHash(specs, "weekly", "close", 126) !== judgeHash(specs, "weekly", "close", 126, undefined, DEFAULT_LADDER) && judgeHash(specs, "weekly", "close", 126, undefined, DEFAULT_LADDER) !== judgeHash(specs, "weekly", "close", 126, undefined, { ...DEFAULT_LADDER, rule: "stack" }), "ladder enters the judge hash (rungs + rule)");
+}
+
+console.log("25. ladder Validate (L3): pair-array core ≡ matrix combine, hourly as-of index, alignment buckets");
+{
+  // combineRungPairs is the core of combineRungs: identical verdicts pair for pair.
+  const n = 7; const r = rng(31);
+  const mk = (): VM => { const s = new Float32Array(n * n), conf = new Float32Array(n * n); for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const v = r() * 2 - 1, c = 0.3 + 0.7 * r(); s[i * n + j] = v; s[j * n + i] = -v; conf[i * n + j] = c; conf[j * n + i] = c; } return { n, s, conf }; };
+  const W = mk(), D = mk(), H = mk();
+  const toPairs = (m: VM) => { const P = pairCount(n); const s = new Float32Array(P), conf = new Float32Array(P); let p = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) { s[p] = m.s[i * n + j]; conf[p] = m.conf[i * n + j]; } return { s, conf }; };
+  for (const rule of ["ladder", "confluence", "stack"] as LadderRule[]) {
+    const m = combineRungs([W, D, H], rule, 0.1, 0.5), c = combineRungPairs([W, D, H].map(toPairs), rule, 0.1, 0.5);
+    let same = true; let p = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) if (m.m.s[i * n + j] !== c.s[p] || m.m.conf[i * n + j] !== c.conf[p] || m.align[i * n + j] !== c.align[p] || m.topDecided[i * n + j] !== c.topDecided[p]) same = false;
+    check(same, `${rule}: pair-array core matches the matrix combine`);
+  }
+  const cp = combineRungPairs([W, D, H].map(toPairs), "ladder", 0.1, 0.5);
+  let la = true; { let p = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) { const k = i * n + j; const dec = Math.abs(H.s[k]) >= 0.1 && H.conf[k] >= 0.5; const want = cp.topDecided[p] && dec && Math.sign(H.s[k]) === Math.sign(W.s[k]) ? 1 : 0; if (cp.lowestAgrees[p] !== want) la = false; } }
+  check(la, "lowestAgrees = lowest rung decided in the top's direction");
+  // hourlyEndIdxFor: strictly no look-ahead at the session boundary.
+  const slots = [14, 15, 16, 17, 18, 19, 20].map((h) => `T${String(h).padStart(2, "0")}:30`);
+  const dh = ["2026-01-08", "2026-01-09", "2026-01-12"].flatMap((d) => slots.map((sl) => d + sl));
+  check(hourlyEndIdxFor(dh, "2026-01-09") === 14 && hourlyEndIdxFor(dh, "2026-01-10") === 14 && hourlyEndIdxFor(dh, "2026-01-12") === 21 && hourlyEndIdxFor(dh, "2026-01-07") === 0, "hourlyEndIdxFor: bars of the as-of day in, next session out; weekend maps to Friday's close");
+  // combineValidateRungs: per date = combineRungPairs of that date's arrays.
+  const P = pairCount(n);
+  const mkVal = (seed: number): { endIdxs: number[]; s: Float32Array[]; conf: Float32Array[] } => { const rr = rng(seed); return { endIdxs: [100, 121, 142], s: [0, 1, 2].map(() => Float32Array.from({ length: P }, () => rr() * 2 - 1)), conf: [0, 1, 2].map(() => Float32Array.from({ length: P }, () => 0.3 + 0.7 * rr())) }; };
+  const vW = mkVal(1), vD = mkVal(2);
+  const lv = combineValidateRungs([vW, vD], "confluence", 0.1, 0.5);
+  const d1 = combineRungPairs([{ s: vW.s[1], conf: vW.conf[1] }, { s: vD.s[1], conf: vD.conf[1] }], "confluence", 0.1, 0.5);
+  check(lv.val.endIdxs.join() === "100,121,142" && lv.val.s.length === 3 && Array.from(lv.val.s[1]).every((v, p) => v === d1.s[p]) && lv.combos[1].align.every((v, p) => v === d1.align[p]), "combineValidateRungs combines date by date");
+  // Alignment buckets on a planted panel: pairs where the top rung is right AND the
+  // lower rung agrees drift up; the top rung is also right where the lower dissents
+  // but less so; counter-trend pairs drift the other way.
+  const legs = ["A", "B", "C", "D", "E", "F"]; const N = 6, PN = pairCount(N);
+  const T = 300; const ax: string[] = []; { let d = Date.UTC(2024, 0, 1); while (ax.length < T) { const w = new Date(d).getUTCDay(); if (w >= 1 && w <= 5) ax.push(new Date(d).toISOString().slice(0, 10)); d += 86400000; } }
+  // Log prices: name i drifts by (i − 2.5)·0.002 per bar, so pair (i<j) forward Δlog(A/B) < 0 — the "truth" is j over i.
+  const series = legs.map((_, i) => Float64Array.from({ length: T }, (_, t) => (i - 2.5) * 0.002 * t));
+  const panel = { dates: ax, legs, series };
+  const ends = [150, 171, 192, 213];
+  // Top rung: always right (s = −1 for every pair, since j drifts more). Lower rung: agrees for pairs with even p, dissents (opposed) for odd p.
+  const top = { endIdxs: ends, s: ends.map(() => Float32Array.from({ length: PN }, () => -1)), conf: ends.map(() => Float32Array.from({ length: PN }, () => 1)) };
+  const low = { endIdxs: ends, s: ends.map(() => Float32Array.from({ length: PN }, (_, p) => (p % 2 === 0 ? -1 : 1))), conf: ends.map(() => Float32Array.from({ length: PN }, () => 1)) };
+  const lv2 = combineValidateRungs([top, low], "ladder", 0.1, 0.5);
+  const ab = alignmentBuckets(panel, lv2, [21], panel.series, 2);
+  const aligned = ab.buckets.find((b) => b.key === "aligned")!, pull = ab.buckets.find((b) => b.key === "pullback")!;
+  check(ab.buckets.length === 3 && !ab.buckets.some((b) => b.key === "mixed"), "R = 2 → no 'middle rung' bucket");
+  check(aligned.stats[0].pairs === 8 * 4 && pull.stats[0].pairs === 7 * 4 && aligned.stats[0].periods === 4, `bucket counts: aligned ${aligned.stats[0].pairs} pairs / pullback ${pull.stats[0].pairs} over 4 dates`);
+  check((aligned.stats[0].mean ?? 0) > 0 && (pull.stats[0].mean ?? 0) > 0 && aligned.stats[0].hit === 1 && (aligned.stats[0].t ?? 0) > 2, `forward return in the top's direction positive in both buckets (aligned ${(aligned.stats[0].mean! * 100).toFixed(2)}%, t ${aligned.stats[0].t!.toFixed(1)})`);
+  check(ab.topDecidedPairs === PN, "top-decided pairs per date = all pairs");
+  // Flip the top rung's sign: every bucket's return flips sign (odd in the verdict).
+  const topNeg = { ...top, s: top.s.map((a) => a.map((v) => -v)) };
+  const ab2 = alignmentBuckets(panel, combineValidateRungs([topNeg, low], "ladder", 0.1, 0.5), [21], panel.series, 2);
+  check(ab2.buckets.every((b) => b.stats[0].pairs === 0 || (b.stats[0].mean ?? 0) < 0 && b.stats[0].hit === 0), "a wrong top rung → every bucket's return in its direction is negative (buckets re-form around the new sign)");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
