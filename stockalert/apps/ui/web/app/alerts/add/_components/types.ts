@@ -318,6 +318,7 @@ export type MacdSrConditionType =
   // Level creation (MACD line / signal cross)
   | "new_support"
   | "new_resistance"
+  | "new_level"
   // Proximity to the nearest live level
   | "near_support"
   | "near_resistance"
@@ -1612,6 +1613,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return `macd_sr_new_support(${args})[-1] == 1`;
         case "new_resistance":
           return `macd_sr_new_resistance(${args})[-1] == 1`;
+        case "new_level":
+          return `macd_sr_new_level(${args})[-1] == 1`;
         case "near_support":
           return `macd_sr_support_dist(${args})[-1] <= ${distPct}`;
         case "near_resistance":

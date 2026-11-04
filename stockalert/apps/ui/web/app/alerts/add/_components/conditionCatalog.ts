@@ -226,6 +226,7 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "macd_sr", type: "break_resistance", label: "Price breaks above a resistance level", categoryLabel: "MACD S/R" },
   { category: "macd_sr", type: "new_support", label: "New support level (MACD bullish cross)", categoryLabel: "MACD S/R" },
   { category: "macd_sr", type: "new_resistance", label: "New resistance level (MACD bearish cross)", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "new_level", label: "New level, either direction (any MACD cross)", categoryLabel: "MACD S/R" },
   { category: "macd_sr", type: "near_support", label: "Close within % of nearest support", categoryLabel: "MACD S/R" },
   { category: "macd_sr", type: "near_resistance", label: "Close within % of nearest resistance", categoryLabel: "MACD S/R" },
   { category: "macd_sr", type: "has_support", label: "At least N live support levels", categoryLabel: "MACD S/R" },

@@ -18,6 +18,7 @@ func TestEvalMACDSRConditions(t *testing.T) {
 		"macd_sr_break_up" + fn + "[-1] == 1",
 		"macd_sr_new_support" + fn + "[-1] == 1",
 		"macd_sr_new_resistance" + fn + "[-1] == 1",
+		"macd_sr_new_level" + fn + "[-1] == 1",
 		"macd_sr_support_dist" + fn + "[-1] <= 1.5",
 		"macd_sr_resistance_dist" + fn + "[-1] <= 1.5",
 		"macd_sr_support_count" + fn + "[-1] >= 1",

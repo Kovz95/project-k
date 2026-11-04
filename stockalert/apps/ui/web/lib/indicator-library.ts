@@ -606,6 +606,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "break_resistance", label: "Price breaks above a resistance level", example: "macd_sr_break_up(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
           { value: "new_support", label: "New support level (MACD bullish cross)", example: "macd_sr_new_support(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
           { value: "new_resistance", label: "New resistance level (MACD bearish cross)", example: "macd_sr_new_resistance(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
+          { value: "new_level", label: "New level, either direction (any MACD cross)", example: "macd_sr_new_level(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
           { value: "near_support", label: "Close within % of nearest support", example: "macd_sr_support_dist(fast=12, slow=26, signal=9, lookback=6)[-1] <= 1" },
           { value: "near_resistance", label: "Close within % of nearest resistance", example: "macd_sr_resistance_dist(fast=12, slow=26, signal=9, lookback=6)[-1] <= 1" },
           { value: "has_support", label: "At least N live support levels", example: "macd_sr_support_count(fast=12, slow=26, signal=9, lookback=6)[-1] >= 1" },
