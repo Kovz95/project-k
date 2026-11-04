@@ -344,3 +344,32 @@ Files: new `lib/pairRank.ts`, `workers/pairRank.worker.ts`,
   workspaces/custom-charts — NOT `setRequestInterception`, which races the
   module worker). Worker use is proven by wrapping `window.Worker` and
   counting `result` messages (8 spawns / 24 results / 0 errors on 2,775 pairs).
+
+## 14 · Hourly frequency (2026-11-04)
+
+- **What:** the compute-frequency toggle is now H / D / W. H scores
+  60-minute price bars from `GET /api/intraday/:ticker` (Yahoo ≤ ~2y, the
+  FMP-backed permanent store deeper) — a different feed, not a resample.
+  Keys are `YYYY-MM-DDTHH:MM` UTC (`intradayTimeKey`), so the kernel's
+  string-date machinery (sort, `weekKey`, month-ends, as-of `endIdx`) is
+  unchanged; `judgeHash` already carried `freq`, so hourly overrides /
+  snapshots live under their own key.
+- **Basis:** price only (`hourlyBasisOk`); choosing H snaps the basis to
+  `close` and locks the picker. Judges with their OWN daily series
+  (estimates, ratings, drift…) are carried onto the hourly axis by
+  `alignDailyToIntraday` — each bar sees the last daily value dated strictly
+  BEFORE its session (no look-ahead); `extraPanelsFor` picks this
+  automatically on an intraday axis.
+- **Validate:** per-frequency calendar `FREQ_CAL` — hourly rebalances at
+  week-ends and looks 35 / 147 bars (≈ 1W / 1M) ahead; `walkForwardEval`
+  and `pairWalkForwardEval` take the calendar for annualisation (252 × 7
+  bars/yr), the cumulative-path step and the NW lag. Daily / weekly keep the
+  month-end 1M / 3M design bit-for-bit. Labels come from `horizonLabel`.
+- **Shared loader:** `lib/pairRankSeries.ts` (`loadPairSeries`,
+  `sessionCloses`) is used by the page, the detail overlay and the nightly
+  alert engine, so an hourly alert spec ranks the same bars the page does.
+  The pair-detail overlay shows session closes of the hourly series (the
+  pair charts take business-day keys only).
+- **Tests:** `scripts/test-pair-rank.ts` §22. Verified locally against prod's
+  API (73 legs → 2,628 pairs, ~4,000 bars/leg, run 1.7 s, 52 week-end
+  validation 1.4 s) with the probe `verify-pair-rank-hourly.mjs`.

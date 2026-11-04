@@ -112,7 +112,53 @@ export const COMBINE_RULES: Array<{ value: CombineRule; label: string; hint: str
 /** Hash key — empty for the default so existing hashes are unchanged. */
 export const combineKey = (c?: CombineCfg | null): string => (!c || (c.rule === "mean" && !(c.minAgree > 0)) ? "" : `${c.rule}|${c.minAgree}|${c.voteTau}`);
 
-export type Frequency = "daily" | "weekly";
+export type Frequency = "hourly" | "daily" | "weekly";
+export const FREQUENCIES: Frequency[] = ["hourly", "daily", "weekly"];
+export const FREQ_LABEL: Record<Frequency, string> = { hourly: "H", daily: "D", weekly: "W" };
+/** Bars per US regular session at each frequency (Yahoo/FMP 60m: 09:30 … 15:30 = 7 slots). */
+export const BARS_PER_SESSION: Record<Frequency, number> = { hourly: 7, daily: 1, weekly: 0.2 };
+
+/** Validation calendar per frequency: where the walk-forward rebalances, how
+ *  far forward it looks (in BARS of that frequency), and how per-period
+ *  numbers annualise. Daily/weekly keep the original month-end / 1M–3M design;
+ *  hourly rebalances at each week end and looks 1W / 1M ahead (35 / 147 bars). */
+export interface FreqCal {
+  freq: Frequency;
+  /** Rebalance points: last bar of each calendar month, or of each Monday-start week. */
+  rebalance: "month" | "week";
+  rebalanceLabel: string;
+  periodsPerYear: number;
+  /** Forward horizons in bars, shortest first. */
+  horizons: number[];
+  horizonLabels: Record<number, { short: string; long: string }>;
+  /** Bars between consecutive rebalances (scales the cumulative-spread path + the NW lag). */
+  stepBars: number;
+  barsPerYear: number;
+}
+const DAILY_CAL: FreqCal = {
+  freq: "daily", rebalance: "month", rebalanceLabel: "month-ends", periodsPerYear: 12, horizons: [21, 63],
+  horizonLabels: { 21: { short: "1M", long: "1 month" }, 63: { short: "3M", long: "3 months" } }, stepBars: 21, barsPerYear: 252,
+};
+export const FREQ_CAL: Record<Frequency, FreqCal> = {
+  daily: DAILY_CAL,
+  // Weekly runs score the week-end series but validate on the same daily date axis.
+  weekly: { ...DAILY_CAL, freq: "weekly" },
+  hourly: {
+    freq: "hourly", rebalance: "week", rebalanceLabel: "week-ends", periodsPerYear: 52, horizons: [35, 147],
+    horizonLabels: { 35: { short: "1W", long: "1 week" }, 147: { short: "1M", long: "1 month" } }, stepBars: 35, barsPerYear: 252 * 7,
+  },
+};
+export const freqCal = (freq: Frequency | undefined): FreqCal => FREQ_CAL[freq ?? "daily"] ?? DAILY_CAL;
+export function horizonLabel(h: number, freq?: Frequency, long = false): string {
+  const l = freqCal(freq).horizonLabels[h];
+  return l ? (long ? l.long : l.short) : long ? `${h} bars` : `${h}b`;
+}
+
+/** Intraday axes carry `YYYY-MM-DDTHH:MM` (UTC) keys — sortable, and the first
+ *  10 chars are the session's UTC date (a 16:00-ET close is 20:00/21:00 UTC,
+ *  same calendar day), so weekKey/monthEndIndices work unchanged. */
+export const intradayTimeKey = (epochSec: number): string => new Date(epochSec * 1000).toISOString().slice(0, 16);
+export const isIntradayAxis = (dates: string[]): boolean => (dates[0]?.length ?? 0) > 10;
 
 /** Log-price panel on a shared date axis. series[i][t] = ln(value) or NaN. */
 export interface Panel {
@@ -864,7 +910,11 @@ export function extraPanelsFor(
   closesByKey: Map<string, { series: JudgeSeries; closes: Map<string, { time: string; value: number }[]> }>,
 ): Record<string, Float64Array[]> {
   const out: Record<string, Float64Array[]> = {};
-  for (const [key, { series, closes }] of closesByKey) out[key] = alignPanelTo(dates, buildPanel(legs, closes, series.mode !== "spread"));
+  const intraday = isIntradayAxis(dates);
+  for (const [key, { series, closes }] of closesByKey) {
+    const pnl = buildPanel(legs, closes, series.mode !== "spread");
+    out[key] = intraday && !isIntradayAxis(pnl.dates) ? alignDailyToIntraday(dates, pnl) : alignPanelTo(dates, pnl);
+  }
   return out;
 }
 
@@ -881,7 +931,9 @@ export function weekKey(date: string): number {
   return Math.floor((days + 3) / 7);
 }
 
-/** Aligned log-ratio for one pair at the requested frequency (last obs per week). */
+/** Aligned log-ratio for one pair at the requested frequency: every aligned
+ *  bar (daily, and hourly — hourly panels are already 60m bars), or the last
+ *  obs per week when `wk` is given. */
 export function alignedLogRatio(a: Float64Array, b: Float64Array, wk: Int32Array | null): Float64Array {
   const n = a.length;
   const out: number[] = [];
@@ -1433,6 +1485,13 @@ export function monthEndIndices(dates: string[]): number[] {
   return out;
 }
 
+/** Week-end bar indices of a date axis (last bar of each Monday-start week). */
+export function weekEndIndices(dates: string[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < dates.length; i++) if (i === dates.length - 1 || weekKey(dates[i]) !== weekKey(dates[i + 1])) out.push(i);
+  return out;
+}
+
 function rankArray(v: number[]): number[] {
   const idx = v.map((_, i) => i).sort((a, b) => v[a] - v[b]);
   const r = new Array<number>(v.length);
@@ -1504,7 +1563,8 @@ export interface WalkForwardResult {
 
 /**
  * Evaluate one judge's as-of matrices against forward returns from the full
- * panel. `horizons` are daily bars (21 ≈ 1M, 63 ≈ 3M). Names with no decided
+ * panel. `horizons` are bars of the panel's frequency (daily: 21 ≈ 1M, 63 ≈ 3M;
+ * hourly: 35 ≈ 1W, 147 ≈ 1M — see FREQ_CAL). Names with no decided
  * pair at a date are dropped for that date.
  */
 export function walkForwardEval(
@@ -1524,6 +1584,8 @@ export function walkForwardEval(
    *  measure sector drift, which the pairing never judged. Groups with fewer
    *  than two eligible names at a date are skipped for that date. */
   groups?: PairGroup[],
+  /** Bars per year / per rebalance step at the panel's frequency (daily: 252 / 21). */
+  cal: Pick<FreqCal, "barsPerYear" | "stepBars"> = DAILY_CAL,
 ): WalkForwardResult {
   const n = panel.legs.length;
   const T = panel.dates.length;
@@ -1571,9 +1633,9 @@ export function walkForwardEval(
     const sps = rows.map((r) => r.spread[hi]).filter((v): v is number => v !== null);
     const mIc = ics.length ? mean(ics) : null;
     const sdIc = ics.length > 2 ? std(ics) : NaN;
-    const perYear = 252 / h;
+    const perYear = cal.barsPerYear / h;
     const cum: number[] = []; let acc = 0;
-    for (const r of rows) { const v = r.spread[hi]; if (v !== null) acc += v * (21 / h); cum.push(acc); }
+    for (const r of rows) { const v = r.spread[hi]; if (v !== null) acc += v * (cal.stepBars / h); cum.push(acc); }
     return {
       horizon: h, periods: ics.length, meanIc: mIc,
       icT: mIc !== null && sdIc > 0 ? mIc / (sdIc / Math.sqrt(ics.length)) : null,
@@ -1595,6 +1657,28 @@ export function alignPanelTo(dates: string[], src: Panel): Float64Array[] {
     dates.forEach((d, t) => { const i = idx.get(d); if (i !== undefined) out[t] = arr[i]; });
     return out;
   });
+}
+
+/** Carry a DAILY panel forward onto an intraday axis: each bar takes the last
+ *  daily value dated strictly BEFORE the bar's session date (a day's print /
+ *  estimate is known at that day's close, never during it — no look-ahead).
+ *  NaN until the first daily point. */
+export function alignDailyToIntraday(dates: string[], src: Panel): Float64Array[] {
+  return src.series.map((arr) => {
+    const out = new Float64Array(dates.length).fill(NaN);
+    let j = 0; let last = NaN;
+    for (let t = 0; t < dates.length; t++) {
+      const day = dates[t].slice(0, 10);
+      while (j < src.dates.length && src.dates[j] < day) { if (Number.isFinite(arr[j])) last = arr[j]; j++; }
+      out[t] = last;
+    }
+    return out;
+  });
+}
+
+/** Rebalance bar indices for a frequency's validation calendar. */
+export function rebalanceIndices(dates: string[], freq?: Frequency): number[] {
+  return freqCal(freq).rebalance === "week" ? weekEndIndices(dates) : monthEndIndices(dates);
 }
 
 // ─── Pair-level decomposition + validation (Pair Book, Phase 0) ─────────────
@@ -1742,6 +1826,7 @@ export function pairWalkForwardEval(
   returnSeries: Float64Array[] = panel.series,
   topKs: number[] = [10, 25],
   nameCap = 3,
+  cal: Pick<FreqCal, "barsPerYear" | "stepBars"> = DAILY_CAL,
 ): PairWFResult {
   const n = panel.legs.length;
   const T = panel.dates.length;
@@ -1786,7 +1871,7 @@ export function pairWalkForwardEval(
     rows.push(row);
   });
   const summaries: PairWFSummary[] = horizons.map((h, hi) => {
-    const lag = Math.max(0, Math.round(h / 21) - 1);
+    const lag = Math.max(0, Math.round(h / cal.stepBars) - 1);
     const ic = {} as Record<PairSignal, PairStat>;
     const top = {} as PairWFSummary["top"];
     PAIR_SIGNALS.forEach((sgl, si) => {
@@ -1794,9 +1879,9 @@ export function pairWalkForwardEval(
       top[sgl] = topKs.map((K, ki) => {
         const v = rows.map((r) => r.top[hi][si][ki]).filter((x): x is number => x !== null);
         const cum: number[] = []; let acc = 0;
-        for (const r of rows) { const x = r.top[hi][si][ki]; if (x !== null) acc += x * (21 / h); cum.push(acc); }
+        for (const r of rows) { const x = r.top[hi][si][ki]; if (x !== null) acc += x * (cal.stepBars / h); cum.push(acc); }
         const st = pairStat(v, lag);
-        return { ...st, k: K, ann: st.mean !== null ? st.mean * (252 / h) : null, cum };
+        return { ...st, k: K, ann: st.mean !== null ? st.mean * (cal.barsPerYear / h) : null, cum };
       });
     });
     return { horizon: h, nwLag: lag, ic, top };
