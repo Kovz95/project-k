@@ -10,7 +10,7 @@ import { computePairDelta } from "@/lib/rvVerdict";
 import {
   UNIVERSAL_SIGNAL_CATALOG, getCatalogSignal, signalsForBundle, defaultEnabledSignalIds, type SeriesBundle,
 } from "@/lib/universalSignalCatalog";
-import { analyzeTicker } from "@/lib/pairSignalAnalyzer";
+import { analyzeTicker } from "@/lib/scannerEngine";
 
 let pass = 0, fail = 0;
 const check = (ok: boolean, label: string, extra = "") => { if (ok) pass++; else fail++; console.log(`${ok ? "PASS" : "FAIL"}  ${label}${extra ? "  — " + extra : ""}`); };
