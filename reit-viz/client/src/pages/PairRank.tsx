@@ -36,9 +36,10 @@ import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
-  JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
+  JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, pairAt, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   rebalanceIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval, FREQUENCIES, FREQ_LABEL, freqCal, horizonLabel,
+  RUNG_ORDER, LADDER_RULES, DEFAULT_LADDER, sortRungs, ladderLabel, combineRungs, type LadderCfg, type LadderRule,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
   COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
@@ -112,10 +113,16 @@ interface PairRankConfig {
   showJudgeRanks: boolean;
   /** How the members' votes combine (plan C3). */
   combine: CombineCfg;
+  /** single = one compute frequency (`freq`); ladder = one verdict per rung, combined top-down (docs/pair-rank-mtf-plan.md). */
+  mode: "single" | "ladder";
+  ladder: LadderCfg;
+  /** Weekly / monthly bars: include the forming (incomplete) period. Default false = closed bars only. */
+  partial: boolean;
 }
 const DEFAULT_CFG: PairRankConfig = {
   presetId: "trend", customSpecs: JUDGE_PRESETS[0].specs, aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", minBars: 126, groupBy: "none",
   pairing: DEFAULT_PAIRING, rankView: "group", rankColsLevel: "none", basisMode: "auto", showJudgeRanks: false, combine: DEFAULT_COMBINE,
+  mode: "single", ladder: DEFAULT_LADDER, partial: false,
 };
 const PAIRING_LEVELS = GROUP_LEVELS.filter((g) => g.value !== "none") as Array<{ value: ClassKey; label: string }>;
 
@@ -136,6 +143,14 @@ interface RunResult {
   presetLabel: string;
   freq: Frequency;
   basis: string;
+  /** Top-down ladder run (plan L1): the rungs (top first) and how they combined; `freq` is then the top rung. */
+  ladder?: LadderCfg;
+  /** Per-rung verdict matrices (n×n, row-major like `s`/`conf`), top rung first. Dropped on slimmed (n > 90) results. */
+  rungs?: Array<{ freq: Frequency; s: number[]; conf: number[] }>;
+  /** n×n: rungs agreeing with the top rung per pair (0 = top undecided). */
+  align?: number[];
+  /** Forming W/M bar was included. */
+  partial?: boolean;
   /** Absent on older results = ratio. */
   basisMode?: BasisMode;
   /** Combination rule used (absent = weighted mean). */
@@ -266,7 +281,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const effConfMin = within ? Math.max(cfg.confMin, WITHIN_CONF_MIN) : cfg.confMin;
   const groupCount = scope.partition?.groups.length ?? 0;
   const P = within && scope.partition ? groupPairCount(scope.partition.groups) : pairCount(legs.length);
-  const canRun = within ? groupCount >= 1 : legs.length >= 3;
+  const canRun = (within ? groupCount >= 1 : legs.length >= 3) && (cfg.mode !== "ladder" || sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs).length >= 2);
   const preset = getPreset(cfg.presetId);
   const activeSpecs: JudgeSpec[] = cfg.presetId === "custom" ? cfg.customSpecs : (preset?.specs ?? JUDGE_PRESETS[0].specs);
   const presetLabel = cfg.presetId === "custom" ? "Custom composite" : (preset?.label ?? "");
@@ -279,15 +294,27 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // Ratio vs spread: auto = spread for %-type metrics (yields, growth, margins — any sign), ratio otherwise.
   const effBasisMode: BasisMode = cfg.basisMode === "ratio" || cfg.basisMode === "spread" ? cfg.basisMode : isPercentMetric(cfg.basis) ? "spread" : "ratio";
   const combineCfg: CombineCfg = { ...DEFAULT_COMBINE, ...(cfg.combine ?? {}) };
-  const currentJudgeHash = judgeHash(activeSpecs, cfg.freq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg);
+  /** Ladder in play (≥ 2 distinct rungs, top first) or null in single mode. */
+  const effLadder: LadderCfg | null = useMemo(() => {
+    if (cfg.mode !== "ladder") return null;
+    const rungs = sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs);
+    return rungs.length >= 2 ? { rungs, rule: cfg.ladder?.rule ?? "ladder" } : null;
+  }, [cfg.mode, cfg.ladder]);
+  /** Frequency the run is keyed under: the top rung of a ladder, else the single frequency. */
+  const effFreq: Frequency = effLadder ? effLadder.rungs[0] : cfg.freq;
+  const needHourly = effLadder ? effLadder.rungs.includes("hourly") : cfg.freq === "hourly";
+  const usesPeriods = effLadder ? effLadder.rungs.some((f) => f === "weekly" || f === "monthly") : cfg.freq === "weekly" || cfg.freq === "monthly";
+  const currentJudgeHash = judgeHash(activeSpecs, effFreq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg, effLadder, cfg.partial);
   const currentScopeHash = scopeHash(legs, pairingKey(pairing));
 
   // ── Results (never through usePersistedState — see lib/runResultsState) ──
   const { results, setResults, persistResults } = useRunResultsState<RunResult>(RESULTS_KEY, (rows) =>
-    rows.map((r) => (r.n > 90 ? { ...r, parts: undefined, whys: undefined } : r)),
+    rows.map((r) => (r.n > 90 ? { ...r, parts: undefined, whys: undefined, rungs: undefined } : r)),
   );
   const result: RunResult | null = results[0] ?? null;
   const closesRef = useRef<Map<string, TimeValue[]>>(new Map());
+  /** Ladder runs with an H rung keep the 60m closes apart from the daily basis (closesRef feeds the charts). */
+  const hourlyClosesRef = useRef<Map<string, TimeValue[]>>(new Map());
   const [closesVersion, setClosesVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ phase: "load" | "score"; done: number; total: number } | null>(null);
@@ -411,7 +438,26 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     return { labels, rank };
   }, [result, cfg.aggregation, cfg.tau, effConfMin, pooled]);
   const showJR = !!judgeRanks && !!cfg.showJudgeRanks;
-  const extraCols = (pooled ? 3 : altRanks ? 3 : result?.groups ? 1 : 0) + (showJR ? judgeRanks!.labels.length : 0);
+  // Ladder run: each rung's OWN rank from its stored matrix (same aggregation, no extra
+  // scoring) + the name's mean alignment over its top-decided pairs.
+  const rungRanks = useMemo(() => {
+    if (!result || !result.rungs || !result.align) return null;
+    const n = result.n;
+    const rank = result.rungs.map((rg) => {
+      const m: VerdictMatrix = { n, s: Float32Array.from(rg.s), conf: Float32Array.from(rg.conf) };
+      if (result.groups) {
+        const ga = aggregateGrouped(m, result.groups, result.legs, cfg.aggregation, cfg.tau, effConfMin);
+        return pooled ? ga.pooledRank : ga.groupRank;
+      }
+      const sc = aggregate(m, cfg.aggregation, cfg.tau, effConfMin);
+      const r = new Array<number>(n).fill(0); orderByScore(sc, result.legs).forEach((i, pos) => { r[i] = pos + 1; });
+      return r;
+    });
+    const align = new Array<number | null>(n).fill(null);
+    for (let i = 0; i < n; i++) { let sum = 0, cnt = 0; for (let j = 0; j < n; j++) { if (i === j) continue; const a = result.align[i * n + j]; if (a > 0) { sum += a; cnt++; } } align[i] = cnt ? sum / cnt : null; }
+    return { freqs: result.rungs.map((rg) => rg.freq), rank, align, R: result.rungs.length };
+  }, [result, cfg.aggregation, cfg.tau, effConfMin, pooled]);
+  const extraCols = (pooled ? 3 : altRanks ? 3 : result?.groups ? 1 : 0) + (showJR ? judgeRanks!.labels.length : 0) + (rungRanks ? rungRanks.R + 1 : 0);
 
   // Snapshot comparison: prior snapshot with the same key (or a chosen one).
   const mySnaps = useMemo(() => (result ? snapshots.filter((s) => s.key === resultKey).sort((a, b) => a.date.localeCompare(b.date)) : []), [snapshots, resultKey, result]);
@@ -486,18 +532,30 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   }, [judgeSeries, loadCloses]);
 
   const run = useCallback(async () => {
-    if (!canRun) { setNote(within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope."); return; }
+    if (!canRun) { setNote(cfg.mode === "ladder" && !effLadder ? "Pick at least two rungs for a ladder." : within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope."); return; }
     setBusy(true); cancelRef.current = false; setNote(null);
     const t0 = performance.now();
     try {
-      const loadTotal = legs.length * (1 + judgeSeries.length);
+      // Rungs to score (top first). Single mode = one rung. The daily feed serves D / W / M
+      // (W / M collapse inside the kernel); the H rung reads 60m bars.
+      const rungs: Frequency[] = effLadder ? effLadder.rungs : [cfg.freq];
+      const needsDaily = rungs.some((f) => f !== "hourly");
+      const loadTotal = legs.length * ((needsDaily ? 1 : 0) + (needHourly ? 1 : 0) + judgeSeries.length);
       setProgress({ phase: "load", done: 0, total: loadTotal });
-      if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
-      const closes = await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done, total: loadTotal }), effBasisMode, closesRef.current, cfg.freq);
+      if (needHourly && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
+      let loaded = 0;
+      const closesD = needsDaily ? await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }), effBasisMode, closesRef.current, "daily") : null;
+      if (needsDaily) loaded += legs.length;
       if (cancelRef.current) { setNote("Cancelled."); return; }
-      const extraCloses = await loadJudgeSeries(legs, (done) => setProgress({ phase: "load", done, total: loadTotal }), legs.length);
+      // Single hourly mode keeps the 60m closes in closesRef (the charts show session closes); a ladder keeps them aside.
+      const closesH = needHourly ? await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }), effBasisMode, needsDaily ? hourlyClosesRef.current : closesRef.current, "hourly") : null;
+      if (needHourly) loaded += legs.length;
       if (cancelRef.current) { setNote("Cancelled."); return; }
-      const withHistory = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
+      const closes = closesD ?? closesH!;
+      const extraCloses = await loadJudgeSeries(legs, (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }), 0);
+      if (cancelRef.current) { setNote("Cancelled."); return; }
+      const hasBars = (l: string) => (!closesD || (closesD.get(l)?.length ?? 0) >= cfg.minBars) && (!closesH || (closesH.get(l)?.length ?? 0) >= cfg.minBars);
+      const withHistory = legs.filter(hasBars);
       const dropped = legs.filter((l) => !withHistory.includes(l));
       // Groups: one tournament per group. All-pairs mode is the single group
       // covering every leg — same code path, identical result to the old one.
@@ -521,46 +579,62 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const specs = activeSpecs;
       const extra = specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
       const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
-      // One sub-panel per group; jobs are per-group pair ranges sized so the pool stays busy.
-      const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes, effBasisMode !== "spread"));
-      // Judges with their own series: extra panels per group, aligned to that group's dates.
-      const extraPanels = groups.map((g, gi) => (extraCloses.size ? extraPanelsFor(g.idx.map((i) => usable[i]), panels[gi].dates, extraCloses) : undefined));
-      const chunkCount = Math.max(1, Math.min(P, pool.size * 3));
+      // One sub-panel per group PER FEED; jobs are per-group × per-rung pair ranges sized so the pool stays busy.
+      const panelsD = closesD ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesD, effBasisMode !== "spread")) : null;
+      const panelsH = closesH ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesH, effBasisMode !== "spread")) : null;
+      const panelFor = (f: Frequency, gi: number) => (f === "hourly" ? panelsH! : panelsD!)[gi];
+      // Judges with their own series: extra panels per group, aligned to that feed's dates (carried forward on the hourly axis).
+      const extraD = panelsD && extraCloses.size ? groups.map((g, gi) => extraPanelsFor(g.idx.map((i) => usable[i]), panelsD[gi].dates, extraCloses)) : null;
+      const extraH = panelsH && extraCloses.size ? groups.map((g, gi) => extraPanelsFor(g.idx.map((i) => usable[i]), panelsH[gi].dates, extraCloses)) : null;
+      const extraFor = (f: Frequency, gi: number) => (f === "hourly" ? extraH : extraD)?.[gi];
+      const R = rungs.length;
+      const chunkCount = Math.max(1, Math.min(P, Math.ceil((pool.size * 3) / R)));
       const per = Math.max(1, Math.ceil(P / chunkCount));
-      const jobs: Array<{ g: number; start: number; end: number }> = [];
-      groups.forEach((g, gi) => { const Pg = pairCount(g.idx.length); for (let s = 0; s < Pg; s += per) jobs.push({ g: gi, start: s, end: Math.min(Pg, s + per) }); });
-      const chunksBy: ChunkResult[][] = groups.map(() => []);
+      const jobs: Array<{ r: number; g: number; start: number; end: number }> = [];
+      rungs.forEach((_, r) => groups.forEach((g, gi) => { const Pg = pairCount(g.idx.length); for (let s = 0; s < Pg; s += per) jobs.push({ r, g: gi, start: s, end: Math.min(Pg, s + per) }); }));
+      const chunksBy: ChunkResult[][][] = rungs.map(() => groups.map(() => []));
+      const today = todayStr();
       let next = 0, done = 0;
-      setProgress({ phase: "score", done: 0, total: P });
+      setProgress({ phase: "score", done: 0, total: P * R });
       const lane = async () => {
         while (!cancelRef.current) {
           const job = jobs[next++];
           if (!job) return;
-          const panel = panels[job.g];
-          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraPanels[job.g], specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: cfg.freq, combine: combineCfg };
+          const f = rungs[job.r]; const panel = panelFor(f, job.g);
+          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraFor(f, job.g), specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg };
           const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
-          if (r) chunksBy[job.g].push(r);
+          if (r) chunksBy[job.r][job.g].push(r);
           done += job.end - job.start;
-          setProgress({ phase: "score", done, total: P });
+          setProgress({ phase: "score", done, total: P * R });
         }
       };
       await Promise.all(Array.from({ length: pool.size }, lane));
       pool.terminate();
       if (cancelRef.current) { setNote("Cancelled."); return; }
-      const st = stitchGroupChunks(n, specs.length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[gi] })));
-      const m = st.m;
-      // Rank-average rule: a post-pass over every pair's votes (needs the whole run's distribution).
-      if (combineCfg.rule === "rankMean") setMatrixFromPairs(m, rankMeanFromParts(st.parts, P, specs, extra));
-      const lastDate = panels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
+      // Stitch each rung into its own N×N; rank-average rule is a per-rung post-pass.
+      const sts = rungs.map((_, r) => stitchGroupChunks(n, specs.length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[r][gi] }))));
+      if (combineCfg.rule === "rankMean") sts.forEach((st) => setMatrixFromPairs(st.m, rankMeanFromParts(st.parts, P, specs, extra)));
+      const st = sts[0];
+      // Ladder: combine top-down; parts / whys / bars reported are the TOP rung's (judge ranks read the top rung).
+      const lad = effLadder ? combineRungs(sts.map((x) => x.m), effLadder.rule, cfg.tau, effConfMin) : null;
+      const m = lad ? lad.m : st.m;
+      const whys = lad
+        ? st.whys.map((w, p) => { const [i, j] = pairAt(n, p); const k = i * n + j; return `${rungs.map((f, r) => `${FREQ_LABEL[f]} ${fmtS(sts[r].m.s[k])}`).join(" · ")} → aligned ${lad.align[k]}/${R}${lad.topDecided[k] ? "" : " (top neutral)"} — ${FREQ_LABEL[rungs[0]]}: ${w}`; })
+        : st.whys;
+      const allPanels = [...(panelsD ?? []), ...(panelsH ?? [])];
+      const lastDate = allPanels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
       const res: RunResult = {
-        legs: usable, n, s: Array.from(m.s), conf: Array.from(m.conf), parts: Array.from(st.parts), whys: st.whys, bars: Array.from(st.bars),
-        specs, presetId: cfg.presetId, presetLabel, freq: cfg.freq, basis: cfg.basis, basisMode: effBasisMode, combine: combineCfg, minBars: cfg.minBars,
-        judgeHash: judgeHash(specs, cfg.freq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg), scopeHash: scopeHash(legs, pairingKey(pairing)),
+        legs: usable, n, s: Array.from(m.s), conf: Array.from(m.conf), parts: Array.from(st.parts), whys, bars: Array.from(st.bars),
+        specs, presetId: cfg.presetId, presetLabel, freq: effFreq, basis: cfg.basis, basisMode: effBasisMode, combine: combineCfg, minBars: cfg.minBars,
+        ladder: effLadder ?? undefined, partial: cfg.partial || undefined,
+        rungs: lad ? rungs.map((f, r) => ({ freq: f, s: Array.from(sts[r].m.s), conf: Array.from(sts[r].m.conf) })) : undefined,
+        align: lad ? Array.from(lad.align) : undefined,
+        judgeHash: judgeHash(specs, effFreq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg, effLadder, cfg.partial), scopeHash: scopeHash(legs, pairingKey(pairing)),
         pairing: within ? pairing : undefined, groups: within ? groups : undefined, skipped,
-        ranAt: new Date().toISOString(), lastDate, dateCount: Math.max(0, ...panels.map((p) => p.dates.length)),
+        ranAt: new Date().toISOString(), lastDate, dateCount: Math.max(0, ...(panelsD ?? panelsH ?? []).map((p) => p.dates.length)),
         ms: Math.round(performance.now() - t0), dropped,
       };
-      closesRef.current = closes; setClosesVersion((v) => v + 1);
+      closesRef.current = closes; if (closesH && needsDaily) hourlyClosesRef.current = closesH; setClosesVersion((v) => v + 1);
       setResults([res]); persistResults([res]);
       // Daily snapshot (replace same-day entry for this scope+judge). Within
       // mode also stores each name's rank inside its group — the Δ column
@@ -590,7 +664,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     } finally {
       setBusy(false); setProgress(null);
     }
-  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg]);
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly]);
 
   const cancel = () => { cancelRef.current = true; };
 
@@ -613,6 +687,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     setValBusy(true); valCancelRef.current = false; setValNote(null);
     try {
       setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
+      if (effLadder) throw new Error("Ladder validation arrives in phase L3 — switch to Single to validate one frequency.");
       if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
       const cal = freqCal(cfg.freq);
       const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }), effBasisMode, closesRef.current, cfg.freq);
@@ -729,7 +804,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }
-  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode, combineCfg]);
+  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode, combineCfg, effLadder]);
 
   // ── Pair detail overlay ──────────────────────────────────────────────────
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
@@ -739,10 +814,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (!missing.length) return;
     const basis = result?.basis ?? cfg.basis;
     const spread = (result ? result.basisMode ?? "ratio" : effBasisMode) === "spread";
-    const freq = result?.freq ?? cfg.freq;
+    const freq0 = result?.freq ?? effFreq;
+    const freq: Frequency = freq0 === "hourly" ? "hourly" : "daily";
     await Promise.all(missing.map(async (s) => { try { closesRef.current.set(s, await loadPairSeries(s, basis, spread ? "spread" : "ratio", freq)); } catch { /* skip */ } }));
     setClosesVersion((v) => v + 1);
-  }, [result?.basis, result?.basisMode, result?.freq, cfg.basis, cfg.freq, effBasisMode]);
+  }, [result?.basis, result?.basisMode, result?.freq, cfg.basis, effFreq, effBasisMode]);
   const detailSpread = (result ? result.basisMode ?? "ratio" : effBasisMode) === "spread";
   useEffect(() => { if (detail) void ensureCloses([detail.a, detail.b]); }, [detail, ensureCloses]);
   const detailData = useMemo(() => {
@@ -777,7 +853,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const p = pairIndex(result.n, i, j);
     const why = result.whys?.[p] ?? "(re-run to see the judge breakdown)";
     const parts = result.parts ? result.specs.map((sp, k) => ({ spec: sp, v: (i < j ? 1 : -1) * result.parts![p * result.specs.length + k] })) : [];
-    return { s: matrix.s[i * result.n + j], conf: matrix.conf[i * result.n + j], rawS: result.s[i * result.n + j], why, parts, bars: result.bars[p], i, j };
+    const k = i * result.n + j;
+    const rungs = result.rungs?.map((r) => ({ freq: r.freq, s: r.s[k], conf: r.conf[k] })) ?? null;
+    return { s: matrix.s[k], conf: matrix.conf[k], rawS: result.s[k], why, parts, bars: result.bars[p], i, j, rungs, align: result.align?.[k] ?? null };
   }, [detail, result, matrix]);
 
   // ── Triangle inspector selection ─────────────────────────────────────────
@@ -819,13 +897,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         pooled: grouped ? derived.pooledRank[idx] : altIn ? altRanks!.pooledRank[idx] : null,
         altGroup: altRanks ? altRanks.labelOf[idx] : "", altSize: altRanks ? (altRanks.sizeOf.get(altRanks.labelOf[idx]) ?? 0) : 0,
         ...(judgeRanks ? Object.fromEntries(judgeRanks.rank.map((arr, k) => [`j${k}`, arr[idx] || null])) : {}),
+        ...(rungRanks ? { ...Object.fromEntries(rungRanks.rank.map((arr, k) => [`rung${k}`, arr[idx] || null])), align: rungRanks.align[idx] } : {}),
         // Within mode: cross-group cells are "no pair", so neutral = group-mates not decided.
         score: st.score, wins: st.wins, losses: st.losses, neutral: grouped ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral, margin: st.avgMargin, agree: st.agreement,
         best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - rank,
         bestT: st.bestPair === null ? null : result.legs[st.bestPair], worstT: st.worstPair === null ? null : result.legs[st.worstPair],
       };
     });
-  }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled, altRanks, judgeRanks]);
+  }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled, altRanks, judgeRanks, rungRanks]);
   const cf = useColumnFilters(RANK_COLUMNS, { persistKey: "pair-rank" });
   const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
   const sortedRows = useMemo(() => sort.sortKey ? sort.apply(filteredRows, (row, key) => {
@@ -982,9 +1061,12 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
   const exportCsv = () => {
     if (!result) return;
-    const jrHead = judgeRanks ? judgeRanks.labels.map((l, k) => JSON.stringify(`rank_judge${k + 1}_${l.label}${l.series ? ` @ ${l.series}` : ""}`)) : [];
+    const jrHead = [
+      ...(rungRanks ? [...rungRanks.freqs.map((f) => `rank_${f}`), "aligned"] : []),
+      ...(judgeRanks ? judgeRanks.labels.map((l, k) => JSON.stringify(`rank_judge${k + 1}_${l.label}${l.series ? ` @ ${l.series}` : ""}`)) : []),
+    ];
     const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead];
-    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : [])].join(","));
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : [])].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
   };
@@ -1065,14 +1147,51 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           {within && scopeSkipped.unclassified.length > 0 && <span className="text-amber-400" title={scopeSkipped.unclassified.join(", ")}> · {scopeSkipped.unclassified.length} without a {pairingLevelLabel}</span>}
         </span>
         <div className="h-5 w-px bg-border mx-0.5" />
-        <div className="inline-flex rounded border border-border overflow-hidden h-7" title={`Compute frequency — H: 60-minute price bars (≈7 per session; lookbacks and min bars count those bars; Validate rebalances at week-ends over 1W / 1M). D: daily. W: week-end closes.`}>
-          {FREQUENCIES.map((f, fi) => (
-            <button key={f} onClick={() => patch(f === "hourly" && !hourlyBasisOk(cfg.basis) ? { freq: f, basis: "close" } : { freq: f })} data-testid={`prk-freq-${f}`}
-              title={f === "hourly" ? "Hourly: 60-minute price bars (price basis only)" : f === "daily" ? "Daily closes" : "Weekly: last close of each week"}
-              className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${cfg.freq === f ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button>
+        <div className="inline-flex rounded border border-border overflow-hidden h-7" title="Single: one compute frequency. Ladder: one verdict per timeframe rung, combined top-down — the highest timeframe decides, lower rungs confirm or time (docs/pair-rank-mtf-plan.md)">
+          {(["single", "ladder"] as const).map((md, mi) => (
+            <button key={md} onClick={() => patch({ mode: md })} data-testid={`prk-mode-${md}`}
+              className={`px-2 text-xs ${mi > 0 ? "border-l border-border" : ""} ${cfg.mode === md ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{md === "single" ? "Single" : "Ladder"}</button>
           ))}
         </div>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title={cfg.freq === "hourly" ? HOURLY_BASIS_NOTE : undefined}>basis
+        {cfg.mode !== "ladder" ? (
+          <div className="inline-flex rounded border border-border overflow-hidden h-7" title={`Compute frequency — H: 60-minute price bars (≈7 per session; lookbacks and min bars count those bars; Validate rebalances at week-ends over 1W / 1M). D: daily. W: week-end closes. M: month-end closes.`}>
+            {FREQUENCIES.map((f, fi) => (
+              <button key={f} onClick={() => patch(f === "hourly" && !hourlyBasisOk(cfg.basis) ? { freq: f, basis: "close" } : { freq: f })} data-testid={`prk-freq-${f}`}
+                title={f === "hourly" ? "Hourly: 60-minute price bars (price basis only)" : f === "daily" ? "Daily closes" : f === "weekly" ? "Weekly: last close of each closed week" : "Monthly: last close of each closed month"}
+                className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${cfg.freq === f ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className="inline-flex rounded border border-border overflow-hidden h-7" title="Rungs, highest timeframe first. The leftmost selected rung is the top (it decides); pick at least two." data-testid="prk-rungs">
+              {RUNG_ORDER.map((f, fi) => {
+                const on = (cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs).includes(f);
+                const toggle = () => {
+                  const cur = sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs);
+                  const nextRungs = on ? cur.filter((x) => x !== f) : sortRungs([...cur, f]);
+                  const p: Partial<PairRankConfig> = { ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), rungs: nextRungs } };
+                  if (!on && f === "hourly" && !hourlyBasisOk(cfg.basis)) p.basis = "close";
+                  patch(p);
+                };
+                return (
+                  <button key={f} onClick={toggle} data-testid={`prk-rung-${f}`}
+                    title={f === "hourly" ? "Hourly rung: 60-minute price bars (price basis only)" : f === "monthly" ? "Monthly rung: closed month-end closes" : f === "weekly" ? "Weekly rung: closed week-end closes" : "Daily rung"}
+                    className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${on ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button>
+                );
+              })}
+            </div>
+            <select value={cfg.ladder?.rule ?? "ladder"} onChange={(e) => patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), rule: e.target.value as LadderRule } })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-ladder-rule"
+              title={LADDER_RULES.map((r) => `${r.label}: ${r.hint}`).join("\n")}>
+              {LADDER_RULES.map((r) => <option key={r.value} value={r.value} title={r.hint}>{r.label}</option>)}
+            </select>
+          </>
+        )}
+        {usesPeriods && (
+          <label className="text-[11px] text-muted-foreground flex items-center gap-1 cursor-pointer" title="Weekly / monthly bars: score closed periods only (default) or also the forming week / month as its own bar">
+            <input type="checkbox" checked={!!cfg.partial} onChange={(e) => patch({ partial: e.target.checked })} data-testid="prk-partial" /> forming bar
+          </label>
+        )}
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title={needHourly ? HOURLY_BASIS_NOTE : undefined}>basis
           <MetricPicker
             value={cfg.basis}
             onChange={(m) => patch({ basis: m })}
@@ -1080,7 +1199,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             testId="prk-basis"
             triggerClassName="h-7 text-xs"
             panelClassName="w-[320px]"
-            disabled={cfg.freq === "hourly"}
+            disabled={needHourly}
           />
         </label>
         <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="How the two legs' series become one pair chart. Ratio: x = ln(A/B) — needs positive values (prices, multiples). Spread: x = A − B — for additive metrics (yields, growth, margins; any sign). Auto = spread for %-type metrics, ratio otherwise. Every judge scores x, so both are exactly antisymmetric.">as
@@ -1110,7 +1229,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Confidence floor: pairs below are neutral">conf≥
           <Input type="number" step="0.05" min={0} max={1} value={cfg.confMin} onChange={(e) => patch({ confMin: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 text-xs" data-testid="prk-confmin" />
         </label>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Minimum aligned bars per pair">min bars
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Minimum aligned bars per pair, counted at the compute frequency (hourly bars for H, closed weeks for W, closed months for M — 126 months is 10.5 years, so lower this for M)">min bars
           <Input type="number" step="21" min={30} value={cfg.minBars} onChange={(e) => patch({ minBars: Math.max(30, +e.target.value || 126) })} className="h-7 w-16 text-xs" data-testid="prk-minbars" />
         </label>
         {busy ? (
@@ -1127,6 +1246,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
             getSpec={() => {
               if (!canRun) return { error: within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope." };
+              if (effLadder) return { error: "Ladder alerts arrive in phase L4 — switch to Single to create an alert." };
               const runCfg = { aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin, freq: cfg.freq, basis: cfg.basis, basisMode: effBasisMode, minBars: cfg.minBars, combine: combineCfg };
               if (within && scope.partition) {
                 // Groups resolved now (like legs), so the nightly run never depends on live classification data.
@@ -1281,7 +1401,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           {result && derived && (
             <>
               <span className="text-muted-foreground" data-testid="prk-run-meta">
-                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {FREQ_LABEL[result.freq] ?? "D"} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate)} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
+                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.ladder ? <span data-testid="prk-run-ladder" title={`Top-down ladder (${LADDER_RULES.find((r) => r.value === result.ladder!.rule)?.label ?? result.ladder.rule}): the highest timeframe decides, lower rungs confirm`}>{ladderLabel(result.ladder)} {result.ladder.rule}</span> : (FREQ_LABEL[result.freq] ?? "D")}{result.partial ? " (forming bar)" : ""} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate)} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
               </span>
               <span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency" title="1 − cyclic/decided triangles (Kendall's coefficient of consistency)">
                 consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
@@ -1401,6 +1521,16 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" filter={<ColumnFilterButton cf={cf} columnKey="neutral" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="margin" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" filter={<ColumnFilterButton cf={cf} columnKey="agree" rows={rows} />} /></th>
+                {rungRanks && rungRanks.freqs.map((f, k) => (
+                  <th key={`rung${k}`} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-rung-head-${f}`}>
+                    <SortHeader label={`${FREQ_LABEL[f]} #`} columnKey={`rung${k}`} sort={sort} align="right" title={`${k === 0 ? "Top rung" : "Rung"} ${FREQ_LABEL[f]}: this timeframe's own rank from its verdicts alone (same aggregation); amber = far from the ladder rank`} />
+                  </th>
+                ))}
+                {rungRanks && (
+                  <th className="text-right py-1 pr-2 border-l border-border/40" data-testid="prk-align-head">
+                    <SortHeader label="Aligned" columnKey="align" sort={sort} align="right" title={`Mean number of rungs (of ${rungRanks.R}) agreeing with the top rung over this name's top-decided pairs`} filter={<ColumnFilterButton cf={cf} columnKey="align" rows={rows} />} />
+                  </th>
+                )}
                 {showJR && judgeRanks!.labels.map((l, k) => (
                   <th key={k} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-jr-head-${k}`}>
                     <SortHeader label={l.label.length > 14 ? `${l.label.slice(0, 13)}…` : l.label} columnKey={`j${k}`} sort={sort} align="right"
@@ -1460,6 +1590,12 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <td className="text-right pr-2 font-mono text-muted-foreground">{r.neutral}</td>
                           <td className="text-right pr-2 font-mono">{fmtS(r.margin)}</td>
                           <td className={`text-right pr-2 font-mono ${r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{Math.round(r.agree * 100)}%</td>
+                          {rungRanks && rungRanks.freqs.map((f, k) => {
+                            const rr = (r as any)[`rung${k}`] as number | null;
+                            const far = rr !== null && Math.abs(rr - r.rank) > Math.max(2, r.groupSize / 4);
+                            return <td key={`rung${k}`} className={`text-right pr-2 font-mono border-l border-border/40 ${rr === null ? "text-muted-foreground" : far ? "text-amber-400" : ""}`} data-testid={`prk-rung-${f}-${r.ticker}`}>{rr ?? ""}</td>;
+                          })}
+                          {rungRanks && <td className={`text-right pr-2 font-mono border-l border-border/40 ${(r as any).align == null ? "text-muted-foreground" : (r as any).align >= rungRanks.R - 0.5 ? "text-emerald-400" : (r as any).align >= rungRanks.R - 1.5 ? "" : "text-amber-400"}`} data-testid={`prk-align-${r.ticker}`}>{(r as any).align == null ? "" : `${((r as any).align as number).toFixed(1)}/${rungRanks.R}`}</td>}
                           {showJR && judgeRanks!.labels.map((_, k) => {
                             const jr = (r as any)[`j${k}`] as number | null;
                             const far = jr !== null && Math.abs(jr - r.rank) > Math.max(2, r.groupSize / 4);
@@ -1597,9 +1733,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               {valBusy ? (
                 <Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={() => { valCancelRef.current = true; }} data-testid="prk-val-cancel"><Square className="w-3 h-3" /> Cancel {valProgress ? `(${valProgress.label} ${valProgress.done}/${valProgress.total})` : ""}</Button>
               ) : (
-                <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
+                <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5 || !!effLadder} title={effLadder ? "Ladder validation arrives in phase L3 — switch to Single to validate one frequency" : undefined} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
               )}
-              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
+              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {effLadder ? `${ladderLabel(effLadder)} (ladder Validate: L3)` : FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
               {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
             </div>
@@ -1874,6 +2010,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   {Math.abs(detailVerdict.s - detailVerdict.rawS) > 1e-6 && <span className="text-amber-400"> · override (judge said {fmtS(detailVerdict.rawS)})</span>}
                 </span>
                 {derived && <span className="text-xs text-muted-foreground">rank #{derived.rank[detailVerdict.i]} vs #{derived.rank[detailVerdict.j]}</span>}
+                {detailVerdict.rungs && (
+                  <span className="text-xs font-mono flex items-center gap-2" data-testid="prk-detail-rungs" title="Each rung's own verdict for this pair (top rung first) and how many agree with the top">
+                    {detailVerdict.rungs.map((rg, k) => (
+                      <span key={k} className={`${k === 0 ? "font-semibold" : ""} ${Math.abs(rg.s) < cfg.tau || rg.conf < effConfMin ? "text-muted-foreground" : rg.s >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{FREQ_LABEL[rg.freq]} {fmtS(rg.s)}</span>
+                    ))}
+                    <span className="text-muted-foreground">aligned {detailVerdict.align ?? 0}/{detailVerdict.rungs.length}</span>
+                  </span>
+                )}
               </>
             )}
             <div className="ml-auto flex items-center gap-1">

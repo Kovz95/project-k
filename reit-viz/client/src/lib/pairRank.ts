@@ -89,6 +89,81 @@ export interface JudgeSpec {
   veto?: boolean;
 }
 
+
+// ── Top-down multi-timeframe ladder (docs/pair-rank-mtf-plan.md) ─────────────
+//
+// One verdict matrix per rung (highest timeframe first); the final verdict is
+// built lexicographically from the top down instead of averaged:
+//   ladder      — the highest rung with an opinion decides
+//   confluence  — lower rungs add weight only in the top rung's direction
+//   stack       — top strength × share of rungs that agree
+// All three are odd in every rung's s (each rung is antisymmetric already), so
+// the combined matrix stays exactly antisymmetric. `align[i*n+j]` = rungs
+// agreeing with the top rung's sign (incl. itself); 0 when the top is undecided.
+export type LadderRule = "ladder" | "confluence" | "stack";
+export interface LadderCfg {
+  /** Rungs, any order — always read highest timeframe first (RUNG_ORDER). ≥ 2 distinct. */
+  rungs: Frequency[];
+  rule: LadderRule;
+}
+export const LADDER_RULES: Array<{ value: LadderRule; label: string; hint: string }> = [
+  { value: "ladder", label: "Ladder", hint: "The highest timeframe with an opinion (|s| ≥ τ, conf ≥ floor) decides; lower rungs only speak when it is neutral." },
+  { value: "confluence", label: "Confluence", hint: "Top rung decides direction; lower rungs add strength only when they agree with it (counter-trend votes count 0)." },
+  { value: "stack", label: "Stack", hint: "Top rung's verdict scaled by the share of rungs that agree with it." },
+];
+export const DEFAULT_LADDER: LadderCfg = { rungs: ["weekly", "daily", "hourly"], rule: "ladder" };
+/** Distinct rungs in top-down order. */
+export function sortRungs(rungs: Frequency[]): Frequency[] {
+  return RUNG_ORDER.filter((f) => rungs.includes(f));
+}
+export const ladderKey = (l: LadderCfg): string => `${sortRungs(l.rungs).join(">")}|${l.rule}`;
+export const ladderLabel = (l: LadderCfg): string => sortRungs(l.rungs).map((f) => FREQ_LABEL[f]).join("▸");
+
+export interface LadderResult {
+  m: VerdictMatrix;
+  /** n×n, symmetric: rungs agreeing with the top rung (0 = top undecided). */
+  align: Int8Array;
+  /** n×n, symmetric: 1 when the top rung decided the pair. */
+  topDecided: Uint8Array;
+}
+/** Combine per-rung matrices (top rung first) into one verdict matrix. */
+export function combineRungs(rungs: VerdictMatrix[], rule: LadderRule, tau: number, confMin: number): LadderResult {
+  if (!rungs.length) throw new Error("combineRungs: no rungs");
+  const n = rungs[0].n, R = rungs.length;
+  for (const r of rungs) if (r.n !== n) throw new Error("combineRungs: rung size mismatch");
+  const s = new Float32Array(n * n), conf = new Float32Array(n * n);
+  const align = new Int8Array(n * n), topDecided = new Uint8Array(n * n);
+  const decided = (r: VerdictMatrix, k: number) => Math.abs(r.s[k]) >= tau && r.conf[k] >= confMin;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const k = i * n + j, kj = j * n + i;
+    const top = rungs[0];
+    let v = 0, c = 0, a = 0;
+    if (decided(top, k)) {
+      topDecided[k] = 1; topDecided[kj] = 1;
+      const sgn = top.s[k] > 0 ? 1 : -1;
+      a = 1;
+      for (let r = 1; r < R; r++) if (decided(rungs[r], k) && Math.sign(rungs[r].s[k]) === sgn) a++;
+      if (rule === "ladder") { v = top.s[k]; c = top.conf[k]; }
+      else if (rule === "confluence") {
+        // Top at full strength; each agreeing lower rung adds its |s|; counter-trend rungs add 0. Mean over R.
+        let sum = Math.abs(top.s[k]), cs = top.conf[k], cn = 1;
+        for (let r = 1; r < R; r++) { const x = sgn * rungs[r].s[k]; if (x > 0) { sum += x; cs += rungs[r].conf[k]; cn++; } }
+        v = sgn * Math.min(1, sum / R); c = cs / cn;
+      } else { v = top.s[k] * (a / R); c = top.conf[k]; }
+    } else {
+      // Top undecided: ladder falls through to the highest lower rung with an
+      // opinion; otherwise (and for confluence / stack) the top's own sub-τ
+      // reading is kept — still neutral to the aggregation, and a one-rung
+      // ladder is then identical to that rung.
+      let hit = false;
+      if (rule === "ladder") for (let r = 1; r < R; r++) if (decided(rungs[r], k)) { v = rungs[r].s[k]; c = rungs[r].conf[k]; hit = true; break; }
+      if (!hit) { v = top.s[k]; c = top.conf[k]; }
+    }
+    s[k] = v; s[kj] = -v; conf[k] = c; conf[kj] = c; align[k] = a; align[kj] = a;
+  }
+  return { m: { n, s, conf }, align, topDecided };
+}
+
 // ── Combination rules (composite plan C3) ────────────────────────────────────
 export type CombineRule = "mean" | "vote" | "geo" | "rankMean";
 export interface CombineCfg {
@@ -112,11 +187,13 @@ export const COMBINE_RULES: Array<{ value: CombineRule; label: string; hint: str
 /** Hash key — empty for the default so existing hashes are unchanged. */
 export const combineKey = (c?: CombineCfg | null): string => (!c || (c.rule === "mean" && !(c.minAgree > 0)) ? "" : `${c.rule}|${c.minAgree}|${c.voteTau}`);
 
-export type Frequency = "hourly" | "daily" | "weekly";
-export const FREQUENCIES: Frequency[] = ["hourly", "daily", "weekly"];
-export const FREQ_LABEL: Record<Frequency, string> = { hourly: "H", daily: "D", weekly: "W" };
+export type Frequency = "hourly" | "daily" | "weekly" | "monthly";
+export const FREQUENCIES: Frequency[] = ["hourly", "daily", "weekly", "monthly"];
+/** Highest timeframe first — the order a top-down ladder reads rungs in. */
+export const RUNG_ORDER: Frequency[] = ["monthly", "weekly", "daily", "hourly"];
+export const FREQ_LABEL: Record<Frequency, string> = { hourly: "H", daily: "D", weekly: "W", monthly: "M" };
 /** Bars per US regular session at each frequency (Yahoo/FMP 60m: 09:30 … 15:30 = 7 slots). */
-export const BARS_PER_SESSION: Record<Frequency, number> = { hourly: 7, daily: 1, weekly: 0.2 };
+export const BARS_PER_SESSION: Record<Frequency, number> = { hourly: 7, daily: 1, weekly: 0.2, monthly: 1 / 21 };
 
 /** Validation calendar per frequency: where the walk-forward rebalances, how
  *  far forward it looks (in BARS of that frequency), and how per-period
@@ -141,8 +218,9 @@ const DAILY_CAL: FreqCal = {
 };
 export const FREQ_CAL: Record<Frequency, FreqCal> = {
   daily: DAILY_CAL,
-  // Weekly runs score the week-end series but validate on the same daily date axis.
+  // Weekly / monthly runs score the period-end series but validate on the same daily date axis.
   weekly: { ...DAILY_CAL, freq: "weekly" },
+  monthly: { ...DAILY_CAL, freq: "monthly" },
   hourly: {
     freq: "hourly", rebalance: "week", rebalanceLabel: "week-ends", periodsPerYear: 52, horizons: [35, 147],
     horizonLabels: { 35: { short: "1W", long: "1 week" }, 147: { short: "1M", long: "1 month" } }, stepBars: 35, barsPerYear: 252 * 7,
@@ -177,6 +255,10 @@ export interface ChunkPayload {
   n: number;
   minBars: number;
   freq: Frequency;
+  /** Weekly / monthly: include the forming (incomplete) period as a bar. Default false = completed periods only. */
+  partial?: boolean;
+  /** YYYY-MM-DD used to judge whether the live tail period is complete (default: now, UTC). */
+  today?: string;
   /** Score using only bars [0, endIdx) — walk-forward "as of" a past date. */
   endIdx?: number;
   /** Skip the per-judge parts / explanation strings (validation runs). */
@@ -930,11 +1012,52 @@ export function weekKey(date: string): number {
   const days = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
   return Math.floor((days + 3) / 7);
 }
+/** Calendar-month ordinal of a YYYY-MM-DD date string. */
+export function monthKey(date: string): number {
+  return (+date.slice(0, 4)) * 12 + (+date.slice(5, 7) - 1);
+}
+/** Period keys for a resampled frequency over dates[0, end) — null for bar-native frequencies. */
+export function periodKeys(dates: string[], freq: Frequency, end = dates.length): Int32Array | null {
+  if (freq === "weekly") return Int32Array.from(dates.slice(0, end), weekKey);
+  if (freq === "monthly") return Int32Array.from(dates.slice(0, end), monthKey);
+  return null;
+}
+const utcDate = (date: string): Date => new Date(Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10)));
+/** Is the period (week / month) holding `lastDate` complete as of `today` (both YYYY-MM-DD)?
+ *  Weekly: the bar is a Friday, or that week's Friday is already behind `today`
+ *  (Friday holiday). Monthly: the last calendar day, or the month has ended. */
+export function isPeriodComplete(lastDate: string, freq: Frequency, today: string): boolean {
+  const d = lastDate.slice(0, 10);
+  if (freq === "weekly") {
+    const dow = utcDate(d).getUTCDay(); // 0 Sun … 6 Sat
+    if (dow === 5 || dow === 6 || dow === 0) return true;
+    const friday = new Date(utcDate(d).getTime() + (5 - dow) * 86400000).toISOString().slice(0, 10);
+    return today.slice(0, 10) > friday;
+  }
+  if (freq === "monthly") {
+    const y = +d.slice(0, 4), m = +d.slice(5, 7);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return +d.slice(8, 10) === lastDay || monthKey(today.slice(0, 10)) > monthKey(d);
+  }
+  return true;
+}
+/** The period key to DROP so only completed weeks / months are scored, or null when
+ *  the tail period is complete. Inside a longer axis (as-of scoring, `end` <
+ *  dates.length) the next bar tells: a new key means the period closed. At the live
+ *  tail the calendar rule decides against `today` (default: now, UTC). */
+export function partialTailKey(dates: string[], freq: Frequency, end = dates.length, today?: string): number | null {
+  if (freq !== "weekly" && freq !== "monthly") return null;
+  if (end <= 0) return null;
+  const key = freq === "weekly" ? weekKey : monthKey;
+  const last = dates[end - 1];
+  if (end < dates.length) return key(dates[end]) !== key(last) ? null : key(last);
+  return isPeriodComplete(last, freq, today ?? new Date().toISOString().slice(0, 10)) ? null : key(last);
+}
 
 /** Aligned log-ratio for one pair at the requested frequency: every aligned
  *  bar (daily, and hourly — hourly panels are already 60m bars), or the last
  *  obs per week when `wk` is given. */
-export function alignedLogRatio(a: Float64Array, b: Float64Array, wk: Int32Array | null): Float64Array {
+export function alignedLogRatio(a: Float64Array, b: Float64Array, wk: Int32Array | null, dropKey: number | null = null): Float64Array {
   const n = a.length;
   const out: number[] = [];
   let lastWk = -1;
@@ -944,6 +1067,7 @@ export function alignedLogRatio(a: Float64Array, b: Float64Array, wk: Int32Array
     const v = av - bv;
     if (wk) {
       const k = wk[t];
+      if (dropKey !== null && k === dropKey) continue; // forming period: not a closed bar
       if (k === lastWk) { out[out.length - 1] = v; continue; }
       lastWk = k;
     }
@@ -979,16 +1103,17 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
   const wantParts = !lite || !!payload.keepParts;
   const parts = new Float32Array(wantParts ? cnt * specs.length : 0);
   const whys: string[] = lite ? [] : new Array(cnt).fill("");
-  const wk = freq === "weekly" ? Int32Array.from(dates.slice(0, endIdx), weekKey) : null;
+  const wk = periodKeys(dates, freq, endIdx);
+  const dropKey = wk && !payload.partial ? partialTailKey(dates, freq, endIdx, payload.today) : null;
   let [i, j] = pairAt(n, start);
   for (let p = 0; p < cnt; p++) {
-    const x = alignedLogRatio(series[i], series[j], wk);
+    const x = alignedLogRatio(series[i], series[j], wk, dropKey);
     bars[p] = x.length;
     if (x.length >= minBars) {
       let xBySpec: Array<Float64Array | null | undefined> | undefined;
       if (extraKeys.length) {
         const xByKey = new Map<string, Float64Array | null>();
-        for (const k of extraKeys) { const pnl = extras.get(k); const xk = pnl ? alignedLogRatio(pnl[i], pnl[j], wk) : null; xByKey.set(k, xk && xk.length >= minBars ? xk : null); }
+        for (const k of extraKeys) { const pnl = extras.get(k); const xk = pnl ? alignedLogRatio(pnl[i], pnl[j], wk, dropKey) : null; xByKey.set(k, xk && xk.length >= minBars ? xk : null); }
         xBySpec = specKey.map((k) => (k ? xByKey.get(k) ?? null : undefined));
       }
       const r = scoreSeries(x, specs, extra, xBySpec, payload.combine);
@@ -1379,11 +1504,13 @@ export function getPreset(id: string): JudgePreset | undefined {
 }
 
 /** Stable digest of a judge configuration (FNV-1a over stable JSON). */
-export function judgeHash(specs: JudgeSpec[], freq: Frequency, basis: string, minBars: number, combine?: CombineCfg | null): string {
-  // `series` / `gateTo` / `veto` / a non-default combine only enter the digest when set, so older specs keep their hash.
+export function judgeHash(specs: JudgeSpec[], freq: Frequency, basis: string, minBars: number, combine?: CombineCfg | null, ladder?: LadderCfg | null, partial?: boolean): string {
+  // `series` / `gateTo` / `veto` / a non-default combine / a ladder / the forming-bar
+  // option only enter the digest when set, so older specs keep their hash.
   const norm = specs.map((s) => ({ id: s.id, sign: s.sign, weight: s.weight, params: Object.entries(s.params ?? {}).sort(), ...(s.series ? { series: judgeSeriesKey(s.series) } : {}), ...(s.gateTo ? { gateTo: s.gateTo } : {}), ...(s.veto ? { veto: true } : {}) }));
   const ck = combineKey(combine);
-  const str = JSON.stringify({ norm, freq, basis, minBars, ...(ck ? { combine: ck } : {}) });
+  const lk = ladder ? ladderKey(ladder) : "";
+  const str = JSON.stringify({ norm, freq, basis, minBars, ...(ck ? { combine: ck } : {}), ...(lk ? { ladder: lk } : {}), ...(partial ? { partial: true } : {}) });
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, "0");
@@ -1411,6 +1538,8 @@ export interface ValidatePayload {
   n: number;
   minBars: number;
   freq: Frequency;
+  /** Weekly / monthly rungs: include the forming period (default false). */
+  partial?: boolean;
   /** Exclusive end indices (one per rebalance date). */
   endIdxs: number[];
   /** Extra per-judge panels aligned to `dates` (see ChunkPayload.panels). */
@@ -1448,7 +1577,7 @@ export function scorePairsAtDates(
   const P = pairCount(payload.n);
   const s: Float32Array[] = [], conf: Float32Array[] = [], parts: Float32Array[] = [];
   payload.endIdxs.forEach((endIdx, k) => {
-    const r = scorePairChunk({ dates: payload.dates, series: payload.series, panels: payload.panels, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true, keepParts: payload.keepParts, combine: payload.combine }, extra);
+    const r = scorePairChunk({ dates: payload.dates, series: payload.series, panels: payload.panels, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, partial: payload.partial, endIdx, lite: true, keepParts: payload.keepParts, combine: payload.combine }, extra);
     s.push(r.s); conf.push(r.conf); if (payload.keepParts) parts.push(r.parts);
     onProgress?.(k + 1);
   });

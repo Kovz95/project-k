@@ -200,3 +200,41 @@ L0 → L1 → L3 is the minimum that answers the question; L2 / L4 are the tradi
 - **Interpretation:** a strong weekly verdict with the daily opposed is a *pullback*, not
   a disagreement — the Calls tab must present it that way or users will read ladder
   results as noisy.
+
+## 7. Build notes — L0 + L1 (2026-11-04)
+
+- **L0 (kernel):** `Frequency` gains `"monthly"` (`monthKey`, `periodKeys`), single-mode
+  toolbar shows H / D / W / M. **Closed bars only** is now the default for W / M:
+  `partialTailKey(dates, freq, end, today)` names the forming period (as-of: the next
+  bar's key differs ⇒ closed; live tail: `isPeriodComplete` — Friday / week passed,
+  last calendar day / month ended) and `alignedLogRatio(…, dropKey)` skips it.
+  `ChunkPayload.partial` (+ `today`) re-includes the forming bar; the option enters
+  `judgeHash` only when on, so existing W hashes / overrides / snapshots are unchanged.
+  `FREQ_CAL.monthly` = the daily month-end calendar (W / M validate on the daily axis).
+- **L1 (kernel):** `LadderCfg { rungs, rule }`, `RUNG_ORDER` (M▸W▸D▸H), `sortRungs`,
+  `ladderKey` / `ladderLabel`, `combineRungs(rungs, rule, tau, confMin)` →
+  `{ m, align, topDecided }`. Rules ladder / confluence / stack as in §1; when nothing
+  decides, the top rung's own sub-τ reading is kept (neutral to the aggregation), so a
+  one-rung ladder ≡ that rung. `judgeHash(…, ladder, partial)`.
+- **L1 (page):** `cfg.mode` single | ladder, `cfg.ladder`, `cfg.partial`. A ladder run
+  loads the daily basis once (+ 60m closes when H is a rung, kept in `hourlyClosesRef`
+  so the charts keep the daily feed), builds one panel per feed, scores R× the chunk jobs
+  (`freq` per job), stitches one matrix per rung, combines, and stores `rungs` (per-rung
+  n×n, dropped when n > 90) + `align`. Ranking gets `W # / D # / H #` (each rung's own
+  rank, same aggregation — `prk-rung-<freq>-<ticker>`) and **Aligned** (mean agreeing
+  rungs over the name's top-decided pairs, `prk-align-<ticker>`; blank = the top rung
+  never decided a pair for that name, e.g. a recent IPO short of weekly bars). Banner
+  `W▸D▸H ladder`; pair detail shows each rung's verdict + `aligned a/R`; `why` strings
+  are prefixed with the rung readings. Validate and Alert-me refuse ladder mode until
+  L3 / L4. CSV exports the rung ranks + aligned.
+- **Tests:** `scripts/test-pair-rank.ts` §23 (monthly, closed-bar cut, hash) and §24
+  (all three rules antisymmetric / odd / bounded, single-rung identity, fall-through,
+  alignment, confluence and stack arithmetic, hash).
+- **Verified locally against prod's API** (`verify-pair-rank-ladder.mjs`): W # column
+  equals a single-W run name-for-name (73/73); ladder order Spearman 0.98 vs single-W
+  with 59/73 names moving (fall-through on W-neutral pairs); W▸D▸H run 2.0 s warm;
+  Logic Check reports ~1% cyclic triangles on the ladder (non-linear rule, as §6
+  warned). Monthly single run completes; note **min bars counts bars at the compute
+  frequency** (as for hourly), so at M the default 126 means 10.5 years of closed
+  months — lower it (≈ 36–60) for a monthly run or an M rung, or younger names' pairs
+  stay neutral ("only N aligned bars").
