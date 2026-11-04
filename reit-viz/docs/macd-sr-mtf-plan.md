@@ -312,3 +312,8 @@ tsc clean, verify-detect-engines 110/110, verify-screeners-engines 26/26, resear
 https://45.63.20.126` **18/18** (the 6 module-import checks are dev-server only) — same CPT 5Y
 overlay / weekly set / as-of / pane results and the AVB Levels run (28 MACD rows), 0 page errors,
 4 write requests blocked (nothing persisted on prod).
+
+**2026-11-04 follow-up** — Universal `tech.macdsr_cross_any` ("MACD cross, either direction
+(S/R level created)"): fires on every MACD/signal cross up *or* down (the colour flip), same
+3 presets; `dir` only picks the measured trade. Chart hand-off = `macdsr` + `macdsrosc` like the
+one-sided cross. `verify-screeners-engines.mts` SE-8b: any-cross == up ∪ down for both directions.

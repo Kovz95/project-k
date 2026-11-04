@@ -76,6 +76,13 @@ const macdSrCrossSignal = (b: SeriesBundle, p: Record<string, number | string>, 
   const cfg = normalizeMacdSrConfig(macdSrConfigOfParams(p));
   return macdCrosses(b.closes, cfg).crosses.filter((x) => x.dir === (dir === "long" ? "up" : "down")).map((x) => x.idx);
 };
+// Either-direction cross: every bar where MACD crosses its signal line, up or
+// down (the script's line-colour flip). `dir` only picks the trade the sweep
+// measures after the cross; the signal set is identical for long and short.
+const macdSrAnyCrossSignal = (b: SeriesBundle, p: Record<string, number | string>, _dir: SignalDirection) => {
+  const cfg = normalizeMacdSrConfig(macdSrConfigOfParams(p));
+  return macdCrosses(b.closes, cfg).crosses.map((x) => x.idx);
+};
 const MACDSR_PRESETS: ParamPreset[] = [
   { id: "ema12269", label: "12/26/9 EMA", params: { fast: 12, slow: 26, signal: 9, oscMa: "EMA", sigMa: "EMA" } },
   { id: "sma12269", label: "12/26/9 SMA", params: { fast: 12, slow: 26, signal: 9, oscMa: "SMA", sigMa: "SMA" } },
@@ -1241,6 +1248,17 @@ const eventSignals: CatalogSignal[] = [
     optimizerRoute: "/levels",
     paramPresets: MACDSR_PRESETS,
     detect: macdSrCrossSignal,
+  },
+  {
+    id: "tech.macdsr_cross_any",
+    family: "technical",
+    label: "MACD cross, either direction (S/R level created)",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    optimizerRoute: "/levels",
+    paramPresets: MACDSR_PRESETS,
+    detect: macdSrAnyCrossSignal,
   },
 ];
 

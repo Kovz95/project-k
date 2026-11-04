@@ -131,6 +131,18 @@ function walk(n: number, vol = 0.01, seed = 7, start = 100): number[] { const r 
   const guard = idx.indexOf('app.use("/api/{*path}"'); const spa = idx.indexOf('serveStatic(app)');
   check(guard > 0 && spa > guard, "SE-8 server/index.ts registers the /api JSON 404 guard before serveStatic/setupVite", `guard@${guard} spa@${spa}`);
 }
+// SE-8b MACD S/R either-direction cross == union of the long (up) + short (down) cross signals
+{
+  const n = 600; const closes = walk(n, 0.02, 13);
+  const b: SeriesBundle = { subject: "X", dates: dates(n), closes };
+  const one = getCatalogSignal("tech.macdsr_cross")!, any = getCatalogSignal("tech.macdsr_cross_any")!;
+  const p = any.paramPresets[0].params;
+  const up = one.detect(b, p, "long"), dn = one.detect(b, p, "short");
+  const both = [...new Set([...up, ...dn])].sort((x, y) => x - y);
+  const aL = any.detect(b, p, "long"), aS = any.detect(b, p, "short");
+  check(aL.join() === both.join() && aS.join() === both.join() && up.length > 0 && dn.length > 0, "SE-8b tech.macdsr_cross_any == up ∪ down crosses for both directions", `${up.length} up + ${dn.length} down = ${aL.length}`);
+  check(aL.every((i, k) => k === 0 || i > aL[k - 1]), "SE-8b either-direction cross indices are strictly increasing (one per bar)");
+}
 // SE-9 annotations table + real CRUD (source check + sqlite round trip)
 {
   const st = fs.readFileSync("server/storage.ts", "utf8");
