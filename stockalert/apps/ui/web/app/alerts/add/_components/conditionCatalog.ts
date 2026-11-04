@@ -221,6 +221,15 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "auto_trendline", type: "resistance_changed", label: "Resistance line changed",         categoryLabel: "Auto Trendline" },
   { category: "auto_trendline", type: "support_changed",    label: "Support line changed",            categoryLabel: "Auto Trendline" },
   { category: "auto_trendline", type: "new_trendline",      label: "Any trendline changed",           categoryLabel: "Auto Trendline" },
+  // MACD Support & Resistance
+  { category: "macd_sr", type: "break_support", label: "Price breaks below a support level", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "break_resistance", label: "Price breaks above a resistance level", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "new_support", label: "New support level (MACD bullish cross)", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "new_resistance", label: "New resistance level (MACD bearish cross)", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "near_support", label: "Close within % of nearest support", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "near_resistance", label: "Close within % of nearest resistance", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "has_support", label: "At least N live support levels", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "has_resistance", label: "At least N live resistance levels", categoryLabel: "MACD S/R" },
   // Kalman MA
   { category: "kalman", type: "price_above_kalman",       label: "Price Above Kalman",       categoryLabel: "Kalman MA" },
   { category: "kalman", type: "price_below_kalman",       label: "Price Below Kalman",       categoryLabel: "Kalman MA" },

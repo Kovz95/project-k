@@ -68,6 +68,7 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   trend_magic: "Trend",
   pivot_sr: "Trend",
   auto_trendline: "Trend",
+  macd_sr: "Trend",
   vortex: "Trend",
 
   // Volatility & bands

@@ -157,6 +157,18 @@ func NewDefaultRegistry() *Registry {
 	r.Register("pivot_sr_crossover", PivotSRCrossover)
 	r.Register("pivot_sr_proximity", PivotSRProximity)
 
+	// MACD Support & Resistance (macd_sr.go)
+	r.Register("macd_sr_support", MACDSRSupport)
+	r.Register("macd_sr_resistance", MACDSRResistance)
+	r.Register("macd_sr_support_dist", MACDSRSupportDist)
+	r.Register("macd_sr_resistance_dist", MACDSRResistanceDist)
+	r.Register("macd_sr_break_down", MACDSRBreakDown)
+	r.Register("macd_sr_break_up", MACDSRBreakUp)
+	r.Register("macd_sr_new_support", MACDSRNewSupport)
+	r.Register("macd_sr_new_resistance", MACDSRNewResistance)
+	r.Register("macd_sr_support_count", MACDSRSupportCount)
+	r.Register("macd_sr_resistance_count", MACDSRResistanceCount)
+
 	// Auto Trendline
 	r.Register("auto_trendline_upper", AutoTrendlineUpper)
 	r.Register("auto_trendline_lower", AutoTrendlineLower)

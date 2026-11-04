@@ -102,6 +102,7 @@ combined, err := expr.ParseConditionList(
 **Positional parameter remapping:** The parser automatically converts positional arguments to named arguments for each indicator. For example:
 - `rsi(14)` → `{timeperiod: 14}` (the `14` maps to `timeperiod`)
 - `macd(12, 26, 9)` → `{fast_period: 12, slow_period: 26, signal_period: 9}`
+- `macd_sr_support(12, 26, 9, 6)` → `{fast: 12, slow: 26, signal: 9, lookback: 6}` (whole `macd_sr_*` family)
 - `bbands(20, 2.0)` → `{timeperiod: 20, std_dev: 2.0}`
 
 This remapping table lives in `remapPositionalParams()` inside `parser.go`.
@@ -374,6 +375,14 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 
 **Pivot Support/Resistance:**
 `pivot_sr`, `pivot_sr_crossover`, `pivot_sr_proximity`
+
+**MACD Support/Resistance** (`indicator/macd_sr.go`; params `fast, slow, signal,
+lookback` positional or keyword, plus `max_levels`, `ma_type`, `signal_ma_type`):
+`macd_sr_support`, `macd_sr_resistance` (nearest live level price),
+`macd_sr_support_dist`, `macd_sr_resistance_dist` (% from close),
+`macd_sr_break_down`, `macd_sr_break_up`, `macd_sr_new_support`,
+`macd_sr_new_resistance` (0/1 pulses), `macd_sr_support_count`,
+`macd_sr_resistance_count`
 
 **Trend Magic:**
 `trend_magic`, `trend_magic_signal`

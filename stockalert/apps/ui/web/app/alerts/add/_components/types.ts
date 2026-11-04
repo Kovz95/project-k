@@ -30,6 +30,7 @@ export type ConditionCategory =
   | "kalman_roc_stoch"
   | "slow_stoch"
   | "auto_trendline"
+  | "macd_sr"
   | "kalman"
   | "vwap"
   | "keltner"
@@ -309,6 +310,20 @@ export type AutoTrendlineConditionType =
   | "resistance_changed"
   | "support_changed"
   | "new_trendline";
+
+export type MacdSrConditionType =
+  // Level breaks (the script deletes the level on these bars)
+  | "break_support"
+  | "break_resistance"
+  // Level creation (MACD line / signal cross)
+  | "new_support"
+  | "new_resistance"
+  // Proximity to the nearest live level
+  | "near_support"
+  | "near_resistance"
+  // Level book depth
+  | "has_support"
+  | "has_resistance";
 
 export type KalmanConditionType =
   | "price_above_kalman"
@@ -629,6 +644,15 @@ export type ConditionParams = {
   kamaSlowEnd?: number;
   // Auto Trendline
   autoTrendlineLength?: number;
+  // MACD Support & Resistance
+  macdSrFast?: number;
+  macdSrSlow?: number;
+  macdSrSignal?: number;
+  macdSrLookback?: number;
+  macdSrMaType?: string; // "EMA" | "SMA" — oscillator MA
+  macdSrSignalMaType?: string; // "EMA" | "SMA" — signal-line MA
+  macdSrDistPct?: number; // near_* : max % distance from close to the level
+  macdSrMinLevels?: number; // has_* : minimum live levels
   // Kalman MA
   kalmanSharp?: number;
   kalmanKPeriod?: number;
@@ -1562,6 +1586,40 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return `auto_trendline_support_changed(length=${length})[-1] == 1`;
         case "new_trendline":
           return `auto_trendline_new(length=${length})[-1] == 1`;
+        default:
+          return "";
+      }
+    }
+    case "macd_sr": {
+      const fast = params.macdSrFast ?? 12;
+      const slow = params.macdSrSlow ?? 26;
+      const signal = params.macdSrSignal ?? 9;
+      const lookback = params.macdSrLookback ?? 6;
+      const maType = (params.macdSrMaType ?? "EMA").toUpperCase();
+      const sigMaType = (params.macdSrSignalMaType ?? "EMA").toUpperCase();
+      const distPct = params.macdSrDistPct ?? 1.0;
+      const minLevels = params.macdSrMinLevels ?? 1;
+      const args =
+        `fast=${fast}, slow=${slow}, signal=${signal}, lookback=${lookback}` +
+        (maType === "SMA" ? ", ma_type='SMA'" : "") +
+        (sigMaType === "SMA" ? ", signal_ma_type='SMA'" : "");
+      switch (type) {
+        case "break_support":
+          return `macd_sr_break_down(${args})[-1] == 1`;
+        case "break_resistance":
+          return `macd_sr_break_up(${args})[-1] == 1`;
+        case "new_support":
+          return `macd_sr_new_support(${args})[-1] == 1`;
+        case "new_resistance":
+          return `macd_sr_new_resistance(${args})[-1] == 1`;
+        case "near_support":
+          return `macd_sr_support_dist(${args})[-1] <= ${distPct}`;
+        case "near_resistance":
+          return `macd_sr_resistance_dist(${args})[-1] <= ${distPct}`;
+        case "has_support":
+          return `macd_sr_support_count(${args})[-1] >= ${minLevels}`;
+        case "has_resistance":
+          return `macd_sr_resistance_count(${args})[-1] >= ${minLevels}`;
         default:
           return "";
       }
@@ -2898,7 +2956,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
   const presetCategories: ConditionCategory[] = [
     "donchian", "pivot_sr", "ichimoku", "trend_magic", "supertrend", "sar",
     "obv_macd", "harsi", "ma_zscore", "ewo", "roc", "willr", "cci", "atr", "kalman_roc_stoch", "slow_stoch",
-    "auto_trendline",
+    "auto_trendline", "macd_sr",
     "kalman", "vwap", "keltner", "trix", "ppo", "ult_osc", "cmf", "chaikin_osc",
     "vortex", "choppiness", "fisher", "connors_rsi",
     "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore", "cross_timeframe",

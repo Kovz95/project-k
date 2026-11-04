@@ -642,6 +642,20 @@ function resolveParamsForAdd(
   if (category === "auto_trendline") {
     p.autoTrendlineLength = p.autoTrendlineLength ?? 8;
   }
+  if (category === "macd_sr") {
+    p.macdSrFast = p.macdSrFast ?? 12;
+    p.macdSrSlow = p.macdSrSlow ?? 26;
+    p.macdSrSignal = p.macdSrSignal ?? 9;
+    p.macdSrLookback = p.macdSrLookback ?? 6;
+    p.macdSrMaType = p.macdSrMaType ?? "EMA";
+    p.macdSrSignalMaType = p.macdSrSignalMaType ?? "EMA";
+    if (type === "near_support" || type === "near_resistance") {
+      p.macdSrDistPct = p.macdSrDistPct ?? 1.0;
+    }
+    if (type === "has_support" || type === "has_resistance") {
+      p.macdSrMinLevels = p.macdSrMinLevels ?? 1;
+    }
+  }
   if (category === "kalman") {
     p.kalmanSharp = p.kalmanSharp ?? 25;
     p.kalmanKPeriod = p.kalmanKPeriod ?? 1;
@@ -1630,6 +1644,152 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   />
                 </FieldContent>
               </Field>
+            )}
+
+            {category === "macd_sr" && (
+              <>
+                <Field>
+                  <FieldLabel>MACD fast length</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={params.macdSrFast ?? 12}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          macdSrFast: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>MACD slow length</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={400}
+                      value={params.macdSrSlow ?? 26}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          macdSrSlow: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Signal smoothing</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={params.macdSrSignal ?? 9}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          macdSrSignal: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Level lookback (bars for the high/low stamp)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={params.macdSrLookback ?? 6}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          macdSrLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Oscillator MA type</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.macdSrMaType ?? "EMA"}
+                      onValueChange={(v) => setParams({ ...params, macdSrMaType: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="EMA">EMA</SelectItem>
+                        <SelectItem value="SMA">SMA</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Signal line MA type</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.macdSrSignalMaType ?? "EMA"}
+                      onValueChange={(v) => setParams({ ...params, macdSrSignalMaType: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="EMA">EMA</SelectItem>
+                        <SelectItem value="SMA">SMA</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                {(type === "near_support" || type === "near_resistance") && (
+                  <Field>
+                    <FieldLabel>Max distance from level (%)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        max={50}
+                        value={params.macdSrDistPct ?? 1.0}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            macdSrDistPct: e.target.value !== "" ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+                {(type === "has_support" || type === "has_resistance") && (
+                  <Field>
+                    <FieldLabel>Minimum live levels</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={params.macdSrMinLevels ?? 1}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            macdSrMinLevels: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+              </>
             )}
 
             {category === "ichimoku" && (
