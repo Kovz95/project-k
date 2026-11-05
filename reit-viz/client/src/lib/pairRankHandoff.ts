@@ -15,6 +15,8 @@ export interface WeeklyRanksImport {
   order: string[];
   /** [winner, loser] calls. */
   pins: Array<[string, string]>;
+  /** Provenance (plan L2): the ladder that produced the list and each pin's rung alignment. */
+  note?: string;
 }
 
 export const WEEKLY_RANKS_IMPORT_EVENT = "reit-viz:weekly-ranks-import";

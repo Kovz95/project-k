@@ -42,6 +42,8 @@ interface RankList {
   basketId: string;
   compareId: string;
   snapshots: Snapshot[];
+  /** Provenance note carried by a Pair Rank import (ladder + per-pin alignment). */
+  note?: string;
 }
 const newListId = () => `wl-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
@@ -156,7 +158,7 @@ export default function WeeklyRanks() {
   const importList = useCallback((imp: WeeklyRanksImport) => {
     const nl: RankList = {
       id: newListId(), name: imp.name, order: imp.order.slice(), pins: imp.pins.map(([a, b]) => [a, b] as [string, string]),
-      ties: [], extras: imp.legs.slice(), removed: [], basketId: "", compareId: "", snapshots: [],
+      ties: [], extras: imp.legs.slice(), removed: [], basketId: "", compareId: "", snapshots: [], note: imp.note,
     };
     setLists((prev) => [...prev, nl]);
     setActiveId(nl.id);
@@ -626,6 +628,9 @@ export default function WeeklyRanks() {
             className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[160px]" title="Switch ranking list">
             {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
+          {activeList?.note && (
+            <span className="text-[10px] text-muted-foreground truncate max-w-[260px] cursor-help" title={activeList.note} data-testid="wr-list-note">{activeList.note.split("\n")[0]}</span>
+          )}
           <div className="relative">
             <Button size="sm" variant="outline" className="h-7 px-1.5" onClick={() => setListMenuOpen((o) => !o)} data-testid="wr-list-menu" title="Manage lists"><Pencil className="w-3 h-3" /></Button>
             {listMenuOpen && (

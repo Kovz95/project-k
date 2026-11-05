@@ -40,7 +40,10 @@ import ExportMenu from "@/components/ExportMenu";
 // charts with different data start points align; only real pointer moves
 // (param.sourceEvent) propagate the crosshair — programmatic sets echo back
 // asynchronously and would flicker the hovered chart's horizontal line.
-export function usePairChartSync(refChartId = "prices", debugKey?: string) {
+/** `mode` "logical" (default) syncs bar indices — right when every chart carries the same bars.
+ *  "time" syncs the visible DATE range instead, for stacks whose charts have different bar counts
+ *  (Pair Rank's per-rung detail: a weekly-displayed rung beside a daily one and a 2-year 60m rung). */
+export function usePairChartSync(refChartId = "prices", debugKey?: string, mode: "logical" | "time" = "logical") {
   const chartsMapRef = useRef(new Map<string, IChartApi>());
   const seriesMapRef = useRef(new Map<string, ISeriesApi<any>>());
   const syncingRef = useRef(false);
@@ -52,6 +55,18 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string) {
     // drag and made the chart lock near the data edges.
     const rangeHandler = () => {
       if (syncingRef.current) return;
+      if (mode === "time") {
+        const timeRange = chart.timeScale().getVisibleRange();
+        if (!timeRange) return;
+        syncingRef.current = true;
+        chartsMapRef.current.forEach((other, otherId) => {
+          if (otherId !== id) {
+            try { other.timeScale().setVisibleRange(timeRange); } catch {}
+          }
+        });
+        syncingRef.current = false;
+        return;
+      }
       const logicalRange = chart.timeScale().getVisibleLogicalRange();
       if (!logicalRange) return;
       syncingRef.current = true;
@@ -93,7 +108,7 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string) {
     chart.subscribeCrosshairMove(crosshairHandler);
 
     syncHandlersRef.current.set(id, { rangeHandler, crosshairHandler });
-  }, []);
+  }, [mode]);
 
   const registerChart = useCallback((id: string, chart: IChartApi, _dataLength?: number) => {
     chartsMapRef.current.set(id, chart);
@@ -107,11 +122,16 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string) {
       const refEntry = entries.find(([eid]) => eid === refChartId) || entries[0];
       if (refEntry[0] === id) return; // Don't sync to self
       try {
-        const refRange = refEntry[1].timeScale().getVisibleLogicalRange();
-        if (refRange) chart.timeScale().setVisibleLogicalRange(refRange);
+        if (mode === "time") {
+          const refRange = refEntry[1].timeScale().getVisibleRange();
+          if (refRange) chart.timeScale().setVisibleRange(refRange);
+        } else {
+          const refRange = refEntry[1].timeScale().getVisibleLogicalRange();
+          if (refRange) chart.timeScale().setVisibleLogicalRange(refRange);
+        }
       } catch {}
     });
-  }, [setupSync, refChartId, debugKey]);
+  }, [setupSync, refChartId, debugKey, mode]);
 
   const unregisterChart = useCallback((id: string) => {
     const handlers = syncHandlersRef.current.get(id);
