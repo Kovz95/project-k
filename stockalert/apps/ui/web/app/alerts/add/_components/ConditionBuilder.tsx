@@ -874,7 +874,8 @@ function resolveParamsForAdd(
   }
   if (isConvergingSignal(category, type)) {
     p.convWindow = p.convWindow ?? 3;
-    p.convWithinBars = p.convWithinBars ?? 5;
+    if (convergePair(category, type, p)?.relative) p.convMaxRelGap = p.convMaxRelGap ?? 0.2;
+    else p.convWithinBars = p.convWithinBars ?? 5;
     if (category === "moving_average") {
       p.maType = p.maType ?? "SMA";
       p.maPeriod = p.maPeriod ?? 200;
@@ -5772,8 +5773,17 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
             {/* Shared convergence inputs — every family's converging / approaching signal */}
             {isConvergingSignal(category, type) && (
               <>
-                <NumberField paramKey="convWithinBars" label="Cross expected within (bars, read as at least)" params={params} setParams={setParams} min={1} max={100} defaultValue={5} />
-                <NumberField paramKey="convWindow" label="Closure-rate window (bars)" params={params} setParams={setParams} min={1} max={50} defaultValue={3} />
+                {convergePair(category, type, params)?.relative ? (
+                  <>
+                    <NumberField paramKey="convMaxRelGap" label="Max distance (x its usual gap, 0.2 = a fifth)" params={params} setParams={setParams} min={0.01} max={5} step="0.01" defaultValue={0.2} />
+                    <NumberField paramKey="convWindow" label="No cross in the last (bars)" params={params} setParams={setParams} min={1} max={50} defaultValue={3} />
+                  </>
+                ) : (
+                  <>
+                    <NumberField paramKey="convWithinBars" label="Cross expected within (bars, read as at least)" params={params} setParams={setParams} min={1} max={100} defaultValue={5} />
+                    <NumberField paramKey="convWindow" label="Closure-rate window (bars)" params={params} setParams={setParams} min={1} max={50} defaultValue={3} />
+                  </>
+                )}
                 {convergePair(category, type, params)?.pct && (
                   <NumberField paramKey="convMaxGapPct" label="Max gap % (optional, 0 = off)" params={params} setParams={setParams} min={0} max={100} step="0.1" defaultValue={0} />
                 )}

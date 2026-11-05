@@ -258,7 +258,7 @@ bars_since(crossover(ema(10), ema(50)))[-1] < 5
 streak(rising(Close, 1))[-1] >= 10
 ```
 
-### Convergence family (`gap`, `gap_pct`, `converging`, `bars_to_cross`)
+### Convergence family (`gap`, `gap_pct`, `converging`, `bars_to_cross`, `relative_gap`)
 
 Two-operand transforms (`indicator/converge.go`) that answer "is A approaching B, and
 how soon?" for any pair: price vs an MA, MACD line vs signal, %K vs %D, an oscillator
@@ -271,6 +271,7 @@ vs a level, price vs a support/resistance series. With `gap_t = A_t − B_t` and
 | `gap_pct(a, b)` | `(A_t − B_t) / |B_t| × 100` (negative = A below B) | `B_t == 0` |
 | `converging(a, b, n)` | 1 when the last n+1 gaps are finite, same sign, and `|gap_t| < |gap_{t−n}|`; else 0 | warmup |
 | `bars_to_cross(a, b, n)` | `|gap_t| / rate`, `rate = (|gap_{t−n}| − |gap_t|) / n` | not converging, sign flipped inside the window, warmup |
+| `relative_gap(a, b, n, typical)` | `|gap_t|` / EMA of past `|gap|` over `typical` bars (default 100) | sign flipped in the last n bars, warmup (20 samples) |
 
 ```
 bars_to_cross(Close, sma(200), 3)[-1] <= 5 and gap_pct(Close, sma(200))[-1] < 0
@@ -282,8 +283,10 @@ converging(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6), 3)[-1
 
 Read `bars_to_cross` as "at least this many bars" (it extrapolates the recent closure
 rate linearly; backtest in `docs/CONVERGING_SIGNALS_PLAN.md` §8). It fires
-well above the random-bar rate, but on most pairs a plain distance check does as well or
-better (plan §8d); it keeps a small edge only on standard MACD and Tenkan/Kijun. Positional form: `bars_to_cross(a, b, n)` →
+well above the random-bar rate, but `relative_gap` beats it on held-out data on every
+price-vs-line pair and Fisher (plan §8e); it stays better only on standard MACD and
+Tenkan/Kijun. `relative_gap(Close, sma(200), 3)[-1] <= 0.2` reads "within a fifth of the
+usual distance, no cross in the last 3 bars". Positional form: `bars_to_cross(a, b, n)` →
 `{a, b, length}`; `gap(a, b)` shares the crossover remap.
 
 ### Indicator response vs the stock's own history (`ind_response_*` / `ind_leg_*`)
@@ -425,7 +428,7 @@ either cross), `macd_sr_support_count`,
 
 **Transforms (compose over any operand):**
 `crossover`, `crossunder`, `cross`, `rising`, `falling`, `change`, `highest`,
-`lowest`, `slope`, `bars_since`, `streak`, `gap`, `gap_pct`, `converging`, `bars_to_cross`
+`lowest`, `slope`, `bars_since`, `streak`, `gap`, `gap_pct`, `converging`, `bars_to_cross`, `relative_gap`
 
 **Indicator response vs history (compose over any operand; see section above):**
 `ind_response_pctile`, `ind_response_ratio`, `ind_leg_price_pct`, `ind_leg_move`,

@@ -260,6 +260,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("gap_pct", GapPct)
 	r.Register("converging", Converging)
 	r.Register("bars_to_cross", BarsToCross)
+	r.Register("relative_gap", RelativeGap)
 
 	// Price response vs the stock's own history (response_analog.go)
 	r.Register("ind_response_pctile", IndResponsePctile)

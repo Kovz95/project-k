@@ -357,7 +357,13 @@ export type MacdSrConditionType =
   | "approaching_resistance";
 
 /** Generic "Converging" category: any A approaching any B. */
-export type ConvergingConditionType = "converging_up" | "converging_down" | "converging_any";
+export type ConvergingConditionType =
+  | "converging_up"
+  | "converging_down"
+  | "converging_any"
+  | "approaching_up"
+  | "approaching_down"
+  | "approaching_any";
 
 export type KalmanConditionType =
   | "price_above_kalman"
@@ -451,10 +457,7 @@ export type StochasticConditionType =
   | "oversold"
   | "k_cross_above_d"
   | "k_cross_below_d"
-  | "k_level"
-  // Converging (Tier B)
-  | "k_cross_above_d_expected"
-  | "k_cross_below_d_expected";
+  | "k_level";
 
 export type MFIConditionType =
   | "overbought"
@@ -866,9 +869,10 @@ export type ConditionParams = {
   convRightPeriod?: number;
   convRightValue?: number;
   // Converging — shared by every family's converging_* / approaching_* signals
-  convWindow?: number; // bars the closure rate is measured over (default 3)
+  convWindow?: number; // bars the closure rate is measured over; on distance signals, bars since the last cross (default 3)
   convWithinBars?: number; // projected bars-to-cross must be <= this (default 5)
   convMaxGapPct?: number; // optional: |gap_pct| must also be <= this (price-scale pairs)
+  convMaxRelGap?: number; // distance signals: gap as a multiple of the pair's usual gap must be <= this (default 0.2)
   // Rolling High / Low
   reInd?: string;
   rePeriod?: number;
@@ -1025,6 +1029,12 @@ export interface ConvergePair {
   side: "below" | "above" | "any";
   /** Both operands are on the price scale, so a % max-gap clause makes sense. */
   pct: boolean;
+  /**
+   * Measure distance (relative_gap) instead of projecting the cross
+   * (bars_to_cross). Holdout backtest: distance wins everywhere except standard
+   * MACD and Tenkan/Kijun (docs/CONVERGING_SIGNALS_PLAN.md §8e).
+   */
+  relative?: boolean;
 }
 
 const PRICE_SCALE_OPERANDS = new Set(["Close", "Open", "High", "Low", "SMA", "EMA", "WMA", "HMA", "VWAP"]);
@@ -1045,19 +1055,20 @@ function maRegistryName(maType: string): string {
 export function convergePair(category: ConditionCategory, type: string, params: ConditionParams): ConvergePair | null {
   switch (category) {
     case "converging": {
-      if (type !== "converging_up" && type !== "converging_down" && type !== "converging_any") return null;
+      const [mode, dir] = type.split("_");
+      if ((mode !== "converging" && mode !== "approaching") || !["up", "down", "any"].includes(dir)) return null;
       const leftInd = params.convLeftInd ?? "Close";
       const a = buildTransformOperand(leftInd, params.convLeftPeriod);
       const valueMode = (params.convRightMode ?? "indicator") === "value";
       const rightInd = params.convRightInd ?? "SMA";
       const b = valueMode ? `${params.convRightValue ?? 0}` : buildTransformOperand(rightInd, params.convRightPeriod);
       const pct = PRICE_SCALE_OPERANDS.has(leftInd) && (valueMode || PRICE_SCALE_OPERANDS.has(rightInd));
-      return { a, b, side: type === "converging_up" ? "below" : type === "converging_down" ? "above" : "any", pct };
+      return { a, b, side: dir === "up" ? "below" : dir === "down" ? "above" : "any", pct, relative: mode === "approaching" };
     }
     case "moving_average": {
       if (type !== "converging_up" && type !== "converging_down" && type !== "converging_any") return null;
       const b = `${maRegistryName(params.maType ?? "SMA")}(${params.maPeriod ?? 200})`;
-      return { a: "Close", b, side: type === "converging_up" ? "below" : type === "converging_down" ? "above" : "any", pct: true };
+      return { a: "Close", b, side: type === "converging_up" ? "below" : type === "converging_down" ? "above" : "any", pct: true, relative: true };
     }
     case "macd": {
       if (type !== "converging_up" && type !== "converging_down") return null;
@@ -1080,9 +1091,9 @@ export function convergePair(category: ConditionCategory, type: string, params: 
         case "flip_to_orange_expected":
           return { a: `macd_sr_line(${args})`, b: `macd_sr_signal(${args})`, side: "above", pct: false };
         case "approaching_support":
-          return { a: "Close", b: `macd_sr_support(${args})`, side: "above", pct: true };
+          return { a: "Close", b: `macd_sr_support(${args})`, side: "above", pct: true, relative: true };
         case "approaching_resistance":
-          return { a: "Close", b: `macd_sr_resistance(${args})`, side: "below", pct: true };
+          return { a: "Close", b: `macd_sr_resistance(${args})`, side: "below", pct: true, relative: true };
         default:
           return null;
       }
@@ -1096,9 +1107,9 @@ export function convergePair(category: ConditionCategory, type: string, params: 
         case "tk_cross_down_expected":
           return { a: conv, b: base, side: "above", pct: true };
         case "approaching_kijun_from_below":
-          return { a: "Close", b: base, side: "below", pct: true };
+          return { a: "Close", b: base, side: "below", pct: true, relative: true };
         case "approaching_kijun_from_above":
-          return { a: "Close", b: base, side: "above", pct: true };
+          return { a: "Close", b: base, side: "above", pct: true, relative: true };
         default:
           return null;
       }
@@ -1111,22 +1122,17 @@ export function convergePair(category: ConditionCategory, type: string, params: 
       const useAtr = params.supertrendUseAtr ?? true;
       const line = `supertrend_line(period=${period}, multiplier=${mult}, use_hl2=${useHl2 ? "True" : "False"}, use_builtin_atr=${useAtr ? "True" : "False"})`;
       // Downtrend: price sits under the resistance band → cross up = flip to uptrend.
-      return { a: "Close", b: line, side: type === "flip_up_expected" ? "below" : "above", pct: true };
+      return { a: "Close", b: line, side: type === "flip_up_expected" ? "below" : "above", pct: true, relative: true };
     }
     case "sar": {
       if (type !== "flip_up_expected" && type !== "flip_down_expected") return null;
       const sarFn = `sar(${params.sarAcceleration ?? 0.02}, ${params.sarMaxAcceleration ?? 0.2})`;
-      return { a: "Close", b: sarFn, side: type === "flip_up_expected" ? "below" : "above", pct: true };
-    }
-    case "stochastic": {
-      if (type !== "k_cross_above_d_expected" && type !== "k_cross_below_d_expected") return null;
-      const args = `${params.stochFastK ?? 5}, ${params.stochSlowK ?? 3}, ${params.stochSlowD ?? 3}`;
-      return { a: `stoch_k(${args})`, b: `stoch_d(${args})`, side: type === "k_cross_above_d_expected" ? "below" : "above", pct: false };
+      return { a: "Close", b: sarFn, side: type === "flip_up_expected" ? "below" : "above", pct: true, relative: true };
     }
     case "fisher": {
       if (type !== "cross_above_trigger_expected" && type !== "cross_below_trigger_expected") return null;
       const p = params.fisherPeriod ?? 9;
-      return { a: `fisher(${p})`, b: `fisher(${p}, type='trigger')`, side: type === "cross_above_trigger_expected" ? "below" : "above", pct: false };
+      return { a: `fisher(${p})`, b: `fisher(${p}, type='trigger')`, side: type === "cross_above_trigger_expected" ? "below" : "above", pct: false, relative: true };
     }
     case "price": {
       if (type !== "approaching_from_below" && type !== "approaching_from_above") return null;
@@ -1143,14 +1149,22 @@ export function isConvergingSignal(category: ConditionCategory, type: string): b
 }
 
 /**
- * bars_to_cross(a, b, W)[-1] <= N [and gap(a, b)[-1] <|> 0] [and |gap_pct| <= X].
- * Read N as "at least this many bars" — the projection extrapolates the recent
- * closure rate (backtest: docs/CONVERGING_SIGNALS_PLAN.md §8).
+ * Distance pairs: relative_gap(a, b, W)[-1] <= T, where 0.2 means a fifth of the
+ * pair's usual distance and W is the bars since the last cross.
+ * Forecast pairs: bars_to_cross(a, b, W)[-1] <= N; read N as "at least this many
+ * bars", the projection extrapolates the recent closure rate.
+ * Both then add [and gap(a, b)[-1] <|> 0] [and |gap_pct| <= X].
+ * Backtests: docs/CONVERGING_SIGNALS_PLAN.md §8, §8d, §8e.
  */
 export function serializeConverging(pair: ConvergePair, params: ConditionParams): string {
   const w = params.convWindow ?? 3;
   const n = params.convWithinBars ?? 5;
-  const parts = [`bars_to_cross(${pair.a}, ${pair.b}, ${w})[-1] <= ${n}`];
+  const t = params.convMaxRelGap ?? 0.2;
+  const parts = [
+    pair.relative
+      ? `relative_gap(${pair.a}, ${pair.b}, ${w})[-1] <= ${t}`
+      : `bars_to_cross(${pair.a}, ${pair.b}, ${w})[-1] <= ${n}`,
+  ];
   if (pair.side === "below") parts.push(`gap(${pair.a}, ${pair.b})[-1] < 0`);
   if (pair.side === "above") parts.push(`gap(${pair.a}, ${pair.b})[-1] > 0`);
   if (pair.pct && params.convMaxGapPct != null && params.convMaxGapPct > 0) {
@@ -1550,6 +1564,9 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       const len = params.donchianLength ?? 20;
       const off = params.donchianOffset ?? 0;
       const dArgs = off !== 0 ? `${len}, ${off}` : `${len}`;
+      // The channel includes the current bar, so at offset 0 Close can never be
+      // outside it. Price tests compare against the prior bar's channel instead.
+      const bArgs = off !== 0 ? dArgs : `${len}, 1`;
       switch (type) {
         // Channel Lines
         case "donchian_upper_value":
@@ -1559,16 +1576,16 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         case "donchian_basis_value":
           return `donchian_basis(${dArgs})[-1]`;
         case "donchian_price_vs_upper":
-          return `Close[-1] > donchian_upper(${dArgs})[-1]`;
+          return `Close[-1] > donchian_upper(${bArgs})[-1]`;
         case "donchian_price_vs_lower":
-          return `Close[-1] < donchian_lower(${dArgs})[-1]`;
+          return `Close[-1] < donchian_lower(${bArgs})[-1]`;
         case "donchian_price_vs_basis":
           return `Close[-1] > donchian_basis(${dArgs})[-1]`;
         // Channel Breakout
         case "donchian_breakout_upper":
-          return `(Close[-1] > donchian_upper(${dArgs})[-1]) and (Close[-2] <= donchian_upper(${dArgs})[-2])`;
+          return `(Close[-1] > donchian_upper(${bArgs})[-1]) and (Close[-2] <= donchian_upper(${bArgs})[-2])`;
         case "donchian_breakout_lower":
-          return `(Close[-1] < donchian_lower(${dArgs})[-1]) and (Close[-2] >= donchian_lower(${dArgs})[-2])`;
+          return `(Close[-1] < donchian_lower(${bArgs})[-1]) and (Close[-2] >= donchian_lower(${bArgs})[-2])`;
         case "donchian_basis_cross_up":
           return `(Close[-1] > donchian_basis(${dArgs})[-1]) and (Close[-2] <= donchian_basis(${dArgs})[-2])`;
         case "donchian_basis_cross_down":

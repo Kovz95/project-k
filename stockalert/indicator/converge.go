@@ -15,6 +15,10 @@ import "math"
 //	                        and |gap_t| < |gap_{t−n}|; else 0 (NaN during warmup)
 //	bars_to_cross(a, b, n)  |gap_t| / rate with rate = (|gap_{t−n}| − |gap_t|) / n,
 //	                        NaN unless converging
+//	relative_gap(a, b, n, typical)
+//	                        |gap_t| / the pair's own typical |gap| (EMA over
+//	                        `typical` bars, default 100, past bars only); NaN
+//	                        when the gap changed sign inside the last n bars
 //
 // A negative gap means A is below B, so "approaching from below" (a bullish
 // cross coming) is `bars_to_cross(...) <= N and gap(...) < 0`.
@@ -26,6 +30,10 @@ import "math"
 // arrived and is not "approaching"; the cross pulse covers that bar. Net shrink
 // over the window (not strictly monotonic) is deliberate — one noisy bar should
 // not drop a real approach; AND in falling(gap(...), n) for strictness.
+//
+// relative_gap is the plain distance reading of "approaching": 0.2 means the
+// pair is a fifth of its usual distance apart, on any scale, for any ticker.
+// The no-recent-cross guard stops it scoring on price chopping around the line.
 //
 // Args follow the crossover family: a, b (nested indicator, column, or
 // constant); length (window, default 3, floor 1).
@@ -73,6 +81,80 @@ func closureRate(gap []float64, i, n int) (rate float64, ok bool) {
 		return 0, false
 	}
 	return rate, true
+}
+
+// relativeGapMinSamples is how many finite gaps the typical-gap EMA needs before
+// relative_gap reports a value.
+const relativeGapMinSamples = 20
+
+// firstLive returns the first index holding a finite non-zero value, or 0 when
+// there is none. Some talib outputs read 0 during warmup rather than NaN, which
+// would seed the typical gap with the whole of the other operand.
+func firstLive(x []float64) int {
+	for i, v := range x {
+		if !math.IsNaN(v) && v != 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+// RelativeGap returns |a − b| as a multiple of the pair's own typical |a − b|,
+// an EMA over `typical` bars (default 100, floor 2) that uses only bars before
+// the current one. NaN during warmup and for `length` bars after the gap
+// changes sign, so a pair that just crossed does not read as approaching.
+func RelativeGap(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	n := data.Len()
+	length := convergeWindow(params)
+	span := paramInt(params, "typical", 100)
+	if span < 2 {
+		span = 2
+	}
+	a := seriesArg(data, params, "a")
+	b := seriesArg(data, params, "b")
+	out := NaN(n)
+	if len(a) != n || len(b) != n {
+		return out, nil
+	}
+	gap := gapSeries(n, a, b)
+	start := firstLive(a)
+	if s := firstLive(b); s > start {
+		start = s
+	}
+	alpha := 2.0 / float64(span+1)
+	typical := math.NaN()
+	samples := 0
+	lastFlip := start // last bar whose gap sign differs from the bar before it
+	prevSign := 0
+	for i := start; i < n; i++ {
+		g := gap[i]
+		if math.IsNaN(g) {
+			prevSign = 0
+			lastFlip = i
+			continue
+		}
+		sign := 0
+		if g > 0 {
+			sign = 1
+		} else if g < 0 {
+			sign = -1
+		}
+		if sign != prevSign {
+			lastFlip = i
+		}
+		prevSign = sign
+		abs := math.Abs(g)
+		if samples >= relativeGapMinSamples && typical > 0 && sign != 0 && i-lastFlip >= length {
+			out[i] = abs / typical
+		}
+		if samples == 0 {
+			typical = abs
+		} else {
+			typical = alpha*abs + (1-alpha)*typical
+		}
+		samples++
+	}
+	return out, nil
 }
 
 // Gap returns a − b per bar.
