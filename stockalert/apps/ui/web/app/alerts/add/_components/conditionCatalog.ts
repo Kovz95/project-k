@@ -122,6 +122,10 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "ichimoku", type: "ichimoku_lagging_below_price",        label: "Lagging Span Below Price",    categoryLabel: "Ichimoku" },
   { category: "ichimoku", type: "ichimoku_lagging_crossed_above",      label: "Lagging Span Crossed Above",  categoryLabel: "Ichimoku" },
   { category: "ichimoku", type: "ichimoku_lagging_crossed_below",      label: "Lagging Span Crossed Below",  categoryLabel: "Ichimoku" },
+  { category: "ichimoku", type: "tk_cross_up_expected",      label: "Bullish TK cross expected (Tenkan converging up on Kijun)",   categoryLabel: "Ichimoku" },
+  { category: "ichimoku", type: "tk_cross_down_expected",    label: "Bearish TK cross expected (Tenkan converging down on Kijun)", categoryLabel: "Ichimoku" },
+  { category: "ichimoku", type: "approaching_kijun_from_below", label: "Price approaching Kijun from below", categoryLabel: "Ichimoku" },
+  { category: "ichimoku", type: "approaching_kijun_from_above", label: "Price approaching Kijun from above", categoryLabel: "Ichimoku" },
   // Trend Magic
   { category: "trend_magic", type: "tm_bullish",     label: "Bullish (CCI >= 0)",              categoryLabel: "Trend Magic" },
   { category: "trend_magic", type: "tm_bearish",     label: "Bearish (CCI < 0)",               categoryLabel: "Trend Magic" },
@@ -139,12 +143,16 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "supertrend", type: "st_changed_uptrend",   label: "Changed to Uptrend",    categoryLabel: "SuperTrend" },
   { category: "supertrend", type: "st_changed_downtrend", label: "Changed to Downtrend",  categoryLabel: "SuperTrend" },
   { category: "supertrend", type: "st_any_change",        label: "Any Trend Change",       categoryLabel: "SuperTrend" },
+  { category: "supertrend", type: "flip_up_expected",     label: "Flip to uptrend expected (price converging on the line)",   categoryLabel: "SuperTrend" },
+  { category: "supertrend", type: "flip_down_expected",   label: "Flip to downtrend expected (price converging on the line)", categoryLabel: "SuperTrend" },
   // SAR
   { category: "sar", type: "sar_value",       label: "SAR Value",                  categoryLabel: "SAR" },
   { category: "sar", type: "sar_price_above", label: "Price Above SAR",            categoryLabel: "SAR" },
   { category: "sar", type: "sar_price_below", label: "Price Below SAR",            categoryLabel: "SAR" },
   { category: "sar", type: "sar_cross_above", label: "Price Crossed Above SAR",    categoryLabel: "SAR" },
   { category: "sar", type: "sar_cross_below", label: "Price Crossed Below SAR",    categoryLabel: "SAR" },
+  { category: "sar", type: "flip_up_expected",   label: "SAR flip up expected (price converging on SAR from below)",   categoryLabel: "SAR" },
+  { category: "sar", type: "flip_down_expected", label: "SAR flip down expected (price converging on SAR from above)", categoryLabel: "SAR" },
   // OBV MACD
   { category: "obv_macd", type: "obv_macd_value",          label: "OBV MACD Raw Value",    categoryLabel: "OBV MACD" },
   { category: "obv_macd", type: "obv_macd_positive",       label: "OBV MACD > 0",          categoryLabel: "OBV MACD" },
@@ -302,6 +310,8 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "fisher", type: "cross_above_trigger", label: "Cross Above Trigger",  categoryLabel: "Fisher" },
   { category: "fisher", type: "cross_below_trigger", label: "Cross Below Trigger",  categoryLabel: "Fisher" },
   { category: "fisher", type: "fisher_level",        label: "Fisher vs Level",      categoryLabel: "Fisher" },
+  { category: "fisher", type: "cross_above_trigger_expected", label: "Cross above trigger expected", categoryLabel: "Fisher" },
+  { category: "fisher", type: "cross_below_trigger_expected", label: "Cross below trigger expected", categoryLabel: "Fisher" },
   // Connors RSI
   { category: "connors_rsi", type: "overbought",    label: "Overbought (> 90)", categoryLabel: "Connors RSI" },
   { category: "connors_rsi", type: "oversold",      label: "Oversold (< 10)",   categoryLabel: "Connors RSI" },
@@ -319,6 +329,8 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "stochastic", type: "k_cross_above_d", label: "%K Crosses Above %D",  categoryLabel: "Stochastic" },
   { category: "stochastic", type: "k_cross_below_d", label: "%K Crosses Below %D",  categoryLabel: "Stochastic" },
   { category: "stochastic", type: "k_level",         label: "%K vs Level",          categoryLabel: "Stochastic" },
+  { category: "stochastic", type: "k_cross_above_d_expected", label: "%K cross above %D expected", categoryLabel: "Stochastic" },
+  { category: "stochastic", type: "k_cross_below_d_expected", label: "%K cross below %D expected", categoryLabel: "Stochastic" },
   // Money Flow Index
   { category: "mfi", type: "overbought",        label: "Overbought (> 80)",   categoryLabel: "MFI" },
   { category: "mfi", type: "oversold",          label: "Oversold (< 20)",     categoryLabel: "MFI" },

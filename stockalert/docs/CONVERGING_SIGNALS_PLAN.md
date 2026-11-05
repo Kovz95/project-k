@@ -1,6 +1,6 @@
 # Plan: "Converging" signals across the indicator families (alert app)
 
-_Drafted 2026-11-05 on `main` (HEAD c9a3cb1). Status: **PLANNED — not started**._
+_Drafted 2026-11-05 on `main` (HEAD c9a3cb1). Status: **P0 engine + P1 generic category + Tier A presets shipped 2026-11-05 (49954d7, 4d8b763); Tier B backtested + presets built 2026-11-05 (§8c)**._
 _Scope: alert app only (Go `indicator/` + `expr/`, Next.js builder/scanner). The viz app is out of scope._
 
 ## 0. Ask (user's words)
@@ -320,3 +320,37 @@ flips constantly (fast MACD 42%, HARSI 61%). Expect the same split in Tier B–D
 price vs the 200-day MA, +DI/−DI, and S/R levels should behave like MACD 12/26/9; fast
 oscillators vs their levels will behave like HARSI. Backtest each tier with the same script before
 wiring its presets.
+
+### 8c. Tier B backtest (line-vs-line and price-vs-line pairs, daily, n = 3)
+
+Script: `research/converge-bars-to-cross/tierb/` (operands computed by the app's own registry
+via `expr.ParseOperand`, exactly as the builder emits them). Full tables in
+`research/converge-bars-to-cross/results-tier-b.md`. Verdict rule: ship when lift >= 1.5× **and**
+the projection beats the naive "gap is tiny" rule (same signal count) by >= 5 points; a pair with
+lift >= 2× or a >= 5-point naive edge on the marginal row also ships.
+
+| family | pair | fires on | flips<=3 when fired | random | lift | naive | verdict |
+|---|---|---|---|---|---|---|---|
+| ichimoku | Tenkan vs Kijun | 9.9% | 48% | 11% | 4.3× | 23% | **ship** |
+| supertrend | Close vs active line | 10.7% | 35% | 9% | 4.0× | 22% | **ship** (`supertrend_line` added) |
+| sar | Close vs SAR | 13.9% | 62% | 26% | 2.4× | 43% | **ship** |
+| ichimoku | Close vs Kijun | 11.2% | 47% | 23% | 2.1× | 43% | ship (2× lift) |
+| stochastic | %K vs %D (5,3,3) | 10.3% | 90% | 69% | 1.3× | 68% | ship (+22 pts over naive) |
+| fisher | Fisher vs trigger | 10.2% | 72% | 50% | 1.4× | 65% | ship (+7 pts) |
+| vortex | VI+ vs VI− | 12.9% | 52% | 25% | 2.1× | 61% | skip — naive beats it |
+| obv_macd | line vs signal | 9.6% | 54% | 26% | 2.1× | 57% | skip — naive beats it |
+| adx | +DI vs −DI | 12.8% | 45% | 23% | 1.9× | 59% | skip — naive beats it |
+| vwap | Close vs VWAP(20) | 12.9% | 51% | 28% | 1.8× | 54% | skip — naive beats it |
+| trend_magic | Close vs line | 12.8% | 47% | 30% | 1.6× | 46% | skip — no edge over naive |
+| kalman_roc_stoch | KRS vs signal | 10.3% | 32% | 6% | 5.3× | 40% | skip — naive beats it |
+| slow_stoch | slow %K vs %D | 11.5% | 79% | 63% | 1.25× | 70% | skip |
+| kalman | Close vs Kalman | 9.4% | 73% | 67% | 1.1× | 72% | skip |
+
+Two lessons. (1) For ADX, Vortex, OBV MACD, VWAP and KRS the *distance* between the lines is the
+better signal: "lines within X of each other" beats the closure-rate projection, sometimes by a lot
+(ADX: 59% vs 23% random). Those families are better served by a plain proximity signal than by a
+converging preset; the generic Converging category's max-gap clause only covers price-scale pairs
+today — a raw-units max-gap for oscillator pairs is the natural follow-up. (2) The rule of thumb
+from §8b holds: rare-flip pairs (TK cross, SuperTrend, SAR) get 2–4× lift; constant-flip pairs
+(stochastic, Fisher, Kalman) get little lift, though the fast stochastic is the exception where the
+projection still clearly beats proximity.

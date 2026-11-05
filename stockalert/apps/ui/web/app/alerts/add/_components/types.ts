@@ -187,7 +187,12 @@ export type IchimokuConditionType =
   | "ichimoku_lagging_above_price"
   | "ichimoku_lagging_below_price"
   | "ichimoku_lagging_crossed_above"
-  | "ichimoku_lagging_crossed_below";
+  | "ichimoku_lagging_crossed_below"
+  // Converging (Tier B)
+  | "tk_cross_up_expected"
+  | "tk_cross_down_expected"
+  | "approaching_kijun_from_below"
+  | "approaching_kijun_from_above";
 export type TrendMagicConditionType =
   // Trend Direction
   | "tm_bullish"
@@ -210,13 +215,19 @@ export type SupertrendConditionType =
   // Trend Change
   | "st_changed_uptrend"
   | "st_changed_downtrend"
-  | "st_any_change";
+  | "st_any_change"
+  // Converging (Tier B): price approaching the active line
+  | "flip_up_expected"
+  | "flip_down_expected";
 export type SARConditionType =
   | "sar_value"
   | "sar_price_above"
   | "sar_price_below"
   | "sar_cross_above"
-  | "sar_cross_below";
+  | "sar_cross_below"
+  // Converging (Tier B): price approaching the SAR
+  | "flip_up_expected"
+  | "flip_down_expected";
 export type OBVMACDConditionType =
   // Value
   | "obv_macd_value"
@@ -417,7 +428,10 @@ export type FisherConditionType =
   | "cross_below_zero"
   | "cross_above_trigger"
   | "cross_below_trigger"
-  | "fisher_level";
+  | "fisher_level"
+  // Converging (Tier B)
+  | "cross_above_trigger_expected"
+  | "cross_below_trigger_expected";
 
 export type ConnorsRsiConditionType =
   | "overbought"
@@ -437,7 +451,10 @@ export type StochasticConditionType =
   | "oversold"
   | "k_cross_above_d"
   | "k_cross_below_d"
-  | "k_level";
+  | "k_level"
+  // Converging (Tier B)
+  | "k_cross_above_d_expected"
+  | "k_cross_below_d_expected";
 
 export type MFIConditionType =
   | "overbought"
@@ -1069,6 +1086,47 @@ export function convergePair(category: ConditionCategory, type: string, params: 
         default:
           return null;
       }
+    }
+    case "ichimoku": {
+      const conv = `ichimoku_conversion(periods=${params.ichConversion ?? 9})`;
+      const base = `ichimoku_base(periods=${params.ichBase ?? 26})`;
+      switch (type) {
+        case "tk_cross_up_expected":
+          return { a: conv, b: base, side: "below", pct: true };
+        case "tk_cross_down_expected":
+          return { a: conv, b: base, side: "above", pct: true };
+        case "approaching_kijun_from_below":
+          return { a: "Close", b: base, side: "below", pct: true };
+        case "approaching_kijun_from_above":
+          return { a: "Close", b: base, side: "above", pct: true };
+        default:
+          return null;
+      }
+    }
+    case "supertrend": {
+      if (type !== "flip_up_expected" && type !== "flip_down_expected") return null;
+      const period = params.supertrendPeriod ?? 10;
+      const mult = params.supertrendMultiplier ?? 3;
+      const useHl2 = params.supertrendUseHl2 ?? true;
+      const useAtr = params.supertrendUseAtr ?? true;
+      const line = `supertrend_line(period=${period}, multiplier=${mult}, use_hl2=${useHl2 ? "True" : "False"}, use_builtin_atr=${useAtr ? "True" : "False"})`;
+      // Downtrend: price sits under the resistance band → cross up = flip to uptrend.
+      return { a: "Close", b: line, side: type === "flip_up_expected" ? "below" : "above", pct: true };
+    }
+    case "sar": {
+      if (type !== "flip_up_expected" && type !== "flip_down_expected") return null;
+      const sarFn = `sar(${params.sarAcceleration ?? 0.02}, ${params.sarMaxAcceleration ?? 0.2})`;
+      return { a: "Close", b: sarFn, side: type === "flip_up_expected" ? "below" : "above", pct: true };
+    }
+    case "stochastic": {
+      if (type !== "k_cross_above_d_expected" && type !== "k_cross_below_d_expected") return null;
+      const args = `${params.stochFastK ?? 5}, ${params.stochSlowK ?? 3}, ${params.stochSlowD ?? 3}`;
+      return { a: `stoch_k(${args})`, b: `stoch_d(${args})`, side: type === "k_cross_above_d_expected" ? "below" : "above", pct: false };
+    }
+    case "fisher": {
+      if (type !== "cross_above_trigger_expected" && type !== "cross_below_trigger_expected") return null;
+      const p = params.fisherPeriod ?? 9;
+      return { a: `fisher(${p})`, b: `fisher(${p}, type='trigger')`, side: type === "cross_above_trigger_expected" ? "below" : "above", pct: false };
     }
     case "price": {
       if (type !== "approaching_from_below" && type !== "approaching_from_above") return null;
