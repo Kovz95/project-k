@@ -15,8 +15,10 @@
 //    With withinBars 0 everywhere, AND/OR semantics match PriceAction exactly
 //    (trigger value = first condition's value under AND, first firing's under OR).
 
-import { mean, stdDev, type EventBundle } from "./eventStudy";
+import { mean, type EventBundle } from "./eventStudy";
 import { getTickerEvents, getMacroEventDates } from "./dataService";
+import { detectSigmaMoves, datesToBarIndices } from "./sigmaDetect";
+export { datesToBarIndices };
 import { printsOf, printsKey, conceptSignalMetric, fundMeasureUnit, FUND_MEASURE_LABELS, type FundMeasure } from "./fundamentalSignals";
 import { CONCEPT_BY_ID } from "@shared/fundamentalConcepts";
 
@@ -58,6 +60,9 @@ export interface StudyCondition {
   type: StudyConditionType;
   // technical params (PriceAction-compatible)
   sigma: number;
+  /** Optional band upper bound: fires when sigma ≤ |z| < sigmaMax. Undefined =
+   *  floor semantics (every pre-existing condition). */
+  sigmaMax?: number;
   sigmaWindow: number;
   sigmaDirection: SigmaDirection;
   sigmaBasis: SigmaBasis;
@@ -113,7 +118,8 @@ export function studyConditionLabel(c: StudyCondition): string {
   if (c.type === "sigma") {
     const dir = c.sigmaDirection === "either" ? "±" : c.sigmaDirection === "up" ? "+" : "−";
     const basis = c.sigmaBasis === "full" ? "full hist" : `${c.sigmaWindow}d`;
-    return `${dir}${c.sigma}σ 1d (${basis})${within}`;
+    const size = c.sigmaMax != null && Number.isFinite(c.sigmaMax) && c.sigmaMax > c.sigma ? `${c.sigma}–${c.sigmaMax}σ` : `${c.sigma}σ`;
+    return `${dir}${size} 1d (${basis})${within}`;
   }
   if (c.type === "high52") return `New 52w high${within}`;
   if (c.type === "low52") return `New 52w low${within}`;
@@ -180,26 +186,7 @@ export async function fetchCalendarDates(symbol: string): Promise<CalendarDates>
   };
 }
 
-/** Map sorted event dates onto bar indices: each date fires on the first bar
- *  at-or-after it (skipped entirely if beyond the last bar or before the
- *  first). Dedupes bars when several dates land on the same one. */
-export function datesToBarIndices(eventDates: string[], barDates: string[]): number[] {
-  const out: number[] = [];
-  let j = 0;
-  let last = -1;
-  const sorted = [...eventDates].sort();
-  const first = barDates[0];
-  for (const d of sorted) {
-    // Dates before the series start are dropped, not collapsed onto bar 0 —
-    // otherwise a smeared condition manufactures phantom events at the start
-    // of a short-history ticker.
-    if (first !== undefined && d < first) continue;
-    while (j < barDates.length && barDates[j] < d) j++;
-    if (j >= barDates.length) break;
-    if (j !== last) { out.push(j); last = j; }
-  }
-  return out;
-}
+// datesToBarIndices lives in ./sigmaDetect (pure, worker-safe) and is re-exported above.
 
 // ── Mask computation ─────────────────────────────────────────────────────────
 
@@ -245,45 +232,12 @@ export function computeStudyMask(
   const value = new Array<number | null>(n).fill(null);
 
   if (cond.type === "sigma") {
-    const dailyRets = dailyReturns(closes);
-    if (cond.sigmaBasis === "full") {
-      const finite = dailyRets.filter((v): v is number => v != null && Number.isFinite(v));
-      if (finite.length < 30) return { mask, value };
-      const mu = mean(finite), sigma = stdDev(finite, mu);
-      if (!Number.isFinite(sigma) || sigma <= 0) return { mask, value };
-      for (let i = 1; i < n; i++) {
-        const v = dailyRets[i];
-        if (v == null) continue;
-        const z = (v - mu) / sigma;
-        const absZ = Math.abs(z);
-        let fire = false;
-        if (cond.sigmaDirection === "either") fire = absZ >= cond.sigma;
-        else if (cond.sigmaDirection === "up") fire = z >= cond.sigma;
-        else fire = z <= -cond.sigma;
-        if (fire) { mask[i] = true; value[i] = v; }
-      }
-    } else {
-      const w = Math.max(10, Math.floor(cond.sigmaWindow));
-      for (let i = w + 1; i < n; i++) {
-        const slice: number[] = [];
-        for (let j = i - w; j < i; j++) {
-          const v = dailyRets[j];
-          if (v != null && Number.isFinite(v)) slice.push(v);
-        }
-        if (slice.length < Math.floor(w * 0.6)) continue;
-        const mu = mean(slice), sigma = stdDev(slice, mu);
-        if (!Number.isFinite(sigma) || sigma <= 0) continue;
-        const v = dailyRets[i];
-        if (v == null) continue;
-        const z = (v - mu) / sigma;
-        const absZ = Math.abs(z);
-        let fire = false;
-        if (cond.sigmaDirection === "either") fire = absZ >= cond.sigma;
-        else if (cond.sigmaDirection === "up") fire = z >= cond.sigma;
-        else fire = z <= -cond.sigma;
-        if (fire) { mask[i] = true; value[i] = v; }
-      }
-    }
+    // Single detector shared with the Sigma tab's analogs (lib/sigmaDetect.ts).
+    const det = detectSigmaMoves(closes, {
+      sigma: cond.sigma, sigmaMax: cond.sigmaMax, sigmaWindow: cond.sigmaWindow,
+      sigmaDirection: cond.sigmaDirection, sigmaBasis: cond.sigmaBasis,
+    });
+    return { mask: det.mask, value: det.value };
   } else if (cond.type === "high52" || cond.type === "low52") {
     for (let i = extremeWindow; i < n; i++) {
       const v = closes[i];
