@@ -15,6 +15,7 @@ const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 
 const BASE = process.env.BASE || 'http://localhost:5210';
 const DEFAULT_ROUTES = [
+  'charts', // the Charts tab is the root route (#/); mapped to '' below
   'pair-rank', 'sigma-move', 'correlation', 'oscillators', 'universal-screener',
   'ma-crossover', 'roc-optimizer', 'combo-optimizer', 'momentum', 'dual-ma-optimizer', 'z-optimizer',
   'rsi-regime', 'harsi-optimizer', 'range-optimizer', 'tva-optimizer', 'pair-optimizer', 'slow-stoch-optimizer',
@@ -25,9 +26,9 @@ const SHOT_DIR = process.env.SHOT_DIR || '.';
 const HOVER_SAMPLE = +(process.env.HOVER_SAMPLE || 4);
 
 // App shell + shared components (phase T5): reported, not failed.
-const DEFERRED = /(^nav-|^status-|^stale-data-|^basket|-basket|-presets?$|-preset-|-filter-|^eval-|alert-me|alertme|-metric-picker|metric-picker|-picker|^cmdk|^ws-|^workspace|date-input|^tab-nav|^sidebar|(^|-)clf-|input-ticker-unified|manual-ticker-input|-ticker$|^optimizer-ticker$|family-|-date-start$|-date-end$|^input-ticker-search$|^btn-add-custom-ticker$|-search$)/i;
-// Shared components whose controls carry no testid at all (PresetBar's select, InputSeriesPicker's select).
-const DEFERRED_TEXT = /^(No presets saved|Close(HL\/2|$)|Select a preset)/;
+// After T5 every shared component is hinted; only the app shell is still deferred.
+const DEFERRED = /(^nav-|^status-|^stale-data-|^cmdk|^ws-|^workspace|^tab-nav|^sidebar)/i;
+const DEFERRED_TEXT = /^$/;
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'] });
 const page = await browser.newPage();
@@ -49,7 +50,7 @@ for (const route of ROUTES) {
   try {
     // Hash routes don't reload the SPA, so a plain goto leaves the previous page's DOM
     // up until the lazy chunk arrives; reload to start every route from a clean app.
-    await page.goto(`${BASE}/#/${route}`, { waitUntil: 'networkidle2', timeout: 120000 });
+    await page.goto(`${BASE}/#/${route === 'charts' ? '' : route}`, { waitUntil: 'networkidle2', timeout: 120000 });
     await page.reload({ waitUntil: 'networkidle2', timeout: 120000 });
   } catch (e) { fail(`${route}: navigation failed: ${String(e).slice(0, 120)}`); page.off('pageerror', onErr); continue; }
   // Wait until the page has settled: the count of visible interactive elements is

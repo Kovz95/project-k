@@ -3,6 +3,10 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
+import type { Hint } from "@/lib/hints/types";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 // Callers usually pass full TickerMeta objects; classification fields (economy,
 // sector, …) are read structurally when present to power the chip filter row.
@@ -25,6 +29,9 @@ interface UnifiedTickerPickerProps {
   /** false: universe names only — no "use as Yahoo symbol" row / badge; Enter takes the
    *  exact or first match (pages whose data is workbook-only, e.g. Premium ÷ Discount). */
   allowYahoo?: boolean;
+  /** Hover hint for the search box when the host's wording beats the shared one
+   *  (e.g. the pair-combo "Add leg" box); default = the shared catalog entry. */
+  hint?: Hint;
 }
 
 function UnifiedTickerPicker({
@@ -37,6 +44,7 @@ function UnifiedTickerPicker({
   clearOnSelect = false,
   testId = "input-ticker-unified",
   allowYahoo = true,
+  hint,
 }: UnifiedTickerPickerProps) {
   const [inputValue, setInputValue] = useState(value || "");
   const [open, setOpen] = useState(false);
@@ -151,6 +159,8 @@ function UnifiedTickerPicker({
       )}
       <div className="flex items-center gap-1">
         <div className="relative">
+          {/* Tooltip opens upward: the result list drops below the box. */}
+          <Hinted id="shared-ticker-search" side="top" hint={hint ?? (allowYahoo ? undefined : SHARED_PICKER_HINTS["shared-ticker-search-universe-only"])}>
           <input
             ref={inputRef}
             type="text"
@@ -168,6 +178,7 @@ function UnifiedTickerPicker({
             data-testid={testId}
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[260px] focus:outline-none focus:ring-1 focus:ring-primary"
           />
+          </Hinted>
           {open && (
             <div className="absolute z-50 mt-0.5 left-0 w-[440px] bg-popover border border-border rounded shadow-lg">
               {/* Chip row sits outside the scroll container so its menus aren't clipped */}
@@ -229,6 +240,7 @@ function UnifiedTickerPicker({
                 !filteredTickers.find(
                   (t) => t.ticker.toUpperCase() === inputValue.trim().toUpperCase()
                 ) && (
+                  <Hinted id="shared-ticker-yahoo-row" side="right">
                   <button
                     type="button"
                     className="w-full text-left px-2 py-1 text-[11px] font-mono flex items-center gap-2 border-t border-border hover:bg-accent/50"
@@ -245,18 +257,20 @@ function UnifiedTickerPicker({
                       Yahoo
                     </span>
                   </button>
+                  </Hinted>
                 )}
               </div>
             </div>
           )}
         </div>
         {value && allowYahoo && (
+          <Hinted id="shared-ticker-source-badge" hint={{ ...SHARED_PICKER_HINTS["shared-ticker-source-badge"], read: isInUniverse ? `${value}: from the workbook universe.` : `${value}: live from Yahoo Finance.` }}>
           <span
             className={`text-[9px] font-mono px-1 py-0.5 rounded shrink-0 ${isInUniverse ? "bg-blue-500/15 text-blue-600 dark:text-blue-400" : "bg-amber-500/15 text-amber-600 dark:text-amber-400"}`}
-            title={isInUniverse ? "From workbook universe" : "Live from Yahoo Finance"}
           >
             {isInUniverse ? "Universe" : "Yahoo"}
           </span>
+          </Hinted>
         )}
       </div>
     </div>

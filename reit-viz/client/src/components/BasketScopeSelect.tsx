@@ -14,6 +14,8 @@ import { foreignModeLabel } from "@/lib/dataMode";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 const ALL = "__all__";
 
@@ -80,12 +82,12 @@ export function BasketScopeSelect({
       value={scope.basketId || ALL}
       onValueChange={(v) => scope.setBasketId(v === ALL ? "" : v)}
     >
-      <SelectTrigger
+      <Hinted id="shared-basketscope-select" hint={scope.basketName ? { ...SHARED_WIDGET_HINTS["shared-basketscope-select"], read: `Scoped to "${scope.basketName}" (${scope.members?.size ?? 0} members). ${SHARED_WIDGET_HINTS["shared-basketscope-select"].read ?? ""}` } : undefined}><SelectTrigger
         className={className ?? "h-7 w-[150px] text-xs"}
         data-testid="basket-scope-select"
       >
         <SelectValue placeholder={allLabel} />
-      </SelectTrigger>
+      </SelectTrigger></Hinted>
       <SelectContent>
         <SelectItem value={ALL} className="text-xs">{allLabel}</SelectItem>
         {/* Auto baskets of a duplicate level (BICS economy/subsector) are hidden

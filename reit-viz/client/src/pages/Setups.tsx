@@ -9,6 +9,8 @@
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
 import { Sparkles, Filter, Layers } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers"; // family-tab hints (shared-family-setups-*)
 
 const SimilarSetups = lazy(() => import("@/pages/SimilarSetups"));
 const SetupsScreener = lazy(() => import("@/pages/SetupsScreener"));
@@ -52,8 +54,8 @@ export default function Setups({ initialFamily }: { initialFamily?: SetupsFamily
     <div className="flex flex-col h-full bg-background">
       <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-card/60 flex-shrink-0">
         {FAMILY_TABS.map((t) => (
+          <Hinted key={t.id} id={`shared-family-setups-${t.id}`}>
           <button
-            key={t.id}
             onClick={() => { pinnedRef.current = false; setFamily(t.id); }}
             className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded transition-colors ${
               family === t.id ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground hover:bg-accent"
@@ -62,6 +64,7 @@ export default function Setups({ initialFamily }: { initialFamily?: SetupsFamily
           >
             <t.icon className="w-3.5 h-3.5" /> {t.label}
           </button>
+          </Hinted>
         ))}
       </div>
       <div className="flex-1 min-h-0 overflow-auto">

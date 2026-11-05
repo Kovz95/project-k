@@ -2,6 +2,8 @@
 // InputSeriesSelector: dropdown for picking which price series to feed into an optimizer.
 
 import { createElement } from "react";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 export type InputSeriesKind = "ohlcv" | "workbook" | "close";
 
@@ -42,6 +44,15 @@ const OHLCV_OPTIONS: Array<{ label: string; value: InputSelection }> = [
   { label: "Log Close",   value: { kind: "ohlcv", series: "log" }    },
 ];
 
+/** Per-option native titles (Radix cannot attach to <option>). */
+const SERIES_TITLES: Record<NonNullable<InputSelection["series"]>, string> = {
+  close:  "The bar's closing price.",
+  hl2:    "(High + Low) / 2 — the bar's mid-range.",
+  ohlc4:  "(Open + High + Low + Close) / 4 — the bar's mean price.",
+  heikin: "Heikin Ashi close: (O + H + L + C) / 4 of smoothed synthetic candles, each opening at the prior candle's midpoint.",
+  log:    "Natural log of the close, so equal % moves are equal distances.",
+};
+
 export interface InputSeriesSelectorProps {
   value: InputSelection;
   onChange: (next: InputSelection) => void;
@@ -63,7 +74,7 @@ export function InputSeriesSelector({
 }: InputSeriesSelectorProps): JSX.Element {
   const serialized = JSON.stringify(value);
 
-  return createElement(
+  const select = createElement(
     "select",
     {
       className: [
@@ -84,11 +95,18 @@ export function InputSeriesSelector({
     ...options.map((opt) =>
       createElement(
         "option",
-        { key: JSON.stringify(opt.value), value: JSON.stringify(opt.value) },
+        {
+          key: JSON.stringify(opt.value),
+          value: JSON.stringify(opt.value),
+          title: opt.value.kind === "workbook" && opt.value.metric
+            ? `Workbook metric ${opt.value.metric} as the input series.`
+            : opt.value.series ? SERIES_TITLES[opt.value.series] : undefined,
+        },
         opt.label
       )
     )
   );
+  return <Hinted id="shared-input-series">{select}</Hinted>;
 }
 
 /** Alias for DEFAULT_INPUT_SELECTION */

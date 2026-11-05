@@ -20,6 +20,8 @@ import { groupMetricsByCategory } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
 import { wilderRSI } from "@/lib/rsi";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/evaluatorPanel"; // control hints (shared-eval-* catalog; registers on import)
 export { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult };
 
 // ---------------------------------------------------------------------------
@@ -1520,37 +1522,42 @@ function SignalStatsTable({ rows }: SignalStatsTableProps) {
       <table className="w-full text-xs">
         <thead>
           <tr className="text-muted-foreground border-b border-border">
-            <th className="text-left px-2 py-1 font-medium">Horizon</th>
-            <th className="text-right px-2 py-1 font-medium">N</th>
+            <th className="text-left px-2 py-1 font-medium" data-testid="shared-eval-col-horizon" title={hintTitle("shared-eval-col-horizon")}>Horizon</th>
+            <th className="text-right px-2 py-1 font-medium" data-testid="shared-eval-col-n" title={hintTitle("shared-eval-col-n")}>N</th>
             <th
               className="text-right px-2 py-1 font-medium"
-              title="% of signals reaching the target return threshold within the horizon"
+              data-testid="shared-eval-col-hit"
+              title={hintTitle("shared-eval-col-hit")}
             >
               Hit
             </th>
             <th
               className="text-right px-2 py-1 font-medium"
-              title="% of signals with positive directional endpoint return"
+              data-testid="shared-eval-col-win"
+              title={hintTitle("shared-eval-col-win")}
             >
               Win
             </th>
-            <th className="text-right px-2 py-1 font-medium">Avg</th>
-            <th className="text-right px-2 py-1 font-medium">Median</th>
+            <th className="text-right px-2 py-1 font-medium" data-testid="shared-eval-col-avg" title={hintTitle("shared-eval-col-avg")}>Avg</th>
+            <th className="text-right px-2 py-1 font-medium" data-testid="shared-eval-col-median" title={hintTitle("shared-eval-col-median")}>Median</th>
             <th
               className="text-right px-2 py-1 font-medium"
-              title="Std-dev of endpoint returns"
+              data-testid="shared-eval-col-std"
+              title={hintTitle("shared-eval-col-std")}
             >
               Std
             </th>
             <th
               className="text-right px-2 py-1 font-medium"
-              title="t-stat = avg / (std / sqrt(n)). |t|≥2 ≈ 95% significance."
+              data-testid="shared-eval-col-t"
+              title={hintTitle("shared-eval-col-t")}
             >
               t
             </th>
             <th
               className="text-right px-2 py-1 font-medium"
-              title="Average max drawdown (trough) within the horizon"
+              data-testid="shared-eval-col-maxdd"
+              title={hintTitle("shared-eval-col-maxdd")}
             >
               Max DD
             </th>
@@ -1693,6 +1700,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
 
   return (
     <div className="bg-card border border-border rounded">
+      <Hinted id="shared-eval-signal-detail-toggle">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
@@ -1709,6 +1717,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
           {open ? "hide" : "show entry dates and forward returns"}
         </span>
       </button>
+      </Hinted>
 
       {open && (
         <div className="border-t border-border p-3">
@@ -1717,6 +1726,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
               Each row is one signal. Cells are endpoint returns at each horizon —
               green dot indicates the +/− target was touched intra-window.
             </div>
+            <Hinted id="shared-eval-signal-csv">
             <button
               type="button"
               onClick={downloadCsv}
@@ -1724,6 +1734,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
             >
               Download CSV
             </button>
+            </Hinted>
           </div>
           <ColumnFilterBar cf={cf} shown={filteredSignals.length} total={signals.length} className="mb-2" />
           <div className="overflow-x-auto max-h-[420px]">
@@ -1733,13 +1744,16 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                   <th
                     className="text-right px-2 py-1 cursor-pointer hover:text-foreground"
                     onClick={() => handleSort("date")}
+                    data-testid="shared-eval-sig-col-num"
+                    title={hintTitle("shared-eval-sig-col-num")}
                   >
                     #{sortKey === "date" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                   </th>
                   <th
                     className="text-left px-2 py-1 cursor-pointer hover:text-foreground"
                     onClick={() => handleSort("date")}
-                    title="Signal entry date. Click to sort."
+                    data-testid="shared-eval-sig-col-date"
+                    title={hintTitle("shared-eval-sig-col-date")}
                   >
                     Date{sortKey === "date" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                     {fb("date")}
@@ -1747,7 +1761,8 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                   <th
                     className="text-right px-2 py-1 cursor-pointer hover:text-foreground"
                     onClick={() => handleSort("entry")}
-                    title="Entry price. Click to sort."
+                    data-testid="shared-eval-sig-col-entry"
+                    title={hintTitle("shared-eval-sig-col-entry")}
                   >
                     Entry{sortKey === "entry" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                     {fb("entry")}
@@ -1757,7 +1772,8 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                       key={h.label}
                       className="text-right px-2 py-1 cursor-pointer hover:text-foreground"
                       onClick={() => handleSort(h.label)}
-                      title={`Endpoint return at ${h.days} trading days. Click to sort.`}
+                      data-testid={`shared-eval-sig-col-hz-${h.label}`}
+                      title={`${h.label} = ${h.days} bars after the signal. ${hintTitle("shared-eval-sig-col-hz") ?? ""}`}
                     >
                       {h.label}
                       {sortKey === h.label ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
@@ -2002,6 +2018,7 @@ function HitConditionsTable({
       {/* Header */}
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="text-xs font-bold text-foreground">Hit Conditions</span>
+        <HintExplainer id="shared-eval-hc-stats" className="self-center" />
         {title && (
           <span className="text-[10px] text-muted-foreground">· {title}</span>
         )}
@@ -2020,6 +2037,7 @@ function HitConditionsTable({
       <div className="flex items-center gap-3 flex-wrap text-[10px]">
         <label className="flex items-center gap-1">
           <span className="text-muted-foreground">Horizon</span>
+          <Hinted id="shared-eval-hc-horizon">
           <select
             className="bg-background border border-border rounded px-1 py-0.5"
             value={horizon}
@@ -2031,9 +2049,11 @@ function HitConditionsTable({
               </option>
             ))}
           </select>
+          </Hinted>
         </label>
         <label className="flex items-center gap-1">
           <span className="text-muted-foreground">Min n</span>
+          <Hinted id="shared-eval-hc-min-n">
           <input
             type="number"
             className="bg-background border border-border rounded px-1 py-0.5 w-12"
@@ -2041,9 +2061,11 @@ function HitConditionsTable({
             min={3}
             onChange={(e) => setMinSamples(Math.max(3, parseInt(e.target.value) || 5))}
           />
+          </Hinted>
         </label>
         <label className="flex items-center gap-1">
           <span className="text-muted-foreground">Group</span>
+          <Hinted id="shared-eval-hc-group">
           <select
             className="bg-background border border-border rounded px-1 py-0.5"
             value={categoryFilter}
@@ -2057,34 +2079,42 @@ function HitConditionsTable({
             <option value="sentiment">Sentiment</option>
             <option value="macro">Macro</option>
           </select>
+          </Hinted>
         </label>
         {/* Parsed fundamentals of the evaluated company as extra features */}
         {(addableFundamentals.length > 0 || extraMetrics.length > 0) && (
           <label className="flex items-center gap-1">
             <span className="text-muted-foreground">Fundamental</span>
+            {/* Hint on the wrapper; title="" keeps MetricPicker from echoing the placeholder as a native tooltip. */}
+            <Hinted id="shared-eval-hc-add-fundamental" span>
             <MetricPicker
               mode="add"
               onAdd={addExtraFeatureMetric}
               groups={addableFundamentals}
               testId="hit-conditions-add-fundamental"
               placeholder="Add fundamental…"
-              title="Add one of this company's parsed fundamentals as a feature (latest print at each signal date)"
+              title=""
               triggerClassName="h-6 text-[11px] max-w-[220px]"
             />
+            </Hinted>
             {extraMetrics.map((m) => (
               <span key={m} className="inline-flex items-center gap-0.5 px-1 rounded bg-muted text-foreground/80" data-testid={`hit-conditions-extra-${m}`}>
                 {m.includes(" · ") ? m.slice(m.indexOf(" · ") + 3) : m}
-                <button type="button" className="text-muted-foreground hover:text-destructive" onClick={() => removeExtraFeatureMetric(m)} title={`Remove ${m}`}>×</button>
+                <Hinted id="shared-eval-hc-remove-fundamental">
+                <button type="button" className="text-muted-foreground hover:text-destructive" onClick={() => removeExtraFeatureMetric(m)} aria-label={`Remove ${m}`}>×</button>
+                </Hinted>
               </span>
             ))}
           </label>
         )}
         <label className="flex items-center gap-1">
+          <Hinted id="shared-eval-hc-q05">
           <input
             type="checkbox"
             checked={sigFilter === "q05"}
             onChange={(e) => setSigFilter(e.target.checked ? "q05" : "all")}
           />
+          </Hinted>
           <span className="text-muted-foreground">Only BH q&lt;0.05</span>
         </label>
         <span className="text-muted-foreground ml-auto">
@@ -2101,19 +2131,19 @@ function HitConditionsTable({
         <table className="w-full text-[10px] font-mono">
           <thead className="text-[9px] text-muted-foreground uppercase tracking-wide border-b border-border/40">
             <tr>
-              <th className="text-left px-1 py-1"><SortHeader label="Indicator" columnKey="indicator" sort={sort} filter={fb("indicator")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="Hit median" columnKey="hitMedian" sort={sort} align="center" filter={fb("hitMedian")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="Miss median" columnKey="missMedian" sort={sort} align="center" filter={fb("missMedian")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="Δ med" columnKey="medianSpread" sort={sort} align="center" filter={fb("medianSpread")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="|d|" columnKey="cohensD" sort={sort} align="center" filter={fb("cohensD")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="KS" columnKey="ks" sort={sort} align="center" filter={fb("ks")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="AUC" columnKey="auc" sort={sort} align="center" filter={fb("auc")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="p" columnKey="p" sort={sort} align="center" filter={fb("p")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="q" columnKey="q" sort={sort} align="center" filter={fb("q")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="n hit" columnKey="hitN" sort={sort} align="center" filter={fb("hitN")} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="n miss" columnKey="missN" sort={sort} align="center" filter={fb("missN")} /></th>
-              <th className="text-left px-1 py-1">Distribution (IQR + median)</th>
-              <th className="text-center px-1 py-1">Filter</th>
+              <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-indicator"><SortHeader label="Indicator" columnKey="indicator" sort={sort} filter={fb("indicator")} title={hintTitle("shared-eval-hc-col-indicator")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-hit-median"><SortHeader label="Hit median" columnKey="hitMedian" sort={sort} align="center" filter={fb("hitMedian")} title={hintTitle("shared-eval-hc-col-hit-median")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-miss-median"><SortHeader label="Miss median" columnKey="missMedian" sort={sort} align="center" filter={fb("missMedian")} title={hintTitle("shared-eval-hc-col-miss-median")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-spread"><SortHeader label="Δ med" columnKey="medianSpread" sort={sort} align="center" filter={fb("medianSpread")} title={hintTitle("shared-eval-hc-col-spread")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-d"><SortHeader label="|d|" columnKey="cohensD" sort={sort} align="center" filter={fb("cohensD")} title={hintTitle("shared-eval-hc-col-d")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-ks"><SortHeader label="KS" columnKey="ks" sort={sort} align="center" filter={fb("ks")} title={hintTitle("shared-eval-hc-col-ks")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-auc"><SortHeader label="AUC" columnKey="auc" sort={sort} align="center" filter={fb("auc")} title={hintTitle("shared-eval-hc-col-auc")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-p"><SortHeader label="p" columnKey="p" sort={sort} align="center" filter={fb("p")} title={hintTitle("shared-eval-hc-col-p")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-q"><SortHeader label="q" columnKey="q" sort={sort} align="center" filter={fb("q")} title={hintTitle("shared-eval-hc-col-q")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-hit"><SortHeader label="n hit" columnKey="hitN" sort={sort} align="center" filter={fb("hitN")} title={hintTitle("shared-eval-hc-col-n-hit")} /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-miss"><SortHeader label="n miss" columnKey="missN" sort={sort} align="center" filter={fb("missN")} title={hintTitle("shared-eval-hc-col-n-miss")} /></th>
+              <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-dist" title={hintTitle("shared-eval-hc-col-dist")}>Distribution (IQR + median)</th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-filter" title={hintTitle("shared-eval-hc-col-filter")}>Filter</th>
             </tr>
           </thead>
           <tbody>
@@ -2214,6 +2244,7 @@ function HitConditionsTable({
                     </div>
                   </td>
                   <td className="text-center px-1 py-1">
+                    <Hinted id="shared-eval-hc-add-filter">
                     <button
                       className="text-[9px] px-1.5 py-0.5 rounded bg-primary/20 hover:bg-primary/30 text-primary disabled:opacity-30"
                       disabled={
@@ -2221,14 +2252,10 @@ function HitConditionsTable({
                         filters.some((f) => f.featureId === row.feature.id)
                       }
                       onClick={() => addFilter(row.feature.id, row.hitMedian)}
-                      title={
-                        filters.length >= 3
-                          ? "Max 3 filters"
-                          : "Add this indicator as a filter"
-                      }
                     >
                       + filter
                     </button>
+                    </Hinted>
                   </td>
                 </tr>
               );
@@ -2241,6 +2268,7 @@ function HitConditionsTable({
       <div className="border-t border-border/40 pt-3">
         <div className="flex items-center gap-2 mb-2">
           <span className="text-xs font-bold text-foreground">Filter sandbox</span>
+          <HintExplainer id="shared-eval-hc-filter" />
           <span className="text-[10px] text-muted-foreground">
             Stack up to 3 AND-rules. We require ALL rules to pass; signals where any
             feature is unavailable are dropped.
@@ -2251,6 +2279,7 @@ function HitConditionsTable({
             Click{" "}
             <span className="text-primary">+ filter</span> on any indicator above, or
             pick one to start:
+            <Hinted id="shared-eval-hc-pick-filter">
             <select
               className="bg-background border border-border rounded ml-2 px-1 py-0.5"
               value=""
@@ -2268,6 +2297,7 @@ function HitConditionsTable({
                 </option>
               ))}
             </select>
+            </Hinted>
           </div>
         ) : (
           <div className="space-y-2">
@@ -2285,6 +2315,7 @@ function HitConditionsTable({
                   {idx > 0 && (
                     <span className="text-muted-foreground">AND</span>
                   )}
+                  <Hinted id="shared-eval-hc-rule-feature">
                   <select
                     className="bg-background border border-border rounded px-1 py-0.5"
                     value={rule.featureId}
@@ -2296,6 +2327,8 @@ function HitConditionsTable({
                       </option>
                     ))}
                   </select>
+                  </Hinted>
+                  <Hinted id="shared-eval-hc-rule-op">
                   <select
                     className="bg-background border border-border rounded px-1 py-0.5"
                     value={rule.op}
@@ -2308,6 +2341,8 @@ function HitConditionsTable({
                     <option value=">=">{OP_LABELS[">="]}</option>
                     <option value="<=">{OP_LABELS["<="]}</option>
                   </select>
+                  </Hinted>
+                  <Hinted id="shared-eval-hc-rule-threshold">
                   <input
                     type="number"
                     step="any"
@@ -2317,6 +2352,7 @@ function HitConditionsTable({
                       updateFilter(idx, { threshold: parseFloat(e.target.value) })
                     }
                   />
+                  </Hinted>
                   <span className="text-muted-foreground">
                     (
                     {featDef.metric && isPercentMetric(featDef.metric)
@@ -2342,12 +2378,14 @@ function HitConditionsTable({
                       {formatFeatureValue(analysisRow.missMedian, featDef)}
                     </span>
                   )}
+                  <Hinted id="shared-eval-hc-rule-remove" className="ml-auto" span>
                   <button
-                    className="ml-auto text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300"
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300"
                     onClick={() => removeFilter(idx)}
                   >
                     remove
                   </button>
+                  </Hinted>
                 </div>
               );
             })}
@@ -2554,7 +2592,7 @@ export function EvaluatorPanelResult({
       <div className="bg-card border border-border rounded p-3">
         <div className="flex items-baseline justify-between gap-3 mb-2">
           <div>
-            <div className="text-xs text-muted-foreground">Setup</div>
+            <div className="text-xs text-muted-foreground flex items-center gap-1">Setup <HintExplainer id="shared-eval-stats" /></div>
             <div className="text-sm font-semibold text-foreground font-mono">
               {setupLabel}
             </div>

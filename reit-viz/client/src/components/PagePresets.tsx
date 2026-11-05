@@ -15,6 +15,8 @@ import { takeAlertApply } from "@/lib/alerts";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { foreignModeLabel } from "@/lib/dataMode";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 export interface PagePreset {
   id: string;
@@ -100,40 +102,38 @@ export function PagePresets({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+      <Hinted id="shared-pagepresets-open"><PopoverTrigger asChild>
         <Button variant="outline" size="sm" className={`h-7 px-2 text-[11px] gap-1 ${className}`} data-testid={testIdPrefix}>
           <Bookmark className="w-3 h-3" />
           {label}{shown.length > 0 ? ` (${shown.length})` : ""}
         </Button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent className="w-72 p-2 space-y-2" align="end">
         <div className="flex gap-1">
-          <Input
+          <Hinted id="shared-pagepresets-name"><Input
             placeholder="Save current as…"
             className="h-7 text-[11px] flex-1"
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") save(); }}
             data-testid={`${testIdPrefix}-name`}
-          />
-          <Button variant="outline" size="sm" className="h-7 px-2 text-[10px] gap-1" onClick={save} data-testid={`${testIdPrefix}-save`}>
+          /></Hinted>
+          <Hinted id="shared-pagepresets-save"><Button variant="outline" size="sm" className="h-7 px-2 text-[10px] gap-1" onClick={save} data-testid={`${testIdPrefix}-save`}>
             <Plus className="w-3 h-3" />
             Save
-          </Button>
+          </Button></Hinted>
         </div>
         {builtins.length > 0 && (
           <div className="space-y-0.5 pb-1 border-b border-border" data-testid={`${testIdPrefix}-builtins`}>
             <div className="text-[10px] text-muted-foreground px-1">Built-in</div>
             {builtins.map((b) => (
-              <button
-                key={b.name}
+              <Hinted key={b.name} id="shared-pagepresets-builtin" hint={b.title ? { ...SHARED_WIDGET_HINTS["shared-pagepresets-builtin"], read: b.title } : undefined} side="right"><button
                 className="w-full text-left truncate px-1 py-0.5 rounded hover:bg-accent hover:text-primary text-[11px]"
                 onClick={() => { apply(b.config); setOpen(false); }}
-                title={b.title}
                 data-testid={`${testIdPrefix}-builtin-${b.name.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}`}
               >
                 {b.name}
-              </button>
+              </button></Hinted>
             ))}
           </div>
         )}
@@ -145,23 +145,22 @@ export function PagePresets({
           <div className="space-y-0.5 max-h-64 overflow-y-auto">
             {shown.map((p) => (
               <div key={p.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
-                <button
+                <Hinted id="shared-pagepresets-apply" hint={{ ...SHARED_WIDGET_HINTS["shared-pagepresets-apply"], read: `Applies "${p.name}".` }} side="right"><button
                   className="flex-1 text-left truncate hover:text-primary"
                   onClick={() => { apply(p.config); setOpen(false); }}
                   data-testid={`${testIdPrefix}-apply-${p.name}`}
                 >
                   {p.name}
-                </button>
+                </button></Hinted>
                 <ModeChip mode={p.dataMode} testId={`${testIdPrefix}-mode-${p.name}`} />
-                <button
+                <Hinted id="shared-pagepresets-delete" hint={{ ...SHARED_WIDGET_HINTS["shared-pagepresets-delete"], read: `Deletes "${p.name}".` }} side="right"><button
                   className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                   onClick={() => remove(p.id)}
-                  title={`Delete preset "${p.name}"`}
                   aria-label={`Delete preset "${p.name}"`}
                   data-testid={`${testIdPrefix}-delete-${p.name}`}
                 >
                   <X className="w-3 h-3" />
-                </button>
+                </button></Hinted>
               </div>
             ))}
           </div>

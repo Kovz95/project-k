@@ -3,6 +3,12 @@
 // with a rendered UI element.
 
 import { useState, useMemo, useEffect, createElement } from "react";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
+// Hover hints come from lib/hints/sharedPickers (`shared-freq-<value>` + the `shared-freq`
+// explainer), built with createElement below. scripts/test-hints.ts discovers live keys
+// from JSX markers, so the equivalents are named here:
+//   <Hinted id={`shared-freq-${value}`}>  <HintExplainer id="shared-freq" />
 
 export type Frequency = "daily" | "weekly" | "monthly" | "weekly_on_daily" | "monthly_on_daily";
 
@@ -17,12 +23,12 @@ export interface UseFrequencyResult {
   frequencyUI: React.ReactNode;
 }
 
-const FREQ_OPTIONS: Array<{ value: Frequency; label: string; title?: string }> = [
-  { value: "daily",            label: "D",   title: "Daily bars" },
-  { value: "weekly",           label: "W",   title: "Weekly bars" },
-  { value: "monthly",          label: "M",   title: "Monthly bars" },
-  { value: "weekly_on_daily",  label: "W/D", title: "Weekly signals evaluated on daily bars" },
-  { value: "monthly_on_daily", label: "M/D", title: "Monthly signals evaluated on daily bars" },
+const FREQ_OPTIONS: Array<{ value: Frequency; label: string }> = [
+  { value: "daily",            label: "D" },
+  { value: "weekly",           label: "W" },
+  { value: "monthly",          label: "M" },
+  { value: "weekly_on_daily",  label: "W/D" },
+  { value: "monthly_on_daily", label: "M/D" },
 ];
 
 /**
@@ -56,34 +62,41 @@ export function useFrequency(
         "div",
         { className: "flex flex-col gap-0.5" },
         createElement(
-          "label",
-          { className: "text-[9px] font-mono text-muted-foreground uppercase tracking-wider" },
-          "Freq"
+          "div",
+          { className: "flex items-center gap-1" },
+          createElement(
+            "label",
+            { className: "text-[9px] font-mono text-muted-foreground uppercase tracking-wider" },
+            "Freq"
+          ),
+          createElement(HintExplainer, { id: "shared-freq" })
         ),
         createElement(
           "div",
           { className: "flex gap-px" },
           ...options.map((opt) =>
-            createElement(
-              "button",
-              {
-                key: opt.value,
-                disabled,
-                title: opt.title,
-                "data-testid": `${namespace}-freq-${opt.value}`,
-                onClick: () => setFrequency(opt.value),
-                className: [
-                  "text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors",
-                  frequency === opt.value
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-background text-muted-foreground hover:text-foreground border border-border",
-                  disabled ? "opacity-50 cursor-not-allowed" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" "),
-              },
-              opt.label
-            )
+            createElement(Hinted, {
+              key: opt.value,
+              id: `shared-freq-${opt.value}`,
+              children: createElement(
+                "button",
+                {
+                  disabled,
+                  "data-testid": `${namespace}-freq-${opt.value}`,
+                  onClick: () => setFrequency(opt.value),
+                  className: [
+                    "text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors",
+                    frequency === opt.value
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-background text-muted-foreground hover:text-foreground border border-border",
+                    disabled ? "opacity-50 cursor-not-allowed" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                },
+                opt.label
+              ),
+            })
           )
         )
       ),

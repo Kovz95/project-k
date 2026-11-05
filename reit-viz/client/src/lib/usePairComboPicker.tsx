@@ -6,6 +6,9 @@
 import React, { useState, useCallback, useEffect, useMemo } from "react";
 import { X } from "lucide-react";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 export interface TickerPair {
   tickerA: string;
@@ -179,6 +182,8 @@ export function usePairComboPicker(
     return (
       <div className="flex flex-col gap-1.5" data-testid={`${testPrefix}-picker`}>
         <div className="flex items-end gap-2 flex-wrap">
+          {/* The box's hover hint is the leg-set wording, not the generic ticker search
+              (test-hints marker: <Hinted id="shared-pair-combo-add-leg">). */}
           <UnifiedTickerPicker
             key={pickerEpoch}
             tickers={pickerTickers}
@@ -186,8 +191,10 @@ export function usePairComboPicker(
             onChange={addLeg}
             label="Add leg"
             placeholder="Add ticker to leg set…"
+            hint={SHARED_PICKER_HINTS["shared-pair-combo-add-leg"]}
           />
           {legs.length > 0 && (
+            <Hinted id="shared-pair-combo-clear-legs">
             <button
               onClick={clearLegs}
               className="text-[10px] font-mono px-2 py-1 border border-border rounded text-muted-foreground hover:text-foreground hover:bg-accent"
@@ -195,6 +202,7 @@ export function usePairComboPicker(
             >
               Clear
             </button>
+            </Hinted>
           )}
           <span className="text-[10px] text-muted-foreground font-mono pb-1">
             {legs.length} leg{legs.length === 1 ? "" : "s"} →{" "}
@@ -212,14 +220,15 @@ export function usePairComboPicker(
                 data-testid={`${testPrefix}-leg-${t}`}
               >
                 {t}
+                <Hinted id="shared-pair-combo-leg-remove" hint={{ ...SHARED_PICKER_HINTS["shared-pair-combo-leg-remove"], read: `Removes ${t} and its ${Math.max(0, legs.length - 1)} pair(s).` }}>
                 <button
                   onClick={() => removeLeg(t)}
                   className="hover:text-foreground"
-                  title={`Remove ${t} from leg set`}
                   data-testid={`${testPrefix}-leg-remove-${t}`}
                 >
                   <X className="w-2.5 h-2.5" />
                 </button>
+                </Hinted>
               </span>
             ))}
           </div>

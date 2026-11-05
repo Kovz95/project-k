@@ -325,3 +325,53 @@ titles during T1.
   `ReferenceError` that also blanked the next two routes in the probe ("Try again"
   error boundary) — tsc catches it, run tsc before the probe. `TaskStop` does not kill
   the background Vite server (kill by PID).
+
+## 9. Build notes — T5 shared components + Sigma tab (2026-11-05, branch `feat/control-hints-t5`)
+
+- **Shared components** get hints keyed by CONSTANT ids (their testids come from props):
+  `lib/hints/sharedWidgets.ts` (`shared-preset-*`, `shared-pagepresets-*`, `shared-alert-*`,
+  `shared-datepicker-*`, `shared-colfilter-*` + grammar explainer, `shared-basketscope-*`,
+  `shared-basketpicker-*`, `shared-basketpill-*`, `shared-grid-*`, `shared-export-*`,
+  `shared-addpair-*`; 69 keys), `lib/hints/sharedPickers.ts` (`shared-ticker-*`,
+  `shared-metric-*` + families explainer, `shared-input-series`, `shared-clf-*`,
+  `shared-source-*` + explainer, `shared-freq-*` + explainer, `shared-geo-*`,
+  `shared-paircombo-*`, `shared-family-{eventlab,setups,sens}-*`; 42 keys),
+  `lib/hints/evaluatorPanel.ts` (`shared-eval-*`; 40 keys, 3 explainers),
+  `lib/hints/indicatorsPanel.ts` (`shared-ind-*`; 83 keys, 3 explainers; ONE generic
+  `shared-ind-param` with the registry's param description as inline `read`). No
+  `routes` on shared catalogs (global). Each component imports its catalog for the side
+  effect. `test-hints.ts` counts a key live when `<Hinted id>`, `createElement(Hinted,
+  { id })` or `hintId="…"` names it.
+- **Sigma tab** (`lib/hints/sigma.ts` `SIGMA_TAB_HINTS`, 96 keys + 3 explainers; prefix
+  list widened to 28; routes `sigma-move` / `event-lab` scope `export-csv` /
+  `refresh-quotes` against the optimizers). σ-move, RV/EWMA, percentile, earnings
+  reaction-day and W/M forming-bar rules stated from the code.
+- **Nesting rule:** a page may wrap a shared widget's mount in its own `<Hinted span>`
+  (page semantics win); `DateInput` checks for an ancestor `[data-hint-id]` on mount and
+  suppresses its own widget hints to avoid two stacked tooltips. `MetricPicker`'s default
+  trigger turns the host's `title` prop into the tooltip's `read` line; hosts with a
+  custom `renderTrigger` keep their own title (wrapping would double).
+- **Probe:** `DEFERRED` is now only the app shell (`nav-*`, `stale-data-upload`,
+  `status-cmdk`, …); `DEFERRED_TEXT` empty. Full local run: 0 misses on every route
+  except Pair Rank's five self-describing preset cards (static-exempt). The Charts tab is
+  the ROOT route (`#/`); `ROUTES=charts` maps to it. Panels that only mount after a run
+  (Evaluator, Hit Conditions, the Indicators panel) are vacuous for the stock probe; the
+  agents' scratch probes (`probe-eval-panel.mjs`, `probe-ind-panel.cjs`) opened them and
+  hovered 10/10 — fold an Evaluate step into `verify-hints.mjs` when touching it next.
+- **Left unhinted (small, separate owners):** `FindBestMAPanel` (`find-best-ma-toggle`),
+  `PatternsPanel` (`patterns-master-switch`), `MetricFamilyTabs` buttons (keep native
+  titles), cmdk / dropdown option rows (self-describing; thousands in the global
+  universe), `ModeTag` chips.
+- **Latent findings (hints state the code as-is):** alerts cannot have settings edited
+  after creation; `PagePresets` blank name → `Preset N` and silently overwrites; column
+  filter "None" clears the whole filter; EvaluatorPanel equity caption hardcodes "1M"
+  (ROC passes 3M), relative-return basis adjusts endpoints but not Hit / Max DD,
+  HitConditions sandbox memo omits `allFeatures`, |d| uses means not medians; Sigma
+  benchmark rows ignore FREQ (always daily), no quote auto-refresh timer exists, stat
+  chips ignore page filters in Live/Earnings; Indicator Sets "apply" fans out to all
+  panes while the live switch is on. Each deserves its own ticket.
+- **Gotchas:** a network outage killed four agents mid-edit; `SendMessage` to the agent
+  id resumed each from its transcript. The Vite verify server served a STALE transform
+  of `MetricPicker.tsx` after a rapid edit burst until the file was touched — curl
+  `/src/<file>` for a marker before trusting a probe run. While any file has a syntax
+  error, tsc reports nothing semantic for the whole project.

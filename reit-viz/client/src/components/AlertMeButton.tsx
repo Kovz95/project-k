@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { createAlert, runAlertsNow } from "@/lib/alerts";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedWidgets";
 
 export function AlertMeButton({
   screenId, route, presetKey, defaultName, getSpec, getConfig, testIdPrefix = "alert-me",
@@ -56,11 +58,11 @@ export function AlertMeButton({
 
   return (
     <Popover open={open} onOpenChange={onOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-7 px-2 text-[11px] gap-1" data-testid={testIdPrefix} title="Run this screen every night and get the new hits in the Alerts inbox">
+      <Hinted id="shared-alertme-open"><PopoverTrigger asChild>
+        <Button variant="outline" size="sm" className="h-7 px-2 text-[11px] gap-1" data-testid={testIdPrefix}>
           <BellPlus className="w-3 h-3" /> Alert me
         </Button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent className="w-80 p-3 space-y-2 text-[11px]" align="end">
         <div className="font-medium text-xs">Nightly alert on this screen</div>
         {preview?.error ? (
@@ -68,22 +70,22 @@ export function AlertMeButton({
         ) : (
           <>
             {preview?.summary && <div className="text-muted-foreground" data-testid={`${testIdPrefix}-summary`}>{preview.summary}</div>}
-            <Input className="h-7 text-[11px]" value={name} onChange={(e) => setName(e.target.value)} placeholder="Alert name" data-testid={`${testIdPrefix}-name`} />
+            <Hinted id="shared-alertme-name"><Input className="h-7 text-[11px]" value={name} onChange={(e) => setName(e.target.value)} placeholder="Alert name" data-testid={`${testIdPrefix}-name`} /></Hinted>
             <div className="flex gap-3 text-muted-foreground">
-              <label className="flex items-center gap-1"><input type="radio" checked={mode === "new"} onChange={() => setMode("new")} /> only new hits</label>
-              <label className="flex items-center gap-1" title="Every hit, every night (watchlist style)"><input type="radio" checked={mode === "every"} onChange={() => setMode("every")} /> every hit</label>
+              <Hinted id="shared-alertme-mode-new"><label className="flex items-center gap-1"><input type="radio" checked={mode === "new"} onChange={() => setMode("new")} /> only new hits</label></Hinted>
+              <Hinted id="shared-alertme-mode-every"><label className="flex items-center gap-1"><input type="radio" checked={mode === "every"} onChange={() => setMode("every")} /> every hit</label></Hinted>
             </div>
             <div className="text-[10px] text-muted-foreground leading-snug">
               Uses these exact settings. "Only new" skips a signal already reported in the last ~5 trading days.
             </div>
             <div className="flex items-center gap-2">
-              <Button size="sm" className="h-7 text-[11px]" onClick={() => void create()} disabled={busy || !!msg?.id} data-testid={`${testIdPrefix}-create`}>
+              <Hinted id="shared-alertme-create"><Button size="sm" className="h-7 text-[11px]" onClick={() => void create()} disabled={busy || !!msg?.id} data-testid={`${testIdPrefix}-create`}>
                 {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : "Create alert"}
-              </Button>
+              </Button></Hinted>
               {msg?.id && (
                 <>
-                  <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void runNow(msg.id!)} data-testid={`${testIdPrefix}-run`}>Run now</Button>
-                  <Link href="/alerts" className="underline text-muted-foreground hover:text-foreground" onClick={() => setOpen(false)}>Alerts inbox →</Link>
+                  <Hinted id="shared-alertme-run"><Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void runNow(msg.id!)} data-testid={`${testIdPrefix}-run`}>Run now</Button></Hinted>
+                  <Hinted id="shared-alertme-inbox" span><Link href="/alerts" className="underline text-muted-foreground hover:text-foreground" onClick={() => setOpen(false)}>Alerts inbox →</Link></Hinted>
                 </>
               )}
             </div>
