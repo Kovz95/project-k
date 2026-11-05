@@ -294,3 +294,39 @@ L0 → L1 → L3 is the minimum that answers the question; L2 / L4 are the tradi
   H alone (fade) −1.0; the plain-judges ladder of §8 still sits at ≈ 0.2. The
   pullback-entry framing does not rescue the thesis on this universe either — which is
   exactly what the alignment buckets of §8 (pullback bucket −0.6% / month) predicted.
+
+## 10. Build notes — L2 trading UI (2026-11-05)
+
+- **Calls tab (ladder results).** Every call carries its rung verdicts as three small
+  signed bars (`prk-rung-bars`, top rung first, muted when undecided) and an alignment
+  badge (`prk-call-align-<k>`: `3/3`, `2/3`, `2/3 pullback` …). "pullback" = top rung
+  decided and the *lowest* rung currently opposing it. New **min aligned** filter
+  (`prk-calls-min-align`, default R−1 = at most one dissenter) gates the list AND the
+  pins handed to Weekly Ranks. A view toggle (`prk-calls-view-calls` /
+  `prk-calls-view-pullbacks`) swaps in the **Pullbacks** list (`prk-pullbacks`,
+  `prk-pullback-<k>`): intra-group pairs where the top rung is decided and the lowest
+  rung opposes it, oriented in the top rung's direction and ordered by its margin — the
+  setup list, not the ranking (under the `ladder` rule such a pair may still be a strong
+  combined call; under `confluence` it is muted). Raw rung reads; overrides act on the
+  combined matrix only.
+- **Weekly Ranks hand-off.** `WeeklyRanksImport.note` → `RankList.note` (shown as a
+  hover line, `wr-list-note`): the ladder + rule, pin counts by alignment class and, per
+  pin, `A ▸ B a/R [pullback] (W … · D … · H …)`. Single-frequency imports carry no note.
+- **Pair detail.** `PairDetailCharts` gains `stack?: StackedChart[]` — one chart per rung
+  in place of the single ratio chart (z chart stays underneath). M/W rungs open at the
+  weekly / monthly display frequency of the daily pair series; D at daily; H shows the
+  session closes of the 60m series it was judged on (`hourlyClosesRef`, loaded on demand
+  when a restored result lacks them). Each chart carries a caption with that rung's
+  verdict, s, conf and its own judge text (`RunResult.rungs[].whys`, kept per rung now).
+  Testids `prk-detail-rung-<freq>`. Because the rung charts have different bar counts,
+  `usePairChartSync` gained a `"time"` mode (sync the visible date range, not bar
+  indices) that only the stack uses — the plain detail and every other surface keep the
+  logical sync.
+- **Logic Check.** `prk-logic-ladder-note`: ladder verdicts are non-linear, so cycles may
+  appear where a single-frequency run was transitive.
+- **Probe:** `verify-pair-rank-l2.mjs` (local + PROD with prefs/kv blocked): badges and
+  floor, min-aligned 0 / 3 bounds, pullback rows with top-with / lowest-against bars, rung
+  stack with the H chart on session closes and W/D sharing one date window, Logic note,
+  Weekly Ranks note parsing, and a single-frequency regression (no ladder UI, plain ratio
+  chart). First local run: 73 legs, W▸D▸H ladder, top-60 calls at ≥2/3 → 42 fully
+  aligned, 9 pullbacks, 9 other; 60+ pullback setups at τ 0.1.

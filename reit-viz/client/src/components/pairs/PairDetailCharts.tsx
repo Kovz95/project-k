@@ -2,7 +2,7 @@
 // suite) and the generic full-screen series overlay built on it. Used by
 // ~10 pages; moved out of pages/PairRatios.tsx in phase X0 of
 // docs/valuation-pairs-consolidation-plan.md.
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft } from "lucide-react";
 import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, type PairChartFreq } from "@/components/pairs/MiniChart";
@@ -29,6 +29,10 @@ interface PairRatioChartProps {
   onChangeIndicatorsMap: (updater: (prev: Record<string, ActiveIndicators>) => Record<string, ActiveIndicators>) => void;
   /** Optional static guides on the TOP chart (e.g. Div Spread's mean/±σ/±2σ). */
   ratioRefLines?: { value: number; color: string; style: number; label?: string }[];
+  /** Pair Rank ladder detail (plan L2): one chart per rung stacked ABOVE the z chart in place of
+   *  the single ratio chart. Each entry owns its id (indicator map key), its initial display
+   *  frequency and a caption (the rung's verdict + why) rendered over the chart. */
+  stack?: StackedChart[];
 }
 
 const EMPTY_PR_INDICATORS: ActiveIndicators = {};
@@ -160,9 +164,19 @@ export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, ser
   );
 }
 
+export interface StackedChart {
+  id: string;
+  title: string;
+  data: { time: string; value: number }[];
+  freq?: PairChartFreq;
+  caption?: ReactNode;
+  testid?: string;
+}
+
 // Exported for the Heatmap Pair Matrix detail overlay (same contract).
-export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines }: PairRatioChartProps) {
-  const { registerChart, unregisterChart, registerSeries } = usePairChartSync("pr-ratio", "__pairRatioCharts");
+export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack }: PairRatioChartProps) {
+  // A rung stack mixes bar counts (weekly display, daily, 2y of 60m closes) → sync by date range, not bar index.
+  const { registerChart, unregisterChart, registerSeries } = usePairChartSync(stack ? stack[0].id : "pr-ratio", "__pairRatioCharts", stack ? "time" : "logical");
   const setIndicatorsMap = onChangeIndicatorsMap;
   const [indicatorChartId, setIndicatorChartId] = useState("pr-ratio");
   const [showIndicators, setShowIndicators] = useState(false);
@@ -171,9 +185,10 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
   const [chartFreqs, setChartFreqs] = useState<Record<string, PairChartFreq>>({});
 
   const panelCharts = [
-    { id: "pr-ratio", title: "Ratio" },
+    ...(stack ? stack.map((c) => ({ id: c.id, title: c.title })) : [{ id: "pr-ratio", title: "Ratio" }]),
     { id: "pr-z", title: "Z-Score" },
   ];
+  const stackFreq = new Map((stack ?? []).map((c) => [c.id, c.freq ?? ("chart" as PairChartFreq)]));
   const chartProps = (id: string) => ({
     id,
     color: "#0ea5e9",
@@ -186,7 +201,7 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
     onUnregisterChart: unregisterChart,
     onRegisterSeries: registerSeries,
     onChangeIndicators: (i: ActiveIndicators) => setIndicatorsMap((prev) => ({ ...prev, [id]: i })),
-    freq: chartFreqs[id] ?? ("chart" as PairChartFreq),
+    freq: chartFreqs[id] ?? stackFreq.get(id) ?? ("chart" as PairChartFreq),
     onFreqChange: (f: PairChartFreq) => setChartFreqs((prev) => ({ ...prev, [id]: f })),
   });
 
@@ -204,9 +219,16 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
             <TrendingUp className="w-3 h-3" /> Indicators
           </Button>
         </div>
-        <div className="border border-border/30 rounded overflow-hidden flex flex-col" style={{ height: 380 }}>
-          <MiniChart data={ratioSeries} title={ratioTitle} refLines={ratioRefLines} {...chartProps("pr-ratio")} />
-        </div>
+        {stack ? stack.map((c) => (
+          <div key={c.id} className="border border-border/30 rounded overflow-hidden flex flex-col" style={{ height: 380 }} data-testid={c.testid}>
+            {c.caption && <div className="px-2 py-1 border-b border-border/30 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-0.5 bg-card/40">{c.caption}</div>}
+            <MiniChart data={c.data} title={c.title} refLines={ratioRefLines} {...chartProps(c.id)} />
+          </div>
+        )) : (
+          <div className="border border-border/30 rounded overflow-hidden flex flex-col" style={{ height: 380 }}>
+            <MiniChart data={ratioSeries} title={ratioTitle} refLines={ratioRefLines} {...chartProps("pr-ratio")} />
+          </div>
+        )}
         <div className="border border-border/30 rounded overflow-hidden flex flex-col" style={{ height: 380 }}>
           <MiniChart data={zScoreSeries} title={zScoreTitle} refLines={Z_REF_LINES} {...chartProps("pr-z")} />
         </div>
@@ -243,7 +265,7 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
             })
           }
           onClose={() => setShowIndicators(false)}
-          frequency={pairPanelFrequency(chartFreqs[indicatorChartId])}
+          frequency={pairPanelFrequency(chartFreqs[indicatorChartId] ?? stackFreq.get(indicatorChartId))}
           chipsOpts={{ regPrefix: true, haAsOverlay: true }}
           extraSections={
             <PairsHiddenSubPanes
