@@ -260,6 +260,11 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
             <Input type="number" step="0.1" min="0.5" value={cond.sigma}
               onChange={e => set("sigma", parseFloat(e.target.value) || 2)} className="h-8" />
           </div>
+          <div className="flex flex-col gap-1 w-[90px]" title="Optional band upper bound: fires when threshold ≤ |σ| < max. Blank = every move at least the threshold.">
+            <Label className="text-xs text-muted-foreground">σ max (band)</Label>
+            <Input type="number" step="0.1" min="0.6" placeholder="—" value={cond.sigmaMax ?? ""}
+              onChange={e => { const v = parseFloat(e.target.value); set("sigmaMax", Number.isFinite(v) && v > 0 ? v : undefined); }} className="h-8" data-testid="input-sigma-max" />
+          </div>
           <div className="flex flex-col gap-1 w-[150px]">
             <Label className="text-xs text-muted-foreground">μ/σ basis</Label>
             <Select value={cond.sigmaBasis} onValueChange={v => set("sigmaBasis", v)}>
@@ -652,6 +657,8 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
 export interface StudyPreset {
   ticker: string;
   sigma: number;
+  /** Band upper bound (|z| < sigmaMax); undefined = floor semantics. */
+  sigmaMax?: number;
   direction: "up" | "down" | "either";
   sigmaWindow: number;
   nonce: number;
@@ -874,6 +881,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     const cond: StudyCondition = {
       ...newStudyCondition("sigma"),
       sigma: preset.sigma,
+      sigmaMax: preset.sigmaMax,
       sigmaDirection: preset.direction,
       sigmaWindow: preset.sigmaWindow,
       sigmaBasis: "rolling",

@@ -3,6 +3,16 @@
 import React from "react";
 import { PagePresets } from "@/components/PagePresets";
 import { useAppContext } from "@/lib/appContext";
+import { getTickerEvents } from "@/lib/dataService";
+import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/sigma"; // registers the sigma-analog-* hint catalog
+import { SigmaAnalogPanel } from "@/components/eventlab/SigmaAnalogPanel";
+import {
+  runSigmaAnalogBatch, analogQueryKey, analogBand, DEFAULT_ANALOG_QUERY, THIN_N,
+  type SigmaAnalogQuery, type SigmaAnalogResult, type SigmaAnalogBatch, type SigmaAnalogBatchResult,
+  type AnalogMatch, type AnalogDirection, type AnalogEarnings,
+} from "@/lib/sigmaAnalogs";
 import { useAppStatus } from "@/lib/appStatus";
 import fetchMetricSeriesBatch from "@/lib/fetchMetricSeriesBatch";
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
@@ -42,6 +52,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 // ---------------------------------------------------------------------------
 
 const EWMA_LAMBDA = 0.94;
+/** Past-moves analogs are only matched for |σ-move| at or above this (a 0.4σ day is not a move). */
+const ANALOG_MIN_SIGMA = 1;
 
 const EARNINGS_LOOKBACK_OPTIONS: { label: string; years: number }[] = [
   { label: "1Y", years: 1 },
@@ -394,6 +406,19 @@ interface LiveRow {
   sigmaMoveEwma: number | null;
   percentile: number | null;
   percentileN: number;
+  /** Past-moves analogs for today's σ-move (docs/sigma-analogs-plan.md); undefined = not computed yet. */
+  analog?: SigmaAnalogResult | null;
+  /** analogQueryKey the `analog` field was computed under (skip recompute when unchanged). */
+  analogKey?: string;
+}
+
+/** Sort / filter accessors over a row's analog result (null when thin or absent). */
+function analogStat(r: { analog?: SigmaAnalogResult | null }, h: number, what: "median" | "cont"): number | null {
+  const a = r.analog;
+  if (!a || a.thin) return null;
+  if (what === "median") return a.stats.find((s) => s.horizon === h)?.median ?? null;
+  const c = a.continuation.find((x) => x.h === h);
+  return c?.pSameSign == null ? null : c.pSameSign * 100;
 }
 
 interface EarningsRow {
@@ -471,7 +496,7 @@ interface ProgressState {
 type SigmaFilterRow = Pick<
   LiveRow,
   | "ticker" | "name" | "last" | "previousClose" | "dollarChange" | "pctChange"
-  | "sigmaAnnualized" | "sigmaEwmaAnnualized" | "sigmaMove" | "sigmaMoveEwma" | "percentile"
+  | "sigmaAnnualized" | "sigmaEwmaAnnualized" | "sigmaMove" | "sigmaMoveEwma" | "percentile" | "analog"
 >;
 
 const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
@@ -491,6 +516,13 @@ function sigmaLiveFilterColumns(prevLabel: string): FilterColumn<SigmaFilterRow>
     { key: "sigmaMoveEwma", type: "num", label: "σ Move (EWMA)", get: (r) => r.sigmaMoveEwma },
     { key: "absSigmaMove", type: "cat", label: "|σ|", get: (r) => sigmaBucket(r.sigmaMove) },
     { key: "percentile", type: "num", label: "Pctile %", get: (r) => r.percentile },
+    { key: "analogN", type: "num", label: "Past moves N", get: (r) => (r.analog ? r.analog.n : null) },
+    { key: "analog1", type: "num", label: "Past +1d median %", get: (r) => analogStat(r, 1, "median") },
+    { key: "analogC1", type: "num", label: "Past +1d continues %", get: (r) => analogStat(r, 1, "cont") },
+    { key: "analog5", type: "num", label: "Past +5d median %", get: (r) => analogStat(r, 5, "median") },
+    { key: "analogC5", type: "num", label: "Past +5d continues %", get: (r) => analogStat(r, 5, "cont") },
+    { key: "analog20", type: "num", label: "Past +20d median %", get: (r) => analogStat(r, 20, "median") },
+    { key: "analogC20", type: "num", label: "Past +20d continues %", get: (r) => analogStat(r, 20, "cont") },
   ];
 }
 const SIGMA_LIVE_FILTER_COLUMNS = sigmaLiveFilterColumns("Prev Close");
@@ -541,9 +573,12 @@ interface SortableHeaderProps {
   align?: "left" | "right";
   /** Optional column-filter funnel (ColumnFilterButton) rendered beside the label. */
   filter?: React.ReactNode;
+  /** Native hover hint (control-hints catalog text via hintTitle). */
+  title?: string;
+  testId?: string;
 }
 
-function SortableHeaderLive({ label, k, sort, onClick, align = "left", filter }: SortableHeaderProps) {
+function SortableHeaderLive({ label, k, sort, onClick, align = "left", filter, title, testId }: SortableHeaderProps) {
   const isActive = sort.key === k;
   return (
     <th
@@ -551,6 +586,8 @@ function SortableHeaderLive({ label, k, sort, onClick, align = "left", filter }:
         align === "right" ? "text-right" : "text-left"
       } ${isActive ? "text-foreground" : ""}`}
       onClick={() => onClick(k)}
+      title={title}
+      data-testid={testId}
     >
       <span className="inline-flex items-center gap-1">
         {label}
@@ -718,7 +755,7 @@ function SigmaHistogram({
 
 export default function SigmaFamily({ onOpenStudy }: {
   /** Open a preconfigured, auto-run Event Study for this row's move (wired by the Event Lab shell). */
-  onOpenStudy?: (p: { ticker: string; sigma: number; direction: "up" | "down" | "either"; sigmaWindow: number }) => void;
+  onOpenStudy?: (p: { ticker: string; sigma: number; sigmaMax?: number; direction: "up" | "down" | "either"; sigmaWindow: number }) => void;
 }) {
   const { filteredTickersList: tickerList } = useAppContext();
   const { setLastQuoteFetchedAt } = useAppStatus();
@@ -731,6 +768,20 @@ export default function SigmaFamily({ onOpenStudy }: {
   const [fetchedAt, setFetchedAt] = React.useState<string | null>(null);
   const [marketState, setMarketState] = React.useState<string | null>(null);
   const [liveSort, setLiveSort] = React.useState<SortState>({ key: "absSigmaMove", dir: "desc" });
+
+  // Past-moves analogs (docs/sigma-analogs-plan.md): query knobs (workspace-
+  // persisted), the open panel, and the per-name full close history the live
+  // rows were built from (rows keep only the lookback slice).
+  const [analogCfg, setAnalogCfg] = React.useState<{ match: AnalogMatch; direction: AnalogDirection; excludeEarnings: AnalogEarnings }>({
+    match: DEFAULT_ANALOG_QUERY.match, direction: DEFAULT_ANALOG_QUERY.direction, excludeEarnings: DEFAULT_ANALOG_QUERY.excludeEarnings,
+  });
+  const [analogOpen, setAnalogOpen] = React.useState<string | null>(null);
+  const [analogBusy, setAnalogBusy] = React.useState(0);
+  const analogHistoryRef = React.useRef<Map<string, { dates: string[]; closes: number[] }>>(new Map());
+  const analogCacheRef = React.useRef<Map<string, SigmaAnalogResult>>(new Map());
+  const analogEarningsRef = React.useRef<Map<string, string[]>>(new Map());
+  const analogPoolRef = React.useRef<SweepPool | null>(null);
+  const analogRunRef = React.useRef(0);
 
   // Lookback days — persisted
   const [lookbackDays, setLookbackDays] = React.useState<number>(() => {
@@ -1024,6 +1075,11 @@ export default function SigmaFamily({ onOpenStudy }: {
       const rows: LiveRow[] = [];
       for (const item of batchData) {
         if (!tickerSet.has(item.ticker)) continue;
+        // Full daily history for the past-moves analogs (the row keeps only a slice).
+        analogHistoryRef.current.set(item.ticker, {
+          dates: item.dates || [],
+          closes: (item.values || []).map((v: number | null) => (v == null ? NaN : v)),
+        });
         let closes: number[] = (item.values || []).map((v: number | null) => v ?? NaN);
         if (effFreq !== "daily") {
           // Collapse to one close per week/month (last bar of each bucket).
@@ -1075,6 +1131,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 hist = await fetchYahooPrices(tk);
                 customHistoryCache.current.set(tk, hist);
               }
+              analogHistoryRef.current.set(tk, { dates: hist.dates || [], closes: hist.closes || [] });
               let closes = (hist.closes || []).slice(-minBars);
               const dates = (hist.dates || []).slice(-minBars);
               if (closes.length < 2) { failed.push(tk); return; }
@@ -1151,6 +1208,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                   ratio.push(ca / cb);
                 }
               });
+              analogHistoryRef.current.set(pair, { dates: joinedDates.slice(), closes: ratio.slice() });
               let closes = ratio.slice(-minBars);
               const dates = joinedDates.slice(-minBars);
               if (closes.length < 2) { failed.push(pair); return; }
@@ -1690,6 +1748,12 @@ export default function SigmaFamily({ onOpenStudy }: {
       else if (liveSort.key === "sigmaMove") { va = a.sigmaMove; vb = b.sigmaMove; }
       else if (liveSort.key === "sigmaMoveEwma") { va = a.sigmaMoveEwma; vb = b.sigmaMoveEwma; }
       else if (liveSort.key === "percentile") { va = a.percentile; vb = b.percentile; }
+      else if (liveSort.key === "analogN") { va = a.analog ? a.analog.n : null; vb = b.analog ? b.analog.n : null; }
+      else if (/^analog(C?)(\d+)$/.test(liveSort.key)) {
+        const m = liveSort.key.match(/^analog(C?)(\d+)$/)!;
+        const what = m[1] ? "cont" : "median", h = +m[2];
+        va = analogStat(a, h, what); vb = analogStat(b, h, what);
+      }
       else if (liveSort.key === "absSigmaMove") {
         va = a.sigmaMove == null ? null : Math.abs(a.sigmaMove);
         vb = b.sigmaMove == null ? null : Math.abs(b.sigmaMove);
@@ -1788,6 +1852,12 @@ export default function SigmaFamily({ onOpenStudy }: {
       else if (liveSort.key === "sigmaMove") { va = a.sigmaMove; vb = b.sigmaMove; }
       else if (liveSort.key === "sigmaMoveEwma") { va = a.sigmaMoveEwma; vb = b.sigmaMoveEwma; }
       else if (liveSort.key === "percentile") { va = a.percentile; vb = b.percentile; }
+      else if (liveSort.key === "analogN") { va = a.analog ? a.analog.n : null; vb = b.analog ? b.analog.n : null; }
+      else if (/^analog(C?)(\d+)$/.test(liveSort.key)) {
+        const m = liveSort.key.match(/^analog(C?)(\d+)$/)!;
+        const what = m[1] ? "cont" : "median", h = +m[2];
+        va = analogStat(a, h, what); vb = analogStat(b, h, what);
+      }
       else if (liveSort.key === "absSigmaMove") {
         va = a.sigmaMove == null ? null : Math.abs(a.sigmaMove);
         vb = b.sigmaMove == null ? null : Math.abs(b.sigmaMove);
@@ -1841,9 +1911,10 @@ export default function SigmaFamily({ onOpenStudy }: {
     liveColFilters: liveCf.filters,
     periodColFilters: periodCf.filters,
     earningsColFilters: earningsCf.filters,
+    analogCfg,
   }), [mode, freq, lookbackDays, horizonN, periodWindow, classFilters, manualTickers, geo.state.nations, geo.state.exchanges,
     basketScope.basketId, customTickers, customPairs, selectedTicker, distLookback, showDistributions, showIndices,
-    activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters]);
+    activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters, analogCfg]);
   const { setNations: setSigmaGeoNations, setExchanges: setSigmaGeoExchanges } = geo;
   const { setBasketId: setSigmaBasketId } = basketScope;
   const restoreSigma = React.useCallback((s: any) => {
@@ -1876,8 +1947,114 @@ export default function SigmaFamily({ onOpenStudy }: {
     if (s.liveColFilters !== undefined) liveCf.setAll(s.liveColFilters);
     if (s.periodColFilters !== undefined) periodCf.setAll(s.periodColFilters);
     if (s.earningsColFilters !== undefined) earningsCf.setAll(s.earningsColFilters);
+    const ac = s.analogCfg;
+    if (ac && typeof ac === "object") {
+      setAnalogCfg((prev) => ({
+        match: ac.match === "band" || ac.match === "atLeast" ? ac.match : prev.match,
+        direction: ac.direction === "same" || ac.direction === "either" ? ac.direction : prev.direction,
+        excludeEarnings: ac.excludeEarnings === "none" || ac.excludeEarnings === "pm1d" ? ac.excludeEarnings : prev.excludeEarnings,
+      }));
+    }
   }, [setSigmaGeoNations, setSigmaGeoExchanges, setSigmaBasketId, liveCf.setAll, periodCf.setAll, earningsCf.setAll]);
   useWorkspaceTab("event-lab:sigma", serializeSigma, restoreSigma);
+
+  // ── Past-moves analogs: compute for every live row whose σ-move is known and
+  // whose stored result was built under a different query key. Batched through
+  // one worker (inline fallback), results merged back onto the rows so sorting,
+  // filtering and CSV see them like any other column. Daily bars only: the
+  // analog definition is a 1-day σ-move.
+  const analogDailyOk = freq === "daily" && !isEarningsMode && !isPeriodMode;
+  React.useEffect(() => {
+    if (!analogDailyOk || mode !== "live") return;
+    const todayIso = new Date().toLocaleDateString("en-CA");
+    const base = { ...DEFAULT_ANALOG_QUERY, match: analogCfg.match, direction: analogCfg.direction, excludeEarnings: analogCfg.excludeEarnings };
+    const todo: Array<{ ticker: string; key: string; query: SigmaAnalogQuery }> = [];
+    for (const r of liveRows) {
+      if (r.sigmaMove == null || !Number.isFinite(r.sigmaMove)) continue;
+      // A sub-1σ day is not "a move": nothing to match (the cell says so).
+      if (Math.abs(r.sigmaMove) < ANALOG_MIN_SIGMA) continue;
+      const query: SigmaAnalogQuery = { ...base, z: r.sigmaMove, window: lookbackDays };
+      const key = analogQueryKey(r.ticker, query);
+      if (r.analogKey === key) continue;
+      todo.push({ ticker: r.ticker, key, query });
+    }
+    if (!todo.length) return;
+    const runId = ++analogRunRef.current;
+    let cancelled = false;
+    (async () => {
+      setAnalogBusy((b) => b + 1);
+      try {
+        // Cache hits merge immediately; the rest go to the worker in batches.
+        const merged = new Map<string, { key: string; result: SigmaAnalogResult | null }>();
+        const items: SigmaAnalogBatch["items"] = [];
+        const pendingKeys = new Map<string, { ticker: string; key: string }>();
+        for (const t of todo) {
+          const hit = analogCacheRef.current.get(t.key);
+          if (hit) { merged.set(t.ticker, { key: t.key, result: hit }); continue; }
+          const hist = analogHistoryRef.current.get(t.ticker);
+          if (!hist || hist.closes.length < lookbackDays + 30) { merged.set(t.ticker, { key: t.key, result: null }); continue; }
+          // Today's live bar must never be an analog: cut the series at the last completed close.
+          let end = hist.dates.length;
+          while (end > 0 && hist.dates[end - 1] >= todayIso) end--;
+          const bundle = { dates: hist.dates.slice(0, end), closes: hist.closes.slice(0, end) };
+          let earnings: string[] | undefined;
+          if (t.query.excludeEarnings !== "none" && !t.ticker.includes("/")) {
+            let e = analogEarningsRef.current.get(t.ticker);
+            if (!e) {
+              try { const ev: any = await getTickerEvents(t.ticker); e = Array.isArray(ev?.earnings) ? ev.earnings.map((d: any) => String(d).slice(0, 10)) : []; }
+              catch { e = []; }
+              analogEarningsRef.current.set(t.ticker, e!);
+            }
+            earnings = e;
+          }
+          items.push({ key: t.key, bundle, query: t.query, earnings });
+          pendingKeys.set(t.key, { ticker: t.ticker, key: t.key });
+        }
+        if (cancelled || runId !== analogRunRef.current) return;
+        const apply = (res: Map<string, { key: string; result: SigmaAnalogResult | null }>) => {
+          if (!res.size) return;
+          setLiveRows((prev) => prev.map((row) => { const m = res.get(row.ticker); return m ? { ...row, analog: m.result, analogKey: m.key } : row; }));
+        };
+        apply(merged);
+        if (!items.length) return;
+        if (!analogPoolRef.current) {
+          analogPoolRef.current = createSweepPool(() => new Worker(new URL("../../workers/sigmaAnalogs.worker.ts", import.meta.url), { type: "module" }), 1);
+        }
+        const CHUNK = 20;
+        for (let i = 0; i < items.length; i += CHUNK) {
+          const batch: SigmaAnalogBatch = { items: items.slice(i, i + CHUNK) };
+          const out = await analogPoolRef.current.run<SigmaAnalogBatchResult>({ type: "run", payload: batch }, async () => runSigmaAnalogBatch(batch));
+          if (cancelled || runId !== analogRunRef.current) return;
+          const res = new Map<string, { key: string; result: SigmaAnalogResult | null }>();
+          for (const o of out ?? []) {
+            const p = pendingKeys.get(o.key);
+            if (!p) continue;
+            if (o.result) analogCacheRef.current.set(o.key, o.result);
+            res.set(p.ticker, { key: o.key, result: o.result });
+          }
+          apply(res);
+        }
+      } finally {
+        setAnalogBusy((b) => Math.max(0, b - 1));
+      }
+    })();
+    return () => { cancelled = true; };
+    // liveRows is intentionally the trigger: a quote merge changes σ-moves.
+  }, [liveRows, analogCfg, lookbackDays, mode, analogDailyOk]);
+  React.useEffect(() => () => { analogPoolRef.current?.terminate(); analogPoolRef.current = null; }, []);
+
+  /** Study hand-off for a live row's move with the analog band / floor semantics. */
+  const openStudyFor = React.useCallback((row: LiveRow) => {
+    if (!onOpenStudy || row.sigmaMove == null) return;
+    const { lo, hi } = analogBand(row.sigmaMove, { match: analogCfg.match, bandWidth: DEFAULT_ANALOG_QUERY.bandWidth });
+    onOpenStudy({
+      ticker: row.ticker,
+      sigma: lo,
+      sigmaMax: hi ?? undefined,
+      direction: analogCfg.direction === "either" ? "either" : (row.sigmaMove >= 0 ? "up" : "down"),
+      sigmaWindow: lookbackDays,
+    });
+  }, [onOpenStudy, analogCfg, lookbackDays]);
 
   const earningsBaseRows = React.useMemo(
     () => sortedEarningsRows.filter((r) => allowedTickers.has(r.ticker) && matchesSearch(r.ticker, r.name)),
@@ -2457,6 +2634,32 @@ export default function SigmaFamily({ onOpenStudy }: {
             </Button>
           )}
 
+          {/* Past-moves analog knobs (live mode, daily bars) — docs/sigma-analogs-plan.md */}
+          {mode === "live" && analogDailyOk && (
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="sigma-analog-controls">
+              <span className="font-medium text-foreground">Past moves</span>
+              <HintExplainer id="sigma-analog" />
+              <Hinted id="sigma-analog-match"><select value={analogCfg.match} onChange={(e) => setAnalogCfg((c) => ({ ...c, match: e.target.value as AnalogMatch }))}
+                className="h-7 bg-background border border-border rounded px-1 text-[11px]" data-testid="sigma-analog-match">
+                <option value="band">band ±0.5σ</option>
+                <option value="atLeast">at least |σ|</option>
+              </select></Hinted>
+              <Hinted id="sigma-analog-direction"><select value={analogCfg.direction} onChange={(e) => setAnalogCfg((c) => ({ ...c, direction: e.target.value as AnalogDirection }))}
+                className="h-7 bg-background border border-border rounded px-1 text-[11px]" data-testid="sigma-analog-direction">
+                <option value="same">same direction</option>
+                <option value="either">either direction</option>
+              </select></Hinted>
+              <Hinted id="sigma-analog-earnings"><label className="flex items-center gap-1 cursor-pointer">
+                <input type="checkbox" checked={analogCfg.excludeEarnings === "pm1d"} onChange={(e) => setAnalogCfg((c) => ({ ...c, excludeEarnings: e.target.checked ? "pm1d" : "none" }))} data-testid="sigma-analog-earnings" />
+                excl. earnings
+              </label></Hinted>
+              {analogBusy > 0 && <Hinted id="sigma-analog-busy"><span className="flex items-center gap-1" data-testid="sigma-analog-busy"><Loader2 className="w-3 h-3 animate-spin" /> past moves…</span></Hinted>}
+              {marketState && marketState !== "CLOSED" && (
+                <Hinted id="sigma-analog-live-note"><span className="italic" data-testid="sigma-analog-live-note">live σ — "if it closes here"</span></Hinted>
+              )}
+            </div>
+          )}
+
           {/* Recompute (earnings mode) */}
           {isEarningsMode && (
             <Button
@@ -2964,13 +3167,21 @@ export default function SigmaFamily({ onOpenStudy }: {
                   <SortableHeaderLive label="σ Move (EWMA)" k="sigmaMoveEwma" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaMoveEwma")} />
                   <SortableHeaderLive label="|σ|" k="absSigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("absSigmaMove")} />
                   <SortableHeaderLive label="Pctile" k="percentile" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("percentile")} />
+                  {analogDailyOk && (
+                    <>
+                      <SortableHeaderLive label="N" k="analogN" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analogN")} title={hintTitle("sigma-analog-n")} testId="sigma-analog-head-n" />
+                      <SortableHeaderLive label="Next day" k="analog1" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analog1")} title={hintTitle("sigma-analog-1")} testId="sigma-analog-head-1" />
+                      <SortableHeaderLive label="+5d" k="analog5" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analog5")} title={hintTitle("sigma-analog-5")} testId="sigma-analog-head-5" />
+                      <SortableHeaderLive label="+20d" k="analog20" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analog20")} title={hintTitle("sigma-analog-20")} testId="sigma-analog-head-20" />
+                    </>
+                  )}
                   {onOpenStudy && <th className="px-1 py-1.5 w-8" />}
                 </tr>
               </thead>
               <tbody>
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={onOpenStudy ? 13 : 12} className="px-3 py-6 text-center text-muted-foreground" data-testid="sigma-live-colfilter-empty">
+                    <td colSpan={(onOpenStudy ? 13 : 12) + (analogDailyOk ? 4 : 0)} className="px-3 py-6 text-center text-muted-foreground" data-testid="sigma-live-colfilter-empty">
                       No rows match the column filters.
                     </td>
                   </tr>
@@ -3049,9 +3260,27 @@ export default function SigmaFamily({ onOpenStudy }: {
                 {/* REIT universe rows */}
                 {filtered.map((row) => {
                   const lbl = sigmaLabel(row.sigmaMove);
+                  const an = row.analog;
+                  const subSigma = row.sigmaMove != null && Math.abs(row.sigmaMove) < ANALOG_MIN_SIGMA;
+                  const anCell = (h: number) => {
+                    if (!analogDailyOk) return null;
+                    const med = an ? an.stats.find((s) => s.horizon === h)?.median ?? null : null;
+                    const cont = an ? an.continuation.find((c) => c.h === h)?.pSameSign ?? null : null;
+                    const dim = !an || an.thin || an.n === 0;
+                    return (
+                      <td className={`px-2 py-1 text-right leading-tight ${dim ? "text-muted-foreground/60" : ""}`} data-testid={`sigma-analog-${h}-${row.ticker}`}>
+                        {subSigma || row.sigmaMove == null ? "" : an && an.n > 0 ? (
+                          <>
+                            <div className={dim ? "" : pctChangeColor(med)}>{med == null ? "—" : `${med >= 0 ? "+" : ""}${med.toFixed(1)}%`}</div>
+                            <div className="text-[9px] text-muted-foreground">{cont == null ? "" : `${Math.round(cont * 100)}% on`}</div>
+                          </>
+                        ) : an === undefined ? <span className="text-muted-foreground/40">…</span> : "—"}
+                      </td>
+                    );
+                  };
                   return (
+                    <React.Fragment key={row.ticker}>
                     <tr
-                      key={row.ticker}
                       onClick={() => setSelectedTicker(row.ticker)}
                       className={`border-b border-border/50 cursor-pointer ${selectedTicker === row.ticker ? "bg-amber-500/10" : "hover:bg-white/5"}`}
                       data-testid={`sigma-row-${row.ticker}`}
@@ -3115,30 +3344,52 @@ export default function SigmaFamily({ onOpenStudy }: {
                       >
                         {formatPercentile(row.percentile)}
                       </td>
+                      {analogDailyOk && (
+                        <td className={`px-2 py-1 text-right ${an && an.n > 0 ? "cursor-pointer hover:text-primary" : "text-muted-foreground/60"} ${an?.thin ? "text-muted-foreground/60" : ""}`}
+                          data-testid={`sigma-analog-n-${row.ticker}`}
+                          title={subSigma ? `Under ${ANALOG_MIN_SIGMA}σ today — not a move, nothing to match` : an ? (an.thin ? `${an.n} past days — thin sample (< ${THIN_N})` : `${an.n} past days — click for the list`) : undefined}
+                          onClick={(e) => { if (!an || an.n === 0 || subSigma) return; e.stopPropagation(); setAnalogOpen((o) => (o === row.ticker ? null : row.ticker)); }}>
+                          {subSigma ? <span className="text-muted-foreground/40">&lt;{ANALOG_MIN_SIGMA}σ</span> : an ? an.n : row.sigmaMove == null ? "" : <span className="text-muted-foreground/40">…</span>}
+                        </td>
+                      )}
+                      {anCell(1)}
+                      {anCell(5)}
+                      {anCell(20)}
                       {onOpenStudy && (
                         <td className="px-1 py-1.5 text-center">
                           {/* Pair rows ("A/B") get no study button — the study preset expects a single symbol. */}
                           {row.sigmaMove != null && !row.ticker.includes("/") && (
-                            <button
+                            <Hinted id="sigma-study"><button
                               className="p-0.5 rounded text-muted-foreground/60 hover:text-primary hover:bg-accent"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onOpenStudy({
-                                  ticker: row.ticker,
-                                  sigma: Math.max(1, Math.floor(Math.abs(row.sigmaMove ?? 0) * 10) / 10),
-                                  direction: (row.pctChange ?? 0) >= 0 ? "up" : "down",
-                                  sigmaWindow: lookbackDays,
-                                });
+                                openStudyFor(row);
                               }}
                               title={`Event study: what happened after ${Math.abs(row.sigmaMove ?? 0).toFixed(1)}σ ${(row.pctChange ?? 0) >= 0 ? "up" : "down"} moves in ${row.ticker}?`}
                               data-testid={`sigma-study-${row.ticker}`}
                             >
                               <FlaskConical className="w-3 h-3" />
-                            </button>
+                            </button></Hinted>
                           )}
                         </td>
                       )}
                     </tr>
+                    {analogDailyOk && analogOpen === row.ticker && an && an.n > 0 && row.sigmaMove != null && !subSigma && (
+                      <tr>
+                        <td colSpan={(onOpenStudy ? 13 : 12) + 4} className="p-0">
+                          <SigmaAnalogPanel
+                            ticker={row.ticker}
+                            z={row.sigmaMove}
+                            window={lookbackDays}
+                            result={an}
+                            excludeEarnings={analogCfg.excludeEarnings === "pm1d"}
+                            live={!!marketState && marketState !== "CLOSED"}
+                            onStudy={onOpenStudy && !row.ticker.includes("/") ? () => openStudyFor(row) : undefined}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
