@@ -69,6 +69,8 @@ import { Download, LineChart, Filter } from "lucide-react";
 import "@/lib/harsi";
 import "@/lib/tva";
 import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
+import "@/lib/hints/oscillators";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
 // "Screen" re-runs the sweep on the current Optimize scope with a grid of
@@ -82,10 +84,10 @@ import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorH
 function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
 }
-const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
-const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
-const SCREEN_TITLE = "Screen the universe for names firing this config now";
-const EWO_NO_RENDERER_TITLE = "EWO has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
+// Dynamic (state-dependent) hint overrides for the Plot buttons; the normal-state
+// text lives in lib/hints/oscillators.ts (control-hints catalog).
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot.";
+const EWO_NO_RENDERER_TITLE = "EWO has no Charts renderer — run Screen this config (or Evaluate) first so its dated entries can be plotted.";
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
@@ -1323,20 +1325,20 @@ export default function Oscillators() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">Oscillators</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="osc-view-optimize"><button
             data-testid="osc-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${viewMode === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setViewMode("optimize")}
           >
             Optimize
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="osc-view-evaluate"><button
             data-testid="osc-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${viewMode === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setViewMode("evaluate")}
           >
             Evaluate
-          </button>
+          </button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {viewMode === "optimize"
@@ -1352,18 +1354,20 @@ export default function Oscillators() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="osc-eval-mode-single"><button
+                    data-testid="osc-eval-mode-single"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setMode("single")}
                   >
                     Single
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="osc-eval-mode-pair"><button
+                    data-testid="osc-eval-mode-pair"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setMode("pair")}
                   >
                     Pair
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
               {mode === "single" && (
@@ -1390,79 +1394,85 @@ export default function Oscillators() {
                 <>
                   <UnifiedTickerPicker tickers={filteredAllTickers} value={pairTickerA} onChange={setPairTickerA} label="Ticker A" />
                   <UnifiedTickerPicker tickers={filteredAllTickers} value={pairTickerB} onChange={setPairTickerB} label="Ticker B" />
-                  <button
+                  <Hinted id="osc-pair-chart"><button
                     className="self-end mb-0.5 px-2 py-1 text-[10px] font-mono border border-border rounded text-muted-foreground hover:text-foreground hover:bg-accent"
                     onClick={openPairChart}
-                    title="Open the A/B ratio with the full Charts-tab indicator suite"
                     data-testid="osc-pair-chart"
                   >
                     Chart
-                  </button>
+                  </button></Hinted>
                 </>
               )}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="osc-eval-side-long"><button
+                    data-testid="osc-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("long")}
                   >
                     Long
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="osc-eval-side-short"><button
+                    data-testid="osc-eval-side-short"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("short")}
                   >
                     Short
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Family</label>
-                <div className="flex gap-px">
+                <div className="flex gap-px items-center">
                   {["stoch", "ewo"].map((s) => (
-                    <button
-                      key={s}
+                    <Hinted key={s} id={`osc-eval-family-${s}`}><button
+                      data-testid={`osc-eval-family-${s}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${subMode === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setSubMode(s)}
                     >
                       {s === "stoch" ? "Stoch" : "EWO"}
-                    </button>
+                    </button></Hinted>
                   ))}
+                  <HintExplainer id="osc-indicator" className="ml-1" />
                 </div>
               </div>
               {subMode === "stoch" && (
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
-                    <select
-                      className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
-                      value={stochSignalMode}
-                      onChange={(e) => setStochSignalMode(e.target.value)}
-                    >
-                      <option value="cross_out_of_band">Cross Out of Band</option>
-                      <option value="k_crosses_d_in_zone">%K Crosses %D in Zone</option>
-                    </select>
+                    <div className="flex items-center gap-1">
+                      <Hinted id="osc-eval-stoch-signal"><select
+                        data-testid="osc-eval-stoch-signal"
+                        className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
+                        value={stochSignalMode}
+                        onChange={(e) => setStochSignalMode(e.target.value)}
+                      >
+                        <option value="cross_out_of_band" title="Buy when %K crosses up through OS; sell when it crosses down through OB">Cross Out of Band</option>
+                        <option value="k_crosses_d_in_zone" title="Buy when %K crosses above %D with both below OS; sell when %K crosses below %D with both above OB">%K Crosses %D in Zone</option>
+                      </select></Hinted>
+                      <HintExplainer id="osc-stoch-signal" />
+                    </div>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">%K</label>
-                    <input type="number" min={2} max={100} value={stochK} onChange={(e) => setStochK(parseInt(e.target.value) || 14)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="osc-eval-stoch-k"><input data-testid="osc-eval-stoch-k" type="number" min={2} max={100} value={stochK} onChange={(e) => setStochK(parseInt(e.target.value) || 14)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Smooth %K</label>
-                    <input type="number" min={1} max={20} value={stochSmoothK} onChange={(e) => setStochSmoothK(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="osc-eval-stoch-smooth-k"><input data-testid="osc-eval-stoch-smooth-k" type="number" min={1} max={20} value={stochSmoothK} onChange={(e) => setStochSmoothK(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Smooth %D</label>
-                    <input type="number" min={1} max={20} value={stochSmoothD} onChange={(e) => setStochSmoothD(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="osc-eval-stoch-smooth-d"><input data-testid="osc-eval-stoch-smooth-d" type="number" min={1} max={20} value={stochSmoothD} onChange={(e) => setStochSmoothD(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">OS</label>
-                    <input type="number" min={1} max={50} value={stochOS} onChange={(e) => setStochOS(parseInt(e.target.value) || 20)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[55px]" />
+                    <Hinted id="osc-eval-stoch-os"><input data-testid="osc-eval-stoch-os" type="number" min={1} max={50} value={stochOS} onChange={(e) => setStochOS(parseInt(e.target.value) || 20)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[55px]" /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">OB</label>
-                    <input type="number" min={50} max={99} value={stochOB} onChange={(e) => setStochOB(parseInt(e.target.value) || 80)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[55px]" />
+                    <Hinted id="osc-eval-stoch-ob"><input data-testid="osc-eval-stoch-ob" type="number" min={50} max={99} value={stochOB} onChange={(e) => setStochOB(parseInt(e.target.value) || 80)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[55px]" /></Hinted>
                   </div>
                 </>
               )}
@@ -1470,91 +1480,92 @@ export default function Oscillators() {
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Fast</label>
-                    <input type="number" min={2} max={200} value={ewoFast} onChange={(e) => setEwoFast(parseInt(e.target.value) || 5)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="osc-eval-ewo-fast"><input data-testid="osc-eval-ewo-fast" type="number" min={2} max={200} value={ewoFast} onChange={(e) => setEwoFast(parseInt(e.target.value) || 5)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slow</label>
-                    <input type="number" min={4} max={400} value={ewoSlow} onChange={(e) => setEwoSlow(parseInt(e.target.value) || 34)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="osc-eval-ewo-slow"><input data-testid="osc-eval-ewo-slow" type="number" min={4} max={400} value={ewoSlow} onChange={(e) => setEwoSlow(parseInt(e.target.value) || 34)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Thresh % (0=zero)</label>
-                    <input type="number" step={0.05} min={0} value={ewoThreshPct} onChange={(e) => setEwoThreshPct(parseFloat(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[80px]" />
+                    <Hinted id="osc-eval-ewo-thresh"><input data-testid="osc-eval-ewo-thresh" type="number" step={0.05} min={0} value={ewoThreshPct} onChange={(e) => setEwoThreshPct(parseFloat(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[80px]" /></Hinted>
                   </div>
                 </>
               )}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input
+                <Hinted id="osc-eval-target"><input
+                  data-testid="osc-eval-target"
                   type="number" step={0.5} min={0.5}
                   value={+(targetReturn * 100).toFixed(4)}
                   onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)}
-                  title="Hit-rate threshold in percent. 5 = 5%."
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                />
+                /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input type="number" min={0} value={minHold} onChange={(e) => setMinHold(parseInt(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="osc-eval-hold"><input data-testid="osc-eval-hold" type="number" min={0} value={minHold} onChange={(e) => setMinHold(parseInt(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
               <div className="flex items-center gap-1">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {go.map((e: any) => (
-                    <button
-                      key={e.value}
+                    <Hinted key={e.value} id="osc-eval-date-preset"><button
                       data-testid={`osc-eval-date-preset-${e.value}`}
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === e.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                       onClick={() => { setDatePreset(e.value); setDateRange(bo(e.value)); }}
                     >
                       {e.label}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
-                <DateInput
+                <Hinted id="osc-eval-date-start" span><DateInput
                   data-testid="osc-eval-date-start"
                   value={dateRange.start}
                   onChange={(v) => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }}
                   className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-                />
+                /></Hinted>
                 <span className="text-[10px] font-mono text-muted-foreground">→</span>
-                <DateInput
+                <Hinted id="osc-eval-date-end" span><DateInput
                   data-testid="osc-eval-date-end"
                   value={dateRange.end}
                   onChange={(v) => { setDatePreset("custom"); setDateRange({ ...dateRange, end: v }); }}
                   className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-                />
+                /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
-                <button
+                <Hinted id="osc-eval-run"><button
                   data-testid="osc-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={runEvaluate}
                   disabled={isEvaluating}
                 >
                   {isEvaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
             </div>
           </div>
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalNote && !evalResult && !isEvaluating && (
-              <div className="text-[11px] font-mono text-amber-400 border border-amber-500/30 bg-amber-500/10 rounded px-3 py-2" data-testid="osc-eval-note">
+              <Hinted id="osc-eval-note"><div className="text-[11px] font-mono text-amber-400 border border-amber-500/30 bg-amber-500/10 rounded px-3 py-2" data-testid="osc-eval-note">
                 {evalNote}
-              </div>
+              </div></Hinted>
             )}
             {evalResult && (
               <div className="flex items-center gap-2">
-                <button
+                <Hinted
+                  id="plot-on-charts-eval"
+                  hint={!evalPlotTicker ? "Plot needs a single ticker — pairs have no Charts hand-off." : evalPlotStale ? EVAL_STALE_TITLE : subMode === "ewo" && !(evalResult.signals?.length > 0) ? EWO_NO_RENDERER_TITLE : undefined}
+                ><button
                   type="button"
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || (subMode === "ewo" && !(evalResult.signals?.length > 0)) || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs have no Charts hand-off)" : evalPlotStale ? EVAL_STALE_TITLE : subMode === "ewo" && !(evalResult.signals?.length > 0) ? EWO_NO_RENDERER_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> {subMode === "ewo" ? "Plot entries on Charts" : "Plot on Charts"}
-                </button>
+                </button></Hinted>
               </div>
             )}
             <EvalResultPanel result={evalResult} loading={isEvaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} />
@@ -1597,7 +1608,8 @@ export default function Oscillators() {
                       Last fetched: {Math.round((Date.now() - lastFetchTime) / 60000)}m ago
                     </span>
                   )}
-                  <button
+                  <Hinted id="osc-refresh-cache"><button
+                    data-testid="osc-refresh-cache"
                     onClick={async () => {
                       const t = selectedTicker;
                       if (t) {
@@ -1611,63 +1623,60 @@ export default function Oscillators() {
                       }
                     }}
                     disabled={isRefreshing}
-                    title="Force refresh Yahoo price cache"
                     className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
                   >
                     {isRefreshing ? "…" : "↻"}
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Indicator</label>
-                <div className="flex gap-px">
+                <div className="flex gap-px items-center">
                   {["stoch", "ewo"].map((s) => (
-                    <button
-                      key={s}
+                    <Hinted key={s} id={`osc-indicator-${s}`}><button
+                      data-testid={`osc-indicator-${s}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${subMode === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setSubMode(s)}
                       disabled={isRunning}
                     >
                       {s === "stoch" ? "Slow Stoch" : "EWO"}
-                    </button>
+                    </button></Hinted>
                   ))}
+                  <HintExplainer id="osc-indicator" className="ml-1" />
                 </div>
               </div>
               {subMode === "stoch" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Stoch Signal</label>
-                  <div className="flex gap-px">
+                  <div className="flex gap-px items-center">
                     {["cross_out_of_band", "k_crosses_d_in_zone"].map((s) => (
-                      <button
-                        key={s}
+                      <Hinted key={s} id={`osc-stoch-signal-${s}`}><button
+                        data-testid={`osc-stoch-signal-${s}`}
                         className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${stochSignalMode === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                         onClick={() => setStochSignalMode(s)}
                         disabled={isRunning}
                       >
                         {s === "cross_out_of_band" ? "Exit Band" : "K×D in Zone"}
-                      </button>
+                      </button></Hinted>
                     ))}
+                    <HintExplainer id="osc-stoch-signal" className="ml-1" />
                   </div>
                 </div>
               )}
               {subMode === "ewo" && (
                 <div className="flex flex-col gap-0.5">
-                  <label
-                    className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-                    title="EWO display unit. Raw shows price-units (SMA(fast) − SMA(slow)). % shows EWO normalized as a percent of the slow MA — comparable across tickers."
-                  >
+                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                     EWO Display
                   </label>
                   <div className="flex gap-px">
                     {["raw", "pct"].map((s) => (
-                      <button
-                        key={s}
+                      <Hinted key={s} id={`ewo-display-${s}`}><button
                         data-testid={`ewo-display-${s}`}
                         className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${ewoDisplay === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                         onClick={() => setEwoDisplay(s)}
                       >
                         {s === "raw" ? "Raw" : "% of Slow MA"}
-                      </button>
+                      </button></Hinted>
                     ))}
                   </div>
                 </div>
@@ -1676,15 +1685,14 @@ export default function Oscillators() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
                   {["single", "universe", "pair", "pairCombo", "basket"].map((m) => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`optimizer-mode-${m}`}><button
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setMode(m)}
                       disabled={isRunning}
                       data-testid={`optimizer-mode-${m}`}
                     >
                       {m === "single" ? "Single Ticker" : m === "universe" ? "Universe" : m === "pair" ? "Pair (A/B)" : m === "pairCombo" ? "Pair Combo" : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1693,29 +1701,28 @@ export default function Oscillators() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {go.map((e: any) => (
-                    <button
-                      key={e.value}
+                    <Hinted key={e.value} id="osc-date-preset"><button
                       data-testid={`osc-date-preset-${e.value}`}
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === e.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                       onClick={() => { setDatePreset(e.value); setDateRange(bo(e.value)); }}
                     >
                       {e.label}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
-                <DateInput
+                <Hinted id="osc-date-start" span><DateInput
                   data-testid="osc-date-start"
                   value={dateRange.start}
                   onChange={(v) => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }}
                   className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-                />
+                /></Hinted>
                 <span className="text-[10px] font-mono text-muted-foreground">→</span>
-                <DateInput
+                <Hinted id="osc-date-end" span><DateInput
                   data-testid="osc-date-end"
                   value={dateRange.end}
                   onChange={(v) => { setDatePreset("custom"); setDateRange({ ...dateRange, end: v }); }}
                   className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-                />
+                /></Hinted>
               </div>
               {mode === "universe" && classFilter.classFilterUI && (
                 <div className="flex flex-col gap-1 w-full">
@@ -1749,17 +1756,16 @@ export default function Oscillators() {
                 <div className="flex items-end gap-2">
                   <UnifiedTickerPicker tickers={filteredAllTickers} value={pairTickerA} onChange={setPairTickerA} disabled={isRunning} label="A" />
                   <UnifiedTickerPicker tickers={filteredAllTickers} value={pairTickerB} onChange={setPairTickerB} disabled={isRunning} label="B" />
-                  <span className="text-[10px] font-mono text-muted-foreground pb-1" title="Stochastic uses high=low=close on the ratio (close-only stochastic).">
+                  <Hinted id="osc-pair-ratio-note"><span className="text-[10px] font-mono text-muted-foreground pb-1" data-testid="osc-pair-ratio-note">
                     Ratio: <span className="text-foreground font-bold">{pairTickerA || "A"}/{pairTickerB || "B"}</span>
-                  </span>
-                  <button
+                  </span></Hinted>
+                  <Hinted id="osc-pair-chart-alt"><button
                     className="mb-0.5 px-2 py-1 text-[10px] font-mono border border-border rounded text-muted-foreground hover:text-foreground hover:bg-accent"
                     onClick={openPairChart}
-                    title="Open the A/B ratio with the full Charts-tab indicator suite"
                     data-testid="osc-pair-chart-alt"
                   >
                     Chart
-                  </button>
+                  </button></Hinted>
                 </div>
               )}
               {mode === "pairCombo" && (
@@ -1781,16 +1787,14 @@ export default function Oscillators() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="osc-basket-mode">
                       {["stocks", "combined"].map((m) => (
-                        <button
-                          key={m}
+                        <Hinted key={m} id={`osc-basket-mode-${m}`}><button
                           data-testid={`osc-basket-mode-${m}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketRunMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                           onClick={() => setBasketRunMode(m)}
                           disabled={isRunning}
-                          title={m === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}
                         >
                           {m === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -1798,23 +1802,25 @@ export default function Oscillators() {
               )}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Measure</label>
-                <div className="flex gap-px">
+                <div className="flex gap-px items-center">
                   {["threshold", "band"].map((m) => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`osc-return-mode-${m}`}><button
+                      data-testid={`osc-return-mode-${m}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${returnMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setReturnMode(m)}
                       disabled={isRunning}
                     >
                       {m === "threshold" ? "Threshold" : "Band"}
-                    </button>
+                    </button></Hinted>
                   ))}
+                  <HintExplainer id="osc-return-mode" className="ml-1" />
                 </div>
               </div>
               {returnMode === "threshold" ? (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target</label>
-                  <select
+                  <Hinted id="osc-target"><select
+                    data-testid="osc-target"
                     className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]"
                     value={targetReturn}
                     onChange={(e) => setTargetReturn(Number(e.target.value))}
@@ -1823,13 +1829,14 @@ export default function Oscillators() {
                     {(cr as any[]).map((v: any) => (
                       <option key={v.value} value={v.value}>{v.label}</option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
               ) : (
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
-                    <select
+                    <Hinted id="osc-band"><select
+                      data-testid="osc-band"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]"
                       value={`${bandMin}-${bandMax}`}
                       onChange={(e) => {
@@ -1841,51 +1848,50 @@ export default function Oscillators() {
                       {(dr as any[]).map((e: any) => (
                         <option key={e.label} value={`${e.band.minReturn}-${e.band.maxReturn}`}>{e.label}</option>
                       ))}
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min %</label>
-                    <input
+                    <Hinted id="osc-band-min"><input
+                      data-testid="osc-band-min"
                       type="number" step="1" min="0" max="100"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                       value={Math.round(bandMin * 100)}
                       onChange={(e) => setBandMin(Number(e.target.value) / 100)}
                       disabled={isRunning}
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max %</label>
-                    <input
+                    <Hinted id="osc-band-max"><input
+                      data-testid="osc-band-max"
                       type="number" step="1" min="0" max="100"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                       value={Math.round(bandMax * 100)}
                       onChange={(e) => setBandMax(Number(e.target.value) / 100)}
                       disabled={isRunning}
-                    />
+                    /></Hinted>
                   </div>
                 </>
               )}
               <div className="flex flex-col gap-0.5">
-                <label
-                  className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-                  title="Minimum holding period in trading days. After a signal fires, suppress new signals for N bars and require the position be held N days before counting hits/peaks/troughs. 0 = off."
-                >
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Min Hold
                 </label>
-                <input
+                <Hinted id="min-hold"><input
                   type="number" step="1" min="0" max="126"
                   data-testid="min-hold"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                   value={minHold}
                   onChange={(e) => setMinHold(Math.max(0, Math.min(126, Math.floor(Number(e.target.value) || 0))))}
                   disabled={isRunning}
-                  title="Trading days. Forces hold for at least N days before counting hits and before allowing a new signal."
-                />
+                /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                 {isRunning ? (
-                  <button
+                  <Hinted id="osc-cancel"><button
+                    data-testid="osc-cancel"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
                     onClick={() => {
                       cancelRef.current = true;
@@ -1895,15 +1901,15 @@ export default function Oscillators() {
                     }}
                   >
                     Cancel ({progress.current}/{progress.total})
-                  </button>
+                  </button></Hinted>
                 ) : (
-                  <button
+                  <Hinted id="oscillators-run"><button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimizer}
                     data-testid="oscillators-run"
                   >
                     Run Optimizer
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
             </div>
@@ -1942,26 +1948,26 @@ export default function Oscillators() {
                     {minHold > 0 ? ` — min hold ${minHold}d` : ""}
                   </h3>
                   <div className="flex items-center gap-1">
-                    <input
+                    <Hinted id="input-results-filter"><input
                       type="text"
                       placeholder="Filter ticker / name…"
                       value={filterText}
                       onChange={(e) => setFilterText(e.target.value)}
                       data-testid="input-results-filter"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[160px] focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
+                    /></Hinted>
                     {filterText && (
-                      <button
+                      <Hinted id="button-clear-results-filter"><button
                         onClick={() => setFilterText("")}
                         data-testid="button-clear-results-filter"
                         className="text-[10px] font-mono px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
                       >
                         Clear
-                      </button>
+                      </button></Hinted>
                     )}
-                    <div className="flex items-center gap-1 mr-1" title="Firing now — Screen this config computes when each name last fired; without it the → arrow in Current Signal is used">
+                    <div className="flex items-center gap-1 mr-1">
                       <Filter className="w-3 h-3 text-muted-foreground" />
-                      <select
+                      <Hinted id="eval-firing-filter"><select
                         data-testid="eval-firing-filter"
                         value={firingFilter}
                         onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
@@ -1970,20 +1976,20 @@ export default function Oscillators() {
                         <option value="all">All</option>
                         <option value="today">Fires today</option>
                         <option value="recent">Fired within N bars</option>
-                      </select>
+                      </select></Hinted>
                       {firingFilter === "recent" && (
-                        <input
+                        <Hinted id="eval-firing-bars"><input
                           type="number" min={0} max={252}
                           data-testid="eval-firing-bars"
                           value={firingBars}
                           onChange={(e) => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
                           className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
-                        />
+                        /></Hinted>
                       )}
                       {screenLabel && (
-                        <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                        <Hinted id="screen-config-label"><span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                           Screen: {screenLabel}
-                        </span>
+                        </span></Hinted>
                       )}
                       {screenLabel && lastScreen && (
                         <AlertMeButton
@@ -2009,17 +2015,17 @@ export default function Oscillators() {
                       )}
                     </div>
                     {["score", "value", "signal", "ticker"].map((s) => (
-                      <button
-                        key={s}
+                      <Hinted key={s} id={`osc-sort-${s}`}><button
+                        data-testid={`osc-sort-${s}`}
                         className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`}
                         onClick={() => setSortBy(s)}
                       >
                         {s === "score" ? "Score" : s === "value" ? valueColLabel : s === "signal" ? "Signal" : "Ticker"}
-                      </button>
+                      </button></Hinted>
                     ))}
                     <div className="flex items-center gap-1">
                       <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                      <select
+                      <Hinted id="osc-rank-by"><select
                         data-testid="osc-rank-by"
                         value={rankBy}
                         onChange={(e) => setRankBy(e.target.value)}
@@ -2028,9 +2034,9 @@ export default function Oscillators() {
                         {(ur as readonly any[]).map((e: any) => (
                           <option key={e.value} value={e.value}>{e.label}</option>
                         ))}
-                      </select>
+                      </select></Hinted>
                     </div>
-                    <Button
+                    <Hinted id="export-csv"><Button
                       variant="outline"
                       size="sm"
                       className="h-6 gap-1 text-[11px]"
@@ -2038,7 +2044,7 @@ export default function Oscillators() {
                       data-testid="export-csv"
                     >
                       <Download className="w-3 h-3" />
-                    </Button>
+                    </Button></Hinted>
                   </div>
                 </div>
                 <ColumnFilterBar cf={cf} shown={cfResults.length} total={filteredSortedResults.length} className="mb-1" />
@@ -2046,21 +2052,21 @@ export default function Oscillators() {
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label={valueColLabel} columnKey="value" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="value" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Config" columnKey="config" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="config" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Side" columnKey="side" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="side" rows={filteredSortedResults} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="osc-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} title={hintTitle("osc-col-ticker")} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-value"><SortHeader label={valueColLabel} columnKey="value" sort={headerSort} align="center" title={hintTitle("osc-col-value")} filter={<ColumnFilterButton cf={cf} columnKey="value" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-signal"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} align="center" title={hintTitle("osc-col-signal")} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-config"><SortHeader label="Best Config" columnKey="config" sort={headerSort} align="center" title={hintTitle("osc-col-config")} filter={<ColumnFilterButton cf={cf} columnKey="config" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-side"><SortHeader label="Best Side" columnKey="side" sort={headerSort} align="center" title={hintTitle("osc-col-side")} filter={<ColumnFilterButton cf={cf} columnKey="side" rows={filteredSortedResults} />} /></th>
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={h.label} className="text-center px-2 py-1 font-bold"><SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={filteredSortedResults} />} /></th>
+                          <th key={h.label} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-hit-${h.label}`}><SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} align="center" title={hintTitle("osc-col-hit")} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={filteredSortedResults} />} /></th>
+                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-avg-${h.label}`}><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} align="center" title={hintTitle("osc-col-avg")} filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={filteredSortedResults} />} /></th>
+                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-pf-${h.label}`}><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} align="center" title={hintTitle("osc-col-pf")} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="score" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-score"><SortHeader label="Score" columnKey="score" sort={headerSort} align="center" title={hintTitle("osc-col-score")} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={filteredSortedResults} />} /></th>
                         <th className="text-left px-2 py-1 font-bold">Actions</th>
                       </tr>
                     </thead>
@@ -2132,22 +2138,20 @@ export default function Oscillators() {
                                 const canPlotRow = plottable && !!spec && (!isEwo || (!!firing && firing.signals.length > 0));
                                 return (
                                   <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                                    <button
+                                    <Hinted id="plot-on-charts-row" hint={!plottable ? "Combined baskets have no chartable series." : isEwo && !canPlotRow ? EWO_NO_RENDERER_TITLE : undefined}><button
                                       type="button"
                                       data-testid={`plot-on-charts-row-${e.ticker}`}
                                       disabled={!canPlotRow}
                                       onClick={() => plotRowOnCharts(e.ticker, bestCfg)}
-                                      title={!plottable ? "Combined baskets have no chartable series" : isEwo && !canPlotRow ? EWO_NO_RENDERER_TITLE : PLOT_TITLE}
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                                    ><LineChart className="w-3 h-3" /> Plot</button>
-                                    <button
+                                    ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
+                                    <Hinted id="screen-config-row"><button
                                       type="button"
                                       data-testid={`screen-config-row-${e.ticker}`}
                                       disabled={isRunning || !spec}
                                       onClick={() => screenConfig(bestCfg)}
-                                      title={SCREEN_TITLE}
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                                    ><Filter className="w-3 h-3" /> Screen</button>
+                                    ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                                     {firing && (
                                       <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
                                         {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
@@ -2209,27 +2213,27 @@ export default function Oscillators() {
                                           </span>
                                           <span className="text-[8px] text-muted-foreground">{cat.summary.count} signals</span>
                                           {canExpand ? (
-                                            <button
+                                            <Hinted id="osc-hit-conditions" className="ml-auto" span><button
                                               type="button"
+                                              data-testid={`osc-hit-conditions-${cfgIdx}-${cat.category}`}
                                               onClick={() => toggleExpandedKey(rowKey)}
-                                              className={`ml-auto px-1.5 py-0.5 rounded text-[8px] font-bold border ${isOpen ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}
-                                              title="Profile what other indicators looked like at hit-bars vs miss-bars"
+                                              className={`px-1.5 py-0.5 rounded text-[8px] font-bold border ${isOpen ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}
                                             >
                                               {isOpen ? "▾" : "▸"} Hit Conditions
-                                            </button>
+                                            </button></Hinted>
                                           ) : null}
                                         </div>
                                         <table className="w-full text-[9px] font-mono">
                                           <thead>
                                             <tr className="text-muted-foreground">
-                                              <th className="text-left px-1 py-0.5">Hz</th>
-                                              <th className="text-center px-1 py-0.5">Hit</th>
-                                              <th className="text-center px-1 py-0.5">Win</th>
-                                              <th className="text-center px-1 py-0.5">Avg</th>
-                                              <th className="text-center px-1 py-0.5">Med</th>
-                                              <th className="text-center px-1 py-0.5">Peak</th>
-                                              <th className="text-center px-1 py-0.5">Trough</th>
-                                              <th className="text-center px-1 py-0.5">PF</th>
+                                              <th className="text-left px-1 py-0.5" data-testid="osc-cfg-col-hz" title={hintTitle("osc-cfg-col-hz")}>Hz</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-hit" title={hintTitle("osc-cfg-col-hit")}>Hit</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-win" title={hintTitle("osc-cfg-col-win")}>Win</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-avg" title={hintTitle("osc-cfg-col-avg")}>Avg</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-med" title={hintTitle("osc-cfg-col-med")}>Med</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-peak" title={hintTitle("osc-cfg-col-peak")}>Peak</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-trough" title={hintTitle("osc-cfg-col-trough")}>Trough</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-pf" title={hintTitle("osc-cfg-col-pf")}>PF</th>
                                             </tr>
                                           </thead>
                                           <tbody>

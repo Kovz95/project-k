@@ -44,6 +44,8 @@ import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/pairOptimizer"; // registers the control-hint catalog
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -511,14 +513,14 @@ export default function PairOptimizer() {
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
             <div className="flex gap-px">
               {(["scan", "manual"] as const).map((m) => (
-                <button
-                  key={m}
+                <Hinted key={m} id={`pairopt-mode-${m}`}><button
+                  data-testid={`pairopt-mode-${m}`}
                   className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                   onClick={() => setMode(m)}
                   disabled={showLoading}
                 >
                   {m === "scan" ? "Group Scan" : "Manual Pair"}
-                </button>
+                </button></Hinted>
               ))}
             </div>
           </div>
@@ -553,7 +555,8 @@ export default function PairOptimizer() {
             <>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker A</label>
-                <select
+                <Hinted id="pairopt-ticker-a"><select
+                  data-testid="pairopt-ticker-a"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
                   value={tickerA}
                   onChange={(e) => setTickerA(e.target.value)}
@@ -569,11 +572,12 @@ export default function PairOptimizer() {
                       ))}
                     </optgroup>
                   )}
-                </select>
+                </select></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker B</label>
-                <select
+                <Hinted id="pairopt-ticker-b"><select
+                  data-testid="pairopt-ticker-b"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
                   value={tickerB}
                   onChange={(e) => setTickerB(e.target.value)}
@@ -589,13 +593,14 @@ export default function PairOptimizer() {
                       ))}
                     </optgroup>
                   )}
-                </select>
+                </select></Hinted>
               </div>
             </>
           ) : (
             <div className="flex flex-col gap-0.5">
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Group By</label>
-              <select
+              <Hinted id="pairopt-group-by"><select
+                data-testid="pairopt-group-by"
                 className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[120px]"
                 value={visibleClassKey(groupBy)}
                 onChange={(e) => setGroupBy(e.target.value)}
@@ -604,7 +609,7 @@ export default function PairOptimizer() {
                 {visibleLevelsOf(GROUP_BY_OPTIONS).map((opt) => (
                   <option key={opt.key} value={opt.key}>{opt.label}</option>
                 ))}
-              </select>
+              </select></Hinted>
             </div>
           )}
 
@@ -613,14 +618,14 @@ export default function PairOptimizer() {
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Spread</label>
             <div className="flex gap-px">
               {(["ratio", "difference"] as const).map((m) => (
-                <button
-                  key={m}
+                <Hinted key={m} id={`pairopt-spread-${m}`}><button
+                  data-testid={`pairopt-spread-${m}`}
                   className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${spreadMethod === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                   onClick={() => setSpreadMethod(m)}
                   disabled={showLoading}
                 >
                   {m === "ratio" ? "A / B" : "A − B"}
-                </button>
+                </button></Hinted>
               ))}
             </div>
           </div>
@@ -635,14 +640,14 @@ export default function PairOptimizer() {
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Measure</label>
             <div className="flex gap-px">
               {(["threshold", "band"] as const).map((m) => (
-                <button
-                  key={m}
+                <Hinted key={m} id={`pairopt-return-${m}`}><button
+                  data-testid={`pairopt-return-${m}`}
                   className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${returnMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                   onClick={() => setReturnMode(m)}
                   disabled={showLoading}
                 >
                   {m === "threshold" ? "Threshold" : "Band"}
-                </button>
+                </button></Hinted>
               ))}
             </div>
           </div>
@@ -651,7 +656,8 @@ export default function PairOptimizer() {
           {returnMode === "threshold" ? (
             <div className="flex flex-col gap-0.5">
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target</label>
-              <select
+              <Hinted id="pairopt-target"><select
+                data-testid="pairopt-target"
                 className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]"
                 value={targetReturn}
                 onChange={(e) => setTargetReturn(Number(e.target.value))}
@@ -660,13 +666,14 @@ export default function PairOptimizer() {
                 {TARGET_RETURN_OPTIONS.map((opt: any) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
-              </select>
+              </select></Hinted>
             </div>
           ) : (
             <>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
-                <select
+                <Hinted id="pairopt-band"><select
+                  data-testid="pairopt-band"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]"
                   value={`${bandMin}-${bandMax}`}
                   onChange={(e) => {
@@ -679,27 +686,29 @@ export default function PairOptimizer() {
                   {BAND_OPTIONS.map((opt: any) => (
                     <option key={opt.label} value={`${opt.band.minReturn}-${opt.band.maxReturn}`}>{opt.label}</option>
                   ))}
-                </select>
+                </select></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min %</label>
-                <input
+                <Hinted id="pairopt-band-min"><input
+                  data-testid="pairopt-band-min"
                   type="number" step="1" min="0" max="100"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                   value={Math.round(bandMin * 100)}
                   onChange={(e) => setBandMin(Number(e.target.value) / 100)}
                   disabled={showLoading}
-                />
+                /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max %</label>
-                <input
+                <Hinted id="pairopt-band-max"><input
+                  data-testid="pairopt-band-max"
                   type="number" step="1" min="0" max="100"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                   value={Math.round(bandMax * 100)}
                   onChange={(e) => setBandMax(Number(e.target.value) / 100)}
                   disabled={showLoading}
-                />
+                /></Hinted>
               </div>
             </>
           )}
@@ -707,40 +716,42 @@ export default function PairOptimizer() {
           {/* Buy/Sell sigma */}
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Buy σ</label>
-            <input
+            <Hinted id="pairopt-buy-sigma"><input
+              data-testid="pairopt-buy-sigma"
               type="number" step="0.5"
               className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
               value={buyThreshold}
               onChange={(e) => setBuyThreshold(Number(e.target.value))}
               disabled={showLoading}
-            />
+            /></Hinted>
           </div>
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Sell σ</label>
-            <input
+            <Hinted id="pairopt-sell-sigma"><input
+              data-testid="pairopt-sell-sigma"
               type="number" step="0.5"
               className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
               value={sellThreshold}
               onChange={(e) => setSellThreshold(Number(e.target.value))}
               disabled={showLoading}
-            />
+            /></Hinted>
           </div>
 
           {/* Signal type */}
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
-            <div className="flex gap-px">
+            <div className="flex items-center gap-px">
               {(["breakout", "reversion", "both"] as const).map((s) => (
-                <button
-                  key={s}
+                <Hinted key={s} id={`pairopt-signal-${s}`}><button
+                  data-testid={`pairopt-signal-${s}`}
                   className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalType === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                   onClick={() => setSignalType(s)}
                   disabled={showLoading}
-                  title={s === "breakout" ? "Signal when Z crosses through threshold (entering extreme)" : s === "reversion" ? "Signal when Z crosses back inside threshold (leaving extreme)" : "Show both breakout and reversion signals"}
                 >
                   {s === "breakout" ? "Breakout" : s === "reversion" ? "Reversion" : "Both"}
-                </button>
+                </button></Hinted>
               ))}
+              <HintExplainer id="pairopt-signal" className="ml-1" />
             </div>
           </div>
 
@@ -748,20 +759,21 @@ export default function PairOptimizer() {
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
             {showLoading ? (
-              <button
+              <Hinted id="pairopt-cancel"><button
+                data-testid="pairopt-cancel"
                 className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
                 onClick={() => { cancelRef.current = true; }}
               >
                 Cancel ({progress.current}/{progress.total})
-              </button>
+              </button></Hinted>
             ) : (
-              <button
+              <Hinted id="pair-opt-run"><button
                 className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                 onClick={handleRun}
                 data-testid="pair-opt-run"
               >
                 Run Optimizer
-              </button>
+              </button></Hinted>
             )}
           </div>
         </div>
@@ -801,17 +813,18 @@ export default function PairOptimizer() {
               </h3>
               <div className="flex items-center gap-1">
                 {(["score", "halfLife", "hurst"] as const).map((s) => (
-                  <button
-                    key={s}
+                  <Hinted key={s} id={`pairopt-sort-${s}`}><button
+                    data-testid={`pairopt-sort-${s}`}
                     className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`}
                     onClick={() => setSortBy(s)}
                   >
                     {s === "score" ? "Score" : s === "halfLife" ? "Half-Life" : "Hurst"}
-                  </button>
+                  </button></Hinted>
                 ))}
-                <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={handleExportCsv} data-testid="export-csv">
+                <HintExplainer id="pairopt-score" />
+                <Hinted id="export-csv"><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={handleExportCsv} data-testid="export-csv">
                   <Download className="w-3 h-3" />
-                </Button>
+                </Button></Hinted>
               </div>
             </div>
 
@@ -820,22 +833,22 @@ export default function PairOptimizer() {
               <table className="w-full text-[10px] font-mono">
                 <thead>
                   <tr className="bg-card text-muted-foreground">
-                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Pair" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={sortedResults} />} /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Half-Life" columnKey="halfLife" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="halfLife" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Hurst" columnKey="hurst" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="hurst" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="ADF p" columnKey="adf" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="adf" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Window" columnKey="window" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="window" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Buy Sigs" columnKey="buySigs" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="buySigs" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Sell Sigs" columnKey="sellSigs" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="sellSigs" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="pairopt-col-pair"><SortHeader label="Pair" columnKey="pair" sort={headerSort} title={hintTitle("pairopt-col-pair")} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={sortedResults} />} /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-half-life"><SortHeader label="Half-Life" columnKey="halfLife" sort={headerSort} title={hintTitle("pairopt-col-half-life")} filter={<ColumnFilterButton cf={cf} columnKey="halfLife" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-hurst"><SortHeader label="Hurst" columnKey="hurst" sort={headerSort} title={hintTitle("pairopt-col-hurst")} filter={<ColumnFilterButton cf={cf} columnKey="hurst" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-adf"><SortHeader label="ADF p" columnKey="adf" sort={headerSort} title={hintTitle("pairopt-col-adf")} filter={<ColumnFilterButton cf={cf} columnKey="adf" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-window"><SortHeader label="Window" columnKey="window" sort={headerSort} title={hintTitle("pairopt-col-window")} filter={<ColumnFilterButton cf={cf} columnKey="window" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-buy-sigs"><SortHeader label="Buy Sigs" columnKey="buySigs" sort={headerSort} title={hintTitle("pairopt-col-buy-sigs")} filter={<ColumnFilterButton cf={cf} columnKey="buySigs" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-sell-sigs"><SortHeader label="Sell Sigs" columnKey="sellSigs" sort={headerSort} title={hintTitle("pairopt-col-sell-sigs")} filter={<ColumnFilterButton cf={cf} columnKey="sellSigs" rows={sortedResults} />} align="center" /></th>
                     {FWD_HORIZONS.map((h: HorizonDef) => (
-                      <th key={h.label} className="text-center px-2 py-1 font-bold">
-                        <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
+                      <th key={h.label} className="text-center px-2 py-1 font-bold" data-testid={`pairopt-col-hit-${h.label}`}>
+                        <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} title={hintTitle("pairopt-col-hit")} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
                       </th>
                     ))}
                     {FWD_HORIZONS.filter((_: HorizonDef, i: number) => i >= 2).map((h: HorizonDef) => (
-                      <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
+                      <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`pairopt-col-pf-${h.label}`}><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} title={hintTitle("pairopt-col-pf")} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
                     ))}
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-score"><SortHeader label="Score" columnKey="score" sort={headerSort} title={hintTitle("pairopt-col-score")} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -870,15 +883,14 @@ export default function PairOptimizer() {
                         <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5">
                             {dispTicker(row.tickerA)} / {dispTicker(row.tickerB)}
-                            <button
+                            <Hinted id="plot-on-charts-row"><button
                               type="button"
                               onClick={plotPair}
                               data-testid={`plot-on-charts-row-${pairKey}`}
-                              title="Plot this pair's ratio + z-score window on Charts (temporary research view)"
                               className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
                             >
                               <LineChart className="w-3 h-3" /> Plot
-                            </button>
+                            </button></Hinted>
                           </span>
                         </td>
                         <td className={`text-center px-2 py-1 ${row.halfLife < 30 ? "text-emerald-400 font-bold" : row.halfLife < 63 ? "text-green-400" : row.halfLife < 126 ? "text-yellow-300" : "text-muted-foreground"}`}>

@@ -95,6 +95,9 @@ import ExportMenu from "@/components/ExportMenu";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn, type ColumnFilters, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { CORR_PARTS, corrHint } from "@/lib/hints/correlation";
+import { getHint, type Hint } from "@/lib/hints/types";
 
 // ── Types ──
 interface TickerMeta {
@@ -461,14 +464,14 @@ function DriverScanResults({
         <thead>
           <tr className="border-b border-border/40">
             <th className={thCls}>#</th>
-            <th className={thCls}><SortHeader label="Factor" columnKey="label" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="label" rows={rows} />} /></th>
-            <th className={thCls}><SortHeader label="Category" columnKey="category" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={rows} />} /></th>
-            <th className={thCls}><SortHeader label="Best |ρ|" columnKey="bestAbsCorr" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bestAbsCorr" rows={rows} />} /></th>
-            <th className={thCls}><SortHeader label="Spearman" columnKey="spearman" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="spearman" rows={rows} />} /></th>
-            <th className={thCls}><SortHeader label="Window" columnKey="bestWindow" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bestWindow" rows={rows} />} /></th>
-            <th className={thCls}><SortHeader label="Lag" columnKey="bestLag" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bestLag" rows={rows} />} /></th>
-            <th className={thCls}><SortHeader label="Stability" columnKey="stability" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="stability" rows={rows} />} /></th>
-            <th className={thCls}><SortHeader label="p-val" columnKey="pVal" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="pVal" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-label"><SortHeader label="Factor" columnKey="label" sort={sort} title={hintTitle("driver-col-label")} filter={<ColumnFilterButton cf={cf} columnKey="label" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-category"><SortHeader label="Category" columnKey="category" sort={sort} title={hintTitle("driver-col-category")} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-best-abs-corr"><SortHeader label="Best |ρ|" columnKey="bestAbsCorr" sort={sort} title={hintTitle("driver-col-best-abs-corr")} filter={<ColumnFilterButton cf={cf} columnKey="bestAbsCorr" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-spearman"><SortHeader label="Spearman" columnKey="spearman" sort={sort} title={hintTitle("driver-col-spearman")} filter={<ColumnFilterButton cf={cf} columnKey="spearman" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-best-window"><SortHeader label="Window" columnKey="bestWindow" sort={sort} title={hintTitle("driver-col-best-window")} filter={<ColumnFilterButton cf={cf} columnKey="bestWindow" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-best-lag"><SortHeader label="Lag" columnKey="bestLag" sort={sort} title={hintTitle("driver-col-best-lag")} filter={<ColumnFilterButton cf={cf} columnKey="bestLag" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-stability"><SortHeader label="Stability" columnKey="stability" sort={sort} title={hintTitle("driver-col-stability")} filter={<ColumnFilterButton cf={cf} columnKey="stability" rows={rows} />} /></th>
+            <th className={thCls} data-testid="driver-col-p-val"><SortHeader label="p-val" columnKey="pVal" sort={sort} title={hintTitle("driver-col-p-val")} filter={<ColumnFilterButton cf={cf} columnKey="pVal" rows={rows} />} /></th>
             <th className={thCls}>Sparkline</th>
             <th className={thCls}>Action</th>
           </tr>
@@ -499,14 +502,13 @@ function DriverScanResults({
               <td className="px-2 py-1 whitespace-nowrap" style={{ color: pValColor(r.pVal) }}>{fmtPval(r.pVal)}</td>
               <td className="px-2 py-1"><Sparkline values={r.windowCorrs} /></td>
               <td className="px-2 py-1">
-                <button
+                <Hinted id="driver-pin"><button
                   data-testid={`driver-pin-${i}`}
                   className="flex items-center gap-1 px-1.5 py-0.5 text-[9px] border border-border/40 rounded hover:bg-primary/20 hover:border-primary/50 transition-colors text-muted-foreground hover:text-primary"
-                  title="Pin to Pairwise tab"
                   onClick={() => onPin?.(r)}
                 >
                   <Pin className="w-2.5 h-2.5" />Pin
-                </button>
+                </button></Hinted>
               </td>
             </tr>
           ))}
@@ -514,16 +516,16 @@ function DriverScanResults({
       </table>
       {!showAll && filteredRows.length > 30 && (
         <div className="py-2 text-center">
-          <button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={onShowAll}>
+          <Hinted id="driver-show-all"><button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={onShowAll} data-testid="driver-show-all">
             Show all {filteredRows.length} factors
-          </button>
+          </button></Hinted>
         </div>
       )}
       {showAll && filteredRows.length > 30 && (
         <div className="py-2 text-center">
-          <button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={onShowAll}>
+          <Hinted id="driver-show-all"><button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={onShowAll} data-testid="driver-show-all">
             Show top 30 only
-          </button>
+          </button></Hinted>
         </div>
       )}
     </div>
@@ -640,11 +642,11 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
   }, [ticker, onPin, isBasketTarget, targetBasket]);
 
   const targetModes = [
-    { value: "price", label: "Price", testId: "driver-target-mode-price" },
-    { value: "1d", label: "1d Ret", testId: "driver-target-mode-1d" },
-    { value: "5d", label: "5d Ret", testId: "driver-target-mode-5d" },
-    { value: "21d", label: "21d Ret", testId: "driver-target-mode-21d" },
-    { value: "63d", label: "63d Ret", testId: "driver-target-mode-63d" },
+    { value: "price", label: "Price" },
+    { value: "1d", label: "1d Ret" },
+    { value: "5d", label: "5d Ret" },
+    { value: "21d", label: "21d Ret" },
+    { value: "63d", label: "63d Ret" },
   ];
 
   useMemo(() => tickers.find(t => t.ticker === ticker), [tickers, ticker]);
@@ -656,20 +658,20 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
           <div className="flex items-center gap-1.5">
             <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">{isBasketTarget ? "Basket" : "Ticker"}</div>
             <div className="flex gap-0.5">
-              <button
+              <Hinted id="driver-source-stock"><button
                 onClick={() => setTargetSource("stock")}
                 className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${!isBasketTarget ? "bg-primary/20 border-primary/50 text-primary" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
                 data-testid="driver-source-stock"
               >
                 Stock
-              </button>
-              <button
+              </button></Hinted>
+              <Hinted id="driver-source-basket"><button
                 onClick={() => setTargetSource("basket")}
                 className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${isBasketTarget ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
                 data-testid="driver-source-basket"
               >
                 Basket
-              </button>
+              </button></Hinted>
             </div>
           </div>
           {/* Charts-carousel-style picker (classification chips + search + custom entry) */}
@@ -693,17 +695,16 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
         </div>
 
         <div className="space-y-0.5">
-          <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Target</div>
+          <div className="flex items-center gap-1 text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Target<HintExplainer id="driver-target-mode" /></div>
           <div className="flex gap-0.5">
             {targetModes.map(t => (
-              <button
-                key={t.value}
-                data-testid={t.testId}
+              <Hinted key={t.value} id={`driver-target-mode-${t.value}`}><button
+                data-testid={`driver-target-mode-${t.value}`}
                 onClick={() => setTargetMode(t.value)}
                 className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${targetMode === t.value ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent hover:text-foreground"}`}
               >
                 {t.label}
-              </button>
+              </button></Hinted>
             ))}
           </div>
         </div>
@@ -711,47 +712,48 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Include</div>
           <div className="flex gap-1">
-            <button
+            <Hinted id="driver-include-macro"><button
               onClick={() => setIncludeMacro(v => !v)}
               className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeMacro ? "bg-sky-500/20 border-sky-500/50 text-sky-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
+              data-testid="driver-include-macro"
             >
               Macro
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="driver-include-baskets"><button
               onClick={() => setIncludeBaskets(v => !v)}
-              title="Scan every saved + auto basket's weighted aggregate close as a candidate driver"
               className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeBaskets ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
               data-testid="driver-include-baskets"
             >
               Baskets
-            </button>
+            </button></Hinted>
           </div>
         </div>
 
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Min Obs</div>
-          <Input
+          <Hinted id="driver-min-obs"><Input
             type="number"
             min={10}
             max={500}
             value={minObs}
             onChange={e => setMinObs(Math.max(10, parseInt(e.target.value) || 60))}
             className="h-7 w-[70px] text-[11px] font-mono px-2"
-          />
+            data-testid="driver-min-obs"
+          /></Hinted>
         </div>
 
         <div className="flex gap-2 items-end">
-          <Button size="sm" className="h-7 text-[11px] gap-1.5" onClick={runScan} data-testid="run-driver-scan" disabled={isBasketTarget ? !targetBasket : !ticker}>
+          <Hinted id="run-driver-scan"><Button size="sm" className="h-7 text-[11px] gap-1.5" onClick={runScan} data-testid="run-driver-scan" disabled={isBasketTarget ? !targetBasket : !ticker}>
             {scanning ? (
               <><X className="w-3 h-3" /> Cancel</>
             ) : (
               <><Play className="w-3 h-3" /> Run Driver Scan</>
             )}
-          </Button>
+          </Button></Hinted>
           {result && (
-            <Button variant="outline" size="sm" className="h-7 text-[11px] gap-1.5" onClick={exportCSV}>
+            <Hinted id="driver-export-csv"><Button variant="outline" size="sm" className="h-7 text-[11px] gap-1.5" onClick={exportCSV} data-testid="driver-export-csv">
               <Download className="w-3 h-3" /> Export CSV
-            </Button>
+            </Button></Hinted>
           )}
         </div>
 
@@ -1318,18 +1320,16 @@ function DislocationScanPanel({
       {/* Controls bar */}
       <div className="flex-shrink-0 border-b border-border/40 px-3 py-2 bg-card/30 flex flex-wrap items-end gap-3">
         <div className="space-y-0.5">
-          <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Mode</div>
+          <div className="flex items-center gap-1 text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Mode<HintExplainer id="disloc-mode" /></div>
           <div className="flex gap-1 flex-wrap">
             {SCAN_MODES.map((m) => (
-              <button
-                key={m.value}
+              <Hinted key={m.value} id={`disloc-mode-${m.value.toLowerCase()}`}><button
                 onClick={() => setMode(m.value)}
                 className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${mode === m.value ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}
                 data-testid={`disloc-mode-${m.value.toLowerCase()}`}
-                title={m.title}
               >
                 {m.label}
-              </button>
+              </button></Hinted>
             ))}
           </div>
         </div>
@@ -1337,20 +1337,20 @@ function DislocationScanPanel({
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Scope</div>
           <div className="flex gap-1 items-center">
-            <button
+            <Hinted id="disloc-scope-universe"><button
               onClick={() => setScope("universe")}
               className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${scope === "universe" ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}
               data-testid="disloc-scope-universe"
             >
               Universe ({filteredUniverse.length})
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="disloc-scope-basket"><button
               onClick={() => setScope("basket")}
               className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${scope === "basket" ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}
               data-testid="disloc-scope-basket"
             >
               Basket
-            </button>
+            </button></Hinted>
             {scope === "basket" && (
               <div className="w-[220px]">
                 <BasketSelect baskets={baskets} value={basketId} onChange={setBasketId} />
@@ -1361,54 +1361,53 @@ function DislocationScanPanel({
 
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Window (bars)</div>
-          <Input type="number" min={20} max={500} value={window_} onChange={(e) => setWindow_(e.target.value)}
-            className="h-7 w-[70px] text-[11px] font-mono px-2" data-testid="disloc-window" />
+          <Hinted id="disloc-window"><Input type="number" min={20} max={500} value={window_} onChange={(e) => setWindow_(e.target.value)}
+            className="h-7 w-[70px] text-[11px] font-mono px-2" data-testid="disloc-window" /></Hinted>
         </div>
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">
             {mode === "spreadZ" ? "Spread |z| ≥" : mode === "idio" ? "Corr-drop |z| ≥" : "Disloc |z| ≥"}
           </div>
-          <Input type="number" step="0.1" min={0.5} value={zTh} onChange={(e) => setZTh(e.target.value)}
-            className="h-7 w-[60px] text-[11px] font-mono px-2" data-testid="disloc-zth" />
+          <Hinted id="disloc-zth"><Input type="number" step="0.1" min={0.5} value={zTh} onChange={(e) => setZTh(e.target.value)}
+            className="h-7 w-[60px] text-[11px] font-mono px-2" data-testid="disloc-zth" /></Hinted>
         </div>
         {(mode === "crossTF" || mode === "spreadZ") && (
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">
             {mode === "spreadZ" ? "Corr |z| ≤ (intact)" : "Anchor |z| ≤"}
           </div>
-          <Input type="number" step="0.05" min={0.1} value={anchorTh} onChange={(e) => setAnchorTh(e.target.value)}
-            className="h-7 w-[60px] text-[11px] font-mono px-2" data-testid="disloc-anchorth" />
+          <Hinted id="disloc-anchorth"><Input type="number" step="0.05" min={0.1} value={anchorTh} onChange={(e) => setAnchorTh(e.target.value)}
+            className="h-7 w-[60px] text-[11px] font-mono px-2" data-testid="disloc-anchorth" /></Hinted>
         </div>
         )}
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Min hist |ρ|</div>
-          <Input type="number" step="0.05" min={0} max={0.9} value={minBase} onChange={(e) => setMinBase(e.target.value)}
-            className="h-7 w-[60px] text-[11px] font-mono px-2" data-testid="disloc-minbase" />
+          <Hinted id="disloc-minbase"><Input type="number" step="0.05" min={0} max={0.9} value={minBase} onChange={(e) => setMinBase(e.target.value)}
+            className="h-7 w-[60px] text-[11px] font-mono px-2" data-testid="disloc-minbase" /></Hinted>
         </div>
 
         <div className="flex gap-2 items-end">
           {/* Named scan presets */}
           <Popover open={presetsOpen} onOpenChange={setPresetsOpen}>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="h-7 text-[11px] gap-1" data-testid="disloc-presets"
-                title="Save / apply named scan configurations (mode, thresholds, scope filters)">
+            <Hinted id="disloc-presets"><PopoverTrigger asChild>
+              <Button variant="outline" size="sm" className="h-7 text-[11px] gap-1" data-testid="disloc-presets">
                 <Pin className="w-3 h-3" />
                 Presets{presets.length ? ` (${presets.length})` : ""}
               </Button>
-            </PopoverTrigger>
+            </PopoverTrigger></Hinted>
             <PopoverContent className="w-72 p-2 space-y-1.5" align="start">
               <div className="flex items-center gap-1">
-                <Input
+                <Hinted id="disloc-preset-name"><Input
                   value={presetName}
                   onChange={(e) => setPresetName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") savePreset(); }}
                   placeholder="Preset name…"
                   className="h-6 text-[11px] flex-1 px-1.5"
                   data-testid="disloc-preset-name"
-                />
-                <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]" onClick={savePreset} data-testid="disloc-preset-save">
+                /></Hinted>
+                <Hinted id="disloc-preset-save"><Button variant="outline" size="sm" className="h-6 px-2 text-[10px]" onClick={savePreset} data-testid="disloc-preset-save">
                   Save
-                </Button>
+                </Button></Hinted>
               </div>
               {presets.length === 0 ? (
                 <div className="text-[9px] text-muted-foreground leading-snug">
@@ -1419,22 +1418,21 @@ function DislocationScanPanel({
                 <div className="space-y-0.5 max-h-56 overflow-y-auto">
                   {presets.map((p) => (
                     <div key={p.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
-                      <button
+                      <Hinted id={`disloc-preset-apply-${p.name.replace(/\s+/g, "-")}`} hint={corrHint("disloc-preset-apply", { read: `${p.mode} · z≥${p.zTh} · window ${p.window_}` })}><button
                         className="flex-1 text-left truncate hover:text-primary font-mono"
                         onClick={() => applyPreset(p)}
                         data-testid={`disloc-preset-apply-${p.name.replace(/\s+/g, "-")}`}
-                        title={`${p.mode} · z≥${p.zTh} · window ${p.window_}`}
                       >
                         {p.name}
-                      </button>
+                      </button></Hinted>
                       <span className="text-[9px] text-muted-foreground/50">{SCAN_MODES.find((m) => m.value === p.mode)?.label ?? p.mode}</span>
-                      <button
+                      <Hinted id="disloc-preset-delete"><button
                         className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                         onClick={() => deletePreset(p.id)}
                         data-testid={`disloc-preset-delete-${p.name.replace(/\s+/g, "-")}`}
                       >
                         ×
-                      </button>
+                      </button></Hinted>
                     </div>
                   ))}
                 </div>
@@ -1443,10 +1441,10 @@ function DislocationScanPanel({
           </Popover>
 
           {btPair && <PairBacktestModal a={btPair.a} b={btPair.b} onClose={() => setBtPair(null)} />}
-          <Button size="sm" className="h-7 text-[11px] gap-1.5" onClick={runScan}
+          <Hinted id="run-disloc-scan"><Button size="sm" className="h-7 text-[11px] gap-1.5" onClick={runScan}
             disabled={!scanning && scopeTickers.length < 2} data-testid="run-disloc-scan">
             {scanning ? (<><X className="w-3 h-3" /> Cancel</>) : (<><Play className="w-3 h-3" /> Scan Dislocations</>)}
-          </Button>
+          </Button></Hinted>
           <AlertMeButton
             screenId="corr-dislocation"
             route="/correlation"
@@ -1472,9 +1470,9 @@ function DislocationScanPanel({
           />
 
           {result && (
-            <Button variant="outline" size="sm" className="h-7 text-[11px] gap-1.5" onClick={exportCSV}>
+            <Hinted id="disloc-export-csv"><Button variant="outline" size="sm" className="h-7 text-[11px] gap-1.5" onClick={exportCSV} data-testid="disloc-export-csv">
               <Download className="w-3 h-3" /> Export CSV
-            </Button>
+            </Button></Hinted>
           )}
         </div>
 
@@ -1521,13 +1519,13 @@ function DislocationScanPanel({
             {filteredUniverse.length} / {universeMeta.length}
           </span>
           {anyFilterActive && (
-            <button
+            <Hinted id="disloc-filter-clear"><button
               onClick={clearFilters}
               className="flex items-center gap-0.5 px-1.5 text-[10px] text-muted-foreground hover:text-destructive"
               data-testid="disloc-filter-clear"
             >
               <X className="w-2.5 h-2.5" /> Clear
-            </button>
+            </button></Hinted>
           )}
         </div>
       )}
@@ -1579,14 +1577,14 @@ function DislocationScanPanel({
                 <thead>
                   <tr className="border-b border-border/40">
                     <th className={thCls}>#</th>
-                    <th className={thCls}><SortHeader label="Ticker" columnKey="ticker" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="ticker" rows={baseIdio} />} /></th>
-                    <th className={thCls}><SortHeader label="Subindustry" columnKey="group" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="group" rows={baseIdio} />} /></th>
-                    <th className={thCls}><SortHeader label="Peers" columnKey="peers" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="peers" rows={baseIdio} />} /></th>
-                    <th className={thCls}><SortHeader label="Hist ρ̄" columnKey="histAvgCorr" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="histAvgCorr" rows={baseIdio} />} /></th>
-                    <th className={thCls}><SortHeader label="Now ρ̄" columnKey="curAvgCorr" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="curAvgCorr" rows={baseIdio} />} /></th>
-                    <th className={thCls}><SortHeader label="z" columnKey="z" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="z" rows={baseIdio} />} /></th>
-                    <th className={thCls}><SortHeader label="Rel ret" columnKey="relRet" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="relRet" rows={baseIdio} />} /></th>
-                    <th className={thCls}><SortHeader label="Side" columnKey="side" sort={idioSort} filter={<ColumnFilterButton cf={idioCf} columnKey="side" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={idioSort} title={hintTitle("disloc-idio-col-ticker")} filter={<ColumnFilterButton cf={idioCf} columnKey="ticker" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-group"><SortHeader label="Subindustry" columnKey="group" sort={idioSort} title={hintTitle("disloc-idio-col-group")} filter={<ColumnFilterButton cf={idioCf} columnKey="group" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-peers"><SortHeader label="Peers" columnKey="peers" sort={idioSort} title={hintTitle("disloc-idio-col-peers")} filter={<ColumnFilterButton cf={idioCf} columnKey="peers" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-hist-avg-corr"><SortHeader label="Hist ρ̄" columnKey="histAvgCorr" sort={idioSort} title={hintTitle("disloc-idio-col-hist-avg-corr")} filter={<ColumnFilterButton cf={idioCf} columnKey="histAvgCorr" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-cur-avg-corr"><SortHeader label="Now ρ̄" columnKey="curAvgCorr" sort={idioSort} title={hintTitle("disloc-idio-col-cur-avg-corr")} filter={<ColumnFilterButton cf={idioCf} columnKey="curAvgCorr" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-z"><SortHeader label="z" columnKey="z" sort={idioSort} title={hintTitle("disloc-idio-col-z")} filter={<ColumnFilterButton cf={idioCf} columnKey="z" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-rel-ret"><SortHeader label="Rel ret" columnKey="relRet" sort={idioSort} title={hintTitle("disloc-idio-col-rel-ret")} filter={<ColumnFilterButton cf={idioCf} columnKey="relRet" rows={baseIdio} />} /></th>
+                    <th className={thCls} data-testid="disloc-idio-col-side"><SortHeader label="Side" columnKey="side" sort={idioSort} title={hintTitle("disloc-idio-col-side")} filter={<ColumnFilterButton cf={idioCf} columnKey="side" rows={baseIdio} />} /></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1620,9 +1618,9 @@ function DislocationScanPanel({
               </table>
               {sortedIdio.length > 50 && (
                 <div className="py-2 text-center">
-                  <button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={() => setShowAll(v => !v)}>
+                  <Hinted id="disloc-show-all"><button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={() => setShowAll(v => !v)} data-testid="disloc-show-all">
                     {showAll ? "Show top 50 only" : `Show all ${sortedIdio.length} candidates`}
-                  </button>
+                  </button></Hinted>
                 </div>
               )}
             </div>
@@ -1640,19 +1638,19 @@ function DislocationScanPanel({
                 <thead>
                   <tr className="border-b border-border/40">
                     <th className={thCls}>#</th>
-                    <th className={thCls}><SortHeader label="Pair" columnKey="pair" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="pair" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="Hist ρ (D)" columnKey="histCorr" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="histCorr" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="1H ρ · z" columnKey="hZ" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="hZ" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="D ρ · z" columnKey="dZ" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="dZ" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="W ρ · z" columnKey="wZ" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="wZ" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="Gap" columnKey="zGap" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="zGap" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="Δρ 20d" columnKey="corrDelta" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="corrDelta" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="Spread z" columnKey="spreadZ" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="spreadZ" rows={baseRows} />} /></th>
-                    <th className={thCls} title="Spread mean-reverting? (Dickey-Fuller) · half-life — sort: MR pairs first, shortest half-life first"><SortHeader label="MR·HL" columnKey="mrHl" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="mrHl" rows={baseRows} />} /></th>
-                    <th className={thCls} title="Each leg's window return z-scored vs its own history — who moved? Sort: max |leg z|"><SortHeader label="Leg z A·B" columnKey="legZ" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="legZ" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="Type" columnKey="kind" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="kind" rows={baseRows} />} /></th>
-                    <th className={thCls}><SortHeader label="Spread" columnKey="spreadRet" sort={sort} filter={<ColumnFilterButton cf={pairCf} columnKey="spreadRet" rows={baseRows} />} /></th>
-                    <th className={thCls}><span className="inline-flex items-center gap-1">Trade idea<ColumnFilterButton cf={pairCf} columnKey="suggestion" rows={baseRows} /></span></th>
+                    <th className={thCls} data-testid="disloc-col-pair"><SortHeader label="Pair" columnKey="pair" sort={sort} title={hintTitle("disloc-col-pair")} filter={<ColumnFilterButton cf={pairCf} columnKey="pair" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-hist-corr"><SortHeader label="Hist ρ (D)" columnKey="histCorr" sort={sort} title={hintTitle("disloc-col-hist-corr")} filter={<ColumnFilterButton cf={pairCf} columnKey="histCorr" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-h-z"><SortHeader label="1H ρ · z" columnKey="hZ" sort={sort} title={hintTitle("disloc-col-h-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="hZ" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-d-z"><SortHeader label="D ρ · z" columnKey="dZ" sort={sort} title={hintTitle("disloc-col-d-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="dZ" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-w-z"><SortHeader label="W ρ · z" columnKey="wZ" sort={sort} title={hintTitle("disloc-col-w-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="wZ" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-z-gap"><SortHeader label="Gap" columnKey="zGap" sort={sort} title={hintTitle("disloc-col-z-gap")} filter={<ColumnFilterButton cf={pairCf} columnKey="zGap" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-corr-delta"><SortHeader label="Δρ 20d" columnKey="corrDelta" sort={sort} title={hintTitle("disloc-col-corr-delta")} filter={<ColumnFilterButton cf={pairCf} columnKey="corrDelta" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-spread-z"><SortHeader label="Spread z" columnKey="spreadZ" sort={sort} title={hintTitle("disloc-col-spread-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="spreadZ" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-mr-hl"><SortHeader label="MR·HL" columnKey="mrHl" sort={sort} title={hintTitle("disloc-col-mr-hl")} filter={<ColumnFilterButton cf={pairCf} columnKey="mrHl" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-leg-z"><SortHeader label="Leg z A·B" columnKey="legZ" sort={sort} title={hintTitle("disloc-col-leg-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="legZ" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-kind"><span className="inline-flex items-center gap-1"><SortHeader label="Type" columnKey="kind" sort={sort} title={hintTitle("disloc-col-kind")} filter={<ColumnFilterButton cf={pairCf} columnKey="kind" rows={baseRows} />} /><HintExplainer id="disloc-col-kind" side="left" /></span></th>
+                    <th className={thCls} data-testid="disloc-col-spread-ret"><SortHeader label="Spread" columnKey="spreadRet" sort={sort} title={hintTitle("disloc-col-spread-ret")} filter={<ColumnFilterButton cf={pairCf} columnKey="spreadRet" rows={baseRows} />} /></th>
+                    <th className={thCls} data-testid="disloc-col-suggestion" title={hintTitle("disloc-col-suggestion")}><span className="inline-flex items-center gap-1">Trade idea<ColumnFilterButton cf={pairCf} columnKey="suggestion" rows={baseRows} /></span></th>
                     <th className={thCls}>Action</th>
                   </tr>
                 </thead>
@@ -1707,30 +1705,27 @@ function DislocationScanPanel({
                       </td>
                       <td className="px-2 py-1">
                         <div className="flex items-center gap-1">
-                          <button
+                          <Hinted id="disloc-pin"><button
                             data-testid={`disloc-pin-${i}`}
                             className="flex items-center gap-1 px-1.5 py-0.5 text-[9px] border border-border/40 rounded hover:bg-primary/20 hover:border-primary/50 transition-colors text-muted-foreground hover:text-primary"
-                            title="Open this pair on the Pairwise tab (with TF Divergence)"
                             onClick={() => onPin(r.a, r.b)}
                           >
                             <Pin className="w-2.5 h-2.5" />Pair
-                          </button>
-                          <button
+                          </button></Hinted>
+                          <Hinted id="disloc-bt"><button
                             data-testid={`disloc-bt-${i}`}
                             className="px-1.5 py-0.5 text-[9px] border border-border/40 rounded text-muted-foreground hover:bg-primary/20 hover:border-primary/50 hover:text-primary transition-colors"
-                            title="Backtest this spread: enter |z| >= 2, exit at 0.5 - historical win rate, days to reconverge, drawdown"
                             onClick={() => setBtPair({ a: r.a, b: r.b })}
                           >
                             BT
-                          </button>
-                          <button
+                          </button></Hinted>
+                          <Hinted id="disloc-chart"><button
                             data-testid={`disloc-chart-${i}`}
                             className="px-1.5 py-0.5 text-[9px] border border-border/40 rounded text-muted-foreground hover:bg-primary/20 hover:border-primary/50 hover:text-primary transition-colors"
-                            title="In-page ratio + spread-z detail with the full indicator suite"
                             onClick={() => setDislocDetail(r)}
                           >
                             Chart
-                          </button>
+                          </button></Hinted>
                         </div>
                       </td>
                     </tr>
@@ -1739,9 +1734,9 @@ function DislocationScanPanel({
               </table>
               {sortedRows.length > 50 && (
                 <div className="py-2 text-center">
-                  <button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={() => setShowAll(v => !v)}>
+                  <Hinted id="disloc-show-all"><button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={() => setShowAll(v => !v)} data-testid="disloc-show-all">
                     {showAll ? "Show top 50 only" : `Show all ${sortedRows.length} dislocations`}
-                  </button>
+                  </button></Hinted>
                 </div>
               )}
             </div>
@@ -1754,13 +1749,13 @@ function DislocationScanPanel({
       {dislocDetail && (
         <div className="fixed inset-0 z-50 bg-background flex flex-col" data-testid="disloc-detail">
           <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0">
-            <button
+            <Hinted id="disloc-detail-back"><button
               className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent"
               onClick={() => setDislocDetail(null)}
               data-testid="disloc-detail-back"
             >
               <ChevronLeft className="w-3 h-3" /> Back
-            </button>
+            </button></Hinted>
             <div className="text-sm font-bold font-mono">{dislocDetail.a} / {dislocDetail.b}</div>
             <span
               className="text-[9px] px-1.5 py-0.5 rounded font-mono"
@@ -1768,14 +1763,13 @@ function DislocationScanPanel({
             >
               {KIND_CHIP[dislocDetail.kind].label}
             </span>
-            <button
+            <Hinted id="disloc-detail-pin"><button
               className="flex items-center gap-1 px-2 py-1 rounded border border-border/50 text-[11px] text-foreground/80 hover:text-foreground hover:bg-accent"
               onClick={() => { const d = dislocDetail; setDislocDetail(null); onPin(d.a, d.b); }}
-              title="Open this pair on the Pairwise tab (with TF Divergence)"
               data-testid="disloc-detail-pin"
             >
               <Pin className="w-3 h-3" /> Pairwise
-            </button>
+            </button></Hinted>
             <div className="flex items-center gap-2 ml-auto font-mono text-[10px]">
               {dislocDetailData?.ratio.length ? (
                 <span className="border border-border/30 rounded px-2 py-1">
@@ -1931,11 +1925,14 @@ function BasketSelect({
   value,
   onChange,
   testId = "corr-basket-select",
+  hint,
 }: {
   baskets: Basket[];
   value: string;
   onChange: (id: string) => void;
   testId?: string;
+  /** Hover hint; falls back to the catalog entry for `testId`, then the generic scope text. */
+  hint?: Hint;
 }) {
   const [open, setOpen] = useState(false);
   const userBaskets = useMemo(() => baskets.filter((b) => !isAutoBasketId(b.id)), [baskets]);
@@ -1959,12 +1956,12 @@ function BasketSelect({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+      <Hinted id={testId} hint={hint ?? getHint(testId) ?? CORR_PARTS["basket-scope"]} className="w-full"><PopoverTrigger asChild>
         <Button variant="outline" size="sm" className="w-full h-7 justify-between px-2 text-[11px] font-mono" data-testid={testId}>
           <span className="truncate">{selected ? `${selected.name} (${selected.tickers.length})` : "Pick a basket…"}</span>
           <ChevronsUpDown className="w-3 h-3 ml-1 opacity-50 flex-shrink-0" />
         </Button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent className="w-auto min-w-[340px] max-w-[520px] p-0" align="start">
         <Command>
           <CommandInput placeholder="Search baskets..." className="h-8 text-xs" />
@@ -2047,12 +2044,12 @@ function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: 
       <table className="w-full border-collapse">
         <thead>
           <tr className="border-b border-border/40 text-[9px] uppercase text-muted-foreground">
-            <th className="text-left py-1 pr-2">TF</th>
-            <th className="text-right py-1 px-2">Current ρ</th>
-            <th className="text-right py-1 px-2">Hist μ ± σ</th>
-            <th className="text-right py-1 px-2">Z</th>
-            <th className="text-right py-1 px-2">Pctile</th>
-            <th className="text-right py-1 pl-2">Status</th>
+            <th className="text-left py-1 pr-2" data-testid="corr-tfdiv-col-tf" title={hintTitle("corr-tfdiv-col-tf")}>TF</th>
+            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-current" title={hintTitle("corr-tfdiv-col-current")}>Current ρ</th>
+            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-hist" title={hintTitle("corr-tfdiv-col-hist")}>Hist μ ± σ</th>
+            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-z" title={hintTitle("corr-tfdiv-col-z")}>Z</th>
+            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-pctile" title={hintTitle("corr-tfdiv-col-pctile")}>Pctile</th>
+            <th className="text-right py-1 pl-2" data-testid="corr-tfdiv-col-status" title={hintTitle("corr-tfdiv-col-status")}>Status</th>
           </tr>
         </thead>
         <tbody>
@@ -2642,13 +2639,13 @@ function CanvasChartWrapper({
         </span>
         <div className="flex-1" />
         {headerRight}
-        <button
+        <Hinted id="corr-pane-maximize"><button
           className="text-muted-foreground/60 hover:text-muted-foreground p-0.5"
           onClick={(e) => { e.stopPropagation(); onMaximize(isMaximized ? null : chartId); }}
-          title={isMaximized ? "Restore" : "Maximize"}
+          data-testid={`corr-pane-maximize-${chartId}`}
         >
           {isMaximized ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-        </button>
+        </button></Hinted>
       </div>
       <div ref={containerRef} className="flex-1 min-h-0 overflow-hidden">
         {/* Key on measured size so canvas children redraw on any resize */}
@@ -2664,11 +2661,14 @@ function TickerClassSelect({
   onChange,
   tickers,
   testId,
+  hint,
 }: {
   value: string;
   onChange: (ticker: string) => void;
   tickers: TickerMeta[];
   testId: string;
+  /** Hover hint; falls back to the catalog entry for `testId`, then the generic picker text. */
+  hint?: Hint;
 }) {
   const [open, setOpen] = useState(false);
   const [classFilters, setClassFilters] = useState<ClassFilters>(() => emptyClassFilters());
@@ -2701,7 +2701,7 @@ function TickerClassSelect({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+      <Hinted id={testId} hint={hint ?? getHint(testId) ?? CORR_PARTS["ticker-select"]} className="w-full"><PopoverTrigger asChild>
         <Button variant="outline" size="sm" className="w-full h-7 justify-between px-2 text-[11px] font-mono" data-testid={testId}>
           <span className="truncate">{value || "Select ticker"}</span>
           <span className="flex items-center gap-1 flex-shrink-0 ml-1">
@@ -2709,7 +2709,7 @@ function TickerClassSelect({
             <ChevronsUpDown className="w-3 h-3 opacity-50" />
           </span>
         </Button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent className="w-auto min-w-[340px] max-w-[560px] p-0" align="start">
         {/* Classification chips — same carousel filters as the Charts-tab ticker selector */}
         {(() => {
@@ -2728,14 +2728,14 @@ function TickerClassSelect({
                 />
               ))}
               {anyActive && (
-                <button
+                <Hinted id={`${testId}-filter-clear`} hint={CORR_PARTS["leg-ticker-filter-clear"]}><button
                   onClick={() => setClassFilters(emptyClassFilters())}
                   className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-destructive"
                   data-testid={`${testId}-filter-clear`}
                 >
                   <X className="w-2.5 h-2.5" />
                   Clear
-                </button>
+                </button></Hinted>
               )}
             </div>
           );
@@ -2764,7 +2764,7 @@ function TickerClassSelect({
           </CommandList>
         </Command>
         <div className="border-t border-border/30 p-1.5">
-          <Input
+          <Hinted id={`${testId}-custom`} hint={CORR_PARTS["leg-ticker-custom"]}><Input
             className="h-6 text-[11px] font-mono"
             placeholder="Custom ticker (e.g. LMT) — press Enter"
             value={customTicker}
@@ -2777,7 +2777,7 @@ function TickerClassSelect({
               }
             }}
             data-testid={`${testId}-custom`}
-          />
+          /></Hinted>
         </div>
       </PopoverContent>
     </Popover>
@@ -2805,9 +2805,9 @@ function TransformControl({
           onChange({ kind: v as LegTransform["kind"], period: value && value.kind === v ? value.period : def.defaultPeriod });
         }}
       >
-        <SelectTrigger className="h-6 text-[11px] flex-1" data-testid={testId}>
+        <Hinted id={testId} hint={getHint(testId) ?? CORR_PARTS["leg-transform"]} className="flex-1"><SelectTrigger className="h-6 text-[11px] flex-1" data-testid={testId}>
           <SelectValue />
-        </SelectTrigger>
+        </SelectTrigger></Hinted>
         <SelectContent>
           {TRANSFORM_KINDS.map((k) => (
             <SelectItem key={k.value} value={k.value}>{k.label}</SelectItem>
@@ -2816,7 +2816,7 @@ function TransformControl({
       </Select>
       {value && (
         <>
-          <Input
+          <Hinted id={`${testId}-period`} hint={CORR_PARTS["transform-period"]}><Input
             type="number"
             min={2}
             max={500}
@@ -2827,7 +2827,7 @@ function TransformControl({
             }}
             className="h-6 w-[60px] text-[11px] font-mono px-1.5"
             data-testid={`${testId}-period`}
-          />
+          /></Hinted>
           <span className="text-[9px] text-muted-foreground">bars</span>
         </>
       )}
@@ -2851,9 +2851,9 @@ function LagControl({
   return (
     <div className="space-y-1">
       <div className="flex items-center gap-1">
-        <Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
-          onClick={() => onChange(String(num - 1))} data-testid={`${testId}-dec`}>−</Button>
-        <Input
+        <Hinted id={`${testId}-dec`} hint={CORR_PARTS["lag-dec"]}><Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
+          onClick={() => onChange(String(num - 1))} data-testid={`${testId}-dec`}>−</Button></Hinted>
+        <Hinted id={testId} hint={getHint(testId) ?? { does: hint }}><Input
           type="number"
           min={-250}
           max={250}
@@ -2861,12 +2861,12 @@ function LagControl({
           onChange={(e) => onChange(e.target.value)}
           className="h-6 w-[70px] text-[11px] font-mono px-1.5 text-center"
           data-testid={testId}
-        />
-        <Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
-          onClick={() => onChange(String(num + 1))} data-testid={`${testId}-inc`}>+</Button>
+        /></Hinted>
+        <Hinted id={`${testId}-inc`} hint={CORR_PARTS["lag-inc"]}><Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
+          onClick={() => onChange(String(num + 1))} data-testid={`${testId}-inc`}>+</Button></Hinted>
         {num !== 0 && (
-          <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px]"
-            onClick={() => onChange("0")} data-testid={`${testId}-reset`}>reset</Button>
+          <Hinted id={`${testId}-reset`} hint={CORR_PARTS["lag-reset"]}><Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px]"
+            onClick={() => onChange("0")} data-testid={`${testId}-reset`}>reset</Button></Hinted>
         )}
       </div>
       <div className="text-[9px] text-muted-foreground leading-snug">{hint}</div>
@@ -2950,7 +2950,7 @@ function SeriesPicker({
     <div className="space-y-1">
       <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">{label}</div>
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
+        <Hinted id={testId} hint={getHint(testId) ?? CORR_PARTS["leg-trigger"]} className="w-full"><PopoverTrigger asChild>
           <Button
             variant="outline"
             size="sm"
@@ -2960,28 +2960,30 @@ function SeriesPicker({
             <span className="truncate">{value ? legLabel(value, transform) : "Select series..."}</span>
             <ChevronsUpDown className="w-3 h-3 ml-1 opacity-50 flex-shrink-0" />
           </Button>
-        </PopoverTrigger>
+        </PopoverTrigger></Hinted>
         <PopoverContent className="w-[380px] p-2 space-y-2" align="start">
           {/* Source type toggle */}
           <div className="flex gap-1">
-            <Button
+            <Hinted id={`${testId}-source-stock`} hint={CORR_PARTS["leg-source-stock"]} className="flex-1"><Button
               variant={sourceType === "stock" ? "default" : "secondary"}
               size="sm"
               className="flex-1 h-6 text-[10px]"
               onClick={() => { setSourceType("stock"); setMetric("close"); }}
+              data-testid={`${testId}-source-stock`}
             >
               <TrendingUp className="w-3 h-3 mr-1" /> Stock
-            </Button>
-            <Button
+            </Button></Hinted>
+            <Hinted id={`${testId}-source-macro`} hint={CORR_PARTS["leg-source-macro"]} className="flex-1"><Button
               variant={sourceType === "macro" ? "default" : "secondary"}
               size="sm"
               className="flex-1 h-6 text-[10px]"
               onClick={() => { setSourceType("macro"); setMetric(""); }}
+              data-testid={`${testId}-source-macro`}
             >
               <Activity className="w-3 h-3 mr-1" /> Macro
-            </Button>
+            </Button></Hinted>
             {baskets && (
-              <Button
+              <Hinted id={`${testId}-source-basket`} hint={CORR_PARTS["leg-source-basket"]} className="flex-1"><Button
                 variant={sourceType === "basket" ? "default" : "secondary"}
                 size="sm"
                 className="flex-1 h-6 text-[10px]"
@@ -2989,7 +2991,7 @@ function SeriesPicker({
                 data-testid={`${testId}-source-basket`}
               >
                 <Star className="w-3 h-3 mr-1" /> Basket
-              </Button>
+              </Button></Hinted>
             )}
           </div>
 
@@ -3001,6 +3003,7 @@ function SeriesPicker({
                 onChange={setTicker}
                 tickers={tickers}
                 testId={`${testId}-ticker`}
+                hint={CORR_PARTS["leg-ticker"]}
               />
               {/* App-wide searchable picker, scoped to what this name has current data for */}
               <MetricPicker
@@ -3021,6 +3024,7 @@ function SeriesPicker({
                 value={basketId}
                 onChange={setBasketId}
                 testId={`${testId}-basket`}
+                hint={CORR_PARTS["leg-basket"]}
               />
               <div className="text-[9px] text-muted-foreground leading-snug">
                 Correlates the basket's weighted aggregate price (close-only — no metric picker).
@@ -3064,9 +3068,9 @@ function SeriesPicker({
                   const def = TRANSFORM_KINDS.find((k) => k.value === v);
                   if (def && v !== "none") setTPeriod(String(def.defaultPeriod));
                 }}>
-                  <SelectTrigger className="h-6 text-[11px] flex-1" data-testid={`${testId}-transform`}>
+                  <Hinted id={`${testId}-transform`} hint={CORR_PARTS["leg-transform"]} className="flex-1"><SelectTrigger className="h-6 text-[11px] flex-1" data-testid={`${testId}-transform`}>
                     <SelectValue />
-                  </SelectTrigger>
+                  </SelectTrigger></Hinted>
                   <SelectContent>
                     {TRANSFORM_KINDS.map((k) => (
                       <SelectItem key={k.value} value={k.value}>{k.label}</SelectItem>
@@ -3075,7 +3079,7 @@ function SeriesPicker({
                 </Select>
                 {tKind !== "none" && (
                   <>
-                    <Input
+                    <Hinted id={`${testId}-transform-period`} hint={CORR_PARTS["leg-transform-period"]}><Input
                       type="number"
                       min={2}
                       max={500}
@@ -3083,7 +3087,7 @@ function SeriesPicker({
                       onChange={(e) => setTPeriod(e.target.value)}
                       className="h-6 w-[60px] text-[11px] font-mono px-1.5"
                       data-testid={`${testId}-transform-period`}
-                    />
+                    /></Hinted>
                     <span className="text-[9px] text-muted-foreground">bars</span>
                   </>
                 )}
@@ -3096,7 +3100,7 @@ function SeriesPicker({
             </div>
           )}
 
-          <Button size="sm" className="w-full h-6 text-[10px]" onClick={handleApply} data-testid={`${testId}-apply`}>Apply</Button>
+          <Hinted id={`${testId}-apply`} hint={CORR_PARTS["leg-apply"]} className="w-full"><Button size="sm" className="w-full h-6 text-[10px]" onClick={handleApply} data-testid={`${testId}-apply`}>Apply</Button></Hinted>
         </PopoverContent>
       </Popover>
     </div>
@@ -3812,43 +3816,40 @@ export default function Correlation() {
       {/* Sidebar — collapsible + drag-resizable */}
       {sidebarCollapsed ? (
         <div className="w-7 border-r border-border bg-card flex flex-col items-center pt-2 flex-shrink-0">
-          <button
+          <Hinted id="corr-sidebar-expand" side="right"><button
             onClick={() => setSidebarCollapsed(false)}
             className="p-1 text-muted-foreground hover:text-foreground"
             data-testid="corr-sidebar-expand"
-            title="Expand sidebar"
           >
             <ChevronRight className="w-4 h-4" />
-          </button>
+          </button></Hinted>
         </div>
       ) : (
       <div className="relative border-r border-border bg-card flex flex-col flex-shrink-0 min-h-0" style={{ width: sidebarWidth }}>
         {/* Drag handle on the right edge (double-click resets) */}
-        <div
+        <Hinted id="corr-sidebar-handle" side="right"><div
           onPointerDown={startSidebarDrag}
           onDoubleClick={() => setSidebarWidth(250)}
-          title="Drag to resize · double-click to reset"
           className="group absolute inset-y-0 right-0 z-30 w-2 cursor-col-resize touch-none select-none"
           data-testid="corr-sidebar-handle"
         >
           <span className="absolute inset-y-0 right-0 w-px bg-transparent transition-colors group-hover:bg-primary/60" />
-        </div>
+        </div></Hinted>
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
         {/* Collapse control */}
         <div className="flex items-center justify-end px-1 pt-1 -mb-1.5">
-          <button
+          <Hinted id="corr-sidebar-collapse"><button
             onClick={() => setSidebarCollapsed(true)}
             className="p-0.5 text-muted-foreground/60 hover:text-foreground"
             data-testid="corr-sidebar-collapse"
-            title="Collapse sidebar"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
-          </button>
+          </button></Hinted>
         </div>
         {/* Tab toggle */}
         <div className="px-2 py-2 border-b border-border">
           <div className="grid grid-cols-2 gap-0.5">
-            <Button
+            <Hinted id="tab-pairwise"><Button
               variant={activeTab === "pairwise" ? "default" : "secondary"}
               size="sm"
               className="h-7 text-[10px] px-1.5 w-full"
@@ -3856,8 +3857,8 @@ export default function Correlation() {
               data-testid="tab-pairwise"
             >
               <BarChart3 className="w-3 h-3 mr-0.5" /> Pair
-            </Button>
-            <Button
+            </Button></Hinted>
+            <Hinted id="tab-matrix"><Button
               variant={activeTab === "matrix" ? "default" : "secondary"}
               size="sm"
               className="h-7 text-[10px] px-1.5 w-full"
@@ -3865,8 +3866,8 @@ export default function Correlation() {
               data-testid="tab-matrix"
             >
               <Grid3X3 className="w-3 h-3 mr-0.5" /> Matrix
-            </Button>
-            <Button
+            </Button></Hinted>
+            <Hinted id="tab-drivers"><Button
               variant={activeTab === "drivers" ? "default" : "secondary"}
               size="sm"
               className="h-7 text-[10px] px-1.5 w-full"
@@ -3874,8 +3875,8 @@ export default function Correlation() {
               data-testid="tab-drivers"
             >
               <Zap className="w-3 h-3 mr-0.5" /> Drivers
-            </Button>
-            <Button
+            </Button></Hinted>
+            <Hinted id="tab-dislocations"><Button
               variant={activeTab === "dislocations" ? "default" : "secondary"}
               size="sm"
               className="h-7 text-[10px] px-1.5 w-full"
@@ -3883,7 +3884,7 @@ export default function Correlation() {
               data-testid="tab-dislocations"
             >
               <Radar className="w-3 h-3 mr-0.5" /> Disloc
-            </Button>
+            </Button></Hinted>
           </div>
           <GridProminenceToggle className="mt-1.5" />
         </div>
@@ -3932,14 +3933,13 @@ export default function Correlation() {
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Frequency</div>
               <div className="flex gap-0.5">
                 {CORR_FREQS.map(f => (
-                  <button
-                    key={f.value}
+                  <Hinted key={f.value} id={`corr-freq-${f.value}`} className="flex-1"><button
                     onClick={() => setCorrFreq(f.value)}
                     className={`flex-1 px-2 py-1 text-[10px] font-mono rounded border transition-colors ${corrFreq === f.value ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                     data-testid={`corr-freq-${f.value}`}
                   >
                     {f.label}
-                  </button>
+                  </button></Hinted>
                 ))}
               </div>
               {corrFreq === "hourly" && (
@@ -3986,13 +3986,13 @@ export default function Correlation() {
             />
 
             <div className="space-y-1">
-              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                Correlation Mode
+              <div className="flex items-center gap-1 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
+                Correlation Mode<HintExplainer id="corr-mode" />
               </div>
               <Select value={corrMode} onValueChange={setCorrMode}>
-                <SelectTrigger className="h-6 text-[11px]" data-testid="corr-mode">
+                <Hinted id="corr-mode"><SelectTrigger className="h-6 text-[11px]" data-testid="corr-mode">
                   <SelectValue />
-                </SelectTrigger>
+                </SelectTrigger></Hinted>
                 <SelectContent>
                   <SelectItem value="returns">Log Returns</SelectItem>
                   <SelectItem value="changes">Simple Changes</SelectItem>
@@ -4015,9 +4015,9 @@ export default function Correlation() {
                 Lag (bars)
               </div>
               <div className="flex items-center gap-1">
-                <Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
-                  onClick={() => setCorrLag(String(corrLagNum - 1))} data-testid="corr-lag-dec">−</Button>
-                <Input
+                <Hinted id="corr-lag-dec"><Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
+                  onClick={() => setCorrLag(String(corrLagNum - 1))} data-testid="corr-lag-dec">−</Button></Hinted>
+                <Hinted id="corr-lag-input"><Input
                   type="number"
                   min={-500}
                   max={500}
@@ -4025,12 +4025,12 @@ export default function Correlation() {
                   onChange={(e) => setCorrLag(e.target.value)}
                   className="h-6 w-[70px] text-[11px] font-mono px-1.5 text-center"
                   data-testid="corr-lag-input"
-                />
-                <Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
-                  onClick={() => setCorrLag(String(corrLagNum + 1))} data-testid="corr-lag-inc">+</Button>
+                /></Hinted>
+                <Hinted id="corr-lag-inc"><Button variant="outline" size="sm" className="h-6 w-6 p-0 text-[12px]"
+                  onClick={() => setCorrLag(String(corrLagNum + 1))} data-testid="corr-lag-inc">+</Button></Hinted>
                 {corrLagNum !== 0 && (
-                  <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px]"
-                    onClick={() => setCorrLag("0")} data-testid="corr-lag-reset">reset</Button>
+                  <Hinted id="corr-lag-reset"><Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px]"
+                    onClick={() => setCorrLag("0")} data-testid="corr-lag-reset">reset</Button></Hinted>
                 )}
               </div>
               <div className="text-[9px] text-muted-foreground leading-snug">
@@ -4045,7 +4045,7 @@ export default function Correlation() {
                 Plots
               </div>
               {CHART_KEYS.map(key => (
-                <label key={key} className="flex items-center gap-2 cursor-pointer group">
+                <Hinted key={key} id={`toggle-corr-chart-${key}`} side="right"><label className="flex items-center gap-2 cursor-pointer group">
                   <Checkbox
                     checked={visibleCorrCharts.has(key)}
                     onCheckedChange={() => toggleCorrChart(key)}
@@ -4053,7 +4053,7 @@ export default function Correlation() {
                     data-testid={`toggle-corr-chart-${key}`}
                   />
                   <span className="text-[11px]">{CHART_LABELS[key]}</span>
-                </label>
+                </label></Hinted>
               ))}
             </div>
 
@@ -4062,7 +4062,7 @@ export default function Correlation() {
                 Rolling Windows
               </div>
               {ROLLING_WINDOWS.map(w => (
-                <label key={w} className="flex items-center gap-2 cursor-pointer group">
+                <Hinted key={w} id="corr-window" side="right"><label className="flex items-center gap-2 cursor-pointer group">
                   <Checkbox
                     checked={visibleWindows.has(w)}
                     onCheckedChange={() => toggleWindow(w)}
@@ -4073,18 +4073,18 @@ export default function Correlation() {
                     <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: MULTI_WINDOW_COLORS[w] }} />
                     {rollingWindowLabel(w, corrFreq)}
                   </span>
-                </label>
+                </label></Hinted>
               ))}
               {/* Custom rolling window */}
               <div className="flex items-center gap-2">
-                <Checkbox
+                <Hinted id="corr-window-custom"><Checkbox
                   checked={customWindowOn}
                   onCheckedChange={() => setCustomWindowOn(v => !v)}
                   className="h-3.5 w-3.5"
                   data-testid="corr-window-custom"
-                />
+                /></Hinted>
                 <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: CUSTOM_WINDOW_COLOR }} />
-                <Input
+                <Hinted id="corr-window-custom-input"><Input
                   type="number"
                   min={5}
                   max={2520}
@@ -4092,7 +4092,7 @@ export default function Correlation() {
                   onChange={(e) => setCustomWindow(e.target.value)}
                   className="h-6 w-[70px] text-[11px] font-mono px-1.5"
                   data-testid="corr-window-custom-input"
-                />
+                /></Hinted>
                 <span className="text-[10px] text-muted-foreground">bars (custom)</span>
               </div>
               {customWindowOn && !customValid && (
@@ -4112,11 +4112,12 @@ export default function Correlation() {
                   { label: "EQR vs Starts", a: "EQR:close", b: "MACRO:HOUST5F" },
                   { label: "PSA vs CPI", a: "PSA:close", b: "MACRO:CPIAUCSL" },
                 ].map(p => (
-                  <Button key={p.label} variant="ghost" size="sm"
+                  <Hinted key={p.label} id="corr-quick-pair"><Button variant="ghost" size="sm"
                     className="h-5 px-2 text-[10px]"
-                    onClick={() => { setSpecA(p.a); setSpecB(p.b); }}>
+                    onClick={() => { setSpecA(p.a); setSpecB(p.b); }}
+                    data-testid={`corr-quick-pair-${p.label.replace(/\s+/g, "-")}`}>
                     {p.label}
-                  </Button>
+                  </Button></Hinted>
                 ))}
               </div>
             </div>
@@ -4125,18 +4126,18 @@ export default function Correlation() {
             <div className="space-y-1.5">
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Templates</div>
               <div className="flex items-center gap-1">
-                <Input
+                <Hinted id="corr-template-name"><Input
                   value={templateName}
                   onChange={(e) => setTemplateName(e.target.value)}
                   placeholder="Template name…"
                   className="h-6 text-[11px] flex-1 px-1.5"
                   data-testid="corr-template-name"
                   onKeyDown={(e) => { if (e.key === "Enter") saveCurrentTemplate(); }}
-                />
-                <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]"
+                /></Hinted>
+                <Hinted id="corr-template-save"><Button variant="outline" size="sm" className="h-6 px-2 text-[10px]"
                   onClick={saveCurrentTemplate} data-testid="corr-template-save">
                   Save
-                </Button>
+                </Button></Hinted>
               </div>
               {pairTemplates.length === 0 ? (
                 <div className="text-[9px] text-muted-foreground leading-snug">
@@ -4147,34 +4148,33 @@ export default function Correlation() {
                 <div className="space-y-0.5">
                   {pairTemplates.map((t) => (
                     <div key={t.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
-                      <button
+                      <Hinted id={`corr-template-apply-${t.name.replace(/\s+/g, "-")}`} hint={corrHint("corr-template-apply", { read: `${t.macroA ?? t.metricA ?? "?"} vs ${t.macroB ?? t.metricB ?? "?"} · ${t.corrMode}/${t.corrFreq}${parseInt(t.corrLag) ? ` · lag ${t.corrLag}` : ""}` })}><button
                         className="flex-1 text-left truncate hover:text-primary font-mono"
                         onClick={() => applyPairTemplate(t)}
                         data-testid={`corr-template-apply-${t.name.replace(/\s+/g, "-")}`}
-                        title={`Apply: ${t.macroA ?? t.metricA ?? "?"} vs ${t.macroB ?? t.metricB ?? "?"} · ${t.corrMode}/${t.corrFreq}${parseInt(t.corrLag) ? ` · lag ${t.corrLag}` : ""}`}
                       >
                         {t.name}
-                      </button>
+                      </button></Hinted>
                       <span className="text-[9px] text-muted-foreground/50 truncate max-w-[90px]">
                         {(t.macroA ?? t.metricA ?? "?")}/{(t.macroB ?? t.metricB ?? "?")}
                       </span>
-                      <button
+                      <Hinted id="corr-template-delete"><button
                         className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                         onClick={() => deletePairTemplate(t.id)}
                         data-testid={`corr-template-delete-${t.name.replace(/\s+/g, "-")}`}
                       >
                         ×
-                      </button>
+                      </button></Hinted>
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            <Button variant="outline" size="sm" className="w-full h-7 text-xs gap-1.5"
-              onClick={exportPairwiseCSV} disabled={!pairwise}>
+            <Hinted id="corr-export-csv" className="w-full"><Button variant="outline" size="sm" className="w-full h-7 text-xs gap-1.5"
+              onClick={exportPairwiseCSV} disabled={!pairwise} data-testid="corr-export-csv">
               <Download className="w-3 h-3" /> Export CSV
-            </Button>
+            </Button></Hinted>
           </div>
         ) : activeTab === "matrix" ? (
           <div className="p-3 space-y-3 flex-1 overflow-y-auto">
@@ -4182,27 +4182,27 @@ export default function Correlation() {
             <div className="space-y-1">
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Scope</div>
               <div className="flex gap-0.5">
-                <button
+                <Hinted id="uni-scope-universe" className="flex-1"><button
                   onClick={() => setUniScope("universe")}
                   className={`flex-1 px-2 py-1 text-[10px] font-mono rounded border transition-colors ${uniScope === "universe" ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                   data-testid="uni-scope-universe"
                 >
                   Universe
-                </button>
-                <button
+                </button></Hinted>
+                <Hinted id="uni-scope-basket" className="flex-1"><button
                   onClick={() => setUniScope("basket")}
                   className={`flex-1 px-2 py-1 text-[10px] font-mono rounded border transition-colors ${uniScope === "basket" ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                   data-testid="uni-scope-basket"
                 >
                   Basket
-                </button>
-                <button
+                </button></Hinted>
+                <Hinted id="uni-scope-custom" className="flex-1"><button
                   onClick={() => setUniScope("custom")}
                   className={`flex-1 px-2 py-1 text-[10px] font-mono rounded border transition-colors ${uniScope === "custom" ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                   data-testid="uni-scope-custom"
                 >
                   Custom
-                </button>
+                </button></Hinted>
               </div>
               {uniScope === "basket" && (
                 <>
@@ -4221,26 +4221,26 @@ export default function Correlation() {
                   Matrix Series ({matrixSpecs.length})
                 </div>
                 {matrixSpecs.length > 0 && (
-                  <button
+                  <Hinted id="matrix-clear"><button
                     className="text-[9px] text-muted-foreground hover:text-destructive"
                     onClick={() => setMatrixSpecs([])}
                     data-testid="matrix-clear"
-                    title="Remove all series (start a new list)"
                   >
                     Clear
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
               <div className="space-y-0.5 max-h-[200px] overflow-y-auto">
                 {matrixSpecs.map(spec => (
                   <div key={spec} className="flex items-center gap-1 px-1 py-0.5 rounded text-[11px] hover:bg-accent group">
                     <span className="truncate flex-1 font-mono">{formatSpec(spec)}</span>
-                    <button
+                    <Hinted id="matrix-remove"><button
                       className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                       onClick={() => removeMatrixSpec(spec)}
+                      data-testid={`matrix-remove-${spec}`}
                     >
                       ×
-                    </button>
+                    </button></Hinted>
                   </div>
                 ))}
               </div>
@@ -4275,20 +4275,19 @@ export default function Correlation() {
             <div className="space-y-1.5">
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">My Lists</div>
               <div className="flex items-center gap-1">
-                <Input
+                <Hinted id="matrix-list-name"><Input
                   value={matrixListName}
                   onChange={(e) => setMatrixListName(e.target.value)}
                   placeholder="List name…"
                   className="h-6 text-[11px] flex-1 px-1.5"
                   data-testid="matrix-list-name"
                   onKeyDown={(e) => { if (e.key === "Enter") saveMatrixList(); }}
-                />
-                <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]"
+                /></Hinted>
+                <Hinted id="matrix-list-save"><Button variant="outline" size="sm" className="h-6 px-2 text-[10px]"
                   onClick={saveMatrixList} disabled={matrixSpecs.length === 0}
-                  data-testid="matrix-list-save"
-                  title="Save the current series as a named list (an existing name is overwritten)">
+                  data-testid="matrix-list-save">
                   Save
-                </Button>
+                </Button></Hinted>
               </div>
               {matrixLists.length === 0 ? (
                 <div className="text-[9px] text-muted-foreground leading-snug">
@@ -4300,32 +4299,29 @@ export default function Correlation() {
                     const slug = l.name.replace(/\s+/g, "-");
                     return (
                       <div key={l.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
-                        <button
+                        <Hinted id={`matrix-list-load-${slug}`} hint={corrHint("matrix-list-load", { read: l.specs.map(formatSpec).join(", ") })}><button
                           className="flex-1 text-left truncate hover:text-primary font-mono"
                           onClick={() => setMatrixSpecs([...l.specs])}
                           data-testid={`matrix-list-load-${slug}`}
-                          title={`Load: ${l.specs.map(formatSpec).join(", ")}`}
                         >
                           {l.name}
-                        </button>
+                        </button></Hinted>
                         <span className="text-[9px] text-muted-foreground/50">{l.specs.length}</span>
-                        <button
+                        <Hinted id="matrix-list-update"><button
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-[9px] text-muted-foreground hover:text-primary"
                           onClick={() => persistMatrixLists(matrixLists.map((x) => (x.id === l.id ? { ...x, specs: [...matrixSpecs] } : x)))}
                           disabled={matrixSpecs.length === 0}
                           data-testid={`matrix-list-update-${slug}`}
-                          title="Overwrite this list with the current series"
                         >
                           ↻
-                        </button>
-                        <button
+                        </button></Hinted>
+                        <Hinted id="matrix-list-delete"><button
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                           onClick={() => deleteMatrixList(l.id)}
                           data-testid={`matrix-list-delete-${slug}`}
-                          title="Delete list"
                         >
                           ×
-                        </button>
+                        </button></Hinted>
                       </div>
                     );
                   })}
@@ -4343,11 +4339,12 @@ export default function Correlation() {
                   { label: "REITs + Macro", specs: ["SPG:close", "O:close", "PLD:close", "MACRO:DGS10", "MACRO:VIXCLS", "MACRO:CPIAUCSL", "MACRO:UNRATE"] },
                   { label: "Net Lease", specs: ["O:close", "NNN:close", "EPRT:close", "ADC:close", "MACRO:DGS10"] },
                 ].map(p => (
-                  <Button key={p.label} variant="ghost" size="sm"
+                  <Hinted key={p.label} id="matrix-preset"><Button variant="ghost" size="sm"
                     className="h-5 px-2 text-[10px]"
-                    onClick={() => setMatrixSpecs(p.specs)}>
+                    onClick={() => setMatrixSpecs(p.specs)}
+                    data-testid={`matrix-preset-${p.label.replace(/\s+/g, "-")}`}>
                     {p.label}
-                  </Button>
+                  </Button></Hinted>
                 ))}
               </div>
             </div>
@@ -4385,13 +4382,13 @@ export default function Correlation() {
               <div className="flex items-center justify-between">
                 <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Filters</div>
                 {uniLocalFiltersActive && (
-                  <button
+                  <Hinted id="uni-corr-filter-clear"><button
                     onClick={clearUniLocalFilters}
                     className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-destructive"
                     data-testid="uni-corr-filter-clear"
                   >
                     <X className="w-2.5 h-2.5" /> Clear
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
               <div className="flex flex-wrap gap-1">
@@ -4438,11 +4435,11 @@ export default function Correlation() {
             )}
 
             <div className="space-y-1">
-              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Mode</div>
+              <div className="flex items-center gap-1 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Mode<HintExplainer id="corr-mode" /></div>
               <Select value={uniMode} onValueChange={setUniMode}>
-                <SelectTrigger className="h-6 text-[11px]" data-testid="uni-corr-mode">
+                <Hinted id="uni-corr-mode"><SelectTrigger className="h-6 text-[11px]" data-testid="uni-corr-mode">
                   <SelectValue />
-                </SelectTrigger>
+                </SelectTrigger></Hinted>
                 <SelectContent>
                   <SelectItem value="returns">Log Returns</SelectItem>
                   <SelectItem value="changes">Simple Changes</SelectItem>
@@ -4454,9 +4451,9 @@ export default function Correlation() {
             <div className="space-y-1">
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Lookback</div>
               <Select value={uniWindow} onValueChange={setUniWindow}>
-                <SelectTrigger className="h-6 text-[11px]" data-testid="uni-corr-window">
+                <Hinted id="uni-corr-window"><SelectTrigger className="h-6 text-[11px]" data-testid="uni-corr-window">
                   <SelectValue />
-                </SelectTrigger>
+                </SelectTrigger></Hinted>
                 <SelectContent>
                   <SelectItem value="30">30 days</SelectItem>
                   <SelectItem value="60">60 days</SelectItem>
@@ -4469,7 +4466,7 @@ export default function Correlation() {
               </Select>
               {uniWindow === "custom" && (
                 <div className="flex items-center gap-1.5">
-                  <Input
+                  <Hinted id="uni-corr-window-custom"><Input
                     type="number"
                     min={20}
                     max={5000}
@@ -4477,7 +4474,7 @@ export default function Correlation() {
                     onChange={(e) => setUniCustomWindow(e.target.value)}
                     className="h-6 w-[80px] text-[11px] font-mono px-1.5"
                     data-testid="uni-corr-window-custom"
-                  />
+                  /></Hinted>
                   <span className="text-[10px] text-muted-foreground">trading days</span>
                 </div>
               )}
@@ -4518,10 +4515,10 @@ export default function Correlation() {
             </div>
             )}
 
-            <Button variant="outline" size="sm" className="w-full h-7 text-xs gap-1.5"
-              onClick={exportUniMatrixCSV} disabled={!uniMatrixData}>
+            <Hinted id="uni-export-csv" className="w-full"><Button variant="outline" size="sm" className="w-full h-7 text-xs gap-1.5"
+              onClick={exportUniMatrixCSV} disabled={!uniMatrixData} data-testid="uni-export-csv">
               <Download className="w-3 h-3" /> Export CSV
-            </Button>
+            </Button></Hinted>
           </div>
         ) : null}
         </div>
@@ -4586,14 +4583,14 @@ function MethodologyPanel({ mode }: { mode: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="border border-border/30 rounded bg-card/20">
-      <button
+      <Hinted id="methodology-toggle" side="top"><button
         className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-muted/30 transition-colors"
         onClick={() => setOpen(!open)}
         data-testid="methodology-toggle"
       >
         {open ? <ChevronDown className="w-3 h-3 text-muted-foreground" /> : <ChevronRight className="w-3 h-3 text-muted-foreground" />}
         <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Methodology &amp; Interpretation Guide</span>
-      </button>
+      </button></Hinted>
       {open && (
         <div className="px-3 pb-3 space-y-3 text-[11px] text-muted-foreground leading-relaxed">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -5032,8 +5029,7 @@ function PairwiseView({
           </span>
         )}
         {hasPacf && (["acf", "pacf"] as const).map((m) => (
-          <button
-            key={m}
+          <Hinted key={m} id={`acf-mode-${m}`}><button
             onClick={(e) => { e.stopPropagation(); setAcfMode(m); }}
             className={`px-1.5 py-0.5 rounded text-[9px] font-mono uppercase border ${
               acfMode === m
@@ -5043,7 +5039,7 @@ function PairwiseView({
             data-testid={`acf-mode-${m}`}
           >
             {m}
-          </button>
+          </button></Hinted>
         ))}
       </div>
     );
@@ -5286,8 +5282,7 @@ function PairwiseView({
             windows leave history off-screen so the panes can pan/scroll. */}
         <div className="flex gap-0.5 ml-2" data-testid="corr-time-range">
           {["1Y", "3Y", "5Y", "YTD", "all"].map((r) => (
-            <button
-              key={r}
+            <Hinted key={r} id="corr-range"><button
               onClick={() => onTimeRangeChange(r)}
               className={`px-1.5 py-0.5 text-[10px] font-mono rounded border transition-colors ${
                 timeRange === r
@@ -5297,7 +5292,7 @@ function PairwiseView({
               data-testid={`corr-range-${r}`}
             >
               {r === "all" ? "Max" : r}
-            </button>
+            </button></Hinted>
           ))}
         </div>
 
@@ -5308,10 +5303,10 @@ function PairwiseView({
               value={String(panesVisible)}
               onValueChange={(v) => { onPanesVisibleChange(v === "all" ? "all" : parseInt(v)); setPaneOffset(0); }}
             >
-              <SelectTrigger className="h-6 text-[10px] w-auto min-w-[110px]" data-testid="corr-panes-visible">
+              <Hinted id="corr-panes-visible"><SelectTrigger className="h-6 text-[10px] w-auto min-w-[110px]" data-testid="corr-panes-visible">
                 <Layers className="w-3 h-3 mr-1" />
                 <SelectValue />
-              </SelectTrigger>
+              </SelectTrigger></Hinted>
               <SelectContent>
                 {Array.from({ length: Math.min(paneKeysActive.length, 6) }, (_, i) => (
                   <SelectItem key={i + 1} value={String(i + 1)}>{i + 1} pane{i > 0 ? "s" : ""}</SelectItem>
@@ -5323,31 +5318,29 @@ function PairwiseView({
             {/* Pane pagination arrows */}
             {(canPagePrev || canPageNext) && (
               <div className="flex gap-0.5">
-                <Button
+                <Hinted id="corr-pane-page-prev"><Button
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0"
                   disabled={!canPagePrev}
                   onClick={() => setPaneOffset(Math.max(0, start - 1))}
                   data-testid="corr-pane-page-prev"
-                  title="Previous panes"
                 >
                   <ChevronLeft className="w-3 h-3" />
-                </Button>
+                </Button></Hinted>
                 <span className="text-[9px] text-muted-foreground flex items-center tabular-nums">
                   {start + 1}–{Math.min(start + count, paneKeysActive.length)}/{paneKeysActive.length}
                 </span>
-                <Button
+                <Hinted id="corr-pane-page-next"><Button
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0"
                   disabled={!canPageNext}
                   onClick={() => setPaneOffset(start + 1)}
                   data-testid="corr-pane-page-next"
-                  title="Next panes"
                 >
                   <ChevronRight className="w-3 h-3" />
-                </Button>
+                </Button></Hinted>
               </div>
             )}
 
@@ -5361,45 +5354,42 @@ function PairwiseView({
 
         {/* Indicators panel toggle (Charts-tab parity) */}
         {lwcPaneInfos.length > 0 && (
-          <Button
+          <Hinted id="corr-toggle-indicators"><Button
             variant={showIndicators ? "default" : "ghost"}
             size="sm"
             className="h-6 px-2 text-[10px] gap-1"
             onClick={() => setShowIndicators(v => !v)}
             data-testid="corr-toggle-indicators"
-            title="Indicators panel"
           >
             <SlidersHorizontal className="w-3 h-3" />
             Indicators
-          </Button>
+          </Button></Hinted>
         )}
 
         {/* Axis labels + current-value lines (Charts-tab parity — global
             preference shared by all non-Charts chart surfaces) */}
         {lwcPaneInfos.length > 0 && (
           <>
-            <Button
+            <Hinted id="corr-toggle-axis-labels" hint={corrHint("corr-toggle-axis-labels", { read: labelsModeTitle(chartChrome.axisLabels) })}><Button
               variant="ghost"
               size="sm"
               className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.axisLabels === false ? "text-muted-foreground/50" : chartChrome.axisLabels === "hover" ? "text-primary" : ""}`}
               onClick={() => setChartChrome({ axisLabels: cycleLabelsMode(chartChrome.axisLabels) })}
-              title={labelsModeTitle(chartChrome.axisLabels)}
               data-testid="corr-toggle-axis-labels"
               data-mode={chartChrome.axisLabels === false ? "off" : chartChrome.axisLabels === "hover" ? "hover" : "on"}
             >
               {labelsModeLabel(chartChrome.axisLabels)}
-            </Button>
-            <Button
+            </Button></Hinted>
+            <Hinted id="corr-toggle-price-lines" hint={corrHint("corr-toggle-price-lines", { read: priceLinesModeTitle(chartChrome.priceLines) })}><Button
               variant="ghost"
               size="sm"
               className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.priceLines === false ? "text-muted-foreground/50" : chartChrome.priceLines === "hover" ? "text-primary" : ""}`}
               onClick={() => setChartChrome({ priceLines: cycleLabelsMode(chartChrome.priceLines) })}
-              title={priceLinesModeTitle(chartChrome.priceLines)}
               data-testid="corr-toggle-price-lines"
               data-mode={chromeModeName(chartChrome.priceLines)}
             >
               {priceLinesModeLabel(chartChrome.priceLines)}
-            </Button>
+            </Button></Hinted>
           </>
         )}
 
@@ -5415,7 +5405,7 @@ function PairwiseView({
           const b = legTicker(specB);
           if (!a || !b || a === b) return null;
           return (
-            <Button
+            <Hinted id="corr-open-in-charts"><Button
               variant="ghost"
               size="sm"
               className="h-6 px-2 text-[10px] gap-1"
@@ -5423,11 +5413,10 @@ function PairwiseView({
                 try { sessionStorage.setItem("reit-viz:pair-remap-to-charts", `${a}/${b}`); } catch {}
                 window.location.hash = "#/";
               }}
-              title={`Open ${a}/${b} on the Charts tab — keeps your Charts layout, remaps every pane to the ratio`}
               data-testid="corr-open-in-charts"
             >
               {a}/{b} → Charts
-            </Button>
+            </Button></Hinted>
           );
         })()}
       </div>
@@ -5602,7 +5591,7 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
         <span className="text-[9px] text-muted-foreground">average-linkage on d=√(½(1−ρ)); weights via recursive bisection (López de Prado)</span>
         <div className="flex items-center gap-1 ml-auto">
           <span className="text-[10px] text-muted-foreground">clusters</span>
-          <input
+          <Hinted id="hrp-k"><input
             type="number"
             className="h-6 w-12 text-[10px] px-1 bg-background border border-border rounded"
             value={k}
@@ -5610,12 +5599,12 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
             max={Math.max(2, labels.length - 1)}
             onChange={(e) => { const v = parseInt(e.target.value); if (v >= 2) setK(v); }}
             data-testid="hrp-k"
-          />
-          <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]" onClick={() => void compute()} disabled={busy || labels.length < 3} data-testid="hrp-run">
+          /></Hinted>
+          <Hinted id="hrp-run"><Button variant="outline" size="sm" className="h-6 px-2 text-[10px]" onClick={() => void compute()} disabled={busy || labels.length < 3} data-testid="hrp-run">
             {busy ? "Computing…" : "Compute"}
-          </Button>
+          </Button></Hinted>
           {res && (
-            <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={exportCsv}>CSV</Button>
+            <Hinted id="hrp-export-csv"><Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={exportCsv} data-testid="hrp-export-csv">CSV</Button></Hinted>
           )}
         </div>
       </div>

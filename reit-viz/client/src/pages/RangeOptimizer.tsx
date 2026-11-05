@@ -24,6 +24,8 @@ import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
 import { Button } from "@/components/ui/button";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { RANGE_INLINE } from "@/lib/hints/rangeOptimizer"; // also registers the control-hint catalog
 import { useColumnFilters, type ColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
@@ -57,7 +59,7 @@ function fmtSigned(v: number): string {
 // + firing filter on the band tables (§8.2 — Range has no Evaluate tab; the
 // "Now" / "Last Hit" columns already carry the screen) ─────────────────────────
 
-const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+// Hover text for the per-band Plot button lives in lib/hints/rangeOptimizer.ts (RANGE_INLINE).
 
 type FiringMode = "all" | "today" | "recent";
 function firingPass(barsSince: number | null, mode: FiringMode, n: number): boolean {
@@ -153,6 +155,7 @@ function NumberField({
   min,
   max,
   step,
+  testId,
 }: {
   label: string;
   value: number;
@@ -160,12 +163,15 @@ function NumberField({
   min?: number;
   max?: number;
   step?: number;
+  /** data-testid for the input; doubles as the control-hint key (lib/hints/rangeOptimizer.ts). */
+  testId?: string;
 }) {
-  return (
+  const field = (
     <label className="flex items-center justify-between gap-2">
       <span className="text-[11px] font-mono text-muted-foreground">{label}</span>
       <input
         type="number"
+        data-testid={testId}
         value={value}
         min={min}
         max={max}
@@ -179,6 +185,7 @@ function NumberField({
       />
     </label>
   );
+  return testId ? <Hinted id={testId}>{field}</Hinted> : field;
 }
 
 // SelectField
@@ -187,16 +194,20 @@ function SelectField({
   value,
   options,
   onChange,
+  testId,
 }: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (v: string) => void;
+  /** data-testid for the select; doubles as the control-hint key. */
+  testId?: string;
 }) {
-  return (
+  const field = (
     <label className="flex items-center justify-between gap-2">
       <span className="text-[11px] font-mono text-muted-foreground">{label}</span>
       <select
+        data-testid={testId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="text-xs font-mono bg-background border border-border rounded px-2 py-0.5 w-44"
@@ -209,6 +220,7 @@ function SelectField({
       </select>
     </label>
   );
+  return testId ? <Hinted id={testId}>{field}</Hinted> : field;
 }
 
 // CheckboxField
@@ -216,22 +228,27 @@ function CheckboxField({
   label,
   value,
   onChange,
+  testId,
 }: {
   label: string;
   value: boolean;
   onChange: (v: boolean) => void;
+  /** data-testid for the checkbox; doubles as the control-hint key. */
+  testId?: string;
 }) {
-  return (
+  const field = (
     <label className="flex items-center justify-between gap-2">
       <span className="text-[11px] font-mono text-muted-foreground">{label}</span>
       <input
         type="checkbox"
+        data-testid={testId}
         checked={value}
         onChange={(e) => onChange(e.target.checked)}
         className="accent-primary"
       />
     </label>
   );
+  return testId ? <Hinted id={testId}>{field}</Hinted> : field;
 }
 
 // MaOptsFields
@@ -254,6 +271,7 @@ function MaOptsFields({
           max={1}
           step={0.05}
           onChange={(v) => setOpt("t3VolumeFactor", v)}
+          testId="range-ind-t3-vf"
         />
         <SelectField
           label="T3 Source"
@@ -263,6 +281,7 @@ function MaOptsFields({
             { value: "hlc2_close", label: "(H+L+2C)/4 (Pine)" },
           ]}
           onChange={(v) => setOpt("t3Source", v)}
+          testId="range-ind-t3-source"
         />
       </>
     );
@@ -277,6 +296,7 @@ function MaOptsFields({
           max={1}
           step={0.05}
           onChange={(v) => setOpt("almaOffset", v)}
+          testId="range-ind-alma-offset"
         />
         <NumberField
           label="ALMA Sigma"
@@ -285,6 +305,7 @@ function MaOptsFields({
           max={50}
           step={0.5}
           onChange={(v) => setOpt("almaSigma", v)}
+          testId="range-ind-alma-sigma"
         />
       </>
     );
@@ -298,6 +319,7 @@ function MaOptsFields({
           min={1}
           max={500}
           onChange={(v) => setOpt("framaFC", v)}
+          testId="range-ind-frama-fc"
         />
         <NumberField
           label="FRAMA SC"
@@ -305,6 +327,7 @@ function MaOptsFields({
           min={1}
           max={1000}
           onChange={(v) => setOpt("framaSC", v)}
+          testId="range-ind-frama-sc"
         />
       </>
     );
@@ -318,6 +341,7 @@ function MaOptsFields({
         max={50}
         step={1}
         onChange={(v) => setOpt("lsmaOffset", v)}
+        testId="range-ind-lsma-offset"
       />
     );
   }
@@ -343,6 +367,7 @@ function HarsiFields({
         min={2}
         max={200}
         onChange={(v) => setH("candleLength", v)}
+        testId="range-ind-harsi-candle-len"
       />
       <NumberField
         label="Open Smoothing"
@@ -350,6 +375,7 @@ function HarsiFields({
         min={1}
         max={100}
         onChange={(v) => setH("candleSmoothing", v)}
+        testId="range-ind-harsi-open-smooth"
       />
       <div className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mt-1">
         RSI Plot
@@ -360,11 +386,13 @@ function HarsiFields({
         min={2}
         max={200}
         onChange={(v) => setH("rsiLength", v)}
+        testId="range-ind-harsi-rsi-len"
       />
       <CheckboxField
         label="Smoothed Mode RSI"
         value={h.rsiSmoothed ?? true}
         onChange={(v) => setH("rsiSmoothed", v)}
+        testId="range-ind-harsi-rsi-smoothed"
       />
       <div className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mt-1">
         Stoch RSI
@@ -375,6 +403,7 @@ function HarsiFields({
         min={2}
         max={200}
         onChange={(v) => setH("stochLength", v)}
+        testId="range-ind-harsi-stoch-len"
       />
       <NumberField
         label="Smoothing K"
@@ -382,6 +411,7 @@ function HarsiFields({
         min={1}
         max={50}
         onChange={(v) => setH("smoothK", v)}
+        testId="range-ind-harsi-smooth-k"
       />
       <NumberField
         label="Smoothing D"
@@ -389,6 +419,7 @@ function HarsiFields({
         min={1}
         max={50}
         onChange={(v) => setH("smoothD", v)}
+        testId="range-ind-harsi-smooth-d"
       />
       <NumberField
         label="Stoch Scaling %"
@@ -396,6 +427,7 @@ function HarsiFields({
         min={1}
         max={100}
         onChange={(v) => setH("stochFit", v)}
+        testId="range-ind-harsi-stoch-fit"
       />
     </>
   );
@@ -440,13 +472,14 @@ function IndicatorEditModal({
             <div className="text-xs font-bold">Edit Indicator</div>
             <div className="text-[10px] font-mono text-muted-foreground">{previewLabel}</div>
           </div>
-          <button
+          <Hinted id="range-ind-close"><button
             type="button"
+            data-testid="range-ind-close"
             onClick={onClose}
             className="text-muted-foreground hover:text-foreground"
           >
             <X className="w-4 h-4" />
-          </button>
+          </button></Hinted>
         </div>
         <div className="p-3 flex flex-col gap-2">
           {(kind === "rsi" || kind === "roc") && (
@@ -456,6 +489,7 @@ function IndicatorEditModal({
               min={2}
               max={1000}
               onChange={(v) => setField("period", v)}
+              testId="range-ind-period"
             />
           )}
           {isStoch && (
@@ -466,6 +500,7 @@ function IndicatorEditModal({
                 min={2}
                 max={1000}
                 onChange={(v) => setField("period", v)}
+                testId="range-ind-stoch-k"
               />
               <NumberField
                 label="D Smoothing"
@@ -473,6 +508,7 @@ function IndicatorEditModal({
                 min={1}
                 max={50}
                 onChange={(v) => setField("dPeriod", v)}
+                testId="range-ind-stoch-d"
               />
             </>
           )}
@@ -483,6 +519,7 @@ function IndicatorEditModal({
                 value={draft.maType ?? "EMA"}
                 options={MA_TYPES.map((t) => ({ value: t, label: t }))}
                 onChange={(v) => setField("maType", v)}
+                testId="range-ind-ma-type"
               />
               <NumberField
                 label="MA Period"
@@ -490,6 +527,7 @@ function IndicatorEditModal({
                 min={2}
                 max={1000}
                 onChange={(v) => setField("period", v)}
+                testId="range-ind-ma-period"
               />
               {kind === "ma_slope" && (
                 <NumberField
@@ -498,6 +536,7 @@ function IndicatorEditModal({
                   min={1}
                   max={500}
                   onChange={(v) => setField("slopeLookback", v)}
+                  testId="range-ind-slope-lookback"
                 />
               )}
               <MaOptsFields
@@ -517,6 +556,7 @@ function IndicatorEditModal({
                 value={draft.fastMaType ?? "EMA"}
                 options={MA_TYPES.map((t) => ({ value: t, label: t }))}
                 onChange={(v) => setField("fastMaType", v)}
+                testId="range-ind-fast-type"
               />
               <NumberField
                 label="Fast Period"
@@ -524,6 +564,7 @@ function IndicatorEditModal({
                 min={2}
                 max={1000}
                 onChange={(v) => setField("fastPeriod", v)}
+                testId="range-ind-fast-period"
               />
               <MaOptsFields
                 maType={draft.fastMaType ?? "EMA"}
@@ -538,6 +579,7 @@ function IndicatorEditModal({
                 value={draft.slowMaType ?? "EMA"}
                 options={MA_TYPES.map((t) => ({ value: t, label: t }))}
                 onChange={(v) => setField("slowMaType", v)}
+                testId="range-ind-slow-type"
               />
               <NumberField
                 label="Slow Period"
@@ -545,6 +587,7 @@ function IndicatorEditModal({
                 min={2}
                 max={1000}
                 onChange={(v) => setField("slowPeriod", v)}
+                testId="range-ind-slow-period"
               />
               <MaOptsFields
                 maType={draft.slowMaType ?? "EMA"}
@@ -558,17 +601,18 @@ function IndicatorEditModal({
           )}
         </div>
         <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-border">
-          <Button size="sm" variant="ghost" onClick={onClose} className="h-7 text-[11px]">
+          <Hinted id="range-ind-cancel"><Button data-testid="range-ind-cancel" size="sm" variant="ghost" onClick={onClose} className="h-7 text-[11px]">
             Cancel
-          </Button>
-          <Button
+          </Button></Hinted>
+          <Hinted id="range-ind-save"><Button
+            data-testid="range-ind-save"
             size="sm"
             variant="default"
             onClick={() => onSave(draft)}
             className="h-7 text-[11px]"
           >
             Save
-          </Button>
+          </Button></Hinted>
         </div>
       </div>
     </div>
@@ -601,8 +645,9 @@ function IndicatorPanel({
 
   return (
     <div className="bg-card border border-border rounded">
-      <button
+      <Hinted id="range-ind-panel-toggle" side="top"><button
         type="button"
+        data-testid="range-ind-panel-toggle"
         className="w-full flex items-center justify-between gap-2 px-2 py-1.5 hover:bg-accent/50 rounded-t"
         onClick={() => setExpanded((p) => !p)}
       >
@@ -617,7 +662,7 @@ function IndicatorPanel({
             {selectedCount}/{indicators.length} selected
           </span>
         </div>
-      </button>
+      </button></Hinted>
       {expanded && (
         <div className="p-2 flex flex-col gap-2 border-t border-border">
           <div className="flex flex-wrap gap-1.5">
@@ -637,36 +682,38 @@ function IndicatorPanel({
                         : "bg-background border-border text-muted-foreground"
                     } ${disabled ? "opacity-60 pointer-events-none" : ""}`}
                   >
-                    <input
+                    <Hinted id="range-ind-toggle"><input
                       type="checkbox"
+                      data-testid={`range-ind-toggle-${ind.id}`}
                       checked={isSelected}
                       onChange={() => toggle(ind.id)}
                       className="accent-primary"
-                    />
+                    /></Hinted>
                     <span className="text-[11px] font-mono">{ind.label}</span>
-                    <button
+                    <Hinted id="range-ind-edit"><button
                       type="button"
+                      data-testid={`range-ind-edit-${ind.id}`}
                       onClick={() => onEdit(ind)}
                       className="ml-1 text-muted-foreground hover:text-foreground"
-                      title="Edit parameters"
                     >
                       <Pencil className="w-3 h-3" />
-                    </button>
-                    <button
+                    </button></Hinted>
+                    <Hinted id="range-ind-remove"><button
                       type="button"
+                      data-testid={`range-ind-remove-${ind.id}`}
                       onClick={() => onRemove(ind.id)}
                       className="text-muted-foreground hover:text-red-500"
-                      title="Remove"
                     >
                       <Trash2 className="w-3 h-3" />
-                    </button>
+                    </button></Hinted>
                   </div>
                 );
               })
             )}
           </div>
           <div className="relative">
-            <Button
+            <Hinted id="range-ind-add"><Button
+              data-testid="range-ind-add"
               size="sm"
               variant="outline"
               onClick={() => setAddOpen((p) => !p)}
@@ -675,7 +722,7 @@ function IndicatorPanel({
             >
               <Plus className="w-3.5 h-3.5 mr-1" />
               Add Indicator
-            </Button>
+            </Button></Hinted>
             {addOpen && (
               <div className="absolute z-10 mt-1 left-0 bg-popover border border-border rounded shadow-lg min-w-[260px] py-1">
                 {Object.entries(groupedKinds).map(([group, items]) => (
@@ -684,9 +731,9 @@ function IndicatorPanel({
                       {group}
                     </div>
                     {items.map((item) => (
-                      <button
-                        key={item.kind}
+                      <Hinted key={item.kind} id="range-ind-kind" side="right"><button
                         type="button"
+                        data-testid={`range-ind-kind-${item.kind}`}
                         onClick={() => {
                           onAdd(item.kind);
                           setAddOpen(false);
@@ -694,7 +741,7 @@ function IndicatorPanel({
                         className="w-full text-left px-2 py-1 text-[11px] font-mono hover:bg-accent"
                       >
                         {item.label}
-                      </button>
+                      </button></Hinted>
                     ))}
                   </div>
                 ))}
@@ -766,6 +813,7 @@ function BandTable({
   onPlot?: (band: Band, origIdx: number) => void;
 }) {
   const titleColor = accent === "green" ? "text-emerald-500" : "text-red-500";
+  const side = accent === "green" ? "long" : "short"; // testid suffix (two tables on the page)
   const sort = useTableSort<{ band: Band; origIdx: number }>("", "desc", "desc", "rangeoptimizer-bands");
   // Bars since a band last fired: pool mode = 0 when any ticker sits in it now,
   // single = 0 when currentlyIn, else distance of lastDate from the run's last bar.
@@ -825,7 +873,8 @@ function BandTable({
         </span>
         <div className="ml-auto flex items-center gap-1">
           <span className="text-[10px] font-mono text-muted-foreground">show top</span>
-          <select
+          <Hinted id="range-band-limit"><select
+            data-testid={`range-band-limit-${side}`}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
             value={limit}
             onChange={(e) => setLimit(parseInt(e.target.value, 10))}
@@ -835,7 +884,7 @@ function BandTable({
             <option value={50}>50</option>
             <option value={100}>100</option>
             <option value={500}>500</option>
-          </select>
+          </select></Hinted>
         </div>
       </div>
       <ColumnFilterBar cf={cf} shown={cfRows.length} total={baseRows.length} className="px-2 py-1 border-b border-border" />
@@ -850,26 +899,26 @@ function BandTable({
           <table className="w-full text-[11px] font-mono">
             <thead className="bg-muted/40">
               <tr>
-                <th className="text-left px-2 py-1 font-bold"><SortHeader label="Band" columnKey="band" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="band" rows={baseRows} />} /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Hits" columnKey="hits" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hits" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Win %" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="μ Ret" columnKey="meanReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="meanReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Med" columnKey="medianReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="σ" columnKey="stdReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="stdReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Lift" columnKey="lift" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lift" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="t-stat" columnKey="tStat" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
+                <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-band-${side}`}><SortHeader label="Band" columnKey="band" sort={sort} title={hintTitle("range-band-col-band")} filter={<ColumnFilterButton cf={cf} columnKey="band" rows={baseRows} />} /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-hits-${side}`}><SortHeader label="Hits" columnKey="hits" sort={sort} title={hintTitle("range-band-col-hits")} filter={<ColumnFilterButton cf={cf} columnKey="hits" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-win-${side}`}><SortHeader label="Win %" columnKey="winRate" sort={sort} title={hintTitle("range-band-col-win")} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-mean-${side}`}><SortHeader label="μ Ret" columnKey="meanReturn" sort={sort} title={hintTitle("range-band-col-mean")} filter={<ColumnFilterButton cf={cf} columnKey="meanReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-median-${side}`}><SortHeader label="Med" columnKey="medianReturn" sort={sort} title={hintTitle("range-band-col-median")} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-std-${side}`}><SortHeader label="σ" columnKey="stdReturn" sort={sort} title={hintTitle("range-band-col-std")} filter={<ColumnFilterButton cf={cf} columnKey="stdReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-lift-${side}`}><SortHeader label="Lift" columnKey="lift" sort={sort} title={hintTitle("range-band-col-lift")} filter={<ColumnFilterButton cf={cf} columnKey="lift" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-tstat-${side}`}><SortHeader label="t-stat" columnKey="tStat" sort={sort} title={hintTitle("range-band-col-tstat")} filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
                 {showOos && (
                   <>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400 border-l border-border">
-                      <SortHeader label="OOS Hits" columnKey="oosHits" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosHits" rows={baseRows} />} align="right" />
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400 border-l border-border" data-testid={`range-band-col-oos-hits-${side}`}>
+                      <SortHeader label="OOS Hits" columnKey="oosHits" sort={sort} title={hintTitle("range-band-col-oos-hits")} filter={<ColumnFilterButton cf={cf} columnKey="oosHits" rows={baseRows} />} align="right" />
                     </th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS μ" columnKey="oosMean" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosMean" rows={baseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS Lift" columnKey="oosLift" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosLift" rows={baseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS Win%" columnKey="oosWinRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosWinRate" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-mean-${side}`}><SortHeader label="OOS μ" columnKey="oosMean" sort={sort} title={hintTitle("range-band-col-oos-mean")} filter={<ColumnFilterButton cf={cf} columnKey="oosMean" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-lift-${side}`}><SortHeader label="OOS Lift" columnKey="oosLift" sort={sort} title={hintTitle("range-band-col-oos-lift")} filter={<ColumnFilterButton cf={cf} columnKey="oosLift" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-win-${side}`}><SortHeader label="OOS Win%" columnKey="oosWinRate" sort={sort} title={hintTitle("range-band-col-oos-win")} filter={<ColumnFilterButton cf={cf} columnKey="oosWinRate" rows={baseRows} />} align="right" /></th>
                   </>
                 )}
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Last Hit" columnKey="lastDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lastDate" rows={baseRows} />} align="right" /></th>
-                <th className="text-left px-2 py-1 font-bold"><SortHeader label="Now" columnKey="now" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="now" rows={baseRows} />} /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-last-hit-${side}`}><SortHeader label="Last Hit" columnKey="lastDate" sort={sort} title={hintTitle("range-band-col-last-hit")} filter={<ColumnFilterButton cf={cf} columnKey="lastDate" rows={baseRows} />} align="right" /></th>
+                <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-now-${side}`}><SortHeader label="Now" columnKey="now" sort={sort} title={hintTitle("range-band-col-now")} filter={<ColumnFilterButton cf={cf} columnKey="now" rows={baseRows} />} /></th>
                 {onPlot && <th className="text-right px-2 py-1 font-bold" title="Plot this band's indicators on Charts">Charts</th>}
               </tr>
             </thead>
@@ -986,16 +1035,15 @@ function BandTable({
                     </td>
                     {onPlot && (
                       <td className="px-2 py-1 text-right whitespace-nowrap">
-                        <button
+                        <Hinted id="range-band-plot" hint={RANGE_INLINE.bandPlot}><button
                           type="button"
                           data-testid={plotTestId}
                           onClick={() => onPlot(band, origIdx)}
                           disabled={!plotTicker}
-                          title={plotTicker ? PLOT_TITLE : "Charts plots single tickers only (run in Single mode on a workbook ticker)"}
                           className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40"
                         >
                           <LineChart className="w-3 h-3" /> Plot
-                        </button>
+                        </button></Hinted>
                       </td>
                     )}
                   </tr>
@@ -1253,19 +1301,18 @@ function ResultPanel({
         <span className="flex items-center gap-1 text-[10px] font-mono ml-auto" data-testid="range-firing-filter">
           <Filter className="w-3 h-3 text-muted-foreground" />
           <span className="text-muted-foreground uppercase tracking-wider">Firing now</span>
-          <select
+          <Hinted id="range-firing-filter"><select
             data-testid="eval-firing-filter"
             value={firingMode}
             onChange={(e) => setFiringMode(e.target.value as FiringMode)}
             className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
-            title="Show only bands firing on the last bar (Now) or whose Last Hit is within N bars"
           >
             <option value="all">All</option>
             <option value="today">Fires today (Now)</option>
             <option value="recent">Fired within N bars</option>
-          </select>
+          </select></Hinted>
           {firingMode === "recent" && (
-            <input
+            <Hinted id="range-firing-filter" hint={RANGE_INLINE.firingN}><input
               data-testid="eval-firing-n"
               type="number"
               min={0}
@@ -1273,11 +1320,11 @@ function ResultPanel({
               value={firingN}
               onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))}
               className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14"
-              title="N bars"
-            />
+            /></Hinted>
           )}
         </span>
-        <Button
+        <Hinted id="range-export-csv"><Button
+          data-testid="range-export-csv"
           size="sm"
           variant="outline"
           onClick={handleExportCsv}
@@ -1286,7 +1333,7 @@ function ResultPanel({
         >
           <Download className="w-3.5 h-3.5 mr-1" />
           Export CSV
-        </Button>
+        </Button></Hinted>
       </div>
       {/* Live signals for pool mode */}
       {mode === "pool" && poolExtras && (
@@ -2083,8 +2130,7 @@ export default function RangeOptimizer() {
       {/* Mode selector */}
       <div className="flex items-center gap-0 bg-card border border-border rounded p-0.5 self-start">
         {(["single", "pool", "pair", "pairCombo", "basket"] as RunMode[]).map((m) => (
-          <button
-            key={m}
+          <Hinted key={m} id={`optimizer-mode-${m}`}><button
             type="button"
             onClick={() => setMode(m)}
             disabled={isRunning}
@@ -2104,7 +2150,7 @@ export default function RangeOptimizer() {
               : m === "pairCombo"
               ? "Pair Combo"
               : "Basket"}
-          </button>
+          </button></Hinted>
         ))}
         <span className="text-[10px] font-mono text-muted-foreground ml-2 pr-2">
           {mode === "single"
@@ -2209,8 +2255,7 @@ export default function RangeOptimizer() {
               </label>
               <div className="flex gap-px" data-testid="range-basket-mode">
                 {(["stocks", "combined"] as const).map((bm) => (
-                  <button
-                    key={bm}
+                  <Hinted key={bm} id={`range-basket-mode-${bm}`}><button
                     data-testid={`range-basket-mode-${bm}`}
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       basketMode === bm
@@ -2219,14 +2264,9 @@ export default function RangeOptimizer() {
                     }`}
                     onClick={() => setBasketMode(bm)}
                     disabled={isRunning}
-                    title={
-                      bm === "stocks"
-                        ? "Run optimizer on each basket constituent separately"
-                        : "Run optimizer on a single synthetic series using the basket's weighting scheme"
-                    }
                   >
                     {bm === "stocks" ? "Stock by Stock" : "Combined"}
-                  </button>
+                  </button></Hinted>
                 ))}
               </div>
             </div>
@@ -2237,7 +2277,8 @@ export default function RangeOptimizer() {
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
               Pool Size
             </label>
-            <input
+            <Hinted id="range-pool-size"><input
+              data-testid="range-pool-size"
               type="number"
               min={5}
               max={Math.max(5, poolTickers.length)}
@@ -2245,7 +2286,7 @@ export default function RangeOptimizer() {
               onChange={(e) => setMaxPoolTickers(Math.max(5, parseInt(e.target.value, 10) || 40))}
               disabled={isRunning}
               className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-20"
-            />
+            /></Hinted>
             <span className="text-[9px] font-mono text-muted-foreground">
               of {poolTickers.length}
               {classFilter.hasActiveFilters ? ` filtered (${filteredByUniverse.length} total)` : " in universe"}
@@ -2258,7 +2299,8 @@ export default function RangeOptimizer() {
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
             Combo Size
           </label>
-          <select
+          <Hinted id="range-combo-size"><select
+            data-testid="range-combo-size"
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1"
             value={comboSize}
             onChange={(e) => setComboSize(parseInt(e.target.value, 10))}
@@ -2266,7 +2308,7 @@ export default function RangeOptimizer() {
           >
             <option value={2}>2 indicators</option>
             <option value={3}>3 indicators</option>
-          </select>
+          </select></Hinted>
         </div>
 
         {/* Bins */}
@@ -2274,7 +2316,8 @@ export default function RangeOptimizer() {
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
             Bins
           </label>
-          <select
+          <Hinted id="range-bins"><select
+            data-testid="range-bins"
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1"
             value={bins}
             onChange={(e) => setBins(parseInt(e.target.value, 10))}
@@ -2284,7 +2327,7 @@ export default function RangeOptimizer() {
             <option value={4}>4 (quartiles)</option>
             <option value={5}>5 (quintiles)</option>
             <option value={10}>10 (deciles)</option>
-          </select>
+          </select></Hinted>
         </div>
 
         {/* Horizon */}
@@ -2292,7 +2335,8 @@ export default function RangeOptimizer() {
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
             Horizon
           </label>
-          <select
+          <Hinted id="range-horizon"><select
+            data-testid="range-horizon"
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1"
             value={horizonDays}
             onChange={(e) => setHorizonDays(parseInt(e.target.value, 10))}
@@ -2303,7 +2347,7 @@ export default function RangeOptimizer() {
                 {h.label} ({h.days}d)
               </option>
             ))}
-          </select>
+          </select></Hinted>
         </div>
 
         {/* Min Hits */}
@@ -2311,7 +2355,8 @@ export default function RangeOptimizer() {
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
             Min Hits
           </label>
-          <input
+          <Hinted id="range-min-hits"><input
+            data-testid="range-min-hits"
             type="number"
             min={5}
             max={5000}
@@ -2319,15 +2364,16 @@ export default function RangeOptimizer() {
             onChange={(e) => setMinHits(Math.max(5, parseInt(e.target.value, 10) || 30))}
             disabled={isRunning}
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-20"
-          />
+          /></Hinted>
         </div>
 
         {/* Min Lift */}
         <div className="flex flex-col gap-0.5">
-          <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
-            Min Lift (%)
+          <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+            Min Lift (%) <HintExplainer id="range-stats" />
           </label>
-          <input
+          <Hinted id="range-min-lift"><input
+            data-testid="range-min-lift"
             type="number"
             step="0.1"
             min={0}
@@ -2336,19 +2382,20 @@ export default function RangeOptimizer() {
             onChange={(e) => setMinLiftPct(Math.max(0, parseFloat(e.target.value) || 0))}
             disabled={isRunning}
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-20"
-          />
+          /></Hinted>
         </div>
 
         {/* Walk-Forward */}
         <div className="flex flex-col gap-0.5">
-          <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
-            Walk-Forward
+          <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+            Walk-Forward <HintExplainer id="range-walk-forward" />
           </label>
           <div className="flex items-center gap-1.5 h-7">
             {mode === "single" ? (
               <>
-                <label className="flex items-center gap-1 text-[11px] font-mono">
+                <Hinted id="range-walk-forward"><label className="flex items-center gap-1 text-[11px] font-mono">
                   <input
+                    data-testid="range-walk-forward"
                     type="checkbox"
                     checked={walkForwardEnabled}
                     onChange={(e) => setWalkForwardEnabled(e.target.checked)}
@@ -2356,10 +2403,11 @@ export default function RangeOptimizer() {
                     className="accent-primary"
                   />
                   IS/OOS
-                </label>
+                </label></Hinted>
                 {walkForwardEnabled && (
                   <>
-                    <input
+                    <Hinted id="range-train-pct"><input
+                      data-testid="range-train-pct"
                       type="number"
                       min={30}
                       max={95}
@@ -2369,8 +2417,7 @@ export default function RangeOptimizer() {
                       }
                       disabled={isRunning}
                       className="text-xs font-mono bg-background border border-border rounded px-1 py-0.5 w-12"
-                      title="Train %"
-                    />
+                    /></Hinted>
                     <span className="text-[10px] font-mono text-muted-foreground">% train</span>
                   </>
                 )}
@@ -2388,12 +2435,12 @@ export default function RangeOptimizer() {
 
         {/* Run / Cancel */}
         {isRunning ? (
-          <Button size="sm" variant="destructive" onClick={handleCancel} className="h-8">
+          <Hinted id="range-cancel"><Button data-testid="range-cancel" size="sm" variant="destructive" onClick={handleCancel} className="h-8">
             <X className="w-3.5 h-3.5 mr-1" />
             Cancel
-          </Button>
+          </Button></Hinted>
         ) : (
-          <Button
+          <Hinted id="range-run"><Button
             size="sm"
             variant="default"
             onClick={handleRun}
@@ -2403,7 +2450,7 @@ export default function RangeOptimizer() {
           >
             <Play className="w-3.5 h-3.5 mr-1" />
             Run Search
-          </Button>
+          </Button></Hinted>
         )}
         {!isRunning && (mode === "pool" || (mode === "basket" && basketMode === "stocks")) && (
           <div className="self-end pb-1">

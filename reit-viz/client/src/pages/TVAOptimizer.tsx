@@ -37,6 +37,8 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import DateInput from "@/components/DateInput";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/tvaOptimizer"; // registers the control-hint catalog
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
@@ -58,10 +60,7 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 // records, per ticker, when the EXACT config last fired via detectTvaSignals —
 // cheap, single-config — so the list can be filtered to names firing now.
 // Firing helpers: lib/screenFiring.ts; series prep + exact-config firing: lib/tvaEngine.ts.
-const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
-const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
-const SCREEN_TITLE = "Screen the universe for names firing this config now";
-const NO_RENDERER_TITLE = "TVA has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
+// Hover text for Plot / Screen lives in lib/hints/tvaOptimizer.ts.
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
@@ -748,16 +747,16 @@ export default function TVAOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">TVA Optimizer</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="tva-view-optimize"><button
             data-testid="tva-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${view === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setView("optimize")}
-          >Optimize</button>
-          <button
+          >Optimize</button></Hinted>
+          <Hinted id="tva-view-evaluate"><button
             data-testid="tva-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${view === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setView("evaluate")}
-          >Evaluate</button>
+          >Evaluate</button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {view === "optimize" ? "Search parameter space by hit rate" : "Score one specific setup"}
@@ -772,8 +771,8 @@ export default function TVAOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setRunMode("single")}>Single</button>
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setRunMode("pair")}>Pair</button>
+                  <Hinted id="tva-eval-mode-single"><button data-testid="tva-eval-mode-single" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setRunMode("single")}>Single</button></Hinted>
+                  <Hinted id="tva-eval-mode-pair"><button data-testid="tva-eval-mode-pair" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setRunMode("pair")}>Pair</button></Hinted>
                 </div>
               </div>
 
@@ -803,8 +802,8 @@ export default function TVAOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button>
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button>
+                  <Hinted id="tva-eval-side-long"><button data-testid="tva-eval-side-long" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button></Hinted>
+                  <Hinted id="tva-eval-side-short"><button data-testid="tva-eval-side-short" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button></Hinted>
                 </div>
               </div>
 
@@ -812,82 +811,83 @@ export default function TVAOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal Type</label>
                 <div className="flex gap-px">
                   {SIGNAL_TYPES.map(s => (
-                    <button key={s.key} title={s.description}
+                    <Hinted key={s.key} id={`tva-eval-signal-${s.key}`}><button data-testid={`tva-eval-signal-${s.key}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalType === s.key ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
-                      onClick={() => setSignalType(s.key)}>{s.label}</button>
+                      onClick={() => setSignalType(s.key)}>{s.label}</button></Hinted>
                   ))}
+                  <HintExplainer id="tva-signal" />
                 </div>
               </div>
 
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Length</label>
-                <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={length} onChange={e => setLength(parseInt(e.target.value))}>
+                <Hinted id="tva-eval-length"><select data-testid="tva-eval-length" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={length} onChange={e => setLength(parseInt(e.target.value))}>
                   {LENGTH_OPTIONS.map(v => <option key={v} value={v}>{v}</option>)}
-                </select>
+                </select></Hinted>
               </div>
 
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Smo</label>
-                <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={smo} onChange={e => setSmo(parseInt(e.target.value))}>
+                <Hinted id="tva-eval-smo"><select data-testid="tva-eval-smo" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={smo} onChange={e => setSmo(parseInt(e.target.value))}>
                   {SMO_OPTIONS.map(v => <option key={v} value={v}>{v}</option>)}
-                </select>
+                </select></Hinted>
               </div>
 
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mult</label>
-                <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={mult} onChange={e => setMult(parseInt(e.target.value))}>
+                <Hinted id="tva-eval-mult"><select data-testid="tva-eval-mult" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={mult} onChange={e => setMult(parseInt(e.target.value))}>
                   {MULT_OPTIONS.map(v => <option key={v} value={v}>{v}</option>)}
-                </select>
+                </select></Hinted>
               </div>
 
               {signalType === "threshold_cross" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Threshold k</label>
-                  <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={threshold} onChange={e => setThreshold(parseFloat(e.target.value))}>
+                  <Hinted id="tva-eval-threshold"><select data-testid="tva-eval-threshold" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={threshold} onChange={e => setThreshold(parseFloat(e.target.value))}>
                     {THRESHOLD_OPTIONS.map(v => <option key={v} value={v}>{v}</option>)}
-                  </select>
+                  </select></Hinted>
                 </div>
               )}
 
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1" value={targetReturn} onChange={e => setTargetReturn(parseFloat(e.target.value))}>
+                <Hinted id="tva-eval-target"><select data-testid="tva-eval-target" className="text-xs font-mono bg-background border border-border rounded px-2 py-1" value={targetReturn} onChange={e => setTargetReturn(parseFloat(e.target.value))}>
                   {[0.02, 0.03, 0.05, 0.07, 0.1, 0.15].map(v => <option key={v} value={v}>{(v * 100).toFixed(0)}%</option>)}
-                </select>
+                </select></Hinted>
               </div>
 
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input type="number" min={0} value={minHold} onChange={e => setMinHold(parseInt(e.target.value) || 0)}
-                  className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="tva-eval-hold"><input data-testid="tva-eval-hold" type="number" min={0} value={minHold} onChange={e => setMinHold(parseInt(e.target.value) || 0)}
+                  className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
 
               <div className="flex items-center gap-1">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {(DATE_PRESETS as unknown as any[]).map((p: any) => (
-                    <button key={p.value} data-testid={`tva-eval-date-preset-${p.value}`}
+                    <Hinted key={p.value} id={`tva-eval-date-preset-${p.value}`}><button data-testid={`tva-eval-date-preset-${p.value}`}
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === p.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                       onClick={() => { setDatePreset(p.value); setDateRange((createDateRangeFromPreset as any)(p.value)); }}
-                    >{p.label}</button>
+                    >{p.label}</button></Hinted>
                   ))}
-                  <DateInput data-testid="tva-eval-date-start" value={dateRange.start}
+                  <Hinted id="tva-eval-date-start" span><DateInput data-testid="tva-eval-date-start" value={dateRange.start}
                     onChange={v => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }}
-                    className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" />
+                    className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" /></Hinted>
                   <span className="text-[10px] font-mono text-muted-foreground">→</span>
-                  <DateInput data-testid="tva-eval-date-end" value={dateRange.end}
+                  <Hinted id="tva-eval-date-end" span><DateInput data-testid="tva-eval-date-end" value={dateRange.end}
                     onChange={v => { setDatePreset("custom"); setDateRange({ ...dateRange, end: v }); }}
-                    className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" />
+                    className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" /></Hinted>
                 </div>
               </div>
 
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button data-testid="tva-eval-run"
+                <Hinted id="tva-eval-run"><button data-testid="tva-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleEvaluate} disabled={evaluating}>
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
                 {evalNote && <div data-testid="tva-eval-note" className="text-[10px] text-amber-400 mt-1 max-w-[18rem]">{evalNote}</div>}
               </div>
             </div>
@@ -896,16 +896,15 @@ export default function TVAOptimizer() {
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <button
+                <Hinted id="plot-on-charts-eval"><button
                   type="button"
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || !(evalResult.signals?.length > 0) || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Combined baskets have no chartable series" : evalPlotStale ? EVAL_STALE_TITLE : !(evalResult.signals?.length > 0) ? NO_RENDERER_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot entries on Charts
-                </button>
+                </button></Hinted>
               </div>
             )}
             <EvalResultPanel result={evalResult} loading={evaluating} setupLabel={evalSetupLabel} tickerLabel={evalTickerLabel} />
@@ -942,11 +941,11 @@ export default function TVAOptimizer() {
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
               <div className="flex gap-px">
                 {(["single", "universe", "pair", "pairCombo", "basket"] as const).map(m => (
-                  <button key={m}
+                  <Hinted key={m} id={`optimizer-mode-${m}`}><button
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setRunMode(m)} disabled={running}
                     data-testid={`optimizer-mode-${m}`}
-                  >{m === "single" ? "Single Ticker" : m === "universe" ? "Universe" : m === "pair" ? "Pair (A/B)" : m === "pairCombo" ? "Pair Combo" : "Basket"}</button>
+                  >{m === "single" ? "Single Ticker" : m === "universe" ? "Universe" : m === "pair" ? "Pair (A/B)" : m === "pairCombo" ? "Pair Combo" : "Basket"}</button></Hinted>
                 ))}
               </div>
             </div>
@@ -994,11 +993,10 @@ export default function TVAOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                   <div className="flex gap-px" data-testid="tva-basket-mode">
                     {(["stocks", "combined"] as const).map(m => (
-                      <button key={m} data-testid={`tva-basket-mode-${m}`}
+                      <Hinted key={m} id={`tva-basket-mode-${m}`}><button data-testid={`tva-basket-mode-${m}`}
                         className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                         onClick={() => setBasketMode(m)} disabled={running}
-                        title={m === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}
-                      >{m === "stocks" ? "Stock by Stock" : "Combined"}</button>
+                      >{m === "stocks" ? "Stock by Stock" : "Combined"}</button></Hinted>
                     ))}
                   </div>
                 </div>
@@ -1019,52 +1017,53 @@ export default function TVAOptimizer() {
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
               <div className="flex items-center gap-0.5">
                 {(DATE_PRESETS as unknown as any[]).map((p: any) => (
-                  <button key={p.value} data-testid={`tva-date-preset-${p.value}`}
+                  <Hinted key={p.value} id={`tva-date-preset-${p.value}`}><button data-testid={`tva-date-preset-${p.value}`}
                     className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === p.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                     onClick={() => { setDatePreset(p.value); setDateRange((createDateRangeFromPreset as any)(p.value)); }}
-                  >{p.label}</button>
+                  >{p.label}</button></Hinted>
                 ))}
-                <DateInput data-testid="tva-date-start" value={dateRange.start}
+                <Hinted id="tva-date-start" span><DateInput data-testid="tva-date-start" value={dateRange.start}
                   onChange={v => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }}
-                  className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" />
+                  className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" /></Hinted>
                 <span className="text-[10px] font-mono text-muted-foreground">→</span>
-                <DateInput data-testid="tva-date-end" value={dateRange.end}
+                <Hinted id="tva-date-end" span><DateInput data-testid="tva-date-end" value={dateRange.end}
                   onChange={v => { setDatePreset("custom"); setDateRange({ ...dateRange, end: v }); }}
-                  className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" />
+                  className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" /></Hinted>
               </div>
             </div>
 
             {/* Target return */}
             <div className="flex flex-col gap-0.5">
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target Return</label>
-              <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1" value={targetReturn} onChange={e => setTargetReturn(parseFloat(e.target.value))} disabled={running}>
+              <Hinted id="tva-target"><select data-testid="tva-target" className="text-xs font-mono bg-background border border-border rounded px-2 py-1" value={targetReturn} onChange={e => setTargetReturn(parseFloat(e.target.value))} disabled={running}>
                 {[0.02, 0.03, 0.05, 0.07, 0.1, 0.15].map(v => <option key={v} value={v}>{(v * 100).toFixed(0)}%</option>)}
-              </select>
+              </select></Hinted>
             </div>
 
             {/* Signal types */}
             <div className="flex flex-col gap-0.5">
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal Types</label>
-              <div className="flex gap-2 text-[10px] font-mono">
-                <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={includeRegime} onChange={e => setIncludeRegime(e.target.checked)} disabled={running} /> Regime</label>
-                <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={includeThreshold} onChange={e => setIncludeThreshold(e.target.checked)} disabled={running} /> Threshold</label>
-                <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={includeDivergence} onChange={e => setIncludeDivergence(e.target.checked)} disabled={running} /> Divergence</label>
+              <div className="flex items-center gap-2 text-[10px] font-mono">
+                <Hinted id="tva-signal-regime"><label className="flex items-center gap-1 cursor-pointer"><input data-testid="tva-signal-regime" type="checkbox" checked={includeRegime} onChange={e => setIncludeRegime(e.target.checked)} disabled={running} /> Regime</label></Hinted>
+                <Hinted id="tva-signal-threshold"><label className="flex items-center gap-1 cursor-pointer"><input data-testid="tva-signal-threshold" type="checkbox" checked={includeThreshold} onChange={e => setIncludeThreshold(e.target.checked)} disabled={running} /> Threshold</label></Hinted>
+                <Hinted id="tva-signal-divergence"><label className="flex items-center gap-1 cursor-pointer"><input data-testid="tva-signal-divergence" type="checkbox" checked={includeDivergence} onChange={e => setIncludeDivergence(e.target.checked)} disabled={running} /> Divergence</label></Hinted>
+                <HintExplainer id="tva-signal" />
               </div>
             </div>
 
             {/* Run/Cancel + CSV */}
             <div className="flex items-end gap-2 ml-auto">
               {running ? (
-                <button className="text-xs font-mono font-bold px-4 py-1 rounded bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={handleCancel}>Cancel</button>
+                <Hinted id="tva-cancel"><button data-testid="tva-cancel" className="text-xs font-mono font-bold px-4 py-1 rounded bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={handleCancel}>Cancel</button></Hinted>
               ) : (
-                <button className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                <Hinted id="tva-run"><button className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleRun}
                   disabled={runMode === "single" ? !selectedTicker : runMode === "pair" ? !pairTickerA || !pairTickerB || pairTickerA === pairTickerB : filteredTickers.length === 0}
-                  data-testid="tva-run">Run Optimization</button>
+                  data-testid="tva-run">Run Optimization</button></Hinted>
               )}
-              <Button variant="outline" size="sm" onClick={handleExportCsv} disabled={results.length === 0}>
+              <Hinted id="tva-export-csv"><Button data-testid="tva-export-csv" variant="outline" size="sm" onClick={handleExportCsv} disabled={results.length === 0}>
                 <Download className="w-3 h-3 mr-1" /> CSV
-              </Button>
+              </Button></Hinted>
             </div>
           </div>
 
@@ -1084,26 +1083,26 @@ export default function TVAOptimizer() {
               <div className="sticky top-0 z-10 bg-background">
               <div className="px-4 py-2 flex items-center gap-3 border-b border-border bg-card/10 text-[10px] font-mono">
                 <span className="text-muted-foreground">{displayResults.length} tickers</span>
-                <input type="text" placeholder="Filter ticker…" value={filterText} onChange={e => setFilterText(e.target.value)}
-                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-40" />
+                <Hinted id="tva-filter-text"><input data-testid="tva-filter-text" type="text" placeholder="Filter ticker…" value={filterText} onChange={e => setFilterText(e.target.value)}
+                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-40" /></Hinted>
                 <span className="text-muted-foreground">Sort:</span>
-                <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1" value={sortBy} onChange={e => setSortBy(e.target.value)}>
+                <Hinted id="tva-sort"><select data-testid="tva-sort" className="text-xs font-mono bg-background border border-border rounded px-2 py-1" value={sortBy} onChange={e => setSortBy(e.target.value)}>
                   <option value="score">Best Score</option>
                   <option value="ticker">Ticker A-Z</option>
                   <option value="signal">Current Signal</option>
-                </select>
+                </select></Hinted>
                 <div className="flex items-center gap-1">
                   <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                  <select data-testid="tva-rank-by" value={rankBy} onChange={e => setRankBy(e.target.value)}
+                  <Hinted id="tva-rank-by"><select data-testid="tva-rank-by" value={rankBy} onChange={e => setRankBy(e.target.value)}
                     className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
                     {(RANK_BY_OPTIONS as unknown as any[]).map((opt: any) => (
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
-                <div className="flex items-center gap-1" title="Firing now — Screen this config computes when each name last fired the exact config">
+                <div className="flex items-center gap-1">
                   <Filter className="w-3 h-3 text-muted-foreground" />
-                  <select
+                  <Hinted id="eval-firing-filter"><select
                     data-testid="eval-firing-filter"
                     value={firingFilter}
                     onChange={e => setFiringFilter(e.target.value as FiringFilter)}
@@ -1112,20 +1111,20 @@ export default function TVAOptimizer() {
                     <option value="all">All</option>
                     <option value="today">Fires today</option>
                     <option value="recent">Fired within N bars</option>
-                  </select>
+                  </select></Hinted>
                   {firingFilter === "recent" && (
-                    <input
+                    <Hinted id="eval-firing-bars"><input
                       type="number" min={0} max={252}
                       data-testid="eval-firing-bars"
                       value={firingBars}
                       onChange={e => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
                       className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
-                    />
+                    /></Hinted>
                   )}
                   {screenLabel && (
-                    <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                    <Hinted id="screen-config-label"><span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                       Screen: {screenLabel}
-                    </span>
+                    </span></Hinted>
                   )}
                   {screenLabel && lastScreen && (
                     <AlertMeButton
@@ -1188,7 +1187,8 @@ export default function TVAOptimizer() {
               return (
                 <div key={e.ticker} className="border-b border-border">
                   <div className="flex items-center">
-                  <button className="flex-1 min-w-0 px-4 py-2 flex items-center gap-3 hover:bg-accent/30 text-left"
+                  <Hinted id="tva-row" side="top"><button className="flex-1 min-w-0 px-4 py-2 flex items-center gap-3 hover:bg-accent/30 text-left"
+                    data-testid={`tva-row-${e.ticker}`}
                     onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}>
                     <span className="font-mono text-xs font-bold w-16">{e.ticker}</span>
                     <span className="text-[10px] font-mono text-muted-foreground flex-1 truncate">{e.name}</span>
@@ -1199,25 +1199,23 @@ export default function TVAOptimizer() {
                       {e.bestScore.toFixed(0)}
                     </span>
                     <span className="font-mono text-[9px] text-muted-foreground hidden md:inline truncate max-w-[280px]">{e.bestConfigLabel}</span>
-                  </button>
+                  </button></Hinted>
                   {/* Research → Charts / Screen hand-offs (sibling of the row button — no nested buttons) */}
                   <div className="flex items-center gap-1 px-2 whitespace-nowrap">
-                    <button
+                    <Hinted id="plot-on-charts-row"><button
                       type="button"
                       data-testid={`plot-on-charts-row-${e.ticker}`}
                       disabled={!canPlotRow}
                       onClick={() => plotRowOnCharts(e.ticker, topCfg)}
-                      title={!plottable ? "Combined baskets have no chartable series" : !canPlotRow ? NO_RENDERER_TITLE : PLOT_TITLE}
                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                    ><LineChart className="w-3 h-3" /> Plot</button>
-                    <button
+                    ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
+                    <Hinted id="screen-config-row"><button
                       type="button"
                       data-testid={`screen-config-row-${e.ticker}`}
                       disabled={running || !topCfg}
                       onClick={() => screenConfig(topCfg)}
-                      title={SCREEN_TITLE}
                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                    ><Filter className="w-3 h-3" /> Screen</button>
+                    ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                     {firing && (
                       <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
                         {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
@@ -1266,11 +1264,11 @@ export default function TVAOptimizer() {
                                     </td>
                                     <td className="p-1 text-center">
                                       {hasHC ? (
-                                        <button type="button" onClick={() => toggleRow(rowKey)}
-                                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${expanded ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}
-                                          title="Profile what other indicators looked like at hit-bars vs miss-bars">
+                                        <Hinted id="tva-hc"><button type="button" onClick={() => toggleRow(rowKey)}
+                                          data-testid={`tva-hc-${rowKey}`}
+                                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${expanded ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}>
                                           {expanded ? "▾" : "▸"}
-                                        </button>
+                                        </button></Hinted>
                                       ) : (
                                         <span className="text-muted-foreground/40">—</span>
                                       )}

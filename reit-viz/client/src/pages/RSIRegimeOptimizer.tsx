@@ -62,6 +62,8 @@ import {
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/rsiRegimeOptimizer"; // registers the control-hint catalog
 import { Download, LineChart, Filter } from "lucide-react";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -75,9 +77,7 @@ type FiringFilter = "all" | "today" | "recent";
 function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
 }
-const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
-const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
-const SCREEN_TITLE = "Screen the universe for names firing this config now";
+// Hover text for Plot / Screen lives in lib/hints/rsiRegimeOptimizer.ts.
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
@@ -988,7 +988,7 @@ export default function RSIRegimeOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">RSI Regime</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="rsi-view-optimize"><button
             data-testid="rsi-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
               activeTab === "optimize"
@@ -998,8 +998,8 @@ export default function RSIRegimeOptimizer() {
             onClick={() => setActiveTab("optimize")}
           >
             Optimize
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="rsi-view-evaluate"><button
             data-testid="rsi-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
               activeTab === "evaluate"
@@ -1009,7 +1009,7 @@ export default function RSIRegimeOptimizer() {
             onClick={() => setActiveTab("evaluate")}
           >
             Evaluate
-          </button>
+          </button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize"
@@ -1022,8 +1022,7 @@ export default function RSIRegimeOptimizer() {
           </label>
           <div className="flex items-center gap-0.5">
             {DATE_PRESETS.map((p: any) => (
-              <button
-                key={p.value}
+              <Hinted key={p.value} id={`rsi-date-preset-${p.value}`}><button
                 data-testid={`rsi-date-preset-${p.value}`}
                 className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
                   datePreset === p.value
@@ -1036,10 +1035,10 @@ export default function RSIRegimeOptimizer() {
                 }}
               >
                 {p.label}
-              </button>
+              </button></Hinted>
             ))}
           </div>
-          <DateInput
+          <Hinted id="rsi-date-start" span><DateInput
             data-testid="rsi-date-start"
             value={dateRange.start}
             onChange={(v) => {
@@ -1047,9 +1046,9 @@ export default function RSIRegimeOptimizer() {
               setDateRange({ ...dateRange, start: v });
             }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-          />
+          /></Hinted>
           <span className="text-[10px] font-mono text-muted-foreground">→</span>
-          <DateInput
+          <Hinted id="rsi-date-end" span><DateInput
             data-testid="rsi-date-end"
             value={dateRange.end}
             onChange={(v) => {
@@ -1057,7 +1056,7 @@ export default function RSIRegimeOptimizer() {
               setDateRange({ ...dateRange, end: v });
             }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-          />
+          /></Hinted>
         </div>
       </div>
 
@@ -1072,7 +1071,8 @@ export default function RSIRegimeOptimizer() {
                   Mode
                 </label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="rsi-eval-mode-single"><button
+                    data-testid="rsi-eval-mode-single"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       runMode === "single"
                         ? "bg-primary text-primary-foreground"
@@ -1081,8 +1081,9 @@ export default function RSIRegimeOptimizer() {
                     onClick={() => setRunMode("single")}
                   >
                     Single
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="rsi-eval-mode-pair"><button
+                    data-testid="rsi-eval-mode-pair"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       runMode === "pair"
                         ? "bg-primary text-primary-foreground"
@@ -1091,7 +1092,7 @@ export default function RSIRegimeOptimizer() {
                     onClick={() => setRunMode("pair")}
                   >
                     Pair
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
 
@@ -1154,7 +1155,8 @@ export default function RSIRegimeOptimizer() {
                   Side
                 </label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="rsi-eval-side-long"><button
+                    data-testid="rsi-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "long"
                         ? "bg-emerald-600 text-white"
@@ -1163,8 +1165,9 @@ export default function RSIRegimeOptimizer() {
                     onClick={() => setEvalSide("long")}
                   >
                     Long
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="rsi-eval-side-short"><button
+                    data-testid="rsi-eval-side-short"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "short"
                         ? "bg-red-600 text-white"
@@ -1173,16 +1176,17 @@ export default function RSIRegimeOptimizer() {
                     onClick={() => setEvalSide("short")}
                   >
                     Short
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
 
               {/* Signal Mode */}
               <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
-                  Signal Mode
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                  Signal Mode <HintExplainer id="rsi-eval-signal-mode" />
                 </label>
-                <select
+                <Hinted id="rsi-eval-signal-mode"><select
+                  data-testid="rsi-eval-signal-mode"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
                   value={evalSignalMode}
                   onChange={(e) => setEvalSignalMode(e.target.value)}
@@ -1200,7 +1204,7 @@ export default function RSIRegimeOptimizer() {
                     <option value="enter_overbought">Enter Overbought</option>
                     <option value="exit_overbought">Exit Overbought</option>
                   </optgroup>
-                </select>
+                </select></Hinted>
               </div>
 
               {/* RSI Length */}
@@ -1208,14 +1212,15 @@ export default function RSIRegimeOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   RSI Length
                 </label>
-                <input
+                <Hinted id="rsi-eval-period"><input
+                  data-testid="rsi-eval-period"
                   type="number"
                   min={2}
                   max={100}
                   value={evalRsiPeriod}
                   onChange={(e) => setEvalRsiPeriod(parseInt(e.target.value) || 14)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                />
+                /></Hinted>
               </div>
 
               {/* OS */}
@@ -1223,14 +1228,15 @@ export default function RSIRegimeOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   OS
                 </label>
-                <input
+                <Hinted id="rsi-eval-os"><input
+                  data-testid="rsi-eval-os"
                   type="number"
                   min={1}
                   max={49}
                   value={evalOsLevel}
                   onChange={(e) => setEvalOsLevel(parseInt(e.target.value) || 30)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[55px]"
-                />
+                /></Hinted>
               </div>
 
               {/* OB */}
@@ -1238,14 +1244,15 @@ export default function RSIRegimeOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   OB
                 </label>
-                <input
+                <Hinted id="rsi-eval-ob"><input
+                  data-testid="rsi-eval-ob"
                   type="number"
                   min={51}
                   max={99}
                   value={evalObLevel}
                   onChange={(e) => setEvalObLevel(parseInt(e.target.value) || 70)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[55px]"
-                />
+                /></Hinted>
               </div>
 
               {/* Target % */}
@@ -1253,14 +1260,15 @@ export default function RSIRegimeOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Target %
                 </label>
-                <input
+                <Hinted id="rsi-eval-target"><input
+                  data-testid="rsi-eval-target"
                   type="number"
                   step={0.5}
                   min={0.5}
                   value={+(targetReturn * 100).toFixed(4)}
                   onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                />
+                /></Hinted>
               </div>
 
               {/* Hold */}
@@ -1268,13 +1276,14 @@ export default function RSIRegimeOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Hold
                 </label>
-                <input
+                <Hinted id="rsi-eval-hold"><input
+                  data-testid="rsi-eval-hold"
                   type="number"
                   min={0}
                   value={minHold}
                   onChange={(e) => setMinHold(parseInt(e.target.value) || 0)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                />
+                /></Hinted>
               </div>
 
               {/* Evaluate button */}
@@ -1282,14 +1291,14 @@ export default function RSIRegimeOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   {" "}
                 </label>
-                <button
+                <Hinted id="rsi-eval-run"><button
                   data-testid="rsi-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleEvaluate}
                   disabled={evaluating}
                 >
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
             </div>
           </div>
@@ -1298,16 +1307,15 @@ export default function RSIRegimeOptimizer() {
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <button
+                <Hinted id="plot-on-charts-eval"><button
                   type="button"
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Combined baskets have no chartable series" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot on Charts
-                </button>
+                </button></Hinted>
               </div>
             )}
             <EvaluatorResultPanel
@@ -1359,10 +1367,10 @@ export default function RSIRegimeOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Signal Mode
                 </label>
-                <div className="flex gap-px">
+                <div className="flex items-center gap-px">
                   {["zone", "transition"].map((m) => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`rsi-signal-mode-${m}`}><button
+                      data-testid={`rsi-signal-mode-${m}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                         signalMode === m
                           ? "bg-primary text-primary-foreground"
@@ -1372,8 +1380,9 @@ export default function RSIRegimeOptimizer() {
                       disabled={running}
                     >
                       {m === "zone" ? "Zone Entry" : "Transition"}
-                    </button>
+                    </button></Hinted>
                   ))}
+                  <HintExplainer id="rsi-signal-mode" className="ml-1" />
                 </div>
               </div>
 
@@ -1384,8 +1393,7 @@ export default function RSIRegimeOptimizer() {
                 </label>
                 <div className="flex gap-px">
                   {["single", "universe", "pair", "pairCombo", "basket"].map((m) => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`optimizer-mode-${m}`}><button
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                         runMode === m
                           ? "bg-primary text-primary-foreground"
@@ -1404,7 +1412,7 @@ export default function RSIRegimeOptimizer() {
                         : m === "pairCombo"
                         ? "Pair Combo"
                         : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1464,8 +1472,7 @@ export default function RSIRegimeOptimizer() {
                       data-testid="rsi-basket-mode"
                     >
                       {["stocks", "combined"].map((m) => (
-                        <button
-                          key={m}
+                        <Hinted key={m} id={`rsi-basket-mode-${m}`}><button
                           data-testid={`rsi-basket-mode-${m}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                             basketMode === m
@@ -1474,14 +1481,9 @@ export default function RSIRegimeOptimizer() {
                           }`}
                           onClick={() => setBasketMode(m)}
                           disabled={running}
-                          title={
-                            m === "stocks"
-                              ? "Run optimizer on each basket constituent separately"
-                              : "Run optimizer on a single synthetic series using the basket's weighting scheme"
-                          }
                         >
                           {m === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -1532,8 +1534,8 @@ export default function RSIRegimeOptimizer() {
                 </label>
                 <div className="flex gap-px">
                   {["threshold", "band"].map((m) => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`rsi-return-${m}`}><button
+                      data-testid={`rsi-return-${m}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                         returnMode === m
                           ? "bg-primary text-primary-foreground"
@@ -1543,7 +1545,7 @@ export default function RSIRegimeOptimizer() {
                       disabled={running}
                     >
                       {m === "threshold" ? "Threshold" : "Band"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1553,7 +1555,8 @@ export default function RSIRegimeOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                     Target
                   </label>
-                  <select
+                  <Hinted id="rsi-target"><select
+                    data-testid="rsi-target"
                     className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]"
                     value={targetReturn}
                     onChange={(e) => setTargetReturn(Number(e.target.value))}
@@ -1564,7 +1567,7 @@ export default function RSIRegimeOptimizer() {
                         {opt.label}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
               ) : (
                 <>
@@ -1572,7 +1575,8 @@ export default function RSIRegimeOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Band
                     </label>
-                    <select
+                    <Hinted id="rsi-band"><select
+                      data-testid="rsi-band"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]"
                       value={`${bandMin}-${bandMax}`}
                       onChange={(e) => {
@@ -1590,13 +1594,14 @@ export default function RSIRegimeOptimizer() {
                           {p.label}
                         </option>
                       ))}
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Min %
                     </label>
-                    <input
+                    <Hinted id="rsi-band-min"><input
+                      data-testid="rsi-band-min"
                       type="number"
                       step="1"
                       min="0"
@@ -1605,13 +1610,14 @@ export default function RSIRegimeOptimizer() {
                       value={Math.round(bandMin * 100)}
                       onChange={(e) => setBandMin(Number(e.target.value) / 100)}
                       disabled={running}
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Max %
                     </label>
-                    <input
+                    <Hinted id="rsi-band-max"><input
+                      data-testid="rsi-band-max"
                       type="number"
                       step="1"
                       min="0"
@@ -1620,7 +1626,7 @@ export default function RSIRegimeOptimizer() {
                       value={Math.round(bandMax * 100)}
                       onChange={(e) => setBandMax(Number(e.target.value) / 100)}
                       disabled={running}
-                    />
+                    /></Hinted>
                   </div>
                 </>
               )}
@@ -1631,22 +1637,23 @@ export default function RSIRegimeOptimizer() {
                   {" "}
                 </label>
                 {running ? (
-                  <button
+                  <Hinted id="rsi-cancel"><button
+                    data-testid="rsi-cancel"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
                     onClick={() => {
                       cancelRef.current = true;
                     }}
                   >
                     Cancel ({progress.current}/{progress.total})
-                  </button>
+                  </button></Hinted>
                 ) : (
-                  <button
+                  <Hinted id="rsi-run"><button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={handleRunOptimizer}
                     data-testid="rsi-run"
                   >
                     Run Optimizer
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
             </div>
@@ -1697,9 +1704,9 @@ export default function RSIRegimeOptimizer() {
                       : `target ${pct(targetReturn)}`}
                   </h3>
                   <div className="flex items-center gap-1">
-                    <div className="flex items-center gap-1 mr-2" title="Firing now — Screen this config computes when each name last fired the exact config; without it the transition arrows in Current Signal are used">
+                    <div className="flex items-center gap-1 mr-2">
                       <Filter className="w-3 h-3 text-muted-foreground" />
-                      <select
+                      <Hinted id="eval-firing-filter"><select
                         data-testid="eval-firing-filter"
                         value={firingFilter}
                         onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
@@ -1708,20 +1715,20 @@ export default function RSIRegimeOptimizer() {
                         <option value="all">All</option>
                         <option value="today">Fires today</option>
                         <option value="recent">Fired within N bars</option>
-                      </select>
+                      </select></Hinted>
                       {firingFilter === "recent" && (
-                        <input
+                        <Hinted id="eval-firing-bars"><input
                           type="number" min={0} max={252}
                           data-testid="eval-firing-bars"
                           value={firingBars}
                           onChange={(e) => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
                           className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
-                        />
+                        /></Hinted>
                       )}
                       {screenLabel && (
-                        <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                        <Hinted id="screen-config-label"><span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                           Screen: {screenLabel}
-                        </span>
+                        </span></Hinted>
                       )}
                       {screenLabel && lastScreen && (
                         <AlertMeButton
@@ -1751,8 +1758,8 @@ export default function RSIRegimeOptimizer() {
                       )}
                     </div>
                     {["score", "rsi", "signal", "ticker"].map((s) => (
-                      <button
-                        key={s}
+                      <Hinted key={s} id={`rsi-sort-${s}`}><button
+                        data-testid={`rsi-sort-${s}`}
                         className={`text-[9px] font-mono px-2 py-0.5 rounded ${
                           sortBy === s
                             ? "bg-primary text-primary-foreground"
@@ -1767,13 +1774,13 @@ export default function RSIRegimeOptimizer() {
                           : s === "signal"
                           ? "Signal"
                           : "Ticker"}
-                      </button>
+                      </button></Hinted>
                     ))}
                     <div className="flex items-center gap-1">
                       <label className="text-[10px] font-mono text-muted-foreground">
                         RANK BY
                       </label>
-                      <select
+                      <Hinted id="rsi-rank-by"><select
                         data-testid="rsi-rank-by"
                         value={rankBy}
                         onChange={(e) => setRankBy(e.target.value)}
@@ -1784,9 +1791,9 @@ export default function RSIRegimeOptimizer() {
                             {opt.label}
                           </option>
                         ))}
-                      </select>
+                      </select></Hinted>
                     </div>
-                    <Button
+                    <Hinted id="export-csv"><Button
                       variant="outline"
                       size="sm"
                       className="h-6 gap-1 text-[11px]"
@@ -1794,7 +1801,7 @@ export default function RSIRegimeOptimizer() {
                       data-testid="export-csv"
                     >
                       <Download className="w-3 h-3" />
-                    </Button>
+                    </Button></Hinted>
                   </div>
                 </div>
 
@@ -1804,44 +1811,45 @@ export default function RSIRegimeOptimizer() {
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border">
-                          <SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={sortedResults} />} />
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="rsi-col-ticker">
+                          <SortHeader label="Ticker" columnKey="ticker" sort={sort} title={hintTitle("rsi-col-ticker")} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={sortedResults} />} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="RSI" columnKey="rsi" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="rsi" rows={sortedResults} />} align="center" />
+                        <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-rsi">
+                          <SortHeader label="RSI" columnKey="rsi" sort={sort} title={hintTitle("rsi-col-rsi")} filter={<ColumnFilterButton cf={cfResults} columnKey="rsi" rows={sortedResults} />} align="center" />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Current Signal" columnKey="currentSignal" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="currentSignal" rows={sortedResults} />} align="center" />
+                        <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-current-signal">
+                          <SortHeader label="Current Signal" columnKey="currentSignal" sort={sort} title={hintTitle("rsi-col-current-signal")} filter={<ColumnFilterButton cf={cfResults} columnKey="currentSignal" rows={sortedResults} />} align="center" />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Best Config" columnKey="bestConfig" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="bestConfig" rows={sortedResults} />} align="center" />
+                        <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-best-config">
+                          <SortHeader label="Best Config" columnKey="bestConfig" sort={sort} title={hintTitle("rsi-col-best-config")} filter={<ColumnFilterButton cf={cfResults} columnKey="bestConfig" rows={sortedResults} />} align="center" />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Best Signal" columnKey="bestSignal" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="bestSignal" rows={sortedResults} />} align="center" />
+                        <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-best-signal">
+                          <SortHeader label="Best Signal" columnKey="bestSignal" sort={sort} title={hintTitle("rsi-col-best-signal")} filter={<ColumnFilterButton cf={cfResults} columnKey="bestSignal" rows={sortedResults} />} align="center" />
                         </th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
-                          <th key={h.label} className="text-center px-2 py-1 font-bold">
+                          <th key={h.label} className="text-center px-2 py-1 font-bold" data-testid={`rsi-col-hit-${h.label}`}>
                             <SortHeader
                               label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`}
                               columnKey={`hit_${h.label}`}
                               sort={sort}
+                              title={hintTitle("rsi-col-hit")}
                               filter={<ColumnFilterButton cf={cfResults} columnKey={`hit_${h.label}`} rows={sortedResults} />}
                               align="center"
                             />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
-                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold">
-                            <SortHeader label={`Avg ${h.label}`} columnKey={`avg_${h.label}`} sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey={`avg_${h.label}`} rows={sortedResults} />} align="center" />
+                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`rsi-col-avg-${h.label}`}>
+                            <SortHeader label={`Avg ${h.label}`} columnKey={`avg_${h.label}`} sort={sort} title={hintTitle("rsi-col-avg")} filter={<ColumnFilterButton cf={cfResults} columnKey={`avg_${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
-                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold">
-                            <SortHeader label={`PF ${h.label}`} columnKey={`pf_${h.label}`} sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey={`pf_${h.label}`} rows={sortedResults} />} align="center" />
+                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`rsi-col-pf-${h.label}`}>
+                            <SortHeader label={`PF ${h.label}`} columnKey={`pf_${h.label}`} sort={sort} title={hintTitle("rsi-col-pf")} filter={<ColumnFilterButton cf={cfResults} columnKey={`pf_${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
-                        <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Score" columnKey="score" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="score" rows={sortedResults} />} align="center" />
+                        <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-score">
+                          <SortHeader label="Score" columnKey="score" sort={sort} title={hintTitle("rsi-col-score")} filter={<ColumnFilterButton cf={cfResults} columnKey="score" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-left px-2 py-1 font-bold">Actions</th>
                       </tr>
@@ -1968,22 +1976,20 @@ export default function RSIRegimeOptimizer() {
                                 const firing = screenFiring.get(row.ticker);
                                 return (
                                   <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                                    <button
+                                    <Hinted id="plot-on-charts-row"><button
                                       type="button"
                                       data-testid={`plot-on-charts-row-${row.ticker}`}
                                       disabled={!plottable || !bestCfg}
                                       onClick={() => plotRowOnCharts(row.ticker, bestCfg)}
-                                      title={plottable ? PLOT_TITLE : "Combined baskets have no chartable series"}
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                                    ><LineChart className="w-3 h-3" /> Plot</button>
-                                    <button
+                                    ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
+                                    <Hinted id="screen-config-row"><button
                                       type="button"
                                       data-testid={`screen-config-row-${row.ticker}`}
                                       disabled={running || !bestCfg}
                                       onClick={() => screenConfig(bestCfg)}
-                                      title={SCREEN_TITLE}
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                                    ><Filter className="w-3 h-3" /> Screen</button>
+                                    ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                                     {firing && (
                                       <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
                                         {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
@@ -2084,8 +2090,9 @@ export default function RSIRegimeOptimizer() {
                                             {cat.summary.count} signals
                                           </span>
                                           {hasProfiles ? (
-                                            <button
+                                            <Hinted id="rsi-hc" className="ml-auto"><button
                                               type="button"
+                                              data-testid={`rsi-hc-${expandKey}`}
                                               onClick={() =>
                                                 toggleExpandedConfig(expandKey)
                                               }
@@ -2094,10 +2101,9 @@ export default function RSIRegimeOptimizer() {
                                                   ? "bg-violet-500/25 text-violet-200 border-violet-400/40"
                                                   : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"
                                               }`}
-                                              title="Profile what other indicators looked like at hit-bars vs miss-bars"
                                             >
                                               {isExpKey ? "▾" : "▸"} Hit Conditions
-                                            </button>
+                                            </button></Hinted>
                                           ) : null}
                                         </div>
                                         <table className="w-full text-[9px] font-mono">

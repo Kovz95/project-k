@@ -66,6 +66,8 @@ import { PagePresets } from "@/components/PagePresets";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
 import { LEVELS_SIGNALS } from "@/lib/universalHandoff";
 import { pairKeyOf } from "@/lib/seedPane";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/levelsTrendlines"; // registers the page's control hints
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -1110,68 +1112,64 @@ export default function LevelsAndTrendlines() {
             volume-surge confirmation. Configure the source, methods, and detection knobs, then click Run.
           </p>
         </div>
-        <button
+        <Hinted id="levels-indicators-toggle"><button
           type="button"
           onClick={() => setShowIndicators((v) => !v)}
           className={`shrink-0 flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded border ${showIndicators ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}
-          title="Indicators panel for the merged chart (expand a result row to apply)"
           data-testid="levels-indicators-toggle"
         >
           <TrendingUp className="w-3 h-3" /> Indicators
-        </button>
-        <button
+        </button></Hinted>
+        <Hinted id="levels-asof-anchor"><button
           type="button"
           onClick={() => setAnchorPick((v) => !v)}
           className={`shrink-0 flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded border ${anchorPick ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
-          title="As-of anchor: click a bar on the expanded chart to replay its Fractal Trendlines and Trendlines v2 as of that date (clear the date in the Indicators panel or press Latest to go live)."
           data-testid="levels-asof-anchor"
         >
           <Anchor className="w-3 h-3" /> {anchorPick ? "click a bar…" : "As-of anchor"}
-        </button>
+        </button></Hinted>
         </div>
 
         {/* Source picker */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[10px] uppercase text-muted-foreground tracking-wider">Source</span>
           {["single", "pair", "pairCombo", "basket", "universe"].map((mode) => (
-            <button
-              key={mode}
+            <Hinted key={mode} id={`cs-source-${mode}`}><button
               data-testid={`cs-source-${mode}`}
               onClick={() => setSource(mode)}
               className={`text-[11px] font-bold px-2 py-0.5 rounded border ${source === mode ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}
-              title={mode === "pairCombo" ? "Generate all unordered A/B pair ratios from a classification-filter selection (A/B and B/A treated as same)" : undefined}
             >
               {mode === "single" ? "Single" : mode === "pair" ? "Pair (A/B)" : mode === "pairCombo" ? "Pair combo" : mode === "basket" ? "Basket" : "Universe"}
-            </button>
+            </button></Hinted>
           ))}
+          <HintExplainer id="cs-source" />
 
           {source === "single" && (
             <>
-              <input type="text" value={singleTicker} onChange={(e) => setSingleTicker(isBasketTicker(e.target.value) ? e.target.value : e.target.value.toUpperCase())} placeholder="Ticker (e.g. O)" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-32" data-testid="cs-single-ticker" />
-              <select
+              <Hinted id="cs-single-ticker"><input type="text" value={singleTicker} onChange={(e) => setSingleTicker(isBasketTicker(e.target.value) ? e.target.value : e.target.value.toUpperCase())} placeholder="Ticker (e.g. O)" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-32" data-testid="cs-single-ticker" /></Hinted>
+              <Hinted id="cs-single-basket"><select
                 value={isBasketTicker(singleTicker) ? extractBasketId(singleTicker) ?? "" : ""}
                 onChange={(e) => { if (e.target.value) setSingleTicker(`BASKET:${e.target.value}`); }}
                 className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 max-w-[180px]"
-                title="Detect levels/trendlines on the basket's weighted aggregate price (close-only when the endpoint has no aggregate highs/lows)"
                 data-testid="cs-single-basket"
               >
                 <option value="">or basket composite…</option>
                 {baskets.map((b: any) => (<option key={b.id} value={b.id}>🧺 {b.name}</option>))}
-              </select>
+              </select></Hinted>
             </>
           )}
           {source === "pair" && (
             <>
-              <input type="text" value={pairTickerA} onChange={(e) => setPairTickerA(e.target.value.toUpperCase())} placeholder="A" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-24" data-testid="cs-pair-a" />
+              <Hinted id="cs-pair-a"><input type="text" value={pairTickerA} onChange={(e) => setPairTickerA(e.target.value.toUpperCase())} placeholder="A" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-24" data-testid="cs-pair-a" /></Hinted>
               <span className="text-[11px] text-muted-foreground">/</span>
-              <input type="text" value={pairTickerB} onChange={(e) => setPairTickerB(e.target.value.toUpperCase())} placeholder="B" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-24" data-testid="cs-pair-b" />
+              <Hinted id="cs-pair-b"><input type="text" value={pairTickerB} onChange={(e) => setPairTickerB(e.target.value.toUpperCase())} placeholder="B" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-24" data-testid="cs-pair-b" /></Hinted>
             </>
           )}
           {source === "basket" && (
-            <select value={basketId} onChange={(e) => setBasketId(e.target.value)} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5" data-testid="cs-basket-select">
+            <Hinted id="cs-basket-select"><select value={basketId} onChange={(e) => setBasketId(e.target.value)} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5" data-testid="cs-basket-select">
               <option value="">Pick basket…</option>
               {baskets.map((basket: any) => (<option key={basket.id} value={basket.id}>{basket.name} ({basket.tickers.length})</option>))}
-            </select>
+            </select></Hinted>
           )}
 
           <span className="ml-2 text-[10px] text-muted-foreground">
@@ -1202,51 +1200,51 @@ export default function LevelsAndTrendlines() {
 
         {/* Row: date / timeframe / shared params */}
         <div className="flex flex-wrap items-end gap-3 border border-border rounded p-2 bg-card/40">
-          <div className="flex flex-col">
+          <Hinted id="cs-date-preset"><div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Date range</label>
             <select value={datePreset} onChange={(e) => { setDatePreset(e.target.value); setDateRange(getDateRangeFromPreset(e.target.value)); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5" data-testid="cs-date-preset">
               {DATE_PRESETS.map((p: any) => (<option key={p.key} value={p.key}>{p.label}</option>))}
             </select>
-          </div>
+          </div></Hinted>
           <div className="flex flex-col">
-            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="Run the detectors as of this date: the preset's span ending there, breaks within the lookback measured from it, and the expanded chart / Charts hand-off anchored to it. Empty = today.">As of</label>
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider">As of</label>
             <div className="flex items-center gap-1 mt-0.5">
-              <DateInput className="h-6 text-[11px] px-1.5 w-28" value={asOfDate} onChange={(v) => setAsOfDate(v || "")} data-testid="cs-asof" />
-              {asOfDate && (<button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOfDate("")} title="Back to today" data-testid="cs-asof-clear">Latest</button>)}
+              <Hinted id="cs-asof" span><DateInput className="h-6 text-[11px] px-1.5 w-28" value={asOfDate} onChange={(v) => setAsOfDate(v || "")} data-testid="cs-asof" /></Hinted>
+              {asOfDate && (<Hinted id="cs-asof-clear"><button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOfDate("")} data-testid="cs-asof-clear">Latest</button></Hinted>)}
             </div>
           </div>
-          <div className="flex flex-col">
+          <Hinted id="cs-timeframe"><div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Timeframe</label>
             <select value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5" data-testid="cs-timeframe">
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="monthly">Monthly</option>
             </select>
-          </div>
-          <div className="flex flex-col">
-            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="How many recent candles back to look for a cross. 1 = only the most recent candle vs the one before it. Larger = wider window, more results.">Lookback (candles)</label>
+          </div></Hinted>
+          <Hinted id="cs-lookback"><div className="flex flex-col">
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Lookback (candles)</label>
             <input type="number" min={1} step={1} value={lookback} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 1) setLookback(v); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-20" data-testid="cs-lookback" />
-          </div>
-          <div className="flex flex-col">
-            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="A break counts only when the close is at least this % beyond the line/level/pattern trigger; price must then clear it by the same margin before it can break back (filters whipsaws). 0 = any close across the line.">Break ≥ %</label>
+          </div></Hinted>
+          <Hinted id="cs-break-pct"><div className="flex flex-col">
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Break ≥ %</label>
             <input type="number" min={0} max={10} step={0.25} value={breakPctUi} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v <= 10) setBreakPctUi(v); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-16" data-testid="cs-break-pct" />
-          </div>
-          <div className="flex flex-col">
+          </div></Hinted>
+          <Hinted id="cs-topn"><div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Top-N per ticker</label>
             <input type="number" min={1} step={1} value={topN} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 1) setTopN(v); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-20" data-testid="cs-topn" />
-          </div>
-          <div className="flex flex-col">
+          </div></Hinted>
+          <Hinted id="cs-minscore"><div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Min score</label>
             <input type="number" min={0} max={1} step={0.05} value={minScore} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v <= 1) setMinScore(v); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-20" data-testid="cs-minscore" />
-          </div>
-          <div className="flex flex-col">
-            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="Hide screener rows whose cross-bar volume is below this multiple of its trailing 20-bar average. 0 = off. Rows without volume data (pair ratios) are hidden when the filter is on.">Min Vol×</label>
+          </div></Hinted>
+          <Hinted id="cs-min-volx"><div className="flex flex-col">
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Min Vol×</label>
             <input type="number" min={0} step={0.5} value={minVolX} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0) setMinVolX(v); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-20" data-testid="cs-min-volx" />
-          </div>
-          <div className="flex flex-col">
-            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="Weekday bars to project horizontal/fib levels and trendlines into the future on the merged chart.">Project (bars)</label>
+          </div></Hinted>
+          <Hinted id="lt-future-bars"><div className="flex flex-col">
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Project (bars)</label>
             <input type="number" min={0} max={500} value={futureBars} onChange={(e) => setFutureBars(Math.max(0, Math.min(500, parseInt(e.target.value) || 0)))} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-20" data-testid="lt-future-bars" />
-          </div>
+          </div></Hinted>
 
           {/* Run / Stop */}
           <div className="ml-auto flex items-center gap-2">
@@ -1254,7 +1252,7 @@ export default function LevelsAndTrendlines() {
               title="Backtest the breakout events in the Universal Hit-Rate screener: key trendline and support/resistance breaks (the same lines as this page and Charts' Main lines), chart-pattern, Donchian and channel breakouts — detected walk-forward, no lookahead" />
             <PagePresets storageKey="reit-viz:levels:presets" capture={serializeWorkspace} apply={restoreWorkspace} testIdPrefix="levels-presets" />
             <GridProminenceToggle />
-            <button
+            <Hinted id="levels-watch-trendlines"><button
               type="button"
               onClick={() => {
                 // One click: trendlines only (TradingView engine), both directions, last candle.
@@ -1263,12 +1261,11 @@ export default function LevelsAndTrendlines() {
                 setScanTrendlines(true); setLookback(1); setIncludeCurrent(false);
               }}
               className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
-              title="Set up a trendline watch: diagonal trendlines only (Trendlines v2), breaks in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
               data-testid="levels-watch-trendlines"
             >
               Watch trendlines
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="levels-watch-levels"><button
               type="button"
               onClick={() => {
                 // One click: horizontal S/R levels only (lib/srLevels pivot clusters), both directions, last candle.
@@ -1277,12 +1274,11 @@ export default function LevelsAndTrendlines() {
                 setLookback(1); setIncludeCurrent(false);
               }}
               className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
-              title="Set up a levels watch: horizontal support / resistance only (clustered pivot levels), breaks in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
               data-testid="levels-watch-levels"
             >
               Watch levels
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="levels-watch-macdsr"><button
               type="button"
               onClick={() => {
                 // One click: MACD S/R levels only (lib/macdSrLevels), removals in either direction on the last candle.
@@ -1291,11 +1287,10 @@ export default function LevelsAndTrendlines() {
                 setScanMacdSr(true); setLookback(1); setIncludeCurrent(false);
               }}
               className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
-              title="Set up a MACD S/R watch: only the levels set at the 6-bar swing high/low on each MACD cross (ChartPrime 'MACD Support and Resistance'), removed by price in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
               data-testid="levels-watch-macdsr"
             >
               Watch MACD levels
-            </button>
+            </button></Hinted>
             <AlertMeButton
               screenId="levels-breakouts"
               route="/levels"
@@ -1324,9 +1319,9 @@ export default function LevelsAndTrendlines() {
               testIdPrefix="levels-alert"
             />
             {running ? (
-              <button onClick={handleStop} className="text-[11px] font-bold px-3 py-1 rounded bg-destructive text-destructive-foreground" data-testid="cs-stop">Stop</button>
+              <Hinted id="cs-stop"><button onClick={handleStop} className="text-[11px] font-bold px-3 py-1 rounded bg-destructive text-destructive-foreground" data-testid="cs-stop">Stop</button></Hinted>
             ) : (
-              <button onClick={handleRun} disabled={tickerList.length === 0 || !anyDetector} title={!anyDetector ? "Select at least one detector method" : undefined} className="text-[11px] font-bold px-4 py-1 rounded bg-primary text-primary-foreground disabled:opacity-50" data-testid="cs-run">Run</button>
+              <Hinted id="cs-run"><button onClick={handleRun} disabled={tickerList.length === 0 || !anyDetector} className="text-[11px] font-bold px-4 py-1 rounded bg-primary text-primary-foreground disabled:opacity-50" data-testid="cs-run">Run</button></Hinted>
             )}
           </div>
         </div>
@@ -1335,44 +1330,45 @@ export default function LevelsAndTrendlines() {
         <div className="border border-border rounded p-2 bg-card/40 space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[9px] uppercase text-muted-foreground tracking-wider">Methods</span>
-            <label className="flex items-center gap-1 text-[11px]" title="Horizontal support / resistance pivots"><input type="checkbox" checked={scanHorizontal} onChange={(e) => setScanHorizontal(e.target.checked)} data-testid="cs-scan-horizontal" />Horizontal</label>
-            <label className="flex items-center gap-1 text-[11px]" title="Moving-average bounce levels"><input type="checkbox" checked={scanMA} onChange={(e) => setScanMA(e.target.checked)} data-testid="cs-scan-ma" />Moving averages</label>
-            <label className="flex items-center gap-1 text-[11px]" title="Fibonacci retracement levels"><input type="checkbox" checked={scanFib} onChange={(e) => setScanFib(e.target.checked)} data-testid="cs-scan-fib" />Fibonacci</label>
-            <label className="flex items-center gap-1 text-[11px]" title="Diagonal trendlines (Trendlines v2)"><input type="checkbox" checked={scanTrendlines} onChange={(e) => setScanTrendlines(e.target.checked)} data-testid="cs-scan-trendlines" />Diagonal trendlines</label>
-            <label className="flex items-center gap-1 text-[11px]" title="MACD S/R levels (ChartPrime 'MACD Support and Resistance'): on each MACD/signal cross a level is set at the 6-bar swing high (cross down → resistance) or low (cross up → support) and removed when price trades through it. Same levels as the Charts 'MACD S/R levels' overlay."><input type="checkbox" checked={scanMacdSr} onChange={(e) => setScanMacdSr(e.target.checked)} data-testid="cs-scan-macdsr" />MACD S/R</label>
+            <HintExplainer id="cs-methods" />
+            <Hinted id="cs-scan-horizontal"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanHorizontal} onChange={(e) => setScanHorizontal(e.target.checked)} data-testid="cs-scan-horizontal" />Horizontal</label></Hinted>
+            <Hinted id="cs-scan-ma"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanMA} onChange={(e) => setScanMA(e.target.checked)} data-testid="cs-scan-ma" />Moving averages</label></Hinted>
+            <Hinted id="cs-scan-fib"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanFib} onChange={(e) => setScanFib(e.target.checked)} data-testid="cs-scan-fib" />Fibonacci</label></Hinted>
+            <Hinted id="cs-scan-trendlines"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanTrendlines} onChange={(e) => setScanTrendlines(e.target.checked)} data-testid="cs-scan-trendlines" />Diagonal trendlines</label></Hinted>
+            <Hinted id="cs-scan-macdsr"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanMacdSr} onChange={(e) => setScanMacdSr(e.target.checked)} data-testid="cs-scan-macdsr" />MACD S/R</label></Hinted>
             {scanMacdSr && (
               <span className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="cs-macdsr-config">
-                <input type="number" min={1} max={200} value={macdSrFast} onChange={(e) => setMacdSrFast(Math.max(1, Math.min(200, parseInt(e.target.value) || 12)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" title="MACD fast length" data-testid="macdsr-fast" />
+                <Hinted id="macdsr-fast"><input type="number" min={1} max={200} value={macdSrFast} onChange={(e) => setMacdSrFast(Math.max(1, Math.min(200, parseInt(e.target.value) || 12)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" data-testid="macdsr-fast" /></Hinted>
                 <span>/</span>
-                <input type="number" min={1} max={400} value={macdSrSlow} onChange={(e) => setMacdSrSlow(Math.max(1, Math.min(400, parseInt(e.target.value) || 26)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" title="MACD slow length" data-testid="macdsr-slow" />
+                <Hinted id="macdsr-slow"><input type="number" min={1} max={400} value={macdSrSlow} onChange={(e) => setMacdSrSlow(Math.max(1, Math.min(400, parseInt(e.target.value) || 26)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" data-testid="macdsr-slow" /></Hinted>
                 <span>/</span>
-                <input type="number" min={1} max={100} value={macdSrSignal} onChange={(e) => setMacdSrSignal(Math.max(1, Math.min(100, parseInt(e.target.value) || 9)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" title="Signal smoothing" data-testid="macdsr-signal" />
-                <select value={macdSrOscMa} onChange={(e) => setMacdSrOscMa(e.target.value === "SMA" ? "SMA" : "EMA")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" title="Oscillator MA type" data-testid="macdsr-osc-ma"><option value="EMA">EMA</option><option value="SMA">SMA</option></select>
-                <select value={macdSrSigMa} onChange={(e) => setMacdSrSigMa(e.target.value === "SMA" ? "SMA" : "EMA")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" title="Signal line MA type" data-testid="macdsr-sig-ma"><option value="EMA">EMA</option><option value="SMA">SMA</option></select>
-                <select value={macdSrBreakRule} onChange={(e) => setMacdSrBreakRule(e.target.value === "close" ? "close" : "wick")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" title="How a level is removed: a wick through it (the script's rule) or a close through it" data-testid="macdsr-break-rule"><option value="wick">wick through</option><option value="close">close through</option></select>
+                <Hinted id="macdsr-signal"><input type="number" min={1} max={100} value={macdSrSignal} onChange={(e) => setMacdSrSignal(Math.max(1, Math.min(100, parseInt(e.target.value) || 9)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" data-testid="macdsr-signal" /></Hinted>
+                <Hinted id="macdsr-osc-ma"><select value={macdSrOscMa} onChange={(e) => setMacdSrOscMa(e.target.value === "SMA" ? "SMA" : "EMA")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" data-testid="macdsr-osc-ma"><option value="EMA">EMA</option><option value="SMA">SMA</option></select></Hinted>
+                <Hinted id="macdsr-sig-ma"><select value={macdSrSigMa} onChange={(e) => setMacdSrSigMa(e.target.value === "SMA" ? "SMA" : "EMA")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" data-testid="macdsr-sig-ma"><option value="EMA">EMA</option><option value="SMA">SMA</option></select></Hinted>
+                <Hinted id="macdsr-break-rule"><select value={macdSrBreakRule} onChange={(e) => setMacdSrBreakRule(e.target.value === "close" ? "close" : "wick")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" data-testid="macdsr-break-rule"><option value="wick" title="Removed the first bar whose low (support) / high (resistance) trades through the level — the script's rule">wick through</option><option value="close" title="Removed only when a close is through the level">close through</option></select></Hinted>
               </span>
             )}
-            <label className="flex items-center gap-1 text-[11px]" title="Donchian breakout: close breaks above the prior N-bar high (or below the prior N-bar low) as a fresh cross."><input type="checkbox" checked={scanDonchian} onChange={(e) => setScanDonchian(e.target.checked)} data-testid="cs-scan-donchian" />N-bar high/low</label>
+            <Hinted id="cs-scan-donchian"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanDonchian} onChange={(e) => setScanDonchian(e.target.checked)} data-testid="cs-scan-donchian" />N-bar high/low</label></Hinted>
             {scanDonchian && (
               <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
                 {[{ n: 20, lbl: "20 (1mo)" }, { n: 55, lbl: "55" }, { n: 252, lbl: "252 (52wk)" }].map(({ n, lbl }) => (
-                  <label key={n} className="flex items-center gap-0.5" title={`Breakout of the prior ${n}-bar high/low`}><input type="checkbox" checked={donchianNs.includes(n)} onChange={() => toggleDonchianN(n)} data-testid={`cs-donchian-${n}`} />{lbl}</label>
+                  <Hinted key={n} id={`cs-donchian-${n}`}><label className="flex items-center gap-0.5"><input type="checkbox" checked={donchianNs.includes(n)} onChange={() => toggleDonchianN(n)} data-testid={`cs-donchian-${n}`} />{lbl}</label></Hinted>
                 ))}
               </span>
             )}
-            <label className="flex items-center gap-1 text-[11px]" title="Squeeze → expansion: Bollinger(20,2) bandwidth in the bottom percentile of its trailing 126 bars, followed by a close outside the band within 10 bars."><input type="checkbox" checked={scanSqueeze} onChange={(e) => setScanSqueeze(e.target.checked)} data-testid="cs-scan-squeeze" />Squeeze breakout</label>
+            <Hinted id="cs-scan-squeeze"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanSqueeze} onChange={(e) => setScanSqueeze(e.target.checked)} data-testid="cs-scan-squeeze" />Squeeze breakout</label></Hinted>
             {scanSqueeze && (
-              <span className="flex items-center gap-1 text-[10px] text-muted-foreground" title="Bandwidth percentile threshold that counts as a squeeze (lower = tighter).">
+              <Hinted id="cs-squeeze-pctile"><span className="flex items-center gap-1 text-[10px] text-muted-foreground">
                 pctile ≤ <input type="number" min={1} max={50} step={1} value={squeezePctile} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 1 && v <= 50) setSqueezePctile(v); }} className="text-[10px] bg-background border border-border rounded px-1 py-0.5 w-12" data-testid="cs-squeeze-pctile" />
-              </span>
+              </span></Hinted>
             )}
-            <label className="flex items-center gap-1 text-[11px]" title="Chart patterns (all 18 — double/triple tops & bottoms, head & shoulders, triangles, wedges, rectangles, flags, cups…): flags the bar where the close crossed the pattern's trigger line (neckline / boundary) in the pattern's direction. Same detector + sensitivity scale as the Charts Pattern panel."><input type="checkbox" checked={scanPatterns} onChange={(e) => setScanPatterns(e.target.checked)} data-testid="cs-scan-patterns" />Chart patterns</label>
+            <Hinted id="cs-scan-patterns"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanPatterns} onChange={(e) => setScanPatterns(e.target.checked)} data-testid="cs-scan-patterns" />Chart patterns</label></Hinted>
             {scanPatterns && (
-              <span className="flex items-center gap-1 text-[10px] text-muted-foreground" title="Pattern sensitivity 0–100 (Charts default 60). Higher = more, looser patterns.">
+              <Hinted id="cs-pattern-sens"><span className="flex items-center gap-1 text-[10px] text-muted-foreground">
                 sens <input type="number" min={0} max={100} step={5} value={patternSens} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 0 && v <= 100) setPatternSens(v); }} className="text-[10px] bg-background border border-border rounded px-1 py-0.5 w-12" data-testid="cs-pattern-sens" />
-              </span>
+              </span></Hinted>
             )}
-            <label className="flex items-center gap-1 text-[11px] ml-2 pl-2 border-l border-border" title="Also list what's still in play for each ticker: key horizontal S/R levels (2 support + 2 resistance near price) and key trendlines that haven't broken (Status = Intact, with distance), key chart patterns not yet broken (Forming, with distance to the breakout line), and patterns that broke the wrong way (Failed). Off = breaks only."><input type="checkbox" checked={includeCurrent} onChange={(e) => setIncludeCurrent(e.target.checked)} data-testid="cs-include-current" />Include current (intact / forming)</label>
+            <Hinted id="cs-include-current"><label className="flex items-center gap-1 text-[11px] ml-2 pl-2 border-l border-border"><input type="checkbox" checked={includeCurrent} onChange={(e) => setIncludeCurrent(e.target.checked)} data-testid="cs-include-current" />Include current (intact / forming)</label></Hinted>
             <span className="text-[10px] text-muted-foreground ml-1" data-testid="cs-detect-summary">
               {[scanHorizontal && "Horizontal", scanMA && "MA", scanFib && "Fib", scanTrendlines && "Trendlines", scanPatterns && "Patterns", scanDonchian && donchianNs.length > 0 && `Donchian ${donchianNs.join("/")}`, scanSqueeze && "Squeeze"].filter(Boolean).join(" · ") || <span className="text-amber-400">none selected</span>}
             </span>
@@ -1386,39 +1382,39 @@ export default function LevelsAndTrendlines() {
                 <div className="flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-1">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">MA Types</label>
-                    {ALL_MA_TYPES.map((t) => (<button key={t} type="button" data-testid={`sr-ma-type-${t.toLowerCase()}`} onClick={() => toggleMaType(t)} disabled={running} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${maTypesList.includes(t) ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}>{t}</button>))}
+                    {ALL_MA_TYPES.map((t) => (<Hinted key={t} id="sr-ma-type"><button type="button" data-testid={`sr-ma-type-${t.toLowerCase()}`} onClick={() => toggleMaType(t)} disabled={running} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${maTypesList.includes(t) ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}>{t}</button></Hinted>))}
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">MA Periods</label>
-                    {ALL_MA_PERIODS.map((p) => (<button key={p} type="button" data-testid={`sr-ma-period-${p}`} onClick={() => toggleMaPeriod(p)} disabled={running} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${maPeriodsList.includes(p) ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}>{p}</button>))}
+                    {ALL_MA_PERIODS.map((p) => (<Hinted key={p} id="sr-ma-period"><button type="button" data-testid={`sr-ma-period-${p}`} onClick={() => toggleMaPeriod(p)} disabled={running} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${maPeriodsList.includes(p) ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}>{p}</button></Hinted>))}
                   </div>
                 </div>
               )}
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="% band around each level. A 'touch' fires when the bar's close, high, or low is within this % of the level price.">Tolerance %</label>
+              <Hinted id="sr-tolerance"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Tolerance %</label>
                 <input type="number" data-testid="sr-tolerance" value={srTolerancePct} min={0.1} max={5} step={0.1} onChange={(e) => setSrTolerancePct(parseFloat(e.target.value) || 0.5)} disabled={running} className={`${inputCls} w-[70px]`} />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Minimum % reversal away from the level to count as a clean bounce.">Bounce Threshold %</label>
+              </div></Hinted>
+              <Hinted id="sr-bounce-threshold"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Bounce Threshold %</label>
                 <input type="number" data-testid="sr-bounce-threshold" value={srBounceThresholdPct} min={0.5} max={10} step={0.1} onChange={(e) => setSrBounceThresholdPct(parseFloat(e.target.value) || 1.5)} disabled={running} className={`${inputCls} w-[70px]`} />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Bars after each touch to look for a bounce reversal.">Bounce Lookahead</label>
+              </div></Hinted>
+              <Hinted id="sr-bounce-lookahead"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Bounce Lookahead</label>
                 <input type="number" data-testid="sr-bounce-lookahead" value={srBounceLookahead} min={1} max={20} step={1} onChange={(e) => setSrBounceLookahead(parseInt(e.target.value) || 5)} disabled={running} className={`${inputCls} w-[60px]`} />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Bars after each touch over which the level must NOT be violated to count as a 'hold'.">Hold Bars</label>
+              </div></Hinted>
+              <Hinted id="sr-hold-bars"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold Bars</label>
                 <input type="number" data-testid="sr-hold-bars" value={srHoldBars} min={1} max={20} step={1} onChange={(e) => setSrHoldBars(parseInt(e.target.value) || 5)} disabled={running} className={`${inputCls} w-[60px]`} />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Discard any level with fewer than this many touches.">Min Touches</label>
+              </div></Hinted>
+              <Hinted id="sr-min-touches"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min Touches</label>
                 <input type="number" data-testid="sr-min-touches" value={srMinTouches} min={1} max={10} step={1} onChange={(e) => setSrMinTouches(parseInt(e.target.value) || 3)} disabled={running} className={`${inputCls} w-[60px]`} />
-              </div>
+              </div></Hinted>
               <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pivot detection window (bars to left/right of a swing).">Pivot L / R</label>
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Pivot L / R</label>
                 <div className="flex gap-1">
-                  <input type="number" data-testid="sr-pivot-left" value={srPivotLeft} min={1} max={50} step={1} onChange={(e) => setSrPivotLeft(parseInt(e.target.value) || 5)} disabled={running} className={`${inputCls} w-[52px]`} />
-                  <input type="number" data-testid="sr-pivot-right" value={srPivotRight} min={1} max={50} step={1} onChange={(e) => setSrPivotRight(parseInt(e.target.value) || 5)} disabled={running} className={`${inputCls} w-[52px]`} />
+                  <Hinted id="sr-pivot-left"><input type="number" data-testid="sr-pivot-left" value={srPivotLeft} min={1} max={50} step={1} onChange={(e) => setSrPivotLeft(parseInt(e.target.value) || 5)} disabled={running} className={`${inputCls} w-[52px]`} /></Hinted>
+                  <Hinted id="sr-pivot-right"><input type="number" data-testid="sr-pivot-right" value={srPivotRight} min={1} max={50} step={1} onChange={(e) => setSrPivotRight(parseInt(e.target.value) || 5)} disabled={running} className={`${inputCls} w-[52px]`} /></Hinted>
                 </div>
               </div>
             </div>
@@ -1428,23 +1424,23 @@ export default function LevelsAndTrendlines() {
           {scanTrendlines && (
             <div className="flex flex-wrap items-end gap-3 border-t border-border/50 pt-2">
               <span className="text-[9px] uppercase text-muted-foreground tracking-wider self-center">Trendlines</span>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Pivot Period' (10–50): a pivot is the extreme of this many bars on each side; it is confirmed that many bars later.">Pivot Period</label>
+              <Hinted id="tl-tv-period"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Pivot Period</label>
                 <input type="number" data-testid="tl-tv-period" value={tlTvPeriod} min={2} max={100} step={1} onChange={(e) => setTlTvPeriod(Math.max(2, parseInt(e.target.value) || 20))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Number of Pivot Points to check' (2–6): lines run between the last N pivots per side (rising support / falling resistance), up to 3 per side.">Pivots</label>
+              </div></Hinted>
+              <Hinted id="tl-tv-count"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Pivots</label>
                 <input type="number" data-testid="tl-tv-count" value={tlTvCount} min={2} max={6} step={1} onChange={(e) => setTlTvCount(Math.min(6, Math.max(2, parseInt(e.target.value) || 3)))} className="w-12 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="0 = the indicator (any close across the line breaks it). Higher = a close must be this % beyond the line to count, for validity and the break alike.">TV Tol %</label>
+              </div></Hinted>
+              <Hinted id="tl-tv-tol"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">TV Tol %</label>
                 <input type="number" data-testid="tl-tv-tol" value={tlTvTolPct} min={0} step={0.1} onChange={(e) => setTlTvTolPct(Math.max(0, Number(e.target.value) || 0))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="If checked, lines the indicator already erased (broken within the last 250 bars) are not listed.">Broken Lines</label>
+              </div></Hinted>
+              <Hinted id="tl-filter-broken"><div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Broken Lines</label>
                 <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" data-testid="tl-filter-broken" checked={tlFilterBroken} onChange={(e) => setTlFilterBroken(e.target.checked)} />Hide broken</label>
-              </div>
-              <span className="text-[9px] text-muted-foreground self-center" title="Trendlines v2 (port of TradingView 'Trend Lines v2'): rising support / falling resistance through the last N confirmed pivots; a line is valid only while no close has crossed it.">Trendlines v2</span>
+              </div></Hinted>
+              <Hinted id="tl-engine"><span className="text-[9px] text-muted-foreground self-center" data-testid="tl-engine">Trendlines v2</span></Hinted>
             </div>
           )}
         </div>
@@ -1454,7 +1450,7 @@ export default function LevelsAndTrendlines() {
 
         {/* ── Detector results ── */}
         <div className="border border-border rounded">
-          <button
+          <Hinted id="cs-detector-collapse" side="top"><button
             type="button"
             onClick={() => setDetectorCollapsed((c) => !c)}
             className={`w-full flex items-center justify-between px-2 py-1 bg-card/50 hover:bg-card/80 transition-colors ${detectorCollapsed ? "" : "border-b border-border"}`}
@@ -1465,19 +1461,19 @@ export default function LevelsAndTrendlines() {
               Detector: {sortedDetResults.length} ticker{sortedDetResults.length === 1 ? "" : "s"}{sortedDetResults.length !== detResults.length ? ` (of ${detResults.length})` : ""}
             </span>
             <span className="text-[10px] text-muted-foreground">{detectorCollapsed ? "click to expand" : "Expand a ticker to see levels, trendlines & the merged chart"}</span>
-          </button>
+          </button></Hinted>
           {!detectorCollapsed && (detResults.length === 0 && !running ? (
             <div className="p-3 text-[11px] text-muted-foreground">No detections yet. Configure the source and methods above, then click Run.</div>
           ) : (
             <>
               <ColumnFilterBar cf={cfDet} shown={sortedDetResults.length} total={detResults.length} className="px-3 py-1 border-b border-border" />
               <div className="grid grid-cols-[1fr_1fr_1fr_1fr_1fr_1fr_auto] gap-2 px-3 py-1.5 bg-muted/30 text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("ticker")} data-testid="lt-outer-sort-ticker"><span className="inline-flex items-center gap-0.5">Ticker{outerSI("ticker")}<ColumnFilterButton cf={cfDet} columnKey="ticker" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("currentPrice")}><span className="inline-flex items-center gap-0.5">Current Price{outerSI("currentPrice")}<ColumnFilterButton cf={cfDet} columnKey="currentPrice" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLevels")}><span className="inline-flex items-center gap-0.5">Levels{outerSI("totalLevels")}<ColumnFilterButton cf={cfDet} columnKey="totalLevels" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("levelScore")}><span className="inline-flex items-center gap-0.5">Best Level{outerSI("levelScore")}<ColumnFilterButton cf={cfDet} columnKey="levelScore" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLines")}><span className="inline-flex items-center gap-0.5">Trendlines{outerSI("totalLines")}<ColumnFilterButton cf={cfDet} columnKey="totalLines" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("lineScore")}><span className="inline-flex items-center gap-0.5">Best Line{outerSI("lineScore")}<ColumnFilterButton cf={cfDet} columnKey="lineScore" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("ticker")} data-testid="lt-outer-sort-ticker" title={hintTitle("lt-outer-sort-ticker")}><span className="inline-flex items-center gap-0.5">Ticker{outerSI("ticker")}<ColumnFilterButton cf={cfDet} columnKey="ticker" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("currentPrice")} data-testid="lt-outer-sort-price" title={hintTitle("lt-outer-sort-price")}><span className="inline-flex items-center gap-0.5">Current Price{outerSI("currentPrice")}<ColumnFilterButton cf={cfDet} columnKey="currentPrice" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLevels")} data-testid="lt-outer-sort-levels" title={hintTitle("lt-outer-sort-levels")}><span className="inline-flex items-center gap-0.5">Levels{outerSI("totalLevels")}<ColumnFilterButton cf={cfDet} columnKey="totalLevels" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("levelScore")} data-testid="lt-outer-sort-best-level" title={hintTitle("lt-outer-sort-best-level")}><span className="inline-flex items-center gap-0.5">Best Level{outerSI("levelScore")}<ColumnFilterButton cf={cfDet} columnKey="levelScore" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLines")} data-testid="lt-outer-sort-lines" title={hintTitle("lt-outer-sort-lines")}><span className="inline-flex items-center gap-0.5">Trendlines{outerSI("totalLines")}<ColumnFilterButton cf={cfDet} columnKey="totalLines" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("lineScore")} data-testid="lt-outer-sort-best-line" title={hintTitle("lt-outer-sort-best-line")}><span className="inline-flex items-center gap-0.5">Best Line{outerSI("lineScore")}<ColumnFilterButton cf={cfDet} columnKey="lineScore" rows={detResults} /></span></div>
                 <div />
               </div>
               {sortedDetResults.length === 0 && detResults.length > 0 && (
@@ -1495,7 +1491,7 @@ export default function LevelsAndTrendlines() {
                 const lineRowsShown = cfTl.apply(lineRowsAll);
                 return (
                   <div key={item.ticker} className="border-t border-border">
-                    <button className="w-full grid grid-cols-[1fr_1fr_1fr_1fr_1fr_1fr_auto] gap-2 px-3 py-2 hover:bg-accent/30 text-left items-center" onClick={() => setExpandedTicker(isExpanded ? null : item.ticker)} data-testid={`lt-det-row-${item.ticker}`}>
+                    <Hinted id="lt-det-row" side="top"><button className="w-full grid grid-cols-[1fr_1fr_1fr_1fr_1fr_1fr_auto] gap-2 px-3 py-2 hover:bg-accent/30 text-left items-center" onClick={() => setExpandedTicker(isExpanded ? null : item.ticker)} data-testid={`lt-det-row-${item.ticker}`}>
                       <span className="font-mono text-xs font-bold">{item.ticker}</span>
                       <span className="font-mono text-[11px]">${item.currentPrice.toFixed(2)}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">{item.totalLevels}{bestLevel ? ` · ${levelLabel(bestLevel)}` : ""}</span>
@@ -1503,7 +1499,7 @@ export default function LevelsAndTrendlines() {
                       <span className="font-mono text-[10px] text-muted-foreground">{item.totalLines}{bestLine ? ` · ${bestLine.kind === "resistance" ? "R" : "S"}` : ""}</span>
                       <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded w-fit" style={{ backgroundColor: scoreBg(bestLine?.compositeScore ?? 0) }}>{bestLine ? (bestLine.compositeScore * 100).toFixed(1) : "—"}</span>
                       <span className="text-[10px] font-mono text-muted-foreground w-6 text-center">{isExpanded ? "▾" : "▸"}</span>
-                    </button>
+                    </button></Hinted>
 
                     {isExpanded && (
                       <div className="px-4 pb-3 bg-card/20 space-y-3">
@@ -1547,17 +1543,17 @@ export default function LevelsAndTrendlines() {
                                     <thead>
                                       <tr className="border-b border-border text-muted-foreground text-[9px] uppercase tracking-wider">
                                         <th className="py-1 px-1 w-6" />
-                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("rank")} data-testid={`sr-sort-rank-${g.key}`}>#{levelSI("rank")}</th>
-                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("type")} data-testid={`sr-sort-type-${g.key}`}><span className="inline-flex items-center gap-0.5">Type{levelSI("type")}<ColumnFilterButton cf={cfSr} columnKey="type" rows={allRows} /></span></th>
-                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("sr")} data-testid={`sr-sort-sr-${g.key}`}><span className="inline-flex items-center gap-0.5">S/R{levelSI("sr")}<ColumnFilterButton cf={cfSr} columnKey="sr" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("price")} data-testid={`sr-sort-price-${g.key}`}><span className="inline-flex items-center gap-0.5">Level ${levelSI("price")}<ColumnFilterButton cf={cfSr} columnKey="price" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("dist")} data-testid={`sr-sort-dist-${g.key}`}><span className="inline-flex items-center gap-0.5">Dist %{levelSI("dist")}<ColumnFilterButton cf={cfSr} columnKey="dist" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("touches")} data-testid={`sr-sort-touches-${g.key}`}><span className="inline-flex items-center gap-0.5">Touches{levelSI("touches")}<ColumnFilterButton cf={cfSr} columnKey="touches" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("bounce")} data-testid={`sr-sort-bounce-${g.key}`}><span className="inline-flex items-center gap-0.5">Bounce %{levelSI("bounce")}<ColumnFilterButton cf={cfSr} columnKey="bounce" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("avgBounce")} data-testid={`sr-sort-avgBounce-${g.key}`}><span className="inline-flex items-center gap-0.5">Avg Bounce{levelSI("avgBounce")}<ColumnFilterButton cf={cfSr} columnKey="avgBounce" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("hold")} data-testid={`sr-sort-hold-${g.key}`}><span className="inline-flex items-center gap-0.5">Hold %{levelSI("hold")}<ColumnFilterButton cf={cfSr} columnKey="hold" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("days")} data-testid={`sr-sort-days-${g.key}`}><span className="inline-flex items-center gap-0.5">Days Since{levelSI("days")}<ColumnFilterButton cf={cfSr} columnKey="days" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("score")} data-testid={`sr-sort-score-${g.key}`}><span className="inline-flex items-center gap-0.5">Score{levelSI("score")}<ColumnFilterButton cf={cfSr} columnKey="score" rows={allRows} /></span></th>
+                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("rank")} data-testid={`sr-sort-rank-${g.key}`} title={hintTitle("sr-sort-rank")}>#{levelSI("rank")}</th>
+                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("type")} data-testid={`sr-sort-type-${g.key}`} title={hintTitle("sr-sort-type")}><span className="inline-flex items-center gap-0.5">Type{levelSI("type")}<ColumnFilterButton cf={cfSr} columnKey="type" rows={allRows} /></span></th>
+                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("sr")} data-testid={`sr-sort-sr-${g.key}`} title={hintTitle("sr-sort-sr")}><span className="inline-flex items-center gap-0.5">S/R{levelSI("sr")}<ColumnFilterButton cf={cfSr} columnKey="sr" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("price")} data-testid={`sr-sort-price-${g.key}`} title={hintTitle("sr-sort-price")}><span className="inline-flex items-center gap-0.5">Level ${levelSI("price")}<ColumnFilterButton cf={cfSr} columnKey="price" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("dist")} data-testid={`sr-sort-dist-${g.key}`} title={hintTitle("sr-sort-dist")}><span className="inline-flex items-center gap-0.5">Dist %{levelSI("dist")}<ColumnFilterButton cf={cfSr} columnKey="dist" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("touches")} data-testid={`sr-sort-touches-${g.key}`} title={hintTitle("sr-sort-touches")}><span className="inline-flex items-center gap-0.5">Touches{levelSI("touches")}<ColumnFilterButton cf={cfSr} columnKey="touches" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("bounce")} data-testid={`sr-sort-bounce-${g.key}`} title={hintTitle("sr-sort-bounce")}><span className="inline-flex items-center gap-0.5">Bounce %{levelSI("bounce")}<ColumnFilterButton cf={cfSr} columnKey="bounce" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("avgBounce")} data-testid={`sr-sort-avgBounce-${g.key}`} title="Sort by the average size of those bounces, in %." /* camel-case testid is invisible to test-hints, so the title is literal */><span className="inline-flex items-center gap-0.5">Avg Bounce{levelSI("avgBounce")}<ColumnFilterButton cf={cfSr} columnKey="avgBounce" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("hold")} data-testid={`sr-sort-hold-${g.key}`} title={hintTitle("sr-sort-hold")}><span className="inline-flex items-center gap-0.5">Hold %{levelSI("hold")}<ColumnFilterButton cf={cfSr} columnKey="hold" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("days")} data-testid={`sr-sort-days-${g.key}`} title={hintTitle("sr-sort-days")}><span className="inline-flex items-center gap-0.5">Days Since{levelSI("days")}<ColumnFilterButton cf={cfSr} columnKey="days" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("score")} data-testid={`sr-sort-score-${g.key}`} title={hintTitle("sr-sort-score")}><span className="inline-flex items-center gap-0.5">Score{levelSI("score")}<ColumnFilterButton cf={cfSr} columnKey="score" rows={allRows} /></span></th>
                                         <th className="py-1 px-1 text-right">Action</th>
                                       </tr>
                                     </thead>
@@ -1569,7 +1565,7 @@ export default function LevelsAndTrendlines() {
                                         const isSelected = selLevelSet.has(originalIdx);
                                         return (
                                           <tr key={originalIdx} className={`border-b border-border/30 cursor-pointer transition-colors ${isSelected ? "bg-cyan-500/15 ring-1 ring-cyan-400/40" : "hover:bg-accent/10"}`} onClick={() => toggleLevelSelection(item.ticker, originalIdx)} data-testid={`sr-level-row-${originalIdx}`}>
-                                            <td className="py-1 px-1 text-center" onClick={(e) => { e.stopPropagation(); toggleLevelSelection(item.ticker, originalIdx); }}><input type="checkbox" checked={isSelected} readOnly className="cursor-pointer" data-testid={`sr-level-check-${originalIdx}`} /></td>
+                                            <td className="py-1 px-1 text-center" onClick={(e) => { e.stopPropagation(); toggleLevelSelection(item.ticker, originalIdx); }}><Hinted id="sr-level-check"><input type="checkbox" checked={isSelected} readOnly className="cursor-pointer" data-testid={`sr-level-check-${originalIdx}`} /></Hinted></td>
                                             <td className="py-1 px-1 text-muted-foreground">{originalIdx + 1}</td>
                                             <td className="py-1 px-1"><span className={`px-1 py-0.5 rounded text-[9px] font-bold ${level.type === "horizontal" ? "bg-blue-500/20 text-blue-400" : level.type === "ma" ? "bg-violet-500/20 text-violet-400" : "bg-amber-500/20 text-amber-400"}`}>{levelLabel(level)}</span></td>
                                             <td className="py-1 px-1"><span className={`px-1 py-0.5 rounded text-[9px] font-bold ${isResistance ? "bg-red-500/20 text-red-400" : "bg-green-500/20 text-green-400"}`}>{isResistance ? "R" : "S"}</span></td>
@@ -1581,7 +1577,7 @@ export default function LevelsAndTrendlines() {
                                             <td className="py-1 px-1 text-right">{(level.holdRate * 100).toFixed(1)}%</td>
                                             <td className="py-1 px-1 text-right text-muted-foreground">{level.daysSinceLastTouch !== null ? `${level.daysSinceLastTouch}d` : "—"}</td>
                                             <td className="py-1 px-1 text-right"><span className="px-1 py-0.5 rounded font-bold" style={{ backgroundColor: scoreBg(level.compositeScore) }}>{(level.compositeScore * 100).toFixed(1)}</span></td>
-                                            <td className="py-1 px-1 text-right"><button onClick={(e) => { e.stopPropagation(); sendLevelsToCharts(item.ticker, [level], item.pairA, item.pairB); }} className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30 hover:text-cyan-300" data-testid={`sr-send-charts-${originalIdx}`}>→ Charts</button></td>
+                                            <td className="py-1 px-1 text-right"><Hinted id="sr-send-charts"><button onClick={(e) => { e.stopPropagation(); sendLevelsToCharts(item.ticker, [level], item.pairA, item.pairB); }} className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30 hover:text-cyan-300" data-testid={`sr-send-charts-${originalIdx}`}>→ Charts</button></Hinted></td>
                                           </tr>
                                         );
                                       })}
@@ -1593,9 +1589,9 @@ export default function LevelsAndTrendlines() {
                             })()}
                             <div className="flex items-center gap-2 text-[10px] mt-1 flex-wrap">
                               <span className="text-muted-foreground">Plotting {selectedLevels.length} of {item.topLevels.length} levels</span>
-                              <button onClick={() => setSelectedLevelIdxs((prev) => ({ ...prev, [item.ticker]: new Set(item.topLevels.map((_: any, i: number) => i)) }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`sr-select-all-${item.ticker}`}>Select all</button>
-                              <button onClick={() => setSelectedLevelIdxs((prev) => ({ ...prev, [item.ticker]: new Set() }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`sr-clear-${item.ticker}`}>Clear</button>
-                              <button onClick={() => sendLevelsToCharts(item.ticker, selectedLevels, item.pairA, item.pairB)} disabled={selectedLevels.length === 0} className={`px-2 py-0.5 rounded ${selectedLevels.length === 0 ? "bg-muted text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`sr-send-all-charts-${item.ticker}`}>Send {selectedLevels.length} → Charts</button>
+                              <Hinted id="sr-select-all"><button onClick={() => setSelectedLevelIdxs((prev) => ({ ...prev, [item.ticker]: new Set(item.topLevels.map((_: any, i: number) => i)) }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`sr-select-all-${item.ticker}`}>Select all</button></Hinted>
+                              <Hinted id="sr-clear"><button onClick={() => setSelectedLevelIdxs((prev) => ({ ...prev, [item.ticker]: new Set() }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`sr-clear-${item.ticker}`}>Clear</button></Hinted>
+                              <Hinted id="sr-send-all-charts"><button onClick={() => sendLevelsToCharts(item.ticker, selectedLevels, item.pairA, item.pairB)} disabled={selectedLevels.length === 0} className={`px-2 py-0.5 rounded ${selectedLevels.length === 0 ? "bg-muted text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`sr-send-all-charts-${item.ticker}`}>Send {selectedLevels.length} → Charts</button></Hinted>
                             </div>
                           </div>
                         )}
@@ -1611,15 +1607,15 @@ export default function LevelsAndTrendlines() {
                               <thead>
                                 <tr className="border-b border-border text-muted-foreground text-[9px] uppercase tracking-wider">
                                   <th className="py-1 px-1 w-6" />
-                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rank")} data-testid="tl-sort-rank">#{lineSI("rank")}</th>
-                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("kind")} data-testid="tl-sort-kind"><span className="inline-flex items-center gap-0.5">Kind{lineSI("kind")}<ColumnFilterButton cf={cfTl} columnKey="kind" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("slope")} data-testid="tl-sort-slope"><span className="inline-flex items-center gap-0.5">Slope %/yr{lineSI("slope")}<ColumnFilterButton cf={cfTl} columnKey="slope" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("touches")} data-testid="tl-sort-touches"><span className="inline-flex items-center gap-0.5">Touches{lineSI("touches")}<ColumnFilterButton cf={cfTl} columnKey="touches" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rSquared")} data-testid="tl-sort-r2"><span className="inline-flex items-center gap-0.5">R²{lineSI("rSquared")}<ColumnFilterButton cf={cfTl} columnKey="rSquared" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("span")} data-testid="tl-sort-span"><span className="inline-flex items-center gap-0.5">Span (b){lineSI("span")}<ColumnFilterButton cf={cfTl} columnKey="span" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("days")} data-testid="tl-sort-days"><span className="inline-flex items-center gap-0.5">Days{lineSI("days")}<ColumnFilterButton cf={cfTl} columnKey="days" rows={lineRowsAll} /></span></th>
-                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("broken")} data-testid="tl-sort-broken"><span className="inline-flex items-center gap-0.5">B?{lineSI("broken")}<ColumnFilterButton cf={cfTl} columnKey="broken" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("score")} data-testid="tl-sort-score"><span className="inline-flex items-center gap-0.5">Score{lineSI("score")}<ColumnFilterButton cf={cfTl} columnKey="score" rows={lineRowsAll} /></span></th>
+                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rank")} data-testid="tl-sort-rank" title={hintTitle("tl-sort-rank")}>#{lineSI("rank")}</th>
+                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("kind")} data-testid="tl-sort-kind" title={hintTitle("tl-sort-kind")}><span className="inline-flex items-center gap-0.5">Kind{lineSI("kind")}<ColumnFilterButton cf={cfTl} columnKey="kind" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("slope")} data-testid="tl-sort-slope" title={hintTitle("tl-sort-slope")}><span className="inline-flex items-center gap-0.5">Slope %/yr{lineSI("slope")}<ColumnFilterButton cf={cfTl} columnKey="slope" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("touches")} data-testid="tl-sort-touches" title={hintTitle("tl-sort-touches")}><span className="inline-flex items-center gap-0.5">Touches{lineSI("touches")}<ColumnFilterButton cf={cfTl} columnKey="touches" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rSquared")} data-testid="tl-sort-r2" title={hintTitle("tl-sort-r2")}><span className="inline-flex items-center gap-0.5">R²{lineSI("rSquared")}<ColumnFilterButton cf={cfTl} columnKey="rSquared" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("span")} data-testid="tl-sort-span" title={hintTitle("tl-sort-span")}><span className="inline-flex items-center gap-0.5">Span (b){lineSI("span")}<ColumnFilterButton cf={cfTl} columnKey="span" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("days")} data-testid="tl-sort-days" title={hintTitle("tl-sort-days")}><span className="inline-flex items-center gap-0.5">Days{lineSI("days")}<ColumnFilterButton cf={cfTl} columnKey="days" rows={lineRowsAll} /></span></th>
+                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("broken")} data-testid="tl-sort-broken" title={hintTitle("tl-sort-broken")}><span className="inline-flex items-center gap-0.5">B?{lineSI("broken")}<ColumnFilterButton cf={cfTl} columnKey="broken" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("score")} data-testid="tl-sort-score" title={hintTitle("tl-sort-score")}><span className="inline-flex items-center gap-0.5">Score{lineSI("score")}<ColumnFilterButton cf={cfTl} columnKey="score" rows={lineRowsAll} /></span></th>
                                   <th className="py-1 px-1 text-right">Action</th>
                                 </tr>
                               </thead>
@@ -1646,7 +1642,7 @@ export default function LevelsAndTrendlines() {
                                     const isSelected = selLineSet.has(originalIdx);
                                     return (
                                       <tr key={originalIdx} className={`border-b border-border/30 cursor-pointer transition-colors ${isSelected ? "bg-cyan-500/15 ring-1 ring-cyan-400/40" : "hover:bg-accent/10"}`} onClick={() => toggleLineSelection(item.ticker, originalIdx)} data-testid={`tl-line-row-${originalIdx}`}>
-                                        <td className="py-1 px-1 text-center" onClick={(e) => { e.stopPropagation(); toggleLineSelection(item.ticker, originalIdx); }}><input type="checkbox" checked={isSelected} readOnly className="cursor-pointer" data-testid={`tl-line-check-${originalIdx}`} /></td>
+                                        <td className="py-1 px-1 text-center" onClick={(e) => { e.stopPropagation(); toggleLineSelection(item.ticker, originalIdx); }}><Hinted id="tl-line-check"><input type="checkbox" checked={isSelected} readOnly className="cursor-pointer" data-testid={`tl-line-check-${originalIdx}`} /></Hinted></td>
                                         <td className="py-1 px-1 text-muted-foreground">{originalIdx + 1}</td>
                                         <td className="py-1 px-1"><span className={`px-1 py-0.5 rounded text-[9px] font-bold ${line.kind === "resistance" ? "bg-red-500/20 text-red-400" : "bg-green-500/20 text-green-400"}`}>{line.kind === "resistance" ? "R" : "S"}</span></td>
                                         <td className={`py-1 px-1 text-right ${line.slopePctPerYear >= 0 ? "text-green-400" : "text-red-400"}`}>{line.slopePctPerYear >= 0 ? "+" : ""}{(line.slopePctPerYear * 100).toFixed(1)}%</td>
@@ -1656,7 +1652,7 @@ export default function LevelsAndTrendlines() {
                                         <td className="py-1 px-1 text-right text-muted-foreground">{line.daysSinceLastTouch !== null ? `${line.daysSinceLastTouch}d` : "—"}</td>
                                         <td className="py-1 px-1">{line.broken ? <span className="px-1 py-0.5 rounded text-[9px] font-bold bg-orange-500/20 text-orange-400">B</span> : <span className="text-muted-foreground/40">—</span>}</td>
                                         <td className="py-1 px-1 text-right"><span className="px-1 py-0.5 rounded font-bold" style={{ backgroundColor: scoreBg(line.compositeScore) }}>{(line.compositeScore * 100).toFixed(1)}</span></td>
-                                        <td className="py-1 px-1 text-right"><button onClick={(e) => { e.stopPropagation(); sendLinesToCharts(item, [line]); }} className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30 hover:text-cyan-300" data-testid={`tl-send-charts-${originalIdx}`}>→ Charts</button></td>
+                                        <td className="py-1 px-1 text-right"><Hinted id="tl-send-charts"><button onClick={(e) => { e.stopPropagation(); sendLinesToCharts(item, [line]); }} className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30 hover:text-cyan-300" data-testid={`tl-send-charts-${originalIdx}`}>→ Charts</button></Hinted></td>
                                       </tr>
                                     );
                                   });
@@ -1666,9 +1662,9 @@ export default function LevelsAndTrendlines() {
                             </details>
                             <div className="flex items-center gap-2 text-[10px] mt-1 flex-wrap">
                               <span className="text-muted-foreground">Plotting {selectedLines.length} of {item.topLines.length} trendlines</span>
-                              <button onClick={() => setSelectedLineIdxs((prev) => ({ ...prev, [item.ticker]: new Set(item.topLines.map((_: any, i: number) => i)) }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`tl-select-all-${item.ticker}`}>Select all</button>
-                              <button onClick={() => setSelectedLineIdxs((prev) => ({ ...prev, [item.ticker]: new Set() }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`tl-clear-${item.ticker}`}>Clear</button>
-                              <button onClick={() => sendLinesToCharts(item, selectedLines)} disabled={selectedLines.length === 0} className={`px-2 py-0.5 rounded ${selectedLines.length === 0 ? "bg-muted text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`tl-send-all-charts-${item.ticker}`}>Send {selectedLines.length} → Charts</button>
+                              <Hinted id="tl-select-all"><button onClick={() => setSelectedLineIdxs((prev) => ({ ...prev, [item.ticker]: new Set(item.topLines.map((_: any, i: number) => i)) }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`tl-select-all-${item.ticker}`}>Select all</button></Hinted>
+                              <Hinted id="tl-clear"><button onClick={() => setSelectedLineIdxs((prev) => ({ ...prev, [item.ticker]: new Set() }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`tl-clear-${item.ticker}`}>Clear</button></Hinted>
+                              <Hinted id="tl-send-all-charts"><button onClick={() => sendLinesToCharts(item, selectedLines)} disabled={selectedLines.length === 0} className={`px-2 py-0.5 rounded ${selectedLines.length === 0 ? "bg-muted text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`tl-send-all-charts-${item.ticker}`}>Send {selectedLines.length} → Charts</button></Hinted>
                             </div>
                           </div>
                         )}
@@ -1691,7 +1687,7 @@ export default function LevelsAndTrendlines() {
         {/* ── Crossing Screener results ── */}
         <div className="border border-border rounded">
           <div className={`flex items-center bg-card/50 ${screenerCollapsed ? "" : "border-b border-border"}`}>
-            <button
+            <Hinted id="cs-screener-collapse" side="top"><button
               type="button"
               onClick={() => setScreenerCollapsed((c) => !c)}
               className="flex-1 flex items-center justify-between px-2 py-1 hover:bg-card/80 transition-colors"
@@ -1704,17 +1700,16 @@ export default function LevelsAndTrendlines() {
                 {skipped.length > 0 && (<span className="ml-2 text-[10px] text-muted-foreground">({skipped.length} skipped)</span>)}
               </span>
               <span className="text-[10px] text-muted-foreground">{screenerCollapsed ? "click to expand" : "Crossings + breakouts · sorted by candles ago, then score"}</span>
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="cs-export-csv"><button
               type="button"
               onClick={() => exportScreenerCsv(sortedResults)}
               disabled={sortedResults.length === 0}
               className="mx-2 px-2 py-0.5 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80 disabled:opacity-40 disabled:cursor-not-allowed"
               data-testid="cs-export-csv"
-              title="Export the current screener signals (after Vol× filter and sort) to CSV"
             >
               CSV
-            </button>
+            </button></Hinted>
           </div>
           {!screenerCollapsed && (results.length === 0 && !running ? (
             <div className="p-3 text-[11px] text-muted-foreground">No crossings or breakouts yet. Configure source, lookback, and methods, then click Run.</div>
@@ -1744,18 +1739,18 @@ export default function LevelsAndTrendlines() {
                       <table className="w-full text-[11px]">
                         <thead className="bg-card/40">
                           <tr>
-                            <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="ticker" rows={volFilteredResults} />} /></th>
-                            <th className="text-left px-2 py-1 font-mono"><SortHeader label="Kind" columnKey="kind" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="kind" rows={volFilteredResults} />} /></th>
-                            <th className="text-left px-2 py-1 font-mono" title="Broke = closed through it within the lookback · Intact = key level/line still holding · Forming = key pattern not broken yet · Failed = pattern broke against its expected direction"><SortHeader label="Status" columnKey="status" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="status" rows={volFilteredResults} />} /></th>
-                            <th className="text-left px-2 py-1 font-mono"><SortHeader label="Direction" columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="direction" rows={volFilteredResults} />} /></th>
-                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Candles ago" columnKey="candlesAgo" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="candlesAgo" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-left px-2 py-1 font-mono"><SortHeader label="Cross date" columnKey="crossDate" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="crossDate" rows={volFilteredResults} />} /></th>
-                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Close @ cross" columnKey="closeAtCross" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="closeAtCross" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Level" columnKey="levelValueAtCross" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="levelValueAtCross" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Current" columnKey="currentPrice" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="currentPrice" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Dist from level" columnKey="distancePct" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="distancePct" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono" title="Cross-bar volume ÷ trailing 20-bar average volume. — when no volume data (e.g. pair ratios)."><SortHeader label="Vol×" columnKey="volRatio" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="volRatio" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Score" columnKey="score" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="score" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={sort} title={hintTitle("cs-col-ticker")} filter={<ColumnFilterButton cf={cfCross} columnKey="ticker" rows={volFilteredResults} />} /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-kind"><SortHeader label="Kind" columnKey="kind" sort={sort} title={hintTitle("cs-col-kind")} filter={<ColumnFilterButton cf={cfCross} columnKey="kind" rows={volFilteredResults} />} /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-status"><SortHeader label="Status" columnKey="status" sort={sort} title={hintTitle("cs-col-status")} filter={<ColumnFilterButton cf={cfCross} columnKey="status" rows={volFilteredResults} />} /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-direction"><SortHeader label="Direction" columnKey="direction" sort={sort} title={hintTitle("cs-col-direction")} filter={<ColumnFilterButton cf={cfCross} columnKey="direction" rows={volFilteredResults} />} /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-candles-ago"><SortHeader label="Candles ago" columnKey="candlesAgo" sort={sort} title={hintTitle("cs-col-candles-ago")} filter={<ColumnFilterButton cf={cfCross} columnKey="candlesAgo" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-cross-date"><SortHeader label="Cross date" columnKey="crossDate" sort={sort} title={hintTitle("cs-col-cross-date")} filter={<ColumnFilterButton cf={cfCross} columnKey="crossDate" rows={volFilteredResults} />} /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-close-at-cross"><SortHeader label="Close @ cross" columnKey="closeAtCross" sort={sort} title={hintTitle("cs-col-close-at-cross")} filter={<ColumnFilterButton cf={cfCross} columnKey="closeAtCross" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-level"><SortHeader label="Level" columnKey="levelValueAtCross" sort={sort} title={hintTitle("cs-col-level")} filter={<ColumnFilterButton cf={cfCross} columnKey="levelValueAtCross" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-current"><SortHeader label="Current" columnKey="currentPrice" sort={sort} title={hintTitle("cs-col-current")} filter={<ColumnFilterButton cf={cfCross} columnKey="currentPrice" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-dist"><SortHeader label="Dist from level" columnKey="distancePct" sort={sort} title={hintTitle("cs-col-dist")} filter={<ColumnFilterButton cf={cfCross} columnKey="distancePct" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-volx"><SortHeader label="Vol×" columnKey="volRatio" sort={sort} title={hintTitle("cs-col-volx")} filter={<ColumnFilterButton cf={cfCross} columnKey="volRatio" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-score"><SortHeader label="Score" columnKey="score" sort={sort} title={hintTitle("cs-col-score")} filter={<ColumnFilterButton cf={cfCross} columnKey="score" rows={volFilteredResults} />} align="right" /></th>
                             <th className="px-2 py-1" />
                           </tr>
                         </thead>
@@ -1784,7 +1779,7 @@ export default function LevelsAndTrendlines() {
                               <td className={`px-2 py-1 text-right ${row.volRatio != null && row.volRatio >= 2 ? "text-emerald-400 font-bold" : ""}`}>{row.volRatio != null ? `${row.volRatio.toFixed(1)}×` : "—"}</td>
                               <td className="px-2 py-1 text-right" title={row.scoreNote}>{row.score.toFixed(2)}</td>
                               <td className="px-2 py-1">
-                                <button onClick={() => handleSendCross(row)} className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30" data-testid={`cs-send-${row.ticker}-${slug}-${idx}`} title="Send this level/line to the Charts tab as an overlay">→ Charts</button>
+                                <Hinted id="cs-send"><button onClick={() => handleSendCross(row)} className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30" data-testid={`cs-send-${row.ticker}-${slug}-${idx}`}>→ Charts</button></Hinted>
                               </td>
                             </tr>
                           ))}

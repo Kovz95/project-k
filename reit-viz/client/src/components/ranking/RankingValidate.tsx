@@ -17,6 +17,8 @@ import {
   buildRankPanel, runRankValidate, DEFAULT_RV_CFG,
   type RankValidateCfg, type RankValidateResult, type RankValidatePayload, type RvHorizonSummary,
 } from "@/lib/rankValidate";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/ranking"; // control hints (shared catalog with pages/Ranking.tsx)
 
 export interface RankingValidateProps {
   /** Names in the Table's current scope (universe ∩ basket ∩ filters). */
@@ -138,13 +140,13 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
     <div className="flex flex-col h-full" data-testid="rk-validate">
       <div className="px-3 py-1.5 border-b border-border bg-card flex items-center gap-2 flex-wrap text-[11px]">
         <span className="font-semibold text-muted-foreground">Validate</span>
-        <span className="text-muted-foreground" title="Score = Σ sign·weight·z over the names in scope at each rebalance (the Weights contract, higher = better), then forward returns. Nothing from the future enters a score.">the Table's composite, walked forward</span>
+        <Hinted id="rk-val-intro"><span className="text-muted-foreground" data-testid="rk-val-intro">the Table's composite, walked forward</span></Hinted>
         <div className="h-4 w-px bg-border" />
         <span className="text-muted-foreground">Years</span>
-        <Input type="number" step="1" min={1} max={15} value={c.years} onChange={(e) => patch({ years: Math.max(1, Math.min(15, +e.target.value || 5)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-years" />
+        <Hinted id="rk-val-years"><Input type="number" step="1" min={1} max={15} value={c.years} onChange={(e) => patch({ years: Math.max(1, Math.min(15, +e.target.value || 5)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-years" /></Hinted>
         <span className="text-muted-foreground">Rebalance</span>
         <Select value={String(c.every)} onValueChange={(v) => patch({ every: +v })}>
-          <SelectTrigger className="h-6 text-[11px] w-auto min-w-[96px]" data-testid="rk-val-every"><SelectValue /></SelectTrigger>
+          <Hinted id="rk-val-every"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[96px]" data-testid="rk-val-every"><SelectValue /></SelectTrigger></Hinted>
           <SelectContent>
             <SelectItem value="1" className="text-[11px]">Monthly</SelectItem>
             <SelectItem value="3" className="text-[11px]">Quarterly</SelectItem>
@@ -154,26 +156,28 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
         </Select>
         <span className="text-muted-foreground">Scope</span>
         <Select value={scopeValid ? c.scope : "universe"} onValueChange={(v) => patch({ scope: v })}>
-          <SelectTrigger className="h-6 text-[11px] w-auto min-w-[120px]" data-testid="rk-val-scope" title="Universe: z across every name in scope. Within a level: z inside each group and returns demeaned by the group — sector drift cannot masquerade as metric skill."><SelectValue /></SelectTrigger>
+          <Hinted id="rk-val-scope"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[120px]" data-testid="rk-val-scope"><SelectValue /></SelectTrigger></Hinted>
           <SelectContent>
             <SelectItem value="universe" className="text-[11px]">Universe</SelectItem>
             {levels.map((lv) => <SelectItem key={lv.key} value={lv.key} className="text-[11px]">Within {lv.fullLabel}</SelectItem>)}
           </SelectContent>
         </Select>
-        <span className="text-muted-foreground" title="Share of each member that is the cross-sectional z (1 = the Table's composite). The rest is the name's own rolling time-series z of the metric — the Relative Strength blend.">XS share</span>
-        <Input type="number" step="0.1" min={0} max={1} value={c.alpha} onChange={(e) => patch({ alpha: Math.max(0, Math.min(1, +e.target.value)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-alpha" />
+        <HintExplainer id="rk-val-scope" />
+        <span className="text-muted-foreground">XS share</span>
+        <Hinted id="rk-val-alpha"><Input type="number" step="0.1" min={0} max={1} value={c.alpha} onChange={(e) => patch({ alpha: Math.max(0, Math.min(1, +e.target.value)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-alpha" /></Hinted>
         {c.alpha < 1 && (<>
           <span className="text-muted-foreground">TS window</span>
-          <Input type="number" step="21" min={0} max={2520} value={c.tsWindow} onChange={(e) => patch({ tsWindow: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px] px-1" data-testid="rk-val-tswindow" title="Rolling bars for the time-series z (0 = expanding)" />
+          <Hinted id="rk-val-tswindow"><Input type="number" step="21" min={0} max={2520} value={c.tsWindow} onChange={(e) => patch({ tsWindow: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px] px-1" data-testid="rk-val-tswindow" /></Hinted>
         </>)}
         <span className="text-muted-foreground">Buckets</span>
-        <Input type="number" step="1" min={2} max={10} value={c.nBuckets} onChange={(e) => patch({ nBuckets: Math.max(2, Math.min(10, +e.target.value || 5)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-buckets-n" />
+        <Hinted id="rk-val-buckets-n"><Input type="number" step="1" min={2} max={10} value={c.nBuckets} onChange={(e) => patch({ nBuckets: Math.max(2, Math.min(10, +e.target.value || 5)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-buckets-n" /></Hinted>
         <div className="h-4 w-px bg-border" />
         {busy ? (
-          <Button size="sm" variant="destructive" className="h-6 px-2 text-[11px] gap-1" onClick={() => { cancelRef.current = true; }} data-testid="rk-val-cancel"><Square className="w-3 h-3" /> Cancel</Button>
+          <Hinted id="rk-val-cancel"><Button size="sm" variant="destructive" className="h-6 px-2 text-[11px] gap-1" onClick={() => { cancelRef.current = true; }} data-testid="rk-val-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (
-          <Button size="sm" className="h-6 px-3 text-[11px] gap-1" onClick={() => void run()} disabled={metrics.length === 0 || loading} data-testid="rk-val-run" title={loading ? "Waiting for the Table's data (it defines the scope)" : undefined}><Play className="w-3 h-3" /> Run validation</Button>
+          <Hinted id="rk-val-run" hint={loading ? { does: "Waiting for the Table's data — it defines the scope the validation runs on." } : undefined}><Button size="sm" className="h-6 px-3 text-[11px] gap-1" onClick={() => void run()} disabled={metrics.length === 0 || loading} data-testid="rk-val-run"><Play className="w-3 h-3" /> Run validation</Button></Hinted>
         )}
+        <HintExplainer id="rk-val-run" />
         {loading && !busy && <span className="text-muted-foreground flex items-center gap-1" data-testid="rk-val-loading"><Loader2 className="w-3 h-3 animate-spin" /> loading the Table's data…</span>}
         {progress && <span className="text-muted-foreground flex items-center gap-1" data-testid="rk-val-progress"><Loader2 className="w-3 h-3 animate-spin" /> {progress}</span>}
         {note && <span className="text-amber-300" data-testid="rk-val-note">{note}</span>}
@@ -241,7 +245,7 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
             <span className="text-muted-foreground">walk-forward ridge (λ {f.lambda}) of {r.labels[0]} forward returns on the members' as-of scores · {f.rows.toLocaleString()} name-dates over {f.dates} rebalances · fits on earlier dates only:</span>
             <span className={`font-mono ${good ? "text-emerald-400" : "text-muted-foreground"}`} data-testid="rk-fit-oos">OOS IC {num2(f.oosIc)} (t {num2(f.oosT)}, {f.oosPeriods} periods)</span>
             <span className="text-muted-foreground">· in-sample {num2(f.inIc)} · composite as run {num2(r.summaries[0].icMean)}</span>
-            <Button size="sm" variant={good ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={apply} data-testid="rk-fit-apply" title="Write the proposed weights and signs into the Table's Weights. A suggestion — read the OOS IC first.">Apply to Weights</Button>
+            <Hinted id="rk-fit-apply"><Button size="sm" variant={good ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={apply} data-testid="rk-fit-apply">Apply to Weights</Button></Hinted>
           </div>
           <div className="flex flex-wrap gap-1 mt-1">
             {meta.metrics.map((m, k) => {

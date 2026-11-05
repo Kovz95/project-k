@@ -3,34 +3,59 @@
 // page's prefix must have a catalog entry, and every catalog entry must still point
 // at something in the page source (no dead hints). Templated testids
 // (`prk-tab-${t}`) match either a per-value key (prk-tab-rank) or their base (prk-tab).
-import { readFileSync } from "node:fs";
+// Catalogs are discovered: every client/src/lib/hints/*.ts (except types.ts) must
+// export `HINT_PAGE` ({ name, prefix, files, exempt? }) plus its hints / explainers
+// objects (any export whose name ends in _HINTS / _EXPLAINERS). Pass a name
+// fragment as argv[2] to run one page only.
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { PRK_HINTS, PRK_EXPLAINERS } from "../client/src/lib/hints/pairRank";
-import { SIGMA_HINTS, SIGMA_EXPLAINERS } from "../client/src/lib/hints/sigma";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { HintPageSpec } from "../client/src/lib/hints/types";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-interface PageSpec { name: string; prefix: string | string[]; files: string[]; hints: Record<string, unknown>; explainers?: Record<string, unknown>; exempt?: string[] }
+interface PageSpec extends HintPageSpec { hints: Record<string, unknown>; explainers?: Record<string, unknown> }
 
-const PAGES: PageSpec[] = [
-  {
-    name: "Pair Rank", prefix: "prk", hints: PRK_HINTS, explainers: PRK_EXPLAINERS,
-    files: ["client/src/pages/PairRank.tsx"],
-    // Interactive testids that deliberately carry no hint (dynamic per-row content).
-    exempt: ["prk-row", "prk-cycle", "prk-card"],
-  },
-  {
-    // Only the Past-moves controls are catalogued so far; the rest of the Sigma tab is control-hints T4.
-    name: "Sigma › Past moves", prefix: ["sigma-analog", "sigma-study"], hints: SIGMA_HINTS, explainers: SIGMA_EXPLAINERS,
-    files: ["client/src/pages/eventlab/SigmaFamily.tsx", "client/src/components/eventlab/SigmaAnalogPanel.tsx"],
-  },
-];
+const HINTS_DIR = resolve(__dirname, "..", "client", "src", "lib", "hints");
+const only = process.argv[2]?.toLowerCase();
+const PAGES: PageSpec[] = [];
+for (const f of readdirSync(HINTS_DIR).filter((x) => x.endsWith(".ts") && x !== "types.ts").sort()) {
+  const mod: Record<string, any> = await import(pathToFileURL(resolve(HINTS_DIR, f)).href);
+  const spec = mod.HINT_PAGE as HintPageSpec | undefined;
+  if (!spec) { console.log(`  FAIL ${f}: no HINT_PAGE export`); process.exitCode = 1; continue; }
+  const hints = Object.entries(mod).filter(([k]) => k.endsWith("_HINTS")).map(([, v]) => v as Record<string, unknown>);
+  const explainers = Object.entries(mod).filter(([k]) => k.endsWith("_EXPLAINERS")).map(([, v]) => v as Record<string, unknown>);
+  if (only && !spec.name.toLowerCase().includes(only) && !f.toLowerCase().includes(only)) continue;
+  PAGES.push({ ...spec, hints: Object.assign({}, ...hints), explainers: explainers.length ? Object.assign({}, ...explainers) : undefined });
+}
+
+// Cross-catalog collisions: the runtime registry scopes a shared testid by the
+// current hash route (HINT_PAGE.routes). Two catalogs may register the same key
+// with different text only if both declare routes and the routes do not overlap.
+let collisionFailures = 0;
+{
+  const seen = new Map<string, Array<{ page: string; text: string; routes?: string[] }>>();
+  for (const p of PAGES) for (const [k, v] of Object.entries(p.hints)) {
+    const arr = seen.get(k) ?? []; arr.push({ page: p.name, text: JSON.stringify(v), routes: p.routes }); seen.set(k, arr);
+  }
+  for (const [k, arr] of seen) {
+    if (arr.length < 2 || new Set(arr.map((a) => a.text)).size < 2) continue;
+    const unscoped = arr.filter((a) => !a.routes?.length).map((a) => a.page);
+    const overlap: string[] = [];
+    for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
+      if (arr[i].text !== arr[j].text && arr[i].routes?.some((r) => arr[j].routes?.includes(r))) overlap.push(`${arr[i].page} ∩ ${arr[j].page}`);
+    }
+    if (unscoped.length || overlap.length) {
+      collisionFailures++;
+      console.log(`  FAIL ${k}: different text${unscoped.length ? ` with unscoped catalog(s) ${unscoped.join(", ")}` : ""}${overlap.length ? ` on a shared route (${overlap.join("; ")})` : ""}`);
+    }
+  }
+}
 
 const INTERACTIVE = /^(Button|button|select|input|Input|textarea|a|SortHeader|MetricPicker)$/;
 // A testid attribute (static or templated) and the JSX tag that owns it: the nearest
 // preceding `<Identifier` (a `<` directly followed by a tag name, so `a < 5` is skipped).
-const TESTID_RE = /(?:data-testid|testId)=(?:"([a-z0-9-]+)"|\{`([a-z0-9-]+?)-?\$\{)/g;
+const TESTID_RE = /(?:data-testid|testId)=(?:"([A-Za-z0-9_-]+)"|\{`([A-Za-z0-9_-]+?)-?\$\{)/g;
 const ownerTag = (src: string, at: number): string => {
   const head = src.slice(Math.max(0, at - 4000), at);
   const m = [...head.matchAll(/<([A-Za-z][\w.]*)\b/g)];
@@ -59,7 +84,7 @@ for (const page of PAGES) {
     if (inScope(id)) { staticIds.add(id); if (INTERACTIVE.test(tag)) interactiveStatic.add(id); }
     if (inScope(base)) { templateBases.add(base); if (INTERACTIVE.test(tag)) interactiveTemplate.add(base); }
   }
-  for (const m of src.matchAll(/<(Hinted|HintExplainer)\b[^<]*?\bid=(?:"([a-z0-9-]+)"|\{`([a-z0-9-]+?)-?\$\{)/g)) hintedIds.add(m[2] ?? m[3]);
+  for (const m of src.matchAll(/<(Hinted|HintExplainer)\b[^<]*?\bid=(?:"([A-Za-z0-9_-]+)"|\{`([A-Za-z0-9_-]+?)-?\$\{)/g)) hintedIds.add(m[2] ?? m[3]);
 
   const keys = new Set(Object.keys(page.hints));
   const hasKeyFor = (id: string) => keys.has(id) || [...keys].some((k) => id.startsWith(k + "-"));
@@ -80,7 +105,7 @@ for (const page of PAGES) {
 
   // 3. Every Hinted/HintExplainer id resolves to a catalog entry (an inline `hint=` is allowed for Hinted).
   const unresolved = [...hintedIds].filter((h) => !hasKeyFor(h) && !hasKeyForBase(h) && !(page.explainers && h in page.explainers));
-  const inline = new Set([...src.matchAll(/<Hinted\b[^>]*\bid="([a-z0-9-]+)"[^>]*\bhint=/g)].map((m) => m[1]));
+  const inline = new Set([...src.matchAll(/<Hinted\b[^>]*\bid="([A-Za-z0-9_-]+)"[^>]*\bhint=/g)].map((m) => m[1]));
   const reallyUnresolved = unresolved.filter((h) => !inline.has(h));
   if (reallyUnresolved.length) fail(`Hinted ids with no catalog entry: ${reallyUnresolved.join(", ")}`);
   else ok(`${hintedIds.size} Hinted / HintExplainer ids resolve`);
@@ -99,5 +124,6 @@ for (const page of PAGES) {
   }
 }
 
+failures += collisionFailures;
 console.log(failures ? `\n${failures} failure(s)` : "\nall hint checks passed");
 process.exit(failures ? 1 : 0);

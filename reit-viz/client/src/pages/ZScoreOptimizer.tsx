@@ -66,6 +66,10 @@ import {
   type ZscoreSweepPayload,
 } from "@/lib/zscoreSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/zscoreOptimizer";
+import { Z_COL, Z_PLOT_ROW, Z_EXPORT_CSV, Z_MODE_UNIVERSE } from "@/lib/hints/zscoreOptimizer";
+import { hintText } from "@/lib/hints/types";
 import { evalZScreenTicker, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, createDefaultDateRange, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings } from "@/lib/zscoreEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -1076,16 +1080,16 @@ export default function ZScoreOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">Z-Score Optimizer</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="z-view-optimize"><button
             data-testid="z-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("optimize")}
-          >Optimize</button>
-          <button
+          >Optimize</button></Hinted>
+          <Hinted id="z-view-evaluate"><button
             data-testid="z-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("evaluate")}
-          >Evaluate</button>
+          >Evaluate</button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize" ? "Search parameter space by hit rate" : "Score one specific setup"}
@@ -1099,8 +1103,8 @@ export default function ZScoreOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("single")}>Single</button>
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("pair")}>Pair</button>
+                  <Hinted id="z-eval-mode-single"><button data-testid="z-eval-mode-single" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("single")}>Single</button></Hinted>
+                  <Hinted id="z-eval-mode-pair"><button data-testid="z-eval-mode-pair" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("pair")}>Pair</button></Hinted>
                 </div>
               </div>
               {mode === "single" && (
@@ -1123,43 +1127,44 @@ export default function ZScoreOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button>
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button>
+                  <Hinted id="z-eval-side-long"><button data-testid="z-eval-side-long" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button></Hinted>
+                  <Hinted id="z-eval-side-short"><button data-testid="z-eval-side-short" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button></Hinted>
                 </div>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal Type</label>
                 <div className="flex gap-px">
                   {(["breakout", "reversion", "both"] as const).map((e) => (
-                    <button key={e} className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSignalType === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSignalType(e)}>
+                    <Hinted key={e} id={`z-eval-signal-type-${e}`}><button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSignalType === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSignalType(e)} data-testid={`z-eval-signal-type-${e}`}>
                       {e === "breakout" ? "Breakout" : e === "reversion" ? "Reversion" : "Both"}
-                    </button>
+                    </button></Hinted>
                   ))}
+                  <HintExplainer id="z-eval-signal-type" />
                 </div>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Window</label>
-                <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary" value={evalWindow} onChange={(e) => setEvalWindow(Number(e.target.value))}>
+                <Hinted id="z-eval-window"><select data-testid="z-eval-window" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary" value={evalWindow} onChange={(e) => setEvalWindow(Number(e.target.value))}>
                   {CANDIDATE_WINDOWS.map((e) => <option key={e} value={e}>{windowLabelFor(e, frequency)}</option>)}
-                </select>
+                </select></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Threshold ±σ</label>
-                <input type="number" step="0.5" min="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14 focus:outline-none focus:ring-1 focus:ring-primary" value={evalThreshold} onChange={(e) => setEvalThreshold(Number(e.target.value))} />
+                <Hinted id="z-eval-threshold"><input data-testid="z-eval-threshold" type="number" step="0.5" min="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14 focus:outline-none focus:ring-1 focus:ring-primary" value={evalThreshold} onChange={(e) => setEvalThreshold(Number(e.target.value))} /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input type="number" step="0.5" min="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px] focus:outline-none focus:ring-1 focus:ring-primary" value={+(targetReturn * 100).toFixed(4)} onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)} title="Hit-rate threshold in percent. 5 = 5%." />
+                <Hinted id="z-eval-target"><input data-testid="z-eval-target" type="number" step="0.5" min="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px] focus:outline-none focus:ring-1 focus:ring-primary" value={+(targetReturn * 100).toFixed(4)} onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)} /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input type="number" min="0" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[60px] focus:outline-none focus:ring-1 focus:ring-primary" value={evalHold} onChange={(e) => setEvalHold(parseInt(e.target.value) || 0)} />
+                <Hinted id="z-eval-hold"><input data-testid="z-eval-hold" type="number" min="0" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[60px] focus:outline-none focus:ring-1 focus:ring-primary" value={evalHold} onChange={(e) => setEvalHold(parseInt(e.target.value) || 0)} /></Hinted>
               </div>
               <div className="flex items-center gap-1">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {DATE_PRESETS.map((e) => (
-                    <button key={e.value} data-testid={`z-eval-date-preset-${e.value}`} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === e.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`} onClick={() => { setDatePreset(e.value); setDateRange(createDateRangeFromPreset(e.value)); }}>{e.label}</button>
+                    <Hinted key={e.value} id={`z-eval-date-preset-${e.value}`}><button data-testid={`z-eval-date-preset-${e.value}`} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === e.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`} onClick={() => { setDatePreset(e.value); setDateRange(createDateRangeFromPreset(e.value)); }}>{e.label}</button></Hinted>
                   ))}
                 </div>
                 <DateInput data-testid="z-eval-date-start" value={dateRange.start} onChange={(v) => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }} className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" />
@@ -1168,9 +1173,9 @@ export default function ZScoreOptimizer() {
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button data-testid="z-eval-run" className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50" onClick={handleEvaluate} disabled={evaluating}>
+                <Hinted id="z-eval-run"><button data-testid="z-eval-run" className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50" onClick={handleEvaluate} disabled={evaluating}>
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
             </div>
           </div>
@@ -1179,13 +1184,13 @@ export default function ZScoreOptimizer() {
             <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono" data-testid="z-eval-actions">
               <Filter className="w-3 h-3 text-muted-foreground" />
               <span className="text-muted-foreground uppercase tracking-wider">Firing now</span>
-              <select data-testid="eval-firing-filter" value={firingMode} onChange={(e) => setFiringMode(e.target.value as FiringMode)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5" title="Filter the screen table (and flag the Evaluate result) by recency of the last signal">
+              <Hinted id="eval-firing-filter"><select data-testid="eval-firing-filter" value={firingMode} onChange={(e) => setFiringMode(e.target.value as FiringMode)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
                 <option value="all">All</option>
                 <option value="today">Fires today (last bar)</option>
                 <option value="recent">Fired within N bars</option>
-              </select>
+              </select></Hinted>
               {firingMode === "recent" && (
-                <input data-testid="eval-firing-n" type="number" min={0} max={500} value={firingN} onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14" title="N bars" />
+                <Hinted id="eval-firing-n"><input data-testid="eval-firing-n" type="number" min={0} max={500} value={firingN} onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14" /></Hinted>
               )}
               {evalResult && evalBarsSince != null && (
                 <span data-testid="eval-firing-badge" className={`px-1.5 py-0.5 rounded border font-bold ${firingPass(evalBarsSince, firingMode, firingN) ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-card text-muted-foreground border-border"}`} title={`Last signal ${evalResult.lastSignalDate} — ${evalBarsSince} bar(s) ago`}>
@@ -1193,12 +1198,12 @@ export default function ZScoreOptimizer() {
                 </span>
               )}
               <span className="flex-1" />
-              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} title={!evalTicker ? "Plot needs a single-ticker Evaluate target" : evalResult && evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <Hinted id="plot-on-charts-eval" hint={!evalTicker ? { does: "Plot needs a single-ticker Evaluate target" } : evalResult && evalPlotStale ? { does: EVAL_STALE_TITLE } : undefined}><button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <LineChart className="w-3 h-3" /> Plot
-              </button>
-              <button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize tab)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              </button></Hinted>
+              <Hinted id="eval-screen-run" hint={screenScope ? undefined : { does: "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize tab)" }}><button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <Filter className="w-3 h-3" /> {screening ? `Screening ${screenProgress.current}/${screenProgress.total}…` : `Screen ${screenScope?.label ?? "scope"}`}
-              </button>
+              </button></Hinted>
             </div>
             <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
@@ -1272,9 +1277,9 @@ export default function ZScoreOptimizer() {
                             <td className={`px-2 py-1 text-right ${row.hit != null ? hitRateColor(row.hit) : ""}`}>{row.hit != null ? pct(row.hit) : "—"}</td>
                             <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? (row.avg >= 0 ? "+" : "") + fixedNoNegZero(row.avg, 1) + "%" : "—"}</td>
                             <td className="px-2 py-1 text-right">
-                              <button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} title={PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
+                              <Hinted id={`plot-on-charts-screen-${row.ticker}`}><button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
                                 <LineChart className="w-3 h-3" /> Plot
-                              </button>
+                              </button></Hinted>
                             </td>
                           </tr>
                         ))}
@@ -1322,7 +1327,7 @@ export default function ZScoreOptimizer() {
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Transform</label>
-                <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary" value={transform} onChange={(e) => setTransform(e.target.value as TransformKind)} disabled={running} data-testid="optimizer-transform">
+                <Hinted id="optimizer-transform"><select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary" value={transform} onChange={(e) => setTransform(e.target.value as TransformKind)} disabled={running} data-testid="optimizer-transform">
                   <option value="none">None (Z-Score)</option>
                   <option value="robustz">Robust-Z (MAD)</option>
                   <option value="minmax">Min-Max (range)</option>
@@ -1334,23 +1339,24 @@ export default function ZScoreOptimizer() {
                   <option value="pctldisp">Pctile Dispersion → Z</option>
                   <option value="fracdiff">Frac-Diff → Z</option>
                   <option value="detrend">Detrend → Z</option>
-                </select>
+                </select></Hinted>
+                <HintExplainer id="optimizer-transform" />
               </div>
               {transform === "fracdiff" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">d (Evaluate)</label>
-                  <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary" value={evalFracDiffD} onChange={(e) => setEvalFracDiffD(Number(e.target.value))} disabled={running} data-testid="optimizer-fracdiff-d">
+                  <Hinted id="optimizer-fracdiff-d"><select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary" value={evalFracDiffD} onChange={(e) => setEvalFracDiffD(Number(e.target.value))} disabled={running} data-testid="optimizer-fracdiff-d">
                     {CANDIDATE_D.map((e) => <option key={e} value={e}>{e}</option>)}
-                  </select>
+                  </select></Hinted>
                 </div>
               )}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
                   {["single", "universe", "pair", "pairCombo", "basket"].map((e) => (
-                    <button key={e} className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode(e)} disabled={running} data-testid={`optimizer-mode-${e}`}>
+                    <Hinted key={e} id={`optimizer-mode-${e}`} hint={e === "universe" ? Z_MODE_UNIVERSE : undefined}><button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode(e)} disabled={running} data-testid={`optimizer-mode-${e}`}>
                       {e === "single" ? "Single Ticker" : e === "universe" ? "Universe" : e === "pair" ? "Pair (A/B)" : e === "pairCombo" ? "Pair Combo" : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1370,9 +1376,9 @@ export default function ZScoreOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="zscore-basket-mode">
                       {["stocks", "combined"].map((e) => (
-                        <button key={e} data-testid={`zscore-basket-mode-${e}`} className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setBasketMode(e)} disabled={running} title={e === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}>
+                        <Hinted key={e} id={`zscore-basket-mode-${e}`}><button data-testid={`zscore-basket-mode-${e}`} className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setBasketMode(e)} disabled={running}>
                           {e === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -1402,7 +1408,7 @@ export default function ZScoreOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {DATE_PRESETS.map((e) => (
-                    <button key={e.value} data-testid={`z-date-preset-${e.value}`} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === e.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`} onClick={() => { setDatePreset(e.value); setDateRange(createDateRangeFromPreset(e.value)); }}>{e.label}</button>
+                    <Hinted key={e.value} id={`z-date-preset-${e.value}`}><button data-testid={`z-date-preset-${e.value}`} className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === e.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`} onClick={() => { setDatePreset(e.value); setDateRange(createDateRangeFromPreset(e.value)); }}>{e.label}</button></Hinted>
                   ))}
                 </div>
                 <DateInput data-testid="z-date-start" value={dateRange.start} onChange={(v) => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }} className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" />
@@ -1411,19 +1417,19 @@ export default function ZScoreOptimizer() {
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Buy σ</label>
-                <input type="number" step="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14 focus:outline-none focus:ring-1 focus:ring-primary" value={buyThreshold} onChange={(e) => setBuyThreshold(Number(e.target.value))} disabled={running} data-testid="optimizer-buy-threshold" />
+                <Hinted id="optimizer-buy-threshold"><input type="number" step="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14 focus:outline-none focus:ring-1 focus:ring-primary" value={buyThreshold} onChange={(e) => setBuyThreshold(Number(e.target.value))} disabled={running} data-testid="optimizer-buy-threshold" /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Sell σ</label>
-                <input type="number" step="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14 focus:outline-none focus:ring-1 focus:ring-primary" value={sellThreshold} onChange={(e) => setSellThreshold(Number(e.target.value))} disabled={running} data-testid="optimizer-sell-threshold" />
+                <Hinted id="optimizer-sell-threshold"><input type="number" step="0.5" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14 focus:outline-none focus:ring-1 focus:ring-primary" value={sellThreshold} onChange={(e) => setSellThreshold(Number(e.target.value))} disabled={running} data-testid="optimizer-sell-threshold" /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
                 <div className="flex gap-px">
                   {(["breakout", "reversion", "both"] as const).map((e) => (
-                    <button key={e} className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalType === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setSignalType(e)} disabled={running} title={e === "breakout" ? "Signal when Z crosses through threshold (entering extreme)" : e === "reversion" ? "Signal when Z crosses back inside threshold (leaving extreme)" : "Show both breakout and reversion signals"}>
+                    <Hinted key={e} id={`z-signal-type-${e}`}><button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalType === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setSignalType(e)} disabled={running} data-testid={`z-signal-type-${e}`}>
                       {e === "breakout" ? "Breakout" : e === "reversion" ? "Reversion" : "Both"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1431,47 +1437,47 @@ export default function ZScoreOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return</label>
                 <div className="flex gap-px">
                   {(["threshold", "band"] as const).map((e) => (
-                    <button key={e} className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${returnMode === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setReturnMode(e)} disabled={running}>
+                    <Hinted key={e} id={`z-return-mode-${e}`}><button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${returnMode === e ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setReturnMode(e)} disabled={running} data-testid={`z-return-mode-${e}`}>
                       {e === "threshold" ? "Threshold" : "Band"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
               {returnMode === "threshold" ? (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target</label>
-                  <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]" value={targetReturn} onChange={(e) => setTargetReturn(Number(e.target.value))} disabled={running}>
+                  <Hinted id="z-target"><select data-testid="z-target" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]" value={targetReturn} onChange={(e) => setTargetReturn(Number(e.target.value))} disabled={running}>
                     {TARGET_RETURN_OPTIONS.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
-                  </select>
+                  </select></Hinted>
                 </div>
               ) : (
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
-                    <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]" value={`${bandMin}-${bandMax}`} onChange={(e) => { const [l, r] = e.target.value.split("-").map(Number); setBandMin(l); setBandMax(r); }} disabled={running}>
+                    <Hinted id="z-band"><select data-testid="z-band" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]" value={`${bandMin}-${bandMax}`} onChange={(e) => { const [l, r] = e.target.value.split("-").map(Number); setBandMin(l); setBandMax(r); }} disabled={running}>
                       {RETURN_BAND_PRESETS.map((e) => <option key={e.label} value={`${e.band.minReturn}-${e.band.maxReturn}`}>{e.label}</option>)}
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min %</label>
-                    <input type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMin * 100)} onChange={(e) => setBandMin(Number(e.target.value) / 100)} disabled={running} />
+                    <Hinted id="z-band-min"><input data-testid="z-band-min" type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMin * 100)} onChange={(e) => setBandMin(Number(e.target.value) / 100)} disabled={running} /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max %</label>
-                    <input type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMax * 100)} onChange={(e) => setBandMax(Number(e.target.value) / 100)} disabled={running} />
+                    <Hinted id="z-band-max"><input data-testid="z-band-max" type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMax * 100)} onChange={(e) => setBandMax(Number(e.target.value) / 100)} disabled={running} /></Hinted>
                   </div>
                 </>
               )}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
-                  <button className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500 transition-colors" onClick={() => { abortRef.current = true; }} data-testid="optimizer-cancel">
+                  <Hinted id="optimizer-cancel"><button className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500 transition-colors" onClick={() => { abortRef.current = true; }} data-testid="optimizer-cancel">
                     Cancel ({progress.current}/{progress.total})
-                  </button>
+                  </button></Hinted>
                 ) : (
-                  <button className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 transition-colors" onClick={runOptimizer} data-testid="optimizer-run">
+                  <Hinted id="optimizer-run"><button className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 transition-colors" onClick={runOptimizer} data-testid="optimizer-run">
                     Run Optimizer
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
             </div>
@@ -1514,7 +1520,7 @@ export default function ZScoreOptimizer() {
                     <thead>
                       <tr className="bg-card">
                         <th className="text-left px-2 py-1 text-muted-foreground font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer hover:text-foreground select-none"
-                          onClick={() => toggleMatrixSort("ticker")} title="Sort A→Z">
+                          onClick={() => toggleMatrixSort("ticker")} title={hintText(Z_COL.heatTicker)}>
                           <span className="inline-flex items-center gap-0.5">
                             Ticker{matrixSort?.key === "ticker" ? (matrixSort.asc ? " ▲" : " ▼") : ""}
                             <ColumnFilterButton cf={cfHeatmap} columnKey="ticker" rows={heatmapData.matrix} />
@@ -1567,19 +1573,19 @@ export default function ZScoreOptimizer() {
                   <div className="flex items-center gap-1">
                     <div className="flex items-center gap-1">
                       <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                      <select data-testid="z-rank-by" value={rankBy} onChange={(e) => setRankBy(e.target.value)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
+                      <Hinted id="z-rank-by"><select data-testid="z-rank-by" value={rankBy} onChange={(e) => setRankBy(e.target.value)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
                         {RANK_BY_OPTIONS.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
-                      </select>
+                      </select></Hinted>
                     </div>
                     {mode === "universe" && (
                       <>
-                        <button className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === "bestScore" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`} onClick={() => setSortBy("bestScore")}>Sort: Score</button>
-                        <button className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === "ticker" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`} onClick={() => setSortBy("ticker")}>Sort: Ticker</button>
+                        <Hinted id="z-sort-score"><button data-testid="z-sort-score" className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === "bestScore" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`} onClick={() => setSortBy("bestScore")}>Sort: Score</button></Hinted>
+                        <Hinted id="z-sort-ticker"><button data-testid="z-sort-ticker" className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === "ticker" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`} onClick={() => setSortBy("ticker")}>Sort: Ticker</button></Hinted>
                       </>
                     )}
-                    <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={handleExportCSV} data-testid="export-csv">
+                    <Hinted id="export-csv" hint={Z_EXPORT_CSV}><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={handleExportCSV} data-testid="export-csv">
                       <Download className="w-3 h-3" />
-                    </Button>
+                    </Button></Hinted>
                   </div>
                 </div>
 
@@ -1606,12 +1612,12 @@ export default function ZScoreOptimizer() {
                   const plotOk = !e.ticker.startsWith("BASKET:");
                   const rowActions = (
                     <span className="flex items-center gap-1 flex-shrink-0">
-                      <button data-testid={`plot-on-charts-row-${e.ticker}`} type="button" onClick={() => handlePlotRow(e)} disabled={!plotOk} title={plotOk ? PLOT_TITLE : "A combined basket has no chartable series"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                      <Hinted id={`plot-on-charts-row-${e.ticker}`} hint={plotOk ? Z_PLOT_ROW : { does: "A combined basket has no chartable series" }}><button data-testid={`plot-on-charts-row-${e.ticker}`} type="button" onClick={() => handlePlotRow(e)} disabled={!plotOk} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                         <LineChart className="w-3 h-3" /> Plot
-                      </button>
-                      <button data-testid={`screen-config-row-${e.ticker}`} type="button" onClick={() => handleScreenRow(e)} disabled={!plottable || !screenScope || screening} title={!plottable ? "Screen needs a single-ticker config" : screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                      </button></Hinted>
+                      <Hinted id={`screen-config-row-${e.ticker}`} hint={!plottable ? { does: "Screen needs a single-ticker config" } : screenScope ? undefined : { does: "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)" }}><button data-testid={`screen-config-row-${e.ticker}`} type="button" onClick={() => handleScreenRow(e)} disabled={!plottable || !screenScope || screening} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                         <Filter className="w-3 h-3" /> Screen
-                      </button>
+                      </button></Hinted>
                     </span>
                   );
                   const winBase = isExpanded ? e.results.filter((r) => r.buySummary && r.sellSummary) : [];
@@ -1623,14 +1629,14 @@ export default function ZScoreOptimizer() {
                     <div key={e.ticker} className="mb-3">
                       {mode === "universe" ? (
                         <div className="flex items-center gap-1 pr-2">
-                          <button className="flex items-center gap-2 flex-1 min-w-0 text-left px-2 py-1.5 rounded hover:bg-white/5 transition-colors" onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}>
+                          <Hinted id={`z-expand-${e.ticker}`}><button data-testid={`z-expand-${e.ticker}`} className="flex items-center gap-2 flex-1 min-w-0 text-left px-2 py-1.5 rounded hover:bg-white/5 transition-colors" onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}>
                             <span className={`text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}>▶</span>
                             <span className="text-xs font-mono font-bold text-foreground">{e.ticker}</span>
                             <span className="text-[10px] font-mono text-muted-foreground">{e.name}</span>
                             <span className="ml-auto text-[10px] font-mono">
                               Best: <span className="text-primary font-bold">{windowLabelFor(e.bestWindow, frequency)}</span>{e.bestD != null && <span className="text-primary font-bold"> · d={e.bestD}</span>}{" "}Score: <span className="inline-block px-1 py-0 rounded font-bold" style={{ backgroundColor: scoreColor(e.bestScore), color: scoreTextColor(e.bestScore) }}>{e.bestScore}</span>
                             </span>
-                          </button>
+                          </button></Hinted>
                           {rowActions}
                         </div>
                       ) : (
@@ -1729,9 +1735,9 @@ export default function ZScoreOptimizer() {
                               {panels.map((n) => {
                                 const open = hitConditionsOpen.has(n.key);
                                 return (
-                                  <button key={n.key} type="button" onClick={() => toggleHitConditions(n.key)} className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${open ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`} title="Profile what other indicators looked like at hit-bars vs miss-bars">
+                                  <Hinted key={n.key} id={`z-hit-conditions-${n.key}`}><button type="button" data-testid={`z-hit-conditions-${n.key}`} onClick={() => toggleHitConditions(n.key)} className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${open ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}>
                                     {open ? "▾" : "▸"} {n.label}
-                                  </button>
+                                  </button></Hinted>
                                 );
                               })}
                             </div>

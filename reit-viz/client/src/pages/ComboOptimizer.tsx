@@ -36,6 +36,10 @@ import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/comboOptimizer";
+import { COMBO_COL, COMBO_PLOT_ROW } from "@/lib/hints/comboOptimizer";
+import { hintText } from "@/lib/hints/types";
 import DateInput from "@/components/DateInput";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { PresetBar } from "@/components/PresetBar";
@@ -1059,16 +1063,16 @@ export default function ComboOptimizer() {
 
         {/* View toggle */}
         <div className="flex gap-px">
-          <button
+          <Hinted id="combo-view-optimize"><button
             data-testid="combo-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${view === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setView("optimize")}
-          >Optimize</button>
-          <button
+          >Optimize</button></Hinted>
+          <Hinted id="combo-view-evaluate"><button
             data-testid="combo-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${view === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setView("evaluate")}
-          >Evaluate</button>
+          >Evaluate</button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {view === "optimize" ? "Search trigger+filter patterns by hit rate" : "Score one specific trigger+filter setup"}
@@ -1079,12 +1083,12 @@ export default function ComboOptimizer() {
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
           <div className="flex items-center gap-0.5">
             {(DATE_PRESETS as unknown as any[]).map((p: any) => (
-              <button
-                key={p.value}
+              <Hinted key={p.value} id={`combo-date-preset-${p.value}`}><button
+               
                 data-testid={`combo-date-preset-${p.value}`}
                 className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === p.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                 onClick={() => { setDatePreset(p.value); setDateRange(createDateRangeFromPreset(p.value) as any); }}
-              >{p.label}</button>
+              >{p.label}</button></Hinted>
             ))}
           </div>
           <DateInput
@@ -1124,7 +1128,7 @@ export default function ComboOptimizer() {
                     {Math.round((Date.now() - lastRefreshTime) / 60000)}m ago
                   </span>
                 )}
-                <button
+                <Hinted id="combo-refresh"><button data-testid="combo-refresh"
                   onClick={async () => {
                     if (selectedTicker) {
                       setIsRefreshing(true);
@@ -1137,9 +1141,9 @@ export default function ComboOptimizer() {
                     }
                   }}
                   disabled={isRefreshing}
-                  title="Force refresh Yahoo price cache"
+                 
                   className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
-                >{isRefreshing ? "…" : "↻"}</button>
+                >{isRefreshing ? "…" : "↻"}</button></Hinted>
               </div>
 
               {/* Mode */}
@@ -1147,13 +1151,13 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
                   {(["single", "universe", "pair", "pairCombo", "basket"] as const).map(m => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`combo-mode-${m}`}><button
+                     
                       data-testid={`combo-mode-${m}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setRunMode(m)}
                       disabled={running}
-                    >{m === "pairCombo" ? "Pair Combo" : m.charAt(0).toUpperCase() + m.slice(1)}</button>
+                    >{m === "pairCombo" ? "Pair Combo" : m.charAt(0).toUpperCase() + m.slice(1)}</button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1230,14 +1234,14 @@ export default function ComboOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="combo-basket-mode">
                       {(["stocks", "combined"] as const).map(m => (
-                        <button
-                          key={m}
+                        <Hinted key={m} id={`combo-basket-mode-${m}`}><button
+                         
                           data-testid={`combo-basket-mode-${m}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                           onClick={() => setBasketMode(m)}
                           disabled={running}
-                          title={m === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}
-                        >{m === "stocks" ? "Stock by Stock" : "Combined"}</button>
+                         
+                        >{m === "stocks" ? "Stock by Stock" : "Combined"}</button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -1257,13 +1261,13 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Direction</label>
                 <div className="flex gap-px">
                   {(["both", "buy", "sell"] as const).map(d => (
-                    <button
-                      key={d}
+                    <Hinted key={d} id={`combo-dir-${d}`}><button
+                     
                       data-testid={`combo-dir-${d}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${direction === d ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setDirection(d)}
                       disabled={running}
-                    >{d === "both" ? "Both" : d === "buy" ? "Buy" : "Sell"}</button>
+                    >{d === "both" ? "Both" : d === "buy" ? "Buy" : "Sell"}</button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1273,12 +1277,13 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Horizon</label>
                 <div className="flex gap-px">
                   {(["1M", "2M", "3M", "6M"] as const).map(h => (
-                    <button
-                      key={h}
+                    <Hinted key={h} id={`combo-horizon-${h}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${horizon === h ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setHorizon(h)}
                       disabled={running}
-                    >{h}</button>
+                      data-testid={`combo-horizon-${h}`}
+                    >{h}</button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1286,15 +1291,15 @@ export default function ComboOptimizer() {
               {/* Target % */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input
+                <Hinted id="combo-target"><input
                   type="number" step="0.5" min={0.5} max={50}
                   data-testid="combo-target"
                   className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-16"
                   value={(targetReturn * 100).toFixed(1)}
                   onChange={e => setTargetReturn(Math.max(0.005, Math.min(0.5, Number(e.target.value) / 100 || 0.05)))}
                   disabled={running}
-                  title="Hit threshold: peak (or trough for sell signals) must reach this %"
-                />
+                 
+                /></Hinted>
               </div>
 
               {/* Max Filters */}
@@ -1302,13 +1307,14 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max Filters</label>
                 <div className="flex gap-px">
                   {([0, 1, 2] as const).map(n => (
-                    <button
-                      key={n}
+                    <Hinted key={n} id={`combo-max-filters-${n}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${maxFilters === n ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setMaxFilters(n)}
                       disabled={running}
-                      title={n === 0 ? "Trigger alone (baseline only)" : `Up to ${n} AND-combined filters`}
-                    >{n}</button>
+                      data-testid={`combo-max-filters-${n}`}
+                     
+                    >{n}</button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1316,71 +1322,71 @@ export default function ComboOptimizer() {
               {/* Min N */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min N</label>
-                <input
+                <Hinted id="combo-min-n"><input
                   type="number" step="1" min={1} max={500}
                   data-testid="combo-min-n"
                   className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-14"
                   value={minSignals}
                   onChange={e => setMinSignals(Math.max(1, Math.min(500, Math.floor(Number(e.target.value) || 1))))}
                   disabled={running}
-                  title="Minimum sample size — combos with fewer signals are discarded"
-                />
+                 
+                /></Hinted>
               </div>
 
               {/* Min Lift % */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min Lift %</label>
-                <input
+                <Hinted id="combo-min-lift"><input
                   type="number" step="1" min={-100} max={100}
                   data-testid="combo-min-lift"
                   className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-14"
                   value={minLift}
                   onChange={e => setMinLift(Number(e.target.value) || 0)}
                   disabled={running}
-                  title="Minimum improvement (in percentage points) over the trigger's baseline hit rate. 0 = keep all combos. 5 = only show combos that lift hit rate by ≥ 5pp."
-                />
+                 
+                /></Hinted>
               </div>
 
               {/* Min Hold */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min Hold</label>
-                <input
+                <Hinted id="combo-min-hold"><input data-testid="combo-min-hold"
                   type="number" step="1" min={0} max={60}
                   className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-14"
                   value={minHold}
                   onChange={e => setMinHold(Math.max(0, Math.min(60, Math.floor(Number(e.target.value) || 0))))}
                   disabled={running}
-                  title="Minimum holding days before hit detection starts"
-                />
+                 
+                /></Hinted>
               </div>
 
               {/* Top N */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Top N</label>
-                <input
+                <Hinted id="combo-top-n"><input data-testid="combo-top-n"
                   type="number" step="1" min={1} max={50}
                   className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-14"
                   value={topN}
                   onChange={e => setTopN(Math.max(1, Math.min(50, Math.floor(Number(e.target.value) || 10))))}
                   disabled={running}
-                  title="Show only the top N combos per ticker"
-                />
+                 
+                /></Hinted>
               </div>
 
               {/* Run / Cancel */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                 {running ? (
-                  <button
+                  <Hinted id="combo-cancel"><button data-testid="combo-cancel"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
                     onClick={() => { cancelRef.current = true; }}
-                  >Cancel ({progress.current}/{progress.total})</button>
+                  >Cancel ({progress.current}/{progress.total})</button></Hinted>
                 ) : (
-                  <button
+                  <Hinted id="combo-run"><button
                     data-testid="combo-run"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={handleRun}
-                  >Run Optimizer</button>
+                  >Run Optimizer</button></Hinted>
                 )}
               </div>
             </div>
@@ -1406,21 +1412,21 @@ export default function ComboOptimizer() {
               <>
                 {/* Filter + rank + export */}
                 <div className="flex items-center gap-2 mb-2">
-                  <input
+                  <Hinted id="combo-results-filter"><input data-testid="combo-results-filter"
                     type="text"
                     placeholder="Filter ticker..."
                     value={filterText}
                     onChange={e => setFilterText(e.target.value)}
                     className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[180px] focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
+                  /></Hinted>
                   {filterText && (
-                    <button onClick={() => setFilterText("")} className="text-[10px] font-mono px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground">Clear</button>
+                    <Hinted id="combo-results-filter-clear"><button data-testid="combo-results-filter-clear" onClick={() => setFilterText("")} className="text-[10px] font-mono px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground">Clear</button></Hinted>
                   )}
                   <span className="text-[10px] font-mono text-muted-foreground">{displayResults.length} ticker{displayResults.length !== 1 ? "s" : ""}</span>
                   <ColumnFilterBar cf={cfResults} shown={displayResults.length} total={comboFilterBaseRows.length} />
                   <div className="flex items-center gap-1">
                     <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                    <select
+                    <Hinted id="combo-rank-by"><select
                       data-testid="combo-rank-by"
                       value={rankBy}
                       onChange={e => setRankBy(e.target.value)}
@@ -1429,11 +1435,11 @@ export default function ComboOptimizer() {
                       {(RANK_BY_OPTIONS as unknown as any[]).map((opt: any) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
                       ))}
-                    </select>
+                    </select></Hinted>
                   </div>
-                  <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px] ml-auto" onClick={handleExportCSV}>
+                  <Hinted id="combo-export-csv"><Button data-testid="combo-export-csv" variant="outline" size="sm" className="h-6 gap-1 text-[11px] ml-auto" onClick={handleExportCSV}>
                     <Download className="w-3 h-3" /> CSV
-                  </Button>
+                  </Button></Hinted>
                 </div>
 
                 {/* Results table */}
@@ -1441,18 +1447,18 @@ export default function ComboOptimizer() {
                   <table className="w-full text-[10px] font-mono" data-testid="combo-results-table">
                     <thead className="sticky top-0 z-20">
                       <tr className="bg-card text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))]">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={comboFilterBaseRows} />} /></th>
-                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Trigger" columnKey="trigger" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="trigger" rows={comboFilterBaseRows} />} /></th>
-                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Filters" columnKey="filters" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="filters" rows={comboFilterBaseRows} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Dir" columnKey="dir" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="dir" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="N" columnKey="n" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="n" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Hit ${horizon}`} columnKey="hit" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="hit" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Base ${horizon}`} columnKey="base" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="base" rows={comboFilterBaseRows} />} align="center" title="Trigger-alone hit rate" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Lift" columnKey="lift" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="lift" rows={comboFilterBaseRows} />} align="center" title="Hit rate improvement over baseline" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Avg ${horizon}`} columnKey="avg" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="avg" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`PF ${horizon}`} columnKey="pf" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="pf" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card" title="Hit Conditions — profile what other indicators looked like at hit-bars vs miss-bars">HC</th>
-                        <th className="text-center px-2 py-1 font-bold bg-card" title="Plot on Charts / Screen this config">Charts</th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={resultSort} title={hintText(COMBO_COL.ticker)} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={comboFilterBaseRows} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Trigger" columnKey="trigger" sort={resultSort} title={hintText(COMBO_COL.trigger)} filter={<ColumnFilterButton cf={cfResults} columnKey="trigger" rows={comboFilterBaseRows} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Filters" columnKey="filters" sort={resultSort} title={hintText(COMBO_COL.filters)} filter={<ColumnFilterButton cf={cfResults} columnKey="filters" rows={comboFilterBaseRows} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Dir" columnKey="dir" sort={resultSort} title={hintText(COMBO_COL.dir)} filter={<ColumnFilterButton cf={cfResults} columnKey="dir" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="N" columnKey="n" sort={resultSort} title={hintText(COMBO_COL.n)} filter={<ColumnFilterButton cf={cfResults} columnKey="n" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Hit ${horizon}`} columnKey="hit" sort={resultSort} title={hintText(COMBO_COL.hit)} filter={<ColumnFilterButton cf={cfResults} columnKey="hit" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Base ${horizon}`} columnKey="base" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="base" rows={comboFilterBaseRows} />} align="center" title={hintText(COMBO_COL.base)} /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Lift" columnKey="lift" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="lift" rows={comboFilterBaseRows} />} align="center" title={hintText(COMBO_COL.lift)} /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Avg ${horizon}`} columnKey="avg" sort={resultSort} title={hintText(COMBO_COL.avg)} filter={<ColumnFilterButton cf={cfResults} columnKey="avg" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`PF ${horizon}`} columnKey="pf" sort={resultSort} title={hintText(COMBO_COL.pf)} filter={<ColumnFilterButton cf={cfResults} columnKey="pf" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card" title={hintText(COMBO_COL.hc)}>HC</th>
+                        <th className="text-center px-2 py-1 font-bold bg-card" title={hintText(COMBO_COL.charts)}>Charts</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1510,12 +1516,12 @@ export default function ComboOptimizer() {
                               </td>
                               <td className="text-center px-2 py-1" onClick={e => e.stopPropagation()}>
                                 {canShowHC ? (
-                                  <button
+                                  <Hinted id="combo-hit-conditions"><button data-testid="combo-hit-conditions"
                                     type="button"
                                     onClick={() => toggleHCKey(hcKey)}
                                     className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${hcExpanded ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}
-                                    title="Profile what other indicators looked like at hit-bars vs miss-bars"
-                                  >{hcExpanded ? "▾" : "▸"}</button>
+                                   
+                                  >{hcExpanded ? "▾" : "▸"}</button></Hinted>
                                 ) : null}
                               </td>
                               <td className="text-center px-2 py-1 whitespace-nowrap" onClick={e => e.stopPropagation()}>
@@ -1524,12 +1530,12 @@ export default function ComboOptimizer() {
                                   const suffix = comboIdx === 0 ? "" : `-${comboIdx}`;
                                   return (
                                     <span className="inline-flex items-center gap-1">
-                                      <button data-testid={`plot-on-charts-row-${tickerResult.ticker}${suffix}`} type="button" onClick={() => handlePlotRow(tickerResult, combo)} disabled={/BASKET:/i.test(tickerResult.ticker)} title={/BASKET:/i.test(tickerResult.ticker) ? "Combined baskets have no chartable series" : PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                                      <Hinted id={`plot-on-charts-row-${tickerResult.ticker}${suffix}`} hint={/BASKET:/i.test(tickerResult.ticker) ? { does: "Combined baskets have no chartable series" } : COMBO_PLOT_ROW}><button data-testid={`plot-on-charts-row-${tickerResult.ticker}${suffix}`} type="button" onClick={() => handlePlotRow(tickerResult, combo)} disabled={/BASKET:/i.test(tickerResult.ticker)} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                                         <LineChart className="w-3 h-3" /> Plot
-                                      </button>
-                                      <button data-testid={`screen-config-row-${tickerResult.ticker}${suffix}`} type="button" onClick={() => handleScreenRow(combo)} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                                      </button></Hinted>
+                                      <Hinted id={`screen-config-row-${tickerResult.ticker}${suffix}`} hint={screenScope ? undefined : { does: "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)" }}><button data-testid={`screen-config-row-${tickerResult.ticker}${suffix}`} type="button" onClick={() => handleScreenRow(combo)} disabled={!screenScope || screening} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                                         <Filter className="w-3 h-3" /> Screen
-                                      </button>
+                                      </button></Hinted>
                                     </span>
                                   );
                                 })()}
@@ -1577,14 +1583,14 @@ export default function ComboOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="combo-eval-mode-single"><button data-testid="combo-eval-mode-single"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setRunMode("single")}
-                  >Single</button>
-                  <button
+                  >Single</button></Hinted>
+                  <Hinted id="combo-eval-mode-pair"><button data-testid="combo-eval-mode-pair"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setRunMode("pair")}
-                  >Pair</button>
+                  >Pair</button></Hinted>
                 </div>
               </div>
 
@@ -1627,21 +1633,21 @@ export default function ComboOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="combo-eval-side-long"><button data-testid="combo-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalDirection === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalDirection("long")}
-                  >Long</button>
-                  <button
+                  >Long</button></Hinted>
+                  <Hinted id="combo-eval-side-short"><button data-testid="combo-eval-side-short"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalDirection === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalDirection("short")}
-                  >Short</button>
+                  >Short</button></Hinted>
                 </div>
               </div>
 
               {/* Trigger select */}
               <div className="flex flex-col gap-0.5 min-w-[180px]">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Trigger</label>
-                <select
+                <Hinted id="combo-eval-trigger"><select data-testid="combo-eval-trigger"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
                   value={evalTriggerKey}
                   onChange={e => setEvalTriggerKey(e.target.value)}
@@ -1649,30 +1655,31 @@ export default function ComboOptimizer() {
                   {allTriggers.map(t => (
                     <option key={t.label} value={t.label}>{t.label} ({t.direction})</option>
                   ))}
-                </select>
+                </select></Hinted>
+                <HintExplainer id="combo-eval-trigger" />
               </div>
 
               {/* Target % */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input
+                <Hinted id="combo-eval-target"><input data-testid="combo-eval-target"
                   type="number" step={0.5} min={0.5}
                   value={+(targetReturn * 100).toFixed(4)}
                   onChange={e => setTargetReturn((parseFloat(e.target.value) || 5) / 100)}
-                  title="Hit-rate threshold in percent. 5 = 5%."
+                 
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                />
+                /></Hinted>
               </div>
 
               {/* Hold */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input
+                <Hinted id="combo-eval-hold"><input data-testid="combo-eval-hold"
                   type="number" step={1} min={0}
                   value={minHold}
                   onChange={e => setMinHold(parseInt(e.target.value) || 0)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                />
+                /></Hinted>
               </div>
 
               {/* Horizon */}
@@ -1680,11 +1687,12 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Horizon</label>
                 <div className="flex gap-px">
                   {(["1M", "2M", "3M", "6M"] as const).map(h => (
-                    <button
-                      key={h}
+                    <Hinted key={h} id={`combo-eval-horizon-${h}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${horizon === h ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setHorizon(h)}
-                    >{h}</button>
+                      data-testid={`combo-eval-horizon-${h}`}
+                    >{h}</button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1692,12 +1700,12 @@ export default function ComboOptimizer() {
               {/* Evaluate button */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
-                <button
+                <Hinted id="combo-eval-run"><button
                   data-testid="combo-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleEvaluate}
                   disabled={evaluating}
-                >{evaluating ? "Evaluating…" : "Evaluate"}</button>
+                >{evaluating ? "Evaluating…" : "Evaluate"}</button></Hinted>
               </div>
             </div>
 
@@ -1708,11 +1716,12 @@ export default function ComboOptimizer() {
                 {allFilters.map(f => {
                   const active = evalFilterKeys.includes(f.label);
                   return (
-                    <button
-                      key={f.label}
+                    <Hinted key={f.label} id={`combo-eval-filter-${f.label}`}><button
+                     
+                      data-testid={`combo-eval-filter-${f.label}`}
                       onClick={() => setEvalFilterKeys(prev => active ? prev.filter(k => k !== f.label) : [...prev, f.label])}
                       className={`text-[10px] font-mono px-2 py-0.5 rounded border transition-colors ${active ? "bg-amber-500/20 border-amber-500/50 text-amber-200" : "bg-background border-border text-muted-foreground hover:text-foreground"}`}
-                    >{f.label}</button>
+                    >{f.label}</button></Hinted>
                   );
                 })}
               </div>
@@ -1734,13 +1743,13 @@ export default function ComboOptimizer() {
             <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono mb-3" data-testid="combo-eval-actions">
               <Filter className="w-3 h-3 text-muted-foreground" />
               <span className="text-muted-foreground uppercase tracking-wider">Firing now</span>
-              <select data-testid="eval-firing-filter" value={firingMode} onChange={(e) => setFiringMode(e.target.value as FiringMode)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5" title="Filter the screen table (and flag the Evaluate result) by recency of the last signal">
+              <Hinted id="eval-firing-filter"><select data-testid="eval-firing-filter" value={firingMode} onChange={(e) => setFiringMode(e.target.value as FiringMode)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
                 <option value="all">All</option>
                 <option value="today">Fires today (last bar)</option>
                 <option value="recent">Fired within N bars</option>
-              </select>
+              </select></Hinted>
               {firingMode === "recent" && (
-                <input data-testid="eval-firing-n" type="number" min={0} max={500} value={firingN} onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14" title="N bars" />
+                <Hinted id="eval-firing-n"><input data-testid="eval-firing-n" type="number" min={0} max={500} value={firingN} onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14" /></Hinted>
               )}
               {evalResult && evalBarsSince != null && (
                 <span data-testid="eval-firing-badge" className={`px-1.5 py-0.5 rounded border font-bold ${firingPass(evalBarsSince, firingMode, firingN) ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-card text-muted-foreground border-border"}`} title={`Last signal ${evalResult.lastSignalDate} — ${evalBarsSince} bar(s) ago`}>
@@ -1748,12 +1757,12 @@ export default function ComboOptimizer() {
                 </span>
               )}
               <span className="flex-1" />
-              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} title={!evalTicker ? "Plot needs a single-ticker Evaluate target" : evalResult && evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <Hinted id="plot-on-charts-eval" hint={!evalTicker ? { does: "Plot needs a single-ticker Evaluate target" } : evalResult && evalPlotStale ? { does: EVAL_STALE_TITLE } : undefined}><button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <LineChart className="w-3 h-3" /> Plot
-              </button>
-              <button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize view)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              </button></Hinted>
+              <Hinted id="eval-screen-run" hint={screenScope ? undefined : { does: "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize view)" }}><button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <Filter className="w-3 h-3" /> {screening ? `Screening ${screenProgress.current}/${screenProgress.total}…` : `Screen ${screenScope?.label ?? "scope"}`}
-              </button>
+              </button></Hinted>
             </div>
 
             <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalSetupLabel} tickerLabel={tickerLabel} />
@@ -1830,9 +1839,9 @@ export default function ComboOptimizer() {
                             <td className={`px-2 py-1 text-right ${row.hit != null ? hitRateColor(row.hit) : ""}`}>{row.hit != null ? pct(row.hit) : "—"}</td>
                             <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? (row.avg >= 0 ? "+" : "") + fixedNoNegZero(row.avg, 1) + "%" : "—"}</td>
                             <td className="px-2 py-1 text-right">
-                              <button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} title={PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
+                              <Hinted id={`plot-on-charts-screen-${row.ticker}`}><button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
                                 <LineChart className="w-3 h-3" /> Plot
-                              </button>
+                              </button></Hinted>
                             </td>
                           </tr>
                         ))}

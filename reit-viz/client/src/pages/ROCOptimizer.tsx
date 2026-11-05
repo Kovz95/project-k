@@ -67,6 +67,11 @@ import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { useUniverse } from "@/lib/universeContext";
 import { CLASSIFICATION_DIMENSION_KEYS } from "@/lib/dataService";
 import { Button } from "@/components/ui/button";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/rocOptimizer";
+import { ROC_GRID_SEARCH_HINT } from "@/lib/hints/rocOptimizer";
+import { COL_CURRENT_SIGNAL, COL_BEST_CONFIG, COL_BEST_SIGNAL } from "@/lib/hints/optimizerCommon";
+import { hintText } from "@/lib/hints/types";
 import { Download, LineChart, Filter } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -1692,7 +1697,7 @@ export default function ROCOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">ROC</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="roc-view-optimize"><button
             data-testid="roc-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
               activeTab === "optimize"
@@ -1702,8 +1707,8 @@ export default function ROCOptimizer() {
             onClick={() => setActiveTab("optimize")}
           >
             Optimize
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="roc-view-evaluate"><button
             data-testid="roc-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
               activeTab === "evaluate"
@@ -1713,7 +1718,7 @@ export default function ROCOptimizer() {
             onClick={() => setActiveTab("evaluate")}
           >
             Evaluate
-          </button>
+          </button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize"
@@ -1731,7 +1736,7 @@ export default function ROCOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="roc-eval-mode-single"><button data-testid="roc-eval-mode-single"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       mode === "single"
                         ? "bg-primary text-primary-foreground"
@@ -1740,8 +1745,8 @@ export default function ROCOptimizer() {
                     onClick={() => setMode("single")}
                   >
                     Single
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="roc-eval-mode-pair"><button data-testid="roc-eval-mode-pair"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       mode === "pair"
                         ? "bg-primary text-primary-foreground"
@@ -1750,7 +1755,7 @@ export default function ROCOptimizer() {
                     onClick={() => setMode("pair")}
                   >
                     Pair
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
               {/* Ticker pickers */}
@@ -1800,28 +1805,28 @@ export default function ROCOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="roc-eval-side-long"><button data-testid="roc-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"
                     }`}
                     onClick={() => setEvalSide("long")}
                   >
                     Long
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="roc-eval-side-short"><button data-testid="roc-eval-side-short"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"
                     }`}
                     onClick={() => setEvalSide("short")}
                   >
                     Short
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
               {/* Signal */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
-                <select
+                <Hinted id="roc-eval-signal-type"><select data-testid="roc-eval-signal-type"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
                   value={signalType}
                   onChange={(e) => setSignalType(e.target.value)}
@@ -1831,90 +1836,91 @@ export default function ROCOptimizer() {
                   <option value="threshold_reversion">Threshold Reversion</option>
                   <option value="fast_slow_cross">Fast/Slow Cross</option>
                   <option value="slope_curvature">Slope/Curvature</option>
-                </select>
+                </select></Hinted>
+                <HintExplainer id="roc-eval-signal-type" />
               </div>
               {/* Period */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Period</label>
-                <input
+                <Hinted id="roc-eval-period"><input data-testid="roc-eval-period"
                   type="number"
                   min={2}
                   max={400}
                   value={period}
                   onChange={(e) => setPeriod(parseInt(e.target.value) || 14)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                />
+                /></Hinted>
               </div>
               {signalType === "fast_slow_cross" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slow</label>
-                  <input
+                  <Hinted id="roc-eval-slow-period"><input data-testid="roc-eval-slow-period"
                     type="number"
                     min={3}
                     max={400}
                     value={slowPeriod}
                     onChange={(e) => setSlowPeriod(parseInt(e.target.value) || 50)}
                     className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                  />
+                  /></Hinted>
                 </div>
               )}
               {(signalType === "threshold_cross" || signalType === "threshold_reversion") && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Threshold</label>
-                  <input
+                  <Hinted id="roc-eval-threshold"><input data-testid="roc-eval-threshold"
                     type="number"
                     step={0.01}
                     min={0.01}
                     value={threshold}
                     onChange={(e) => setThreshold(parseFloat(e.target.value) || 0.05)}
                     className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                  />
+                  /></Hinted>
                 </div>
               )}
               {signalType === "slope_curvature" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slope LB</label>
-                  <input
+                  <Hinted id="roc-eval-slope-lb"><input data-testid="roc-eval-slope-lb"
                     type="number"
                     min={2}
                     max={50}
                     value={slopeLookback}
                     onChange={(e) => setSlopeLookback(parseInt(e.target.value) || 5)}
                     className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                  />
+                  /></Hinted>
                 </div>
               )}
               {/* Target % */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input
+                <Hinted id="roc-eval-target"><input data-testid="roc-eval-target"
                   type="number"
                   step={0.5}
                   min={0.5}
                   value={+(targetReturn * 100).toFixed(4)}
                   onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)}
-                  title="Hit-rate threshold in percent. 5 = 5%."
+                 
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                />
+                /></Hinted>
               </div>
               {/* Hold */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input
+                <Hinted id="roc-eval-hold"><input data-testid="roc-eval-hold"
                   type="number"
                   min={0}
                   value={minHold}
                   onChange={(e) => setMinHold(parseInt(e.target.value) || 0)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                />
+                /></Hinted>
               </div>
               {/* Date range */}
               <div className="flex items-center gap-1">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {DATE_PRESETS.map((p: any) => (
-                    <button
-                      key={p.value}
+                    <Hinted key={p.value} id={`roc-eval-date-preset-${p.value}`}><button
+                     
                       data-testid={`roc-eval-date-preset-${p.value}`}
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
                         datePreset === p.value
@@ -1927,7 +1933,7 @@ export default function ROCOptimizer() {
                       }}
                     >
                       {p.label}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
                 <DateInput
@@ -1953,14 +1959,14 @@ export default function ROCOptimizer() {
               {/* Run */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
-                <button
+                <Hinted id="roc-eval-run"><button
                   data-testid="roc-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={runEvaluate}
                   disabled={evaluating}
                 >
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
             </div>
           </div>
@@ -1968,16 +1974,16 @@ export default function ROCOptimizer() {
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <button
+                <Hinted id="plot-on-charts-eval" hint={!evalPlotTicker ? { does: "Combined baskets have no chartable series" } : evalPlotStale ? { does: EVAL_STALE_TITLE } : undefined}><button
                   type="button"
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Combined baskets have no chartable series" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
+                 
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot on Charts
-                </button>
+                </button></Hinted>
               </div>
             )}
             <EvaluatorPanelResult
@@ -2024,7 +2030,7 @@ export default function ROCOptimizer() {
                     Last fetched: {Math.round((Date.now() - lastFetchedAt) / 60000)}m ago
                   </span>
                 )}
-                <button
+                <Hinted id="roc-refresh"><button data-testid="roc-refresh"
                   onClick={async () => {
                     const t = selectedTicker;
                     if (t) {
@@ -2038,11 +2044,11 @@ export default function ROCOptimizer() {
                     }
                   }}
                   disabled={refreshing}
-                  title="Force refresh Yahoo price cache"
+                 
                   className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
                 >
                   {refreshing ? "…" : "↻"}
-                </button>
+                </button></Hinted>
               </div>
 
               {/* Signal type */}
@@ -2051,8 +2057,8 @@ export default function ROCOptimizer() {
                 <div className="flex gap-px">
                   {["zero_cross", "threshold_cross", "threshold_reversion", "fast_slow_cross", "slope_curvature"].map(
                     (t) => (
-                      <button
-                        key={t}
+                      <Hinted key={t} id={`signal-type-${t}`}><button
+                       
                         data-testid={`signal-type-${t}`}
                         className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                           signalType === t
@@ -2071,7 +2077,7 @@ export default function ROCOptimizer() {
                           : t === "fast_slow_cross"
                           ? "Fast/Slow"
                           : "Slope/Curv"}
-                      </button>
+                      </button></Hinted>
                     )
                   )}
                 </div>
@@ -2082,7 +2088,7 @@ export default function ROCOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   {signalType === "fast_slow_cross" ? "Fast Period" : "Period"}
                 </label>
-                <input
+                <Hinted id="roc-period"><input
                   type="number"
                   min={2}
                   max={400}
@@ -2092,14 +2098,14 @@ export default function ROCOptimizer() {
                   value={period}
                   onChange={(e) => setPeriod(Math.max(2, Math.min(400, Math.floor(Number(e.target.value) || 2))))}
                   disabled={running}
-                  title="Primary ROC period"
-                />
+                 
+                /></Hinted>
               </div>
 
               {signalType === "fast_slow_cross" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slow Period</label>
-                  <input
+                  <Hinted id="roc-slow-period"><input
                     type="number"
                     min={2}
                     max={400}
@@ -2109,15 +2115,15 @@ export default function ROCOptimizer() {
                     value={slowPeriod}
                     onChange={(e) => setSlowPeriod(Math.max(2, Math.min(400, Math.floor(Number(e.target.value) || 2))))}
                     disabled={running}
-                    title="Slow ROC period"
-                  />
+                   
+                  /></Hinted>
                 </div>
               )}
 
               {(signalType === "threshold_cross" || signalType === "threshold_reversion") && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Threshold %</label>
-                  <input
+                  <Hinted id="roc-threshold"><input
                     type="number"
                     min={0.1}
                     max={50}
@@ -2127,8 +2133,8 @@ export default function ROCOptimizer() {
                     value={(threshold * 100).toFixed(1)}
                     onChange={(e) => setThreshold(Math.max(0.001, Math.min(0.5, Number(e.target.value) / 100)))}
                     disabled={running}
-                    title="Threshold as percentage (e.g. 5 = 5%)"
-                  />
+                   
+                  /></Hinted>
                 </div>
               )}
 
@@ -2136,11 +2142,10 @@ export default function ROCOptimizer() {
                 <div className="flex flex-col gap-0.5">
                   <label
                     className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-                    title="Slope lookback: slope[i] = ROC[i] - ROC[i - lookback]"
                   >
                     Slope LB
                   </label>
-                  <input
+                  <Hinted id="roc-slope-lookback"><input
                     type="number"
                     min={1}
                     max={100}
@@ -2150,8 +2155,8 @@ export default function ROCOptimizer() {
                     value={slopeLookback}
                     onChange={(e) => setSlopeLookback(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
                     disabled={running}
-                    title={`Slope lookback: ${slopeLookback} bars`}
-                  />
+                   
+                  /></Hinted>
                 </div>
               )}
 
@@ -2163,8 +2168,8 @@ export default function ROCOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {DATE_PRESETS.map((p: any) => (
-                    <button
-                      key={p.value}
+                    <Hinted key={p.value} id={`roc-date-preset-${p.value}`}><button
+                     
                       data-testid={`roc-date-preset-${p.value}`}
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
                         datePreset === p.value
@@ -2177,7 +2182,7 @@ export default function ROCOptimizer() {
                       }}
                     >
                       {p.label}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
                 <DateInput
@@ -2204,13 +2209,12 @@ export default function ROCOptimizer() {
               {/* Return basis */}
               <div
                 className="flex flex-col gap-0.5"
-                title="Relative: subtract the peer-group median return at each horizon."
               >
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Basis</label>
                 <div className="flex gap-px">
                   {["absolute", "relative"].map((b) => (
-                    <button
-                      key={b}
+                    <Hinted key={b} id={`return-basis-${b}`}><button
+                     
                       data-testid={`return-basis-${b}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                         returnBasis === b
@@ -2221,7 +2225,7 @@ export default function ROCOptimizer() {
                       disabled={running}
                     >
                       {b === "absolute" ? "Absolute" : "Relative"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -2229,10 +2233,9 @@ export default function ROCOptimizer() {
               {returnBasis === "relative" && (
                 <div
                   className="flex flex-col gap-0.5"
-                  title="Each ticker is compared to the median forward return of all tickers sharing its value at this classification level."
                 >
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Peer Level</label>
-                  <select
+                  <Hinted id="peer-level"><select
                     data-testid="peer-level"
                     className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1"
                     value={visibleClassKey(peerLevel)}
@@ -2245,7 +2248,7 @@ export default function ROCOptimizer() {
                     {getClassTaxonomy().isVisible("industryGroup") && <option value="industryGroup">{getClassTaxonomy().label("industryGroup")}</option>}
                     {getClassTaxonomy().isVisible("industry") && <option value="industry">{getClassTaxonomy().label("industry")}</option>}
                     {getClassTaxonomy().isVisible("subindustry") && <option value="subindustry">{getClassTaxonomy().label("subindustry")}</option>}
-                  </select>
+                  </select></Hinted>
                 </div>
               )}
 
@@ -2254,8 +2257,8 @@ export default function ROCOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
                   {(["single", "universe", "pair", "pairCombo", "basket"] as const).map((m) => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`optimizer-mode-${m}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                         mode === m
                           ? "bg-primary text-primary-foreground"
@@ -2274,7 +2277,7 @@ export default function ROCOptimizer() {
                         : m === "pairCombo"
                         ? "Pair Combo"
                         : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -2367,8 +2370,8 @@ export default function ROCOptimizer() {
                     </label>
                     <div className="flex gap-px" data-testid="roc-basket-mode">
                       {(["stocks", "combined"] as const).map((bm) => (
-                        <button
-                          key={bm}
+                        <Hinted key={bm} id={`roc-basket-mode-${bm}`}><button
+                         
                           data-testid={`roc-basket-mode-${bm}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                             basketMode === bm
@@ -2377,14 +2380,10 @@ export default function ROCOptimizer() {
                           }`}
                           onClick={() => setBasketMode(bm)}
                           disabled={running}
-                          title={
-                            bm === "stocks"
-                              ? "Run optimizer on each basket constituent separately"
-                              : "Run optimizer on a single synthetic series using the basket's weighting scheme"
-                          }
+                         
                         >
                           {bm === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -2396,8 +2395,8 @@ export default function ROCOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Measure</label>
                 <div className="flex gap-px">
                   {(["threshold", "band"] as const).map((rm) => (
-                    <button
-                      key={rm}
+                    <Hinted key={rm} id={`roc-return-mode-${rm}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                         returnMode === rm
                           ? "bg-primary text-primary-foreground"
@@ -2405,9 +2404,10 @@ export default function ROCOptimizer() {
                       }`}
                       onClick={() => setReturnMode(rm)}
                       disabled={running}
+                      data-testid={`roc-return-mode-${rm}`}
                     >
                       {rm === "threshold" ? "Threshold" : "Band"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -2415,7 +2415,7 @@ export default function ROCOptimizer() {
               {returnMode === "threshold" ? (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target</label>
-                  <select
+                  <Hinted id="roc-target"><select data-testid="roc-target"
                     className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]"
                     value={targetReturn}
                     onChange={(e) => setTargetReturn(Number(e.target.value))}
@@ -2426,13 +2426,13 @@ export default function ROCOptimizer() {
                         {o.label}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
               ) : (
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
-                    <select
+                    <Hinted id="roc-band"><select data-testid="roc-band"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]"
                       value={`${bandMin}-${bandMax}`}
                       onChange={(e) => {
@@ -2447,11 +2447,11 @@ export default function ROCOptimizer() {
                           {p.label}
                         </option>
                       ))}
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min %</label>
-                    <input
+                    <Hinted id="roc-band-min"><input data-testid="roc-band-min"
                       type="number"
                       step="1"
                       min="0"
@@ -2460,11 +2460,11 @@ export default function ROCOptimizer() {
                       value={Math.round(bandMin * 100)}
                       onChange={(e) => setBandMin(Number(e.target.value) / 100)}
                       disabled={running}
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max %</label>
-                    <input
+                    <Hinted id="roc-band-max"><input data-testid="roc-band-max"
                       type="number"
                       step="1"
                       min="0"
@@ -2473,7 +2473,7 @@ export default function ROCOptimizer() {
                       value={Math.round(bandMax * 100)}
                       onChange={(e) => setBandMax(Number(e.target.value) / 100)}
                       disabled={running}
-                    />
+                    /></Hinted>
                   </div>
                 </>
               )}
@@ -2482,11 +2482,10 @@ export default function ROCOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label
                   className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-                  title="Minimum holding period in trading days."
                 >
                   Min Hold
                 </label>
-                <input
+                <Hinted id="min-hold"><input
                   type="number"
                   step="1"
                   min="0"
@@ -2496,19 +2495,18 @@ export default function ROCOptimizer() {
                   value={minHold}
                   onChange={(e) => setMinHold(Math.max(0, Math.min(126, Math.floor(Number(e.target.value) || 0))))}
                   disabled={running}
-                  title="Trading days. Forces hold for at least N days before counting hits and before allowing a new signal."
-                />
+                 
+                /></Hinted>
               </div>
 
               {/* Min signals */}
               <div className="flex flex-col gap-0.5">
                 <label
                   className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-                  title="Grid Search only: hides combos with fewer than N signals on a side."
                 >
                   Min Signals
                 </label>
-                <input
+                <Hinted id="min-signals"><input
                   type="number"
                   step="1"
                   min="0"
@@ -2517,30 +2515,30 @@ export default function ROCOptimizer() {
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                   value={minSignals}
                   onChange={(e) => setMinSignals(Math.max(0, Math.min(500, Math.floor(Number(e.target.value) || 0))))}
-                  title="Grid Search only — hides any combo whose signal count is below this on a given side."
-                />
+                 
+                /></Hinted>
               </div>
 
               {/* Run / Cancel button */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                 {running ? (
-                  <button
+                  <Hinted id="roc-cancel"><button data-testid="roc-cancel"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
                     onClick={() => {
                       cancelRef.current = true;
                     }}
                   >
                     Cancel ({progress.current}/{progress.total})
-                  </button>
+                  </button></Hinted>
                 ) : (
-                  <button
+                  <Hinted id="roc-run"><button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimize}
                     data-testid="roc-run"
                   >
                     Run Optimizer
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
 
@@ -2549,7 +2547,7 @@ export default function ROCOptimizer() {
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Grid Size</label>
-                    <select
+                    <Hinted id="grid-size"><select
                       data-testid="grid-size"
                       className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1"
                       value={gridSize}
@@ -2560,18 +2558,19 @@ export default function ROCOptimizer() {
                       <option value="standard">Standard (~150)</option>
                       <option value="deep">Deep (~370)</option>
                       <option value="exhaustive">Exhaustive (~2k+)</option>
-                    </select>
+                    </select></Hinted>
+                    <HintExplainer id="grid-size" />
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
-                    <button
+                    <Hinted id="grid-search-btn" hint={ROC_GRID_SEARCH_HINT}><button
                       data-testid="grid-search-btn"
                       className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-500"
                       onClick={runGridSearch}
-                      title={`Comprehensive grid search across all ROC signal families. ${gridConfigCount} configs per ticker (${gridSize} sweep). Each config evaluated for both long and short side.`}
+                     
                     >
                       Grid Search ({gridConfigCount})
-                    </button>
+                    </button></Hinted>
                   </div>
                 </>
               )}
@@ -2596,9 +2595,9 @@ export default function ROCOptimizer() {
             )}
             {/* Firing-now filter (Screen this config / dated signals) — shared by the grid list and the main table */}
             {(results.length > 0 || gridResults.length > 0) && (
-              <div className="flex items-center gap-1 mb-2 text-[10px] font-mono" title="Firing now — uses the row's dated signals (main table) or the Screen this config run (grid list)">
+              <div className="flex items-center gap-1 mb-2 text-[10px] font-mono">
                 <Filter className="w-3 h-3 text-muted-foreground" />
-                <select
+                <Hinted id="eval-firing-filter"><select
                   data-testid="eval-firing-filter"
                   value={firingFilter}
                   onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
@@ -2607,15 +2606,15 @@ export default function ROCOptimizer() {
                   <option value="all">All</option>
                   <option value="today">Fires today</option>
                   <option value="recent">Fired within N bars</option>
-                </select>
+                </select></Hinted>
                 {firingFilter === "recent" && (
-                  <input
+                  <Hinted id="eval-firing-bars"><input
                     type="number" min={0} max={252}
                     data-testid="eval-firing-bars"
                     value={firingBars}
                     onChange={(e) => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
                     className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
-                  />
+                  /></Hinted>
                 )}
                 {screenLabel && (
                   <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
@@ -2673,7 +2672,7 @@ export default function ROCOptimizer() {
                   return (
                     <div key={gr.ticker} data-testid={`grid-row-${gr.ticker}`} className="border border-border rounded mb-2">
                       <div className="flex items-center">
-                      <button
+                      <Hinted id={`grid-row-${gr.ticker}`}><button
                         className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left hover:bg-accent/30"
                         onClick={() => setExpandedGridTicker(isExpanded ? null : gr.ticker)}
                         data-testid={`grid-row-${gr.ticker}`}
@@ -2683,18 +2682,18 @@ export default function ROCOptimizer() {
                         <span className="ml-auto text-[10px] font-mono text-muted-foreground">
                           {gr.topCombos.length} combos {isExpanded ? "▾" : "▸"}
                         </span>
-                      </button>
+                      </button></Hinted>
                       {/* Screen (grid-of-one) hand-offs — sibling of the row button, no nested buttons */}
                       {gridFiring && (
                         <div className="flex items-center gap-1 px-2 whitespace-nowrap">
-                          <button
+                          <Hinted id={`plot-on-charts-grid-${gr.ticker}`} hint={canPlotTicker(gr.ticker) ? undefined : { does: "Combined baskets have no chartable series" }}><button
                             type="button"
                             data-testid={`plot-on-charts-grid-${gr.ticker}`}
                             disabled={!canPlotTicker(gr.ticker) || gr.topCombos.length === 0}
                             onClick={() => plotGridRowOnCharts(gr)}
-                            title={canPlotTicker(gr.ticker) ? PLOT_TITLE : "Combined baskets have no chartable series"}
+                           
                             className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                          ><LineChart className="w-3 h-3" /> Plot</button>
+                          ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
                           <span className="text-[9px] font-mono text-muted-foreground" title={gridFiring.lastDate ? `Last fired ${gridFiring.lastDate}` : "Never fired"}>
                             {gridFiring.barsAgo === null ? "never" : gridFiring.barsAgo === 0 ? "fires today" : `${gridFiring.barsAgo}b ago`}
                           </span>
@@ -2737,15 +2736,15 @@ export default function ROCOptimizer() {
                                       return (
                                         <>
                                           <th className="text-left px-2 py-1 font-medium">#</th>
-                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-long-${gr.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullBase} /></span></th>
-                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-long-${gr.ticker}-config`}><span className="inline-flex items-center gap-0.5">Config{arrow("config")}<ColumnFilterButton cf={cfGridLong} columnKey="config" rows={bullBase} /></span></th>
-                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-long-${gr.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{arrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullBase} /></span></th>
-                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-long-${gr.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{arrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullBase} /></span></th>
-                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-long-${gr.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{arrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullBase} /></span></th>
-                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-long-${gr.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{arrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullBase} /></span></th>
-                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-long-${gr.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{arrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullBase} /></span></th>
-                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-long-${gr.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{arrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullBase} /></span></th>
-                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-long-${gr.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullBase} /></span></th>
+                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-long-${gr.ticker}-side`} title={hintTitle("sort-grid-long-side")}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullBase} /></span></th>
+                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-long-${gr.ticker}-config`} title={hintTitle("sort-grid-long-config")}><span className="inline-flex items-center gap-0.5">Config{arrow("config")}<ColumnFilterButton cf={cfGridLong} columnKey="config" rows={bullBase} /></span></th>
+                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-long-${gr.ticker}-signals`} title={hintTitle("sort-grid-long-signals")}><span className="inline-flex items-center gap-0.5">Signals{arrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullBase} /></span></th>
+                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-long-${gr.ticker}-hit-1M`} title={hintTitle("sort-grid-long-hit-1M")}><span className="inline-flex items-center gap-0.5">Hit 1M{arrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullBase} /></span></th>
+                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-long-${gr.ticker}-hit-3M`} title={hintTitle("sort-grid-long-hit-3M")}><span className="inline-flex items-center gap-0.5">Hit 3M{arrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullBase} /></span></th>
+                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-long-${gr.ticker}-hit-6M`} title={hintTitle("sort-grid-long-hit-6M")}><span className="inline-flex items-center gap-0.5">Hit 6M{arrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullBase} /></span></th>
+                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-long-${gr.ticker}-avg-3M`} title={hintTitle("sort-grid-long-avg-3M")}><span className="inline-flex items-center gap-0.5">Avg 3M{arrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullBase} /></span></th>
+                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-long-${gr.ticker}-pf-3M`} title={hintTitle("sort-grid-long-pf-3M")}><span className="inline-flex items-center gap-0.5">PF 3M{arrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullBase} /></span></th>
+                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-long-${gr.ticker}-score`} title={hintTitle("sort-grid-long-score")}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullBase} /></span></th>
                                         </>
                                       );
                                     })()}
@@ -2771,7 +2770,8 @@ export default function ROCOptimizer() {
                                           </td>
                                           <td className="px-2 py-1">
                                             <span>{combo.configLabel}</span>
-                                            <button
+                                            <Hinted id={`roc-grid-signals-${expandKey}`}><button
+                                              data-testid={`roc-grid-signals-${expandKey}`}
                                               className="ml-2 text-[8px] font-mono px-1 py-0 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
                                               onClick={() =>
                                                 setExpandedSignalsSet((prev) => {
@@ -2782,7 +2782,7 @@ export default function ROCOptimizer() {
                                               }
                                             >
                                               {isExpSig ? "▾" : "▸"} Signals ({dates.length})
-                                            </button>
+                                            </button></Hinted>
                                           </td>
                                           <td className="px-2 py-1 text-right text-muted-foreground">{combo.bullSignals}</td>
                                           <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] != null ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground/40"}`}>
@@ -2851,15 +2851,15 @@ export default function ROCOptimizer() {
                                       return (
                                         <>
                                           <th className="text-left px-2 py-1 font-medium">#</th>
-                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-short-${gr.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearBase} /></span></th>
-                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-short-${gr.ticker}-config`}><span className="inline-flex items-center gap-0.5">Config{arrow("config")}<ColumnFilterButton cf={cfGridShort} columnKey="config" rows={bearBase} /></span></th>
-                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-short-${gr.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{arrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearBase} /></span></th>
-                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-short-${gr.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{arrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearBase} /></span></th>
-                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-short-${gr.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{arrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearBase} /></span></th>
-                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-short-${gr.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{arrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearBase} /></span></th>
-                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-short-${gr.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{arrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearBase} /></span></th>
-                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-short-${gr.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{arrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearBase} /></span></th>
-                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-short-${gr.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearBase} /></span></th>
+                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-short-${gr.ticker}-side`} title={hintTitle("sort-grid-short-side")}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearBase} /></span></th>
+                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-short-${gr.ticker}-config`} title={hintTitle("sort-grid-short-config")}><span className="inline-flex items-center gap-0.5">Config{arrow("config")}<ColumnFilterButton cf={cfGridShort} columnKey="config" rows={bearBase} /></span></th>
+                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-short-${gr.ticker}-signals`} title={hintTitle("sort-grid-short-signals")}><span className="inline-flex items-center gap-0.5">Signals{arrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearBase} /></span></th>
+                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-short-${gr.ticker}-hit-1M`} title={hintTitle("sort-grid-short-hit-1M")}><span className="inline-flex items-center gap-0.5">Hit 1M{arrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearBase} /></span></th>
+                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-short-${gr.ticker}-hit-3M`} title={hintTitle("sort-grid-short-hit-3M")}><span className="inline-flex items-center gap-0.5">Hit 3M{arrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearBase} /></span></th>
+                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-short-${gr.ticker}-hit-6M`} title={hintTitle("sort-grid-short-hit-6M")}><span className="inline-flex items-center gap-0.5">Hit 6M{arrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearBase} /></span></th>
+                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-short-${gr.ticker}-avg-3M`} title={hintTitle("sort-grid-short-avg-3M")}><span className="inline-flex items-center gap-0.5">Avg 3M{arrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearBase} /></span></th>
+                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-short-${gr.ticker}-pf-3M`} title={hintTitle("sort-grid-short-pf-3M")}><span className="inline-flex items-center gap-0.5">PF 3M{arrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearBase} /></span></th>
+                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-short-${gr.ticker}-score`} title={hintTitle("sort-grid-short-score")}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearBase} /></span></th>
                                         </>
                                       );
                                     })()}
@@ -2885,7 +2885,8 @@ export default function ROCOptimizer() {
                                           </td>
                                           <td className="px-2 py-1">
                                             <span>{combo.configLabel}</span>
-                                            <button
+                                            <Hinted id={`roc-grid-signals-${expandKey}`}><button
+                                              data-testid={`roc-grid-signals-${expandKey}`}
                                               className="ml-2 text-[8px] font-mono px-1 py-0 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
                                               onClick={() =>
                                                 setExpandedSignalsSet((prev) => {
@@ -2896,7 +2897,7 @@ export default function ROCOptimizer() {
                                               }
                                             >
                                               {isExpSig ? "▾" : "▸"} Signals ({dates.length})
-                                            </button>
+                                            </button></Hinted>
                                           </td>
                                           <td className="px-2 py-1 text-right text-muted-foreground">{combo.bearSignals}</td>
                                           <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] != null ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground/40"}`}>
@@ -2975,7 +2976,7 @@ export default function ROCOptimizer() {
                   <div className="flex items-center gap-1">
                     <div className="flex items-center gap-1">
                       <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                      <select
+                      <Hinted id="roc-rank-by"><select
                         data-testid="roc-rank-by"
                         value={rankBy}
                         onChange={(e) => setRankBy(e.target.value)}
@@ -2985,29 +2986,29 @@ export default function ROCOptimizer() {
                         <option value="composite">Composite</option>
                         <option value="hitRate">Hit Rate</option>
                         <option value="profitFactor">Profit Factor</option>
-                      </select>
+                      </select></Hinted>
                     </div>
-                    <input
+                    <Hinted id="input-results-filter"><input
                       type="text"
                       placeholder="Filter ticker / name…"
                       value={filterText}
                       onChange={(e) => setFilterText(e.target.value)}
                       data-testid="input-results-filter"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[180px] focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
+                    /></Hinted>
                     {filterText && (
-                      <button
+                      <Hinted id="button-clear-results-filter"><button
                         onClick={() => setFilterText("")}
                         data-testid="button-clear-results-filter"
                         className="text-[10px] font-mono px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
                       >
                         Clear
-                      </button>
+                      </button></Hinted>
                     )}
                     <span className="text-[9px] font-mono text-muted-foreground/70 mx-1">
                       click column to sort
                     </span>
-                    <Button
+                    <Hinted id="export-csv"><Button
                       variant="outline"
                       size="sm"
                       className="h-6 gap-1 text-[11px]"
@@ -3015,7 +3016,7 @@ export default function ROCOptimizer() {
                       data-testid="export-csv"
                     >
                       <Download className="w-3 h-3" />
-                    </Button>
+                    </Button></Hinted>
                   </div>
                 </div>
 
@@ -3032,28 +3033,28 @@ export default function ROCOptimizer() {
                             runSort.col === col ? (runSort.dir === "desc" ? " ▼" : " ▲") : "";
                           return (
                             <>
-                              <th className={thCls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => handleRunSortColumn("ticker")} data-testid="sort-header-ticker"><span className="inline-flex items-center gap-0.5">Ticker{arrow("ticker")}<ColumnFilterButton cf={cfMain} columnKey="ticker" rows={mainBaseRows} /></span></th>
-                              <th className={thCls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("currentSignal")} data-testid="sort-header-currentSignal"><span className="inline-flex items-center gap-0.5">Current Signal{arrow("currentSignal")}<ColumnFilterButton cf={cfMain} columnKey="currentSignal" rows={mainBaseRows} /></span></th>
-                              <th className={thCls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("side")} data-testid="sort-header-side"><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfMain} columnKey="side" rows={mainBaseRows} /></span></th>
-                              <th className={thCls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestConfig")} data-testid="sort-header-bestConfig"><span className="inline-flex items-center gap-0.5">Best Config{arrow("bestConfig")}<ColumnFilterButton cf={cfMain} columnKey="bestConfig" rows={mainBaseRows} /></span></th>
-                              <th className={thCls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestSignal")} data-testid="sort-header-bestSignal"><span className="inline-flex items-center gap-0.5">Best Signal{arrow("bestSignal")}<ColumnFilterButton cf={cfMain} columnKey="bestSignal" rows={mainBaseRows} /></span></th>
-                              <th className={thCls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("signals")} data-testid="sort-header-signals" title="Sample size — number of signal occurrences for this configuration"><span className="inline-flex items-center gap-0.5">N{arrow("signals")}<ColumnFilterButton cf={cfMain} columnKey="signals" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => handleRunSortColumn("ticker")} data-testid="sort-header-ticker" title={hintTitle("sort-header-ticker")}><span className="inline-flex items-center gap-0.5">Ticker{arrow("ticker")}<ColumnFilterButton cf={cfMain} columnKey="ticker" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("currentSignal")} data-testid="sort-header-currentSignal" title={hintText(COL_CURRENT_SIGNAL)}><span className="inline-flex items-center gap-0.5">Current Signal{arrow("currentSignal")}<ColumnFilterButton cf={cfMain} columnKey="currentSignal" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("side")} data-testid="sort-header-side" title={hintTitle("sort-header-side")}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfMain} columnKey="side" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestConfig")} data-testid="sort-header-bestConfig" title={hintText(COL_BEST_CONFIG)}><span className="inline-flex items-center gap-0.5">Best Config{arrow("bestConfig")}<ColumnFilterButton cf={cfMain} columnKey="bestConfig" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestSignal")} data-testid="sort-header-bestSignal" title={hintText(COL_BEST_SIGNAL)}><span className="inline-flex items-center gap-0.5">Best Signal{arrow("bestSignal")}<ColumnFilterButton cf={cfMain} columnKey="bestSignal" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("signals")} data-testid="sort-header-signals" title={hintTitle("sort-header-signals")}><span className="inline-flex items-center gap-0.5">N{arrow("signals")}<ColumnFilterButton cf={cfMain} columnKey="signals" rows={mainBaseRows} /></span></th>
                               {horizonsFiltered.map((h: any) => (
-                                <th key={h.label} className={thCls(`hit-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`hit-${h.label}`)} data-testid={`sort-header-hit-${h.label}`}>
+                                <th key={h.label} className={thCls(`hit-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`hit-${h.label}`)} data-testid={`sort-header-hit-${h.label}`} title={hintTitle("sort-header-hit")}>
                                   <span className="inline-flex items-center gap-0.5">{returnMode === "band" ? "Band" : "Hit"} {h.label}{arrow(`hit-${h.label}`)}<ColumnFilterButton cf={cfMain} columnKey={`hit-${h.label}`} rows={mainBaseRows} /></span>
                                 </th>
                               ))}
                               {horizonsFiltered.map((h: any) => (
-                                <th key={`avg-${h.label}`} className={thCls(`avg-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`avg-${h.label}`)} data-testid={`sort-header-avg-${h.label}`}>
+                                <th key={`avg-${h.label}`} className={thCls(`avg-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`avg-${h.label}`)} data-testid={`sort-header-avg-${h.label}`} title={hintTitle("sort-header-avg")}>
                                   <span className="inline-flex items-center gap-0.5">Avg {h.label}{arrow(`avg-${h.label}`)}<ColumnFilterButton cf={cfMain} columnKey={`avg-${h.label}`} rows={mainBaseRows} /></span>
                                 </th>
                               ))}
                               {horizonsFiltered.map((h: any) => (
-                                <th key={`pf-${h.label}`} className={thCls(`pf-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`pf-${h.label}`)} data-testid={`sort-header-pf-${h.label}`}>
+                                <th key={`pf-${h.label}`} className={thCls(`pf-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`pf-${h.label}`)} data-testid={`sort-header-pf-${h.label}`} title={hintTitle("sort-header-pf")}>
                                   <span className="inline-flex items-center gap-0.5">PF {h.label}{arrow(`pf-${h.label}`)}<ColumnFilterButton cf={cfMain} columnKey={`pf-${h.label}`} rows={mainBaseRows} /></span>
                                 </th>
                               ))}
-                              <th className={thCls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("score")} data-testid="sort-header-score"><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfMain} columnKey="score" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("score")} data-testid="sort-header-score" title={hintTitle("sort-header-score")}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfMain} columnKey="score" rows={mainBaseRows} /></span></th>
                               <th className="text-left px-2 py-1 font-bold bg-card">Actions</th>
                             </>
                           );
@@ -3180,22 +3181,22 @@ export default function ROCOptimizer() {
                               <td className="px-2 py-1">
                                 {best ? (
                                   <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                                    <button
+                                    <Hinted id={`plot-on-charts-row-${tr.ticker}${isLong ? "" : "-short"}`} hint={plottable ? undefined : { does: "Combined baskets have no chartable series" }}><button
                                       type="button"
                                       data-testid={`plot-on-charts-row-${tr.ticker}${isLong ? "" : "-short"}`}
                                       disabled={!plottable}
                                       onClick={() => plotRowOnCharts(tr, best)}
-                                      title={plottable ? PLOT_TITLE : "Combined baskets have no chartable series"}
+                                     
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                                    ><LineChart className="w-3 h-3" /> Plot</button>
-                                    <button
+                                    ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
+                                    <Hinted id={`screen-config-row-${tr.ticker}${isLong ? "" : "-short"}`}><button
                                       type="button"
                                       data-testid={`screen-config-row-${tr.ticker}${isLong ? "" : "-short"}`}
                                       disabled={running}
                                       onClick={() => screenConfig(best.cfg)}
-                                      title={SCREEN_TITLE}
+                                     
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                                    ><Filter className="w-3 h-3" /> Screen</button>
+                                    ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                                     {sideFiring && (
                                       <span className="text-[9px] font-mono text-muted-foreground" title={sideFiring.lastDate ? `Last fired ${sideFiring.lastDate}` : "Never fired"}>
                                         {sideFiring.barsAgo === null ? "never" : sideFiring.barsAgo === 0 ? "fires today" : `${sideFiring.barsAgo}b ago`}
@@ -3285,7 +3286,8 @@ export default function ROCOptimizer() {
                                           <span className="text-[8px] text-muted-foreground">
                                             {cat.summary.count} signals
                                           </span>
-                                          <button
+                                          <Hinted id={`roc-detail-signals-${expandKey}`}><button
+                                            data-testid={`roc-detail-signals-${expandKey}`}
                                             className="text-[8px] font-mono px-1 py-0 rounded border border-border bg-background text-muted-foreground hover:text-foreground ml-1"
                                             onClick={(e) => {
                                               e.stopPropagation();
@@ -3299,9 +3301,9 @@ export default function ROCOptimizer() {
                                             }}
                                           >
                                             Signals ({catDates.length}) {isExpSig ? "▾" : "▸"}
-                                          </button>
+                                          </button></Hinted>
                                           {hasHitCond ? (
-                                            <button
+                                            <Hinted id="roc-hit-conditions"><button data-testid="roc-hit-conditions"
                                               type="button"
                                               onClick={(e) => {
                                                 e.stopPropagation();
@@ -3312,10 +3314,10 @@ export default function ROCOptimizer() {
                                                   ? "bg-violet-500/25 text-violet-200 border-violet-400/40"
                                                   : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"
                                               }`}
-                                              title="Profile what other indicators looked like at hit-bars vs miss-bars"
+                                             
                                             >
                                               {isExpHitCond ? "▾" : "▸"} Hit Conditions
-                                            </button>
+                                            </button></Hinted>
                                           ) : null}
                                         </div>
                                         {/* Summary stats table */}

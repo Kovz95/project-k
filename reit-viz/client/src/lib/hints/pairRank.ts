@@ -5,7 +5,14 @@
 import {
   LADDER_RULES, COMBINE_RULES, JUDGE_PRESETS, ALIGN_BUCKETS, getJudge,
 } from "@/lib/pairRank";
-import { registerHints, type ExplainerCatalog, type HintCatalog } from "./types";
+import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+
+export const HINT_PAGE: HintPageSpec = {
+  routes: ["pair-rank"],
+  name: "Pair Rank", prefix: "prk", files: ["client/src/pages/PairRank.tsx"],
+  // Per-row / per-card buttons whose own text says it all.
+  exempt: ["prk-row", "prk-cycle", "prk-card"],
+};
 
 const LADDER_FINDING =
   "Validated 2026-11-04 on 73 REITs / 2 y, W▸D▸H, trend preset: no rule beat the best single rung (H alone had the strongest 1M IC t); the ladder sat near t 0.2. Aligned pairs ≈ +0.6 %/month, pullbacks ≈ −0.6 %, neither significant. Ladder mode is a view of timeframe agreement, not a proven edge.";
@@ -402,4 +409,4 @@ export const PRK_EXPLAINERS: ExplainerCatalog = {
   },
 };
 
-registerHints(PRK_HINTS, PRK_EXPLAINERS);
+registerHints(PRK_HINTS, PRK_EXPLAINERS, HINT_PAGE);

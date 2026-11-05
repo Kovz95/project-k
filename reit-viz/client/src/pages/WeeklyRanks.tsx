@@ -25,6 +25,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { takeWeeklyRanksImport, weeklyRanksImportPending, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/weeklyRanks"; // registers the page's control hints
 
 interface Snapshot { id: string; name: string; date: string; order: string[]; pins: Array<[string, string]>; ties?: Array<[string, string]>; }
 const SNAP_KEY = "reit-viz:weekly-ranks:snapshots"; // legacy single-list snapshots (migrated into a default list)
@@ -601,17 +603,17 @@ export default function WeeklyRanks() {
           {delta == null ? "—" : delta > 0 ? `+${delta}` : delta}
         </td>
         <td className="text-right pr-2 whitespace-nowrap">
-          <button className="text-muted-foreground hover:text-foreground disabled:opacity-30" onClick={() => move(t, -1)} disabled={i === 0} data-testid={`wr-up-${t}`}><ChevronUp className="w-3.5 h-3.5 inline" /></button>
-          <button className="text-muted-foreground hover:text-foreground disabled:opacity-30 ml-1" onClick={() => move(t, 1)} disabled={i === order.length - 1} data-testid={`wr-down-${t}`}><ChevronDown className="w-3.5 h-3.5 inline" /></button>
+          <Hinted id="wr-up"><button className="text-muted-foreground hover:text-foreground disabled:opacity-30" onClick={() => move(t, -1)} disabled={i === 0} data-testid={`wr-up-${t}`}><ChevronUp className="w-3.5 h-3.5 inline" /></button></Hinted>
+          <Hinted id="wr-down"><button className="text-muted-foreground hover:text-foreground disabled:opacity-30 ml-1" onClick={() => move(t, 1)} disabled={i === order.length - 1} data-testid={`wr-down-${t}`}><ChevronDown className="w-3.5 h-3.5 inline" /></button></Hinted>
         </td>
         <td className="text-right pr-2 whitespace-nowrap">
-          <button className={`hover:text-cyan-300 ${armed ? "text-cyan-300" : "text-muted-foreground"}`}
-            onClick={() => onRowPinClick(t)} title={pinFrom ? `Pin ${pinFrom} ▸ ${t}` : `Pin ${t} over another name`}
-            data-testid={`wr-pin-from-${t}`}><Flag className="w-3.5 h-3.5 inline" /></button>
-          <button className={`ml-1.5 font-bold ${tieArmed ? "text-violet-300" : "text-muted-foreground hover:text-violet-300"}`}
-            onClick={() => onRowTieClick(t)} title={tieFrom ? `Tie ${tieFrom} ≈ ${t}` : `Tie ${t} with another name (same tier)`}
-            data-testid={`wr-tie-from-${t}`}>≈</button>
-          <button className="text-muted-foreground hover:text-destructive ml-1.5" onClick={() => removeTicker(t)} title="Remove from book" data-testid={`wr-remove-${t}`}><X className="w-3.5 h-3.5 inline" /></button>
+          <Hinted id="wr-pin-from" hint={pinFrom && pinFrom !== t ? { does: `Assert ${pinFrom} ▸ ${t}: ${pinFrom} must rank above ${t}.` } : undefined}><button className={`hover:text-cyan-300 ${armed ? "text-cyan-300" : "text-muted-foreground"}`}
+            onClick={() => onRowPinClick(t)}
+            data-testid={`wr-pin-from-${t}`}><Flag className="w-3.5 h-3.5 inline" /></button></Hinted>
+          <Hinted id="wr-tie-from" hint={tieFrom && tieFrom !== t ? { does: `Assert ${tieFrom} ≈ ${t}: same tier, no preference between them.` } : undefined}><button className={`ml-1.5 font-bold ${tieArmed ? "text-violet-300" : "text-muted-foreground hover:text-violet-300"}`}
+            onClick={() => onRowTieClick(t)}
+            data-testid={`wr-tie-from-${t}`}>≈</button></Hinted>
+          <Hinted id="wr-remove"><button className="text-muted-foreground hover:text-destructive ml-1.5" onClick={() => removeTicker(t)} data-testid={`wr-remove-${t}`}><X className="w-3.5 h-3.5 inline" /></button></Hinted>
         </td>
       </tr>
     );
@@ -624,24 +626,24 @@ export default function WeeklyRanks() {
         <span className="text-sm font-bold flex items-center gap-1.5"><Trophy className="w-4 h-4 text-primary" /> Weekly Ranks</span>
         {/* List selector — each list is its own book/scope/ranking/snapshots */}
         <div className="flex items-center gap-1">
-          <select value={activeId} onChange={(e) => switchList(e.target.value)} data-testid="wr-list-select"
-            className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[160px]" title="Switch ranking list">
+          <Hinted id="wr-list-select"><select value={activeId} onChange={(e) => switchList(e.target.value)} data-testid="wr-list-select"
+            className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[160px]">
             {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
+          </select></Hinted>
           {activeList?.note && (
             <span className="text-[10px] text-muted-foreground truncate max-w-[260px] cursor-help" title={activeList.note} data-testid="wr-list-note">{activeList.note.split("\n")[0]}</span>
           )}
           <div className="relative">
-            <Button size="sm" variant="outline" className="h-7 px-1.5" onClick={() => setListMenuOpen((o) => !o)} data-testid="wr-list-menu" title="Manage lists"><Pencil className="w-3 h-3" /></Button>
+            <Hinted id="wr-list-menu"><Button size="sm" variant="outline" className="h-7 px-1.5" onClick={() => setListMenuOpen((o) => !o)} data-testid="wr-list-menu"><Pencil className="w-3 h-3" /></Button></Hinted>
             {listMenuOpen && (
               <div className="absolute left-0 top-full mt-1 z-30 bg-card border border-border rounded shadow-lg p-2 w-56 space-y-1.5" data-testid="wr-list-menu-panel">
                 <div className="flex gap-1">
-                  <Input value={listName} onChange={(e) => setListName(e.target.value)} placeholder="List name…" className="h-7 text-[11px] flex-1" data-testid="wr-list-name" />
+                  <Hinted id="wr-list-name"><Input value={listName} onChange={(e) => setListName(e.target.value)} placeholder="List name…" className="h-7 text-[11px] flex-1" data-testid="wr-list-name" /></Hinted>
                 </div>
                 <div className="flex gap-1">
-                  <Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 flex-1" onClick={addList} data-testid="wr-list-new"><Plus className="w-3 h-3" />New</Button>
-                  <Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 flex-1" onClick={renameActive} data-testid="wr-list-rename"><Pencil className="w-3 h-3" />Rename</Button>
-                  <Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 text-destructive" onClick={deleteActive} disabled={lists.length <= 1} data-testid="wr-list-delete"><Trash2 className="w-3 h-3" /></Button>
+                  <Hinted id="wr-list-new"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 flex-1" onClick={addList} data-testid="wr-list-new"><Plus className="w-3 h-3" />New</Button></Hinted>
+                  <Hinted id="wr-list-rename"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 flex-1" onClick={renameActive} data-testid="wr-list-rename"><Pencil className="w-3 h-3" />Rename</Button></Hinted>
+                  <Hinted id="wr-list-delete"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 text-destructive" onClick={deleteActive} disabled={lists.length <= 1} data-testid="wr-list-delete"><Trash2 className="w-3 h-3" /></Button></Hinted>
                 </div>
                 <div className="text-[9.5px] text-muted-foreground">Each list keeps its own basket/scope, ranking, and snapshots.</div>
               </div>
@@ -651,27 +653,28 @@ export default function WeeklyRanks() {
         {/* View toggle */}
         <div className="inline-flex rounded border border-border overflow-hidden h-7">
           {([["rank", "Rank", ListOrdered], ["duel", "Duel", Swords], ["changes", "Changes", TrendingUp]] as const).map(([v, label, Icon]) => (
-            <button key={v} onClick={() => setView(v)} data-testid={`wr-view-${v}`}
+            <Hinted key={v} id={`wr-view-${v}`}><button onClick={() => setView(v)} data-testid={`wr-view-${v}`}
               className={`px-2 text-xs flex items-center gap-1 ${v !== "rank" ? "border-l border-border" : ""} ${view === v ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>
               <Icon className="w-3 h-3" />{label}
-            </button>
+            </button></Hinted>
           ))}
         </div>
+        <HintExplainer id="wr-view" />
         <BasketScopeSelect scope={scope as any} />
         <div className="flex items-center gap-1">
-          <Input value={addText} onChange={(e) => setAddText(e.target.value)}
+          <Hinted id="wr-add-input"><Input value={addText} onChange={(e) => setAddText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
-            placeholder="Add ticker…" className="h-7 w-28 text-xs" data-testid="wr-add-input" />
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="wr-add-btn">Add</Button>
+            placeholder="Add ticker…" className="h-7 w-28 text-xs" data-testid="wr-add-input" /></Hinted>
+          <Hinted id="wr-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="wr-add-btn">Add</Button></Hinted>
         </div>
         <div className="h-5 w-px bg-border mx-0.5" />
         {/* Coverage meters */}
-        <span className="text-[11px] text-muted-foreground" title="Share of all pairs you've explicitly called">
+        <Hinted id="wr-committed-pct"><span className="text-[11px] text-muted-foreground">
           committed <b className="text-foreground" data-testid="wr-committed-pct">{pct(analysis.committedPct)}</b>
-        </span>
-        <span className="text-[11px] text-muted-foreground" title="Share of the full ordering your calls (with transitivity) pin down">
+        </span></Hinted>
+        <Hinted id="wr-determined-pct"><span className="text-[11px] text-muted-foreground">
           determined <b className="text-foreground" data-testid="wr-determined-pct">{pct(analysis.determinedPct)}</b>
-        </span>
+        </span></Hinted>
         {analysis.hasContradiction ? (
           <span className="text-[11px] font-semibold text-rose-400 flex items-center gap-1" data-testid="wr-contradiction-count">
             <AlertTriangle className="w-3 h-3" /> {analysis.cycles.length} contradiction{analysis.cycles.length > 1 ? "s" : ""}
@@ -685,12 +688,11 @@ export default function WeeklyRanks() {
             <Check className="w-3 h-3" /> consistent
           </span>
         )}
-        <Button size="sm" variant="outline" className="h-7 px-2 text-xs ml-auto"
+        <Hinted id="wr-snap-btn" className="ml-auto"><Button size="sm" variant="outline" className="h-7 px-2 text-xs ml-auto"
           onClick={snapToCalls} disabled={!canSnap}
-          title="Reorder to the arrangement closest to yours that honors every pin"
-          data-testid="wr-snap-btn">Snap to my calls</Button>
-        <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} data-testid="wr-export"><Download className="w-3 h-3" />CSV</Button>
-        <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" disabled={order.length === 0} title="Create a Chart Wall from this order" onClick={() => { createWallFromTickers(`Weekly Ranks · ${activeList?.name ?? "list"}`, order); window.location.hash = "#/walls"; }} data-testid="wr-open-wall"><WallIcon className="w-3 h-3" />Wall</Button>
+          data-testid="wr-snap-btn">Snap to my calls</Button></Hinted>
+        <Hinted id="wr-export"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} data-testid="wr-export"><Download className="w-3 h-3" />CSV</Button></Hinted>
+        <Hinted id="wr-open-wall"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" disabled={order.length === 0} onClick={() => { createWallFromTickers(`Weekly Ranks · ${activeList?.name ?? "list"}`, order); window.location.hash = "#/walls"; }} data-testid="wr-open-wall"><WallIcon className="w-3 h-3" />Wall</Button></Hinted>
         <PagePresets
           storageKey="reit-viz:weekly-ranks:presets"
           label="Presets"
@@ -714,39 +716,39 @@ export default function WeeklyRanks() {
       {/* Snapshot bar */}
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border text-[11px] flex-wrap flex-shrink-0">
         <span className="text-muted-foreground">compare vs</span>
-        <select value={compareId} onChange={(e) => setCompareId(e.target.value)}
+        <Hinted id="wr-snapshot-select"><select value={compareId} onChange={(e) => setCompareId(e.target.value)}
           className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="wr-snapshot-select">
           <option value="">latest ({snapshots.length ? snapshots[snapshots.length - 1].name : "none"})</option>
           {snapshots.slice().reverse().map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+        </select></Hinted>
         {compareSnap && (
-          <button className="text-muted-foreground hover:text-destructive" onClick={() => deleteSnapshot(compareSnap.id)}
-            title="Delete this snapshot" data-testid="wr-snapshot-delete">✕ del</button>
+          <Hinted id="wr-snapshot-delete"><button className="text-muted-foreground hover:text-destructive" onClick={() => deleteSnapshot(compareSnap.id)}
+            data-testid="wr-snapshot-delete">✕ del</button></Hinted>
         )}
         <div className="h-4 w-px bg-border mx-0.5" />
-        <Input value={snapName} onChange={(e) => setSnapName(e.target.value)} placeholder="Snapshot name…"
-          className="h-6 w-40 text-[11px]" data-testid="wr-snapshot-name" />
-        <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={saveSnapshot} data-testid="wr-snapshot-save">
+        <Hinted id="wr-snapshot-name"><Input value={snapName} onChange={(e) => setSnapName(e.target.value)} placeholder="Snapshot name…"
+          className="h-6 w-40 text-[11px]" data-testid="wr-snapshot-name" /></Hinted>
+        <Hinted id="wr-snapshot-save"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={saveSnapshot} data-testid="wr-snapshot-save">
           <Save className="w-3 h-3" /> Save this week
-        </Button>
+        </Button></Hinted>
         <div className="h-4 w-px bg-border mx-0.5" />
         <span className="text-muted-foreground">group by</span>
-        <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupLevel)} data-testid="wr-groupby"
-          className="h-6 bg-background border border-border rounded px-1 text-[11px]" title="Cluster the ranking by classification to see how you rank within subcategories">
+        <Hinted id="wr-groupby"><select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupLevel)} data-testid="wr-groupby"
+          className="h-6 bg-background border border-border rounded px-1 text-[11px]">
           {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
-        </select>
+        </select></Hinted>
         {view === "rank" && groups && groups.length > 0 && (
-          <button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))}
+          <Hinted id="wr-collapse-all"><button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))}
             className="h-6 px-2 rounded text-[11px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80"
             data-testid="wr-collapse-all">
             {grpCollapse.allCollapsed(groups.map((g) => g.label)) ? "Expand all" : "Collapse all"}
-          </button>
+          </button></Hinted>
         )}
         {pinFrom && (
-          <span className="ml-auto text-[11px] text-cyan-300">Pinning <b>{pinFrom}</b> over… click a flag below (or <button className="underline" onClick={() => setPinFrom(null)}>cancel</button>)</span>
+          <span className="ml-auto text-[11px] text-cyan-300">Pinning <b>{pinFrom}</b> over… click a flag below (or <Hinted id="wr-pin-cancel"><button className="underline" onClick={() => setPinFrom(null)} data-testid="wr-pin-cancel">cancel</button></Hinted>)</span>
         )}
         {tieFrom && (
-          <span className="ml-auto text-[11px] text-violet-300">Tying <b>{tieFrom}</b> with… click a ≈ below (or <button className="underline" onClick={() => setTieFrom(null)}>cancel</button>)</span>
+          <span className="ml-auto text-[11px] text-violet-300">Tying <b>{tieFrom}</b> with… click a ≈ below (or <Hinted id="wr-tie-cancel"><button className="underline" onClick={() => setTieFrom(null)} data-testid="wr-tie-cancel">cancel</button></Hinted>)</span>
         )}
       </div>
 
@@ -764,15 +766,15 @@ export default function WeeklyRanks() {
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
                 <tr className="border-b border-border">
-                  <th className="w-8 py-1 text-right pr-1">#</th>
+                  <th className="w-8 py-1 text-right pr-1" data-testid="wr-col-rank" title={hintTitle("wr-col-rank")}>#</th>
                   <th className="w-6"></th>
-                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={order} /></span></th>
-                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={order} /></span></th>
-                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">{getClassTaxonomy().label("subindustry")}<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2" title="Last week's rank"><span className="inline-flex items-center gap-1 flex-row-reverse">LW<ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2" title="Change vs last week (+ = moved up)"><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2">Move</th>
-                  <th className="text-right py-1 pr-2">Calls</th>
+                  <th className="text-left py-1" data-testid="wr-col-ticker" title={hintTitle("wr-col-ticker")}><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={order} /></span></th>
+                  <th className="text-left py-1" data-testid="wr-col-name" title={hintTitle("wr-col-name")}><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={order} /></span></th>
+                  <th className="text-left py-1" data-testid="wr-col-sector" title={hintTitle("wr-col-sector")}><span className="inline-flex items-center gap-1">{getClassTaxonomy().label("subindustry")}<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-lw" title={hintTitle("wr-col-lw")}><span className="inline-flex items-center gap-1 flex-row-reverse">LW<ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-delta" title={hintTitle("wr-col-delta")}><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-move" title={hintTitle("wr-col-move")}>Move</th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-calls" title={hintTitle("wr-col-calls")}>Calls</th>
                 </tr>
               </thead>
               <tbody>
@@ -806,8 +808,8 @@ export default function WeeklyRanks() {
               <div className="space-y-1.5" data-testid="wr-duel">
                 <div className="text-[10px] text-muted-foreground">Which do you prefer? (the least-supported pair)</div>
                 <div className="flex gap-1.5">
-                  <Button size="sm" variant="outline" className="flex-1 h-8 text-xs font-mono" onClick={() => answerDuel(duel[0], duel[1])} data-testid="wr-duel-a">{duel[0]}</Button>
-                  <Button size="sm" variant="outline" className="flex-1 h-8 text-xs font-mono" onClick={() => answerDuel(duel[1], duel[0])} data-testid="wr-duel-b">{duel[1]}</Button>
+                  <Hinted id="wr-duel-a" className="flex-1"><Button size="sm" variant="outline" className="flex-1 h-8 text-xs font-mono" onClick={() => answerDuel(duel[0], duel[1])} data-testid="wr-duel-a">{duel[0]}</Button></Hinted>
+                  <Hinted id="wr-duel-b" className="flex-1"><Button size="sm" variant="outline" className="flex-1 h-8 text-xs font-mono" onClick={() => answerDuel(duel[1], duel[0])} data-testid="wr-duel-b">{duel[1]}</Button></Hinted>
                 </div>
                 <div className="text-[9.5px] text-muted-foreground">Implied calls are skipped automatically.</div>
               </div>
@@ -830,7 +832,7 @@ export default function WeeklyRanks() {
                     <span className="text-muted-foreground">▸</span>
                     <span>{b}</span>
                     {onCycle && <span className="text-[9px]">⟳</span>}
-                    <button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => delPin(a, b)} data-testid={`wr-pin-del-${a}-${b}`}><X className="w-3 h-3" /></button>
+                    <Hinted id="wr-pin-del" className="ml-auto"><button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => delPin(a, b)} data-testid={`wr-pin-del-${a}-${b}`}><X className="w-3 h-3" /></button></Hinted>
                   </div>
                 );
               })}
@@ -857,7 +859,7 @@ export default function WeeklyRanks() {
                         <span>≈</span>
                         <span>{b}</span>
                         {bad && <span className="text-[9px]" title="You also pinned a strict preference between these — contradiction">⚠</span>}
-                        <button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => delTie(a, b)} data-testid={`wr-tie-del-${a}-${b}`}><X className="w-3 h-3" /></button>
+                        <Hinted id="wr-tie-del" className="ml-auto"><button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => delTie(a, b)} data-testid={`wr-tie-del-${a}-${b}`}><X className="w-3 h-3" /></button></Hinted>
                       </div>
                     );
                   })}
@@ -890,25 +892,25 @@ export default function WeeklyRanks() {
               <div className="space-y-3" data-testid="wr-duel-card">
                 <div className="text-center text-xs text-muted-foreground">Which do you prefer?</div>
                 <div className="flex items-stretch gap-3">
-                  <button onClick={() => answerDuel(duel[0], duel[1])} data-testid="wr-duel-pick-a"
+                  <Hinted id="wr-duel-pick-a" className="flex-1"><button onClick={() => answerDuel(duel[0], duel[1])} data-testid="wr-duel-pick-a"
                     className="flex-1 rounded-lg border border-border hover:border-primary hover:bg-primary/10 p-4 text-center transition-colors">
                     <div className="font-mono font-bold text-lg">{duel[0]}</div>
                     <div className="text-[10px] text-muted-foreground truncate">{metaMap.get(duel[0])?.name ?? ""}</div>
                     <div className="text-[9px] text-muted-foreground mt-1">← currently #{order.indexOf(duel[0]) + 1}</div>
-                  </button>
-                  <button onClick={() => answerTie(duel[0], duel[1])} data-testid="wr-duel-tie"
-                    className="self-center rounded-md border border-violet-500/40 hover:bg-violet-500/15 text-violet-300 px-2 py-1 text-xs" title="Same tier — indifferent (T)">≈ tie</button>
-                  <button onClick={() => answerDuel(duel[1], duel[0])} data-testid="wr-duel-pick-b"
+                  </button></Hinted>
+                  <Hinted id="wr-duel-tie" className="self-center"><button onClick={() => answerTie(duel[0], duel[1])} data-testid="wr-duel-tie"
+                    className="self-center rounded-md border border-violet-500/40 hover:bg-violet-500/15 text-violet-300 px-2 py-1 text-xs">≈ tie</button></Hinted>
+                  <Hinted id="wr-duel-pick-b" className="flex-1"><button onClick={() => answerDuel(duel[1], duel[0])} data-testid="wr-duel-pick-b"
                     className="flex-1 rounded-lg border border-border hover:border-primary hover:bg-primary/10 p-4 text-center transition-colors">
                     <div className="font-mono font-bold text-lg">{duel[1]}</div>
                     <div className="text-[10px] text-muted-foreground truncate">{metaMap.get(duel[1])?.name ?? ""}</div>
                     <div className="text-[9px] text-muted-foreground mt-1">currently #{order.indexOf(duel[1]) + 1} →</div>
-                  </button>
+                  </button></Hinted>
                 </div>
                 <div className="flex items-center justify-center gap-2 text-[11px]">
-                  <Button size="sm" variant="ghost" className="h-7 gap-1" onClick={skipDuel} data-testid="wr-duel-skip"><SkipForward className="w-3 h-3" />Skip (S)</Button>
-                  <Button size="sm" variant="ghost" className="h-7 gap-1" onClick={undoDuel} disabled={!duelUndo.length} data-testid="wr-duel-undo"><Undo2 className="w-3 h-3" />Undo (U)</Button>
-                  {skipped.size > 0 && <Button size="sm" variant="ghost" className="h-7" onClick={resetSkips} data-testid="wr-duel-reset-skips">reset {skipped.size} skip{skipped.size > 1 ? "s" : ""}</Button>}
+                  <Hinted id="wr-duel-skip"><Button size="sm" variant="ghost" className="h-7 gap-1" onClick={skipDuel} data-testid="wr-duel-skip"><SkipForward className="w-3 h-3" />Skip (S)</Button></Hinted>
+                  <Hinted id="wr-duel-undo"><Button size="sm" variant="ghost" className="h-7 gap-1" onClick={undoDuel} disabled={!duelUndo.length} data-testid="wr-duel-undo"><Undo2 className="w-3 h-3" />Undo (U)</Button></Hinted>
+                  {skipped.size > 0 && <Hinted id="wr-duel-reset-skips"><Button size="sm" variant="ghost" className="h-7" onClick={resetSkips} data-testid="wr-duel-reset-skips">reset {skipped.size} skip{skipped.size > 1 ? "s" : ""}</Button></Hinted>}
                 </div>
                 <div className="text-center text-[10px] text-muted-foreground">← prefer left · → prefer right · T tie · S skip · U undo · implied pairs skipped automatically</div>
               </div>
@@ -916,10 +918,10 @@ export default function WeeklyRanks() {
               <div className="text-center text-sm text-emerald-400" data-testid="wr-duel-complete">Every pair is determined by your calls. 🎉</div>
             )}
             <div className="text-center">
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { snapToCalls(); setView("rank"); }}
+              <Hinted id="wr-duel-apply"><Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { snapToCalls(); setView("rank"); }}
                 disabled={!canSnap} data-testid="wr-duel-apply">
                 Apply calls to order →
-              </Button>
+              </Button></Hinted>
             </div>
           </div>
         </div>
@@ -944,11 +946,11 @@ export default function WeeklyRanks() {
                 <table className="w-full text-xs" data-testid="wr-movers">
                   <thead className="bg-card text-[10px] text-muted-foreground">
                     <tr>
-                      <th className="text-left p-1.5"><SortHeader label="Ticker" columnKey="ticker" sort={moversSort} filter={<ColumnFilterButton cf={cfMovers} columnKey="ticker" rows={moverBase} />} /></th>
-                      <th className="text-left p-1.5"><SortHeader label="Name" columnKey="name" sort={moversSort} filter={<ColumnFilterButton cf={cfMovers} columnKey="name" rows={moverBase} />} /></th>
-                      <th className="text-right p-1.5"><SortHeader label="Last" columnKey="from" sort={moversSort} align="right" filter={<ColumnFilterButton cf={cfMovers} columnKey="from" rows={moverBase} />} /></th>
-                      <th className="text-right p-1.5"><SortHeader label="Now" columnKey="to" sort={moversSort} align="right" filter={<ColumnFilterButton cf={cfMovers} columnKey="to" rows={moverBase} />} /></th>
-                      <th className="text-right p-1.5 pr-3"><SortHeader label="Δ" columnKey="delta" sort={moversSort} align="right" title="Places moved among names ranked both times (adds/drops don't count as moves). Default order: biggest |Δ| first; NEW entries sort last on Δ" filter={<ColumnFilterButton cf={cfMovers} columnKey="delta" rows={moverBase} />} /></th>
+                      <th className="text-left p-1.5" data-testid="wr-mv-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={moversSort} title={hintTitle("wr-mv-ticker")} filter={<ColumnFilterButton cf={cfMovers} columnKey="ticker" rows={moverBase} />} /></th>
+                      <th className="text-left p-1.5" data-testid="wr-mv-name"><SortHeader label="Name" columnKey="name" sort={moversSort} title={hintTitle("wr-mv-name")} filter={<ColumnFilterButton cf={cfMovers} columnKey="name" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5" data-testid="wr-mv-last"><SortHeader label="Last" columnKey="from" sort={moversSort} align="right" title={hintTitle("wr-mv-last")} filter={<ColumnFilterButton cf={cfMovers} columnKey="from" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5" data-testid="wr-mv-now"><SortHeader label="Now" columnKey="to" sort={moversSort} align="right" title={hintTitle("wr-mv-now")} filter={<ColumnFilterButton cf={cfMovers} columnKey="to" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5 pr-3" data-testid="wr-mv-delta"><SortHeader label="Δ" columnKey="delta" sort={moversSort} align="right" title={hintTitle("wr-mv-delta")} filter={<ColumnFilterButton cf={cfMovers} columnKey="delta" rows={moverBase} />} /></th>
                     </tr>
                   </thead>
                   <tbody>

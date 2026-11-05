@@ -278,3 +278,50 @@ titles during T1.
   never hit it; `disableHoverableContent` removes the grace logic entirely.
 - **Open from §5:** touch and the `?`-key legend untouched. Docker 5001 was down during
   this build; verified against prod's API instead.
+
+## 8. Build notes — T4 app-wide rollout (2026-11-05, branch `feat/control-hints-t4`)
+
+- **Pages (19):** Correlation, Oscillators, Universal Screener, the 12 optimizers
+  (MA Crossover, ROC, Combo, Momentum, Dual MA, Z-Score, RSI Regime, HARSI, Range, TVA,
+  Pair, Slow Stoch), Levels & Trendlines, Ranking (+ `components/ranking/RankingValidate`),
+  MTF Setups, Weekly Ranks. One catalog each under `lib/hints/` (+ `optimizerCommon.ts`
+  shared text constants, empty `HINT_PAGE`). ~1,400 catalog entries, 45 explainers.
+  Written by five parallel agents from the same brief (§1 mechanics + §3 writing rule);
+  each read the page's engine so units / defaults / look-ahead rules are stated from code.
+- **Catalog discovery:** `test-hints.ts` now globs `lib/hints/*.ts`; every module exports
+  `HINT_PAGE` (`HintPageSpec { name, prefix | prefix[], files, exempt?, routes }`) plus
+  any `*_HINTS` / `*_EXPLAINERS`. `npx tsx scripts/test-hints.ts <fragment>` runs one page.
+  The testid regex accepts camelCase (`[A-Za-z0-9_-]`); a template base may equal the
+  prefix (`sigma-study-${t}`).
+- **Shared testids across pages** (`export-csv`, `optimizer-mode-*`, `eval-firing-*`,
+  `plot-on-charts-*`, `screen-config-*`, `min-hold`, …): the registry keeps every
+  registration with its page's `routes` and `getHint` prefers the entry whose routes
+  include the current hash route (`currentHintRoute()`), else the last one. The test's
+  collision check fails only when two catalogs disagree AND share a route (or one has no
+  routes). Page-specific wording for a shared control otherwise goes through an inline
+  `hint=` on the `Hinted`.
+- **Templated ids resolve at runtime:** `getHint("combo-horizon-1M")` falls back to the
+  longest dash-prefix key (`combo-horizon`), matching the static test's convention —
+  before this, base-keyed `<Hinted id={`x-${v}`}>` rendered silently without a tooltip.
+- **Probe** `verify-hints.mjs` walks all 21 routes (`ROUTES=` to narrow; `SHOTS=1` for
+  screenshots): coverage audit (shell + shared components reported as "deferred", not
+  failed — `DEFERRED` / `DEFERRED_TEXT` patterns), hover sample ×4 per route skipping
+  `-help` buttons (they open Popovers, not tooltips), first explainer opened with one
+  retry, Pair Rank's two checked in depth. Local run on prod's API: 0 misses on every
+  T4 route; remaining unhinted controls are PresetBar / UnifiedTickerPicker /
+  InputSeriesPicker / DateInput / ClassificationFilters / family tabs (→ T5) and the
+  Sigma tab's own controls outside Past-moves.
+- **Honest findings the agents surfaced while reading the engines** (hints state the
+  behaviour as coded; each deserves its own ticket): RANK BY is a no-op on MA Cross,
+  ROC, Combo, Momentum, SlowStoch, HARSI, RSI, TVA (`getScoreWeights` ignores its
+  argument); Min Hold never delays hit detection (`computeForwardProfile` ignores
+  `minHold`); optimizer date presets count calendar days (`end − 252×years` → "1Y" ≈
+  8 months); TVA Divergence can essentially never fire and TVA threshold shorts fire
+  only in bullish stretches; HARSI "Stoch fit" is a scaling percentage, not a length;
+  Pair Optimizer "Both" never displays reversion summaries; Correlation HRP gives macro
+  rows the default 2 % vol (ticker parsed as "MACRO"); Oscillators Score mixes scales
+  so its colour thresholds are always green.
+- **Gotchas:** an agent's page import of `hintTitle` was missing on Ranking → runtime
+  `ReferenceError` that also blanked the next two routes in the probe ("Try again"
+  error boundary) — tsc catches it, run tsc before the probe. `TaskStop` does not kill
+  the background Vite server (kill by PID).
