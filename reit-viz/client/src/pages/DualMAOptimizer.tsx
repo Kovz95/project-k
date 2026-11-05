@@ -31,6 +31,10 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import CartesianGrid from "@/components/CartesianGrid";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/dualMaOptimizer";
+import { DUALMA_COL, DUALMA_PLOT_ROW, DUALMA_SCREEN_ROW, DUALMA_PLOT_EVAL, DUALMA_PLOT_SCREEN } from "@/lib/hints/dualMaOptimizer";
+import { hintText } from "@/lib/hints/types";
 import { Switch } from "@/components/ui/switch";
 import { Download, LineChart as LineChartIcon, Filter } from "lucide-react";
 import * as React from "react";
@@ -760,14 +764,14 @@ export default function DualMAOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">DualMA Optimizer</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="dualma-view-optimize"><button data-testid="dualma-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("optimize")}
-          >Optimize</button>
-          <button
+          >Optimize</button></Hinted>
+          <Hinted id="dualma-view-evaluate"><button data-testid="dualma-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("evaluate")}
-          >Evaluate</button>
+          >Evaluate</button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize" ? "Grid-search EMA/WMA parameter space" : "Run one specific DualMA config"}
@@ -785,17 +789,18 @@ export default function DualMAOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Grid Size</label>
                 <div className="flex gap-px">
                   {(["quick", "standard", "deep"] as const).map(s => (
-                    <button
-                      key={s}
+                    <Hinted key={s} id={`dualma-grid-size-${s}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${gridSize === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setGridSize(s)}
                       disabled={running}
+                      data-testid={`dualma-grid-size-${s}`}
                     >
                       {s.charAt(0).toUpperCase() + s.slice(1)}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
-                <span className="text-[9px] font-mono text-muted-foreground">{combosCount} combos</span>
+                <span className="text-[9px] font-mono text-muted-foreground inline-flex items-center gap-1">{combosCount} combos<HintExplainer id="dualma-grid-size" /></span>
               </div>
 
               {/* Mode */}
@@ -803,15 +808,15 @@ export default function DualMAOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px flex-wrap">
                   {(["single", "universe", "pair", "pairCombo", "basket"] as const).map(m => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`dualma-mode-${m}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setMode(m)}
                       disabled={running}
                       data-testid={`dualma-mode-${m}`}
                     >
                       {m === "single" ? "Single" : m === "universe" ? "Universe" : m === "pair" ? "Pair" : m === "pairCombo" ? "Pair Combo" : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -879,16 +884,16 @@ export default function DualMAOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="dualma-basket-mode">
                       {(["stocks", "combined"] as const).map(m => (
-                        <button
-                          key={m}
+                        <Hinted key={m} id={`dualma-basket-mode-${m}`}><button
+                         
                           data-testid={`dualma-basket-mode-${m}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                           onClick={() => setBasketMode(m)}
                           disabled={running}
-                          title={m === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}
+                         
                         >
                           {m === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -914,20 +919,20 @@ export default function DualMAOptimizer() {
               <div className="flex flex-col gap-0.5 ml-auto">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
-                  <button
+                  <Hinted id="dualma-cancel"><button data-testid="dualma-cancel"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
                     onClick={() => { cancelRef.current = true; }}
                   >
                     Cancel ({progress.current}/{progress.total})
-                  </button>
+                  </button></Hinted>
                 ) : (
-                  <button
+                  <Hinted id="dualma-run"><button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={handleRun}
                     data-testid="dualma-run"
                   >
                     Run
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
             </div>
@@ -964,9 +969,9 @@ export default function DualMAOptimizer() {
                     {sortedResults.length} tickers — {gridSize} grid — top-{topK} per ticker
                   </h3>
                   <div className="flex items-center gap-1">
-                    <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={handleExportCSV}>
+                    <Hinted id="dualma-export-csv"><Button data-testid="dualma-export-csv" variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={handleExportCSV}>
                       <Download className="w-3 h-3" />
-                    </Button>
+                    </Button></Hinted>
                   </div>
                 </div>
                 <ColumnFilterBar cf={cfResults} shown={sortedResults.length} total={results.length} className="mb-1" />
@@ -974,37 +979,37 @@ export default function DualMAOptimizer() {
                   <table className="w-full text-[10px] font-mono" data-testid="dualma-results-table">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer" onClick={() => handleSortClick("ticker")}>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer" onClick={() => handleSortClick("ticker")} title={hintText(DUALMA_COL.ticker)}>
                           <FH label={<>Ticker {sortIcon("ticker")}</>} cf={cfResults} k="ticker" rows={results} />
                         </th>
-                        <th className="text-left px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("bestParams")}>
+                        <th className="text-left px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("bestParams")} title={hintText(DUALMA_COL.bestParams)}>
                           <FH label={<>Best Params {sortIcon("bestParams")}</>} cf={cfResults} k="bestParams" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("nTrades")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("nTrades")} title={hintText(DUALMA_COL.nTrades)}>
                           <FH label={<>Trades {sortIcon("nTrades")}</>} cf={cfResults} k="nTrades" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("hitRate")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("hitRate")} title={hintText(DUALMA_COL.hitRate)}>
                           <FH label={<>Hit% {sortIcon("hitRate")}</>} cf={cfResults} k="hitRate" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("meanRet")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("meanRet")} title={hintText(DUALMA_COL.meanRet)}>
                           <FH label={<>Mean Ret {sortIcon("meanRet")}</>} cf={cfResults} k="meanRet" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("sharpe")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("sharpe")} title={hintText(DUALMA_COL.sharpe)}>
                           <FH label={<>Sharpe {sortIcon("sharpe")}</>} cf={cfResults} k="sharpe" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("profitFactor")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("profitFactor")} title={hintText(DUALMA_COL.profitFactor)}>
                           <FH label={<>PF {sortIcon("profitFactor")}</>} cf={cfResults} k="profitFactor" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("maxDD")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("maxDD")} title={hintText(DUALMA_COL.maxDD)}>
                           <FH label={<>MaxDD {sortIcon("maxDD")}</>} cf={cfResults} k="maxDD" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("totalReturn")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("totalReturn")} title={hintText(DUALMA_COL.totalReturn)}>
                           <FH label={<>Total Ret {sortIcon("totalReturn")}</>} cf={cfResults} k="totalReturn" rows={results} />
                         </th>
-                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("vsBH")}>
+                        <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("vsBH")} title={hintText(DUALMA_COL.vsBH)}>
                           <FH label={<>vs B&H {sortIcon("vsBH")}</>} cf={cfResults} k="vsBH" rows={results} />
                         </th>
-                        <th className="text-right px-2 py-1 font-bold">Actions</th>
+                        <th className="text-right px-2 py-1 font-bold" title={hintText(DUALMA_COL.actions)}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1043,26 +1048,26 @@ export default function DualMAOptimizer() {
                                 {Number.isFinite(vsAlpha) ? fmtPctSigned(vsAlpha) : "–"}
                               </td>
                               <td className="text-right px-2 py-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                                <button
+                                <Hinted id={`plot-on-charts-row-${r.ticker}`} hint={plotOk(r.ticker) ? DUALMA_PLOT_ROW : { does: "Combined baskets have no chartable series" }}><button
                                   type="button"
                                   className={`${miniBtnCls} mr-1`}
                                   data-testid={`plot-on-charts-row-${r.ticker}`}
                                   disabled={!plotOk(r.ticker)}
-                                  title={plotOk(r.ticker) ? PLOT_TITLE : "Combined baskets have no chartable series"}
+                                 
                                   onClick={() => plotRow(r.ticker, top.params)}
                                 >
                                   <LineChartIcon className="w-3 h-3" /> Plot
-                                </button>
-                                <button
+                                </button></Hinted>
+                                <Hinted id={`screen-config-row-${r.ticker}`} hint={screenUnavailable ? { does: screenUnavailable } : DUALMA_SCREEN_ROW}><button
                                   type="button"
                                   className={miniBtnCls}
                                   data-testid={`screen-config-row-${r.ticker}`}
                                   disabled={!!screenUnavailable || screening}
-                                  title={screenUnavailable ?? SCREEN_TITLE}
+                                 
                                   onClick={() => screenFromRow(r)}
                                 >
                                   <Filter className="w-3 h-3" /> Screen
-                                </button>
+                                </button></Hinted>
                               </td>
                             </tr>
                             {expanded && (
@@ -1138,7 +1143,7 @@ export default function DualMAOptimizer() {
               {/* Ticker */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker</label>
-                <select
+                <Hinted id="dualma-eval-ticker"><select data-testid="dualma-eval-ticker"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
                   value={evalTicker || selectedTicker}
                   onChange={e => setEvalTicker(e.target.value)}
@@ -1147,7 +1152,7 @@ export default function DualMAOptimizer() {
                   {filteredTickers.map(t => (
                     <option key={t.ticker} value={t.ticker}>{t.ticker}</option>
                   ))}
-                </select>
+                </select></Hinted>
               </div>
 
               {/* Input Series */}
@@ -1167,85 +1172,87 @@ export default function DualMAOptimizer() {
               {/* Bias MA */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Bias MA</label>
-                <select
+                <Hinted id="dualma-bias-ma-type"><select data-testid="dualma-bias-ma-type"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1"
                   value={biasMAType}
                   onChange={e => setBiasMAType(e.target.value)}
                   disabled={evaluating}
                 >
                   {(MA_TYPES as string[]).map((t: string) => <option key={t} value={t}>{t}</option>)}
-                </select>
+                </select></Hinted>
+                <HintExplainer id="dualma-bias-ma-type" />
               </div>
 
               {/* Bias Len */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Bias Len</label>
-                <input
+                <Hinted id="dualma-bias-len"><input data-testid="dualma-bias-len"
                   type="number" min={2} max={500} step={1} value={biasLen}
                   onChange={e => setBiasLen(Math.max(2, parseInt(e.target.value, 10) || 50))}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 w-[70px]"
                   disabled={evaluating}
-                />
+                /></Hinted>
               </div>
 
               {/* Trigger MA */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Trigger MA</label>
-                <select
+                <Hinted id="dualma-trigger-ma-type"><select data-testid="dualma-trigger-ma-type"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1"
                   value={triggerMAType}
                   onChange={e => setTriggerMAType(e.target.value)}
                   disabled={evaluating}
                 >
                   {(MA_TYPES as string[]).map((t: string) => <option key={t} value={t}>{t}</option>)}
-                </select>
+                </select></Hinted>
               </div>
 
               {/* Trigger Len */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Trigger Len</label>
-                <input
+                <Hinted id="dualma-trigger-len"><input data-testid="dualma-trigger-len"
                   type="number" min={2} max={500} step={1} value={triggerLen}
                   onChange={e => setTriggerLen(Math.max(2, parseInt(e.target.value, 10) || 20))}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 w-[70px]"
                   disabled={evaluating}
-                />
+                /></Hinted>
               </div>
 
               {/* Slope Method */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slope Method</label>
-                <select
+                <Hinted id="dualma-slope-method"><select data-testid="dualma-slope-method"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1"
                   value={slopeMethod}
                   onChange={e => setSlopeMethod(e.target.value)}
                   disabled={evaluating}
                 >
                   {Object.entries(SLOPE_METHODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </select>
+                </select></Hinted>
+                <HintExplainer id="dualma-slope-method" />
               </div>
 
               {/* Slope LB */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slope LB</label>
-                <input
+                <Hinted id="dualma-slope-lb"><input data-testid="dualma-slope-lb"
                   type="number" min={1} max={100} step={1} value={slopeLookback}
                   onChange={e => setSlopeLookback(Math.max(1, parseInt(e.target.value, 10) || 5))}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 w-[65px]"
                   disabled={evaluating}
-                />
+                /></Hinted>
               </div>
 
               {/* Min Slope% (diff_pct only) */}
               {slopeMethod === "diff_pct" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min Slope%</label>
-                  <input
+                  <Hinted id="dualma-slope-min-pct"><input data-testid="dualma-slope-min-pct"
                     type="number" min={0} max={1} step={1e-4} value={slopeMinPct}
                     onChange={e => setSlopeMinPct(parseFloat(e.target.value) || 0.001)}
                     className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 w-[80px]"
                     disabled={evaluating}
-                  />
+                  /></Hinted>
                 </div>
               )}
 
@@ -1253,7 +1260,7 @@ export default function DualMAOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Allow Short</label>
                 <div className="flex items-center gap-1 py-1">
-                  <Switch checked={allowShort} onCheckedChange={setAllowShort} disabled={evaluating} />
+                  <Hinted id="dualma-allow-short"><Switch data-testid="dualma-allow-short" checked={allowShort} onCheckedChange={setAllowShort} disabled={evaluating} /></Hinted>
                   <span className="text-[10px] font-mono text-muted-foreground">{allowShort ? "Yes" : "No"}</span>
                 </div>
               </div>
@@ -1261,14 +1268,14 @@ export default function DualMAOptimizer() {
               {/* Evaluate button */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button
+                <Hinted id="dualma-evaluate"><button
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleEvaluate}
                   disabled={evaluating}
                   data-testid="dualma-evaluate"
                 >
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
             </div>
           </div>
@@ -1292,12 +1299,12 @@ export default function DualMAOptimizer() {
                     <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       {paramsLabel(evalResult.params)}{evalEntries?.ticker ? ` — ${evalEntries.ticker}` : ""}
                     </div>
-                    <button
+                    <Hinted id="plot-on-charts-eval" hint={evalPlotOk ? DUALMA_PLOT_EVAL : { does: evalPlotStale ? EVAL_STALE_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)" }}><button
                       type="button"
                       className={`${miniBtnCls} ml-auto`}
                       data-testid="plot-on-charts-eval"
                       disabled={!evalPlotOk}
-                      title={evalPlotOk ? PLOT_TITLE : evalPlotStale ? EVAL_STALE_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)"}
+                     
                       onClick={() =>
                         !evalPlotStale && plotRow(
                           evalPlotTicker,
@@ -1307,7 +1314,7 @@ export default function DualMAOptimizer() {
                       }
                     >
                       <LineChartIcon className="w-3 h-3" /> Plot
-                    </button>
+                    </button></Hinted>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
                     {[
@@ -1421,14 +1428,14 @@ export default function DualMAOptimizer() {
                     </span>
                   )}
                   {screening ? (
-                    <button type="button" className={miniBtnCls} onClick={() => { screenCancelRef.current = true; }} data-testid="dualma-screen-cancel">Cancel</button>
+                    <Hinted id="dualma-screen-cancel"><button type="button" className={miniBtnCls} onClick={() => { screenCancelRef.current = true; }} data-testid="dualma-screen-cancel">Cancel</button></Hinted>
                   ) : (
-                    <button type="button" className={miniBtnCls} disabled={!screenCfg || !!screenUnavailable} title={screenUnavailable ?? "Re-run the screen on the current scope"}
-                      onClick={() => { if (screenCfg) void runScreen(screenCfg.params); }} data-testid="dualma-screen-rerun">Re-run</button>
+                    <Hinted id="dualma-screen-rerun" hint={screenUnavailable ? { does: screenUnavailable } : undefined}><button type="button" className={miniBtnCls} disabled={!screenCfg || !!screenUnavailable}
+                      onClick={() => { if (screenCfg) void runScreen(screenCfg.params); }} data-testid="dualma-screen-rerun">Re-run</button></Hinted>
                   )}
                   <label className="ml-auto flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
                     Firing now
-                    <select
+                    <Hinted id="eval-firing-filter"><select
                       data-testid="eval-firing-filter"
                       className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 text-foreground"
                       value={firingFilter}
@@ -1437,16 +1444,16 @@ export default function DualMAOptimizer() {
                       <option value="all">all</option>
                       <option value="today">fires today</option>
                       <option value="within">fired within N bars</option>
-                    </select>
+                    </select></Hinted>
                   </label>
                   {firingFilter === "within" && (
-                    <input
+                    <Hinted id="eval-firing-bars"><input
                       type="number" min={1} max={250} step={1}
                       data-testid="eval-firing-bars"
                       className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14"
                       value={firingBars}
                       onChange={(e) => setFiringBars(Math.max(1, Math.min(250, parseInt(e.target.value, 10) || 1)))}
-                    />
+                    /></Hinted>
                   )}
                   <span className="text-[10px] font-mono text-muted-foreground" data-testid="dualma-screen-count">
                     {firingRows.length} / {screenRows.length}
@@ -1524,19 +1531,19 @@ export default function DualMAOptimizer() {
                             <td className={`text-center px-2 py-1 ${sharpeColor(r.stats.sharpe)}`}>{fmtNum(r.stats.sharpe)}</td>
                             <td className={`text-center px-2 py-1 ${signedColor(r.stats.totalReturn)}`}>{fmtPctSigned(r.stats.totalReturn)}</td>
                             <td className="text-right px-2 py-1 whitespace-nowrap">
-                              <button
+                              <Hinted id={`plot-on-charts-screen-${r.ticker}`} hint={DUALMA_PLOT_SCREEN}><button
                                 type="button"
                                 className={miniBtnCls}
                                 data-testid={`plot-on-charts-screen-${r.ticker}`}
                                 disabled={!plottable(r.ticker) || !screenCfg}
-                                title={PLOT_TITLE}
+                               
                                 onClick={() => {
                                   if (!screenCfg) return;
                                   plotRow(r.ticker, screenCfg.params, r.lastEntry ? [{ date: r.lastEntry.date, direction: r.lastEntry.side === "long" ? "up" : "down", label: `${r.lastEntry.side} entry` }] : undefined);
                                 }}
                               >
                                 <LineChartIcon className="w-3 h-3" /> Plot
-                              </button>
+                              </button></Hinted>
                             </td>
                           </tr>
                         ))}

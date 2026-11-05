@@ -75,6 +75,10 @@ import {
   type MomentumSweepResult,
 } from "@/lib/momentumSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/momentumOptimizer";
+import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
+import { hintText } from "@/lib/hints/types";
 import { evalMomScreenTicker, firingPass, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -1090,16 +1094,16 @@ export default function MomentumOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">Momentum / Reversal</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="mom-view-optimize"><button
             data-testid="mom-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("optimize")}
-          >Optimize</button>
-          <button
+          >Optimize</button></Hinted>
+          <Hinted id="mom-view-evaluate"><button
             data-testid="mom-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("evaluate")}
-          >Evaluate</button>
+          >Evaluate</button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize" ? "Search parameter space by hit rate" : "Score one specific setup"}
@@ -1108,12 +1112,12 @@ export default function MomentumOptimizer() {
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
           <div className="flex items-center gap-0.5">
             {DATE_PRESETS.map((preset: any) => (
-              <button
-                key={preset.value}
+              <Hinted key={preset.value} id={`mom-date-preset-${preset.value}`}><button
+               
                 data-testid={`mom-date-preset-${preset.value}`}
                 className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === preset.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                 onClick={() => { setDatePreset(preset.value); setDateRange(createDateRangeFromPreset(preset.value as any)); }}
-              >{preset.label}</button>
+              >{preset.label}</button></Hinted>
             ))}
           </div>
           <DateInput
@@ -1142,11 +1146,12 @@ export default function MomentumOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
                   {(["single", "pair"] as const).map(m => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`mom-eval-mode-${m}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setRunMode(m)}
-                    >{m === "single" ? "Single" : "Pair"}</button>
+                      data-testid={`mom-eval-mode-${m}`}
+                    >{m === "single" ? "Single" : "Pair"}</button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1180,14 +1185,14 @@ export default function MomentumOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="mom-eval-side-long"><button data-testid="mom-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("long")}
-                  >Long</button>
-                  <button
+                  >Long</button></Hinted>
+                  <Hinted id="mom-eval-side-short"><button data-testid="mom-eval-side-short"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("short")}
-                  >Short</button>
+                  >Short</button></Hinted>
                 </div>
               </div>
               {/* Signal Mode */}
@@ -1195,24 +1200,26 @@ export default function MomentumOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal Mode</label>
                 <div className="flex gap-px">
                   {(["momentum", "revision", "percentile"] as const).map(m => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`mom-eval-signal-mode-${m}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setSignalMode(m)}
-                    >{m === "momentum" ? "Momentum" : m === "revision" ? "Revision" : "Percentile"}</button>
+                      data-testid={`mom-eval-signal-mode-${m}`}
+                    >{m === "momentum" ? "Momentum" : m === "revision" ? "Revision" : "Percentile"}</button></Hinted>
                   ))}
+                  <HintExplainer id="mom-eval-signal-mode" />
                 </div>
               </div>
               {(signalMode === "momentum" || signalMode === "percentile") && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Lookback</label>
-                  <select
+                  <Hinted id="mom-eval-lookback"><select data-testid="mom-eval-lookback"
                     className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
                     value={momentumLookback}
                     onChange={e => setMomentumLookback(Number(e.target.value))}
                   >
                     {MOMENTUM_HORIZONS.map(h => <option key={h.days} value={h.days}>{h.label}</option>)}
-                  </select>
+                  </select></Hinted>
                 </div>
               )}
               {signalMode === "revision" && (
@@ -1230,13 +1237,13 @@ export default function MomentumOptimizer() {
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Rev Lookback</label>
-                    <select
+                    <Hinted id="mom-eval-rev-lookback"><select data-testid="mom-eval-rev-lookback"
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
                       value={evalRevLookback}
                       onChange={e => setEvalRevLookback(Number(e.target.value))}
                     >
                       {REVISION_HORIZONS.map(h => <option key={h.days} value={h.days}>{h.label}</option>)}
-                    </select>
+                    </select></Hinted>
                   </div>
                 </>
               )}
@@ -1245,7 +1252,7 @@ export default function MomentumOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   {signalMode === "percentile" ? "Pctile Thresh" : "Threshold %"}
                 </label>
-                <input
+                <Hinted id="mom-eval-threshold"><input data-testid="mom-eval-threshold"
                   type="number"
                   step={signalMode === "percentile" ? 0.05 : 1}
                   min={signalMode === "percentile" ? 0.01 : -100}
@@ -1253,42 +1260,42 @@ export default function MomentumOptimizer() {
                   value={signalMode === "percentile" ? evalThreshold : +(evalThreshold * 100).toFixed(4)}
                   onChange={e => setEvalThreshold(signalMode === "percentile" ? parseFloat(e.target.value) || 0.5 : (parseFloat(e.target.value) || 5) / 100)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[75px]"
-                  title={signalMode === "percentile" ? "Percentile 0–1 (e.g. 0.7 = 70th)" : "Threshold in percent (e.g. 5 = 5%)"}
-                />
+                 
+                /></Hinted>
               </div>
               {/* Target % */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input
+                <Hinted id="mom-eval-target"><input data-testid="mom-eval-target"
                   type="number"
                   step={0.5}
                   min={0.5}
                   value={+(targetReturn * 100).toFixed(4)}
                   onChange={e => setTargetReturn((parseFloat(e.target.value) || 5) / 100)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                />
+                /></Hinted>
               </div>
               {/* Hold */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input
+                <Hinted id="mom-eval-hold"><input data-testid="mom-eval-hold"
                   type="number"
                   min={0}
                   max={252}
                   value={minHold}
                   onChange={e => setMinHold(Math.max(0, parseInt(e.target.value, 10) || 0))}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                />
+                /></Hinted>
               </div>
               {/* Run button */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button
+                <Hinted id="mom-eval-run"><button
                   data-testid="mom-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={runEvaluate}
                   disabled={evalRunning}
-                >{evalRunning ? "Evaluating…" : "Evaluate"}</button>
+                >{evalRunning ? "Evaluating…" : "Evaluate"}</button></Hinted>
               </div>
             </div>
           </div>
@@ -1297,13 +1304,13 @@ export default function MomentumOptimizer() {
             <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono" data-testid="mom-eval-actions">
               <Filter className="w-3 h-3 text-muted-foreground" />
               <span className="text-muted-foreground uppercase tracking-wider">Firing now</span>
-              <select data-testid="eval-firing-filter" value={firingMode} onChange={(e) => setFiringMode(e.target.value as FiringMode)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5" title="Filter the screen table (and flag the Evaluate result) by recency of the last signal">
+              <Hinted id="eval-firing-filter"><select data-testid="eval-firing-filter" value={firingMode} onChange={(e) => setFiringMode(e.target.value as FiringMode)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
                 <option value="all">All</option>
                 <option value="today">Fires today (last bar)</option>
                 <option value="recent">Fired within N bars</option>
-              </select>
+              </select></Hinted>
               {firingMode === "recent" && (
-                <input data-testid="eval-firing-n" type="number" min={0} max={500} value={firingN} onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14" title="N bars" />
+                <Hinted id="eval-firing-n"><input data-testid="eval-firing-n" type="number" min={0} max={500} value={firingN} onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14" /></Hinted>
               )}
               {evalResult && evalBarsSince != null && (
                 <span data-testid="eval-firing-badge" className={`px-1.5 py-0.5 rounded border font-bold ${firingPass(evalBarsSince, firingMode, firingN) ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-card text-muted-foreground border-border"}`} title={`Last signal ${evalResult.lastSignalDate} — ${evalBarsSince} bar(s) ago`}>
@@ -1311,12 +1318,12 @@ export default function MomentumOptimizer() {
                 </span>
               )}
               <span className="flex-1" />
-              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} title={!evalTicker ? "Plot needs a single-ticker Evaluate target" : evalResult && evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <Hinted id="plot-on-charts-eval" hint={!evalTicker ? { does: "Plot needs a single-ticker Evaluate target" } : evalResult && evalPlotStale ? { does: EVAL_STALE_TITLE } : undefined}><button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <LineChart className="w-3 h-3" /> Plot
-              </button>
-              <button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize tab)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              </button></Hinted>
+              <Hinted id="eval-screen-run" hint={screenScope ? undefined : { does: "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize tab)" }}><button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <Filter className="w-3 h-3" /> {screening ? `Screening ${screenProgress.current}/${screenProgress.total}…` : `Screen ${screenScope?.label ?? "scope"}`}
-              </button>
+              </button></Hinted>
             </div>
             <EvaluatorResultPanel result={evalResult} loading={evalRunning} setupLabel={setupLabel} tickerLabel={tickerLabel} />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
@@ -1390,9 +1397,9 @@ export default function MomentumOptimizer() {
                             <td className={`px-2 py-1 text-right ${row.hit != null ? hitRateColor(row.hit) : ""}`}>{row.hit != null ? pct(row.hit) : "—"}</td>
                             <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? (row.avg >= 0 ? "+" : "") + fixedNoNegZero(row.avg, 1) + "%" : "—"}</td>
                             <td className="px-2 py-1 text-right">
-                              <button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} title={PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
+                              <Hinted id={`plot-on-charts-screen-${row.ticker}`}><button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
                                 <LineChart className="w-3 h-3" /> Plot
-                              </button>
+                              </button></Hinted>
                             </td>
                           </tr>
                         ))}
@@ -1443,15 +1450,15 @@ export default function MomentumOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
                   {(["single", "universe", "pair", "pairCombo", "basket"] as const).map(m => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`optimizer-mode-${m}`}><button
+                     
                       data-testid={`optimizer-mode-${m}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${runMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setRunMode(m)}
                       disabled={running}
                     >
                       {m === "single" ? "Single Ticker" : m === "universe" ? "Universe" : m === "pair" ? "Pair (A/B)" : m === "pairCombo" ? "Pair Combo" : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -1471,16 +1478,16 @@ export default function MomentumOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="momentum-basket-mode">
                       {(["stocks", "combined"] as const).map(m => (
-                        <button
-                          key={m}
+                        <Hinted key={m} id={`momentum-basket-mode-${m}`}><button
+                         
                           data-testid={`momentum-basket-mode-${m}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                           onClick={() => setBasketMode(m)}
                           disabled={running}
-                          title={m === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}
+                         
                         >
                           {m === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -1503,14 +1510,14 @@ export default function MomentumOptimizer() {
                 <div className="flex items-end gap-2">
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker</label>
-                    <select
+                    <Hinted id="mom-ticker"><select data-testid="mom-ticker"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
                       value={selectedTicker}
                       onChange={e => setSelectedTicker(e.target.value)}
                       disabled={running}
                     >
                       {filteredByUniverse.map(t => <option key={t.ticker} value={t.ticker}>{t.ticker}</option>)}
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
@@ -1523,19 +1530,20 @@ export default function MomentumOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Measure</label>
                 <div className="flex gap-px">
                   {(["threshold", "band"] as const).map(m => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`mom-return-mode-${m}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${returnMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setReturnMode(m)}
                       disabled={running}
-                    >{m === "threshold" ? "Threshold" : "Band"}</button>
+                      data-testid={`mom-return-mode-${m}`}
+                    >{m === "threshold" ? "Threshold" : "Band"}</button></Hinted>
                   ))}
                 </div>
               </div>
               {returnMode === "threshold" ? (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target</label>
-                  <select
+                  <Hinted id="mom-target"><select data-testid="mom-target"
                     className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]"
                     value={targetReturn}
                     onChange={e => setTargetReturn(Number(e.target.value))}
@@ -1544,13 +1552,13 @@ export default function MomentumOptimizer() {
                     {TARGET_RETURN_OPTIONS.map((opt: any) => (
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
               ) : (
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
-                    <select
+                    <Hinted id="mom-band"><select data-testid="mom-band"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]"
                       value={`${bandMin}-${bandMax}`}
                       onChange={e => {
@@ -1562,34 +1570,34 @@ export default function MomentumOptimizer() {
                       {RETURN_BAND_PRESETS.map((p: any) => (
                         <option key={p.label} value={`${p.band.minReturn}-${p.band.maxReturn}`}>{p.label}</option>
                       ))}
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min %</label>
-                    <input
+                    <Hinted id="mom-band-min"><input data-testid="mom-band-min"
                       type="number" step="1" min="0" max="100"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                       value={Math.round(bandMin * 100)}
                       onChange={e => setBandMin(Number(e.target.value) / 100)}
                       disabled={running}
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max %</label>
-                    <input
+                    <Hinted id="mom-band-max"><input data-testid="mom-band-max"
                       type="number" step="1" min="0" max="100"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14"
                       value={Math.round(bandMax * 100)}
                       onChange={e => setBandMax(Number(e.target.value) / 100)}
                       disabled={running}
-                    />
+                    /></Hinted>
                   </div>
                 </>
               )}
               {/* Mom %ile */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mom %ile</label>
-                <select
+                <Hinted id="mom-pctile"><select data-testid="mom-pctile"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[60px]"
                   value={momThreshold}
                   onChange={e => setMomThreshold(Number(e.target.value))}
@@ -1600,12 +1608,13 @@ export default function MomentumOptimizer() {
                   <option value={0.20}>20%</option>
                   <option value={0.25}>25%</option>
                   <option value={0.30}>30%</option>
-                </select>
+                </select></Hinted>
+                <HintExplainer id="mom-pctile" />
               </div>
               {/* Rev Δ */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Rev Δ</label>
-                <select
+                <Hinted id="mom-rev-delta"><select data-testid="mom-rev-delta"
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[60px]"
                   value={revThreshold}
                   onChange={e => setRevThreshold(Number(e.target.value))}
@@ -1615,37 +1624,36 @@ export default function MomentumOptimizer() {
                   <option value={0.02}>2%</option>
                   <option value={0.03}>3%</option>
                   <option value={0.05}>5%</option>
-                </select>
+                </select></Hinted>
               </div>
               {/* Min Hold */}
               <div className="flex flex-col gap-0.5">
                 <label
                   className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-                  title="Minimum holding period (trading days). Hit/peak/trough detection ignores the first N days."
                 >Min Hold</label>
-                <input
+                <Hinted id="mom-min-hold"><input data-testid="mom-min-hold"
                   type="number" min={0} max={252} step={1}
                   value={minHold}
                   onChange={e => setMinHold(Math.max(0, Math.min(252, parseInt(e.target.value, 10) || 0)))}
                   disabled={running}
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[60px]"
-                  title="Trading days"
-                />
+                 
+                /></Hinted>
               </div>
               {/* Run / Cancel */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
-                  <button
+                  <Hinted id="mom-cancel"><button data-testid="mom-cancel"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
                     onClick={() => { cancelRef.current = true; }}
-                  >Cancel ({progress.current}/{progress.total})</button>
+                  >Cancel ({progress.current}/{progress.total})</button></Hinted>
                 ) : (
-                  <button
+                  <Hinted id="mom-run"><button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimizer}
                     data-testid="mom-run"
-                  >Run Optimizer</button>
+                  >Run Optimizer</button></Hinted>
                 )}
               </div>
             </div>
@@ -1683,15 +1691,16 @@ export default function MomentumOptimizer() {
                   </h3>
                   <div className="flex items-center gap-1">
                     {(["score", "signal", "ticker"] as const).map(s => (
-                      <button
-                        key={s}
+                      <Hinted key={s} id={`mom-sort-${s}`}><button
+                       
                         className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`}
                         onClick={() => setSortBy(s)}
-                      >{s === "score" ? "Score" : s === "signal" ? "Signal" : "Ticker"}</button>
+                        data-testid={`mom-sort-${s}`}
+                      >{s === "score" ? "Score" : s === "signal" ? "Signal" : "Ticker"}</button></Hinted>
                     ))}
                     <div className="flex items-center gap-1">
                       <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                      <select
+                      <Hinted id="mom-rank-by"><select
                         data-testid="mom-rank-by"
                         value={rankBy}
                         onChange={e => setRankBy(e.target.value)}
@@ -1700,11 +1709,11 @@ export default function MomentumOptimizer() {
                         {RANK_BY_OPTIONS.map((opt: any) => (
                           <option key={opt.value} value={opt.value}>{opt.label}</option>
                         ))}
-                      </select>
+                      </select></Hinted>
                     </div>
-                    <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCsv} data-testid="export-csv">
+                    <Hinted id="export-csv"><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCsv} data-testid="export-csv">
                       <Download className="w-3 h-3" />
-                    </Button>
+                    </Button></Hinted>
                   </div>
                 </div>
 
@@ -1713,22 +1722,22 @@ export default function MomentumOptimizer() {
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Category" columnKey="category" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} title={hintText(MOM_COL.ticker)} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} title={hintText(MOM_COL.signal)} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Category" columnKey="category" sort={headerSort} title={hintText(MOM_COL.category)} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
                           <th key={h.label} className="text-center px-2 py-1 font-bold">
-                            <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
+                            <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} title={hintText(MOM_COL.hit)} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
-                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={sortedResults} />} align="center" /></th>
+                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} title={hintText(MOM_COL.avg)} filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={sortedResults} />} align="center" /></th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
-                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
+                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} title={hintText(MOM_COL.pf)} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
                         ))}
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold" title="Plot on Charts / Screen this config">Charts</th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} title={hintText(MOM_COL.score)} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold" title={hintText(MOM_COL.charts)}>Charts</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1779,12 +1788,12 @@ export default function MomentumOptimizer() {
                             </td>
                             <td className="text-center px-2 py-1 whitespace-nowrap" onClick={e => e.stopPropagation()}>
                               <span className="inline-flex items-center gap-1">
-                                <button data-testid={`plot-on-charts-row-${r.ticker}`} type="button" onClick={() => handlePlotRow(r)} disabled={/BASKET:/i.test(r.ticker)} title={/BASKET:/i.test(r.ticker) ? "Combined baskets have no chartable series" : PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                                <Hinted id={`plot-on-charts-row-${r.ticker}`} hint={/BASKET:/i.test(r.ticker) ? { does: "Combined baskets have no chartable series" } : MOM_PLOT_ROW}><button data-testid={`plot-on-charts-row-${r.ticker}`} type="button" onClick={() => handlePlotRow(r)} disabled={/BASKET:/i.test(r.ticker)} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                                   <LineChart className="w-3 h-3" /> Plot
-                                </button>
-                                <button data-testid={`screen-config-row-${r.ticker}`} type="button" onClick={() => handleScreenRow(r)} disabled={!plottable || !screenScope || screening} title={!plottable ? "Screen needs a single-ticker config" : screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                                </button></Hinted>
+                                <Hinted id={`screen-config-row-${r.ticker}`} hint={!plottable ? { does: "Screen needs a single-ticker config" } : screenScope ? undefined : { does: "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)" }}><button data-testid={`screen-config-row-${r.ticker}`} type="button" onClick={() => handleScreenRow(r)} disabled={!plottable || !screenScope || screening} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                                   <Filter className="w-3 h-3" /> Screen
-                                </button>
+                                </button></Hinted>
                               </span>
                             </td>
                           </tr>
@@ -1825,12 +1834,12 @@ export default function MomentumOptimizer() {
                                     style={{ backgroundColor: scoreBackgroundColor(cat.composite.score), color: scoreTextColor(cat.composite.score) }}
                                   >{cat.composite.score}</span>
                                   {canShowHC ? (
-                                    <button
+                                    <Hinted id="mom-hit-conditions"><button data-testid="mom-hit-conditions"
                                       type="button"
                                       onClick={() => toggleHitConditions(hcKey)}
                                       className={`px-1.5 py-0.5 rounded text-[8px] font-bold border ${hcOpen ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}
-                                      title="Profile what other indicators looked like at hit-bars vs miss-bars"
-                                    >{hcOpen ? "▾" : "▸"} HC</button>
+                                     
+                                    >{hcOpen ? "▾" : "▸"} HC</button></Hinted>
                                   ) : null}
                                 </div>
                                 <p className="text-[8px] text-muted-foreground mb-1">{cat.description}</p>

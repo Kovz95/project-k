@@ -85,6 +85,8 @@ import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
 import { REPORTED_RANKING_TEMPLATE, REPORTED_ACCEL_RANKING_TEMPLATE } from "@/lib/reportedTemplates";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/ranking"; // registers the page's control hints (Table + Validate)
 
 // ── Ranking Templates ──
 interface RankingTemplate {
@@ -1246,12 +1248,12 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       {/* Controls Row 1: Templates + Metrics + Period + Date */}
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card flex-wrap">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+          <Hinted id="template-dropdown"><DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px] px-2" data-testid="template-dropdown">
               <LayoutTemplate className="w-3 h-3" />
               Templates
             </Button>
-          </DropdownMenuTrigger>
+          </DropdownMenuTrigger></Hinted>
           <DropdownMenuContent align="start" className="w-64">
             <DropdownMenuLabel className="text-[10px]">Preset Views</DropdownMenuLabel>
             <DropdownMenuSeparator />
@@ -1290,7 +1292,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                     data-testid={`custom-template-${ct.id}`}
                   >
                     <span className="truncate">{ct.label}</span>
-                    <button
+                    <Hinted id="delete-template"><button
                       className="opacity-0 group-hover/item:opacity-100 p-0.5 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1299,7 +1301,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       data-testid={`delete-template-${ct.id}`}
                     >
                       <Trash2 className="w-3 h-3" />
-                    </button>
+                    </button></Hinted>
                   </DropdownMenuItem>
                 ))}
               </>
@@ -1307,7 +1309,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             <DropdownMenuSeparator />
             {showSaveInput ? (
               <div className="px-2 py-1.5 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                <Input
+                <Hinted id="template-name-input"><Input
                   autoFocus
                   placeholder="Template name..."
                   value={newTemplateName}
@@ -1318,8 +1320,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   }}
                   className="h-6 text-[11px] flex-1 bg-background"
                   data-testid="template-name-input"
-                />
-                <Button
+                /></Hinted>
+                <Hinted id="save-template-confirm"><Button
                   variant="default"
                   size="sm"
                   className="h-6 w-6 p-0"
@@ -1328,15 +1330,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   data-testid="save-template-confirm"
                 >
                   <Save className="w-3 h-3" />
-                </Button>
-                <Button
+                </Button></Hinted>
+                <Hinted id="template-name-cancel"><Button
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0"
                   onClick={(e) => { e.stopPropagation(); setShowSaveInput(false); setNewTemplateName(""); }}
+                  data-testid="template-name-cancel"
                 >
                   <X className="w-3 h-3" />
-                </Button>
+                </Button></Hinted>
               </div>
             ) : (
               <DropdownMenuItem
@@ -1356,21 +1359,21 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
         <div className="h-5 w-px bg-border" />
 
-        <div className="inline-flex items-center rounded border border-border overflow-hidden" title="Table: today's cross-section. Validate: walk this composite forward through time — IC, bucket spreads, each member alone, fitted weights">
-          <button
+        <div className="inline-flex items-center rounded border border-border overflow-hidden">
+          <Hinted id="rk-tab-table"><button
             className={`h-6 px-2 text-[11px] font-medium ${tab === "table" ? "bg-primary text-primary-foreground" : "bg-transparent text-muted-foreground hover:text-foreground"}`}
             onClick={() => setTab("table")}
             data-testid="rk-tab-table"
           >
             Table
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="rk-tab-validate"><button
             className={`h-6 px-2 text-[11px] font-medium ${tab === "validate" ? "bg-primary text-primary-foreground" : "bg-transparent text-muted-foreground hover:text-foreground"}`}
             onClick={() => setTab("validate")}
             data-testid="rk-tab-validate"
           >
             Validate
-          </button>
+          </button></Hinted>
         </div>
 
         <div className="h-5 w-px bg-border" />
@@ -1385,9 +1388,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             >
               {m}
               {metrics.length > 1 && (
-                <button onClick={() => removeMetric(m)} className="hover:text-destructive" data-testid={`rank-metric-remove-${m}`}>
+                <Hinted id="rank-metric-remove"><button onClick={() => removeMetric(m)} className="hover:text-destructive" data-testid={`rank-metric-remove-${m}`}>
                   <X className="w-3 h-3" />
-                </button>
+                </button></Hinted>
               )}
             </span>
           ))}
@@ -1408,29 +1411,28 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             )}
             {activeMetrics.length > 1 && (
               <DropdownMenu open={showWeights} onOpenChange={setShowWeights}>
-                <DropdownMenuTrigger asChild>
+                <Hinted id="composite-weights-btn"><DropdownMenuTrigger asChild>
                   <Button
                     variant="outline"
                     size="sm"
                     className="h-6 px-2 text-[10px] gap-1"
                     data-testid="composite-weights-btn"
-                    title="Configure composite z-score weights and signs"
                   >
                     Weights
                   </Button>
-                </DropdownMenuTrigger>
+                </DropdownMenuTrigger></Hinted>
                 <DropdownMenuContent align="start" className="w-[420px] p-3">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Composite weights & signs</span>
-                    <Button
+                    <Hinted id="rank-weights-reset"><Button
                       variant="ghost"
                       size="sm"
                       className="h-6 px-2 text-[10px]"
                       onClick={() => { setMetricWeights({}); setMetricDirections({}); }}
-                      title="Reset to equal weights, all +"
+                      data-testid="rank-weights-reset"
                     >
                       Reset
-                    </Button>
+                    </Button></Hinted>
                   </div>
                   <div className="text-[10px] text-muted-foreground mb-2">
                     Drag sliders to weight metrics (0–100). Toggle <span className="font-mono">−</span> for "lower-is-better" metrics (e.g. P/FFO). Composite Z = Σ(sign·z·w) / Σw.
@@ -1442,14 +1444,14 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       return (
                         <div key={m} className="flex items-center gap-2 text-[11px]">
                           <span className="font-mono w-[140px] truncate" title={m}>{m}</span>
-                          <button
+                          <Hinted id="rank-weight-sign"><button
                             onClick={() => setMetricDirections((prev) => ({ ...prev, [m]: dir === 1 ? -1 : 1 }))}
                             className={`w-6 h-6 rounded font-mono text-sm font-bold border ${dir === 1 ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-rose-500/10 text-rose-400 border-rose-500/30"}`}
-                            title={dir === 1 ? "Higher z is better (positive contribution)" : "Lower z is better (sign flipped)"}
+                            data-testid={`rank-weight-sign-${m}`}
                           >
                             {dir === 1 ? "+" : "−"}
-                          </button>
-                          <input
+                          </button></Hinted>
+                          <Hinted id="rank-weight-slider"><input
                             type="range"
                             min={0}
                             max={100}
@@ -1460,7 +1462,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                               setMetricWeights((prev) => ({ ...prev, [m]: nv }));
                             }}
                             className="flex-1 h-1.5"
-                          />
+                            data-testid={`rank-weight-slider-${m}`}
+                          /></Hinted>
                           <span className="font-mono w-[40px] text-right text-muted-foreground">{w.toFixed(2)}×</span>
                         </div>
                       );
@@ -1469,16 +1472,17 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            {activeMetrics.length > 1 && <HintExplainer id="composite-weights-btn" />}
           </div>
         </div>
 
         <div className="h-5 w-px bg-border mx-1" />
 
-        <span className="text-xs font-semibold text-muted-foreground" title="Averaging window for metric values (e.g. 20-day avg of P/FFO)">Metric Avg</span>
+        <span className="text-xs font-semibold text-muted-foreground">Metric Avg</span>
         <Select value={avgDays} onValueChange={setAvgDays}>
-          <SelectTrigger className="h-6 text-[11px] w-auto min-w-[140px]" data-testid="rank-avg-days">
+          <Hinted id="rank-avg-days"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[140px]" data-testid="rank-avg-days">
             <SelectValue />
-          </SelectTrigger>
+          </SelectTrigger></Hinted>
           <SelectContent>
             {AVG_PRESETS.map((p) => (
               <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
@@ -1487,31 +1491,32 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
           </SelectContent>
         </Select>
         {avgDays === "custom" && (
-          <Input
+          <Hinted id="rank-avg-custom-days"><Input
             type="number"
             placeholder="Days"
             value={customDays}
             onChange={(e) => setCustomDays(e.target.value)}
             className="h-6 text-[11px] w-[60px] bg-background"
-          />
+            data-testid="rank-avg-custom-days"
+          /></Hinted>
         )}
 
         <span className="text-xs font-semibold text-muted-foreground">Date</span>
-        <DateInput
+        <Hinted id="rank-date" span><DateInput
           value={dateInput}
           onChange={setDateInput}
           className="h-6 text-[11px] w-[140px] bg-background"
           data-testid="rank-date"
-        />
+        /></Hinted>
         {dateInput && (
-          <Button variant="ghost" size="sm" className="h-6 text-[11px] px-2" onClick={() => setDateInput("")}>
+          <Hinted id="rank-date-clear"><Button variant="ghost" size="sm" className="h-6 text-[11px] px-2" onClick={() => setDateInput("")} data-testid="rank-date-clear">
             Latest
-          </Button>
+          </Button></Hinted>
         )}
 
         <div className="h-5 w-px bg-border mx-1" />
 
-        <Button
+        <Hinted id="toggle-revisions"><Button
           variant={showRevisions ? "default" : "outline"}
           size="sm"
           className="h-6 text-[11px] px-2 gap-1"
@@ -1520,7 +1525,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         >
           <BarChart3 className="w-3 h-3" />
           Est. Revisions
-        </Button>
+        </Button></Hinted>
 
         {showRevisions && (
           <MetricPicker
@@ -1535,17 +1540,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
         <div className="h-5 w-px bg-border mx-1" />
 
-        <Button
+        <Hinted id="toggle-attribution"><Button
           variant={showAttribution ? "default" : "outline"}
           size="sm"
           className="h-6 text-[11px] px-2 gap-1"
           onClick={() => setShowAttribution(!showAttribution)}
-          title="Decompose each ticker's price move into multiple-expansion vs estimate-revision (Δln P = Δln M + Δln E)"
           data-testid="toggle-attribution"
         >
           <BarChart3 className="w-3 h-3" />
           Attribution
-        </Button>
+        </Button></Hinted>
 
         {showAttribution && (
           <>
@@ -1569,9 +1573,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       }
                     }}
                   >
-                    <SelectTrigger className="h-6 text-[11px] w-auto min-w-[70px]" data-testid="attr-window-select">
+                    <Hinted id="attr-window-select"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[70px]" data-testid="attr-window-select">
                       <SelectValue />
-                    </SelectTrigger>
+                    </SelectTrigger></Hinted>
                     <SelectContent>
                       {WINDOW_OPTIONS.map((o) => (
                         <SelectItem key={o.label} value={String(o.days)}>{o.label}</SelectItem>
@@ -1580,7 +1584,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                     </SelectContent>
                   </Select>
                   {showCustom && (
-                    <Input
+                    <Hinted id="attr-custom-window-input"><Input
                       id="ranking-attr-custom-window"
                       type="number"
                       min={2}
@@ -1599,15 +1603,15 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                           if (!isNaN(v) && v >= 2 && v <= 5000) setAttrWindow(v);
                         }
                       }}
-                    />
+                    /></Hinted>
                   )}
                 </>
               );
             })()}
             <Select value={attrBasis} onValueChange={(v) => setAttrBasis(v as BasisMode)}>
-              <SelectTrigger className="h-6 text-[11px] w-auto min-w-[80px]" data-testid="attr-basis-select">
+              <Hinted id="attr-basis-select"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[80px]" data-testid="attr-basis-select">
                 <SelectValue />
-              </SelectTrigger>
+              </SelectTrigger></Hinted>
               <SelectContent>
                 <SelectItem value="auto">Auto</SelectItem>
                 {basisFamilies.map((f) => (
@@ -1616,9 +1620,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
               </SelectContent>
             </Select>
             <Select value={attrPeriod} onValueChange={(v) => setAttrPeriod(v as BasisPeriod)}>
-              <SelectTrigger className="h-6 text-[11px] w-auto min-w-[64px]" data-testid="attr-period-select" title="Estimate vintage used for the multiple × estimate decomposition (the workbook carries FY1, FY2 and LTM)">
+              <Hinted id="attr-period-select"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[64px]" data-testid="attr-period-select">
                 <SelectValue />
-              </SelectTrigger>
+              </SelectTrigger></Hinted>
               <SelectContent>
                 {BASIS_PERIODS.map((p) => (
                   <SelectItem key={p} value={p}>{p}</SelectItem>
@@ -1630,7 +1634,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
         <div className="h-5 w-px bg-border mx-1" />
 
-        <span className="text-xs font-semibold text-muted-foreground" title="Lookback window for Hist% / HistZ percentiles and sparkline trail">History</span>
+        <span className="text-xs font-semibold text-muted-foreground">History</span>
         {(() => {
           const isPreset = [60, 120, 250, 500, 1260, 2520].includes(sparklineLookback);
           const showCustom = customLookback || !isPreset;
@@ -1651,9 +1655,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   }
                 }}
               >
-                <SelectTrigger className="h-6 text-[11px] w-auto min-w-[110px]">
+                <Hinted id="rank-history-select"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[110px]" data-testid="rank-history-select">
                   <SelectValue />
-                </SelectTrigger>
+                </SelectTrigger></Hinted>
                 <SelectContent>
                   <SelectItem value="60">60d</SelectItem>
                   <SelectItem value="120">120d</SelectItem>
@@ -1665,7 +1669,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                 </SelectContent>
               </Select>
               {showCustom && (
-                <Input
+                <Hinted id="rank-history-custom"><Input
                   id="ranking-custom-lookback"
                   type="number"
                   min={5}
@@ -1673,6 +1677,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   placeholder="days"
                   className="h-6 w-[64px] text-[11px] px-1"
                   defaultValue={sparklineLookback}
+                  data-testid="rank-history-custom"
                   onBlur={(e) => {
                     const v = parseInt(e.target.value);
                     if (!isNaN(v) && v >= 5 && v <= 5000) setSparklineLookback(v);
@@ -1683,7 +1688,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       if (!isNaN(v) && v >= 5 && v <= 5000) setSparklineLookback(v);
                     }
                   }}
-                />
+                /></Hinted>
               )}
             </div>
           );
@@ -1693,12 +1698,12 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
         {/* Column visibility dropdown */}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px] px-2">
+          <Hinted id="rank-columns-btn"><DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px] px-2" data-testid="rank-columns-btn">
               <Columns3 className="w-3 h-3" />
               Columns
             </Button>
-          </DropdownMenuTrigger>
+          </DropdownMenuTrigger></Hinted>
           <DropdownMenuContent align="start" className="w-56 max-h-[400px] overflow-y-auto">
             <DropdownMenuLabel className="text-[10px]">Per-Metric Columns</DropdownMenuLabel>
             <DropdownMenuSeparator />
@@ -1759,6 +1764,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        <HintExplainer id="rank-columns-btn" />
       </div>
 
       {/* Controls Row 2: Classification Filters */}
@@ -1777,10 +1783,10 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
           extraFilters={geo.geoFilterUI}
         >
           <Select value={groupBy} onValueChange={(v) => setGroupBy(v)}>
-            <SelectTrigger className="h-6 w-auto min-w-[150px] text-[11px] gap-1">
+            <Hinted id="rank-group-by"><SelectTrigger className="h-6 w-auto min-w-[150px] text-[11px] gap-1" data-testid="rank-group-by">
               <Group className="w-3 h-3 shrink-0" />
               <SelectValue placeholder="Group By" />
-            </SelectTrigger>
+            </SelectTrigger></Hinted>
             <SelectContent>
               <SelectItem value="none" className="text-[11px]">No Grouping</SelectItem>
               {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
@@ -1788,45 +1794,45 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
               ))}
             </SelectContent>
           </Select>
-          <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCSV}>
+          <Hinted id="rank-export-csv"><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCSV} data-testid="rank-export-csv">
             <Download className="w-3 h-3" />
             CSV
-          </Button>
+          </Button></Hinted>
           {(
-            <Button
+            <Hinted id="ranking-open-wall"><Button
               variant="outline" size="sm" className="h-6 gap-1 text-[11px]"
               disabled={!sorted.length}
-              title="Create a Chart Wall in this ranked order"
               onClick={() => { createWallFromTickers(`Ranking · ${activeMetrics.join(" + ")}`, sorted.map((r: any) => String(r.ticker))); window.location.hash = "#/walls"; }}
               data-testid="ranking-open-wall"
             >
               <WallIcon className="w-3 h-3" />
               Wall
-            </Button>
+            </Button></Hinted>
           )}
           {/* Cohort backtest takes real tickers; "A/B" pair ids are rejected by the endpoint. */}
           {!isDeployed && (
             <div className="flex items-center gap-1">
               <span className="text-[10px] text-muted-foreground">Top</span>
-              <Input
+              <Hinted id="rank-backtest-topn"><Input
                 type="number"
                 min={1}
                 max={100}
                 value={backtestTopN}
                 onChange={(e) => setBacktestTopN(Math.max(1, Math.min(100, parseInt(e.target.value) || 10)))}
                 className="h-6 w-12 text-[11px] px-1"
-              />
-              <Button
+                data-testid="rank-backtest-topn"
+              /></Hinted>
+              <Hinted id="rank-backtest-btn"><Button
                 variant="outline"
                 size="sm"
                 className="h-6 gap-1 text-[11px]"
                 onClick={() => { setShowBacktest(true); runBacktest(); }}
                 disabled={backtestLoading}
-                title="Backtest the top-N current rows: forward 3M/6M/12M returns vs universe baseline"
+                data-testid="rank-backtest-btn"
               >
                 <BarChart3 className="w-3 h-3" />
                 {backtestLoading ? "…" : "Backtest"}
-              </Button>
+              </Button></Hinted>
             </div>
           )}
         </ClassificationFilters>
@@ -1876,30 +1882,32 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
           <table className="w-full text-[11px]" data-testid="rank-table">
             <thead className="sticky top-0 bg-card z-10">
               <tr className="border-b border-border">
-                <th className="text-left px-2 py-1.5 w-8 text-muted-foreground font-medium">#</th>
+                <th className="text-left px-2 py-1.5 w-8 text-muted-foreground font-medium" data-testid="rank-col-rank" title={hintTitle("rank-col-rank")}>#</th>
                 <th className="text-left px-2 py-1.5 w-14 text-muted-foreground font-medium"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} /></span></th>
                 <th className="text-left px-2 py-1.5 text-muted-foreground font-medium max-w-[140px]"><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} /></span></th>
                 <th className="text-left px-2 py-1.5 w-32 text-muted-foreground font-medium"><span className="inline-flex items-center gap-1">SubInd<ColumnFilterButton cf={cf} columnKey="subindustry" rows={baseRows} /></span></th>
                 {activeMetrics.map((m) => (
                   <th key={m} colSpan={countVisibleCols(colVis)} className="text-center px-1 py-1 border-l border-border/30">
-                    <button
+                    <Hinted id="rank-sort-metric"><button
                       className="inline-flex items-center gap-0.5 hover:text-foreground text-muted-foreground font-medium text-[10px]"
                       onClick={() => handleSort(m)}
+                      data-testid={`rank-sort-metric-${m}`}
                     >
                       {m}
                       <ArrowUpDown className="w-2.5 h-2.5" />
-                    </button>
+                    </button></Hinted>
                   </th>
                 ))}
                 {activeMetrics.length > 1 && (
                   <th className="text-center px-2 py-1.5 border-l border-border/30">
-                    <button
+                    <Hinted id="rank-sort-composite"><button
                       className="inline-flex items-center gap-0.5 hover:text-foreground text-muted-foreground font-medium text-[10px]"
                       onClick={() => handleSort("compositeZ")}
+                      data-testid="rank-sort-composite"
                     >
                       Comp Z
                       <ArrowUpDown className="w-2.5 h-2.5" />
-                    </button>
+                    </button></Hinted>
                     <ColumnFilterButton cf={cf} columnKey="compositeZ" rows={baseRows} className="ml-0.5" />
                   </th>
                 )}
@@ -1925,72 +1933,72 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   <React.Fragment key={m + "-sub"}>
                     {colVis.value && (
                       <th className="px-1 py-0.5 text-right border-l border-border/20">
-                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:val::${m}`)}>Value <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:val::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-val"><button className="hover:text-foreground" onClick={() => handleSort(`sub:val::${m}`)} data-testid={`rank-sort-val-${m}`}>Value <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:val::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {colVis.zScore && (
                       <th className="px-1 py-0.5 text-right">
-                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:z::${m}`)}>AllZ <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:z::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-z"><button className="hover:text-foreground" onClick={() => handleSort(`sub:z::${m}`)} data-testid={`rank-sort-z-${m}`}>AllZ <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:z::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
                       <React.Fragment key={lv.key}>
                         {colVis.groupPctile[lv.key] && (
                           <th className="px-1 py-0.5 text-right">
-                            <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gp:${lv.key}:${m}`)}>{lv.label}% <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:gp:${lv.key}:${m}`} rows={baseRows} /></span>
+                            <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-gp"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gp:${lv.key}:${m}`)} data-testid={`rank-sort-gp-${lv.key}-${m}`}>{lv.label}% <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:gp:${lv.key}:${m}`} rows={baseRows} /></span>
                           </th>
                         )}
                         {colVis.groupZScore[lv.key] && (
                           <th className="px-1 py-0.5 text-right">
-                            <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gz:${lv.key}:${m}`)}>{lv.label}Z <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:gz:${lv.key}:${m}`} rows={baseRows} /></span>
+                            <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-gz"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gz:${lv.key}:${m}`)} data-testid={`rank-sort-gz-${lv.key}-${m}`}>{lv.label}Z <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:gz:${lv.key}:${m}`} rows={baseRows} /></span>
                           </th>
                         )}
                       </React.Fragment>
                     ))}
                     {colVis.histPctile && (
                       <th className="px-1 py-0.5 text-right">
-                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hp::${m}`)}>Hist% <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:hp::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-hp"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hp::${m}`)} data-testid={`rank-sort-hp-${m}`}>Hist% <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:hp::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {colVis.histZScore && (
                       <th className="px-1 py-0.5 text-right">
-                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hz::${m}`)}>HistZ <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:hz::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-hz"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hz::${m}`)} data-testid={`rank-sort-hz-${m}`}>HistZ <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:hz::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
-                    {colVis.sparkline && <th className="px-1 py-0.5 text-center">Trail</th>}
+                    {colVis.sparkline && <th className="px-1 py-0.5 text-center" data-testid="rank-col-trail" title={hintTitle("rank-col-trail")}>Trail</th>}
                   </React.Fragment>
                 ))}
                 {activeMetrics.length > 1 && <th />}
                 {showRevisions && (
                   <React.Fragment>
                     <th className="px-1 py-0.5 text-right border-l border-border/20">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("rev30d")}>30d <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="rev30d" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev30d"><button className="hover:text-foreground" onClick={() => handleSort("rev30d")} data-testid="rank-sort-rev30d">30d <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev30d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("rev60d")}>60d <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="rev60d" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev60d"><button className="hover:text-foreground" onClick={() => handleSort("rev60d")} data-testid="rank-sort-rev60d">60d <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev60d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("rev90d")}>90d <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="rev90d" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev90d"><button className="hover:text-foreground" onClick={() => handleSort("rev90d")} data-testid="rank-sort-rev90d">90d <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev90d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("revEst")}>Est <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="revEst" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev-est"><button className="hover:text-foreground" onClick={() => handleSort("revEst")} data-testid="rank-sort-rev-est">Est <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="revEst" rows={baseRows} /></span>
                     </th>
-                    <th className="px-1 py-0.5 text-center">Trail</th>
+                    <th className="px-1 py-0.5 text-center" title={hintTitle("rank-col-trail")}>Trail</th>
                   </React.Fragment>
                 )}
                 {showAttribution && (
                   <React.Fragment>
                     <th className="px-1 py-0.5 text-right border-l border-border/20">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrTotal")} title="Total price return over the window">Tot <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrTotal" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-total"><button className="hover:text-foreground" onClick={() => handleSort("attrTotal")} data-testid="rank-sort-attr-total">Tot <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrTotal" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrMult")} title="Δln(multiple) — re-rating contribution">Mult <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrMult" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-mult"><button className="hover:text-foreground" onClick={() => handleSort("attrMult")} data-testid="rank-sort-attr-mult">Mult <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrMult" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrEst")} title="Δln(estimate) — earnings-revision contribution">Est <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrEst" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-est"><button className="hover:text-foreground" onClick={() => handleSort("attrEst")} data-testid="rank-sort-attr-est">Est <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrEst" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrShare")} title="Multiple share of |move|">M% <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrShare" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-share"><button className="hover:text-foreground" onClick={() => handleSort("attrShare")} data-testid="rank-sort-attr-share">M% <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrShare" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-center">Split</th>
                   </React.Fragment>
@@ -2012,13 +2020,14 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                 >
                   <td className="px-2 py-1 text-muted-foreground font-mono tabular-nums">{rank}</td>
                   <td className="px-2 py-1 font-mono font-bold">
-                    <button
+                    <Hinted id="rank-open"><button
                       className="hover:underline inline-flex items-center gap-0.5 text-primary hover:text-primary/80"
                       onClick={(e) => { e.stopPropagation(); openRow(); }}
+                      data-testid={`rank-open-${row.ticker}`}
                     >
                       {row.ticker}
                       <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-60" />
-                    </button>
+                    </button></Hinted>
                   </td>
                   <td className="px-2 py-1 text-foreground truncate max-w-[140px]">{row.name}</td>
                   <td className="px-2 py-1 text-muted-foreground truncate text-[10px]">

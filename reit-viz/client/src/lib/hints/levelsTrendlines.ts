@@ -1,0 +1,310 @@
+// Levels & Trendlines control hints (docs/control-hints-plan.md, T4). Keyed by
+// data-testid; templated testids (`sr-ma-type-${t}`, `sr-send-charts-${i}`) are
+// keyed by their base. Numbers below come from lib/keyTechnicals (KEY_DEFAULTS),
+// lib/srLevels (DEFAULT_SR_CONFIG + composite score), lib/tvTrendlines,
+// lib/macdSrLevels and lib/levelsScreenEngine — keep them in step.
+import { KEY_DEFAULTS } from "@/lib/keyTechnicals";
+import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+
+/** lib/levelsScreenEngine MIN_BARS (not imported: that module pulls in page-side loaders). */
+const MIN_BARS = 100;
+
+export const HINT_PAGE: HintPageSpec = {
+  routes: ["levels"],
+  name: "Levels & Trendlines",
+  prefix: ["cs", "tl", "sr", "lt", "levels", "macdsr"],
+  files: ["client/src/pages/LevelsAndTrendlines.tsx"],
+};
+
+const BREAK_RULE = `A break is a close at least Break % beyond the line (default ${KEY_DEFAULTS.breakPct * 100} %); price must then clear the line by the same margin before it can break back, so a close wobbling around a line is one break, not a stream of them.`;
+const SR_SCORE = "Level score = 0.3 × min(touches ÷ 10, 1) + 0.3 × bounce rate + 0.2 × hold rate + 0.2 × recency (1 − days since last touch ÷ 365), shown ×100.";
+
+export const LEVELS_HINTS: HintCatalog = {
+  // ── Header ────────────────────────────────────────────────────────────────
+  "levels-indicators-toggle": {
+    does: "Open the shared Indicators panel for the merged chart of the expanded result row (bands, MAs, Trendlines v2, Fractal Trendlines, patterns off).",
+    note: "Nothing to apply to until a Detector row is expanded; pair ratios and basket composites get no OHLC-based tools (Find best MA, best lag).",
+  },
+  "levels-asof-anchor": {
+    does: "Arm as-of anchor mode: the next bar you click on the expanded chart replays its Fractal Trendlines (auto-enabled, n 10 daily) and, when on, its Trendlines v2 as of that date.",
+    read: "The button reads 'click a bar…' while armed and disarms after one pick.",
+    note: "Clear the anchor date in the Indicators panel to go back to live lines.",
+  },
+
+  // ── Source ────────────────────────────────────────────────────────────────
+  "cs-source-single": { does: "Scan one name (or one basket composite, picked in the dropdown beside the ticker box)." },
+  "cs-source-pair": { does: "Scan one A/B price ratio: levels and trendlines are detected on A ÷ B, so a break is a relative move, not an outright one.", note: "Ratios have no volume, so Vol× is blank and the Min Vol× filter hides every row." },
+  "cs-source-pairCombo": {
+    does: "Build every unordered A/B pair from a classification-filter selection and scan each ratio (A/B and B/A count once).",
+    read: "n legs give n·(n−1)/2 pairs, capped at 500. Each pair fetches two series and runs the full detection, so 50+ pairs is a long run.",
+  },
+  "cs-source-basket": { does: "Scan every member of a saved basket; names outside the workbook are fetched through the Yahoo fallback." },
+  "cs-source-universe": { does: "Scan the whole universe, narrowed by the classification filters below and the app-wide universe (geo / liquidity) filter." },
+  "cs-single-ticker": { does: "Ticker to scan in Single mode; any Yahoo symbol works, upper-cased as you type.", note: "A basket picked beside it writes BASKET:<id> here." },
+  "cs-single-basket": {
+    does: "Scan a basket's weighted aggregate price as if it were one ticker.",
+    note: "Close-only when the basket endpoint carries no aggregate highs / lows, so wick-based touches and MACD S/R wick breaks degrade to closes.",
+  },
+  "cs-pair-a": { does: "Numerator leg of the ratio (the name the Charts hand-off anchors on)." },
+  "cs-pair-b": { does: "Denominator leg of the ratio." },
+  "cs-basket-select": { does: "Which saved basket's members to scan (count in parentheses)." },
+
+  // ── Date / timeframe / shared params ──────────────────────────────────────
+  "cs-date-preset": {
+    does: "History window the detectors see; levels, lines, Fibonacci swings and the squeeze percentile are all measured inside it.",
+    read: `Default 3Y. Any item with fewer than ${MIN_BARS} bars in the window is skipped (listed under Skipped tickers).`,
+    note: "A preset range is re-measured from each night's date by a nightly alert; a custom range is kept as typed.",
+  },
+  "cs-asof": {
+    does: "Run the detectors as they would have run on this date: the preset's span ending there, breaks within the lookback counted back from it, and the expanded chart / Charts hand-off anchored to it.",
+    read: "Empty = today. Click Latest to clear.",
+    note: "A nightly alert cannot take an as-of date (it runs on each night's data) — clear it before Alert me.",
+  },
+  "cs-asof-clear": { does: "Drop the as-of date and run on the latest bars again." },
+  "cs-timeframe": {
+    does: "Bar size every detector works in: daily closes, or weekly / monthly bars built from them.",
+    read: "Lookback, pivot periods, hold bars and projection bars all count bars of this size, so 20 weekly bars is ~5 months.",
+  },
+  "cs-lookback": {
+    does: "How many recent bars the Crossing Screener searches for a break; 1 = only the last bar against the one before it.",
+    read: `Default ${KEY_DEFAULTS.lookbackBars}. Wider = more rows, older crosses; the table sorts freshest first. Intact / forming rows ignore it.`,
+  },
+  "cs-break-pct": {
+    does: "Minimum close beyond a level, line or pattern trigger for a cross to count as a break, in % of the line.",
+    read: BREAK_RULE + " 0 = any close across the line.",
+    note: "Also the Trendlines v2 validity band when TV Tol % is 0: the same number decides both.",
+  },
+  "cs-topn": {
+    does: "Diagonal trendlines kept per side (support and resistance) per ticker, strongest first — the same budget as Charts' Main lines.",
+    read: `Default ${KEY_DEFAULTS.maxDiagonals}. Also caps the horizontal / MA / Fib levels listed per ticker. Minor lines flood the screener; raise it only to inspect one name.`,
+  },
+  "cs-minscore": {
+    does: "Drop levels, lines and breakouts whose score (0–1) is below this before they are listed or screened.",
+    read: "Scores: " + SR_SCORE + " Trendline score grows with span; Donchian and squeeze scores grow with break distance; pattern score = pattern confidence.",
+  },
+  "cs-min-volx": {
+    does: "Hide screener rows whose cross-bar volume is below this multiple of the trailing 20-bar average volume.",
+    read: "0 = off. Vol× ≥ 2 is highlighted green in the table.",
+    note: "Rows without volume (pair ratios, some baskets) are hidden whenever the filter is on; intact / forming rows (no cross bar) are kept.",
+  },
+  "lt-future-bars": {
+    does: "Weekday bars to extend horizontal / Fib levels and trendlines past the last bar on the merged chart (dotted).",
+    read: "0–500, default 60. Sent levels and lines carry this projection to Charts.",
+  },
+
+  // ── Run row ───────────────────────────────────────────────────────────────
+  "levels-watch-trendlines": {
+    does: "Preset for a trendline watch: only Diagonal trendlines (Trendlines v2) on, lookback 1 bar, Include current off — so Run lists just the lines broken on the last bar, either direction.",
+    note: "Then Run, or Alert me to get new breaks every night.",
+  },
+  "levels-watch-levels": {
+    does: "Preset for a levels watch: only Horizontal S/R (clustered pivot levels) on, lookback 1, Include current off — Run lists the levels broken on the last bar.",
+    note: "Then Run, or Alert me for nightly new breaks.",
+  },
+  "levels-watch-macdsr": {
+    does: "Preset for a MACD S/R watch: only MACD S/R on, lookback 1, Include current off — Run lists the MACD-cross levels price removed on the last bar.",
+    note: "Then Run, or Alert me for nightly new breaks.",
+  },
+  "cs-run": {
+    does: "Detect levels, trendlines and breakouts on every queued ticker with the methods and knobs above, then fill the Detector table and the Crossing Screener in one pass.",
+    read: "One ticker at a time with a yield between them; a single-ticker run auto-expands its Detector row and pre-selects the best level and line for the chart.",
+    note: "Disabled until at least one method is ticked and at least one ticker is queued.",
+  },
+  "cs-stop": { does: "Stop after the ticker currently being scanned; rows already found are kept." },
+
+  // ── Methods ───────────────────────────────────────────────────────────────
+  "cs-scan-horizontal": {
+    does: "Detect horizontal support / resistance: swing pivots (Pivot L / R bars each side) clustered within 1 % of each other, scored by touches, bounces, holds and recency.",
+    read: SR_SCORE,
+  },
+  "cs-scan-ma": {
+    does: "Treat each selected moving average (types × periods below) as a dynamic level and score how often price touched, bounced off and held it.",
+    note: "The level price is the MA's current value, so its Dist % moves every bar.",
+  },
+  "cs-scan-fib": { does: "Fibonacci retracements of the last 252-bar swing (high to low), each ratio scored as a level like the horizontals." },
+  "cs-scan-trendlines": {
+    does: "Diagonal trendlines from the TradingView 'Trend Lines v2' port: rising support through the last N confirmed pivot lows and falling resistance through pivot highs, valid only while no close has crossed them.",
+    read: "Knobs appear in the Trendlines row below. Breaks follow the shared close-beyond-the-line rule with the Break % hysteresis.",
+  },
+  "cs-scan-macdsr": {
+    does: "MACD S/R levels (ChartPrime 'MACD Support and Resistance'): on each MACD / signal cross a level is set at the 6-bar swing high (cross down → resistance) or low (cross up → support), and removed when price trades through it.",
+    read: "The removal is the break event the screener reports. Same levels as the Charts 'MACD S/R levels' overlay; score = 0.5 + 0.5 × min(1, bars held ÷ 60).",
+    note: "Off by default so existing nightly Levels alerts keep their row counts.",
+  },
+  "macdsr-fast": { does: "MACD fast MA length (default 12), in bars of the chosen timeframe." },
+  "macdsr-slow": { does: "MACD slow MA length (default 26)." },
+  "macdsr-signal": { does: "Signal-line smoothing length (default 9)." },
+  "macdsr-osc-ma": { does: "MA type for the two oscillator lines (MACD = MA(fast) − MA(slow)). EMA is the script's default; SMA is smoother and crosses later." },
+  "macdsr-sig-ma": { does: "MA type for the signal line (EMA default)." },
+  "macdsr-break-rule": {
+    does: "What removes a level: a wick through it (low below support / high above resistance — the script's rule) or a close through it.",
+    read: "Wick fires earlier and more often; close ignores intrabar spikes.",
+  },
+  "cs-scan-donchian": {
+    does: "Donchian breakouts: a close above the prior N-bar high (or below the prior N-bar low) for each ticked N.",
+    read: "Score = min(1, |break distance| × 10 + 0.2 when Vol× ≥ 2). The row's Level is the broken extreme.",
+  },
+  "cs-donchian-20": { does: "Break of the prior 20-bar (about one month, daily) high or low." },
+  "cs-donchian-55": { does: "Break of the prior 55-bar high or low (the classic turtle channel)." },
+  "cs-donchian-252": { does: "Break of the prior 252-bar (52-week, daily) high or low." },
+  "cs-scan-squeeze": {
+    does: "Squeeze → expansion: Bollinger (20, 2) bandwidth in the bottom percentile of its trailing 126 bars at some point in the prior 10 bars, followed by a close outside the band.",
+    read: "Score = min(1, tightness × 0.5 + |band-break distance| × 10). Only the most recent squeeze break per ticker is listed; needs 60 bars.",
+  },
+  "cs-squeeze-pctile": {
+    does: "Bandwidth percentile (1–50) that counts as a squeeze; lower = tighter and rarer.",
+    read: "Default 20 = the bands were in their narrowest fifth of the last 126 bars.",
+  },
+  "cs-scan-patterns": {
+    does: "Chart-pattern breakouts: all 18 patterns (double / triple tops and bottoms, head and shoulders, triangles, wedges, rectangles, flags, cups…), flagging the bar where the close crossed the pattern's trigger line (neckline / boundary) in the pattern's direction.",
+    read: "Score = pattern confidence; Level @ cross = the trigger. A pattern that closed through its opposite boundary is listed as Failed. Same detector and sensitivity scale as the Charts Pattern panel.",
+  },
+  "cs-pattern-sens": {
+    does: "Pattern sensitivity 0–100; higher accepts more, looser patterns.",
+    read: `Default ${KEY_DEFAULTS.patternSensitivity}, the Charts default.`,
+  },
+  "cs-include-current": {
+    does: "Also list what is still in play per ticker: key horizontal levels (2 support + 2 resistance within 15 % of price) and key trendlines not yet broken (Intact, with distance), key patterns not yet triggered (Forming, with distance to the breakout line) and patterns that broke the wrong way (Failed).",
+    read: "Off = Broke rows only. Intact / forming rows have no cross bar, so Candles ago and Vol× are blank.",
+    note: "Nightly alerts always run with this off; they report new breaks only.",
+  },
+
+  // ── S/R knobs ─────────────────────────────────────────────────────────────
+  "sr-ma-type": {
+    does: "Toggle this moving-average family in the MA level scan (every ticked type × every ticked period is one candidate level).",
+    read: "Default set: SMA, EMA, WMA, HMA, KAMA, FRAMA, T3, ALMA, LSMA, SLSMA.",
+  },
+  "sr-ma-period": {
+    does: "Toggle this MA length in the MA level scan.",
+    read: "Default 20 / 50 / 100 / 200.",
+  },
+  "sr-tolerance": {
+    does: "Band around a level, in % of price: a bar touches the level when its close, high or low is within this of it.",
+    read: "Default 0.5 %. Wider = more touches on every level, higher touch scores, blurrier levels.",
+  },
+  "sr-bounce-threshold": {
+    does: "Minimum % move away from the level after a touch to count as a clean bounce.",
+    read: "Default 1.5 %. Feeds Bounce % (share of touches that bounced) and Avg Bounce.",
+  },
+  "sr-bounce-lookahead": { does: "Bars after each touch in which the bounce must happen.", read: "Default 5." },
+  "sr-hold-bars": { does: "Bars after each touch during which the level must not be violated for the touch to count as a hold (Hold %).", read: "Default 5." },
+  "sr-min-touches": { does: "Levels with fewer touches than this are discarded.", read: "Default 3. 1–2 keeps single-pivot levels, which score low on touches anyway." },
+  "sr-pivot-left": { does: "Bars to the left of a swing that it must exceed to be a pivot (horizontal-level candidates).", read: "Default 5." },
+  "sr-pivot-right": { does: "Bars to the right a swing must exceed — and therefore how many bars pass before a pivot is confirmed.", read: "Default 5." },
+
+  // ── Trendline knobs ───────────────────────────────────────────────────────
+  "tl-tv-period": {
+    does: "Pine 'Pivot Period': a bar is a pivot when its high (low) is the extreme of this many bars on each side; it is confirmed that many bars later.",
+    read: "Default 20 (the indicator allows 10–50). Smaller = more, shorter lines that react sooner; larger = fewer, longer lines.",
+  },
+  "tl-tv-count": {
+    does: "Pine 'Number of Pivot Points to check': lines are drawn between the last N pivots per side (rising support, falling resistance), up to 3 lines per side.",
+    read: "2–6, default 3. The longest valid span among those pivots wins.",
+  },
+  "tl-tv-tol": {
+    does: "Close-beyond-the-line band for Trendlines v2, in %: 0 = the indicator's rule (any crossing close invalidates or breaks a line); higher = a close must be this far past the line, for validity and the break alike.",
+    note: "Leave 0 to match the TradingView drawing exactly; the screener's Break % still applies its own hysteresis to the break event.",
+  },
+  "tl-filter-broken": {
+    does: "Hide lines the indicator has already erased (broken within the last 250 bars) from the Detector list and the chart.",
+    read: "Off = broken lines are listed dashed with B in the B? column, scored ×0.7 and decaying with age.",
+  },
+  "tl-engine": {
+    does: "The diagonal engine is Trendlines v2, a port of TradingView 'Trend Lines v2' (LonesomeTheBlue): rising support / falling resistance through the last N confirmed pivots, valid only while no close has crossed; the break stream has no lookahead by construction.",
+    note: "Charts' other engine, Fractal Trendlines, is reachable from the Indicators panel on the expanded chart, not from this scan.",
+  },
+
+  // ── Detector table ────────────────────────────────────────────────────────
+  "cs-detector-collapse": { does: "Collapse or expand the Detector section (per-ticker levels, trendlines and the merged chart)." },
+  "lt-outer-sort-ticker": { does: "Sort the Detector rows by ticker." },
+  "lt-outer-sort-price": { does: "Sort by the last close (or ratio) in the scanned window." },
+  "lt-outer-sort-levels": { does: "Sort by how many levels passed the knobs for that ticker." },
+  "lt-outer-sort-best-level": { does: "Sort by the best level's score (0–100; green ≥ 70, yellow ≥ 50, orange ≥ 30)." },
+  "lt-outer-sort-lines": { does: "Sort by how many diagonal trendlines were kept." },
+  "lt-outer-sort-best-line": { does: "Sort by the best trendline's score." },
+  "lt-det-row": { does: "Expand this ticker: its level and trendline tables and the merged chart (candles + selected levels + lines + projection)." },
+  "sr-sort-rank": { does: "Sort by detection rank (strongest level first)." },
+  "sr-sort-type": { does: "Sort by level type: Horizontal, MA type + period, or Fib ratio." },
+  "sr-sort-sr": { does: "Sort by side: R = above the current price, S = below." },
+  "sr-sort-price": { does: "Sort by the level's price (an MA level uses its current value)." },
+  "sr-sort-dist": { does: "Sort by distance from the current price, signed % (positive = above)." },
+  "sr-sort-touches": { does: "Sort by touches: bars whose close, high or low came within Tolerance % of the level." },
+  "sr-sort-bounce": { does: "Sort by Bounce %: share of touches followed by a reversal of at least Bounce Threshold % within Bounce Lookahead bars." },
+  "sr-sort-hold": { does: "Sort by Hold %: share of touches after which the level was not violated for Hold Bars." },
+  "sr-sort-days": { does: "Sort by days since the last touch (recency is 20 % of the score)." },
+  "sr-sort-score": { does: "Sort by composite score. " + SR_SCORE },
+  "sr-level-check": { does: "Plot this level on the merged chart below (several can be selected; the touch markers belong to the first selected horizontal / Fib level)." },
+  "sr-send-charts": { does: "Send this one level to the Charts tab as a persistent S/R overlay and open the name there (pairs open as the A/B ratio)." },
+  "sr-select-all": { does: "Plot every listed level of this ticker on the merged chart." },
+  "sr-clear": { does: "Plot none of this ticker's levels." },
+  "sr-send-all-charts": { does: "Send every selected level to Charts as overlays, then open the name (or the A/B ratio) there." },
+  "tl-sort-rank": { does: "Sort by detection rank (strongest line first)." },
+  "tl-sort-kind": { does: "Sort by side: R = falling resistance, S = rising support." },
+  "tl-sort-slope": { does: "Sort by slope, in % of the anchor price per year (252 bars)." },
+  "tl-sort-touches": { does: "Sort by touches (pivots the line passes through)." },
+  "tl-sort-r2": { does: "Sort by fit R²; Trendlines v2 lines pass exactly through their pivots, so this reads 100 %." },
+  "tl-sort-span": { does: "Sort by span in bars between the line's two anchor pivots — the main driver of its score." },
+  "tl-sort-days": { does: "Sort by days since the line was last touched." },
+  "tl-sort-broken": { does: "Sort broken lines (B) apart from live ones; broken lines are drawn dashed." },
+  "tl-sort-score": { does: "Sort by score: longer span = stronger; broken lines are scaled ×0.7 and decay with age." },
+  "tl-line-check": { does: "Plot this line on the merged chart (history solid, projection dotted; the first selected line also shows its touch markers)." },
+  "tl-send-charts": { does: "Send this line to Charts as a persistent trendline (prices converted from adjusted to raw) and open the name there." },
+  "tl-select-all": { does: "Plot every listed trendline of this ticker." },
+  "tl-clear": { does: "Plot none of this ticker's trendlines." },
+  "tl-send-all-charts": { does: "Send every selected trendline to Charts, then open the name (or the A/B ratio) there." },
+
+  // ── Crossing Screener ─────────────────────────────────────────────────────
+  "cs-screener-collapse": { does: "Collapse or expand the Crossing Screener (every break, intact level / line and forming pattern found by the run, grouped by method)." },
+  "cs-export-csv": { does: "Download the screener rows as shown — after the Vol× filter, column filters and sort — as CSV." },
+  "cs-col-ticker": { does: "Sort by ticker (pairs read A/B)." },
+  "cs-col-kind": { does: "Sort by what was crossed: the level type, Trendline (support / resistance), MACD side, New N-bar High / Low, Squeeze Breakout or the pattern name." },
+  "cs-col-status": {
+    does: "Sort by status.",
+    read: "Broke = closed through it within the lookback. Intact = key level or line still holding. Forming = key pattern not triggered yet. Failed = pattern broke against its expected direction.",
+  },
+  "cs-col-direction": { does: "Sort by direction: up = close moved from below to above the level, down = from above to below; for a Forming pattern it is the expected breakout direction." },
+  "cs-col-candles-ago": { does: "Sort by how many bars ago the cross happened (1 = the last bar); blank for intact / forming rows." },
+  "cs-col-cross-date": { does: "Sort by the date of the break bar." },
+  "cs-col-close-at-cross": { does: "Sort by the close on the break bar." },
+  "cs-col-level": { does: "Sort by the level's value at the cross — for intact / forming rows, the level or line's value today." },
+  "cs-col-current": { does: "Sort by the latest close (or ratio)." },
+  "cs-col-dist": { does: "Sort by distance of the current price from the level now, signed %." },
+  "cs-col-volx": {
+    does: "Sort by Vol×: break-bar volume ÷ the average volume of the prior 20 bars (needs 5 of them).",
+    read: "≥ 2 is highlighted. Blank when there is no volume (pair ratios) or no cross bar.",
+  },
+  "cs-col-score": { does: "Sort by score (0–1); hover a score cell for how that row's score was computed." },
+  "cs-send": { does: "Send this level, line, pattern boundary or broken extreme to Charts as an overlay and open the name (or A/B ratio) there." },
+};
+
+export const LEVELS_EXPLAINERS: ExplainerCatalog = {
+  "cs-source": {
+    title: "Source — what gets scanned",
+    intro: "Every item (ticker, ratio or composite) runs the same detectors over the date range; the nightly alert re-resolves baskets, class-filtered universes and pair-combo legs each night, anything else stays a frozen list.",
+    rows: [
+      { label: "Single", does: "One ticker, or one basket composite (weighted aggregate price).", reads: "Auto-expands the Detector row after Run." },
+      { label: "Pair (A/B)", does: "Levels and lines on the ratio A ÷ B.", reads: "A break = relative move; no volume, no Vol×." },
+      { label: "Pair combo", does: "All unordered pairs from a class-filter selection (cap 500).", reads: "n legs → n·(n−1)/2 ratios; slow past ~50." },
+      { label: "Basket", does: "Every member of a saved basket.", reads: "Membership re-resolved nightly by alerts." },
+      { label: "Universe", does: "Every name passing the classification filters and the app-wide universe filter.", reads: "Class filters re-resolved nightly; geo / liquidity narrowing freezes the list." },
+    ],
+    more: "lib/levelsScreenEngine.ts · server resolveLevelsItems",
+  },
+  "cs-methods": {
+    title: "Methods — what each detector finds",
+    intro: "All methods share one break rule from lib/keyTechnicals: the close changes side of the line with Break % hysteresis. Vol× is reported, never required.",
+    rows: [
+      { label: "Horizontal", does: "Pivot swings clustered within 1 %, scored on touches / bounces / holds / recency.", reads: "Score ≥ 70 green; 2 S + 2 R near price count as key." },
+      { label: "Moving averages", does: "Each ticked MA type × period as a dynamic level.", reads: "Level = the MA's value today." },
+      { label: "Fibonacci", does: "Retracements of the last 252-bar swing.", reads: "Dashed on the chart." },
+      { label: "Diagonal trendlines", does: "Trendlines v2: lines through the last N confirmed pivots, valid until a close crosses.", reads: "Up to 3 per side; score = span." },
+      { label: "MACD S/R", does: "Level at the 6-bar swing on every MACD / signal cross; removed when price trades through it.", reads: "Removal = the break; off by default." },
+      { label: "N-bar high/low", does: "Close beyond the prior 20 / 55 / 252-bar extreme.", reads: "Score = break distance × 10 (+0.2 on Vol× ≥ 2)." },
+      { label: "Squeeze breakout", does: "BB(20,2) bandwidth in its bottom percentile, then a close outside the band.", reads: "Most recent squeeze per ticker only." },
+      { label: "Chart patterns", does: "18 patterns; the bar the close crossed the trigger line.", reads: "Score = confidence; Failed = broke the wrong way." },
+    ],
+    more: "lib/keyTechnicals.ts · lib/srLevels.ts · lib/tvTrendlines.ts · lib/macdSrLevels.ts",
+  },
+};
+
+registerHints(LEVELS_HINTS, LEVELS_EXPLAINERS, HINT_PAGE);

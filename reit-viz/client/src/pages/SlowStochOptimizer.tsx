@@ -47,6 +47,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/slowStochOptimizer"; // registers the control-hint catalog
 import { Download, LineChart, Filter } from "lucide-react";
 import * as React from "react";
 import "@/lib/harsi";
@@ -63,9 +65,7 @@ import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorH
 function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
 }
-const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
-const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
-const SCREEN_TITLE = "Screen the universe for names firing this config now";
+// Hover text for Plot / Screen lives in lib/hints/slowStochOptimizer.ts.
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
@@ -116,11 +116,7 @@ const SIGNAL_KIND_LABELS: Record<SignalKind, string> = {
   kd_cross_in_zone: "K-D Cross in Zone",
 };
 
-const SIGNAL_KIND_DESCRIPTIONS: Record<SignalKind, string> = {
-  kd_cross: "Long when Slow %K crosses above %D. Short when Slow %K crosses below %D.",
-  k_threshold: "Long when %K crosses up through OS threshold (exits oversold). Short when %K crosses down through OB threshold (exits overbought).",
-  kd_cross_in_zone: "Long when %K crosses above %D while both are below the OS threshold. Short when %K crosses below %D while both are above the OB threshold. Most discriminating mode.",
-};
+// Signal-kind descriptions moved to the hint catalog (lib/hints/slowStochOptimizer.ts).
 
 const ALL_SIGNAL_KINDS: SignalKind[] = ["kd_cross", "k_threshold", "kd_cross_in_zone"];
 const ALL_GRID_SIZES: GridSize[] = ["quick", "standard", "deep"];
@@ -708,16 +704,16 @@ export default function SlowStochOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">Slow Stochastic Optimizer</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="slowstoch-view-optimize"><button
             data-testid="slowstoch-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("optimize")}
-          >Optimize</button>
-          <button
+          >Optimize</button></Hinted>
+          <Hinted id="slowstoch-view-evaluate"><button
             data-testid="slowstoch-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${activeTab === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setActiveTab("evaluate")}
-          >Evaluate</button>
+          >Evaluate</button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize" ? "Search parameter space by hit rate" : "Score one specific setup"}
@@ -726,27 +722,26 @@ export default function SlowStochOptimizer() {
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
           <div className="flex items-center gap-0.5">
             {DATE_PRESETS.map((p: any) => (
-              <button
-                key={p.value}
+              <Hinted key={p.value} id={`slowstoch-date-preset-${p.value}`}><button
                 data-testid={`slowstoch-date-preset-${p.value}`}
                 className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === p.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                 onClick={() => { setDatePreset(p.value); setDateRange(createDateRangeFromPreset(p.value)); }}
-              >{p.label}</button>
+              >{p.label}</button></Hinted>
             ))}
           </div>
-          <DateInput
+          <Hinted id="slowstoch-date-start" span><DateInput
             data-testid="slowstoch-date-start"
             value={dateRange.start}
             onChange={v => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-          />
+          /></Hinted>
           <span className="text-[10px] font-mono text-muted-foreground">→</span>
-          <DateInput
+          <Hinted id="slowstoch-date-end" span><DateInput
             data-testid="slowstoch-date-end"
             value={dateRange.end}
             onChange={v => { setDatePreset("custom"); setDateRange({ ...dateRange, end: v }); }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-          />
+          /></Hinted>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} />
@@ -762,8 +757,8 @@ export default function SlowStochOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("single")}>Single</button>
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("pair")}>Pair</button>
+                  <Hinted id="slowstoch-eval-mode-single"><button data-testid="slowstoch-eval-mode-single" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("single")}>Single</button></Hinted>
+                  <Hinted id="slowstoch-eval-mode-pair"><button data-testid="slowstoch-eval-mode-pair" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setMode("pair")}>Pair</button></Hinted>
                 </div>
               </div>
               {mode === "single" && (
@@ -791,8 +786,8 @@ export default function SlowStochOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button>
-                  <button className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button>
+                  <Hinted id="slowstoch-eval-side-long"><button data-testid="slowstoch-eval-side-long" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button></Hinted>
+                  <Hinted id="slowstoch-eval-side-short"><button data-testid="slowstoch-eval-side-short" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button></Hinted>
                 </div>
               </div>
               {/* Signal Kind */}
@@ -800,27 +795,27 @@ export default function SlowStochOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal Kind</label>
                 <div className="flex gap-px">
                   {ALL_SIGNAL_KINDS.map(k => (
-                    <button key={k} title={SIGNAL_KIND_DESCRIPTIONS[k]}
+                    <Hinted key={k} id={`slowstoch-eval-kind-${k}`}><button data-testid={`slowstoch-eval-kind-${k}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors whitespace-nowrap ${evalSignalKind === k ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
-                      onClick={() => setEvalSignalKind(k)}>{SIGNAL_KIND_LABELS[k]}</button>
+                      onClick={() => setEvalSignalKind(k)}>{SIGNAL_KIND_LABELS[k]}</button></Hinted>
                   ))}
                 </div>
               </div>
               {/* K Length */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">K Length</label>
-                <input type="number" min={2} max={50} value={evalKLength} onChange={e => setEvalKLength(parseInt(e.target.value) || 14)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="slowstoch-eval-klength"><input data-testid="slowstoch-eval-klength" type="number" min={2} max={50} value={evalKLength} onChange={e => setEvalKLength(parseInt(e.target.value) || 14)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
               {/* Smooth K */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Smooth K</label>
-                <input type="number" min={1} max={20} value={evalSmoothK} onChange={e => setEvalSmoothK(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="slowstoch-eval-smoothk"><input data-testid="slowstoch-eval-smoothk" type="number" min={1} max={20} value={evalSmoothK} onChange={e => setEvalSmoothK(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
               {/* Smooth D (not for k_threshold) */}
               {evalSignalKind !== "k_threshold" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Smooth D</label>
-                  <input type="number" min={1} max={20} value={evalSmoothD} onChange={e => setEvalSmoothD(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                  <Hinted id="slowstoch-eval-smoothd"><input data-testid="slowstoch-eval-smoothd" type="number" min={1} max={20} value={evalSmoothD} onChange={e => setEvalSmoothD(parseInt(e.target.value) || 3)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                 </div>
               )}
               {/* OB/OS (not for kd_cross) */}
@@ -828,50 +823,49 @@ export default function SlowStochOptimizer() {
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">OB Thr</label>
-                    <input type="number" min={50} max={99} value={evalOBThr} onChange={e => setEvalOBThr(parseInt(e.target.value) || 80)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="slowstoch-eval-ob"><input data-testid="slowstoch-eval-ob" type="number" min={50} max={99} value={evalOBThr} onChange={e => setEvalOBThr(parseInt(e.target.value) || 80)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">OS Thr</label>
-                    <input type="number" min={1} max={49} value={evalOSThr} onChange={e => setEvalOSThr(parseInt(e.target.value) || 20)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="slowstoch-eval-os"><input data-testid="slowstoch-eval-os" type="number" min={1} max={49} value={evalOSThr} onChange={e => setEvalOSThr(parseInt(e.target.value) || 20)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                 </>
               )}
               {/* Target % */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input type="number" step={0.5} min={0.5} value={+(targetReturn * 100).toFixed(4)} onChange={e => setTargetReturn((parseFloat(e.target.value) || 5) / 100)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" />
+                <Hinted id="slowstoch-eval-target"><input data-testid="slowstoch-eval-target" type="number" step={0.5} min={0.5} value={+(targetReturn * 100).toFixed(4)} onChange={e => setTargetReturn((parseFloat(e.target.value) || 5) / 100)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
               </div>
               {/* Hold */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input type="number" min={0} value={minHold} onChange={e => setMinHold(parseInt(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="slowstoch-eval-hold"><input data-testid="slowstoch-eval-hold" type="number" min={0} value={minHold} onChange={e => setMinHold(parseInt(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button
+                <Hinted id="slowstoch-eval-run"><button
                   data-testid="slowstoch-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleEvaluate}
                   disabled={evaluating}
                 >
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
             </div>
           </div>
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <button
+                <Hinted id="plot-on-charts-eval"><button
                   type="button"
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Combined baskets have no chartable series" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot on Charts
-                </button>
+                </button></Hinted>
               </div>
             )}
             <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} />
@@ -903,13 +897,13 @@ export default function SlowStochOptimizer() {
               <span className="text-muted-foreground">Mode:</span>
               <div className="flex rounded-md overflow-hidden border border-border">
                 {(["single", "universe", "pair", "pairCombo", "basket"] as const).map(m => (
-                  <button
-                    key={m} onClick={() => setMode(m)} disabled={running}
+                  <Hinted key={m} id={`slowstoch-mode-${m}`}><button
+                    onClick={() => setMode(m)} disabled={running}
                     data-testid={`slowstoch-mode-${m}`}
                     className={`px-2.5 py-1 text-xs ${mode === m ? "bg-primary text-primary-foreground" : "bg-card hover:bg-accent"}`}
                   >
                     {m === "single" ? "Single" : m === "universe" ? "Universe" : m === "pair" ? "Pair (A/B)" : m === "pairCombo" ? "Pair Combo" : "Basket"}
-                  </button>
+                  </button></Hinted>
                 ))}
               </div>
             </div>
@@ -929,12 +923,11 @@ export default function SlowStochOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                   <div className="flex gap-px" data-testid="slowstoch-basket-mode">
                     {(["stocks", "combined"] as const).map(m => (
-                      <button
-                        key={m} data-testid={`slowstoch-basket-mode-${m}`}
+                      <Hinted key={m} id={`slowstoch-basket-mode-${m}`}><button
+                        data-testid={`slowstoch-basket-mode-${m}`}
                         className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                         onClick={() => setBasketMode(m)} disabled={running}
-                        title={m === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}
-                      >{m === "stocks" ? "Stock by Stock" : "Combined"}</button>
+                      >{m === "stocks" ? "Stock by Stock" : "Combined"}</button></Hinted>
                     ))}
                   </div>
                 </div>
@@ -965,9 +958,9 @@ export default function SlowStochOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
                   <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="slow_stoch" label="" />
                 </div>
-                <Button size="sm" variant="outline" onClick={handleRefresh} disabled={refreshing || !selectedTicker} className="h-7 px-2 text-xs">
+                <Hinted id="slowstoch-refresh"><Button data-testid="slowstoch-refresh" size="sm" variant="outline" onClick={handleRefresh} disabled={refreshing || !selectedTicker} className="h-7 px-2 text-xs">
                   {refreshing ? "…" : "↻"}
-                </Button>
+                </Button></Hinted>
                 {fetchedAt && <span className="text-[10px] text-muted-foreground">{new Date(fetchedAt).toLocaleTimeString()}</span>}
               </div>
             )}
@@ -979,11 +972,12 @@ export default function SlowStochOptimizer() {
               <span className="text-muted-foreground">Signal:</span>
               <div className="flex rounded-md overflow-hidden border border-border">
                 {ALL_SIGNAL_KINDS.map(k => (
-                  <button key={k} onClick={() => setSignalKind(k)} title={SIGNAL_KIND_DESCRIPTIONS[k]}
+                  <Hinted key={k} id={`slowstoch-signal-${k}`}><button onClick={() => setSignalKind(k)} data-testid={`slowstoch-signal-${k}`}
                     className={`px-2.5 py-1 text-xs whitespace-nowrap ${signalKind === k ? "bg-primary text-primary-foreground" : "bg-card hover:bg-accent"}`}
-                  >{SIGNAL_KIND_LABELS[k]}</button>
+                  >{SIGNAL_KIND_LABELS[k]}</button></Hinted>
                 ))}
               </div>
+              <HintExplainer id="slowstoch-signal" />
             </div>
 
             {/* Grid */}
@@ -991,9 +985,9 @@ export default function SlowStochOptimizer() {
               <span className="text-muted-foreground">Grid:</span>
               <div className="flex rounded-md overflow-hidden border border-border">
                 {ALL_GRID_SIZES.map(g => (
-                  <button key={g} onClick={() => setGridSize(g)}
+                  <Hinted key={g} id={`slowstoch-grid-${g}`}><button onClick={() => setGridSize(g)} data-testid={`slowstoch-grid-${g}`}
                     className={`px-2.5 py-1 text-xs ${gridSize === g ? "bg-primary text-primary-foreground" : "bg-card hover:bg-accent"}`}
-                  >{GRID_SIZE_LABELS[g]}</button>
+                  >{GRID_SIZE_LABELS[g]}</button></Hinted>
                 ))}
               </div>
               <span className="text-[10px] text-muted-foreground ml-1">~{combosCount.toLocaleString()} combos</span>
@@ -1002,47 +996,48 @@ export default function SlowStochOptimizer() {
             {/* Target */}
             <div className="flex items-center gap-1">
               <span className="text-muted-foreground">Target:</span>
-              <select value={returnMode} onChange={e => setReturnMode(e.target.value as ReturnMode)} className="h-7 rounded-md bg-card border border-border px-1.5 text-xs">
+              <Hinted id="slowstoch-return-mode"><select data-testid="slowstoch-return-mode" value={returnMode} onChange={e => setReturnMode(e.target.value as ReturnMode)} className="h-7 rounded-md bg-card border border-border px-1.5 text-xs">
                 <option value="threshold">Threshold</option>
                 <option value="band">Band</option>
-              </select>
+              </select></Hinted>
+              <HintExplainer id="slowstoch-return-mode" />
               {returnMode === "threshold" ? (
-                <select value={targetReturn} onChange={e => setTargetReturn(parseFloat(e.target.value))} className="h-7 rounded-md bg-card border border-border px-1.5 text-xs">
+                <Hinted id="slowstoch-target"><select data-testid="slowstoch-target" value={targetReturn} onChange={e => setTargetReturn(parseFloat(e.target.value))} className="h-7 rounded-md bg-card border border-border px-1.5 text-xs">
                   {TARGET_RETURN_OPTIONS.map((o: any) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
+                </select></Hinted>
               ) : (
-                <select value={`${bandMin}-${bandMax}`} onChange={e => {
+                <Hinted id="slowstoch-band"><select data-testid="slowstoch-band" value={`${bandMin}-${bandMax}`} onChange={e => {
                   const found = RETURN_BAND_PRESETS.find((p: any) => `${p.band.minReturn}-${p.band.maxReturn}` === e.target.value);
                   if (found) { setBandMin(found.band.minReturn); setBandMax(found.band.maxReturn); }
                 }} className="h-7 rounded-md bg-card border border-border px-1.5 text-xs">
                   {RETURN_BAND_PRESETS.map((p: any) => <option key={p.label} value={`${p.band.minReturn}-${p.band.maxReturn}`}>{p.label}</option>)}
-                </select>
+                </select></Hinted>
               )}
             </div>
 
             {/* Min hold */}
             <div className="flex items-center gap-1">
               <span className="text-muted-foreground">Min hold:</span>
-              <input type="number" min={0} max={60} value={minHold} onChange={e => setMinHold(Math.max(0, Math.min(60, parseInt(e.target.value) || 0)))} className="h-7 w-12 rounded-md bg-card border border-border px-1.5 text-xs" />
+              <Hinted id="slowstoch-min-hold"><input data-testid="slowstoch-min-hold" type="number" min={0} max={60} value={minHold} onChange={e => setMinHold(Math.max(0, Math.min(60, parseInt(e.target.value) || 0)))} className="h-7 w-12 rounded-md bg-card border border-border px-1.5 text-xs" /></Hinted>
               <span className="text-[10px] text-muted-foreground">d</span>
             </div>
 
             {/* Run/Cancel + CSV */}
             <div className="ml-auto flex items-center gap-2">
               {running ? (
-                <Button onClick={handleCancel} size="sm" variant="destructive" className="h-7 px-3 text-xs">Cancel</Button>
+                <Hinted id="slowstoch-cancel"><Button data-testid="slowstoch-cancel" onClick={handleCancel} size="sm" variant="destructive" className="h-7 px-3 text-xs">Cancel</Button></Hinted>
               ) : (
-                <Button
+                <Hinted id="slowstoch-run"><Button
                   data-testid="slowstoch-run"
                   onClick={handleRun} size="sm"
                   disabled={mode === "single" ? !selectedTicker : mode === "pair" ? !pairTickerA || !pairTickerB || pairTickerA === pairTickerB : filteredTickers.length === 0}
                   className="h-7 px-3 text-xs"
-                >Run Optimizer</Button>
+                >Run Optimizer</Button></Hinted>
               )}
               {results.length > 0 && (
-                <Button onClick={handleExportCSV} size="sm" variant="outline" className="h-7 px-2 text-xs" title="Export results to CSV">
+                <Hinted id="slowstoch-export-csv"><Button data-testid="slowstoch-export-csv" onClick={handleExportCSV} size="sm" variant="outline" className="h-7 px-2 text-xs">
                   <Download className="w-3.5 h-3.5 mr-1" />CSV
-                </Button>
+                </Button></Hinted>
               )}
             </div>
           </div>
@@ -1063,15 +1058,16 @@ export default function SlowStochOptimizer() {
           {/* Filter + rank-by bar */}
           {results.length > 0 && (
             <div className="px-4 py-1.5 border-b border-border flex-shrink-0 text-xs flex items-center gap-2">
-              <input
+              <Hinted id="slowstoch-filter-text"><input
+                data-testid="slowstoch-filter-text"
                 type="text" placeholder="Filter ticker or name…" value={filterText}
                 onChange={e => setFilterText(e.target.value)}
                 className="h-7 w-56 rounded-md bg-card border border-border px-2 text-xs"
-              />
+              /></Hinted>
               <span className="text-muted-foreground">{filteredSortedResults.length} of {results.length} rows</span>
-              <div className="flex items-center gap-1" title="Firing now — Screen this config computes when each name last fired; without it the Live Signal arrow is used">
+              <div className="flex items-center gap-1">
                 <Filter className="w-3 h-3 text-muted-foreground" />
-                <select
+                <Hinted id="eval-firing-filter"><select
                   data-testid="eval-firing-filter"
                   value={firingFilter}
                   onChange={e => setFiringFilter(e.target.value as FiringFilter)}
@@ -1080,20 +1076,20 @@ export default function SlowStochOptimizer() {
                   <option value="all">All</option>
                   <option value="today">Fires today</option>
                   <option value="recent">Fired within N bars</option>
-                </select>
+                </select></Hinted>
                 {firingFilter === "recent" && (
-                  <input
+                  <Hinted id="eval-firing-bars"><input
                     type="number" min={0} max={252}
                     data-testid="eval-firing-bars"
                     value={firingBars}
                     onChange={e => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
                     className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
-                  />
+                  /></Hinted>
                 )}
                 {screenLabel && (
-                  <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                  <Hinted id="screen-config-label"><span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                     Screen: {screenLabel}
-                  </span>
+                  </span></Hinted>
                 )}
                 {screenLabel && lastScreen && (
                   <AlertMeButton
@@ -1124,13 +1120,13 @@ export default function SlowStochOptimizer() {
               </div>
               <div className="flex items-center gap-1 ml-auto">
                 <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                <select
+                <Hinted id="slowstoch-rank-by"><select
                   data-testid="slowstoch-rank-by"
                   value={rankBy} onChange={e => setRankBy(e.target.value)}
                   className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
                 >
                   {RANK_BY_OPTIONS.map((o: any) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
+                </select></Hinted>
               </div>
             </div>
           )}
@@ -1157,7 +1153,7 @@ export default function SlowStochOptimizer() {
                       ...horizons.map((h: any) => [`hit-${h.label}`, `${h.label} hit`, "text-right px-1.5"]),
                       ...horizons.map((h: any) => [`avg-${h.label}`, `${h.label} avg`, "text-right px-1.5"]),
                     ] as [string, string, string][]).map(([key, label, cls]) => (
-                      <th key={key} className={`${cls} py-1.5 cursor-pointer hover:bg-accent`} onClick={() => handleSort(key)}>
+                      <th key={key} className={`${cls} py-1.5 cursor-pointer hover:bg-accent`} onClick={() => handleSort(key)} data-testid={`slowstoch-col-${key}`} title={hintTitle(`slowstoch-col-${key.replace(/-.*$/, "")}`)}>
                         <span className="inline-flex items-center gap-0.5">
                           {label} {runSort.col === key && (runSort.dir === "asc" ? "▲" : "▼")}
                           <ColumnFilterButton cf={cfResults} columnKey={key} rows={baseResultRows} />
@@ -1186,22 +1182,20 @@ export default function SlowStochOptimizer() {
                     const firing = screenFiring.get(e.tr.ticker);
                     const actions = (
                       <div className="flex items-center gap-1 whitespace-nowrap" onClick={ev => ev.stopPropagation()}>
-                        <button
+                        <Hinted id="plot-on-charts-row"><button
                           type="button"
                           data-testid={`plot-on-charts-row-${e.tr.ticker}`}
                           disabled={!plottable}
                           onClick={() => plotRowOnCharts(e.tr, best.cfg)}
-                          title={plottable ? PLOT_TITLE : "Combined baskets have no chartable series"}
                           className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                        ><LineChart className="w-3 h-3" /> Plot</button>
-                        <button
+                        ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
+                        <Hinted id="screen-config-row"><button
                           type="button"
                           data-testid={`screen-config-row-${e.tr.ticker}`}
                           disabled={running}
                           onClick={() => screenConfig(best.cfg)}
-                          title={SCREEN_TITLE}
                           className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                        ><Filter className="w-3 h-3" /> Screen</button>
+                        ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                         {firing && (
                           <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
                             {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
@@ -1346,12 +1340,12 @@ function ExpandedDetail({ tr, horizons, useBand, priceContext, hitConditionsOpen
                   })}
                   <td className={`px-2 py-1 text-right tabular-nums ${profitFactorColor(maxPF)}`}>
                     {hasHC ? (
-                      <button
+                      <Hinted id="slowstoch-hc"><button
                         type="button"
+                        data-testid={`slowstoch-hc-${cfg.configKey}`}
                         onClick={() => toggleHitConditions(hitCondKey)}
                         className={`mr-2 px-1.5 py-0.5 rounded text-[9px] font-bold border align-middle ${isHCOpen ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}
-                        title="Profile what other indicators looked like at hit-bars vs miss-bars"
-                      >{isHCOpen ? "▾" : "▸"} HC</button>
+                      >{isHCOpen ? "▾" : "▸"} HC</button></Hinted>
                     ) : null}
                     {maxPF.toFixed(2)}
                   </td>

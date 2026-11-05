@@ -30,6 +30,11 @@ import { BasketPicker } from "@/components/BasketPicker";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/maCrossover";
+import { MA_LEG_TEXT, MA_GRID_SEARCH_HINT, MA_FIRING_FILTER_HINT } from "@/lib/hints/maCrossover";
+import { COL_CURRENT_SIGNAL, COL_BEST_CONFIG, COL_BEST_SIGNAL } from "@/lib/hints/optimizerCommon";
+import { hintText } from "@/lib/hints/types";
 import { Download } from "@/lib/icons";
 import { LineChart as LineChartIcon, Filter, ArrowRightLeft } from "lucide-react";
 import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
@@ -1622,20 +1627,20 @@ export default function MACrossoverOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">MA Cross</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="ma-view-optimize"><button
             data-testid="ma-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${viewMode === "optimize" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setViewMode("optimize")}
           >
             Optimize
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="ma-view-evaluate"><button
             data-testid="ma-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${viewMode === "evaluate" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
             onClick={() => setViewMode("evaluate")}
           >
             Evaluate
-          </button>
+          </button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {viewMode === "optimize" ? "Search MA parameter space by hit rate" : "Score one specific MA setup"}
@@ -1649,24 +1654,24 @@ export default function MACrossoverOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="ma-eval-mode-single"><button data-testid="ma-eval-mode-single"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "single" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setMode("single")}
                   >
                     Single
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="ma-eval-mode-pair"><button data-testid="ma-eval-mode-pair"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "pair" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setMode("pair")}
                   >
                     Pair
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="ma-eval-mode-basket"><button data-testid="ma-eval-mode-basket"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === "basket" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setMode("basket")}
                   >
                     Basket
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
               {mode === "basket" && (
@@ -1676,16 +1681,16 @@ export default function MACrossoverOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="ma-eval-basket-mode">
                       {["stocks", "combined"].map((t) => (
-                        <button
-                          key={t}
+                        <Hinted key={t} id={`ma-eval-basket-mode-${t}`}><button
+                         
                           data-testid={`ma-eval-basket-mode-${t}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                           onClick={() => setBasketMode(t)}
                           disabled={evaluating}
-                          title={t === "stocks" ? "Evaluate the first basket constituent" : "Evaluate a single synthetic series using the basket's weighting scheme"}
+                         
                         >
                           {t === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -1717,23 +1722,23 @@ export default function MACrossoverOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="ma-eval-side-long"><button data-testid="ma-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("long")}
                   >
                     Long
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="ma-eval-side-short"><button data-testid="ma-eval-side-short"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("short")}
                   >
                     Short
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
-                <select
+                <Hinted id="ma-signal-type"><select
                   data-testid="ma-signal-type"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
                   value={signalType}
@@ -1744,92 +1749,93 @@ export default function MACrossoverOptimizer() {
                   <option value="combo">Combo (A ∧ B)</option>
                   <option value="slope_curvature">Slope/Curvature</option>
                   <option value="indicator_cross">Indicator × MA</option>
-                </select>
+                </select></Hinted>
+                <HintExplainer id="ma-signal-type" />
               </div>
               <div
                 className="flex flex-col gap-0.5"
-                title="Frequency at which MAs and signals are computed. Forward-return horizons stay in BAR units of the chosen frequency."
               >
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Frequency</label>
                 <div className="flex gap-px">
                   {["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"].map((t) => (
-                    <button
-                      key={t}
+                    <Hinted key={t} id={`eval-frequency-${t}`}><button
+                     
                       data-testid={`eval-frequency-${t}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${frequency === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setFrequency(t as any)}
                       disabled={evaluating}
-                      title={FREQUENCY_TITLES[t]}
+                     
                     >
                       {FREQUENCY_LABELS[t]}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
               {signalType !== "combo" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">{signalType === "crossover" ? "Fast Type" : "MA Type"}</label>
-                  <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={maType} onChange={(e) => setMaType(e.target.value)}>
+                  <Hinted id="ma-eval-ma-type"><select data-testid="ma-eval-ma-type" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={maType} onChange={(e) => setMaType(e.target.value)}>
                     {MA_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
+                  <HintExplainer id="optimizer-ma-scope" />
                 </div>
               )}
               {signalType === "crossover" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slow Type</label>
-                  <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={evalSlowMaType} onChange={(e) => setEvalSlowMaType(e.target.value)}>
+                  <Hinted id="ma-eval-slow-ma-type"><select data-testid="ma-eval-slow-ma-type" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={evalSlowMaType} onChange={(e) => setEvalSlowMaType(e.target.value)}>
                     {MA_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
               )}
               {(maType === "FRAMA" || (signalType === "crossover" && evalSlowMaType === "FRAMA") || signalType === "combo" || signalType === "slope_curvature" || signalType === "indicator_cross") && (
                 <>
-                  <div className="flex flex-col gap-0.5" title="FRAMA fast constant (Pine FC). Default 1.">
+                  <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">FRAMA FC</label>
-                    <input data-testid="frama-fc-eval" type="number" min={1} max={200} value={framaFC} onChange={(e) => setFramaFC(Math.max(1, parseInt(e.target.value) || 1))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="frama-fc-eval"><input data-testid="frama-fc-eval" type="number" min={1} max={200} value={framaFC} onChange={(e) => setFramaFC(Math.max(1, parseInt(e.target.value) || 1))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
-                  <div className="flex flex-col gap-0.5" title="FRAMA slow constant (Pine SC). Default 198.">
+                  <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">FRAMA SC</label>
-                    <input data-testid="frama-sc-eval" type="number" min={2} max={500} value={framaSC} onChange={(e) => setFramaSC(Math.max(2, parseInt(e.target.value) || 198))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="frama-sc-eval"><input data-testid="frama-sc-eval" type="number" min={2} max={500} value={framaSC} onChange={(e) => setFramaSC(Math.max(2, parseInt(e.target.value) || 198))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                 </>
               )}
               {(maType === "T3" || (signalType === "crossover" && evalSlowMaType === "T3") || signalType === "combo" || signalType === "slope_curvature" || signalType === "indicator_cross") && (
-                <div className="flex flex-col gap-0.5" title="T3 volume factor (0..1). Tillson default 0.7. Higher = more responsive (DEMA-like), lower = smoother (EMA-like).">
+                <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">T3 VF</label>
-                  <input data-testid="t3-vf-eval" type="number" min={0} max={1} step={0.01} value={t3Vf} onChange={(e) => setT3Vf(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.7)))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                  <Hinted id="t3-vf-eval"><input data-testid="t3-vf-eval" type="number" min={0} max={1} step={0.01} value={t3Vf} onChange={(e) => setT3Vf(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.7)))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                 </div>
               )}
               {(maType === "ALMA" || (signalType === "crossover" && evalSlowMaType === "ALMA") || signalType === "combo" || signalType === "slope_curvature" || signalType === "indicator_cross") && (
                 <>
-                  <div className="flex flex-col gap-0.5" title="ALMA Gaussian peak position (0..1). TradingView default 0.85. Higher = more responsive to recent prices.">
+                  <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">ALMA Off</label>
-                    <input data-testid="alma-offset-eval" type="number" min={0} max={1} step={0.01} value={almaOffset} onChange={(e) => setAlmaOffset(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.85)))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="alma-offset-eval"><input data-testid="alma-offset-eval" type="number" min={0} max={1} step={0.01} value={almaOffset} onChange={(e) => setAlmaOffset(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.85)))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
-                  <div className="flex flex-col gap-0.5" title="ALMA Gaussian width. TradingView default 6. Higher = smoother, lower = sharper.">
+                  <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">ALMA Sig</label>
-                    <input data-testid="alma-sigma-eval" type="number" min={0.5} max={50} step={0.5} value={almaSigma} onChange={(e) => setAlmaSigma(Math.max(0.5, parseFloat(e.target.value) || 6))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                    <Hinted id="alma-sigma-eval"><input data-testid="alma-sigma-eval" type="number" min={0.5} max={50} step={0.5} value={almaSigma} onChange={(e) => setAlmaSigma(Math.max(0.5, parseFloat(e.target.value) || 6))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
                   </div>
                 </>
               )}
               {signalType !== "combo" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">{signalType === "crossover" ? "Fast Period" : "Period"}</label>
-                  <input type="number" min={2} max={400} value={evalFastPeriod} onChange={(e) => setEvalFastPeriod(parseInt(e.target.value) || 50)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" />
+                  <Hinted id="ma-eval-fast-period"><input data-testid="ma-eval-fast-period" type="number" min={2} max={400} value={evalFastPeriod} onChange={(e) => setEvalFastPeriod(parseInt(e.target.value) || 50)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
                 </div>
               )}
               {signalType === "crossover" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slow Period</label>
-                  <input type="number" min={3} max={400} value={evalSlowPeriod} onChange={(e) => setEvalSlowPeriod(parseInt(e.target.value) || 200)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" />
+                  <Hinted id="ma-eval-slow-period"><input data-testid="ma-eval-slow-period" type="number" min={3} max={400} value={evalSlowPeriod} onChange={(e) => setEvalSlowPeriod(parseInt(e.target.value) || 200)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
                 </div>
               )}
               {(signalType === "slope_curvature" || signalType === "indicator_cross") && (
@@ -1838,50 +1844,50 @@ export default function MACrossoverOptimizer() {
                     <>
                       <div className="flex flex-col gap-0.5">
                         <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Source</label>
-                        <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={indicatorSource} onChange={(e) => setIndicatorSource(e.target.value)}>
+                        <Hinted id="ma-eval-source"><select data-testid="ma-eval-source" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={indicatorSource} onChange={(e) => setIndicatorSource(e.target.value)}>
                           <option value="roc">ROC</option>
                           <option value="rsi">RSI</option>
                           <option value="momentum">Momentum</option>
                           <option value="price">Price</option>
-                        </select>
+                        </select></Hinted>
                       </div>
                       {indicatorSource !== "price" && (
                         <div className="flex flex-col gap-0.5">
                           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Src Period</label>
-                          <input type="number" min={1} max={200} value={indicatorSourcePeriod} onChange={(e) => setIndicatorSourcePeriod(Math.max(1, Math.min(200, parseInt(e.target.value) || 12)))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" />
+                          <Hinted id="ma-eval-source-period"><input data-testid="ma-eval-source-period" type="number" min={1} max={200} value={indicatorSourcePeriod} onChange={(e) => setIndicatorSourcePeriod(Math.max(1, Math.min(200, parseInt(e.target.value) || 12)))} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
                         </div>
                       )}
                     </>
                   )}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Family</label>
-                    <select className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={signalFamily} onChange={(e) => setSignalFamily(e.target.value)}>
+                    <Hinted id="ma-eval-family"><select data-testid="ma-eval-family" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={signalFamily} onChange={(e) => setSignalFamily(e.target.value)}>
                       <option value="price_cross">{signalType === "indicator_cross" ? "Ind × MA" : "Price Cross"}</option>
                       <option value="slope">Slope</option>
                       <option value="curvature">Curvature</option>
                       <option value="all">All</option>
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slope LB</label>
-                    <input type="number" min={2} max={50} value={slopeLookback} onChange={(e) => setSlopeLookback(parseInt(e.target.value) || 5)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" />
+                    <Hinted id="ma-eval-slope-lb"><input data-testid="ma-eval-slope-lb" type="number" min={2} max={50} value={slopeLookback} onChange={(e) => setSlopeLookback(parseInt(e.target.value) || 5)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
                   </div>
                 </>
               )}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target %</label>
-                <input type="number" step={0.5} min={0.5} value={+(targetReturn * 100).toFixed(4)} onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)} title="Hit-rate threshold in percent. 5 = 5%." className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" />
+                <Hinted id="ma-eval-target"><input data-testid="ma-eval-target" type="number" step={0.5} min={0.5} value={+(targetReturn * 100).toFixed(4)} onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Hold</label>
-                <input type="number" min={0} value={minHold} onChange={(e) => setMinHold(parseInt(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="ma-eval-hold"><input data-testid="ma-eval-hold" type="number" min={0} value={minHold} onChange={(e) => setMinHold(parseInt(e.target.value) || 0)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
               <div className="flex items-center gap-1">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {DATE_PRESETS.map((p: any) => (
-                    <button
-                      key={p.value}
+                    <Hinted key={p.value} id={`ma-date-preset-${p.value}`}><button
+                     
                       data-testid={`ma-date-preset-${p.value}`}
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === p.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                       onClick={() => {
@@ -1890,7 +1896,7 @@ export default function MACrossoverOptimizer() {
                       }}
                     >
                       {p.label}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
                 <DateInput
@@ -1915,26 +1921,26 @@ export default function MACrossoverOptimizer() {
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button data-testid="ma-eval-run" className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50" onClick={runEvaluate} disabled={evaluating}>
+                <Hinted id="ma-eval-run"><button data-testid="ma-eval-run" className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50" onClick={runEvaluate} disabled={evaluating}>
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button data-testid="ma-send-maslope" className="text-[10px] font-mono px-2 py-1 rounded border border-border text-muted-foreground hover:text-foreground disabled:opacity-40 flex items-center gap-1"
+                <Hinted id="ma-send-maslope" hint={slopeBlocker ? { does: slopeBlocker } : undefined}><button data-testid="ma-send-maslope" className="text-[10px] font-mono px-2 py-1 rounded border border-border text-muted-foreground hover:text-foreground disabled:opacity-40 flex items-center gap-1"
                   onClick={sendToMaSlope} disabled={!!slopeBlocker}
-                  title={slopeBlocker ?? `Open MA Slope's Deep Dive on ${slopeTicker} and select ${maType} ${evalFastPeriod}`}>
+                 >
                   <ArrowRightLeft className="w-3 h-3" /> Deep-dive in MA Slope
-                </button>
+                </button></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                <button
+                <Hinted id="plot-on-charts-eval" hint={evalPlotOk ? undefined : { does: evalPlotTitle }}><button
                   type="button"
                   data-testid="plot-on-charts-eval"
                   className={miniBtnCls}
                   disabled={!evalPlotOk || evaluating}
-                  title={evalPlotTitle}
+                 
                   onClick={() =>
                     !evalPlotStale && plotConfig(
                       evalPlotTicker,
@@ -1946,7 +1952,7 @@ export default function MACrossoverOptimizer() {
                   }
                 >
                   <LineChartIcon className="w-3 h-3" /> Plot on Charts
-                </button>
+                </button></Hinted>
               </div>
             </div>
             {signalType === "combo" && (
@@ -1991,7 +1997,7 @@ export default function MACrossoverOptimizer() {
                   {refreshedAt && (
                     <span className="text-[9px] font-mono text-muted-foreground">{Math.round((Date.now() - refreshedAt) / 6e4)}m ago</span>
                   )}
-                  <button
+                  <Hinted id="ma-refresh"><button data-testid="ma-refresh"
                     onClick={async () => {
                       const t = selectedTicker;
                       if (t) {
@@ -2006,11 +2012,11 @@ export default function MACrossoverOptimizer() {
                       }
                     }}
                     disabled={refreshing}
-                    title="Force refresh Yahoo price cache"
+                   
                     className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
                   >
                     {refreshing ? "…" : "↻"}
-                  </button>
+                  </button></Hinted>
                 </div>
                 <p className="text-[10px] text-muted-foreground mt-0.5">Test MA crossover &amp; price-cross-MA signals against forward returns</p>
               </div>
@@ -2018,63 +2024,63 @@ export default function MACrossoverOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
                 <div className="flex gap-px">
                   {["crossover", "price_cross", "combo", "slope_curvature", "indicator_cross"].map((t) => (
-                    <button
-                      key={t}
+                    <Hinted key={t} id={`signal-type-${t}`}><button
+                     
                       data-testid={`signal-type-${t}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalType === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setSignalType(t)}
                       disabled={running}
-                      title={t === "indicator_cross" ? "Apply an MA to an indicator (ROC, RSI, Momentum) instead of price. Detects indicator-vs-MA crossings plus slope/curvature of the MA-of-indicator." : undefined}
+                     
                     >
                       {t === "crossover" ? "MA Crossover" : t === "price_cross" ? "Price × MA" : t === "combo" ? "Combo" : t === "slope_curvature" ? "Slope/Curv" : "Indicator × MA"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
-              <div className="flex flex-col gap-0.5" title="Relative: subtract the peer-group median return at each horizon. Peer group = tickers sharing the chosen classification value.">
+              <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Basis</label>
                 <div className="flex gap-px">
                   {["absolute", "relative"].map((t) => (
-                    <button
-                      key={t}
+                    <Hinted key={t} id={`return-basis-${t}`}><button
+                     
                       data-testid={`return-basis-${t}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${returnBasis === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setReturnBasis(t as any)}
                       disabled={running}
                     >
                       {t === "absolute" ? "Absolute" : "Relative"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
               {returnBasis === "relative" && (
-                <div className="flex flex-col gap-0.5" title="Each ticker is compared to the median forward return of all tickers sharing its value at this classification level.">
+                <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Peer Level</label>
-                  <select data-testid="peer-level" className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1" value={visibleClassKey(peerLevel)} onChange={(e) => setPeerLevel(e.target.value)} disabled={running}>
+                  <Hinted id="peer-level"><select data-testid="peer-level" className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1" value={visibleClassKey(peerLevel)} onChange={(e) => setPeerLevel(e.target.value)} disabled={running}>
                     {getClassTaxonomy().isVisible("economy") && <option value="economy">{getClassTaxonomy().label("economy")}</option>}
                     {getClassTaxonomy().isVisible("sector") && <option value="sector">{getClassTaxonomy().label("sector")}</option>}
                     {getClassTaxonomy().isVisible("subsector") && <option value="subsector">{getClassTaxonomy().label("subsector")}</option>}
                     {getClassTaxonomy().isVisible("industryGroup") && <option value="industryGroup">{getClassTaxonomy().label("industryGroup")}</option>}
                     {getClassTaxonomy().isVisible("industry") && <option value="industry">{getClassTaxonomy().label("industry")}</option>}
                     {getClassTaxonomy().isVisible("subindustry") && <option value="subindustry">{getClassTaxonomy().label("subindustry")}</option>}
-                  </select>
+                  </select></Hinted>
                 </div>
               )}
               {signalType === "indicator_cross" && (
                 <>
-                  <div className="flex flex-col gap-0.5" title="Series to feed into the MA. ROC = pct change over N bars. RSI = Wilder's RSI. Momentum = price[i] - price[i-N]. Price = same as Price × MA mode.">
+                  <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Source</label>
-                    <select data-testid="indicator-source" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={indicatorSource} onChange={(e) => setIndicatorSource(e.target.value)} disabled={running}>
+                    <Hinted id="indicator-source"><select data-testid="indicator-source" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={indicatorSource} onChange={(e) => setIndicatorSource(e.target.value)} disabled={running}>
                       <option value="roc">ROC</option>
                       <option value="rsi">RSI</option>
                       <option value="momentum">Momentum</option>
                       <option value="price">Price</option>
-                    </select>
+                    </select></Hinted>
                   </div>
                   {indicatorSource !== "price" && (
-                    <div className="flex flex-col gap-0.5" title="Indicator lookback period (in current-frequency bars).">
+                    <div className="flex flex-col gap-0.5">
                       <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Src Period</label>
-                      <input type="number" min={1} max={200} step={1} data-testid="indicator-source-period" className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-14" value={indicatorSourcePeriod} onChange={(e) => setIndicatorSourcePeriod(Math.max(1, Math.min(200, Number(e.target.value) || 1)))} disabled={running} />
+                      <Hinted id="indicator-source-period"><input type="number" min={1} max={200} step={1} data-testid="indicator-source-period" className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-14" value={indicatorSourcePeriod} onChange={(e) => setIndicatorSourcePeriod(Math.max(1, Math.min(200, Number(e.target.value) || 1)))} disabled={running} /></Hinted>
                     </div>
                   )}
                 </>
@@ -2085,64 +2091,65 @@ export default function MACrossoverOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Family</label>
                     <div className="flex gap-px">
                       {["price_cross", "slope", "curvature", "all"].map((t) => (
-                        <button
-                          key={t}
+                        <Hinted key={t} id={`signal-family-${t}`}><button
+                         
                           data-testid={`signal-family-${t}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalFamily === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                           onClick={() => setSignalFamily(t)}
                           disabled={running}
-                          title={t === "price_cross" && signalType === "indicator_cross" ? "Indicator vs MA-of-indicator crossings" : FAMILY_DESCRIPTIONS[t]}
+                         
                         >
                           {t === "price_cross" ? (signalType === "indicator_cross" ? "Ind × MA" : "Px × MA") : FAMILY_LABELS[t]}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Slope lookback in bars (matches selected frequency). Slope = (MA[i] / MA[i−L]) − 1">
+                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Slope LB
                     </label>
-                    <input type="number" min={1} max={100} step={1} data-testid="slope-lookback" className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-12" value={slopeLookback} onChange={(e) => setSlopeLookback(Math.max(1, Math.min(100, Number(e.target.value) || 1)))} disabled={running} title={`Slope lookback: ${slopeLookback} ${frequency === "weekly" ? "weekly" : "daily"} bars`} />
+                    <Hinted id="slope-lookback"><input type="number" min={1} max={100} step={1} data-testid="slope-lookback" className="text-xs font-mono bg-background border border-border rounded px-1.5 py-1 w-12" value={slopeLookback} onChange={(e) => setSlopeLookback(Math.max(1, Math.min(100, Number(e.target.value) || 1)))} disabled={running} /></Hinted>
                   </div>
                 </>
               )}
-              <div className="flex flex-col gap-0.5" title="Run Optimizer scope. 'All' scans every MA type with mixed fast/slow combinations. Picking a single type restricts the search to that one MA only — useful for finding the best setup for a specific MA.">
+              <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">MA Scope</label>
-                <select data-testid="optimizer-ma-scope" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={optimizerMaScope} onChange={(e) => setOptimizerMaScope(e.target.value)} disabled={running}>
+                <Hinted id="optimizer-ma-scope"><select data-testid="optimizer-ma-scope" className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground" value={optimizerMaScope} onChange={(e) => setOptimizerMaScope(e.target.value)} disabled={running}>
                   <option value="all">All (mixed)</option>
                   {MA_TYPES.map((t) => (
                     <option key={t} value={t}>
                       {t} only
                     </option>
                   ))}
-                </select>
+                </select></Hinted>
+                <HintExplainer id="optimizer-ma-scope" />
               </div>
-              <div className="flex flex-col gap-0.5" title="FRAMA fast constant (Pine FC). Default 1. Lower = more responsive when market trends.">
+              <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">FRAMA FC</label>
-                <input data-testid="frama-fc" type="number" min={1} max={200} step={1} value={framaFC} onChange={(e) => setFramaFC(Math.max(1, parseInt(e.target.value) || 1))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="frama-fc"><input data-testid="frama-fc" type="number" min={1} max={200} step={1} value={framaFC} onChange={(e) => setFramaFC(Math.max(1, parseInt(e.target.value) || 1))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
-              <div className="flex flex-col gap-0.5" title="FRAMA slow constant (Pine SC). Default 198. Higher = more smoothing when market is choppy.">
+              <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">FRAMA SC</label>
-                <input data-testid="frama-sc" type="number" min={2} max={500} step={1} value={framaSC} onChange={(e) => setFramaSC(Math.max(2, parseInt(e.target.value) || 198))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="frama-sc"><input data-testid="frama-sc" type="number" min={2} max={500} step={1} value={framaSC} onChange={(e) => setFramaSC(Math.max(2, parseInt(e.target.value) || 198))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
-              <div className="flex flex-col gap-0.5" title="T3 volume factor (0..1). Tillson default 0.7. Higher = more responsive (DEMA-like), lower = smoother (EMA-like).">
+              <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">T3 VF</label>
-                <input data-testid="t3-vf" type="number" min={0} max={1} step={0.01} value={t3Vf} onChange={(e) => setT3Vf(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.7)))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="t3-vf"><input data-testid="t3-vf" type="number" min={0} max={1} step={0.01} value={t3Vf} onChange={(e) => setT3Vf(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.7)))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
-              <div className="flex flex-col gap-0.5" title="ALMA Gaussian peak position (0..1). TradingView default 0.85. Higher = more responsive to recent prices, lower = smoother.">
+              <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">ALMA Off</label>
-                <input data-testid="alma-offset" type="number" min={0} max={1} step={0.01} value={almaOffset} onChange={(e) => setAlmaOffset(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.85)))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="alma-offset"><input data-testid="alma-offset" type="number" min={0} max={1} step={0.01} value={almaOffset} onChange={(e) => setAlmaOffset(Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.85)))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
-              <div className="flex flex-col gap-0.5" title="ALMA Gaussian width. TradingView default 6. Larger = wider/smoother, smaller = tighter/sharper.">
+              <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">ALMA Sig</label>
-                <input data-testid="alma-sigma" type="number" min={0.5} max={50} step={0.5} value={almaSigma} onChange={(e) => setAlmaSigma(Math.max(0.5, parseFloat(e.target.value) || 6))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" />
+                <Hinted id="alma-sigma"><input data-testid="alma-sigma" type="number" min={0.5} max={50} step={0.5} value={almaSigma} onChange={(e) => setAlmaSigma(Math.max(0.5, parseFloat(e.target.value) || 6))} disabled={running} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]" /></Hinted>
               </div>
               <div className="flex items-center gap-1">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">DATE RANGE</label>
                 <div className="flex items-center gap-0.5">
                   {DATE_PRESETS.map((p: any) => (
-                    <button
-                      key={p.value}
+                    <Hinted key={p.value} id={`ma-date-preset-${p.value}`}><button
+                     
                       data-testid={`ma-date-preset-${p.value}`}
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${datePreset === p.value ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border hover:text-foreground"}`}
                       onClick={() => {
@@ -2151,7 +2158,7 @@ export default function MACrossoverOptimizer() {
                       }}
                     >
                       {p.label}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
                 <DateInput data-testid="ma-date-start" value={dateRange.start} onChange={(v) => { setDatePreset("custom"); setDateRange({ ...dateRange, start: v }); }} className="h-6 w-[130px] text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" />
@@ -2168,33 +2175,33 @@ export default function MACrossoverOptimizer() {
                       <div key={t} className="flex flex-col gap-0.5 border border-border rounded px-2 py-1 bg-background/40">
                         <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Leg {t}</label>
                         <div className="flex items-center gap-1 flex-wrap">
-                          <select data-testid={tid("kind")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={leg.kind} onChange={(e) => setLeg({ ...leg, kind: e.target.value as any })} disabled={running}>
+                          <Hinted id={tid("kind")} hint={MA_LEG_TEXT.kind}><select data-testid={tid("kind")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={leg.kind} onChange={(e) => setLeg({ ...leg, kind: e.target.value as any })} disabled={running}>
                             <option value="price_cross">Px vs MA</option>
                             <option value="ma_cross">MA vs MA</option>
-                          </select>
-                          <select data-testid={tid("polarity")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={leg.polarity} onChange={(e) => setLeg({ ...leg, polarity: e.target.value as any })} disabled={running} title="For Px vs MA: price above/below MA. For MA vs MA: fast MA above/below slow MA.">
+                          </select></Hinted>
+                          <Hinted id={tid("polarity")} hint={MA_LEG_TEXT.polarity}><select data-testid={tid("polarity")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={leg.polarity} onChange={(e) => setLeg({ ...leg, polarity: e.target.value as any })} disabled={running}>
                             <option value="above">above</option>
                             <option value="below">below</option>
-                          </select>
-                          <select data-testid={tid("ma-type")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={leg.maType} onChange={(e) => setLeg({ ...leg, maType: e.target.value })} disabled={running} title={leg.kind === "ma_cross" ? "Fast MA type" : "MA type"}>
+                          </select></Hinted>
+                          <Hinted id={tid("ma-type")} hint={MA_LEG_TEXT.maType}><select data-testid={tid("ma-type")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={leg.maType} onChange={(e) => setLeg({ ...leg, maType: e.target.value })} disabled={running}>
                             {MA_TYPES.map((w) => (
                               <option key={w} value={w}>
                                 {w}
                               </option>
                             ))}
-                          </select>
-                          <input type="number" min="2" max="400" step="1" data-testid={tid("fast")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 w-12" value={leg.fastPeriod} onChange={(e) => setLeg({ ...leg, fastPeriod: Math.max(2, Math.min(400, Math.floor(Number(e.target.value) || 0))) })} disabled={running} title="Fast period (or single MA period for Px vs MA)" />
+                          </select></Hinted>
+                          <Hinted id={tid("fast")} hint={MA_LEG_TEXT.fast}><input type="number" min="2" max="400" step="1" data-testid={tid("fast")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 w-12" value={leg.fastPeriod} onChange={(e) => setLeg({ ...leg, fastPeriod: Math.max(2, Math.min(400, Math.floor(Number(e.target.value) || 0))) })} disabled={running} /></Hinted>
                           {leg.kind === "ma_cross" && (
                             <>
                               <span className="text-[10px] font-mono text-muted-foreground px-0.5">vs</span>
-                              <select data-testid={tid("slow-ma-type")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={legSlowMaType(leg)} onChange={(e) => setLeg({ ...leg, slowMaType: e.target.value })} disabled={running} title="Slow MA type — can differ from fast MA type">
+                              <Hinted id={tid("slow-ma-type")} hint={MA_LEG_TEXT.slowMaType}><select data-testid={tid("slow-ma-type")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5" value={legSlowMaType(leg)} onChange={(e) => setLeg({ ...leg, slowMaType: e.target.value })} disabled={running}>
                                 {MA_TYPES.map((w) => (
                                   <option key={w} value={w}>
                                     {w}
                                   </option>
                                 ))}
-                              </select>
-                              <input type="number" min="2" max="400" step="1" data-testid={tid("slow")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 w-12" value={leg.slowPeriod} onChange={(e) => setLeg({ ...leg, slowPeriod: Math.max(2, Math.min(400, Math.floor(Number(e.target.value) || 0))) })} disabled={running} title="Slow period" />
+                              </select></Hinted>
+                              <Hinted id={tid("slow")} hint={MA_LEG_TEXT.slow}><input type="number" min="2" max="400" step="1" data-testid={tid("slow")} className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 w-12" value={leg.slowPeriod} onChange={(e) => setLeg({ ...leg, slowPeriod: Math.max(2, Math.min(400, Math.floor(Number(e.target.value) || 0))) })} disabled={running} /></Hinted>
                             </>
                           )}
                         </div>
@@ -2210,15 +2217,15 @@ export default function MACrossoverOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mode</label>
                 <div className="flex gap-px">
                   {["single", "universe", "pair", "pairCombo", "basket"].map((t) => (
-                    <button
-                      key={t}
+                    <Hinted key={t} id={`optimizer-mode-${t}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setMode(t)}
                       disabled={running}
                       data-testid={`optimizer-mode-${t}`}
                     >
                       {t === "single" ? "Single Ticker" : t === "universe" ? "Universe" : t === "pair" ? "Pair (A/B)" : t === "pairCombo" ? "Pair Combo" : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -2265,16 +2272,16 @@ export default function MACrossoverOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="ma-basket-mode">
                       {["stocks", "combined"].map((t) => (
-                        <button
-                          key={t}
+                        <Hinted key={t} id={`ma-basket-mode-${t}`}><button
+                         
                           data-testid={`ma-basket-mode-${t}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${basketMode === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                           onClick={() => setBasketMode(t)}
                           disabled={running}
-                          title={t === "stocks" ? "Run optimizer on each basket constituent separately" : "Run optimizer on a single synthetic series using the basket's weighting scheme"}
+                         
                         >
                           {t === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -2284,33 +2291,34 @@ export default function MACrossoverOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Measure</label>
                 <div className="flex gap-px">
                   {["threshold", "band"].map((t) => (
-                    <button
-                      key={t}
+                    <Hinted key={t} id={`ma-return-mode-${t}`}><button
+                     
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${returnMode === t ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setReturnMode(t as any)}
                       disabled={running}
+                      data-testid={`ma-return-mode-${t}`}
                     >
                       {t === "threshold" ? "Threshold" : "Band"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
               {returnMode === "threshold" ? (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Target</label>
-                  <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]" value={targetReturn} onChange={(e) => setTargetReturn(Number(e.target.value))} disabled={running}>
+                  <Hinted id="ma-target"><select data-testid="ma-target" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[70px]" value={targetReturn} onChange={(e) => setTargetReturn(Number(e.target.value))} disabled={running}>
                     {TARGET_THRESHOLDS.map((t) => (
                       <option key={t.value} value={t.value}>
                         {t.label}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
               ) : (
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
-                    <select
+                    <Hinted id="ma-band"><select data-testid="ma-band"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[80px]"
                       value={`${bandMin}-${bandMax}`}
                       onChange={(e) => {
@@ -2325,52 +2333,52 @@ export default function MACrossoverOptimizer() {
                           {p.label}
                         </option>
                       ))}
-                    </select>
+                    </select></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Min %</label>
-                    <input type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMin * 100)} onChange={(e) => setBandMin(Number(e.target.value) / 100)} disabled={running} />
+                    <Hinted id="ma-band-min"><input data-testid="ma-band-min" type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMin * 100)} onChange={(e) => setBandMin(Number(e.target.value) / 100)} disabled={running} /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max %</label>
-                    <input type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMax * 100)} onChange={(e) => setBandMax(Number(e.target.value) / 100)} disabled={running} />
+                    <Hinted id="ma-band-max"><input data-testid="ma-band-max" type="number" step="1" min="0" max="100" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={Math.round(bandMax * 100)} onChange={(e) => setBandMax(Number(e.target.value) / 100)} disabled={running} /></Hinted>
                   </div>
                 </>
               )}
               <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Minimum holding period in trading days. Hit/peak/trough detection ignores the first N days, and new signals are suppressed during the hold window. 0 = off.">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Min Hold
                 </label>
-                <input type="number" step="1" min="0" max="126" data-testid="min-hold" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={minHold} onChange={(e) => setMinHold(Math.max(0, Math.min(126, Math.floor(Number(e.target.value) || 0))))} disabled={running} title="Trading days. Forces hold for at least N days before counting hits and before allowing a new signal." />
+                <Hinted id="min-hold"><input type="number" step="1" min="0" max="126" data-testid="min-hold" className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-14" value={minHold} onChange={(e) => setMinHold(Math.max(0, Math.min(126, Math.floor(Number(e.target.value) || 0))))} disabled={running} /></Hinted>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
-                  <button className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500" onClick={() => { abortRef.current = true; }}>
+                  <Hinted id="ma-cancel"><button data-testid="ma-cancel" className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500" onClick={() => { abortRef.current = true; }}>
                     Cancel ({progress.current}/{progress.total})
-                  </button>
+                  </button></Hinted>
                 ) : (
-                  <button
+                  <Hinted id="ma-cross-run"><button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimizer}
                     data-testid="ma-cross-run"
-                    title={signalType === "combo" ? "Test the specific Leg A + Leg B combo configured in the header against every ticker. Output: per-ticker hit rate for THIS one combo." : "Sweep the full MA-type × period parameter space and rank results by hit rate."}
+                   
                   >
                     {signalType === "combo" ? "Test Combo" : "Run Optimizer"}
-                  </button>
+                  </button></Hinted>
                 )}
               </div>
               {signalType === "combo" && !running && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
-                  <button
+                  <Hinted id="grid-search-btn" hint={MA_GRID_SEARCH_HINT}><button
                     data-testid="grid-search-btn"
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-500"
                     onClick={runGridSearch}
-                    title={`Brute-force search ${GRID_TOTAL_COMBOS} combo variations per ticker and rank them by hit rate. Searches: ${MA_TYPES.length} Leg A types × ${GRID_PX_PERIODS.length} Px periods × ${MA_TYPES.length} Leg B fast types × ${MA_TYPES.length} Leg B slow types × ${GRID_FAST_SLOW_PAIRS.length} fast/slow pairs. Fast and slow MAs can differ. Each combo evaluated for both bull and bear. Use this to discover the best combo per ticker; use "Test Combo" to backtest one chosen combo across all tickers.`}
+                   
                   >
                     Find Best Combo ({GRID_TOTAL_COMBOS})
-                  </button>
+                  </button></Hinted>
                 </div>
               )}
             </div>
@@ -2412,7 +2420,7 @@ export default function MACrossoverOptimizer() {
                     setGridShortSort((q) => (q.col === col ? { col, dir: q.dir === "desc" ? "asc" : "desc" } : { col, dir: col === "legA" || col === "legB" || col === "side" ? "asc" : "desc" }));
                   return (
                     <div key={t.ticker} className="mb-3 border border-border rounded overflow-hidden">
-                      <button className="w-full flex items-start justify-between px-3 py-2 bg-card hover:bg-accent text-left" onClick={() => setExpandedGridTicker(open ? null : t.ticker)} data-testid={`grid-row-${t.ticker}`}>
+                      <Hinted id={`grid-row-${t.ticker}`}><button className="w-full flex items-start justify-between px-3 py-2 bg-card hover:bg-accent text-left" onClick={() => setExpandedGridTicker(open ? null : t.ticker)} data-testid={`grid-row-${t.ticker}`}>
                         <div className="flex flex-col gap-1">
                           <div className="flex items-center gap-3">
                             <span className="text-xs font-bold font-mono text-foreground w-16">{t.ticker}</span>
@@ -2442,7 +2450,7 @@ export default function MACrossoverOptimizer() {
                         <span className="text-[10px] font-mono text-muted-foreground self-center">
                           {open ? "▾" : "▸"} L:{longRows.length} S:{shortRows.length}
                         </span>
-                      </button>
+                      </button></Hinted>
                       {open && (
                         <div className="overflow-x-auto bg-background">
                           {bullAll.length > 0 && (
@@ -2455,16 +2463,16 @@ export default function MACrossoverOptimizer() {
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium">#</th>
-                                    <th className={longHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => longClick("side")} data-testid={`sort-grid-long-${t.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{longArrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullAll} /></span></th>
-                                    <th className={longHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legA")} data-testid={`sort-grid-long-${t.ticker}-legA`}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){longArrow("legA")}<ColumnFilterButton cf={cfGridLong} columnKey="legA" rows={bullAll} /></span></th>
-                                    <th className={longHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legB")} data-testid={`sort-grid-long-${t.ticker}-legB`}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){longArrow("legB")}<ColumnFilterButton cf={cfGridLong} columnKey="legB" rows={bullAll} /></span></th>
-                                    <th className={longHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => longClick("signals")} data-testid={`sort-grid-long-${t.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{longArrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullAll} /></span></th>
-                                    <th className={longHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-1M")} data-testid={`sort-grid-long-${t.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{longArrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-3M")} data-testid={`sort-grid-long-${t.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{longArrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-6M")} data-testid={`sort-grid-long-${t.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{longArrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("avg-3M")} data-testid={`sort-grid-long-${t.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{longArrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("pf-3M")} data-testid={`sort-grid-long-${t.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{longArrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => longClick("score")} data-testid={`sort-grid-long-${t.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{longArrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullAll} /></span></th>
+                                    <th className={longHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => longClick("side")} data-testid={`sort-grid-long-${t.ticker}-side`} title={hintTitle("sort-grid-long-side")}><span className="inline-flex items-center gap-0.5">Side{longArrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullAll} /></span></th>
+                                    <th className={longHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legA")} data-testid={`sort-grid-long-${t.ticker}-legA`} title={hintTitle("sort-grid-long-legA")}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){longArrow("legA")}<ColumnFilterButton cf={cfGridLong} columnKey="legA" rows={bullAll} /></span></th>
+                                    <th className={longHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legB")} data-testid={`sort-grid-long-${t.ticker}-legB`} title={hintTitle("sort-grid-long-legB")}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){longArrow("legB")}<ColumnFilterButton cf={cfGridLong} columnKey="legB" rows={bullAll} /></span></th>
+                                    <th className={longHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => longClick("signals")} data-testid={`sort-grid-long-${t.ticker}-signals`} title={hintTitle("sort-grid-long-signals")}><span className="inline-flex items-center gap-0.5">Signals{longArrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-1M")} data-testid={`sort-grid-long-${t.ticker}-hit-1M`} title={hintTitle("sort-grid-long-hit-1M")}><span className="inline-flex items-center gap-0.5">Hit 1M{longArrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-3M")} data-testid={`sort-grid-long-${t.ticker}-hit-3M`} title={hintTitle("sort-grid-long-hit-3M")}><span className="inline-flex items-center gap-0.5">Hit 3M{longArrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-6M")} data-testid={`sort-grid-long-${t.ticker}-hit-6M`} title={hintTitle("sort-grid-long-hit-6M")}><span className="inline-flex items-center gap-0.5">Hit 6M{longArrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("avg-3M")} data-testid={`sort-grid-long-${t.ticker}-avg-3M`} title={hintTitle("sort-grid-long-avg-3M")}><span className="inline-flex items-center gap-0.5">Avg 3M{longArrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("pf-3M")} data-testid={`sort-grid-long-${t.ticker}-pf-3M`} title={hintTitle("sort-grid-long-pf-3M")}><span className="inline-flex items-center gap-0.5">PF 3M{longArrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => longClick("score")} data-testid={`sort-grid-long-${t.ticker}-score`} title={hintTitle("sort-grid-long-score")}><span className="inline-flex items-center gap-0.5">Score{longArrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullAll} /></span></th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -2505,16 +2513,16 @@ export default function MACrossoverOptimizer() {
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium">#</th>
-                                    <th className={shortHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("side")} data-testid={`sort-grid-short-${t.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{shortArrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legA")} data-testid={`sort-grid-short-${t.ticker}-legA`}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){shortArrow("legA")}<ColumnFilterButton cf={cfGridShort} columnKey="legA" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legB")} data-testid={`sort-grid-short-${t.ticker}-legB`}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){shortArrow("legB")}<ColumnFilterButton cf={cfGridShort} columnKey="legB" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("signals")} data-testid={`sort-grid-short-${t.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{shortArrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-1M")} data-testid={`sort-grid-short-${t.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{shortArrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-3M")} data-testid={`sort-grid-short-${t.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{shortArrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-6M")} data-testid={`sort-grid-short-${t.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{shortArrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("avg-3M")} data-testid={`sort-grid-short-${t.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{shortArrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("pf-3M")} data-testid={`sort-grid-short-${t.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{shortArrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("score")} data-testid={`sort-grid-short-${t.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{shortArrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("side")} data-testid={`sort-grid-short-${t.ticker}-side`} title={hintTitle("sort-grid-short-side")}><span className="inline-flex items-center gap-0.5">Side{shortArrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legA")} data-testid={`sort-grid-short-${t.ticker}-legA`} title={hintTitle("sort-grid-short-legA")}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){shortArrow("legA")}<ColumnFilterButton cf={cfGridShort} columnKey="legA" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legB")} data-testid={`sort-grid-short-${t.ticker}-legB`} title={hintTitle("sort-grid-short-legB")}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){shortArrow("legB")}<ColumnFilterButton cf={cfGridShort} columnKey="legB" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("signals")} data-testid={`sort-grid-short-${t.ticker}-signals`} title={hintTitle("sort-grid-short-signals")}><span className="inline-flex items-center gap-0.5">Signals{shortArrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-1M")} data-testid={`sort-grid-short-${t.ticker}-hit-1M`} title={hintTitle("sort-grid-short-hit-1M")}><span className="inline-flex items-center gap-0.5">Hit 1M{shortArrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-3M")} data-testid={`sort-grid-short-${t.ticker}-hit-3M`} title={hintTitle("sort-grid-short-hit-3M")}><span className="inline-flex items-center gap-0.5">Hit 3M{shortArrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-6M")} data-testid={`sort-grid-short-${t.ticker}-hit-6M`} title={hintTitle("sort-grid-short-hit-6M")}><span className="inline-flex items-center gap-0.5">Hit 6M{shortArrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("avg-3M")} data-testid={`sort-grid-short-${t.ticker}-avg-3M`} title={hintTitle("sort-grid-short-avg-3M")}><span className="inline-flex items-center gap-0.5">Avg 3M{shortArrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("pf-3M")} data-testid={`sort-grid-short-${t.ticker}-pf-3M`} title={hintTitle("sort-grid-short-pf-3M")}><span className="inline-flex items-center gap-0.5">PF 3M{shortArrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("score")} data-testid={`sort-grid-short-${t.ticker}-score`} title={hintTitle("sort-grid-short-score")}><span className="inline-flex items-center gap-0.5">Score{shortArrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearAll} /></span></th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -2547,14 +2555,14 @@ export default function MACrossoverOptimizer() {
                           )}
                           <div className="px-2 py-2 flex justify-end gap-2">
                             {topLong && (
-                              <button className="text-[10px] font-mono px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { setLegA(topLong.legA); setLegB(topLong.legB); }} data-testid={`apply-top-long-${t.ticker}`}>
+                              <Hinted id={`apply-top-long-${t.ticker}`}><button className="text-[10px] font-mono px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { setLegA(topLong.legA); setLegB(topLong.legB); }} data-testid={`apply-top-long-${t.ticker}`}>
                                 Apply Top Long
-                              </button>
+                              </button></Hinted>
                             )}
                             {topShort && (
-                              <button className="text-[10px] font-mono px-2 py-1 rounded bg-red-600 text-white hover:bg-red-700" onClick={() => { setLegA(topShort.legA); setLegB(topShort.legB); }} data-testid={`apply-top-short-${t.ticker}`}>
+                              <Hinted id={`apply-top-short-${t.ticker}`}><button className="text-[10px] font-mono px-2 py-1 rounded bg-red-600 text-white hover:bg-red-700" onClick={() => { setLegA(topShort.legA); setLegB(topShort.legB); }} data-testid={`apply-top-short-${t.ticker}`}>
                                 Apply Top Short
-                              </button>
+                              </button></Hinted>
                             )}
                           </div>
                         </div>
@@ -2593,7 +2601,7 @@ export default function MACrossoverOptimizer() {
                       </span>
                       <label className="ml-auto flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
                         Firing now
-                        <select
+                        <Hinted id="eval-firing-filter" hint={MA_FIRING_FILTER_HINT}><select
                           data-testid="eval-firing-filter"
                           className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 text-foreground"
                           value={firingFilter}
@@ -2602,7 +2610,7 @@ export default function MACrossoverOptimizer() {
                           <option value="all">all</option>
                           <option value="fresh">firing now</option>
                           <option value="state">in direction (state)</option>
-                        </select>
+                        </select></Hinted>
                       </label>
                       <span className="text-[10px] font-mono text-muted-foreground" data-testid="ma-screen-count">
                         {shownScreenRows.length} / {results.length}
@@ -2633,9 +2641,9 @@ export default function MACrossoverOptimizer() {
                         }}
                         testIdPrefix="ma-screen-alert"
                       />
-                      <button type="button" className={miniBtnCls} onClick={() => setScreenCfg(null)} data-testid="ma-screen-clear">
+                      <Hinted id="ma-screen-clear"><button type="button" className={miniBtnCls} onClick={() => setScreenCfg(null)} data-testid="ma-screen-clear">
                         Clear
-                      </button>
+                      </button></Hinted>
                     </div>
                     {screenRows.length === 0 ? (
                       <div className="text-[10px] font-mono text-muted-foreground px-1 py-1">
@@ -2673,16 +2681,16 @@ export default function MACrossoverOptimizer() {
                                   <td className={`text-center px-2 py-1 tabular-nums ${(rawVal ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>{val ?? "–"}</td>
                                   <td className="px-2 py-1 text-muted-foreground tabular-nums whitespace-nowrap">{detail ?? ""}</td>
                                   <td className="text-right px-2 py-1 whitespace-nowrap">
-                                    <button
+                                    <Hinted id={`plot-on-charts-screen-${r.tr.ticker}`} hint={rowPlotTitle(r.tr.ticker, screenCfg.config) === PLOT_TITLE ? undefined : { does: rowPlotTitle(r.tr.ticker, screenCfg.config) }}><button
                                       type="button"
                                       className={miniBtnCls}
                                       data-testid={`plot-on-charts-screen-${r.tr.ticker}`}
                                       disabled={!plotOkTicker(r.tr.ticker) || maCrossHandoff(screenCfg.config, handoffCtx).indicators.length === 0}
-                                      title={rowPlotTitle(r.tr.ticker, screenCfg.config)}
+                                     
                                       onClick={() => plotConfig(r.tr.ticker, screenCfg.config)}
                                     >
                                       <LineChartIcon className="w-3 h-3" /> Plot
-                                    </button>
+                                    </button></Hinted>
                                   </td>
                                 </tr>
                               );
@@ -2700,33 +2708,33 @@ export default function MACrossoverOptimizer() {
                     {returnBasis === "relative" ? ` — vs ${peerLevel} median` : ""}
                   </h3>
                   <div className="flex items-center gap-1">
-                    <input
+                    <Hinted id="input-results-filter"><input
                       type="text"
                       placeholder="Filter ticker / name…"
                       value={resultsFilter}
                       onChange={(e) => setResultsFilter(e.target.value)}
                       data-testid="input-results-filter"
                       className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[180px] focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
+                    /></Hinted>
                     {resultsFilter && (
-                      <button onClick={() => setResultsFilter("")} data-testid="button-clear-results-filter" className="text-[10px] font-mono px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
+                      <Hinted id="button-clear-results-filter"><button onClick={() => setResultsFilter("")} data-testid="button-clear-results-filter" className="text-[10px] font-mono px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
                         Clear
-                      </button>
+                      </button></Hinted>
                     )}
                     <span className="text-[9px] font-mono text-muted-foreground/70 mx-1">click column to sort</span>
                     <div className="flex items-center gap-1">
                       <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                      <select data-testid="ma-rank-by" value={rankBy} onChange={(e) => setRankBy(e.target.value)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
+                      <Hinted id="ma-rank-by"><select data-testid="ma-rank-by" value={rankBy} onChange={(e) => setRankBy(e.target.value)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
                         {RANK_BY_OPTIONS.map((t) => (
                           <option key={t.value} value={t.value}>
                             {t.label}
                           </option>
                         ))}
-                      </select>
+                      </select></Hinted>
                     </div>
-                    <Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCsv} data-testid="export-csv">
+                    <Hinted id="export-csv"><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCsv} data-testid="export-csv">
                       <Download className="w-3 h-3" />
-                    </Button>
+                    </Button></Hinted>
                   </div>
                 </div>
                 <ColumnFilterBar cf={cf} shown={visibleSubRows.length} total={baseSubRows.length} className="mb-1.5" />
@@ -2739,28 +2747,28 @@ export default function MACrossoverOptimizer() {
                           const arrow = (col: string) => (runSort.col === col ? (runSort.dir === "desc" ? " ▼" : " ▲") : "");
                           return (
                             <>
-                              <th className={hcls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => toggleRunSort("ticker")} data-testid="sort-header-ticker"><span className="inline-flex items-center gap-0.5">Ticker{arrow("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseSubRows} /></span></th>
-                              <th className={hcls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("currentSignal")} data-testid="sort-header-currentSignal"><span className="inline-flex items-center gap-0.5">Current Signal{arrow("currentSignal")}<ColumnFilterButton cf={cf} columnKey="currentSignal" rows={baseSubRows} /></span></th>
-                              <th className={hcls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("side")} data-testid="sort-header-side"><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cf} columnKey="side" rows={baseSubRows} /></span></th>
-                              <th className={hcls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestConfig")} data-testid="sort-header-bestConfig"><span className="inline-flex items-center gap-0.5">Best Config{arrow("bestConfig")}<ColumnFilterButton cf={cf} columnKey="bestConfig" rows={baseSubRows} /></span></th>
-                              <th className={hcls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestSignal")} data-testid="sort-header-bestSignal"><span className="inline-flex items-center gap-0.5">Best Signal{arrow("bestSignal")}<ColumnFilterButton cf={cf} columnKey="bestSignal" rows={baseSubRows} /></span></th>
-                              <th className={hcls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("signals")} data-testid="sort-header-signals"><span className="inline-flex items-center gap-0.5">N{arrow("signals")}<ColumnFilterButton cf={cf} columnKey="signals" rows={baseSubRows} /></span></th>
+                              <th className={hcls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => toggleRunSort("ticker")} data-testid="sort-header-ticker" title={hintTitle("sort-header-ticker")}><span className="inline-flex items-center gap-0.5">Ticker{arrow("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseSubRows} /></span></th>
+                              <th className={hcls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("currentSignal")} data-testid="sort-header-currentSignal" title={hintText(COL_CURRENT_SIGNAL)}><span className="inline-flex items-center gap-0.5">Current Signal{arrow("currentSignal")}<ColumnFilterButton cf={cf} columnKey="currentSignal" rows={baseSubRows} /></span></th>
+                              <th className={hcls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("side")} data-testid="sort-header-side" title={hintTitle("sort-header-side")}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cf} columnKey="side" rows={baseSubRows} /></span></th>
+                              <th className={hcls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestConfig")} data-testid="sort-header-bestConfig" title={hintText(COL_BEST_CONFIG)}><span className="inline-flex items-center gap-0.5">Best Config{arrow("bestConfig")}<ColumnFilterButton cf={cf} columnKey="bestConfig" rows={baseSubRows} /></span></th>
+                              <th className={hcls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestSignal")} data-testid="sort-header-bestSignal" title={hintText(COL_BEST_SIGNAL)}><span className="inline-flex items-center gap-0.5">Best Signal{arrow("bestSignal")}<ColumnFilterButton cf={cf} columnKey="bestSignal" rows={baseSubRows} /></span></th>
+                              <th className={hcls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("signals")} data-testid="sort-header-signals" title={hintTitle("sort-header-signals")}><span className="inline-flex items-center gap-0.5">N{arrow("signals")}<ColumnFilterButton cf={cf} columnKey="signals" rows={baseSubRows} /></span></th>
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
-                                <th key={h.label} className={hcls(`hit-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`hit-${h.label}`)} data-testid={`sort-header-hit-${h.label}`}>
+                                <th key={h.label} className={hcls(`hit-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`hit-${h.label}`)} data-testid={`sort-header-hit-${h.label}`} title={hintTitle("sort-header-hit")}>
                                   <span className="inline-flex items-center gap-0.5">{returnMode === "band" ? "Band" : "Hit"} {h.label}{arrow(`hit-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
-                                <th key={`avg-${h.label}`} className={hcls(`avg-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`avg-${h.label}`)} data-testid={`sort-header-avg-${h.label}`}>
+                                <th key={`avg-${h.label}`} className={hcls(`avg-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`avg-${h.label}`)} data-testid={`sort-header-avg-${h.label}`} title={hintTitle("sort-header-avg")}>
                                   <span className="inline-flex items-center gap-0.5">Avg {h.label}{arrow(`avg-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
-                                <th key={`pf-${h.label}`} className={hcls(`pf-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`pf-${h.label}`)} data-testid={`sort-header-pf-${h.label}`}>
+                                <th key={`pf-${h.label}`} className={hcls(`pf-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`pf-${h.label}`)} data-testid={`sort-header-pf-${h.label}`} title={hintTitle("sort-header-pf")}>
                                   <span className="inline-flex items-center gap-0.5">PF {h.label}{arrow(`pf-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
-                              <th className={hcls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("score")} data-testid="sort-header-score"><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cf} columnKey="score" rows={baseSubRows} /></span></th>
+                              <th className={hcls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("score")} data-testid="sort-header-score" title={hintTitle("sort-header-score")}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cf} columnKey="score" rows={baseSubRows} /></span></th>
                               <th className="text-right px-2 py-1 font-bold bg-card">Actions</th>
                             </>
                           );
@@ -2843,25 +2851,25 @@ export default function MACrossoverOptimizer() {
                               <td className="text-right px-2 py-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                                 {data ? (
                                   <>
-                                    <button
+                                    <Hinted id={`plot-on-charts-row-${tr.ticker}${key === "long" ? "" : "-short"}`} hint={rowPlotTitle(tr.ticker, data.cfg.config) === PLOT_TITLE ? undefined : { does: rowPlotTitle(tr.ticker, data.cfg.config) }}><button
                                       type="button"
                                       className={`${miniBtnCls} mr-1`}
                                       data-testid={`plot-on-charts-row-${tr.ticker}${key === "long" ? "" : "-short"}`}
                                       disabled={!plotOkTicker(tr.ticker) || maCrossHandoff(data.cfg.config, handoffCtx).indicators.length === 0}
-                                      title={rowPlotTitle(tr.ticker, data.cfg.config)}
+                                     
                                       onClick={() => plotConfig(tr.ticker, data.cfg.config)}
                                     >
                                       <LineChartIcon className="w-3 h-3" /> Plot
-                                    </button>
-                                    <button
+                                    </button></Hinted>
+                                    <Hinted id={`screen-config-row-${tr.ticker}${key === "long" ? "" : "-short"}`}><button
                                       type="button"
                                       className={miniBtnCls}
                                       data-testid={`screen-config-row-${tr.ticker}${key === "long" ? "" : "-short"}`}
-                                      title={SCREEN_TITLE}
+                                     
                                       onClick={() => screenFromRow(tr, data, key)}
                                     >
                                       <Filter className="w-3 h-3" /> Screen
-                                    </button>
+                                    </button></Hinted>
                                   </>
                                 ) : null}
                               </td>
@@ -2908,14 +2916,14 @@ export default function MACrossoverOptimizer() {
                                           <span className={`text-[9px] font-bold ${signalBadgeColor(cat.label).split(" ").filter((c: string) => c.startsWith("text-")).join(" ")}`}>{cat.label}</span>
                                           <span className="text-[8px] text-muted-foreground">{cat.summary.count} signals</span>
                                           {canHits ? (
-                                            <button
+                                            <Hinted id="ma-hit-conditions"><button data-testid="ma-hit-conditions"
                                               type="button"
                                               onClick={() => toggleHits(hitKey)}
                                               className={`ml-auto px-1.5 py-0.5 rounded text-[8px] font-bold border ${hitsOpen ? "bg-violet-500/25 text-violet-200 border-violet-400/40" : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"}`}
-                                              title="Profile what other indicators looked like at hit-bars vs miss-bars"
+                                             
                                             >
                                               {hitsOpen ? "▾" : "▸"} Hit Conditions
-                                            </button>
+                                            </button></Hinted>
                                           ) : null}
                                         </div>
                                         <table className="w-full text-[9px] font-mono">

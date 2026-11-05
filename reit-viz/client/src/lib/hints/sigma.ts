@@ -1,7 +1,14 @@
 // Sigma › Live "Past moves" hints (docs/sigma-analogs-plan.md §1.4, control-hints
 // catalog rules in docs/control-hints-plan.md). Keyed by data-testid.
 import { THIN_N } from "@/lib/sigmaAnalogs";
-import { registerHints, type ExplainerCatalog, type HintCatalog } from "./types";
+import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+
+// Only the Past-moves controls are catalogued here; the rest of the Sigma tab is control-hints T4.
+export const HINT_PAGE: HintPageSpec = {
+  routes: ["sigma-move", "event-lab"],
+  name: "Sigma › Past moves", prefix: ["sigma-analog", "sigma-study"],
+  files: ["client/src/pages/eventlab/SigmaFamily.tsx", "client/src/components/eventlab/SigmaAnalogPanel.tsx"],
+};
 
 const LIVE_NOTE = "σ today is live and unfinished; analogs are close-to-close days, so read them as 'if it closes here'.";
 
@@ -55,4 +62,4 @@ export const SIGMA_EXPLAINERS: ExplainerCatalog = {
   },
 };
 
-registerHints(SIGMA_HINTS, SIGMA_EXPLAINERS);
+registerHints(SIGMA_HINTS, SIGMA_EXPLAINERS, HINT_PAGE);

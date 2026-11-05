@@ -63,6 +63,8 @@ import { universalChartConfig } from "@/lib/universalChartHandoff";
 import { Play, Loader2, Flame, LineChart, ExternalLink, ChevronDown, ChevronRight, Bookmark } from "lucide-react";
 import { useAlertApply } from "@/lib/alerts";
 import { UNIVERSAL_SIGNALS_HANDOFF, type UniversalSignalsHandoff } from "@/lib/universalHandoff";
+import { UHS_HINTS } from "@/lib/hints/universalScreener";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 
 type UniverseMode = "all" | "classification" | "basket" | "global";
 
@@ -815,7 +817,7 @@ export default function UniversalScreener() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap text-[11px]">
-          <select
+          <Hinted id="uhs-universe-mode"><select
             value={universeMode}
             onChange={(e) => setUniverseMode(e.target.value as UniverseMode)}
             className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]"
@@ -825,49 +827,49 @@ export default function UniversalScreener() {
             <option value="classification">Classification</option>
             <option value="basket">Basket</option>
             <option value="global">Global universe</option>
-          </select>
+          </select></Hinted>
           {universeMode === "classification" && (
             <>
-              <select value={classifyDim} onChange={(e) => setClassifyDim(e.target.value)}
-                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]">
+              <Hinted id="uhs-classify-dim"><select value={classifyDim} onChange={(e) => setClassifyDim(e.target.value)}
+                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]" data-testid="uhs-classify-dim">
                 {classTax.keys.map((d) => <option key={d} value={d}>{classTax.label(d)}</option>)}
-              </select>
-              <select value={classifyVal} onChange={(e) => setClassifyVal(e.target.value)}
-                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[180px]">
+              </select></Hinted>
+              <Hinted id="uhs-classify-val"><select value={classifyVal} onChange={(e) => setClassifyVal(e.target.value)}
+                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[180px]" data-testid="uhs-classify-val">
                 {classifyValues.map((v) => <option key={v} value={v}>{v}</option>)}
-              </select>
+              </select></Hinted>
             </>
           )}
           {universeMode === "basket" && (
-            <select value={basketId} onChange={(e) => setBasketId(e.target.value)}
+            <Hinted id="uhs-basket-select"><select value={basketId} onChange={(e) => setBasketId(e.target.value)}
               className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[200px]"
               data-testid="uhs-basket-select">
               <option value="">Pick basket…</option>
               {listedBaskets(baskets, basketId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            </select></Hinted>
           )}
           {universeMode === "global" && (
             <>
-              <select value={globalDim} onChange={(e) => setGlobalDim(e.target.value)}
-                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]">
+              <Hinted id="uhs-global-dim"><select value={globalDim} onChange={(e) => setGlobalDim(e.target.value)}
+                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]" data-testid="uhs-global-dim">
                 {[...classTax.keys, ...GEO_DIMS].map((d) => (
                   <option key={d} value={d}>{GEO_DIMS.includes(d) ? d : classTax.label(d)}</option>
                 ))}
-              </select>
-              <select value={globalDimVal} onChange={(e) => setGlobalDimVal(e.target.value)}
-                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[180px]">
+              </select></Hinted>
+              <Hinted id="uhs-global-val"><select value={globalDimVal} onChange={(e) => setGlobalDimVal(e.target.value)}
+                className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[180px]" data-testid="uhs-global-val">
                 <option value="">All</option>
                 {globalDimValues.map((v) => <option key={v} value={v}>{v}</option>)}
-              </select>
+              </select></Hinted>
             </>
           )}
-          <span className="text-[10px] text-muted-foreground font-mono" data-testid="uhs-universe-count">
+          <Hinted id="uhs-universe-count"><span className="text-[10px] text-muted-foreground font-mono" data-testid="uhs-universe-count">
             {universeTickers.length} tickers
             {settings.mode !== "single" && settings.families.includes("pair") &&
               (settings.pairSource === "cointegration"
                 ? ` → cointegrated pairs${resolvedPairCount !== null ? ` (${resolvedPairCount})` : " (resolved at Run)"}`
                 : ` → ${pairList.length} pairs`)}
-          </span>
+          </span></Hinted>
           {geo.geoFilterUI}
         </div>
 
@@ -887,29 +889,27 @@ export default function UniversalScreener() {
         <div className="flex items-center gap-2 flex-wrap text-[11px]">
           <div className="flex items-center rounded border border-border overflow-hidden">
             {(["single", "both", "pair"] as const).map((m) => (
-              <button
-                key={m}
+              <Hinted key={m} id={`uhs-mode-${m}`}><button
                 type="button"
                 onClick={() => set("mode", m)}
                 data-testid={`uhs-mode-${m}`}
                 className={`px-2 py-0.5 text-[10px] font-mono ${settings.mode === m ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}
               >
                 {m === "single" ? "Singles" : m === "pair" ? "Pairs" : "Both"}
-              </button>
+              </button></Hinted>
             ))}
           </div>
+          <HintExplainer id="uhs-mode" />
           {UNIVERSAL_SIGNAL_CATALOG.length > 0 &&
             (Object.keys(FAMILY_LABELS) as SignalFamily[]).map((f) => {
               const on = settings.families.includes(f);
               const available = UNIVERSAL_SIGNAL_CATALOG.some((s) => s.family === f);
               return (
-                <button
-                  key={f}
+                <Hinted key={f} id={`uhs-family-${f}`} hint={available ? undefined : "No signals in this family yet — nothing to switch on."}><button
                   type="button"
                   disabled={!available}
                   onClick={() => toggleFamily(f)}
                   data-testid={`uhs-family-${f}`}
-                  title={available ? undefined : "No signals in this family yet"}
                   className={`text-[10px] font-mono px-2 py-0.5 rounded border transition-colors ${
                     !available
                       ? "opacity-40 border-border text-muted-foreground"
@@ -919,10 +919,10 @@ export default function UniversalScreener() {
                   }`}
                 >
                   {on ? "✓ " : "+ "}{FAMILY_LABELS[f]}
-                </button>
+                </button></Hinted>
               );
             })}
-          <label className="flex items-center gap-1 text-muted-foreground" title="Bar frequency the sweep runs on: weekly/monthly resample every series (price + valuation) to period-end bars before detection, and horizons count calendar periods on those bars.">
+          <Hinted id="uhs-bar-mode"><label className="flex items-center gap-1 text-muted-foreground">
             Bars
             <select value={settings.barMode ?? "daily"} onChange={(e) => changeBarMode(e.target.value as NonNullable<SweepSettings["barMode"]>)}
               className="bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-bar-mode">
@@ -930,88 +930,90 @@ export default function UniversalScreener() {
               <option value="weekly">W</option>
               <option value="monthly">M</option>
             </select>
-          </label>
-          <label className="flex items-center gap-1 text-muted-foreground">
+          </label></Hinted>
+          <HintExplainer id="uhs-bar-mode" />
+          <Hinted id="uhs-horizon"><label className="flex items-center gap-1 text-muted-foreground">
             Horizon
             <select value={settings.horizon} onChange={(e) => set("horizon", e.target.value)}
               className="bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-horizon">
               {(settings.barMode === "monthly" ? HORIZONS.filter((h) => !["1W", "2W"].includes(h.label)) : HORIZONS).map((h) => <option key={h.label} value={h.label}>{h.label}</option>)}
             </select>
-          </label>
-          <label className="flex items-center gap-1 text-muted-foreground" title="Qualification threshold. Singles qualify on Hit% (reached the target move within the horizon); pairs qualify on Win% (directionally-correct horizon return).">
+          </label></Hinted>
+          <Hinted id="uhs-hit-threshold"><label className="flex items-center gap-1 text-muted-foreground">
             Hit% &gt;
             <input type="number" min={0} max={100} step={5}
               value={Math.round(settings.hitRateThreshold * 100)}
               onChange={(e) => set("hitRateThreshold", (parseFloat(e.target.value) || 0) / 100)}
               className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-hit-threshold" />
-          </label>
-          <label className="flex items-center gap-1 text-muted-foreground">
+          </label></Hinted>
+          <Hinted id="uhs-target-pct"><label className="flex items-center gap-1 text-muted-foreground">
             Target%
             <input type="number" min={0} step={1} value={settings.targetPct}
               onChange={(e) => set("targetPct", parseFloat(e.target.value) || 0)}
-              className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" />
-          </label>
-          <label className="flex items-center gap-1 text-muted-foreground">
+              className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-target-pct" />
+          </label></Hinted>
+          <Hinted id="uhs-min-occ"><label className="flex items-center gap-1 text-muted-foreground">
             Min occ
             <input type="number" min={1} step={1} value={settings.minOccurrences}
               onChange={(e) => set("minOccurrences", Math.max(1, Math.round(parseFloat(e.target.value) || 1)))}
-              className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" />
-          </label>
-          <label className="flex items-center gap-1 text-muted-foreground" title="Signals must fire at least this many times per year on average">
+              className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-min-occ" />
+          </label></Hinted>
+          <Hinted id="uhs-freq-floor"><label className="flex items-center gap-1 text-muted-foreground">
             Freq/yr ≥
             <input type="number" min={0} step={1} value={settings.freqFloorPerYear}
               onChange={(e) => set("freqFloorPerYear", parseFloat(e.target.value) || 0)}
-              className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" />
-          </label>
+              className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-freq-floor" />
+          </label></Hinted>
           {settings.families.includes("valuation") && (
-            <label className="flex items-center gap-1 text-muted-foreground" title="Lower frequency floor for valuation signals — multiple-extreme events fire less often than technical ones">
+            <Hinted id="uhs-val-freq"><label className="flex items-center gap-1 text-muted-foreground">
               Val freq ≥
               <input type="number" min={0} step={1} value={settings.valuationFreqFloorPerYear}
                 onChange={(e) => set("valuationFreqFloorPerYear", parseFloat(e.target.value) || 0)}
                 className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-val-freq" />
-            </label>
+            </label></Hinted>
           )}
-          <label className="flex items-center gap-1 text-muted-foreground" title="A setup is 'firing now' when its last signal is within this many bars of today">
+          <Hinted id="uhs-lookback"><label className="flex items-center gap-1 text-muted-foreground">
             Lookback
             <input type="number" min={1} step={1} value={settings.firingLookbackBars}
               onChange={(e) => set("firingLookbackBars", Math.max(1, Math.round(parseFloat(e.target.value) || 1)))}
               className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-lookback" />
-          </label>
-          <label className="flex items-center gap-1 text-muted-foreground" title="As of: every subject's series is cut after this date before detection, so hit rates, 'firing now' and the Charts hand-off are what they were that day. Empty = today. Nightly alerts can't take it.">
+          </label></Hinted>
+          <label className="flex items-center gap-1 text-muted-foreground">
             As of
-            <DateInput className="h-6 w-28 text-[11px] px-1" value={settings.asOf ?? ""} onChange={(v) => set("asOf", (v || undefined) as any)} data-testid="uhs-asof" />
-            {settings.asOf && (<button type="button" className="text-[10px] hover:text-foreground" onClick={() => set("asOf", undefined as any)} title="Back to today" data-testid="uhs-asof-clear">Latest</button>)}
+            <Hinted id="uhs-asof" span><DateInput className="h-6 w-28 text-[11px] px-1" value={settings.asOf ?? ""} onChange={(v) => set("asOf", (v || undefined) as any)} data-testid="uhs-asof" /></Hinted>
+            {settings.asOf && (<Hinted id="uhs-asof-clear"><button type="button" className="text-[10px] hover:text-foreground" onClick={() => set("asOf", undefined as any)} data-testid="uhs-asof-clear">Latest</button></Hinted>)}
           </label>
           {signalHandoff && (
             <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded border border-primary/40 bg-primary/10 text-primary" data-testid="uhs-handoff-chip"
               title={`Signals set from ${signalHandoff.from}: ${signalHandoff.labels.join(", ")}. Run to backtest them over this page's universe.`}>
               from {signalHandoff.from}: {signalHandoff.labels.length === 1 ? signalHandoff.labels[0] : `${signalHandoff.labels.length} signals`}
-              <button type="button" className="underline hover:text-foreground" data-testid="uhs-handoff-undo"
+              <Hinted id="uhs-handoff-undo"><button type="button" className="underline hover:text-foreground" data-testid="uhs-handoff-undo"
                 onClick={() => { const prev = signalHandoff.prev; setSettings((s) => ({ ...s, enabledSignalIds: prev.ids, families: prev.families })); setSignalHandoff(null); }}>
                 undo
-              </button>
-              <button type="button" className="hover:text-foreground" onClick={() => setSignalHandoff(null)} aria-label="Dismiss">×</button>
+              </button></Hinted>
+              <Hinted id="uhs-handoff-dismiss"><button type="button" className="hover:text-foreground" onClick={() => setSignalHandoff(null)} aria-label="Dismiss" data-testid="uhs-handoff-dismiss">×</button></Hinted>
             </span>
           )}
-          <div className="relative">
-            <button
+          <div className="relative flex items-center gap-1">
+            <Hinted id="uhs-signals-toggle"><button
               type="button"
               onClick={() => setSignalPickerOpen((o) => !o)}
               data-testid="uhs-signals-toggle"
               className="text-[10px] font-mono px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
             >
               Signals ({resolvedSettings.enabledSignalIds.length}/{UNIVERSAL_SIGNAL_CATALOG.length})
-            </button>
+            </button></Hinted>
+            <HintExplainer id="uhs-signals-toggle" />
             {signalPickerOpen && (
               <div className="absolute left-0 top-full mt-1 z-30 bg-card border border-border rounded shadow-lg p-2 w-[340px] max-h-[380px] overflow-auto text-[11px]" data-testid="uhs-signals-popover">
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground">Signals in sweep</span>
                   {/* [] means "use defaultEnabledSignalIds()" (resolvedSettings) —
                       this is the intended reset, not a no-op. */}
-                  <button type="button" className="text-[10px] text-muted-foreground hover:text-foreground"
+                  <Hinted id="uhs-signals-reset"><button type="button" className="text-[10px] text-muted-foreground hover:text-foreground"
                     onClick={() => set("enabledSignalIds", [])} data-testid="uhs-signals-reset">
                     Reset to defaults
-                  </button>
+                  </button></Hinted>
                 </div>
                 {(Object.keys(FAMILY_LABELS) as SignalFamily[]).map((f) => {
                   const sigs = UNIVERSAL_SIGNAL_CATALOG.filter((s) => s.family === f);
@@ -1022,10 +1024,11 @@ export default function UniversalScreener() {
                       {sigs.map((s) => {
                         const on = resolvedSettings.enabledSignalIds.includes(s.id);
                         return (
-                          <label key={s.id} className="flex items-center gap-1.5 py-0.5 cursor-pointer hover:text-foreground">
+                          <Hinted key={s.id} id="uhs-signal" side="right"><label className="flex items-center gap-1.5 py-0.5 cursor-pointer hover:text-foreground">
                             <input
                               type="checkbox"
                               checked={on}
+                              data-testid={`uhs-signal-${s.id}`}
                               onChange={() => {
                                 const cur = new Set(resolvedSettings.enabledSignalIds);
                                 if (cur.has(s.id)) cur.delete(s.id); else cur.add(s.id);
@@ -1037,7 +1040,7 @@ export default function UniversalScreener() {
                             <span className="ml-auto text-[9px] text-muted-foreground">
                               {s.paramPresets.length}×{s.directions.length}
                             </span>
-                          </label>
+                          </label></Hinted>
                         );
                       })}
                     </div>
@@ -1048,61 +1051,61 @@ export default function UniversalScreener() {
           </div>
           {settings.mode !== "single" && (
             <>
-              <label className="flex items-center gap-1 text-muted-foreground" title="Cohort = all within-classification combinations. Cointegrated = /api/pairs-screen survivors (Engle-Granger ADF p<0.05), ranked by p-value, resolved at Run.">
+              <Hinted id="uhs-pair-source"><label className="flex items-center gap-1 text-muted-foreground">
                 Pairs from
                 <select value={settings.pairSource} onChange={(e) => set("pairSource", e.target.value as SweepSettings["pairSource"])}
                   className="bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-pair-source">
                   <option value="cohort">Cohort</option>
                   <option value="cointegration">Cointegrated</option>
                 </select>
-              </label>
+              </label></Hinted>
+              <HintExplainer id="uhs-pair-source" />
               {settings.pairSource === "cohort" && (universeMode === "basket" ? (
-                <span className="text-muted-foreground" title="A basket is its own peer group: every pair of its members is swept" data-testid="uhs-pair-cohort-basket">
+                <Hinted id="uhs-pair-cohort-basket"><span className="text-muted-foreground" data-testid="uhs-pair-cohort-basket">
                   Pair cohort: all basket pairs
-                </span>
+                </span></Hinted>
               ) : (
-                <label className="flex items-center gap-1 text-muted-foreground" title="Pairs are formed only between tickers sharing this classification; 'all' pairs every ticker (capped at 30 names, then Max pairs)">
+                <Hinted id="uhs-pair-cohort"><label className="flex items-center gap-1 text-muted-foreground">
                   Pair cohort
                   <select value={settings.pairCohortDim} onChange={(e) => set("pairCohortDim", e.target.value as SweepSettings["pairCohortDim"])}
                     className="bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-pair-cohort">
                     {([...PEER_GROUP_KEYS, "none"] as const).map((d) => <option key={d} value={d}>{d === "none" ? "all (no cohort)" : classTax.label(d)}</option>)}
                   </select>
-                </label>
+                </label></Hinted>
               ))}
             </>
           )}
 
           {/* Saved screens — one-click full-config recall */}
           <div className="relative" ref={screensRef}>
-            <button
+            <Hinted id="uhs-screens"><button
               type="button"
               onClick={() => setScreensOpen((v) => !v)}
               data-testid="uhs-screens"
               className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border border-border text-muted-foreground hover:text-foreground"
-              title="Save / apply named screen configurations"
             >
               <Bookmark className="w-3 h-3" />
               Screens{savedScreens.length ? ` (${savedScreens.length})` : ""}
-            </button>
+            </button></Hinted>
             {screensOpen && (
               <div className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-border bg-popover shadow-lg p-2 space-y-1.5" data-testid="uhs-screens-panel">
                 <div className="flex items-center gap-1">
-                  <input
+                  <Hinted id="uhs-screen-name"><input
                     value={screenName}
                     onChange={(e) => setScreenName(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") saveScreen(); }}
                     placeholder="Screen name…"
                     className="flex-1 h-6 px-1.5 text-[11px] bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
                     data-testid="uhs-screen-name"
-                  />
-                  <button
+                  /></Hinted>
+                  <Hinted id="uhs-screen-save"><button
                     type="button"
                     onClick={saveScreen}
                     className="h-6 px-2 text-[10px] rounded border border-border hover:bg-accent"
                     data-testid="uhs-screen-save"
                   >
                     Save
-                  </button>
+                  </button></Hinted>
                 </div>
                 {savedScreens.length === 0 ? (
                   <div className="text-[9px] text-muted-foreground leading-snug">
@@ -1113,23 +1116,22 @@ export default function UniversalScreener() {
                   <div className="space-y-0.5 max-h-56 overflow-y-auto">
                     {savedScreens.map((s) => (
                       <div key={s.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
-                        <button
+                        <Hinted id="uhs-screen-apply" className="flex-1 min-w-0" span hint={{ ...UHS_HINTS["uhs-screen-apply"], read: `${s.universeMode} · ${s.settings?.mode ?? ""} · ${(s.settings?.families ?? []).join("/")}` }}><button
                           type="button"
                           className="flex-1 text-left truncate hover:text-primary font-mono"
                           onClick={() => applyScreen(s)}
                           data-testid={`uhs-screen-apply-${s.name.replace(/\s+/g, "-")}`}
-                          title={`${s.universeMode} · ${s.settings?.mode ?? ""} · ${(s.settings?.families ?? []).join("/")}`}
                         >
                           {s.name}
-                        </button>
-                        <button
+                        </button></Hinted>
+                        <Hinted id="uhs-screen-delete"><button
                           type="button"
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                           onClick={() => deleteScreen(s.id)}
                           data-testid={`uhs-screen-delete-${s.name.replace(/\s+/g, "-")}`}
                         >
                           ×
-                        </button>
+                        </button></Hinted>
                       </div>
                     ))}
                   </div>
@@ -1138,7 +1140,7 @@ export default function UniversalScreener() {
             )}
           </div>
 
-          <button
+          <Hinted id="uhs-run"><button
             type="button"
             onClick={busy ? () => { cancelRef.current = true; } : handleRun}
             data-testid="uhs-run"
@@ -1149,17 +1151,16 @@ export default function UniversalScreener() {
             }`}
           >
             {busy ? <><Loader2 className="w-3 h-3 animate-spin" /> Cancel</> : <><Play className="w-3 h-3" /> Run</>}
-          </button>
+          </button></Hinted>
           {rows.length > 0 && !busy && (
-            <button
+            <Hinted id="uhs-refresh-firing"><button
               type="button"
               onClick={handleRefreshFiring}
               data-testid="uhs-refresh-firing"
               className="text-[10px] px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
-              title="Re-detect only the latest firing state for qualified setups (does not rebuild hit rates)"
             >
               Refresh firing status
-            </button>
+            </button></Hinted>
           )}
           {rows.length > 0 && !busy && (
             <AlertMeButton
@@ -1204,26 +1205,26 @@ export default function UniversalScreener() {
       {/* View toggle + results */}
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border text-[11px] flex-shrink-0">
         <div className="flex items-center rounded border border-border overflow-hidden">
-          <button type="button" onClick={() => setView("firing")} data-testid="uhs-view-firing"
+          <Hinted id="uhs-view-firing"><button type="button" onClick={() => setView("firing")} data-testid="uhs-view-firing"
             className={`px-2 py-0.5 text-[10px] font-mono ${view === "firing" ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>
             Firing now ({firingCount})
-          </button>
-          <button type="button" onClick={() => setView("library")} data-testid="uhs-view-library"
+          </button></Hinted>
+          <Hinted id="uhs-view-library"><button type="button" onClick={() => setView("library")} data-testid="uhs-view-library"
             className={`px-2 py-0.5 text-[10px] font-mono ${view === "library" ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>
             Full library ({rows.length})
-          </button>
+          </button></Hinted>
         </div>
         {lastRunAt && (
-          <span className="text-[10px] text-muted-foreground" data-testid="uhs-staleness">
+          <Hinted id="uhs-staleness"><span className="text-[10px] text-muted-foreground" data-testid="uhs-staleness">
             Library built {new Date(lastRunAt).toLocaleString()}
             {refreshedAt && ` · firing refreshed ${new Date(refreshedAt).toLocaleString()}`}
             {loadedScopeDesc && ` · ${loadedScopeDesc}`}
-          </span>
+          </span></Hinted>
         )}
         {rows.length > 0 && loadedScopeHash && loadedScopeHash !== scopeHash && !busy && (
-          <span className="text-[10px] text-yellow-500" data-testid="uhs-scope-mismatch">
+          <Hinted id="uhs-scope-mismatch"><span className="text-[10px] text-yellow-500" data-testid="uhs-scope-mismatch">
             Current scope/settings differ from the cached library — Run to rebuild.
-          </span>
+          </span></Hinted>
         )}
       </div>
 
@@ -1241,18 +1242,18 @@ export default function UniversalScreener() {
           <table className="w-full text-[11px] font-mono border-collapse" data-testid="uhs-results-table">
             <thead className="sticky top-0 bg-card z-10">
               <tr className="text-muted-foreground text-[10px] border-b border-border">
-                <th className="text-left py-1 px-2"><SortHeader label="Subject" columnKey="subject" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="subject" rows={baseRows} />} /></th>
-                <th className="text-left py-1 pr-2"><SortHeader label="Family" columnKey="family" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="family" rows={baseRows} />} /></th>
-                <th className="text-left py-1 pr-2"><SortHeader label="Signal" columnKey="signal" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={baseRows} />} /></th>
-                <th className="text-left py-1 pr-2"><SortHeader label="Dir" columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} />} align="right" title="Share of signals whose favorable move reached the target within the horizon" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Win%" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" title="Share of signals with a directionally-correct horizon return" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Med" columnKey="medianReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Occ" columnKey="occurrences" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="occurrences" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="freqPerYear" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Last fired" columnKey="lastSignalDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lastSignalDate" rows={baseRows} />} align="right" /></th>
-                <th className="text-center py-1 pr-2"><SortHeader label="Firing" columnKey="firing" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="firing" rows={baseRows} />} align="center" title="Firing rows first, then by bars since the last signal" /></th>
+                <th className="text-left py-1 px-2" data-testid="uhs-col-subject"><SortHeader label="Subject" columnKey="subject" sort={sort} title={hintTitle("uhs-col-subject")} filter={<ColumnFilterButton cf={cf} columnKey="subject" rows={baseRows} />} /></th>
+                <th className="text-left py-1 pr-2" data-testid="uhs-col-family"><SortHeader label="Family" columnKey="family" sort={sort} title={hintTitle("uhs-col-family")} filter={<ColumnFilterButton cf={cf} columnKey="family" rows={baseRows} />} /></th>
+                <th className="text-left py-1 pr-2" data-testid="uhs-col-signal"><SortHeader label="Signal" columnKey="signal" sort={sort} title={hintTitle("uhs-col-signal")} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={baseRows} />} /></th>
+                <th className="text-left py-1 pr-2" data-testid="uhs-col-direction"><SortHeader label="Dir" columnKey="direction" sort={sort} title={hintTitle("uhs-col-direction")} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} />} /></th>
+                <th className="text-right py-1 pr-2" data-testid="uhs-col-hit"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} />} align="right" title={hintTitle("uhs-col-hit")} /></th>
+                <th className="text-right py-1 pr-2" data-testid="uhs-col-win"><SortHeader label="Win%" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" title={hintTitle("uhs-col-win")} /></th>
+                <th className="text-right py-1 pr-2" data-testid="uhs-col-avg"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} title={hintTitle("uhs-col-avg")} filter={<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2" data-testid="uhs-col-med"><SortHeader label="Med" columnKey="medianReturn" sort={sort} title={hintTitle("uhs-col-med")} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2" data-testid="uhs-col-occ"><SortHeader label="Occ" columnKey="occurrences" sort={sort} title={hintTitle("uhs-col-occ")} filter={<ColumnFilterButton cf={cf} columnKey="occurrences" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2" data-testid="uhs-col-freq"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} title={hintTitle("uhs-col-freq")} filter={<ColumnFilterButton cf={cf} columnKey="freqPerYear" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2" data-testid="uhs-col-last"><SortHeader label="Last fired" columnKey="lastSignalDate" sort={sort} title={hintTitle("uhs-col-last")} filter={<ColumnFilterButton cf={cf} columnKey="lastSignalDate" rows={baseRows} />} align="right" /></th>
+                <th className="text-center py-1 pr-2" data-testid="uhs-col-firing"><SortHeader label="Firing" columnKey="firing" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="firing" rows={baseRows} />} align="center" title={hintTitle("uhs-col-firing")} /></th>
                 <th className="text-right py-1 pr-2">Actions</th>
               </tr>
             </thead>
@@ -1303,20 +1304,20 @@ export default function UniversalScreener() {
                       </td>
                       <td className="text-right py-0.5 pr-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         {(r.mode === "single" || (r.mode === "pair" && splitPairSymbol(r.subject))) && (
-                          <button type="button" onClick={() => openOnChart(r)} title={r.mode === "pair" ? "Show pair signals on Charts (A/B ratio pane)" : "Show signals on Charts"}
+                          <Hinted id="uhs-chart" side="left"><button type="button" onClick={() => openOnChart(r)}
                             className="text-muted-foreground hover:text-primary p-0.5" data-testid={`uhs-chart-${r.key}`}>
                             <LineChart className="w-3.5 h-3.5" />
-                          </button>
+                          </button></Hinted>
                         )}
                         {OPTIMIZER_ROUTE_BY_SIGNAL.has(r.signalId) && (
-                          <button
+                          <Hinted id="uhs-refine" side="left" hint={{ ...UHS_HINTS["uhs-refine"], read: `Opens ${OPTIMIZER_ROUTE_BY_SIGNAL.get(r.signalId)}.` }}><button
                             type="button"
-                            title="Refine in optimizer"
+                            data-testid={`uhs-refine-${r.key}`}
                             onClick={() => navigate(OPTIMIZER_ROUTE_BY_SIGNAL.get(r.signalId)!)}
                             className="text-muted-foreground hover:text-primary p-0.5"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
-                          </button>
+                          </button></Hinted>
                         )}
                       </td>
                     </tr>

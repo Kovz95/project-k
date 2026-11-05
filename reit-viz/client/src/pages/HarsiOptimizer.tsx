@@ -63,6 +63,8 @@ import { B as BasketPicker } from "@/components/BasketPicker";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import "@/lib/hints/harsiOptimizer"; // registers the control-hint catalog
 import { Download, LineChart, Filter } from "lucide-react";
 import "@/lib/harsi";
 import "@/lib/tva";
@@ -102,10 +104,7 @@ function parseHarsiConfig(cfg: { kind: string; configKey: string; configLabel: s
   };
   return spec;
 }
-const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
-const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
-const SCREEN_TITLE = "Screen the universe for names firing this config now";
-const NO_RENDERER_TITLE = "HARSI has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
+// Hover text for Plot / Screen lives in lib/hints/harsiOptimizer.ts.
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
@@ -119,16 +118,7 @@ const SIGNAL_KIND_LABELS: Record<string, string> = {
   composite: "Composite (RSI + Stoch)",
 };
 
-const SIGNAL_KIND_DESCRIPTIONS: Record<string, string> = {
-  rsi_threshold:
-    "Long when smoothed RSI crosses up through OS threshold (negative). Short when it crosses down through OB threshold (positive).",
-  stoch_kd_cross:
-    "Long when %K crosses above %D in OS zone (both negative). Short when %K crosses below %D in OB zone.",
-  ha_flip:
-    "HA candle color change (haClose crossing zero). Optional N-bar confirmation requires same color for N bars.",
-  composite:
-    "Long when smoothed RSI is in OS AND %K below %D within last L bars (agreement). Short symmetric.",
-};
+// Signal-kind descriptions moved to the hint catalog (lib/hints/harsiOptimizer.ts).
 
 const GRID_PRESETS: Record<string, any> = {
   quick: {
@@ -402,18 +392,18 @@ function HarsiDetailPanel({
                   })}
                   <td className={`px-2 py-1 text-right tabular-nums ${profitFactorColor(bestPF)}`}>
                     {hasProfiles ? (
-                      <button
+                      <Hinted id="harsi-hc"><button
                         type="button"
+                        data-testid={`harsi-hc-${cfg.configKey}`}
                         onClick={() => toggleHitConditions(expandKey)}
                         className={`mr-2 px-1.5 py-0.5 rounded text-[9px] font-bold border align-middle ${
                           isOpen
                             ? "bg-violet-500/25 text-violet-200 border-violet-400/40"
                             : "bg-card/40 text-muted-foreground border-border/50 hover:bg-violet-500/15 hover:text-violet-300"
                         }`}
-                        title="Profile what other indicators looked like at hit-bars vs miss-bars"
                       >
                         {isOpen ? "▾" : "▸"} HC
-                      </button>
+                      </button></Hinted>
                     ) : null}
                     {bestPF.toFixed(2)}
                   </td>
@@ -1554,7 +1544,7 @@ export default function HarsiOptimizer() {
       <div className="flex-shrink-0 px-4 pt-2 pb-1 border-b border-border bg-card flex items-center gap-3">
         <h2 className="text-sm font-bold text-foreground tracking-tight">HARSI Optimizer</h2>
         <div className="flex gap-px">
-          <button
+          <Hinted id="harsi-view-optimize"><button
             data-testid="harsi-view-optimize"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
               activeTab === "optimize"
@@ -1564,8 +1554,8 @@ export default function HarsiOptimizer() {
             onClick={() => setActiveTab("optimize")}
           >
             Optimize
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="harsi-view-evaluate"><button
             data-testid="harsi-view-evaluate"
             className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
               activeTab === "evaluate"
@@ -1575,7 +1565,7 @@ export default function HarsiOptimizer() {
             onClick={() => setActiveTab("evaluate")}
           >
             Evaluate
-          </button>
+          </button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize"
@@ -1588,8 +1578,7 @@ export default function HarsiOptimizer() {
           </label>
           <div className="flex items-center gap-0.5">
             {DATE_PRESETS.map((p: any) => (
-              <button
-                key={p.value}
+              <Hinted key={p.value} id={`harsi-date-preset-${p.value}`}><button
                 data-testid={`harsi-date-preset-${p.value}`}
                 className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
                   datePreset === p.value
@@ -1602,10 +1591,10 @@ export default function HarsiOptimizer() {
                 }}
               >
                 {p.label}
-              </button>
+              </button></Hinted>
             ))}
           </div>
-          <DateInput
+          <Hinted id="harsi-date-start" span><DateInput
             data-testid="harsi-date-start"
             value={dateRange.start}
             onChange={(v) => {
@@ -1613,9 +1602,9 @@ export default function HarsiOptimizer() {
               setDateRange({ ...dateRange, start: v });
             }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-          />
+          /></Hinted>
           <span className="text-[10px] font-mono text-muted-foreground">→</span>
-          <DateInput
+          <Hinted id="harsi-date-end" span><DateInput
             data-testid="harsi-date-end"
             value={dateRange.end}
             onChange={(v) => {
@@ -1623,7 +1612,7 @@ export default function HarsiOptimizer() {
               setDateRange({ ...dateRange, end: v });
             }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
-          />
+          /></Hinted>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} />
@@ -1641,7 +1630,8 @@ export default function HarsiOptimizer() {
                   Mode
                 </label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="harsi-eval-mode-single"><button
+                    data-testid="harsi-eval-mode-single"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       runMode === "single"
                         ? "bg-primary text-primary-foreground"
@@ -1650,8 +1640,9 @@ export default function HarsiOptimizer() {
                     onClick={() => setRunMode("single")}
                   >
                     Single
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="harsi-eval-mode-pair"><button
+                    data-testid="harsi-eval-mode-pair"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       runMode === "pair"
                         ? "bg-primary text-primary-foreground"
@@ -1660,7 +1651,7 @@ export default function HarsiOptimizer() {
                     onClick={() => setRunMode("pair")}
                   >
                     Pair
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
 
@@ -1725,7 +1716,8 @@ export default function HarsiOptimizer() {
                   Side
                 </label>
                 <div className="flex gap-px">
-                  <button
+                  <Hinted id="harsi-eval-side-long"><button
+                    data-testid="harsi-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "long"
                         ? "bg-emerald-600 text-white"
@@ -1734,8 +1726,9 @@ export default function HarsiOptimizer() {
                     onClick={() => setEvalSide("long")}
                   >
                     Long
-                  </button>
-                  <button
+                  </button></Hinted>
+                  <Hinted id="harsi-eval-side-short"><button
+                    data-testid="harsi-eval-side-short"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "short"
                         ? "bg-red-600 text-white"
@@ -1744,7 +1737,7 @@ export default function HarsiOptimizer() {
                     onClick={() => setEvalSide("short")}
                   >
                     Short
-                  </button>
+                  </button></Hinted>
                 </div>
               </div>
 
@@ -1753,11 +1746,10 @@ export default function HarsiOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Signal Kind
                 </label>
-                <div className="flex gap-px">
+                <div className="flex items-center gap-px">
                   {SIGNAL_KINDS.map((k) => (
-                    <button
-                      key={k}
-                      title={SIGNAL_KIND_DESCRIPTIONS[k]}
+                    <Hinted key={k} id={`harsi-eval-kind-${k}`}><button
+                      data-testid={`harsi-eval-kind-${k}`}
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors whitespace-nowrap ${
                         evalSignalKind === k
                           ? "bg-primary text-primary-foreground"
@@ -1766,8 +1758,9 @@ export default function HarsiOptimizer() {
                       onClick={() => setEvalSignalKind(k)}
                     >
                       {SIGNAL_KIND_LABELS[k]}
-                    </button>
+                    </button></Hinted>
                   ))}
+                  <HintExplainer id="harsi-signal" className="ml-1" />
                 </div>
               </div>
 
@@ -1776,14 +1769,15 @@ export default function HarsiOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Candle Len
                 </label>
-                <input
+                <Hinted id="harsi-eval-candle-len"><input
+                  data-testid="harsi-eval-candle-len"
                   type="number"
                   min={2}
                   max={50}
                   value={evalCandleLen}
                   onChange={(e) => setEvalCandleLen(parseInt(e.target.value) || 14)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                />
+                /></Hinted>
               </div>
 
               {/* RSI Len (not for ha_flip) */}
@@ -1792,14 +1786,15 @@ export default function HarsiOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                     RSI Len
                   </label>
-                  <input
+                  <Hinted id="harsi-eval-rsi-len"><input
+                    data-testid="harsi-eval-rsi-len"
                     type="number"
                     min={2}
                     max={50}
                     value={evalRsiLen}
                     onChange={(e) => setEvalRsiLen(parseInt(e.target.value) || 14)}
                     className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                  />
+                  /></Hinted>
                 </div>
               )}
 
@@ -1810,27 +1805,29 @@ export default function HarsiOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       OB Thr
                     </label>
-                    <input
+                    <Hinted id="harsi-eval-ob"><input
+                      data-testid="harsi-eval-ob"
                       type="number"
                       min={1}
                       max={50}
                       value={evalObThreshold}
                       onChange={(e) => setEvalObThreshold(parseInt(e.target.value) || 20)}
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       OS Thr
                     </label>
-                    <input
+                    <Hinted id="harsi-eval-os"><input
+                      data-testid="harsi-eval-os"
                       type="number"
                       min={-50}
                       max={-1}
                       value={evalOsThreshold}
                       onChange={(e) => setEvalOsThreshold(parseInt(e.target.value) || -20)}
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                    />
+                    /></Hinted>
                   </div>
                 </>
               )}
@@ -1842,40 +1839,43 @@ export default function HarsiOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Stoch Len
                     </label>
-                    <input
+                    <Hinted id="harsi-eval-stoch-len"><input
+                      data-testid="harsi-eval-stoch-len"
                       type="number"
                       min={2}
                       max={50}
                       value={evalStochLen}
                       onChange={(e) => setEvalStochLen(parseInt(e.target.value) || 14)}
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Smooth K
                     </label>
-                    <input
+                    <Hinted id="harsi-eval-smooth-k"><input
+                      data-testid="harsi-eval-smooth-k"
                       type="number"
                       min={1}
                       max={20}
                       value={evalSmoothK}
                       onChange={(e) => setEvalSmoothK(parseInt(e.target.value) || 3)}
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Smooth D
                     </label>
-                    <input
+                    <Hinted id="harsi-eval-smooth-d"><input
+                      data-testid="harsi-eval-smooth-d"
                       type="number"
                       min={1}
                       max={20}
                       value={evalSmoothD}
                       onChange={(e) => setEvalSmoothD(parseInt(e.target.value) || 3)}
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                    />
+                    /></Hinted>
                   </div>
                 </>
               )}
@@ -1887,27 +1887,29 @@ export default function HarsiOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Open Smooth
                     </label>
-                    <input
+                    <Hinted id="harsi-eval-open-smooth"><input
+                      data-testid="harsi-eval-open-smooth"
                       type="number"
                       min={1}
                       max={20}
                       value={candleSmoothing}
                       onChange={(e) => setCandleSmoothing(parseInt(e.target.value) || 1)}
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                    />
+                    /></Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Confirm
                     </label>
-                    <input
+                    <Hinted id="harsi-eval-confirm"><input
+                      data-testid="harsi-eval-confirm"
                       type="number"
                       min={0}
                       max={10}
                       value={evalConfirmation}
                       onChange={(e) => setEvalConfirmation(parseInt(e.target.value) || 0)}
                       className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                    />
+                    /></Hinted>
                   </div>
                 </>
               )}
@@ -1918,14 +1920,15 @@ export default function HarsiOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                     Lookback
                   </label>
-                  <input
+                  <Hinted id="harsi-eval-lookback"><input
+                    data-testid="harsi-eval-lookback"
                     type="number"
                     min={1}
                     max={20}
                     value={evalCompositeLookback}
                     onChange={(e) => setEvalCompositeLookback(parseInt(e.target.value) || 5)}
                     className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                  />
+                  /></Hinted>
                 </div>
               )}
 
@@ -1934,14 +1937,15 @@ export default function HarsiOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Target %
                 </label>
-                <input
+                <Hinted id="harsi-eval-target"><input
+                  data-testid="harsi-eval-target"
                   type="number"
                   step={0.5}
                   min={0.5}
                   value={+(targetReturn * 100).toFixed(4)}
                   onChange={(e) => setTargetReturn((parseFloat(e.target.value) || 5) / 100)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]"
-                />
+                /></Hinted>
               </div>
 
               {/* Hold */}
@@ -1949,13 +1953,14 @@ export default function HarsiOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   Hold
                 </label>
-                <input
+                <Hinted id="harsi-eval-hold"><input
+                  data-testid="harsi-eval-hold"
                   type="number"
                   min={0}
                   value={minHold}
                   onChange={(e) => setMinHold(parseInt(e.target.value) || 0)}
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[60px]"
-                />
+                /></Hinted>
               </div>
 
               {/* Evaluate button */}
@@ -1963,14 +1968,14 @@ export default function HarsiOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                   {" "}
                 </label>
-                <button
+                <Hinted id="harsi-eval-run"><button
                   data-testid="harsi-eval-run"
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleEvaluate}
                   disabled={evaluating}
                 >
                   {evaluating ? "Evaluating…" : "Evaluate"}
-                </button>
+                </button></Hinted>
               </div>
             </div>
           </div>
@@ -1979,16 +1984,15 @@ export default function HarsiOptimizer() {
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <button
+                <Hinted id="plot-on-charts-eval"><button
                   type="button"
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || !(evalResult.signals?.length > 0) || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Combined baskets have no chartable series" : evalPlotStale ? EVAL_STALE_TITLE : !(evalResult.signals?.length > 0) ? NO_RENDERER_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot entries on Charts
-                </button>
+                </button></Hinted>
               </div>
             )}
             <EvaluatorResultPanel
@@ -2032,8 +2036,7 @@ export default function HarsiOptimizer() {
                 <span className="text-muted-foreground">Mode:</span>
                 <div className="flex rounded-md overflow-hidden border border-border">
                   {["single", "universe", "pair", "pairCombo", "basket"].map((m) => (
-                    <button
-                      key={m}
+                    <Hinted key={m} id={`optimizer-mode-${m}`}><button
                       onClick={() => setRunMode(m)}
                       disabled={running}
                       data-testid={`optimizer-mode-${m}`}
@@ -2050,7 +2053,7 @@ export default function HarsiOptimizer() {
                         : m === "pairCombo"
                         ? "Pair Combo"
                         : "Basket"}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
               </div>
@@ -2097,8 +2100,7 @@ export default function HarsiOptimizer() {
                     </label>
                     <div className="flex gap-px" data-testid="harsi-basket-mode">
                       {["stocks", "combined"].map((m) => (
-                        <button
-                          key={m}
+                        <Hinted key={m} id={`harsi-basket-mode-${m}`}><button
                           data-testid={`harsi-basket-mode-${m}`}
                           className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                             basketMode === m
@@ -2107,14 +2109,9 @@ export default function HarsiOptimizer() {
                           }`}
                           onClick={() => setBasketMode(m)}
                           disabled={running}
-                          title={
-                            m === "stocks"
-                              ? "Run optimizer on each basket constituent separately"
-                              : "Run optimizer on a single synthetic series using the basket's weighting scheme"
-                          }
                         >
                           {m === "stocks" ? "Stock by Stock" : "Combined"}
-                        </button>
+                        </button></Hinted>
                       ))}
                     </div>
                   </div>
@@ -2162,7 +2159,8 @@ export default function HarsiOptimizer() {
                       label=""
                     />
                   </div>
-                  <Button
+                  <Hinted id="harsi-refresh"><Button
+                    data-testid="harsi-refresh"
                     size="sm"
                     variant="outline"
                     onClick={handleRefresh}
@@ -2170,7 +2168,7 @@ export default function HarsiOptimizer() {
                     className="h-7 px-2 text-xs"
                   >
                     {refreshing ? "…" : "↻"}
-                  </Button>
+                  </Button></Hinted>
                   {lastFetchedAt && (
                     <span className="text-[10px] text-muted-foreground">
                       {new Date(lastFetchedAt).toLocaleTimeString()}
@@ -2187,10 +2185,9 @@ export default function HarsiOptimizer() {
                 <span className="text-muted-foreground">Signal:</span>
                 <div className="flex rounded-md overflow-hidden border border-border">
                   {SIGNAL_KINDS.map((k) => (
-                    <button
-                      key={k}
+                    <Hinted key={k} id={`harsi-signal-${k}`}><button
                       onClick={() => setSignalKind(k)}
-                      title={SIGNAL_KIND_DESCRIPTIONS[k]}
+                      data-testid={`harsi-signal-${k}`}
                       className={`px-2.5 py-1 text-xs whitespace-nowrap ${
                         signalKind === k
                           ? "bg-primary text-primary-foreground"
@@ -2198,9 +2195,10 @@ export default function HarsiOptimizer() {
                       }`}
                     >
                       {SIGNAL_KIND_LABELS[k]}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
+                <HintExplainer id="harsi-signal" />
               </div>
 
               {/* Grid size */}
@@ -2208,15 +2206,15 @@ export default function HarsiOptimizer() {
                 <span className="text-muted-foreground">Grid:</span>
                 <div className="flex rounded-md overflow-hidden border border-border">
                   {GRID_SIZES.map((g) => (
-                    <button
-                      key={g}
+                    <Hinted key={g} id={`harsi-grid-${g}`}><button
                       onClick={() => setGridSize(g)}
+                      data-testid={`harsi-grid-${g}`}
                       className={`px-2.5 py-1 text-xs ${
                         gridSize === g ? "bg-primary text-primary-foreground" : "bg-card hover:bg-accent"
                       }`}
                     >
                       {GRID_SIZE_LABELS[g]}
-                    </button>
+                    </button></Hinted>
                   ))}
                 </div>
                 <span className="text-[10px] text-muted-foreground ml-1">
@@ -2227,16 +2225,19 @@ export default function HarsiOptimizer() {
               {/* Target */}
               <div className="flex items-center gap-1">
                 <span className="text-muted-foreground">Target:</span>
-                <select
+                <Hinted id="harsi-return-mode"><select
+                  data-testid="harsi-return-mode"
                   value={returnMode}
                   onChange={(e) => setReturnMode(e.target.value)}
                   className="h-7 rounded-md bg-card border border-border px-1.5 text-xs"
                 >
                   <option value="threshold">Threshold</option>
                   <option value="band">Band</option>
-                </select>
+                </select></Hinted>
+                <HintExplainer id="harsi-return-mode" />
                 {returnMode === "threshold" ? (
-                  <select
+                  <Hinted id="harsi-target"><select
+                    data-testid="harsi-target"
                     value={targetReturn}
                     onChange={(e) => setTargetReturn(parseFloat(e.target.value))}
                     className="h-7 rounded-md bg-card border border-border px-1.5 text-xs"
@@ -2246,9 +2247,10 @@ export default function HarsiOptimizer() {
                         {opt.label}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 ) : (
-                  <select
+                  <Hinted id="harsi-band"><select
+                    data-testid="harsi-band"
                     value={`${bandMin}-${bandMax}`}
                     onChange={(e) => {
                       const preset = RETURN_BAND_PRESETS.find(
@@ -2269,14 +2271,15 @@ export default function HarsiOptimizer() {
                         {p.label}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 )}
               </div>
 
               {/* Min hold */}
               <div className="flex items-center gap-1">
                 <span className="text-muted-foreground">Min hold:</span>
-                <input
+                <Hinted id="harsi-min-hold"><input
+                  data-testid="harsi-min-hold"
                   type="number"
                   min={0}
                   max={60}
@@ -2285,28 +2288,27 @@ export default function HarsiOptimizer() {
                     setMinHold(Math.max(0, Math.min(60, parseInt(e.target.value) || 0)))
                   }
                   className="h-7 w-12 rounded-md bg-card border border-border px-1.5 text-xs"
-                />
+                /></Hinted>
                 <span className="text-[10px] text-muted-foreground">d</span>
               </div>
 
               {/* RSI smoothed */}
-              <label className="flex items-center gap-1 cursor-pointer">
+              <Hinted id="harsi-rsi-smoothed"><label className="flex items-center gap-1 cursor-pointer">
                 <input
+                  data-testid="harsi-rsi-smoothed"
                   type="checkbox"
                   checked={rsiSmoothed}
                   onChange={(e) => setRsiSmoothed(e.target.checked)}
                   className="h-3.5 w-3.5"
                 />
                 <span className="text-muted-foreground">RSI smoothed</span>
-              </label>
+              </label></Hinted>
 
               {/* Stoch fit */}
-              <div
-                className="flex items-center gap-1"
-                title="Stochastic-RSI fit length (bars). Higher = smoother, slower to turn."
-              >
+              <div className="flex items-center gap-1">
                 <span className="text-muted-foreground">Stoch fit:</span>
-                <input
+                <Hinted id="harsi-stoch-fit"><input
+                  data-testid="harsi-stoch-fit"
                   type="number"
                   min={5}
                   max={200}
@@ -2316,16 +2318,14 @@ export default function HarsiOptimizer() {
                     setStochFit(Math.max(5, Math.min(200, parseInt(e.target.value) || 80)))
                   }
                   className="h-7 w-14 rounded-md bg-card border border-border px-1.5 text-xs"
-                />
+                /></Hinted>
               </div>
 
               {/* Candle smooth */}
-              <div
-                className="flex items-center gap-1"
-                title="Heikin-Ashi candle smoothing (1 = none)."
-              >
+              <div className="flex items-center gap-1">
                 <span className="text-muted-foreground">Candle smooth:</span>
-                <input
+                <Hinted id="harsi-candle-smooth"><input
+                  data-testid="harsi-candle-smooth"
                   type="number"
                   min={1}
                   max={20}
@@ -2335,17 +2335,17 @@ export default function HarsiOptimizer() {
                     setCandleSmoothing(Math.max(1, Math.min(20, parseInt(e.target.value) || 1)))
                   }
                   className="h-7 w-12 rounded-md bg-card border border-border px-1.5 text-xs"
-                />
+                /></Hinted>
               </div>
 
               {/* Run / Cancel + Export */}
               <div className="ml-auto flex items-center gap-2">
                 {running ? (
-                  <Button onClick={handleCancel} size="sm" variant="destructive" className="h-7 px-3 text-xs">
+                  <Hinted id="harsi-cancel"><Button data-testid="harsi-cancel" onClick={handleCancel} size="sm" variant="destructive" className="h-7 px-3 text-xs">
                     Cancel
-                  </Button>
+                  </Button></Hinted>
                 ) : (
-                  <Button
+                  <Hinted id="harsi-run"><Button
                     onClick={handleRunOptimizer}
                     data-testid="harsi-run"
                     size="sm"
@@ -2359,19 +2359,19 @@ export default function HarsiOptimizer() {
                     className="h-7 px-3 text-xs"
                   >
                     Run Optimizer
-                  </Button>
+                  </Button></Hinted>
                 )}
                 {results.length > 0 && (
-                  <Button
+                  <Hinted id="harsi-export-csv"><Button
+                    data-testid="harsi-export-csv"
                     onClick={handleExportCsv}
                     size="sm"
                     variant="outline"
                     className="h-7 px-2 text-xs"
-                    title="Export results to CSV"
                   >
                     <Download className="w-3.5 h-3.5 mr-1" />
                     CSV
-                  </Button>
+                  </Button></Hinted>
                 )}
               </div>
             </div>
@@ -2406,20 +2406,21 @@ export default function HarsiOptimizer() {
             {/* Filter bar */}
             {results.length > 0 && (
               <div className="px-4 py-1.5 border-b border-border flex-shrink-0 text-xs flex items-center gap-2">
-                <input
+                <Hinted id="harsi-filter-text"><input
+                  data-testid="harsi-filter-text"
                   type="text"
                   placeholder="Filter ticker or name…"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                   className="h-7 w-56 rounded-md bg-card border border-border px-2 text-xs"
-                />
+                /></Hinted>
                 <span className="text-muted-foreground">
                   {filteredRows.length} of {results.length} rows
                 </span>
                 <ColumnFilterBar cf={cfResults} shown={filteredRows.length} total={baseRows.length} />
-                <div className="flex items-center gap-1" title="Firing now — Screen this config computes when each name last fired the exact config">
+                <div className="flex items-center gap-1">
                   <Filter className="w-3 h-3 text-muted-foreground" />
-                  <select
+                  <Hinted id="eval-firing-filter"><select
                     data-testid="eval-firing-filter"
                     value={firingFilter}
                     onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
@@ -2428,20 +2429,20 @@ export default function HarsiOptimizer() {
                     <option value="all">All</option>
                     <option value="today">Fires today</option>
                     <option value="recent">Fired within N bars</option>
-                  </select>
+                  </select></Hinted>
                   {firingFilter === "recent" && (
-                    <input
+                    <Hinted id="eval-firing-bars"><input
                       type="number" min={0} max={252}
                       data-testid="eval-firing-bars"
                       value={firingBars}
                       onChange={(e) => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
                       className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
-                    />
+                    /></Hinted>
                   )}
                   {screenLabel && (
-                    <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                    <Hinted id="screen-config-label"><span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                       Screen: {screenLabel}
-                    </span>
+                    </span></Hinted>
                   )}
                   {screenLabel && lastScreen && (
                     <AlertMeButton
@@ -2469,7 +2470,7 @@ export default function HarsiOptimizer() {
                 </div>
                 <div className="flex items-center gap-1 ml-auto">
                   <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
-                  <select
+                  <Hinted id="harsi-rank-by"><select
                     data-testid="harsi-rank-by"
                     value={rankBy}
                     onChange={(e) => setRankBy(e.target.value)}
@@ -2480,7 +2481,7 @@ export default function HarsiOptimizer() {
                         {opt.label}
                       </option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 </div>
               </div>
             )}
@@ -2500,42 +2501,49 @@ export default function HarsiOptimizer() {
                       <th
                         className="text-left px-3 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("ticker")}
+                        data-testid="harsi-col-ticker" title={hintTitle("harsi-col-ticker")}
                       >
                         <FH label={<>Ticker{" "}{sortState.col === "ticker" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ticker" rows={baseRows} />
                       </th>
                       <th
                         className="text-left px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("currentSignal")}
+                        data-testid="harsi-col-live-signal" title={hintTitle("harsi-col-live-signal")}
                       >
                         <FH label="Live Signal" cf={cfResults} k="currentSignal" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("rsi")}
+                        data-testid="harsi-col-rsi" title={hintTitle("harsi-col-rsi")}
                       >
                         <FH label={<>RSI{" "}{sortState.col === "rsi" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="rsi" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("k")}
+                        data-testid="harsi-col-k" title={hintTitle("harsi-col-k")}
                       >
                         <FH label={<>K{" "}{sortState.col === "k" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="k" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("d")}
+                        data-testid="harsi-col-d" title={hintTitle("harsi-col-d")}
                       >
                         <FH label={<>D{" "}{sortState.col === "d" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="d" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("ha")}
+                        data-testid="harsi-col-ha" title={hintTitle("harsi-col-ha")}
                       >
                         <FH label={<>HA{" "}{sortState.col === "ha" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ha" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("score")}
+                        data-testid="harsi-col-score" title={hintTitle("harsi-col-score")}
                       >
                         <FH label={<>Score{" "}{sortState.col === "score" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="score" rows={baseRows} />
                       </th>
@@ -2544,6 +2552,7 @@ export default function HarsiOptimizer() {
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("sigs")}
+                        data-testid="harsi-col-sigs" title={hintTitle("harsi-col-sigs")}
                       >
                         <FH label={<>Sigs{" "}{sortState.col === "sigs" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="sigs" rows={baseRows} />
                       </th>
@@ -2552,6 +2561,7 @@ export default function HarsiOptimizer() {
                           key={h.label}
                           className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent"
                           onClick={() => handleSort("hit_" + h.label)}
+                          data-testid={`harsi-col-hit-${h.label}`} title={hintTitle("harsi-col-hit")}
                         >
                           <FH label={<>{h.label} hit{" "}{sortState.col === "hit_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"hit_" + h.label} rows={baseRows} />
                         </th>
@@ -2561,6 +2571,7 @@ export default function HarsiOptimizer() {
                           key={"avg" + h.label}
                           className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent"
                           onClick={() => handleSort("avg_" + h.label)}
+                          data-testid={`harsi-col-avg-${h.label}`} title={hintTitle("harsi-col-avg")}
                         >
                           <FH label={<>{h.label} avg{" "}{sortState.col === "avg_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"avg_" + h.label} rows={baseRows} />
                         </th>
@@ -2608,22 +2619,20 @@ export default function HarsiOptimizer() {
                       const canPlotRow = plottable && !!firing && firing.signals.length > 0;
                       const actions = (
                         <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                          <button
+                          <Hinted id="plot-on-charts-row"><button
                             type="button"
                             data-testid={`plot-on-charts-row-${row.tr.ticker}`}
                             disabled={!canPlotRow}
                             onClick={() => plotRowOnCharts(row.tr.ticker, best.cfg)}
-                            title={!plottable ? "Combined baskets have no chartable series" : !canPlotRow ? NO_RENDERER_TITLE : PLOT_TITLE}
                             className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                          ><LineChart className="w-3 h-3" /> Plot</button>
-                          <button
+                          ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
+                          <Hinted id="screen-config-row"><button
                             type="button"
                             data-testid={`screen-config-row-${row.tr.ticker}`}
                             disabled={running}
                             onClick={() => screenConfig(best.cfg)}
-                            title={SCREEN_TITLE}
                             className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
-                          ><Filter className="w-3 h-3" /> Screen</button>
+                          ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                           {firing && (
                             <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
                               {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
