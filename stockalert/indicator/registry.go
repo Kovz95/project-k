@@ -158,6 +158,8 @@ func NewDefaultRegistry() *Registry {
 	r.Register("pivot_sr_proximity", PivotSRProximity)
 
 	// MACD Support & Resistance (macd_sr.go)
+	r.Register("macd_sr_line", MACDSRLine)
+	r.Register("macd_sr_signal", MACDSRSignal)
 	r.Register("macd_sr_support", MACDSRSupport)
 	r.Register("macd_sr_resistance", MACDSRResistance)
 	r.Register("macd_sr_support_dist", MACDSRSupportDist)

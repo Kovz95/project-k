@@ -25,6 +25,8 @@ import {
   type ConditionParams,
   TRANSFORM_INDICATORS,
   transformNeedsPeriod,
+  isConvergingSignal,
+  convergePair,
 } from "./types";
 import {
   MA_INPUT_SOURCES,
@@ -862,6 +864,22 @@ function resolveParamsForAdd(
     p.crossRightInd = p.crossRightInd ?? "SMA";
     p.crossRightPeriod = p.crossRightPeriod ?? 50;
   }
+  if (category === "converging") {
+    p.convLeftInd = p.convLeftInd ?? "Close";
+    p.convLeftPeriod = p.convLeftPeriod ?? 14;
+    p.convRightMode = p.convRightMode ?? "indicator";
+    p.convRightInd = p.convRightInd ?? "SMA";
+    p.convRightPeriod = p.convRightPeriod ?? 200;
+    p.convRightValue = p.convRightValue ?? 0;
+  }
+  if (isConvergingSignal(category, type)) {
+    p.convWindow = p.convWindow ?? 3;
+    p.convWithinBars = p.convWithinBars ?? 5;
+    if (category === "moving_average") {
+      p.maType = p.maType ?? "SMA";
+      p.maPeriod = p.maPeriod ?? 200;
+    }
+  }
   if (category === "rolling_extreme") {
     p.reInd = p.reInd ?? "Close";
     p.rePeriod = p.rePeriod ?? 14;
@@ -1046,7 +1064,8 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
             )}
 
             {(category === "moving_average" &&
-              (type === "price_above_ma" || type === "price_below_ma" || type === "price_cross_above_ma" || type === "price_cross_below_ma")) && (
+              (type === "price_above_ma" || type === "price_below_ma" || type === "price_cross_above_ma" || type === "price_cross_below_ma" ||
+                type === "converging_up" || type === "converging_down" || type === "converging_any")) && (
               <>
                 <Field>
                   <FieldLabel>MA type</FieldLabel>
@@ -5735,6 +5754,29 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   <NumberField paramKey="etTrendLength" label="Step length (bars)" params={params} setParams={setParams} min={1} max={20} defaultValue={1} />
                 )}
                 <LevelCompareField operatorKey="etOperator" levelKey="etCount" level2Key="etCount2" params={params} setParams={setParams} step="1" lowerLabel="Bars" defaultLevel={5} />
+              </>
+            )}
+
+            {category === "converging" && (
+              <>
+                <OperandPicker indKey="convLeftInd" periodKey="convLeftPeriod" params={params} setParams={setParams} label="Approaching indicator (A)" defaultInd="Close" defaultPeriod={14} />
+                <SelectField paramKey="convRightMode" label="Approaching" options={OPERAND_RIGHT_MODES} params={params} setParams={setParams} defaultValue="indicator" />
+                {(params.convRightMode ?? "indicator") === "value" ? (
+                  <NumberField paramKey="convRightValue" label="Target value (B)" params={params} setParams={setParams} min={-100000} max={100000} step="0.01" defaultValue={0} />
+                ) : (
+                  <OperandPicker indKey="convRightInd" periodKey="convRightPeriod" params={params} setParams={setParams} label="Target indicator (B)" defaultInd="SMA" defaultPeriod={200} />
+                )}
+              </>
+            )}
+
+            {/* Shared convergence inputs — every family's converging / approaching signal */}
+            {isConvergingSignal(category, type) && (
+              <>
+                <NumberField paramKey="convWithinBars" label="Cross expected within (bars, read as at least)" params={params} setParams={setParams} min={1} max={100} defaultValue={5} />
+                <NumberField paramKey="convWindow" label="Closure-rate window (bars)" params={params} setParams={setParams} min={1} max={50} defaultValue={3} />
+                {convergePair(category, type, params)?.pct && (
+                  <NumberField paramKey="convMaxGapPct" label="Max gap % (optional, 0 = off)" params={params} setParams={setParams} min={0} max={100} step="0.1" defaultValue={0} />
+                )}
               </>
             )}
 

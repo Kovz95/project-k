@@ -27,6 +27,8 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "price", type: "price_below",  label: "Price Below",  categoryLabel: "Price" },
   { category: "price", type: "price_equals", label: "Price Equals", categoryLabel: "Price" },
   { category: "price", type: "price_between", label: "Price Between", categoryLabel: "Price" },
+  { category: "price", type: "approaching_from_below", label: "Approaching price level from below", categoryLabel: "Price" },
+  { category: "price", type: "approaching_from_above", label: "Approaching price level from above", categoryLabel: "Price" },
   // Moving Average
   { category: "moving_average", type: "price_above_ma",       label: "Price Above MA",         categoryLabel: "MA" },
   { category: "moving_average", type: "price_below_ma",       label: "Price Below MA",         categoryLabel: "MA" },
@@ -34,6 +36,9 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "moving_average", type: "price_cross_below_ma", label: "Price Cross Below MA",   categoryLabel: "MA" },
   { category: "moving_average", type: "price_near_ma",        label: "Price Near MA (±%)",     categoryLabel: "MA" },
   { category: "moving_average", type: "ma_crossover",         label: "MA Crossover",           categoryLabel: "MA" },
+  { category: "moving_average", type: "converging_up",        label: "Price converging on MA from below", categoryLabel: "MA" },
+  { category: "moving_average", type: "converging_down",      label: "Price converging on MA from above", categoryLabel: "MA" },
+  { category: "moving_average", type: "converging_any",       label: "Price converging on MA (either side)", categoryLabel: "MA" },
   // RSI
   { category: "rsi", type: "rsi_oversold",  label: "RSI Oversold",  categoryLabel: "RSI" },
   { category: "rsi", type: "rsi_overbought",label: "RSI Overbought", categoryLabel: "RSI" },
@@ -42,6 +47,8 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "macd", type: "macd_bullish_crossover",  label: "MACD Bullish Crossover",  categoryLabel: "MACD" },
   { category: "macd", type: "macd_bearish_crossover",  label: "MACD Bearish Crossover",  categoryLabel: "MACD" },
   { category: "macd", type: "macd_histogram_positive", label: "MACD Histogram Positive", categoryLabel: "MACD" },
+  { category: "macd", type: "converging_up",   label: "Bullish cross expected (line converging up)",   categoryLabel: "MACD" },
+  { category: "macd", type: "converging_down", label: "Bearish cross expected (line converging down)", categoryLabel: "MACD" },
   // Bollinger
   { category: "bollinger", type: "price_above_upper_band", label: "Price Above Upper Band", categoryLabel: "Bollinger" },
   { category: "bollinger", type: "price_below_lower_band", label: "Price Below Lower Band", categoryLabel: "Bollinger" },
@@ -231,6 +238,10 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "macd_sr", type: "near_resistance", label: "Close within % of nearest resistance", categoryLabel: "MACD S/R" },
   { category: "macd_sr", type: "has_support", label: "At least N live support levels", categoryLabel: "MACD S/R" },
   { category: "macd_sr", type: "has_resistance", label: "At least N live resistance levels", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "flip_to_blue_expected", label: "Flip to blue expected (orange→blue within N bars)", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "flip_to_orange_expected", label: "Flip to orange expected (blue→orange within N bars)", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "approaching_support", label: "Price approaching nearest support", categoryLabel: "MACD S/R" },
+  { category: "macd_sr", type: "approaching_resistance", label: "Price approaching nearest resistance", categoryLabel: "MACD S/R" },
   // Kalman MA
   { category: "kalman", type: "price_above_kalman",       label: "Price Above Kalman",       categoryLabel: "Kalman MA" },
   { category: "kalman", type: "price_below_kalman",       label: "Price Below Kalman",       categoryLabel: "Kalman MA" },
@@ -424,6 +435,9 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "indicator_cross", type: "cross_above", label: "Crosses Above",         categoryLabel: "Crossover" },
   { category: "indicator_cross", type: "cross_below", label: "Crosses Below",         categoryLabel: "Crossover" },
   { category: "indicator_cross", type: "cross_any",   label: "Crosses (Either Way)",  categoryLabel: "Crossover" },
+  { category: "converging", type: "converging_up",   label: "A approaching B from below (cross up expected)",   categoryLabel: "Converging" },
+  { category: "converging", type: "converging_down", label: "A approaching B from above (cross down expected)", categoryLabel: "Converging" },
+  { category: "converging", type: "converging_any",  label: "A approaching B (either side)",                   categoryLabel: "Converging" },
   // Rolling High / Low (generic rolling extreme of any indicator)
   { category: "rolling_extreme", type: "at_high",       label: "At N-bar High",        categoryLabel: "Rolling High/Low" },
   { category: "rolling_extreme", type: "at_low",        label: "At N-bar Low",         categoryLabel: "Rolling High/Low" },

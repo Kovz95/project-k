@@ -217,6 +217,7 @@ func TestMACDSRRegisteredAndShaped(t *testing.T) {
 		"macd_sr_support", "macd_sr_resistance", "macd_sr_support_dist", "macd_sr_resistance_dist",
 		"macd_sr_break_down", "macd_sr_break_up", "macd_sr_new_support", "macd_sr_new_resistance",
 		"macd_sr_new_level", "macd_sr_support_count", "macd_sr_resistance_count",
+		"macd_sr_line", "macd_sr_signal",
 	} {
 		fn, ok := reg.Get(name)
 		if !ok {

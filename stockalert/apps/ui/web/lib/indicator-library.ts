@@ -58,6 +58,8 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "Price",
         description: "Raw last-close price compared against a fixed value.",
         signals: [
+          { value: "approaching_from_below", label: "Approaching price level from below", example: "bars_to_cross(Close, 100, 3)[-1] <= 5 and gap(Close, 100)[-1] < 0" },
+          { value: "approaching_from_above", label: "Approaching price level from above", example: "bars_to_cross(Close, 100, 3)[-1] <= 5 and gap(Close, 100)[-1] > 0" },
           { value: "price_above", label: "Price Above", example: "price_above: 150" },
           { value: "price_below", label: "Price Below", example: "price_below: 150" },
           { value: "price_equals", label: "Price Equals", example: "price_equals: 150" },
@@ -74,6 +76,9 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "Moving Average",
         description: "Price vs a moving average (any MA type / input source), plus fast-vs-slow MA crossover.",
         signals: [
+          { value: "converging_up", label: "Price converging on MA from below", example: "bars_to_cross(Close, sma(200), 3)[-1] <= 5 and gap(Close, sma(200))[-1] < 0" },
+          { value: "converging_down", label: "Price converging on MA from above", example: "bars_to_cross(Close, sma(200), 3)[-1] <= 5 and gap(Close, sma(200))[-1] > 0" },
+          { value: "converging_any", label: "Price converging on MA (either side)", example: "bars_to_cross(Close, sma(200), 3)[-1] <= 5" },
           { value: "price_above_ma", label: "Price Above MA", example: "price_above_ma: 20 (SMA)" },
           { value: "price_below_ma", label: "Price Below MA", example: "price_below_ma: 20 (SMA)" },
           { value: "price_cross_above_ma", label: "Price Cross Above MA", example: "price_cross_above_ma: 20 (SMA)" },
@@ -149,6 +154,8 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "MACD",
         description: "MACD line / signal / histogram crossover signals.",
         signals: [
+          { value: "converging_up", label: "Bullish cross expected (line converging up)", example: "bars_to_cross(macd_line(12, 26, 9), macd_signal(12, 26, 9), 3)[-1] <= 5 and gap(macd_line(12, 26, 9), macd_signal(12, 26, 9))[-1] < 0" },
+          { value: "converging_down", label: "Bearish cross expected (line converging down)", example: "bars_to_cross(macd_line(12, 26, 9), macd_signal(12, 26, 9), 3)[-1] <= 5 and gap(macd_line(12, 26, 9), macd_signal(12, 26, 9))[-1] > 0" },
           { value: "macd_bullish_crossover", label: "MACD Bullish Crossover", example: "macd_bullish_crossover" },
           { value: "macd_bearish_crossover", label: "MACD Bearish Crossover", example: "macd_bearish_crossover" },
           { value: "macd_histogram_positive", label: "MACD Histogram Positive", example: "macd_histogram_positive" },
@@ -602,6 +609,10 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         description:
           "Port of the TradingView MACD Support and Resistance script: each MACD/signal bearish cross stamps a resistance level at the recent N-bar high, each bullish cross a support level at the N-bar low. Levels stay live until price trades through them (or the level cap drops the oldest). Oscillator and signal MA can each be EMA or SMA.",
         signals: [
+          { value: "flip_to_blue_expected", label: "Flip to blue expected (orange→blue within N bars)", example: "bars_to_cross(macd_sr_line(fast=12, slow=26, signal=9, lookback=6), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6), 3)[-1] <= 3 and gap(macd_sr_line(fast=12, slow=26, signal=9, lookback=6), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6))[-1] < 0" },
+          { value: "flip_to_orange_expected", label: "Flip to orange expected (blue→orange within N bars)", example: "bars_to_cross(macd_sr_line(fast=12, slow=26, signal=9, lookback=6), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6), 3)[-1] <= 3 and gap(macd_sr_line(fast=12, slow=26, signal=9, lookback=6), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6))[-1] > 0" },
+          { value: "approaching_support", label: "Price approaching nearest support", example: "bars_to_cross(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6), 3)[-1] <= 5 and gap(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6))[-1] > 0" },
+          { value: "approaching_resistance", label: "Price approaching nearest resistance", example: "bars_to_cross(Close, macd_sr_resistance(fast=12, slow=26, signal=9, lookback=6), 3)[-1] <= 5 and gap(Close, macd_sr_resistance(fast=12, slow=26, signal=9, lookback=6))[-1] < 0" },
           { value: "break_support", label: "Price breaks below a support level", example: "macd_sr_break_down(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
           { value: "break_resistance", label: "Price breaks above a resistance level", example: "macd_sr_break_up(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
           { value: "new_support", label: "New support level (MACD bullish cross)", example: "macd_sr_new_support(fast=12, slow=26, signal=9, lookback=6)[-1] == 1" },
@@ -850,6 +861,17 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
   {
     group: "Transforms",
     indicators: [
+      {
+        key: "converging",
+        name: "Converging (A approaching B)",
+        description:
+          "Anticipate a cross instead of waiting for it. bars_to_cross projects how many bars until A reaches B from the average closure of the gap over the last few bars; the signal fires when that projection is within N bars (read N as at least this many — the projection runs short). gap / gap_pct give the signed distance. Backtested on the MACD colour flip: fires on 14% of days, the flip follows within 3 bars 64% of the time vs 22% for a random day. Works on pairs that cross rarely (price vs a long MA, standard MACD); adds nothing on pairs that flip constantly (HARSI candles).",
+        signals: [
+          { value: "converging_up", label: "A approaching B from below (cross up expected)", example: "bars_to_cross(rsi(14), 30, 3)[-1] <= 5 and gap(rsi(14), 30)[-1] < 0" },
+          { value: "converging_down", label: "A approaching B from above (cross down expected)", example: "bars_to_cross(rsi(14), 70, 3)[-1] <= 5 and gap(rsi(14), 70)[-1] > 0" },
+          { value: "converging_any", label: "A approaching B (either side)", example: "bars_to_cross(ema(10), ema(50), 3)[-1] <= 5" },
+        ],
+      },
       {
         key: "indicator_cross",
         name: "Indicator Crossover",
