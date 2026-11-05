@@ -13,6 +13,7 @@ import { WorkspaceTabProvider } from "@/lib/workspaceContext";
 import { OptimizerPresetsProvider } from "@/lib/optimizerPresets";
 import { UploadProvider } from "@/lib/uploadContext";
 import { IndicatorColorsProvider } from "@/lib/indicatorColorsContext";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   BarChart3,
   ListOrdered,
@@ -927,12 +928,15 @@ function App() {
       <WorkspaceTabProvider>
       <OptimizerPresetsProvider>
       <IndicatorColorsProvider>
+      {/* Control hints (docs/control-hints-plan.md): one provider for every <Hinted>. */}
+      <TooltipProvider delayDuration={300} skipDelayDuration={500} disableHoverableContent>
       {!isKiosk && <AutoSaveManager />}
       {!isKiosk && <WorkspaceWallsPrompt />}
       {!isKiosk && <AddToWallDialog />}
       <Router hook={useHashLocation}>
         <AppShell />
       </Router>
+      </TooltipProvider>
       </IndicatorColorsProvider>
       </OptimizerPresetsProvider>
       </WorkspaceTabProvider>

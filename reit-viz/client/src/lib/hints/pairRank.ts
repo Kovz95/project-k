@@ -1,0 +1,405 @@
+// Pair Rank control hints (docs/control-hints-plan.md §3). Keyed by data-testid.
+// Templated testids (`prk-mode-${md}`) are keyed either per value (prk-mode-single)
+// or by their base (prk-judge-sign). scripts/test-hints.ts checks coverage both ways.
+// Keep text plain; the three parts stack as paragraphs. Findings carry their date.
+import {
+  LADDER_RULES, COMBINE_RULES, JUDGE_PRESETS, ALIGN_BUCKETS, getJudge,
+} from "@/lib/pairRank";
+import { registerHints, type ExplainerCatalog, type HintCatalog } from "./types";
+
+const LADDER_FINDING =
+  "Validated 2026-11-04 on 73 REITs / 2 y, W▸D▸H, trend preset: no rule beat the best single rung (H alone had the strongest 1M IC t); the ladder sat near t 0.2. Aligned pairs ≈ +0.6 %/month, pullbacks ≈ −0.6 %, neither significant. Ladder mode is a view of timeframe agreement, not a proven edge.";
+
+const CLASSIC_FINDING =
+  "Validated 2026-11-04, W trend ▸ H fade under Confluence, 73 REITs / 2 y: 1M IC t ≈ −0.18; H alone (fade) −1.0. The pullback-entry framing has not paid on this universe. Keep testing, do not assume an edge.";
+
+export const PRK_HINTS: HintCatalog = {
+  // ── Scope ─────────────────────────────────────────────────────────────────
+  "prk-add-input": {
+    does: "Type a ticker and press Enter (or Add) to put an extra leg into the tournament beyond the basket scope.",
+    read: "Any Yahoo symbol works; off-universe names load through the Yahoo fallback.",
+  },
+  "prk-add-btn": { does: "Add the typed ticker as a leg." },
+  "prk-pairing": {
+    does: "Which pairs are formed: every pair in scope, or only pairs of names that share a value at a classification level (one tournament per group).",
+    read: "Within-level compares a REIT to its peers only, so sector drift cannot decide a pair. Validate then runs one tournament per group and measures IC on pooled within-group ranks.",
+    note: "Pair count falls from N·(N−1)/2 to the sum over groups, so within-level runs are much faster on big scopes.",
+  },
+  "prk-pairing-min": {
+    does: "Groups with fewer names than this at the pairing level are skipped.",
+    read: "2 = a single pair still counts as a group.",
+  },
+  "prk-scope-count": {
+    does: "Legs in scope, groups (within-level pairing) and the number of pairs that will be scored.",
+    note: "Amber items were dropped: over the per-run leg cap, in a group under the minimum, or without a value at the pairing level.",
+  },
+  "prk-judge-series-count": { does: "Judges that score their own series (a ratio or spread of another metric) add one fetch per leg each." },
+
+  // ── Mode / frequency / ladder ─────────────────────────────────────────────
+  "prk-mode-single": {
+    does: "Score every pair on one compute frequency (H, D, W or M); that verdict is final.",
+    read: "The simplest and, on this universe, the best-validated setup.",
+  },
+  "prk-mode-ladder": {
+    does: "Score every pair once per timeframe rung (default W ▸ D ▸ H) and combine top-down: the highest timeframe sets direction, lower rungs confirm, abstain or (Confluence) add strength — never overrule.",
+    read: "Adds a rank column per rung and an Aligned column; the Calls tab gains rung badges and a Pullbacks view.",
+    note: LADDER_FINDING,
+  },
+  "prk-freq-hourly": {
+    does: "Compute on 60-minute price bars (≈7 per session). Price basis only.",
+    read: "Lookbacks and min bars count hourly bars; Validate rebalances at week-ends over 1W / 1M horizons.",
+  },
+  "prk-freq-daily": { does: "Compute on daily closes." },
+  "prk-freq-weekly": { does: "Compute on the last close of each closed week (the forming week is excluded unless 'forming bar' is on)." },
+  "prk-freq-monthly": {
+    does: "Compute on the last close of each closed month.",
+    note: "~75 REITs give few monthly bars; lower min bars (126 months is 10.5 years).",
+  },
+  "prk-rungs": {
+    does: "Pick the ladder's rungs, highest timeframe first. The leftmost selected rung is the top and decides direction.",
+    read: "Pick at least two. M is available but gives few bars on this universe.",
+  },
+  "prk-rung-monthly": { does: "Toggle the monthly rung (closed month-end closes)." },
+  "prk-rung-weekly": { does: "Toggle the weekly rung (closed week-end closes). Default top rung." },
+  "prk-rung-daily": { does: "Toggle the daily rung." },
+  "prk-rung-hourly": { does: "Toggle the hourly rung (60-minute price bars, price basis only). Default lowest rung — the timing rung." },
+  "prk-ladder-rule": {
+    does: "How the lower rungs change the top rung's verdict once it has decided (|s| ≥ τ and conf ≥ floor).",
+    read: LADDER_RULES.map((r) => `${r.label}: ${r.hint}`).join("\n"),
+    note: "Only Ladder falls through to a lower rung when the top is undecided; Confluence and Stack keep the top's sub-τ reading (neutral). " + LADDER_FINDING,
+  },
+  "prk-rung-presets": {
+    does: "Judges per rung: the run's own judges ('run judges') or a named preset, so e.g. the weekly can judge trend while the hourly judges stretch.",
+    read: "The top rung's judges are the ones the result reports as its composite.",
+  },
+  "prk-rung-preset-monthly": { does: "Preset the monthly rung scores with ('run judges' = the run's composite)." },
+  "prk-rung-preset-weekly": { does: "Preset the weekly rung scores with ('run judges' = the run's composite)." },
+  "prk-rung-preset-daily": { does: "Preset the daily rung scores with ('run judges' = the run's composite)." },
+  "prk-rung-preset-hourly": { does: "Preset the hourly rung scores with ('run judges' = the run's composite)." },
+  "prk-ladder-classic": {
+    does: "One click sets the classic multi-timeframe setup: top rung = Ride relative strength, lowest rung = Fade the extreme, rule = Confluence.",
+    read: "Trade the higher-timeframe trend, enter on the lower-timeframe pullback. Under Confluence the fade vote counts only when it points with the top rung's trend.",
+    note: CLASSIC_FINDING,
+  },
+  "prk-partial": {
+    does: "Weekly / monthly bars: also score the forming (unfinished) week or month as its own bar. Off = closed periods only.",
+    note: "On, the ranking can change intraday as the forming bar moves.",
+  },
+
+  // ── Basis / judges / aggregation ──────────────────────────────────────────
+  "prk-basis": {
+    does: "The series each pair is built from: price (close) or a valuation multiple from the workbook.",
+    read: "Hourly needs the price basis; the multiple-basis presets (Relative value) need a workbook multiple.",
+  },
+  "prk-basis-mode": {
+    does: "How the two legs' series become one pair chart. Ratio: x = ln(A/B), needs positive values (prices, multiples). Spread: x = A − B, for additive metrics (yields, growth, margins).",
+    read: "Auto = spread for %-type metrics, ratio otherwise. Every judge scores x, so both are exactly antisymmetric.",
+  },
+  "prk-preset": {
+    does: "Swap the whole judge set for a named composite — the question the ranking asks of every pair.",
+    read: JUDGE_PRESETS.map((p) => `${p.label}: ${p.question}`).join("\n"),
+    note: "Picking a preset replaces the custom judge list and its suggested τ / conf floor; open Judges to tweak afterwards (editing any row makes it a Custom composite).",
+  },
+  "prk-judge-editor-toggle": {
+    does: "Show or hide the judge editor: every voter in the composite with its series, weight, sign, veto and parameters, plus the combine rule and saved composites.",
+  },
+  "prk-aggregation": {
+    does: "How a name's N−1 pair verdicts fold into one score and rank.",
+    read: "Mean margin: confidence-weighted mean of its pair scores (default, smooth). Copeland: (wins − losses) / (N−1), counts decided pairs only — robust to one huge margin. Bradley–Terry: latent log-strength fitted so that P(A beats B) matches the soft pair scores — the most 'tournament-consistent' order.",
+    note: "All three agree on clear cases; they differ where margins are lopsided or many pairs are neutral.",
+  },
+  "prk-tau": {
+    does: "Neutral band: a pair whose |score| is below τ casts no vote (counted as N, not W or L).",
+    read: "Raise it for fewer, stronger calls. In ladder mode a rung below τ is 'undecided'; under the Ladder rule the decision passes to the next rung down.",
+  },
+  "prk-confmin": {
+    does: "Confidence floor: pair verdicts with conf below this are treated as neutral everywhere (aggregation, Calls, Logic Check).",
+    read: "Conf comes from the judges (e.g. bars available, gate outputs); 0.5 is the presets' default.",
+  },
+  "prk-minbars": {
+    does: "Minimum aligned bars a pair needs before it is scored; thinner pairs are neutral with 'only n bars' as the reason.",
+    read: "Counted at the compute frequency: hourly bars for H, closed weeks for W, closed months for M — 126 months is 10.5 years, so lower it for M.",
+  },
+  "prk-run": {
+    does: "Re-score every pair in scope with the current judges, basis, τ, conf floor and mode, then rebuild the ranking, Pair Matrix, Logic Check and Calls.",
+    read: "Ladder mode runs once per rung plus the combine step; expect ~30 s cold on 73 names, far less when the price cache is warm.",
+    note: "Results are cached under a hash of the full config; an unchanged config returns instantly. The amber 'stale' flag means scope or judges changed since this result.",
+  },
+  "prk-run-empty": {
+    does: "Run the tournament on the legs and pairs shown, with the preset chosen above.",
+  },
+  "prk-cancel": { does: "Stop the run; the previous result stays on screen." },
+  "prk-export": {
+    does: "Download the current ranking as CSV: rank, Δ, score, W/L/N, margin, agree %, per-rung ranks and Aligned (ladder), judge ranks when shown, best / worst pair.",
+  },
+
+  // ── Judge editor ──────────────────────────────────────────────────────────
+  "prk-combine": {
+    does: "How the voters' votes become one pair score.",
+    read: COMBINE_RULES.map((r) => `${r.label}: ${r.hint}`).join("\n"),
+  },
+  "prk-combine-minagree": {
+    does: "Minimum weighted share of non-abstaining voters that must agree with the verdict's sign; below it the pair is neutral.",
+    read: "0 = off. 0.6 means at least 60 % of the voting weight must point the same way.",
+  },
+  "prk-combine-votetau": {
+    does: "|vote| below this counts as abstaining — for the Vote rule, veto and min agree.",
+  },
+  "prk-comp-select": {
+    does: "Load a saved composite (judges + combine rule) into the editor.",
+    read: "Composites are stored on the server and shared across scopes and devices.",
+  },
+  "prk-comp-name": { does: "Name for saving the current judges + combine rule as a composite." },
+  "prk-comp-save": {
+    does: "Save the current judges + combine rule under this name.",
+    note: "Overwrites a same-named composite.",
+  },
+  "prk-comp-delete": { does: "Delete the saved composite with this name." },
+  "prk-selfcheck": {
+    does: "Score this composite on random walks and their mirror images and report the worst |s(x) + s(−x)|.",
+    read: "A composite that respects 'order does not matter' returns exactly s(−x) = −s(x), so A/B and B/A can never disagree. Non-zero names the judge at fault (e.g. a screener signal with asymmetric long / short rules).",
+  },
+  "prk-selfcheck-result": { does: "Worst antisymmetry error over the mirrored trials; green ✓ = exact. Hover for the per-member breakdown." },
+  "prk-judge-add": {
+    does: "Add a voter to the composite. Grouped by family; screener-catalog signals score the ratio like any judge.",
+    read: "Then set its series, weight, sign, veto and parameters in the row.",
+    note: "Gates (statistical / trend / vol) never vote; they scale the confidence of the voters they target.",
+  },
+  "prk-judge-series": {
+    does: "The pair series this judge scores: the run's basis, or its own metric (ratio A/B or spread A−B).",
+    read: "One composite can mix price momentum with a valuation ratio and a growth spread.",
+  },
+  "prk-judge-series-mode": { does: "Build this judge's own series as a ratio A/B or a spread A−B." },
+  "prk-judge-series-clear": { does: "Back to the run's basis for this judge." },
+  "prk-judge-gateto": { does: "Which voters this gate scales: all of them, or one family." },
+  "prk-judge-sign": {
+    does: "Flip the judge: '+ ride' prefers its natural reading, '− fade' bets against it.",
+    read: "E.g. ratio momentum ridden = prefer the outperformer; faded = prefer the laggard.",
+  },
+  "prk-judge-veto": {
+    does: "Veto: if this voter opposes the verdict's sign by at least vote τ, the pair goes neutral.",
+  },
+
+  // ── Result bar / tabs ─────────────────────────────────────────────────────
+  "prk-run-meta": { does: "What this result was computed with: composite, combine rule, frequency or ladder, basis, names / pairs, data end date and run time." },
+  "prk-run-ladder": { does: "Top-down ladder: the highest timeframe decides, lower rungs confirm. Shows rungs, rule and any per-rung presets." },
+  "prk-consistency": {
+    does: "1 − cyclic / decided triangles (Kendall's coefficient of consistency): how transitive the pair verdicts are.",
+    read: "Green ≥ 90 %, amber ≥ 75 %. Ladder verdicts are non-linear, so a few cycles are expected there.",
+  },
+  "prk-stale": { does: "Scope, judges or config changed after this result was computed — Run again to refresh." },
+  "prk-tab-rank": { does: "The ranking: one row per name with score, W/L/N, margin, agreement, best / worst pair, rung ranks and Aligned (ladder)." },
+  "prk-tab-ratios": { does: "Ratio charts for the legs in scope, independent of the run." },
+  "prk-tab-matrix": {
+    does: "The N×N verdict matrix: cell (A, B) = how strongly A beats B. Click a cell for the pair detail.",
+    read: "Exactly antisymmetric — the lower triangle mirrors the upper with flipped sign.",
+  },
+  "prk-tab-logic": {
+    does: "Transitivity check: cyclic triangles (A ▸ B ▸ C ▸ A), pairs the final order overrules, and your manual overrides.",
+  },
+  "prk-tab-calls": {
+    does: "The strongest pair calls as a trade list, with rung badges and Aligned in ladder mode, plus hand-offs to Weekly Ranks and chart walls.",
+  },
+  "prk-tab-validate": {
+    does: "Walk-forward test of this composite (and the ladder rules / rungs) against forward returns, with alignment buckets and a fitted-weights proposal.",
+  },
+
+  // ── Ranking tab controls ──────────────────────────────────────────────────
+  "prk-judge-ranks": {
+    does: "One column per composite member with that judge's OWN rank, computed from its votes alone.",
+    read: "See where Trend, Value and Revisions disagree on a name; amber = far from the composite rank.",
+  },
+  "prk-rankcols": {
+    does: "Also rank each name inside its classification group and pool those ranks — from this same run (every group's tournament is a sub-matrix of the full verdict matrix).",
+    read: "Adds Group / Group # / Pooled # columns.",
+  },
+  "prk-rank-view-group": { does: "By group: one block per group, ranked inside it." },
+  "prk-rank-view-pooled": {
+    does: "Pooled: every name by its percentile within its own group — a group winner outranks a group loser whatever the groups' drift (ties by score).",
+  },
+  "prk-groupby": {
+    does: "Group the ranking rows by a classification level (display only; scores are unchanged).",
+    note: "Locked to the pairing level when the run was within-level, since names were only ranked inside their group.",
+  },
+  "prk-collapse-all": { does: "Collapse or expand every group block." },
+  "prk-compare-snap": {
+    does: "Which earlier run the Δ column compares against: the previous day's snapshot or a specific saved date.",
+    read: "+ = moved up since that snapshot.",
+  },
+  "prk-align-head": {
+    does: "Mean count of rungs (of R) agreeing with the top rung, over this name's top-decided pairs.",
+    read: "Near R = every timeframe already moving the trade's way on most of its pairs; near R−1 = typically one dissenter (a pullback when it is the lowest rung); lower = counter-trend below the top rung.",
+    note: "Describes state, not expected return. " + LADDER_FINDING,
+  },
+  "prk-group-info": { does: "Group size, best rank and average score of the names in this block." },
+  "prk-send-wr-group": { does: "New Weekly Ranks list for this group: its order plus contradiction-free calls as pins." },
+  "prk-wall-group": { does: "Chart Wall of this group in rank order." },
+
+  // ── Logic Check ───────────────────────────────────────────────────────────
+  "prk-cycles": {
+    does: "Triangles where the verdicts go round in a circle (A ▸ B, B ▸ C, C ▸ A). Click one to see the three pairs.",
+    read: "Zero cycles = the pair verdicts form a consistent ordering.",
+  },
+  "prk-conflicts": {
+    does: "Decided pairs where the chart says X ▸ Y but Y ranks above X in the final order, plus your overrides.",
+    read: "'flip' overrides the pair to agree with the order.",
+  },
+  "prk-override-flip": { does: "Override this pair's verdict to agree with the final order." },
+  "prk-overrides-clear": { does: "Remove every override for this judge + universe." },
+  "prk-override-remove": { does: "Remove this override." },
+  "prk-logic-ladder-note": {
+    does: "Why ladder results can show cycles: a lower rung can flip or mute a pair while leaving its neighbours alone, so transitivity is not guaranteed even for linear judges.",
+  },
+
+  // ── Validate ──────────────────────────────────────────────────────────────
+  "prk-val-years": { does: "Trailing window of the walk-forward test, in years." },
+  "prk-val-all": {
+    does: "Run the validation once per preset on this basis and compare them in one table.",
+    note: "Ignored in ladder mode — there the rung set and rules are the comparison.",
+  },
+  "prk-val-run": {
+    does: "Walk-forward: at each rebalance date in the window, re-score every pair using only bars before that date, aggregate to a ranking, and check it against the next 1M / 3M (or 1W / 1M for hourly) realised returns.",
+    read: "IC = Spearman(score, forward return). Q1−Q5 = top-fifth minus bottom-fifth forward return, annualised. t is across rebalance dates. Hit = share of periods with IC > 0.",
+    note: "Ladder mode scores every rung as-of each month-end (closed bars only), combines under all three rules and each rung alone, and buckets forward pair returns by alignment.",
+  },
+  "prk-val-cancel": { does: "Stop the validation; nothing is recorded." },
+  "prk-val-ladder-label": { does: "Ladder validation: all three rules plus each rung alone, month-end rebalances on the daily axis." },
+  "prk-val-within-note": {
+    does: "Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill.",
+  },
+  "prk-val-compare": {
+    does: "One row per judge / rule / rung: name-level IC, t and Q1−Q5 at both horizons, pair-level IC, excess (pair-only) IC and the top-10 pair book.",
+    read: "Read t first: |t| ≥ 2 is the bar; most rows on this universe sit well under it.",
+  },
+  "prk-val-align": {
+    does: "Forward pair returns in the TOP rung's direction, bucketed by how the lower rungs lined up at each rebalance — the direct test of 'trade the highest timeframe's trend'.",
+    read: ALIGN_BUCKETS.map((b) => `${b.label}: ${b.hint}`).join("\n"),
+    note: LADDER_FINDING,
+  },
+  "prk-fit": {
+    does: "Walk-forward ridge fit of forward returns on the voters' as-of scores, fitting on earlier dates only, proposing new weights and signs.",
+    read: "Green when the out-of-sample half confirms the fit (|t| ≥ 2).",
+    note: "Fitting on ~24 monthly rebalances overfits easily; prefer presets unless OOS agrees.",
+  },
+  "prk-fit-apply": {
+    does: "Replace the voters' weights / signs with the fitted proposal (becomes a Custom composite).",
+    note: "A suggestion — read the OOS IC first.",
+  },
+  "prk-fit-oos": { does: "Out-of-sample IC of the fitted composite: each date's weights were fitted on earlier dates only." },
+  "prk-val-members": { does: "Each voter validated alone, so you can see which member carries (or drags) the composite." },
+
+  // ── Calls ─────────────────────────────────────────────────────────────────
+  "prk-calls-view-calls": { does: "Strongest combined calls, with each rung's verdict and the alignment badge." },
+  "prk-calls-view-pullbacks": {
+    does: "Entry list: the top rung is decided and the lowest rung currently opposes it — the classic 'trade the higher-timeframe trend on the lower-timeframe pullback' setup.",
+    note: CLASSIC_FINDING,
+  },
+  "prk-call-min": { does: "Hide calls whose combined |score| is below this." },
+  "prk-call-max": { does: "Show at most this many calls." },
+  "prk-calls-min-align": {
+    does: "Keep calls whose rungs agree with the top rung at least this many times (of R).",
+    read: "Default R−1 = at most one dissenter. R/R = full agreement only.",
+  },
+  "prk-call-align": {
+    does: "Rungs agreeing with the top rung for this pair, of R. Green = all; amber 'pullback' = the lowest rung opposes the top; grey = two or more dissent.",
+    note: "Agreement describes the state of the move, not its odds: aligned pairs and pullbacks both validated near zero on this universe (2026-11-04).",
+  },
+  "prk-pullback-align": { does: "The top rung is decided and the lowest rung currently points the other way." },
+  "prk-rung-bars": { does: "Each rung's verdict as a bar (top rung first): height = |s|, green / red = direction, grey = neutral. Hover for the values." },
+  "prk-send-wr": {
+    does: "Create a new Weekly Ranks list seeded with this order, with the contradiction-free calls as pins. Within-level runs create one list per group.",
+    note: "Weekly Ranks is a manual conviction ranking; this only pre-fills it.",
+  },
+  "prk-open-wall": { does: "Create a Chart Wall in this ranked order (one wall per group for within-level runs) and open Walls." },
+  "prk-send-wr-pooled": { does: "ONE Weekly Ranks list in the pooled individual order (percentile within group), intra-group calls as pins." },
+  "prk-wall-pooled": { does: "One Chart Wall in the pooled individual order." },
+  "prk-wr-select": { does: "Pick a Weekly Ranks list to compare with this ranking: shared names, rank correlation and the biggest disagreements." },
+
+  // ── Pair detail ───────────────────────────────────────────────────────────
+  "prk-detail-rungs": { does: "Each rung's own verdict for this pair (top rung first) and how many agree with the top." },
+  "prk-detail-swap": { does: "Flip numerator and denominator (B/A instead of A/B)." },
+  "prk-detail-trust-a": { does: "Override the verdict in favour of the first leg; the ranking and Logic Check use the override until removed." },
+  "prk-detail-trust-b": { does: "Override the verdict in favour of the second leg; the ranking and Logic Check use the override until removed." },
+  "prk-detail-unoverride": { does: "Drop the manual override and go back to the judges' verdict." },
+  "prk-detail-open-pairs": { does: "Open this pair on the Pairs page with the full indicator set." },
+  "prk-detail-close": { does: "Close the pair detail." },
+  "prk-detail-why": { does: "Each voter's contribution to this pair's score: judge × weight, green = favours the first leg." },
+};
+
+// ── Explainers ("?" popovers) ───────────────────────────────────────────────
+export const PRK_EXPLAINERS: ExplainerCatalog = {
+  "prk-mode": {
+    title: "Single vs ladder, and the three ladder rules",
+    intro: "Single: one frequency, that verdict is final. Ladder: one verdict per rung, combined top-down. The top rung always sets direction; the rule only decides how the lower rungs change the score once the top has decided (|s| ≥ τ, conf ≥ floor).",
+    rows: [
+      { label: "Ladder", does: "Top rung's score as-is. Lower rungs are ignored unless the top is undecided, then the verdict falls through to the next rung with an opinion.", reads: "The highest timeframe with an opinion decides." },
+      { label: "Confluence", does: "Top rung's strength plus each lower rung's strength when it points the same way; counter-trend rungs add 0. Divided by the rung count, capped at 1.", reads: "Lower rungs can only add in the trend's direction." },
+      { label: "Stack", does: "Top rung's score × (aligned rungs ÷ rungs). With W▸D▸H one dissenter leaves ⅔, two leave ⅓.", reads: "Strength × how many timeframes agree." },
+    ],
+    finding: LADDER_FINDING + " Ladder and Stack order fully-aligned pairs identically; Stack demotes pairs with a dissenting rung, Confluence promotes pairs where every rung already confirms.",
+    more: "docs/pair-rank-mtf-plan.md §1, §8, §9",
+  },
+  "prk-align-head": {
+    title: "What Aligned measures",
+    intro: "Per pair: how many of the R rungs (top included) are decided and share the top rung's sign; 0 when the top rung is itself neutral. Per name (this column): the mean over the name's top-decided pairs.",
+    rows: [
+      { label: "R/R", does: "Weekly, daily and hourly all favour the same leg.", reads: "Every timeframe already in gear — entry may be chasing an extended move." },
+      { label: "R−1, lowest opposed", does: "All agree except the lowest rung, which is neutral or against. Badged 'pullback'.", reads: "The classic buy-the-dip picture." },
+      { label: "R−1, middle dissents", does: "One dissenter that is not the lowest rung (3+ rungs only).", reads: "Mixed." },
+      { label: "≤ R−2", does: "Two or more lower rungs neutral or opposed.", reads: "Counter-trend below the top rung." },
+    ],
+    finding: "Under the Ladder rule Aligned does not touch the score at all — it is pure context. Under Confluence and Stack it is what scales the score. " + LADDER_FINDING,
+    more: "docs/pair-rank-mtf-plan.md §1, §8",
+  },
+  "prk-ladder-classic": {
+    title: "The trend ▸ pullback button",
+    intro: "One click configures the textbook multi-timeframe setup.",
+    rows: [
+      { label: "Top rung", does: "Judges = Ride relative strength: ratio momentum, MA trend, higher highs, Donchian.", reads: "Which way is the weekly trend?" },
+      { label: "Lowest rung", does: "Judges = Fade the extreme: z-score reversion, percentile reversion, inverted RSI.", reads: "Is the short-term stretched against that trend?" },
+      { label: "Rule", does: "Confluence, so the lowest rung's fade vote adds strength only when it points with the top rung's trend and counts 0 against it.", reads: "Enter on the pullback, never against the trend." },
+    ],
+    finding: CLASSIC_FINDING,
+    more: "docs/pair-rank-mtf-plan.md §9",
+  },
+  "prk-aggregation": {
+    title: "Folding pair verdicts into a ranking",
+    rows: [
+      { label: "Mean margin", does: "Confidence-weighted mean of the name's pair scores.", reads: "Smooth; rewards winning by a lot." },
+      { label: "Copeland (W−L)", does: "(wins − losses) / (N−1) over decided pairs only.", reads: "Robust to one huge margin; ignores how much." },
+      { label: "Bradley–Terry", does: "Latent log-strength fitted so P(A beats B) matches the soft pair scores (conf-weighted).", reads: "Most tournament-consistent order." },
+    ],
+    finding: "All three agree on clear cases and differ where margins are lopsided or many pairs are neutral. Validate uses whichever is selected.",
+  },
+  "prk-combine": {
+    title: "Combining the voters into one pair score",
+    rows: COMBINE_RULES.map((r) => ({ label: r.label, does: r.hint })),
+    finding: "min agree and vote τ apply on top of the rule: a pair goes neutral when too little voting weight agrees, and small votes count as abstaining.",
+  },
+  "prk-preset": {
+    title: "Judge presets",
+    intro: "Each preset is a composite of voters with weights; '− fade' bets against a judge's natural reading.",
+    rows: JUDGE_PRESETS.map((p) => ({
+      label: p.label,
+      does: p.question,
+      reads: p.specs.map((s) => `${getJudge(s.id)?.label ?? s.id} ×${s.weight}${s.sign < 0 ? " (fade)" : ""}`).join(", ") + ` · τ ${p.tau} · conf ≥ ${p.confMin}`,
+    })),
+    finding: "Validated 2026-11-04 on 73 REITs / 2 y: no preset ranked this universe with |t| ≥ 2 at 1M; use Validate › compare all presets to re-check as data accrues.",
+  },
+  "prk-val-run": {
+    title: "Reading the Validate table",
+    rows: [
+      { label: "IC", does: "Spearman rank correlation between the as-of score and the next period's realised return, averaged over rebalance dates.", reads: "Sign = direction right; |IC| 0.05 is decent for a cross-section this small." },
+      { label: "t", does: "Mean IC divided by its standard error across rebalance dates.", reads: "|t| ≥ 2 is the bar." },
+      { label: "Hit", does: "Share of rebalance dates with IC > 0.", reads: "Consistency, not size." },
+      { label: "Q1−Q5 ann.", does: "Top-fifth minus bottom-fifth forward log return, annualised.", reads: "What a long/short book of the ranking would have made." },
+      { label: "Pair IC", does: "IC of the pair verdicts against the ratio's own forward move.", reads: "Pair-level skill before aggregation." },
+      { label: "Excess IC", does: "IC of the pair-only part of the verdict, with each name's drift removed.", reads: "≈ 0 means the composite is just ranking names, not pairs." },
+      { label: "Top-10 ann.", does: "A name-capped book of the ten strongest direct pair verdicts, annualised.", reads: "The Calls tab as a strategy." },
+    ],
+    finding: "Within-level runs measure IC on pooled within-group percentile ranks (returns demeaned by group) so sector drift cannot pass as pair skill.",
+    more: "docs/pair-rank-plan.md · docs/pair-rank-mtf-plan.md §8",
+  },
+};
+
+registerHints(PRK_HINTS, PRK_EXPLAINERS);
