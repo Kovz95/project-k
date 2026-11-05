@@ -85,6 +85,9 @@ for (const page of PAGES) {
     if (inScope(base)) { templateBases.add(base); if (INTERACTIVE.test(tag)) interactiveTemplate.add(base); }
   }
   for (const m of src.matchAll(/<(Hinted|HintExplainer)\b[^<]*?\bid=(?:"([A-Za-z0-9_-]+)"|\{`([A-Za-z0-9_-]+?)-?\$\{)/g)) hintedIds.add(m[2] ?? m[3]);
+  // Hook-rendered UIs wire hints without JSX: createElement(Hinted, { id: "…" }) / hintId="…" / hintId: "…".
+  for (const m of src.matchAll(/createElement\((?:Hinted|HintExplainer)\s*,\s*\{[^}]*?\bid:\s*(?:"([A-Za-z0-9_-]+)"|`([A-Za-z0-9_-]+?)-?\$\{)/g)) hintedIds.add(m[1] ?? m[2]);
+  for (const m of src.matchAll(/\bhintId(?:=|:\s*)"([A-Za-z0-9_-]+)"/g)) hintedIds.add(m[1]);
 
   const keys = new Set(Object.keys(page.hints));
   const hasKeyFor = (id: string) => keys.has(id) || [...keys].some((k) => id.startsWith(k + "-"));
@@ -99,7 +102,10 @@ for (const page of PAGES) {
   else ok(`${interactiveStatic.size + interactiveTemplate.size} interactive testids covered`);
 
   // 2. Every catalog key still points at something in the source.
-  const dead = [...keys].filter((k) => !staticIds.has(k) && ![...templateBases].some((b) => k === b || k.startsWith(b + "-")));
+  // A key is live when some testid (static or templated base) uses it, or when a
+  // `<Hinted id>` / `<HintExplainer id>` names it directly — shared components get their
+  // testids from props (`${testIdPrefix}-save`), so their hints are keyed by constant ids.
+  const dead = [...keys].filter((k) => !staticIds.has(k) && !hintedIds.has(k) && ![...templateBases].some((b) => k === b || k.startsWith(b + "-")) && ![...hintedIds].some((h) => k.startsWith(h + "-")));
   if (dead.length) fail(`${dead.length} dead hint key(s): ${dead.sort().join(", ")}`);
   else ok(`${keys.size} hint keys all live`);
 

@@ -10,6 +10,8 @@
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
 import { Gauge, Link2 } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers"; // family-tab hints (shared-family-sens-*)
 
 const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
 const YieldCorrelation = lazy(() => import("@/pages/YieldCorrelation"));
@@ -52,18 +54,18 @@ export default function SensitivityHub({ initialFamily }: { initialFamily?: Sens
       <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-card/60 flex-shrink-0">
         <span className="text-xs font-bold tracking-tight mr-2" data-testid="sensitivity-hub-title">Macro Sensitivity</span>
         {FAMILY_TABS.map((t) => (
+          <Hinted key={t.id} id={`shared-family-sens-${t.id}`}>
           <button
-            key={t.id}
             onClick={() => { pinnedRef.current = false; setFamily(t.id); }}
             className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded transition-colors ${
               family === t.id ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground hover:bg-accent"
             }`}
-            title={t.blurb}
             data-testid={`sens-family-${t.id}`}
             data-active={family === t.id ? "true" : undefined}
           >
             <t.icon className="w-3.5 h-3.5" /> {t.label}
           </button>
+          </Hinted>
         ))}
         <span className="text-[10px] text-muted-foreground ml-2 hidden lg:inline">{FAMILY_TABS.find((t) => t.id === family)?.blurb}</span>
       </div>

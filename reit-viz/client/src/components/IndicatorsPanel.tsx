@@ -54,6 +54,9 @@ import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useIndicatorColors, type IndicatorColorKey } from "@/lib/indicatorColorsContext";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import PatternsPanel from "./PatternsPanel";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/indicatorsPanel";
+import { indHint } from "@/lib/hints/indicatorsPanel";
 
 // ── Indicator sets: named ActiveIndicators snapshots, server-synced ──────
 // Saved from whichever pane is selected; applying writes the whole set onto
@@ -135,25 +138,24 @@ export function IndicatorSetsSection({
   return (
     <div className="space-y-2">
       <div className="flex gap-1">
-        <Input
+        <Hinted id="shared-ind-set-name"><Input
           placeholder="Save current as…"
           className="h-7 text-[11px] flex-1"
           value={setName}
           onChange={(e) => setSetName(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") saveIndicatorSet(); }}
           data-testid="indicator-set-name"
-        />
-        <Button
+        /></Hinted>
+        <Hinted id="shared-ind-set-save"><Button
           variant="outline"
           size="sm"
           className="h-7 px-2 text-[10px] gap-1 flex-shrink-0"
           onClick={saveIndicatorSet}
-          title="Save the current indicators as a named set (synced to the server)"
           data-testid="indicator-set-save"
         >
           <Plus className="w-3 h-3" />
           Save
-        </Button>
+        </Button></Hinted>
       </div>
       {indicatorSets.length === 0 ? (
         <div className="text-[10px] text-muted-foreground">
@@ -163,27 +165,25 @@ export function IndicatorSetsSection({
         <div className="space-y-1">
           {indicatorSets.map((s) => (
             <div key={s.id} className="flex items-center gap-1 group">
-              <button
+              <Hinted id="shared-ind-set-apply" hint={indHint("shared-ind-set-apply", `"${s.name}" = ${summarizeSet(s)}${applyHint}.`)}><button
                 type="button"
                 onClick={() => { if (s.indicators && typeof s.indicators === "object") onApply(s.indicators); }}
                 className="flex-1 min-w-0 flex items-center gap-1.5 rounded border border-border bg-secondary/40 hover:bg-secondary px-2 py-1 text-left transition-colors"
-                title={`Apply "${s.name}" (${summarizeSet(s)})${applyHint}`}
                 data-testid={`indicator-set-apply-${s.name}`}
               >
                 <Layers className="w-3 h-3 shrink-0 text-primary" />
                 <span className="text-[11px] font-medium truncate">{s.name}</span>
                 <span className="text-[9px] text-muted-foreground truncate ml-auto">{summarizeSet(s)}</span>
-              </button>
-              <Button
+              </button></Hinted>
+              <Hinted id="shared-ind-set-delete" hint={indHint("shared-ind-set-delete", `Set "${s.name}".`)}><Button
                 variant="ghost"
                 size="sm"
                 className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                 onClick={() => deleteIndicatorSet(s.id)}
-                title={`Delete set "${s.name}"`}
                 data-testid={`indicator-set-delete-${s.name}`}
               >
                 <X className="w-3 h-3" />
-              </Button>
+              </Button></Hinted>
             </div>
           ))}
         </div>
@@ -273,7 +273,7 @@ export function SectionHeader({
   className?: string;
 }) {
   return (
-    <button
+    <Hinted id="shared-ind-section" hint={indHint("shared-ind-section", `${title}: ${collapsed ? "collapsed" : "expanded"} now.`)}><button
       type="button"
       onClick={onToggle}
       aria-expanded={!collapsed}
@@ -283,7 +283,7 @@ export function SectionHeader({
       <ChevronDown
         className={`w-3 h-3 shrink-0 transition-transform ${collapsed ? "-rotate-90" : ""}`}
       />
-    </button>
+    </button></Hinted>
   );
 }
 
@@ -317,30 +317,26 @@ export function PeriodMultiSelect({
   return (
     <>
       {presets.map((p) => (
-        <Button
-          key={p}
+        <Hinted key={p} id="shared-ind-multi-preset" hint={indHint("shared-ind-multi-preset", `${p}: ${list.includes(p) ? "in the list — click removes it" : "not in the list — click adds it"}.`)}><Button
           variant={list.includes(p) ? "default" : "secondary"}
           size="sm"
           className="h-6 px-2 text-[10px] flex-1"
           onClick={() => toggle(p)}
-          title={list.includes(p) ? `Remove the ${p}-period line` : `Add a ${p}-period line`}
         >
           {p}
-        </Button>
+        </Button></Hinted>
       ))}
       {list.filter((p) => !presets.includes(p)).map((p) => (
-        <Button
-          key={p}
+        <Hinted key={p} id="shared-ind-multi-chip" hint={indHint("shared-ind-multi-chip", `Value ${p}; ${list.length} value(s) in the list now.`)}><Button
           variant="default"
           size="sm"
           className="h-6 px-1.5 text-[10px]"
           onClick={() => toggle(p)}
-          title={`Remove the ${p}-period line`}
         >
           {p} ×
-        </Button>
+        </Button></Hinted>
       ))}
-      <Input
+      <Hinted id="shared-ind-multi-input" hint={indHint("shared-ind-multi-input", `Minimum ${min}. ${list.length ? `${list.length} value(s) active: ${list.join(", ")}.` : "No value yet."}`)}><Input
         type="number"
         placeholder="+#"
         className="h-6 w-14 text-[10px] px-1.5"
@@ -357,9 +353,8 @@ export function PeriodMultiSelect({
             }
           }
         }}
-        title="Type a period and press Enter to add another line"
         data-testid={testid}
-      />
+      /></Hinted>
     </>
   );
 }
@@ -412,17 +407,17 @@ export function MaRow({
           {hasColor && <GradientToggle colorKey={colorKey as IndicatorColorKey} label={label} />}
           <Label className="text-xs font-medium ml-0.5">{label}</Label>
         </div>
-        <Switch
+        <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `${label} moving average: ${on ? `${lines.length} line(s) on` : "off"}.`)}><Switch
           checked={on}
           onCheckedChange={(v) => onChangeLines(v ? lastRef.current : [])}
           data-testid={`toggle-${colorKey}`}
-        />
+        /></Hinted>
       </div>
       {on && (
         <div className="space-y-1 pl-0.5">
           {lines.map((l, i) => (
             <div key={i} className="flex items-center gap-1" data-testid={`ma-line-${colorKey}-${i}`}>
-              <Input
+              <Hinted id="shared-ind-ma-period" hint={indHint("shared-ind-ma-period", `${label} line ${i + 1}: ${l.p} bars.`)}><Input
                 type="number"
                 className="h-6 w-16 text-[10px] px-1.5"
                 value={l.p}
@@ -432,77 +427,69 @@ export function MaRow({
                   if (Number.isFinite(v) && v > 0) setLine(i, { p: v });
                 }}
                 data-testid={`ma-period-${colorKey}-${i}`}
-              />
-              <select
+              /></Hinted>
+              <Hinted id="shared-ind-freq"><select
                 className="h-6 text-[10px] px-1 rounded-md border border-input bg-background"
                 value={l.f ?? "chart"}
                 onChange={(e) => setLine(i, { f: e.target.value as MaLine["f"] })}
-                title={`Compute this ${label} line on the chart's bars, or on weekly/monthly resampled bars`}
                 data-testid={`ma-freq-${colorKey}-${i}`}
               >
                 <option value="chart">{chartFreqLabel(frequency)}</option>
                 <option value="weekly">Weekly</option>
                 <option value="monthly">Monthly</option>
-              </select>
-              <button
+              </select></Hinted>
+              <Hinted id="shared-ind-labels-off" hint={indHint("shared-ind-labels-off", l.labelsOff ? "Hidden for this line now — click to show it again." : "Shown now (follows the pane's Labels mode) — click to hide it for this line.")}><button
                 type="button"
                 onClick={() => setLine(i, { labelsOff: l.labelsOff ? undefined : true })}
                 className={`h-6 px-1 text-[9px] rounded border border-input ${l.labelsOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
-                title={l.labelsOff ? "Show this line's axis label" : "Hide this line's axis label"}
                 data-testid={`ma-labels-${colorKey}-${i}`}
               >
                 L
-              </button>
-              <button
+              </button></Hinted>
+              <Hinted id="shared-ind-pxline-off" hint={indHint("shared-ind-pxline-off", l.priceLineOff ? "Hidden for this line now — click to show it again." : "Shown now (follows the pane's Px line mode) — click to hide it for this line.")}><button
                 type="button"
                 onClick={() => setLine(i, { priceLineOff: l.priceLineOff ? undefined : true })}
                 className={`h-6 px-1 text-[9px] rounded border border-input ${l.priceLineOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
-                title={l.priceLineOff ? "Show this line's price line" : "Hide this line's dashed current-value line"}
                 data-testid={`ma-pxline-${colorKey}-${i}`}
               >
                 P
-              </button>
-              <button
+              </button></Hinted>
+              <Hinted id="shared-ind-lookback-w" hint={indHint("shared-ind-lookback-w", `${l.lookbackOff ? "Hidden" : "Shown"} now — window ${l.p} bars${l.f === "weekly" ? " (weekly)" : l.f === "monthly" ? " (monthly)" : ""}.`)}><button
                 type="button"
                 onClick={() => setLine(i, { lookbackOff: l.lookbackOff ? undefined : true })}
                 className={`h-6 px-1 text-[9px] rounded border border-input ${l.lookbackOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
-                title={l.lookbackOff ? `Show this line's hover lookback window (${l.p} bars)` : `Hide this line's hover lookback window (${l.p} bars)`}
                 data-testid={`ma-lookback-${colorKey}-${i}`}
               >
                 W
-              </button>
-              <button
+              </button></Hinted>
+              <Hinted id="shared-ind-row-remove" hint={indHint("shared-ind-row-remove", `${label} ${l.p}.`)}><button
                 type="button"
                 onClick={() => removeLine(i)}
                 className="p-0.5 text-muted-foreground/60 hover:text-foreground"
-                title={`Remove this ${label} line`}
                 data-testid={`ma-remove-${colorKey}-${i}`}
               >
                 <X className="w-3 h-3" />
-              </button>
+              </button></Hinted>
             </div>
           ))}
           <div className="flex items-center gap-1 flex-wrap">
-            <button
+            <Hinted id="shared-ind-row-add" hint={indHint("shared-ind-row-add", `${label}: new line copies the last row (${lines[lines.length - 1]?.p ?? defaultLen} bars).`)}><button
               type="button"
               onClick={() => addLine()}
               className="h-6 px-1.5 text-[10px] rounded border border-input flex items-center gap-1 hover:bg-accent"
-              title={`Add another ${label} line (own period + frequency)`}
               data-testid={`ma-add-${colorKey}`}
             >
               <Plus className="w-3 h-3" /> Add line
-            </button>
+            </button></Hinted>
             {presets.map((pv) => (
-              <button
-                key={pv}
+              <Hinted key={pv} id="shared-ind-row-preset" hint={indHint("shared-ind-row-preset", `${label} ${pv} on the chart's bars.`)}><button
                 type="button"
                 onClick={() => addLine(pv)}
                 className="h-6 px-1.5 text-[10px] rounded border border-input hover:bg-accent"
-                title={`Add a ${label} ${pv} (chart freq)`}
                 data-testid={`ma-preset-${colorKey}-${pv}`}
               >
                 +{pv}
-              </button>
+              </button></Hinted>
             ))}
           </div>
         </div>
@@ -519,6 +506,17 @@ export function MaRow({
  *  instance into another instance's pane (same indicator only). Exported so
  *  every charting surface (Charts, Pairs, Macro, …) shows the identical
  *  control. The enclosing on/off Switch stays with the caller. */
+/** Runtime `read` for a generated parameter input: indicator · param, range, default. */
+function paramHintRead(label: string, pr: InstanceParamSpec | IndicatorDef["params"][number]): string {
+  const spec = pr as IndicatorDef["params"][number];
+  const rng = [
+    spec.min !== undefined ? `min ${spec.min}` : null,
+    spec.max !== undefined ? `max ${spec.max}` : null,
+    spec.step !== undefined && spec.step !== 1 ? `step ${spec.step}` : null,
+  ].filter(Boolean).join(", ");
+  return `${label} · ${pr.label}${rng ? ` (${rng})` : ""}; default ${pr.default}.`;
+}
+
 export function InstanceRows({
   indKey,
   label,
@@ -602,58 +600,52 @@ export function InstanceRows({
                     min={(pr as IndicatorDef["params"][number]).min}
                   />
                 ) : (pr as IndicatorDef["params"][number]).options ? (
-                  <select
-                    key={pr.key}
+                  <Hinted key={pr.key} id="shared-ind-param" hint={indHint("shared-ind-param", `${label} · ${pr.label}: ${(pr as IndicatorDef["params"][number]).options!.map((o) => o.label).join(" / ")}.`)}><select
                     className="h-6 text-[10px] px-1 rounded-md border border-input bg-background"
                     value={paramValue(inst, pr.key, pr.default)}
                     onChange={(e) => setParam(i, pr.key, Number(e.target.value))}
-                    title={pr.label}
                     data-testid={`inst-param-${indKey}-${i}-${pr.key}`}
                   >
                     {(pr as IndicatorDef["params"][number]).options!.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
-                  </select>
+                  </select></Hinted>
                 ) : (
-                  <Input
-                    key={pr.key}
+                  <Hinted key={pr.key} id="shared-ind-param" hint={indHint("shared-ind-param", paramHintRead(label, pr))}><Input
                     type="number"
                     className="h-6 w-14 text-[10px] px-1.5"
                     value={paramValue(inst, pr.key, pr.default)}
                     min={pr.min}
                     step={pr.step ?? 1}
-                    title={pr.label}
                     onChange={(e) => {
                       const v = Number(e.target.value);
                       if (Number.isFinite(v)) setParam(i, pr.key, v);
                     }}
                     data-testid={`inst-param-${indKey}-${i}-${pr.key}`}
-                  />
+                  /></Hinted>
                 ),
               )}
-              <select
+              <Hinted id="shared-ind-freq"><select
                 className="h-6 text-[10px] px-1 rounded-md border border-input bg-background"
                 value={inst.freq ?? "chart"}
                 onChange={(e) => {
                   const f = e.target.value;
                   setInst(i, { freq: f === "weekly" || f === "monthly" ? f : undefined });
                 }}
-                title={`Compute this ${label} on the chart's bars, or on weekly/monthly resampled bars`}
                 data-testid={`inst-freq-${indKey}-${i}`}
               >
                 <option value="chart">{chartFreqLabel(frequency)}</option>
                 <option value="weekly">W</option>
                 <option value="monthly">M</option>
-              </select>
+              </select></Hinted>
               {showPane && (
-                <select
+                <Hinted id="shared-ind-pane" hint={indHint("shared-ind-pane", `${instanceLabel(indKey, inst)}: ${inst.pane ? `merged into Pane ${groups.indexOf(effGroup(inst)) + 1}` : "own pane"} now.`)}><select
                   className="h-6 text-[10px] px-1 rounded-md border border-input bg-background"
                   value={inst.pane ?? "__own"}
                   onChange={(e) => {
                     const v = e.target.value;
                     setInst(i, { pane: v === "__own" ? undefined : v });
                   }}
-                  title="Draw this instance in its own sub-pane, or merge it into another instance's pane"
                   data-testid={`inst-pane-${indKey}-${i}`}
                 >
                   <option value="__own">Own pane</option>
@@ -665,65 +657,60 @@ export function InstanceRows({
                       </option>
                     ))}
                   {inst.pane && <option value={inst.pane}>Pane {groups.indexOf(effGroup(inst)) + 1}</option>}
-                </select>
+                </select></Hinted>
               )}
               {/* Per-instance chrome: hide just this instance's axis labels /
                   current-value line (pane-wide toolbar toggles stay master) */}
-              <button
+              <Hinted id="shared-ind-labels-off" hint={indHint("shared-ind-labels-off", inst.labelsOff ? "Hidden for this instance now — click to show again." : "Shown now (follows the pane's Labels mode) — click to hide for this instance.")}><button
                 type="button"
                 onClick={() => setInst(i, { labelsOff: inst.labelsOff ? undefined : true })}
                 className={`h-6 px-1 text-[9px] rounded border border-input ${inst.labelsOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
-                title={inst.labelsOff ? "Show this instance's axis labels" : "Hide this instance's axis labels"}
                 data-testid={`inst-labels-${indKey}-${i}`}
               >
                 L
-              </button>
-              <button
+              </button></Hinted>
+              <Hinted id="shared-ind-pxline-off" hint={indHint("shared-ind-pxline-off", inst.priceLineOff ? "Hidden for this instance now — click to show again." : "Shown now (follows the pane's Px line mode) — click to hide for this instance.")}><button
                 type="button"
                 onClick={() => setInst(i, { priceLineOff: inst.priceLineOff ? undefined : true })}
                 className={`h-6 px-1 text-[9px] rounded border border-input ${inst.priceLineOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
-                title={inst.priceLineOff ? "Show this instance's price line" : "Hide this instance's dashed current-value line"}
                 data-testid={`inst-pxline-${indKey}-${i}`}
               >
                 P
-              </button>
+              </button></Hinted>
               {(() => {
                 // Hover lookback-window line(s) — disabled when this indicator
                 // has no window (OBV, PSAR, TD …). Pane-wide switch stays master.
                 const wins = lookbackWindowsForInstance(indKey, inst, frequency);
                 const spans = wins.map((w) => `${w.label} ${w.bars}`).join(", ");
                 return (
-                  <button
+                  <Hinted id="shared-ind-lookback-w" hint={indHint("shared-ind-lookback-w", wins.length === 0 ? `${label} has no lookback window — nothing to draw.` : `${inst.lookbackOff ? "Hidden" : "Shown"} now — ${spans} bars.`)}><button
                     type="button"
                     disabled={wins.length === 0}
                     onClick={() => setInst(i, { lookbackOff: inst.lookbackOff ? undefined : true })}
                     className={`h-6 px-1 text-[9px] rounded border border-input ${wins.length === 0 ? "opacity-25 cursor-not-allowed" : inst.lookbackOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
-                    title={wins.length === 0 ? "No lookback window" : inst.lookbackOff ? `Show this instance's hover lookback window (${spans})` : `Hide this instance's hover lookback window (${spans})`}
                     data-testid={`inst-lookback-${indKey}-${i}`}
                     data-lookback-bars={wins.map((w) => w.bars).join(",")}
                   >
                     W
-                  </button>
+                  </button></Hinted>
                 );
               })()}
-              <button
+              <Hinted id="shared-ind-row-duplicate" hint={indHint("shared-ind-row-duplicate", `${instanceLabel(indKey, inst)}.`)}><button
                 type="button"
                 onClick={() => onChange([...instances, { ...inst, iid: nextIid(instances), pane: undefined }])}
                 className="p-0.5 text-muted-foreground/60 hover:text-foreground"
-                title={`Duplicate this ${label} instance (own pane)`}
                 data-testid={`inst-dup-${indKey}-${i}`}
               >
                 <Copy className="w-3 h-3" />
-              </button>
-              <button
+              </button></Hinted>
+              <Hinted id="shared-ind-row-remove" hint={indHint("shared-ind-row-remove", `${instanceLabel(indKey, inst)}.`)}><button
                 type="button"
                 onClick={() => removeInstance(i)}
                 className="p-0.5 text-muted-foreground/60 hover:text-foreground"
-                title={`Remove this ${label} instance`}
                 data-testid={`inst-remove-${indKey}-${i}`}
               >
                 <X className="w-3 h-3" />
-              </button>
+              </button></Hinted>
               <span className="text-[9px] text-muted-foreground/50 truncate max-w-[70px]" title={instanceLabel(indKey, inst)}>
                 {instanceLabel(indKey, inst)}
               </span>
@@ -734,8 +721,7 @@ export function InstanceRows({
                   const hidden = (inst.hiddenParts ?? []).includes(c.key);
                   const tint = c.colorKey ? colors[c.colorKey as IndicatorColorKey] : undefined;
                   return (
-                    <button
-                      key={c.key}
+                    <Hinted key={c.key} id="shared-ind-component" hint={indHint("shared-ind-component", `${c.label}: ${hidden ? "hidden — click to show" : "shown — click to hide"}.`)}><button
                       type="button"
                       onClick={() => {
                         const cur = new Set(inst.hiddenParts ?? []);
@@ -744,13 +730,12 @@ export function InstanceRows({
                         setInst(i, { hiddenParts: [...cur] });
                       }}
                       className={`flex items-center gap-1 h-5 px-1 rounded border border-input text-[9px] transition-opacity ${hidden ? "opacity-40" : ""}`}
-                      title={hidden ? `Show ${c.label}` : `Hide ${c.label}`}
                       data-testid={`inst-component-${indKey}-${i}-${c.key}`}
                     >
                       {tint && <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: tint }} />}
                       {hidden ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
                       {c.label}
-                    </button>
+                    </button></Hinted>
                   );
                 })}
               </div>
@@ -759,26 +744,23 @@ export function InstanceRows({
         );
       })}
       <div className="flex items-center gap-1 flex-wrap">
-        <button
+        <Hinted id="shared-ind-row-add" hint={indHint("shared-ind-row-add", `${label}: ${instances.length} instance(s) now; the new one copies the last row's params.`)}><button
           type="button"
           onClick={() => addInstance()}
           className="h-6 px-1.5 text-[10px] rounded border border-input flex items-center gap-1 hover:bg-accent"
-          title={`Add another ${label} instance (own params + frequency, in its own pane)`}
           data-testid={`inst-add-${indKey}`}
         >
           <Plus className="w-3 h-3" /> Add
-        </button>
+        </button></Hinted>
         {presets.map((pv) => (
-          <button
-            key={pv}
+          <Hinted key={pv} id="shared-ind-row-preset" hint={indHint("shared-ind-row-preset", `${label} ${pv} on the chart's bars, own pane.`)}><button
             type="button"
             onClick={() => addInstance(pv)}
             className="h-6 px-1.5 text-[10px] rounded border border-input hover:bg-accent"
-            title={`Add a ${label} ${pv} (chart freq, own pane)`}
             data-testid={`inst-preset-${indKey}-${pv}`}
           >
             +{pv}
-          </button>
+          </button></Hinted>
         ))}
       </div>
     </div>
@@ -817,11 +799,11 @@ export function BuiltinInstanceSection({
     <div className={`space-y-2 ${className ?? ""}`}>
       <div className="flex items-center justify-between">
         <Label className="text-xs font-medium">{title}</Label>
-        <Switch
+        <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `${title} (${def.target === "pane" ? "sub-pane" : "overlay"}): ${on ? `${instances.length} instance(s) on` : "off"}.`)}><Switch
           checked={on}
           onCheckedChange={(v) => write(v ? lastRef.current : [])}
           data-testid={`toggle-${indKey}`}
-        />
+        /></Hinted>
       </div>
       {on && (
         <InstanceRows
@@ -882,25 +864,24 @@ function HeikinAshiControls({
           <Label className="text-xs font-medium">Heikin-Ashi</Label>
           <p className="text-[10px] text-muted-foreground mt-0.5">Candle overlay in sub-pane</p>
         </div>
-        <Switch
+        <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `Heikin-Ashi candles in a sub-pane below the price chart: ${isOn ? `on${smoothType !== "none" ? `, ${smoothType} ${smoothPeriod} smoothing` : ""}` : "off"}.`)}><Switch
           checked={isOn}
           onCheckedChange={toggle}
           data-testid="toggle-heikin-ashi"
-        />
+        /></Hinted>
       </div>
       {/* Smoothing MA type */}
       <div className="flex gap-1 items-center">
         <span className="text-[10px] text-muted-foreground w-12">Smooth:</span>
         {(["none", "SMA", "EMA", "WMA"] as HASmoothType[]).map((t) => (
-          <Button
-            key={t}
+          <Hinted key={t} id="shared-ind-ha-smooth" hint={indHint("shared-ind-ha-smooth", `${t === "none" ? "Off" : t}${smoothType === t ? " (current)" : ""}.`)}><Button
             variant={smoothType === t ? "default" : "secondary"}
             size="sm"
             className="h-5 px-1.5 text-[9px] flex-1"
             onClick={() => update(t, smoothPeriod)}
           >
             {t === "none" ? "Off" : t}
-          </Button>
+          </Button></Hinted>
         ))}
       </div>
       {/* Smoothing period */}
@@ -908,17 +889,16 @@ function HeikinAshiControls({
         <div className="flex gap-1 items-center">
           <span className="text-[10px] text-muted-foreground w-12">Period:</span>
           {[5, 10, 14, 20].map((p) => (
-            <Button
-              key={p}
+            <Hinted key={p} id="shared-ind-ha-period" hint={indHint("shared-ind-ha-period", `${p} bars${smoothPeriod === p ? " (current)" : ""}.`)}><Button
               variant={smoothPeriod === p ? "default" : "secondary"}
               size="sm"
               className="h-5 px-1.5 text-[9px] flex-1"
               onClick={() => update(smoothType, p)}
             >
               {p}
-            </Button>
+            </Button></Hinted>
           ))}
-          <Input
+          <Hinted id="shared-ind-ha-period-input" hint={indHint("shared-ind-ha-period-input", `Current: ${smoothPeriod} bars.`)}><Input
             type="number"
             placeholder="#"
             className="h-5 w-12 text-[9px] px-1"
@@ -928,7 +908,7 @@ function HeikinAshiControls({
               if (n > 1) update(smoothType, n);
             }}
             data-testid="custom-ha-smooth-period"
-          />
+          /></Hinted>
         </div>
       )}
     </div>
@@ -1029,7 +1009,7 @@ export function AutocorrBestLagPanel({
   return (
     <div className="ml-0.5 mt-1 rounded border border-border/60 bg-card/40 p-1.5 space-y-1.5" data-testid="autocorr-best-lag">
       <div className="flex items-center gap-1.5 flex-wrap">
-        <Button
+        <Hinted id="shared-ind-acf-run" hint={indHint("shared-ind-acf-run", `Source: ${srcLabel} on ${effFreq} bars${ticker ? ` of ${ticker}` : " (no ticker on this pane)"}.`)}><Button
           variant="outline"
           size="sm"
           className="h-6 px-2 text-[10px]"
@@ -1038,7 +1018,7 @@ export function AutocorrBestLagPanel({
           data-testid="autocorr-best-lag-run"
         >
           {running ? "Scanning…" : "Find best lag"}
-        </Button>
+        </Button></Hinted>
         {metrics.length > 0 && (
           <MetricPicker
             value={metric}
@@ -1061,21 +1041,19 @@ export function AutocorrBestLagPanel({
             {result.label} · {result.nBars} {result.freq} bars · lags 1–30 by |AC|, ● = significant (95%) · click to apply
           </div>
           {ranked.map((e) => (
-            <button
-              key={e.lag}
+            <Hinted key={e.lag} id="shared-ind-acf-row" hint={indHint("shared-ind-acf-row", `Lag ${e.lag}: AC ${e.value >= 0 ? "+" : ""}${e.value.toFixed(3)}, 95 % band ±${e.threshold.toFixed(3)}${e.significant ? " — significant" : ""}${e.lag === params.lag ? " (current lag)" : ""}.`)}><button
               type="button"
               className={`w-full flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] font-mono hover:bg-accent ${
                 e.lag === params.lag ? "bg-primary/15" : ""
               }`}
               onClick={() => onApplyLag(e.lag)}
-              title={`Apply lag ${e.lag} (AC ${e.value >= 0 ? "+" : ""}${e.value.toFixed(3)}, band ±${e.threshold.toFixed(3)})`}
               data-testid={`autocorr-best-lag-row-${e.lag}`}
             >
               <span>lag {e.lag}{e.lag === params.lag ? " ✓" : ""}</span>
               <span className={e.significant ? (e.value >= 0 ? "text-emerald-400" : "text-rose-400") : "text-muted-foreground"}>
                 {e.value >= 0 ? "+" : ""}{e.value.toFixed(3)}{e.significant ? " ●" : ""}
               </span>
-            </button>
+            </button></Hinted>
           ))}
         </div>
       )}
@@ -1128,14 +1106,14 @@ export function RegistryIndicatorControls({
 
   return (
     <div className="space-y-4">
-      <Input
+      <Hinted id="shared-ind-search" hint={indHint("shared-ind-search", `${ALL_REGISTRY_INDICATORS.length} indicators in the registry${q ? `; ${ALL_REGISTRY_INDICATORS.filter(matchDef).length} match "${indSearch.trim()}"` : ""}.`)}><Input
         type="text"
         placeholder="Search indicators…"
         value={indSearch}
         onChange={(e) => setIndSearch(e.target.value)}
         className="h-7 text-xs"
         data-testid="indicator-search"
-      />
+      /></Hinted>
       {categories.length === 0 && (
         <div className="text-[10px] text-muted-foreground/50 px-0.5">No indicators match “{indSearch}”.</div>
       )}
@@ -1160,43 +1138,41 @@ export function RegistryIndicatorControls({
                   <div className="flex items-center gap-1">
                     {enabled && onCopyIndicator && copyTargets && copyTargets.length > 0 && (
                       <Popover>
-                        <PopoverTrigger asChild>
+                        <Hinted id="shared-ind-copy-indicator" hint={indHint("shared-ind-copy-indicator", `${def.label}: ${instances.length} instance(s) → pick a target pane.`)}><PopoverTrigger asChild>
                           <button
                             type="button"
                             className="p-0.5 text-muted-foreground/60 hover:text-foreground"
-                            title="Copy this indicator to another pane"
                             data-testid={`copy-indicator-${def.id}`}
                           >
                             <Copy className="w-3 h-3" />
                           </button>
-                        </PopoverTrigger>
+                        </PopoverTrigger></Hinted>
                         <PopoverContent className="w-auto min-w-[9rem] p-1" align="end">
                           <div className="text-[9px] text-muted-foreground/70 px-1.5 py-0.5 uppercase tracking-wider truncate">Copy “{def.label}” to</div>
                           {copyTargets.map((t) => (
-                            <button
-                              key={String(t.id)}
+                            <Hinted key={String(t.id)} id="shared-ind-copy-indicator-target" hint={indHint("shared-ind-copy-indicator-target", `${def.label} → ${t.label}.`)}><button
                               type="button"
                               className="block w-full text-left text-[11px] px-1.5 py-1 rounded hover:bg-accent truncate"
                               onClick={() => onCopyIndicator(def.id, t.id)}
                               data-testid={`copy-indicator-${def.id}-to-${t.id}`}
                             >
                               {t.label}
-                            </button>
+                            </button></Hinted>
                           ))}
                           {copyTargets.length > 1 && (
-                            <button
+                            <Hinted id="shared-ind-copy-indicator-target" hint={indHint("shared-ind-copy-indicator-target", `${def.label} → all ${copyTargets.length} other panes.`)}><button
                               type="button"
                               className="block w-full text-left text-[11px] px-1.5 py-1 mt-0.5 pt-1 rounded hover:bg-accent border-t border-border/50"
                               onClick={() => onCopyIndicator(def.id, "all")}
                               data-testid={`copy-indicator-${def.id}-to-all`}
                             >
                               All others
-                            </button>
+                            </button></Hinted>
                           )}
                         </PopoverContent>
                       </Popover>
                     )}
-                    <Switch
+                    <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `${def.label} (${def.category}, ${def.renderTarget === "pane" ? "sub-pane" : "overlay"}): ${enabled ? `${instances.length} instance(s) on` : "off"}.`)}><Switch
                       checked={enabled}
                       onCheckedChange={(on) =>
                         writeInstances(
@@ -1208,7 +1184,7 @@ export function RegistryIndicatorControls({
                         )
                       }
                       data-testid={`toggle-${def.id}`}
-                    />
+                    /></Hinted>
                   </div>
                 </div>
                 {enabled && (
@@ -1391,28 +1367,31 @@ export default function IndicatorsPanel<Id extends number | string>({
         <div className="flex items-center gap-2">
           <TrendingUp className="w-3.5 h-3.5 text-primary" />
           <span className="text-xs font-semibold">Indicators</span>
+          <HintExplainer id="shared-ind-rows" />
         </div>
         <div className="flex items-center gap-1">
-          <Button
+          <Hinted id="shared-ind-collapse-all" hint={indHint("shared-ind-collapse-all", allCollapsed ? "All sections collapsed now — click expands them." : "Click collapses every section.")}><Button
             variant="ghost"
             size="sm"
             className="h-6 px-1.5 text-[10px] gap-1"
             onClick={toggleAll}
-            title={allCollapsed ? "Expand all sections" : "Collapse all sections"}
             data-testid="collapse-all-indicators"
           >
             {allCollapsed ? <ChevronsUpDown className="w-3.5 h-3.5" /> : <ChevronsDownUp className="w-3.5 h-3.5" />}
-          </Button>
-          <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={onClose}>
+          </Button></Hinted>
+          <Hinted id="shared-ind-close"><Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={onClose}>
             <X className="w-3.5 h-3.5" />
-          </Button>
+          </Button></Hinted>
         </div>
       </div>
 
       {/* ───── Pane selector ───── */}
       {panes.length > 0 && (
         <div className="px-3 pt-3 space-y-1.5">
-          <Label className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Apply to pane</Label>
+          <div className="flex items-center gap-1.5">
+            <Label className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Apply to pane</Label>
+            <HintExplainer id="shared-ind-pane-select" />
+          </div>
           <div className="flex gap-1">
             <Select
               value={selectedPaneId !== null ? String(selectedPaneId) : ""}
@@ -1421,9 +1400,9 @@ export default function IndicatorsPanel<Id extends number | string>({
                 if (id !== undefined) onSelectPane(id);
               }}
             >
-              <SelectTrigger className="h-7 text-[11px] flex-1" data-testid="indicator-pane-select">
+              <Hinted id="shared-ind-pane-select" hint={indHint("shared-ind-pane-select", `${panes.length} pane(s) on this surface${selectedPaneId !== null ? `; editing ${panes.find((p) => p.id === selectedPaneId)?.label || `Pane ${selectedPaneId}`}` : ""}.`)}><SelectTrigger className="h-7 text-[11px] flex-1" data-testid="indicator-pane-select">
                 <SelectValue />
-              </SelectTrigger>
+              </SelectTrigger></Hinted>
               <SelectContent>
                 {panes.map((p) => (
                   <SelectItem key={p.id} value={String(p.id)}>
@@ -1433,27 +1412,26 @@ export default function IndicatorsPanel<Id extends number | string>({
               </SelectContent>
             </Select>
             {panes.length > 1 && (
-              <Button
+              <Hinted id="shared-ind-copy-all" hint={indHint("shared-ind-copy-all", `Writes to the other ${panes.length - 1} pane(s) now.`)}><Button
                 variant="outline"
                 size="sm"
                 className="h-7 px-2 text-[10px] gap-1 flex-shrink-0"
                 onClick={copyToAll}
-                title="Copy this pane's indicators to all other panes (one-time)"
                 data-testid="copy-indicators-to-all"
               >
                 <Copy className="w-3 h-3" />
                 All
-              </Button>
+              </Button></Hinted>
             )}
             {panes.length > 1 && selectedPaneId !== null && (
               <Select value="" onValueChange={(v) => {
                 const id = paneById(v);
                 if (id !== undefined) onChangeIndicators(id, cloneIndicators(activeIndicators));
               }}>
-                <SelectTrigger className="h-7 w-auto px-2 text-[10px] gap-1 flex-shrink-0" title="Copy this pane's indicators to one chosen pane" data-testid="copy-indicators-to-pane">
+                <Hinted id="shared-ind-copy-to"><SelectTrigger className="h-7 w-auto px-2 text-[10px] gap-1 flex-shrink-0" data-testid="copy-indicators-to-pane">
                   <Copy className="w-3 h-3" />
                   <span>To…</span>
-                </SelectTrigger>
+                </SelectTrigger></Hinted>
                 <SelectContent>
                   {panes.filter((p) => p.id !== selectedPaneId).map((p) => (
                     <SelectItem key={p.id} value={String(p.id)} data-testid={`copy-set-to-${p.id}`}>{p.label || `Pane ${p.id}`}</SelectItem>
@@ -1485,14 +1463,13 @@ export default function IndicatorsPanel<Id extends number | string>({
           {panes.length > 1 && (
             <label
               className="flex items-center gap-2 pt-0.5 cursor-pointer select-none"
-              title="While on, every indicator change applies to all panes at once"
             >
-              <Switch
+              <Hinted id="shared-ind-apply-all" hint={indHint("shared-ind-apply-all", applyToAll ? `On — every change goes to all ${panes.length} panes.` : "Off — changes go to the selected pane only.")}><Switch
                 checked={applyToAll}
                 onCheckedChange={setApplyToAll}
                 className="scale-90"
                 data-testid="apply-indicators-to-all-toggle"
-              />
+              /></Hinted>
               <span className={`text-[10px] ${applyToAll ? "text-primary font-medium" : "text-muted-foreground"}`}>
                 {applyToAll ? `Applying to all ${panes.length} panes` : "Apply to all panes"}
               </span>
@@ -1516,50 +1493,47 @@ export default function IndicatorsPanel<Id extends number | string>({
             <div className="flex items-center gap-2 flex-wrap" data-testid="lookback-window-row" data-lookback-shown={shown} data-lookback-total={total}>
               <label
                 className="flex items-center gap-2 cursor-pointer select-none"
-                title="While hovering, draw a dashed line N bars behind the crosshair for every period indicator (RSI 14 shows the 14-bar window feeding the value under the cursor). The W button on each indicator row hides just that indicator's line."
               >
-                <Switch
+                <Hinted id="shared-ind-lookback-master" hint={indHint("shared-ind-lookback-master", `${masterOn ? "On" : "Off"} — ${shown} of ${total} possible line(s) drawing now.`)}><Switch
                   checked={masterOn}
                   onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, showLookbackWindow: on ? undefined : false })}
                   className="scale-90"
                   data-testid="toggle-lookback-window"
-                />
+                /></Hinted>
                 <span className="text-[10px] text-muted-foreground">
                   Lookback window lines on hover
                   {total > 0 && <span className="ml-1 text-muted-foreground/70" data-testid="lookback-count">· {shown} of {total}</span>}
                 </span>
               </label>
+              <HintExplainer id="shared-ind-lookback-master" />
               {total > 0 && masterOn && (
                 <span className="flex items-center gap-1 text-[9px] text-muted-foreground/70">
-                  <button
+                  <Hinted id="shared-ind-lookback-all" hint={indHint("shared-ind-lookback-all", shown === total ? "Every line is already on." : `${total - shown} line(s) are turned off now.`)}><button
                     type="button"
                     className={`underline-offset-2 ${shown === total ? "opacity-40" : "hover:underline hover:text-foreground"}`}
                     disabled={shown === total}
                     onClick={() => setActiveIndicators(setAllLookbackOff(activeIndicators, false))}
-                    title="Show every indicator's hover lookback line"
                     data-testid="lookback-all"
                   >
                     all
-                  </button>
+                  </button></Hinted>
                   /
-                  <button
+                  <Hinted id="shared-ind-lookback-none" hint={indHint("shared-ind-lookback-none", shown === 0 ? "Every line is already off." : `${shown} line(s) are on now.`)}><button
                     type="button"
                     className={`underline-offset-2 ${shown === 0 ? "opacity-40" : "hover:underline hover:text-foreground"}`}
                     disabled={shown === 0}
                     onClick={() => setActiveIndicators(setAllLookbackOff(activeIndicators, true))}
-                    title="Hide every indicator's hover lookback line (the master switch stays on)"
                     data-testid="lookback-none"
                   >
                     none
-                  </button>
+                  </button></Hinted>
                 </span>
               )}
               {masterOn && (
                 <label
                   className="flex items-center gap-1.5 cursor-pointer select-none basis-full pl-0.5"
-                  title="Also draw each sub-pane indicator's window on its own sub-chart (RSI 14 on the RSI pane), not just the price pane"
                 >
-                  <Switch
+                  <Hinted id="shared-ind-lookback-mirror" hint={indHint("shared-ind-lookback-mirror", `${activeIndicators.lookbackMirror !== false ? "On" : "Off"} now.`)}><Switch
                     checked={activeIndicators.lookbackMirror !== false}
                     onCheckedChange={(on) => {
                       // Default ON: absent = on, false = off (like the master switch).
@@ -1569,7 +1543,7 @@ export default function IndicatorsPanel<Id extends number | string>({
                     }}
                     className="scale-75"
                     data-testid="toggle-lookback-mirror"
-                  />
+                  /></Hinted>
                   <span className="text-[10px] text-muted-foreground/80">Also on indicator sub-panes</span>
                 </label>
               )}
@@ -1797,13 +1771,13 @@ export default function IndicatorsPanel<Id extends number | string>({
               <Label className="text-xs font-medium">VWAP</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5">Cumulative avg overlay</p>
             </div>
-            <Switch
+            <Hinted id="shared-ind-vwap" hint={indHint("shared-ind-vwap", `${activeIndicators.vwap ? "On" : "Off"} now.`)}><Switch
               checked={!!activeIndicators.vwap}
               onCheckedChange={(on) =>
                 setActiveIndicators({ ...activeIndicators, vwap: on || undefined })
               }
               data-testid="toggle-vwap"
-            />
+            /></Hinted>
           </div>
           </>)}
         </div>
@@ -1853,13 +1827,13 @@ export default function IndicatorsPanel<Id extends number | string>({
                 <span className="text-green-400">▲</span> / <span className="text-red-400">▼</span> arrows on color flips
               </p>
             </div>
-            <Switch
+            <Hinted id="shared-ind-ha-signals" hint={indHint("shared-ind-ha-signals", `${activeIndicators.haSignals ? "On" : "Off"} now.`)}><Switch
               checked={!!activeIndicators.haSignals}
               onCheckedChange={(on) =>
                 setActiveIndicators({ ...activeIndicators, haSignals: on || undefined })
               }
               data-testid="toggle-ha-signals"
-            />
+            /></Hinted>
           </div>
 
           {/* Fractal Trendlines (DojiEmoji auto-trendline MTF, lib/fractalTrendlines) */}
@@ -1872,11 +1846,11 @@ export default function IndicatorsPanel<Id extends number | string>({
                   <span className="text-green-400">S</span> trendlines from last 2 fractal pivots
                 </p>
               </div>
-              <Switch
+              <Hinted id="shared-ind-fractal" hint={indHint("shared-ind-fractal", `${activeIndicators.fractalLines !== undefined ? `On — n = ${activeIndicators.fractalLines.n}, ${activeIndicators.fractalLines.timeframe ?? "daily"} pivots${activeIndicators.fractalLines.anchorDate ? `, as of ${activeIndicators.fractalLines.anchorDate}` : ""}` : "Off"} now.`)}><Switch
                 checked={activeIndicators.fractalLines !== undefined}
                 onCheckedChange={(on) => updateFractal(on)}
                 data-testid="toggle-fractal-lines"
-              />
+              /></Hinted>
             </div>
 
             {activeIndicators.fractalLines !== undefined && (<>
@@ -1884,8 +1858,7 @@ export default function IndicatorsPanel<Id extends number | string>({
               <div className="flex gap-1 items-center">
                 <span className="text-[10px] text-muted-foreground w-12">Period</span>
                 {[5, 10, 20].map((p) => (
-                  <Button
-                    key={p}
+                  <Hinted key={p} id="shared-ind-fractal-period" hint={indHint("shared-ind-fractal-period", `n = ${p}${fractalN === p ? " (current)" : ""}.`)}><Button
                     variant={fractalN === p ? "default" : "secondary"}
                     size="sm"
                     className="h-6 px-2 text-[10px] flex-1"
@@ -1895,9 +1868,9 @@ export default function IndicatorsPanel<Id extends number | string>({
                     }}
                   >
                     {p}
-                  </Button>
+                  </Button></Hinted>
                 ))}
-                <Input
+                <Hinted id="shared-ind-fractal-period-input" hint={indHint("shared-ind-fractal-period-input", `Current n = ${fractalN}.`)}><Input
                   type="number"
                   placeholder="#"
                   className="h-6 w-14 text-[10px] px-1.5"
@@ -1912,15 +1885,14 @@ export default function IndicatorsPanel<Id extends number | string>({
                     }
                   }}
                   data-testid="custom-fractal-period"
-                />
+                /></Hinted>
               </div>
 
               {/* Timeframe: detect pivots on daily, weekly, or monthly bars */}
               <div className="flex gap-1 items-center">
                 <span className="text-[10px] text-muted-foreground w-12">Timeframe</span>
                 {(["daily", "weekly", "monthly"] as const).map((tf) => (
-                  <Button
-                    key={tf}
+                  <Hinted key={tf} id="shared-ind-fractal-tf" hint={indHint("shared-ind-fractal-tf", `${tf === "daily" ? "Daily bars" : tf === "weekly" ? "Weekly resampled bars" : "Monthly resampled bars"}${(activeIndicators.fractalLines?.timeframe ?? "daily") === tf ? " (current)" : ""}.`)}><Button
                     variant={(activeIndicators.fractalLines?.timeframe ?? "daily") === tf ? "default" : "secondary"}
                     size="sm"
                     className="h-6 px-2 text-[10px] flex-1"
@@ -1928,30 +1900,29 @@ export default function IndicatorsPanel<Id extends number | string>({
                     data-testid={`panel-fractal-tf-${tf}`}
                   >
                     {tf === "daily" ? "Daily" : tf === "weekly" ? "Weekly" : "Monthly"}
-                  </Button>
+                  </Button></Hinted>
                 ))}
               </div>
 
               {/* As-of anchor date */}
               <div className="flex gap-1 items-center">
                 <span className="text-[10px] text-muted-foreground w-12">As of</span>
-                <DateInput
+                <Hinted id="shared-ind-asof-date" span className="flex-1 min-w-0" hint={indHint("shared-ind-asof-date", `Fractal Trendlines: ${activeIndicators.fractalLines.anchorDate ? `replaying as of ${activeIndicators.fractalLines.anchorDate}` : "live (latest bar)"} now.`)}><DateInput
                   wrapperClassName="flex-1"
                   className="h-6 text-[10px] px-1.5 flex-1"
                   value={activeIndicators.fractalLines.anchorDate ?? ""}
                   onChange={(v) => updateFractal(true, undefined, v || null)}
                   data-testid="fractal-anchor-date"
-                />
-                <Button
+                /></Hinted>
+                <Hinted id="shared-ind-asof-latest"><Button
                   variant="secondary"
                   size="sm"
                   className="h-6 px-2 text-[10px]"
                   onClick={() => updateFractal(true, undefined, null)}
-                  title="Use the latest bar (live)"
                   disabled={!activeIndicators.fractalLines.anchorDate}
                 >
                   Latest
-                </Button>
+                </Button></Hinted>
               </div>
 
               <p className="text-[10px] text-muted-foreground">
@@ -1965,96 +1936,94 @@ export default function IndicatorsPanel<Id extends number | string>({
           <div className="flex items-center justify-between mt-3">
             <div>
               <Label className="text-xs font-medium">Main lines only</Label>
-              <p className="text-[10px] text-muted-foreground mt-0.5" title="Applies to Trendlines v2, S/R Levels and Pattern Recognition. Off = show every detected line (up to 6 + 6) and patterns per the Pattern panel's max.">
+              <p className="text-[10px] text-muted-foreground mt-0.5">
                 Up to 3 <span className="text-green-400">S</span> + 3 <span className="text-red-400">R</span> trendlines · 2 <span className="text-green-400">S</span> + 2 <span className="text-red-400">R</span> levels near price · 2 patterns, with ▲/▼ at breaks in the last {activeIndicators.keyLookbackBars ?? 20} bars
               </p>
               {activeIndicators.keyLinesOnly !== false && (
-                <label className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground" title="How many recent bars count as a 'recent break' (markers + keeping recently broken lines/patterns on the chart). 1 = last candle only.">
+                <label className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground">
                   Breaks in last
-                  <BarsInput
+                  <Hinted id="shared-ind-key-lookback" span hint={indHint("shared-ind-key-lookback", `Current window: ${activeIndicators.keyLookbackBars ?? 20} bars.`)}><BarsInput
                     value={activeIndicators.keyLookbackBars ?? 20}
                     min={1} max={500}
                     onCommit={(v) => setActiveIndicators({ ...activeIndicators, keyLookbackBars: v === 20 ? undefined : v })}
                     testId="key-lines-lookback"
-                  />
+                  /></Hinted>
                   bars
                 </label>
               )}
             </div>
-            <Switch
+            <Hinted id="shared-ind-key-lines" hint={indHint("shared-ind-key-lines", `${activeIndicators.keyLinesOnly !== false ? `On — breaks in the last ${activeIndicators.keyLookbackBars ?? 20} bars` : "Off — every detected line and pattern shows"} now.`)}><Switch
               checked={activeIndicators.keyLinesOnly !== false}
               onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, keyLinesOnly: on ? undefined : false })}
               data-testid="toggle-key-lines-only"
-            />
+            /></Hinted>
           </div>
-          <button
+          <Hinted id="shared-ind-scan-link"><button
             type="button"
             className="mt-1 text-[10px] text-primary hover:underline"
-            title="Open the breakouts screener (Levels & Trendlines → Crossing Screener): every stock that broke a trendline, support/resistance level or chart pattern within the last N candles."
             onClick={() => { window.location.hash = "#/levels"; }}
             data-testid="key-lines-scan-link"
           >
             Scan all stocks for breaks →
-          </button>
+          </button></Hinted>
 
           {/* Trendlines v2 — TradingView "Trend Lines v2" port (lib/tvTrendlines) */}
           <div className="flex items-center justify-between mt-3">
             <div>
               <Label className="text-xs font-medium">Trendlines v2</Label>
-              <p className="text-[10px] text-muted-foreground mt-0.5" title="Trendlines v2 (port of TradingView 'Trend Lines v2'): rising support / falling resistance lines through the last few pivots, kept only while no close has crossed them. A broken line stays as a dashed stub with a ▲/▼ marker for the 'breaks in last N bars' window.">
+              <p className="text-[10px] text-muted-foreground mt-0.5">
                 Trendlines v2 — rising <span className="text-green-400">S</span> / falling <span className="text-red-400">R</span> through the last {activeIndicators.autoTrendlineCfg?.pivotCount ?? 3} pivots
               </p>
               {activeIndicators.autoTrendlines && (
                 <div className="flex items-center gap-3 mt-1 text-[10px] text-muted-foreground">
-                  <label className="flex items-center gap-1" title="Pine 'Pivot Period': a pivot is the extreme of this many bars on each side (10–50; 20 = the indicator default).">
+                  <label className="flex items-center gap-1">
                     Pivot period
-                    <BarsInput
+                    <Hinted id="shared-ind-tl2-pivot-period" span hint={indHint("shared-ind-tl2-pivot-period", `Current: ${activeIndicators.autoTrendlineCfg?.pivotPeriod ?? 20} bars each side (2–100; 20 = indicator default).`)}><BarsInput
                       value={activeIndicators.autoTrendlineCfg?.pivotPeriod ?? 20}
                       min={2} max={100}
                       onCommit={(v) => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), pivotPeriod: v === 20 ? undefined : v } })}
                       testId="auto-tl-pivot-period"
-                    />
+                    /></Hinted>
                   </label>
-                  <label className="flex items-center gap-1" title="Pine 'Number of Pivot Points to check' (2–6): lines are drawn between the last N pivots per side.">
+                  <label className="flex items-center gap-1">
                     Pivots
-                    <BarsInput
+                    <Hinted id="shared-ind-tl2-pivot-count" span hint={indHint("shared-ind-tl2-pivot-count", `Current: last ${activeIndicators.autoTrendlineCfg?.pivotCount ?? 3} pivots per side (2–6; default 3).`)}><BarsInput
                       value={activeIndicators.autoTrendlineCfg?.pivotCount ?? 3}
                       min={2} max={6}
                       onCommit={(v) => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), pivotCount: v === 3 ? undefined : v } })}
                       testId="auto-tl-pivot-count"
-                    />
+                    /></Hinted>
                   </label>
                 </div>
               )}
               {activeIndicators.autoTrendlines && (
-                <div className="flex gap-1 items-center mt-1" title="As-of replay: the lines the indicator drew on this date (pivots confirmed by then), projected forward; a later close across one ends the solid part and marks the break. Empty = latest bar.">
+                <div className="flex gap-1 items-center mt-1">
                   <span className="text-[10px] text-muted-foreground w-12">As of</span>
-                  <DateInput
+                  <Hinted id="shared-ind-asof-date" span className="flex-1 min-w-0" hint={indHint("shared-ind-asof-date", `Trendlines v2: ${activeIndicators.autoTrendlineCfg?.anchorDate ? `replaying as of ${activeIndicators.autoTrendlineCfg.anchorDate}` : "live (latest bar)"} now.`)}><DateInput
                     wrapperClassName="flex-1"
                     className="h-6 text-[10px] px-1.5 flex-1"
                     value={activeIndicators.autoTrendlineCfg?.anchorDate ?? ""}
                     onChange={(v) => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), anchorDate: v || undefined } })}
                     data-testid="auto-tl-anchor-date"
-                  />
-                  <Button
+                  /></Hinted>
+                  <Hinted id="shared-ind-asof-latest"><Button
                     variant="secondary"
                     size="sm"
                     className="h-6 px-2 text-[10px]"
                     onClick={() => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), anchorDate: undefined } })}
-                    title="Use the latest bar (live)"
                     disabled={!activeIndicators.autoTrendlineCfg?.anchorDate}
                     data-testid="auto-tl-anchor-latest"
                   >
                     Latest
-                  </Button>
+                  </Button></Hinted>
                 </div>
               )}
             </div>
-            <Switch
+            <Hinted id="shared-ind-tl2" hint={indHint("shared-ind-tl2", `${activeIndicators.autoTrendlines ? `On — pivot period ${activeIndicators.autoTrendlineCfg?.pivotPeriod ?? 20}, last ${activeIndicators.autoTrendlineCfg?.pivotCount ?? 3} pivots` : "Off"} now.`)}><Switch
               checked={!!activeIndicators.autoTrendlines}
               onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, autoTrendlines: on || undefined })}
               data-testid="toggle-auto-trendlines"
-            />
+            /></Hinted>
           </div>
 
           {/* Horizontal Support / Resistance levels */}
@@ -2065,11 +2034,11 @@ export default function IndicatorsPanel<Id extends number | string>({
                 Horizontal support / resistance zones
               </p>
             </div>
-            <Switch
+            <Hinted id="shared-ind-sr" hint={indHint("shared-ind-sr", `${activeIndicators.srLevels ? "On" : "Off"} now.`)}><Switch
               checked={!!activeIndicators.srLevels}
               onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, srLevels: on || undefined })}
               data-testid="toggle-sr-levels"
-            />
+            /></Hinted>
           </div>
 
           {/* Fibonacci retracement levels */}
@@ -2080,11 +2049,11 @@ export default function IndicatorsPanel<Id extends number | string>({
                 Swing retracements (0–100%) + 127.2/161.8/261.8% extensions
               </p>
             </div>
-            <Switch
+            <Hinted id="shared-ind-fib" hint={indHint("shared-ind-fib", `${activeIndicators.fibLevels ? "On" : "Off"} now.`)}><Switch
               checked={!!activeIndicators.fibLevels}
               onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, fibLevels: on || undefined })}
               data-testid="toggle-fib-levels"
-            />
+            /></Hinted>
           </div>
           </>)}
         </div>
@@ -2154,7 +2123,7 @@ export default function IndicatorsPanel<Id extends number | string>({
               <Label className="text-xs font-medium">Mean ± Std Bands</Label>
               <div className="flex items-center gap-1">
                 {meanCfg?.rolling && (
-                  <button
+                  <Hinted id="shared-ind-lookback-w" hint={indHint("shared-ind-lookback-w", `Rolling Mean: ${activeIndicators.meanLookbackOff ? "hidden" : "shown"} now — window ${meanCfg.period} bars.`)}><button
                     type="button"
                     onClick={() => {
                       const next = { ...activeIndicators };
@@ -2162,23 +2131,22 @@ export default function IndicatorsPanel<Id extends number | string>({
                       setActiveIndicators(next);
                     }}
                     className={`h-6 px-1 text-[9px] rounded border border-input ${activeIndicators.meanLookbackOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
-                    title={activeIndicators.meanLookbackOff ? `Show the rolling mean's hover lookback window (${meanCfg.period} bars)` : `Hide the rolling mean's hover lookback window (${meanCfg.period} bars)`}
                     data-testid="mean-lookback"
                   >
                     W
-                  </button>
+                  </button></Hinted>
                 )}
-                <Switch
+                <Hinted id="shared-ind-mean" hint={indHint("shared-ind-mean", `${meanCfg ? `On — ${meanCfg.rolling ? `rolling ${meanCfg.period}` : "static (whole series)"}` : "Off"} now.`)}><Switch
                   checked={meanCfg !== undefined}
                   onCheckedChange={(on) => updateMean(on)}
                   data-testid="toggle-mean"
-                />
+                /></Hinted>
               </div>
             </div>
 
             {/* Rolling vs Static toggle */}
             <div className="flex gap-1">
-              <Button
+              <Hinted id="shared-ind-mean-static"><Button
                 variant={!meanRolling ? "default" : "secondary"}
                 size="sm"
                 className="h-6 px-3 text-[10px] flex-1"
@@ -2188,8 +2156,8 @@ export default function IndicatorsPanel<Id extends number | string>({
                 }}
               >
                 Static
-              </Button>
-              <Button
+              </Button></Hinted>
+              <Hinted id="shared-ind-mean-rolling"><Button
                 variant={meanRolling ? "default" : "secondary"}
                 size="sm"
                 className="h-6 px-3 text-[10px] flex-1"
@@ -2199,14 +2167,13 @@ export default function IndicatorsPanel<Id extends number | string>({
                 }}
               >
                 Rolling
-              </Button>
+              </Button></Hinted>
             </div>
 
             {/* Period selector */}
             <div className="flex gap-1 items-center">
               {[50, 100, 200, 500].map((p) => (
-                <Button
-                  key={p}
+                <Hinted key={p} id="shared-ind-mean-period" hint={indHint("shared-ind-mean-period", `${p} bars${meanPeriod === p ? " (current)" : ""}.`)}><Button
                   variant={meanPeriod === p ? "default" : "secondary"}
                   size="sm"
                   className="h-6 px-2 text-[10px] flex-1"
@@ -2216,9 +2183,9 @@ export default function IndicatorsPanel<Id extends number | string>({
                   }}
                 >
                   {p}
-                </Button>
+                </Button></Hinted>
               ))}
-              <Input
+              <Hinted id="shared-ind-mean-period-input" hint={indHint("shared-ind-mean-period-input", `Current: ${meanPeriod} bars.`)}><Input
                 type="number"
                 placeholder="#"
                 className="h-6 w-14 text-[10px] px-1.5"
@@ -2231,15 +2198,14 @@ export default function IndicatorsPanel<Id extends number | string>({
                   }
                 }}
                 data-testid="custom-mean-period"
-              />
+              /></Hinted>
             </div>
 
             {/* Band opacity + rolling shade */}
             <div className="flex gap-1 items-center">
               <span className="text-[9px] text-muted-foreground w-14">Band opacity</span>
               {[0.4, 0.6, 0.8, 1].map((op) => (
-                <Button
-                  key={op}
+                <Hinted key={op} id="shared-ind-mean-opacity" hint={indHint("shared-ind-mean-opacity", `${op * 100} %${(meanCfg?.bandOpacity ?? 0.8) === op ? " (current)" : ""}.`)}><Button
                   variant={(meanCfg?.bandOpacity ?? 0.8) === op ? "default" : "secondary"}
                   size="sm"
                   className="h-6 px-1.5 text-[10px] flex-1"
@@ -2247,17 +2213,17 @@ export default function IndicatorsPanel<Id extends number | string>({
                   data-testid={`mean-band-opacity-${op * 100}`}
                 >
                   {op * 100}%
-                </Button>
+                </Button></Hinted>
               ))}
             </div>
             {meanRolling && (
-              <label className="flex items-center gap-2 cursor-pointer select-none" title="Fill the ±1σ/±2σ areas so the envelope reads at a glance">
-                <Switch
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <Hinted id="shared-ind-mean-shade" hint={indHint("shared-ind-mean-shade", `${meanCfg?.shade !== false ? "On" : "Off"} now.`)}><Switch
                   checked={meanCfg?.shade !== false}
                   onCheckedChange={(on) => { if (meanCfg) updateMean(true, undefined, undefined, undefined, on); }}
                   className="scale-90"
                   data-testid="mean-band-shade"
-                />
+                /></Hinted>
                 <span className="text-[10px] text-muted-foreground">Shade band area</span>
               </label>
             )}
@@ -2428,7 +2394,7 @@ export function IndicatorOverlays({
                   {(o.type === "bollinger" || o.type === "meanband") && o.mult !== undefined ? ` ${o.mult}σ` : ""} on{" "}
                   {sourceLabel(o.source)}
                   {PANE_OVERLAY_TYPES.has(o.type) && (
-                    <button
+                    <Hinted id="shared-ind-ovl-lookback" hint={indHint("shared-ind-ovl-lookback", `${o.lookbackOff ? "Hidden" : "Shown"} now — window ${o.period} bars on ${sourceLabel(o.source)}.`)}><button
                       type="button"
                       onClick={() =>
                         onChangeIndicators({
@@ -2441,19 +2407,17 @@ export function IndicatorOverlays({
                         })
                       }
                       className={`px-0.5 rounded border border-input ${o.lookbackOff ? "opacity-40 line-through" : ""}`}
-                      title={o.lookbackOff ? "Show this overlay's hover lookback window on its source pane" : "Hide this overlay's hover lookback window on its source pane"}
                       data-testid={`ovl-lookback-${o.id}`}
                     >
                       W
-                    </button>
+                    </button></Hinted>
                   )}
-                  <button
+                  <Hinted id="shared-ind-ovl-remove" hint={indHint("shared-ind-ovl-remove", `${o.type.toUpperCase()}(${o.period}) on ${sourceLabel(o.source)}.`)}><button
                     onClick={() => removeOverlay(o.id)}
-                    title="Remove overlay"
                     className="hover:text-foreground"
                   >
                     <X className="w-2.5 h-2.5" />
-                  </button>
+                  </button></Hinted>
                 </span>
               ))}
             </div>
@@ -2461,9 +2425,9 @@ export function IndicatorOverlays({
           {availableSources.length > 0 ? (
             <div className="space-y-1.5">
               <Select value={source} onValueChange={setSource}>
-                <SelectTrigger className="h-6 text-[10px]" data-testid="overlay-source-select">
+                <Hinted id="shared-ind-ovl-source" hint={indHint("shared-ind-ovl-source", `${availableSources.length} source pane(s) available${source ? `; selected: ${sourceLabel(source)}` : ""}.`)}><SelectTrigger className="h-6 text-[10px]" data-testid="overlay-source-select">
                   <SelectValue placeholder="Source" />
-                </SelectTrigger>
+                </SelectTrigger></Hinted>
                 <SelectContent>
                   {availableSources.map((s) => (
                     <SelectItem key={s} value={s} className="text-[10px]">
@@ -2481,9 +2445,9 @@ export function IndicatorOverlays({
                   if (!overlayPeriodPresets(t).includes(period)) setPeriod(t === "zscore" || t === "pctrank" ? 63 : 14);
                 }}
               >
-                <SelectTrigger className="h-6 text-[10px]" data-testid="overlay-type-select">
+                <Hinted id="shared-ind-ovl-type" hint={indHint("shared-ind-ovl-type", `Selected: ${OVERLAY_TYPES.find((t) => t.value === type)?.label ?? type}.`)}><SelectTrigger className="h-6 text-[10px]" data-testid="overlay-type-select">
                   <SelectValue placeholder="Type" />
-                </SelectTrigger>
+                </SelectTrigger></Hinted>
                 <SelectContent>
                   {OVERLAY_TYPES.map((t) => (
                     <SelectItem key={t.value} value={t.value} className="text-[10px]">
@@ -2494,17 +2458,16 @@ export function IndicatorOverlays({
               </Select>
               <div className="flex items-center gap-1">
                 {overlayPeriodPresets(type).map((p) => (
-                  <Button
-                    key={p}
+                  <Hinted key={p} id="shared-ind-ovl-period" hint={indHint("shared-ind-ovl-period", `${p} bars${period === p ? " (current)" : ""}.`)}><Button
                     size="sm"
                     variant={period === p ? "default" : "secondary"}
                     className="h-5 px-1.5 text-[9px] flex-1"
                     onClick={() => setPeriod(p)}
                   >
                     {p}
-                  </Button>
+                  </Button></Hinted>
                 ))}
-                <Input
+                <Hinted id="shared-ind-ovl-period-input" hint={indHint("shared-ind-ovl-period-input", `Current: ${period} bars.`)}><Input
                   type="number"
                   min={2}
                   value={period}
@@ -2514,20 +2477,19 @@ export function IndicatorOverlays({
                   }}
                   className="h-5 w-12 text-[9px] px-1"
                   data-testid="overlay-custom-period"
-                />
+                /></Hinted>
               </div>
               {(type === "bollinger" || type === "meanband") && (
                 <div className="flex items-center gap-1">
                   {[1, 1.5, 2, 2.5].map((g) => (
-                    <Button
-                      key={g}
+                    <Hinted key={g} id="shared-ind-ovl-mult" hint={indHint("shared-ind-ovl-mult", `${g}σ${bbMult === g ? " (current)" : ""}.`)}><Button
                       size="sm"
                       variant={bbMult === g ? "default" : "secondary"}
                       className="h-5 px-1.5 text-[9px] flex-1"
                       onClick={() => setBbMult(g)}
                     >
                       {g}σ
-                    </Button>
+                    </Button></Hinted>
                   ))}
                 </div>
               )}
@@ -2535,24 +2497,23 @@ export function IndicatorOverlays({
                 <div className="flex items-center gap-1">
                   <span className="text-[9px] text-muted-foreground">Lag</span>
                   {[1, 2, 5, 10].map((l) => (
-                    <Button
-                      key={l}
+                    <Hinted key={l} id="shared-ind-ovl-lag" hint={indHint("shared-ind-ovl-lag", `Lag ${l}${acLag === l ? " (current)" : ""}.`)}><Button
                       size="sm"
                       variant={acLag === l ? "default" : "secondary"}
                       className="h-5 px-1.5 text-[9px] flex-1"
                       onClick={() => setAcLag(l)}
                     >
                       {l}
-                    </Button>
+                    </Button></Hinted>
                   ))}
-                  <Input
+                  <Hinted id="shared-ind-ovl-lag-input" hint={indHint("shared-ind-ovl-lag-input", `Current lag: ${acLag}.`)}><Input
                     type="number"
                     min={1}
                     value={acLag}
                     onChange={(e) => { const v = parseInt(e.target.value, 10); if (v >= 1) setAcLag(v); }}
                     className="h-5 w-12 text-[9px] px-1"
                     data-testid="overlay-ac-lag"
-                  />
+                  /></Hinted>
                 </div>
               )}
               {type === "autocorr" && (
@@ -2563,39 +2524,39 @@ export function IndicatorOverlays({
               {type === "stochastic" && (
                 <div className="flex items-center gap-1">
                   <span className="text-[9px] text-muted-foreground">%D smooth</span>
-                  <Input
+                  <Hinted id="shared-ind-ovl-stoch-d" hint={indHint("shared-ind-ovl-stoch-d", `Current: ${dSmooth}.`)}><Input
                     type="number"
                     min={1}
                     value={dSmooth}
                     onChange={(e) => { const v = parseInt(e.target.value, 10); if (v >= 1) setDSmooth(v); }}
                     className="h-5 w-12 text-[9px] px-1"
                     data-testid="overlay-stoch-d"
-                  />
+                  /></Hinted>
                 </div>
               )}
               {type === "macd" && (
                 <div className="flex items-center gap-1">
                   <span className="text-[9px] text-muted-foreground">Slow</span>
-                  <Input
+                  <Hinted id="shared-ind-ovl-macd-slow" hint={indHint("shared-ind-ovl-macd-slow", `Current: fast ${period}, slow ${macdSlow}.`)}><Input
                     type="number"
                     min={2}
                     value={macdSlow}
                     onChange={(e) => { const v = parseInt(e.target.value, 10); if (v > 1) setMacdSlow(v); }}
                     className="h-5 w-12 text-[9px] px-1"
                     data-testid="overlay-macd-slow"
-                  />
+                  /></Hinted>
                   <span className="text-[9px] text-muted-foreground">Signal</span>
-                  <Input
+                  <Hinted id="shared-ind-ovl-macd-signal" hint={indHint("shared-ind-ovl-macd-signal", `Current: ${macdSignal}.`)}><Input
                     type="number"
                     min={1}
                     value={macdSignal}
                     onChange={(e) => { const v = parseInt(e.target.value, 10); if (v >= 1) setMacdSignal(v); }}
                     className="h-5 w-12 text-[9px] px-1"
                     data-testid="overlay-macd-signal"
-                  />
+                  /></Hinted>
                 </div>
               )}
-              <Button
+              <Hinted id="shared-ind-ovl-add" hint={indHint("shared-ind-ovl-add", `${overlays.length} overlay(s) on this pane now.`)}><Button
                 variant="outline"
                 className="h-6 w-full text-[10px] gap-1"
                 onClick={addOverlay}
@@ -2603,7 +2564,7 @@ export function IndicatorOverlays({
               >
                 <Plus className="w-3 h-3" />
                 Add {type.toUpperCase()}({period}) on {source ? sourceLabel(source) : "..."}
-              </Button>
+              </Button></Hinted>
             </div>
           ) : (
             <p className="text-[10px] text-muted-foreground/60 italic">
@@ -2625,15 +2586,14 @@ function WidthCycle({ colorKey, label }: { colorKey: IndicatorColorKey; label: s
   const { widths, setWidth, colors } = useIndicatorColors();
   const w = widths[colorKey] ?? 1;
   return (
-    <button
+    <Hinted id="shared-ind-width" hint={indHint("shared-ind-width", `${label}: ${w} px now.`)}><button
       type="button"
       onClick={() => setWidth(colorKey, w >= 4 ? 1 : w + 1)}
-      title={`${label} line thickness: ${w}px — click to cycle 1–4`}
       data-testid={`width-cycle-${colorKey}`}
       className="relative flex items-center justify-center w-5 h-4 rounded border border-border/50 hover:border-foreground/60 transition-colors shrink-0"
     >
       <span className="block w-3 rounded-full" style={{ height: `${w}px`, backgroundColor: colors[colorKey] }} />
-    </button>
+    </button></Hinted>
   );
 }
 
@@ -2660,10 +2620,9 @@ function StyleCycle({ colorKey, label }: { colorKey: IndicatorColorKey; label: s
   };
   const pv = STYLE_PREVIEW[cur];
   return (
-    <button
+    <Hinted id="shared-ind-style" hint={indHint("shared-ind-style", `${label}: ${MA_LINE_STYLE_LABELS[cur]} now.`)}><button
       type="button"
       onClick={next}
-      title={`${label} line style: ${MA_LINE_STYLE_LABELS[cur]} — click to cycle`}
       data-testid={`style-cycle-${colorKey}`}
       className="relative flex items-center justify-center w-5 h-4 rounded border border-border/50 hover:border-foreground/60 transition-colors shrink-0"
     >
@@ -2679,7 +2638,7 @@ function StyleCycle({ colorKey, label }: { colorKey: IndicatorColorKey; label: s
           strokeDasharray={pv.dash}
         />
       </svg>
-    </button>
+    </button></Hinted>
   );
 }
 
@@ -2706,10 +2665,9 @@ function OpacityCycle({ colorKey, label }: { colorKey: IndicatorColorKey; label:
     setOpacity(colorKey, MA_OPACITY_STEPS[i < 0 ? 0 : (i + 1) % MA_OPACITY_STEPS.length]);
   };
   return (
-    <button
+    <Hinted id="shared-ind-opacity" hint={indHint("shared-ind-opacity", `${label}: ${Math.round(o * 100)} % now.`)}><button
       type="button"
       onClick={next}
-      title={`${label} line opacity: ${Math.round(o * 100)}% — click to cycle`}
       data-testid={`opacity-cycle-${colorKey}`}
       className="relative flex items-center justify-center w-5 h-4 rounded border border-border/50 hover:border-foreground/60 transition-colors shrink-0"
     >
@@ -2719,7 +2677,7 @@ function OpacityCycle({ colorKey, label }: { colorKey: IndicatorColorKey; label:
       >
         <span className="absolute inset-0" style={{ backgroundColor: rgbaFromHex(colors[colorKey], o) }} />
       </span>
-    </button>
+    </button></Hinted>
   );
 }
 
@@ -2732,10 +2690,9 @@ function GradientToggle({ colorKey, label }: { colorKey: IndicatorColorKey; labe
   const on = !!gradients[colorKey];
   const c = colors[colorKey];
   return (
-    <button
+    <Hinted id="shared-ind-gradient" hint={indHint("shared-ind-gradient", `${label}: gradient ${on ? "on" : "off"} now.`)}><button
       type="button"
       onClick={() => setGradient(colorKey, !on)}
-      title={`${label} value gradient: ${on ? "on" : "off"} — click to toggle`}
       data-testid={`gradient-toggle-${colorKey}`}
       aria-pressed={on}
       className={`relative flex items-center justify-center w-5 h-4 rounded border transition-colors shrink-0 ${on ? "border-foreground/70 ring-1 ring-foreground/30" : "border-border/50 hover:border-foreground/60"}`}
@@ -2744,7 +2701,7 @@ function GradientToggle({ colorKey, label }: { colorKey: IndicatorColorKey; labe
         className="block w-3 h-3 rounded-sm"
         style={{ backgroundImage: `linear-gradient(to top, ${rgbaFromHex(c, 0.12)}, ${c})` }}
       />
-    </button>
+    </button></Hinted>
   );
 }
 
@@ -2754,7 +2711,7 @@ function ColorSwatch({ colorKey, label, compact = false }: { colorKey: Indicator
   const isOverridden = colorKey in overrides;
 
   const swatch = (
-    <label className="relative cursor-pointer shrink-0" title={`Change ${label} colour`}>
+    <Hinted id="shared-ind-color" hint={indHint("shared-ind-color", `${label}: ${current}${isOverridden ? " (overridden)" : " (default)"}.`)}><label className="relative cursor-pointer shrink-0">
       <span
         className={`block ${compact ? "w-3 h-3" : "w-4 h-4"} rounded border border-border/50`}
         style={{ backgroundColor: current }}
@@ -2766,7 +2723,7 @@ function ColorSwatch({ colorKey, label, compact = false }: { colorKey: Indicator
         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         data-testid={`color-input-${colorKey}`}
       />
-    </label>
+    </label></Hinted>
   );
 
   // Compact: just the dot (+ a reset affordance on hover if overridden), for use
@@ -2776,14 +2733,13 @@ function ColorSwatch({ colorKey, label, compact = false }: { colorKey: Indicator
       <span className="flex items-center gap-1 group">
         {swatch}
         {isOverridden && (
-          <button
+          <Hinted id="shared-ind-color-reset" hint={indHint("shared-ind-color-reset", `${label}.`)}><button
             onClick={() => resetColor(colorKey)}
             className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-foreground"
-            title="Reset colour to default"
             data-testid={`color-reset-${colorKey}`}
           >
             <RotateCcw className="w-2.5 h-2.5" />
-          </button>
+          </button></Hinted>
         )}
       </span>
     );
@@ -2794,14 +2750,13 @@ function ColorSwatch({ colorKey, label, compact = false }: { colorKey: Indicator
       {swatch}
       <span className="text-[9px] text-muted-foreground flex-1 leading-tight break-words" title={label}>{label}</span>
       {isOverridden && (
-        <button
+        <Hinted id="shared-ind-color-reset" hint={indHint("shared-ind-color-reset", `${label}.`)}><button
           onClick={() => resetColor(colorKey)}
           className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-foreground"
-          title="Reset to default"
           data-testid={`color-reset-${colorKey}`}
         >
           <RotateCcw className="w-2.5 h-2.5" />
-        </button>
+        </button></Hinted>
       )}
     </div>
   );
@@ -2820,21 +2775,20 @@ export function IndicatorColorEditor() {
   return (
     <div className="border-t border-border pt-3">
       <div className="flex items-center justify-between mb-2">
-        <button
+        <Hinted id="shared-ind-colors-open" hint={indHint("shared-ind-colors-open", `${open ? "Open" : "Closed"} now${hasOverrides ? "; some overrides are set" : "; all defaults"}.`)}><button
           className="flex items-center gap-1.5 text-[10px] text-muted-foreground font-semibold uppercase tracking-wider hover:text-foreground transition-colors"
           onClick={() => setOpen((o) => !o)}
         >
           <Palette className="w-3 h-3" /> Colors
-        </button>
+        </button></Hinted>
         <div className="flex items-center gap-1">
           {hasOverrides && (
-            <button
+            <Hinted id="shared-ind-colors-reset-all"><button
               onClick={resetAll}
               className="text-[9px] text-muted-foreground hover:text-foreground flex items-center gap-0.5 transition-colors"
-              title="Reset all colors to defaults"
             >
               <RotateCcw className="w-2.5 h-2.5" /> Reset
-            </button>
+            </button></Hinted>
           )}
         </div>
       </div>

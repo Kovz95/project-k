@@ -6,7 +6,7 @@ import { useAppContext } from "@/lib/appContext";
 import { getTickerEvents } from "@/lib/dataService";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
-import "@/lib/hints/sigma"; // registers the sigma-analog-* hint catalog
+import { SIGMA_TAB_HINTS } from "@/lib/hints/sigma"; // importing registers the sigma-* hint catalogs
 import { SigmaAnalogPanel } from "@/components/eventlab/SigmaAnalogPanel";
 import {
   runSigmaAnalogBatch, analogQueryKey, analogBand, DEFAULT_ANALOG_QUERY, THIN_N,
@@ -606,7 +606,7 @@ function SortableHeaderLive({ label, k, sort, onClick, align = "left", filter, t
   );
 }
 
-function SortableHeaderEarnings({ label, k, sort, onClick, align = "left", filter }: SortableHeaderProps) {
+function SortableHeaderEarnings({ label, k, sort, onClick, align = "left", filter, title, testId }: SortableHeaderProps) {
   const isActive = sort.key === k;
   return (
     <th
@@ -614,6 +614,8 @@ function SortableHeaderEarnings({ label, k, sort, onClick, align = "left", filte
         align === "right" ? "text-right" : "text-left"
       } ${isActive ? "text-foreground" : ""}`}
       onClick={() => onClick(k)}
+      title={title}
+      data-testid={testId}
     >
       <span className="inline-flex items-center gap-1">
         {label}
@@ -2329,7 +2331,7 @@ export default function SigmaFamily({ onOpenStudy }: {
 
           {/* Mode toggle */}
           <div className="flex items-center rounded border border-border overflow-hidden text-[11px]">
-            <button
+            <Hinted id="sigma-mode-live"><button
               type="button"
               onClick={() => setMode("live")}
               className={`px-2.5 py-1 transition-colors ${
@@ -2338,8 +2340,8 @@ export default function SigmaFamily({ onOpenStudy }: {
               data-testid="sigma-mode-live"
             >
               Live (today)
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="sigma-mode-earnings"><button
               type="button"
               onClick={() => setMode("earnings")}
               className={`px-2.5 py-1 inline-flex items-center gap-1 transition-colors ${
@@ -2349,8 +2351,8 @@ export default function SigmaFamily({ onOpenStudy }: {
             >
               <CalendarIcon className="w-3 h-3" />
               Earnings days
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="sigma-mode-period"><button
               type="button"
               onClick={() => setMode("period")}
               className={`px-2.5 py-1 transition-colors ${
@@ -2359,21 +2361,20 @@ export default function SigmaFamily({ onOpenStudy }: {
               data-testid="sigma-mode-period"
             >
               Period
-            </button>
+            </button></Hinted>
           </div>
+          <HintExplainer id="sigma-mode" />
 
           {/* Period window picker (period mode only) */}
           {isPeriodMode && (
             <div
               className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono"
-              title={`Trailing window for the period return, in ${barUnit} bars${freq !== "daily" ? ` (bars @ ${freq})` : ""}. σ-move denominator scales by √window.`}
             >
-              <span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border">
+              <Hinted id="sigma-window-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border" data-testid="sigma-window-label">
                 Window
-              </span>
+              </span></Hinted>
               {PERIOD_WINDOW_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
+                <Hinted key={opt.label} id={`sigma-window-${opt.label}`}><button
                   type="button"
                   onClick={() => setPeriodWindow(opt.days)}
                   className={`px-2 py-1 transition-colors ${
@@ -2382,9 +2383,9 @@ export default function SigmaFamily({ onOpenStudy }: {
                   data-testid={`sigma-window-${opt.label}`}
                 >
                   {opt.label}
-                </button>
+                </button></Hinted>
               ))}
-              <input
+              <Hinted id="sigma-window-custom"><input
                 type="number"
                 min={1}
                 value={PERIOD_WINDOW_OPTIONS.some((o) => o.days === periodWindow) ? "" : periodWindow}
@@ -2394,9 +2395,8 @@ export default function SigmaFamily({ onOpenStudy }: {
                 }}
                 placeholder="d"
                 className="w-12 px-1 py-1 bg-background border-l border-border text-[10px] focus:outline-none"
-                title="Custom window (trading days)"
                 data-testid="sigma-window-custom"
-              />
+              /></Hinted>
             </div>
           )}
 
@@ -2404,8 +2404,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           {isEarningsMode && (
             <div className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono">
               {EARNINGS_LOOKBACK_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
+                <Hinted key={opt.label} id={`btn-lookback-${opt.label}`}><button
                   type="button"
                   onClick={() => setEarningsYears(opt.years)}
                   className={`px-2 py-1 transition-colors ${
@@ -2416,7 +2415,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                   data-testid={`btn-lookback-${opt.label}`}
                 >
                   {opt.label}
-                </button>
+                </button></Hinted>
               ))}
             </div>
           )}
@@ -2424,20 +2423,15 @@ export default function SigmaFamily({ onOpenStudy }: {
           {/* Bar frequency */}
           <div
             className={`flex items-center rounded border border-border overflow-hidden text-[10px] font-mono ${isEarningsMode ? "opacity-40" : ""}`}
-            title={isEarningsMode
-              ? "Earnings mode studies the daily earnings-day reaction — bar frequency is forced to Daily"
-              : "Bar frequency — all σ, moves, and distributions are computed on bars of this frequency (lookback/horizon/window counts are in bars)"}
           >
-            <span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border">
+            <Hinted id="sigma-freq-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border" data-testid="sigma-freq-label">
               Freq
-            </span>
-            {([["daily", "D", "Daily bars"], ["weekly", "W", "Weekly bars — σ, moves, and distributions computed on weekly closes"], ["monthly", "M", "Monthly bars — σ, moves, and distributions computed on monthly closes"]] as const).map(([f, label, tip]) => (
-              <button
-                key={f}
+            </span></Hinted>
+            {([["daily", "D"], ["weekly", "W"], ["monthly", "M"]] as const).map(([f, label]) => (
+              <Hinted key={f} id={`sigma-freq-${f}`}><button
                 type="button"
                 disabled={isEarningsMode}
                 onClick={() => setFreq(f)}
-                title={tip}
                 className={`px-2 py-1 transition-colors ${isEarningsMode ? "cursor-not-allowed" : ""} ${
                   (isEarningsMode ? "daily" : freq) === f
                     ? "bg-amber-500/15 text-amber-300"
@@ -2446,21 +2440,19 @@ export default function SigmaFamily({ onOpenStudy }: {
                 data-testid={`sigma-freq-${f}`}
               >
                 {label}
-              </button>
+              </button></Hinted>
             ))}
           </div>
 
           {/* Sigma lookback */}
           <div
             className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono"
-            title="Lookback window used to compute realized vol, EWMA vol, and the empirical percentile distribution"
           >
-            <span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border">
+            <Hinted id="sigma-lookback-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border" data-testid="sigma-lookback-label">
               σ LB
-            </span>
+            </span></Hinted>
             {LOOKBACK_OPTIONS.map((opt) => (
-              <button
-                key={opt.label}
+              <Hinted key={opt.label} id={`btn-sigma-lookback-${opt.label}`}><button
                 type="button"
                 onClick={() => setLookbackDays(opt.days)}
                 className={`px-2 py-1 transition-colors ${
@@ -2471,22 +2463,21 @@ export default function SigmaFamily({ onOpenStudy }: {
                 data-testid={`btn-sigma-lookback-${opt.label}`}
               >
                 {opt.label}
-              </button>
+              </button></Hinted>
             ))}
           </div>
+          <HintExplainer id="sigma-lookback" />
 
           {/* Horizon (not in period mode — window replaces it) */}
           {!isPeriodMode && (
           <div
             className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono"
-            title={`Return horizon in ${barUnit} bars${freq !== "daily" ? ` (bars @ ${freq})` : ""}. σ-move denominator scales by √N (= ${Math.sqrt(Math.max(1, horizonN)).toFixed(2)})`}
           >
-            <span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border">
+            <Hinted id="sigma-horizon-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border" data-testid="sigma-horizon-label">
               Horizon
-            </span>
+            </span></Hinted>
             {HORIZON_OPTIONS.map((opt) => (
-              <button
-                key={opt.label}
+              <Hinted key={opt.label} id={`btn-horizon-${opt.label}`}><button
                 type="button"
                 onClick={() => setHorizonN(opt.n)}
                 className={`px-2 py-1 transition-colors ${
@@ -2497,7 +2488,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 data-testid={`btn-horizon-${opt.label}`}
               >
                 {opt.label}
-              </button>
+              </button></Hinted>
             ))}
           </div>
           )}
@@ -2507,47 +2498,47 @@ export default function SigmaFamily({ onOpenStudy }: {
           {/* Status / info */}
           <div className="flex items-center gap-3 text-[10px] font-mono text-muted-foreground">
             {!isEarningsMode && marketState && (
-              <span className="flex items-center gap-1">
+              <Hinted id="sigma-status-market"><span className="flex items-center gap-1" data-testid="sigma-status-market">
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
                     marketState === "REGULAR" ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
                   }`}
                 />
                 {marketState}
-              </span>
+              </span></Hinted>
             )}
             {!isEarningsMode && fetchedAt && (
-              <span title={fetchedAt}>
+              <Hinted id="sigma-status-quotes" hint={{ ...SIGMA_TAB_HINTS["sigma-status-quotes"], read: `Last batch: ${fetchedAt}` }}><span data-testid="sigma-status-quotes">
                 Quotes:{" "}
                 {new Date(fetchedAt).toLocaleTimeString("en-US", {
                   hour: "numeric",
                   minute: "2-digit",
                   second: "2-digit",
                 })}
-              </span>
+              </span></Hinted>
             )}
             {isEarningsMode ? (
-              <span>
+              <Hinted id="sigma-status-count"><span data-testid="sigma-status-count">
                 {earningsRows.length.toLocaleString()} prints · {allowedTickers.size}/{tickerList.length} tickers
-              </span>
+              </span></Hinted>
             ) : (
-              <span>{allowedTickers.size}/{liveRows.length} tickers</span>
+              <Hinted id="sigma-status-count"><span data-testid="sigma-status-count">{allowedTickers.size}/{liveRows.length} tickers</span></Hinted>
             )}
           </div>
 
           {/* Search */}
           <div className="relative flex items-center">
             <SearchIcon className="absolute left-2 w-3 h-3 text-muted-foreground pointer-events-none" />
-            <input
+            <Hinted id="input-ticker-search"><input
               type="text"
               value={tickerSearch}
               onChange={(e) => setTickerSearch(e.target.value)}
               placeholder="Search ticker…"
               className="h-7 pl-6 pr-7 text-[11px] font-mono bg-background border border-border rounded w-[160px] focus:outline-none focus:border-amber-500/60"
               data-testid="input-ticker-search"
-            />
+            /></Hinted>
             {tickerSearch && (
-              <button
+              <Hinted id="btn-clear-ticker-search"><button
                 type="button"
                 onClick={() => setTickerSearch("")}
                 className="absolute right-1 p-0.5 text-muted-foreground hover:text-foreground rounded"
@@ -2555,24 +2546,23 @@ export default function SigmaFamily({ onOpenStudy }: {
                 aria-label="Clear search"
               >
                 <XIcon className="w-3 h-3" />
-              </button>
+              </button></Hinted>
             )}
           </div>
 
           {/* Add any ticker (Yahoo symbol — not limited to the workbook) */}
           {!isEarningsMode && (
             <div className="flex items-center gap-1">
-              <input
+              <Hinted id="input-custom-ticker"><input
                 type="text"
                 value={customTickerInput}
                 onChange={(e) => { setCustomTickerInput(e.target.value); setCustomTickerError(null); }}
                 onKeyDown={(e) => { if (e.key === "Enter") addCustomTicker(); }}
                 placeholder="Add any ticker (e.g. AAPL)"
-                title="Add any Yahoo Finance symbol — history + live quotes fetched on the fly (Live & Period modes)"
                 className="h-7 px-2 text-[11px] font-mono bg-background border border-border rounded w-[150px] focus:outline-none focus:border-amber-500/60"
                 data-testid="input-custom-ticker"
-              />
-              <Button
+              /></Hinted>
+              <Hinted id="btn-add-custom-ticker"><Button
                 variant="outline"
                 size="sm"
                 className="h-7 px-2 text-[11px]"
@@ -2581,7 +2571,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 data-testid="btn-add-custom-ticker"
               >
                 Add
-              </Button>
+              </Button></Hinted>
               {customTickers.map((tk) => (
                 <span
                   key={tk}
@@ -2589,7 +2579,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                   data-testid={`custom-ticker-chip-${tk}`}
                 >
                   {tk}
-                  <button
+                  <Hinted id={`btn-remove-custom-${tk}`}><button
                     type="button"
                     onClick={() => removeCustomTicker(tk)}
                     className="p-0.5 text-muted-foreground hover:text-foreground rounded"
@@ -2597,7 +2587,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                     data-testid={`btn-remove-custom-${tk}`}
                   >
                     <XIcon className="w-3 h-3" />
-                  </button>
+                  </button></Hinted>
                 </span>
               ))}
               {customTickerError && (
@@ -2621,7 +2611,7 @@ export default function SigmaFamily({ onOpenStudy }: {
 
           {/* Refresh quotes (live mode) */}
           {!isEarningsMode && (
-            <Button
+            <Hinted id="refresh-quotes"><Button
               variant="outline"
               size="sm"
               className="h-7 gap-1 text-[11px]"
@@ -2631,7 +2621,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             >
               {fetchingQuotes ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
               Refresh quotes
-            </Button>
+            </Button></Hinted>
           )}
 
           {/* Past-moves analog knobs (live mode, daily bars) — docs/sigma-analogs-plan.md */}
@@ -2662,7 +2652,7 @@ export default function SigmaFamily({ onOpenStudy }: {
 
           {/* Recompute (earnings mode) */}
           {isEarningsMode && (
-            <Button
+            <Hinted id="reload-earnings"><Button
               variant="outline"
               size="sm"
               className="h-7 gap-1 text-[11px]"
@@ -2672,11 +2662,11 @@ export default function SigmaFamily({ onOpenStudy }: {
             >
               {loadingEarnings ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
               Recompute
-            </Button>
+            </Button></Hinted>
           )}
 
           {/* Export CSV */}
-          <Button
+          <Hinted id="export-csv"><Button
             variant="outline"
             size="sm"
             className="h-7 gap-1 text-[11px]"
@@ -2686,18 +2676,18 @@ export default function SigmaFamily({ onOpenStudy }: {
           >
             <Download className="w-3 h-3" />
             CSV
-          </Button>
+          </Button></Hinted>
         </div>
 
         {/* Live summary stats */}
         {mode === "live" && liveRows.length > 0 && (
           <div className="flex items-center gap-3 mt-2 text-[10px] font-mono">
-            <StatChip label="|σ| ≥ 1" value={liveSummaryStats.oneSig} total={liveSummaryStats.total} color="text-amber-400" />
-            <StatChip label="|σ| ≥ 2" value={liveSummaryStats.twoSig} total={liveSummaryStats.total} color="text-orange-400" />
-            <StatChip label="|σ| ≥ 3" value={liveSummaryStats.threeSig} total={liveSummaryStats.total} color="text-red-400" />
+            <Hinted id="sigma-stat-ge1" span><StatChip label="|σ| ≥ 1" value={liveSummaryStats.oneSig} total={liveSummaryStats.total} color="text-amber-400" /></Hinted>
+            <Hinted id="sigma-stat-ge2" span><StatChip label="|σ| ≥ 2" value={liveSummaryStats.twoSig} total={liveSummaryStats.total} color="text-orange-400" /></Hinted>
+            <Hinted id="sigma-stat-ge3" span><StatChip label="|σ| ≥ 3" value={liveSummaryStats.threeSig} total={liveSummaryStats.total} color="text-red-400" /></Hinted>
             <span className="text-muted-foreground">|</span>
-            <StatChip label="up" value={liveSummaryStats.winners} total={liveSummaryStats.total} color="text-emerald-400" />
-            <StatChip label="down" value={liveSummaryStats.losers} total={liveSummaryStats.total} color="text-red-400" />
+            <Hinted id="sigma-stat-up" span><StatChip label="up" value={liveSummaryStats.winners} total={liveSummaryStats.total} color="text-emerald-400" /></Hinted>
+            <Hinted id="sigma-stat-down" span><StatChip label="down" value={liveSummaryStats.losers} total={liveSummaryStats.total} color="text-red-400" /></Hinted>
           </div>
         )}
 
@@ -2712,12 +2702,12 @@ export default function SigmaFamily({ onOpenStudy }: {
           const losers = rows.filter((r) => (r.sigmaMove ?? 0) < 0).length;
           return (
             <div className="flex items-center gap-3 mt-2 text-[10px] font-mono">
-              <StatChip label="|σ| ≥ 1" value={oneSig} total={total} color="text-amber-400" />
-              <StatChip label="|σ| ≥ 2" value={twoSig} total={total} color="text-orange-400" />
-              <StatChip label="|σ| ≥ 3" value={threeSig} total={total} color="text-red-400" />
+              <Hinted id="sigma-stat-ge1" span><StatChip label="|σ| ≥ 1" value={oneSig} total={total} color="text-amber-400" /></Hinted>
+              <Hinted id="sigma-stat-ge2" span><StatChip label="|σ| ≥ 2" value={twoSig} total={total} color="text-orange-400" /></Hinted>
+              <Hinted id="sigma-stat-ge3" span><StatChip label="|σ| ≥ 3" value={threeSig} total={total} color="text-red-400" /></Hinted>
               <span className="text-muted-foreground">|</span>
-              <StatChip label="up" value={winners} total={total} color="text-emerald-400" />
-              <StatChip label="down" value={losers} total={total} color="text-red-400" />
+              <Hinted id="sigma-stat-up" span><StatChip label="up" value={winners} total={total} color="text-emerald-400" /></Hinted>
+              <Hinted id="sigma-stat-down" span><StatChip label="down" value={losers} total={total} color="text-red-400" /></Hinted>
             </div>
           );
         })()}
@@ -2725,19 +2715,19 @@ export default function SigmaFamily({ onOpenStudy }: {
         {/* Earnings summary stats */}
         {isEarningsMode && earningsRows.length > 0 && (
           <div className="flex items-center gap-3 mt-2 text-[10px] font-mono">
-            <StatChip label="|σ| ≥ 1" value={earningsSummaryStats.oneSig} total={earningsSummaryStats.total} color="text-amber-400" />
-            <StatChip label="|σ| ≥ 2" value={earningsSummaryStats.twoSig} total={earningsSummaryStats.total} color="text-orange-400" />
-            <StatChip label="|σ| ≥ 3" value={earningsSummaryStats.threeSig} total={earningsSummaryStats.total} color="text-red-400" />
+            <Hinted id="sigma-stat-ge1" span><StatChip label="|σ| ≥ 1" value={earningsSummaryStats.oneSig} total={earningsSummaryStats.total} color="text-amber-400" /></Hinted>
+            <Hinted id="sigma-stat-ge2" span><StatChip label="|σ| ≥ 2" value={earningsSummaryStats.twoSig} total={earningsSummaryStats.total} color="text-orange-400" /></Hinted>
+            <Hinted id="sigma-stat-ge3" span><StatChip label="|σ| ≥ 3" value={earningsSummaryStats.threeSig} total={earningsSummaryStats.total} color="text-red-400" /></Hinted>
             <span className="text-muted-foreground">|</span>
-            <StatChip label="up" value={earningsSummaryStats.winners} total={earningsSummaryStats.total} color="text-emerald-400" />
-            <StatChip label="down" value={earningsSummaryStats.losers} total={earningsSummaryStats.total} color="text-red-400" />
+            <Hinted id="sigma-stat-up" span><StatChip label="up" value={earningsSummaryStats.winners} total={earningsSummaryStats.total} color="text-emerald-400" /></Hinted>
+            <Hinted id="sigma-stat-down" span><StatChip label="down" value={earningsSummaryStats.losers} total={earningsSummaryStats.total} color="text-red-400" /></Hinted>
             {earningsSummaryStats.avgAbs != null && (
               <>
                 <span className="text-muted-foreground">|</span>
-                <span className="flex items-center gap-1">
+                <Hinted id="sigma-stat-avg-abs"><span className="flex items-center gap-1" data-testid="sigma-stat-avg-abs">
                   <span className="text-muted-foreground uppercase tracking-wider">avg |σ|:</span>
                   <span className="text-foreground">{earningsSummaryStats.avgAbs.toFixed(2)}σ</span>
-                </span>
+                </span></Hinted>
               </>
             )}
           </div>
@@ -2747,18 +2737,17 @@ export default function SigmaFamily({ onOpenStudy }: {
         {showIndices && (
           <div className="mt-2 text-[10px] font-mono">
             <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
-              <span className="inline-flex items-center gap-1 text-muted-foreground uppercase tracking-wider mr-1">
+              <Hinted id="sigma-index-label"><span className="inline-flex items-center gap-1 text-muted-foreground uppercase tracking-wider" data-testid="sigma-index-label">
                 <GridIcon className="w-3 h-3" />
                 {isEarningsMode ? "Index avg |σ| on these dates" : "Index σ today"}:
-              </span>
+              </span></Hinted>
+              <HintExplainer id="sigma-index" className="mr-1" />
               {INDEX_GROUP_ORDER.map((group) => {
                 const isActive = activeIndexGroups.includes(group);
                 return (
-                  <button
-                    key={group}
+                  <Hinted key={group} id={`btn-index-group-${group}`}><button
                     type="button"
                     onClick={() => toggleIndexGroup(group)}
-                    title={`${INDEX_GROUP_LABELS[group]} — click to ${isActive ? "hide" : "show"}`}
                     data-testid={`btn-index-group-${group}`}
                     className={`px-2 py-0.5 rounded border text-[10px] transition-colors ${
                       isActive
@@ -2768,19 +2757,18 @@ export default function SigmaFamily({ onOpenStudy }: {
                   >
                     {INDEX_GROUP_SHORT[group]}
                     {isActive && <span className="ml-1 text-amber-300">✓</span>}
-                  </button>
+                  </button></Hinted>
                 );
               })}
               <span className="flex-1" />
-              <button
+              <Hinted id="btn-hide-indices"><button
                 type="button"
                 onClick={() => setShowIndices(false)}
                 className="text-muted-foreground hover:text-foreground px-1"
-                title="Hide index banner"
                 data-testid="btn-hide-indices"
               >
                 <XIcon className="w-3 h-3" />
-              </button>
+              </button></Hinted>
             </div>
 
             {!isEarningsMode && loadingIndexData && indexLiveRows.length === 0 && (
@@ -2844,7 +2832,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         {/* Show indices toggle (when hidden) */}
         {!showIndices && (
           <div className="mt-2">
-            <button
+            <Hinted id="btn-show-indices"><button
               type="button"
               onClick={() => setShowIndices(true)}
               className="inline-flex items-center gap-1 text-[10px] font-mono text-muted-foreground hover:text-foreground border border-border rounded px-2 py-0.5"
@@ -2852,7 +2840,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             >
               <GridIcon className="w-3 h-3" />
               Show index σ
-            </button>
+            </button></Hinted>
           </div>
         )}
       </div>
@@ -2880,7 +2868,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       {/* Distribution plots (cross-sectional + per-ticker) */}
       <div className="border-b border-border/50 bg-card/20">
         <div className="flex items-center gap-2 px-3 py-1">
-          <button
+          <Hinted id="sigma-dist-toggle"><button
             type="button"
             onClick={() => setShowDistributions((v) => !v)}
             className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
@@ -2888,18 +2876,16 @@ export default function SigmaFamily({ onOpenStudy }: {
           >
             {showDistributions ? <ChevronUpIcon className="w-3 h-3" /> : <ChevronDownIcon className="w-3 h-3" />}
             σ-move distributions
-          </button>
+          </button></Hinted>
           {showDistributions && (
             <div
               className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono ml-2"
-              title="Lookback for the per-ticker distribution (independent of the vol lookback)"
             >
-              <span className="px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border">
+              <Hinted id="sigma-dist-lb-label"><span className="px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-muted-foreground/80 border-r border-border" data-testid="sigma-dist-lb-label">
                 Dist LB
-              </span>
+              </span></Hinted>
               {DIST_LOOKBACK_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
+                <Hinted key={opt.label} id={`sigma-dist-lb-${opt.label}`}><button
                   type="button"
                   onClick={() => setDistLookback(opt.days)}
                   className={`px-2 py-0.5 transition-colors ${
@@ -2908,9 +2894,9 @@ export default function SigmaFamily({ onOpenStudy }: {
                   data-testid={`sigma-dist-lb-${opt.label}`}
                 >
                   {opt.label}
-                </button>
+                </button></Hinted>
               ))}
-              <input
+              <Hinted id="sigma-dist-lb-custom"><input
                 type="number"
                 min={20}
                 value={DIST_LOOKBACK_OPTIONS.some((o) => o.days === distLookback) ? "" : distLookback}
@@ -2920,21 +2906,20 @@ export default function SigmaFamily({ onOpenStudy }: {
                 }}
                 placeholder="d"
                 className="w-12 px-1 py-0.5 bg-background border-l border-border text-[10px] focus:outline-none"
-                title="Custom lookback (trading days)"
                 data-testid="sigma-dist-lb-custom"
-              />
+              /></Hinted>
             </div>
           )}
         </div>
         {showDistributions && (
           <div className="flex items-start gap-6 px-3 pb-2 flex-wrap">
-            <SigmaHistogram
+            <Hinted id="sigma-dist-xsection" span><SigmaHistogram
               values={xsectionSigma}
               label={`Cross-section · ${isEarningsMode ? "earnings" : isPeriodMode ? `${periodWindow}-bar window` : horizonN === 1 ? "today" : `${horizonN}-bar`} σ-moves${!isEarningsMode && freq !== "daily" ? ` (${freq} bars)` : ""}`}
               sub={`${allowedTickers.size} tickers`}
               testid="sigma-dist-xsection"
-            />
-            <SigmaHistogram
+            /></Hinted>
+            <Hinted id="sigma-dist-ticker" span><SigmaHistogram
               values={tickerDist?.values ?? []}
               currentValue={tickerDist?.current ?? null}
               label={
@@ -2944,7 +2929,7 @@ export default function SigmaFamily({ onOpenStudy }: {
               }
               sub={selectedTicker ? `last ${DIST_LOOKBACK_OPTIONS.find((o) => o.days === distLookback)?.label ?? `${distLookback}d`}` : undefined}
               testid="sigma-dist-ticker"
-            />
+            /></Hinted>
           </div>
         )}
       </div>
@@ -3006,24 +2991,24 @@ export default function SigmaFamily({ onOpenStudy }: {
             <table className="w-full text-[11px] font-mono" data-testid="sigma-earnings-table">
               <thead className="sticky top-0 z-10 bg-card border-b border-border">
                 <tr className="text-muted-foreground">
-                  <SortableHeaderEarnings label="Earnings Date" k="earningsDate" sort={earningsSort} onClick={toggleEarningsSort} align="left" filter={ef("earningsDate")} />
-                  <SortableHeaderEarnings label="Ticker" k="ticker" sort={earningsSort} onClick={toggleEarningsSort} align="left" filter={ef("ticker")} />
-                  <th className="text-left px-3 py-2 font-bold"><span className="inline-flex items-center gap-1">Name{ef("name")}</span></th>
-                  <SortableHeaderEarnings label="Close" k="closeOnDate" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("closeOnDate")} />
-                  <th className="text-right px-3 py-2 font-bold"><span className="inline-flex items-center gap-1">Prior Close{ef("priorClose")}</span></th>
-                  <SortableHeaderEarnings label="$ Change" k="dollarChange" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("dollarChange")} />
-                  <SortableHeaderEarnings label="% Change" k="pctChange" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("pctChange")} />
-                  <SortableHeaderEarnings label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaAnnualized")} />
-                  <SortableHeaderEarnings label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaEwmaAnnualized")} />
-                  <SortableHeaderEarnings label="σ Move" k="sigmaMove" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaMove")} />
-                  <SortableHeaderEarnings label="σ Move (EWMA)" k="sigmaMoveEwma" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaMoveEwma")} />
-                  <SortableHeaderEarnings label="|σ|" k="absSigmaMove" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("absSigmaMove")} />
-                  <SortableHeaderEarnings label="Pctile" k="percentile" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("percentile")} />
+                  <SortableHeaderEarnings label="Earnings Date" k="earningsDate" sort={earningsSort} onClick={toggleEarningsSort} align="left" filter={ef("earningsDate")} title={hintTitle("sigma-earnings-head-date")} testId="sigma-earnings-head-date" />
+                  <SortableHeaderEarnings label="Ticker" k="ticker" sort={earningsSort} onClick={toggleEarningsSort} align="left" filter={ef("ticker")} title={hintTitle("sigma-earnings-head-ticker")} testId="sigma-earnings-head-ticker" />
+                  <th className="text-left px-3 py-2 font-bold" title={hintTitle("sigma-earnings-head-name")} data-testid="sigma-earnings-head-name"><span className="inline-flex items-center gap-1">Name{ef("name")}</span></th>
+                  <SortableHeaderEarnings label="Close" k="closeOnDate" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("closeOnDate")} title={hintTitle("sigma-earnings-head-close")} testId="sigma-earnings-head-close" />
+                  <th className="text-right px-3 py-2 font-bold" title={hintTitle("sigma-earnings-head-prior")} data-testid="sigma-earnings-head-prior"><span className="inline-flex items-center gap-1">Prior Close{ef("priorClose")}</span></th>
+                  <SortableHeaderEarnings label="$ Change" k="dollarChange" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("dollarChange")} title={hintTitle("sigma-earnings-head-dollar")} testId="sigma-earnings-head-dollar" />
+                  <SortableHeaderEarnings label="% Change" k="pctChange" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("pctChange")} title={hintTitle("sigma-earnings-head-pct")} testId="sigma-earnings-head-pct" />
+                  <SortableHeaderEarnings label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaAnnualized")} title={hintTitle("sigma-earnings-head-hv")} testId="sigma-earnings-head-hv" />
+                  <SortableHeaderEarnings label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaEwmaAnnualized")} title={hintTitle("sigma-earnings-head-ewma-hv")} testId="sigma-earnings-head-ewma-hv" />
+                  <SortableHeaderEarnings label="σ Move" k="sigmaMove" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaMove")} title={hintTitle("sigma-earnings-head-sigma")} testId="sigma-earnings-head-sigma" />
+                  <SortableHeaderEarnings label="σ Move (EWMA)" k="sigmaMoveEwma" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaMoveEwma")} title={hintTitle("sigma-earnings-head-sigma-ewma")} testId="sigma-earnings-head-sigma-ewma" />
+                  <SortableHeaderEarnings label="|σ|" k="absSigmaMove" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("absSigmaMove")} title={hintTitle("sigma-earnings-head-abs")} testId="sigma-earnings-head-abs" />
+                  <SortableHeaderEarnings label="Pctile" k="percentile" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("percentile")} title={hintTitle("sigma-earnings-head-pctile")} testId="sigma-earnings-head-pctile" />
                   {showIndices && (
                     <>
-                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title="SPY σ move on the same reaction date — market context"><span className="inline-flex items-center gap-1">SPY σ{ef("spySigma")}</span></th>
-                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title="VNQ σ move on the same reaction date — REIT-sector context"><span className="inline-flex items-center gap-1">VNQ σ{ef("vnqSigma")}</span></th>
-                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title="Stock σ minus SPY σ — idiosyncratic component vs the broad market"><span className="inline-flex items-center gap-1">Δσ vs SPY{ef("deltaSigmaVsSpy")}</span></th>
+                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title={hintTitle("sigma-earnings-head-spy")} data-testid="sigma-earnings-head-spy"><span className="inline-flex items-center gap-1">SPY σ{ef("spySigma")}</span></th>
+                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title={hintTitle("sigma-earnings-head-vnq")} data-testid="sigma-earnings-head-vnq"><span className="inline-flex items-center gap-1">VNQ σ{ef("vnqSigma")}</span></th>
+                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title={hintTitle("sigma-earnings-head-delta-spy")} data-testid="sigma-earnings-head-delta-spy"><span className="inline-flex items-center gap-1">Δσ vs SPY{ef("deltaSigmaVsSpy")}</span></th>
                     </>
                   )}
                 </tr>
@@ -3155,18 +3140,18 @@ export default function SigmaFamily({ onOpenStudy }: {
             <table className="w-full text-[11px] font-mono" data-testid="sigma-live-table">
               <thead className="sticky top-0 z-10 bg-card border-b border-border">
                 <tr className="text-muted-foreground">
-                  <SortableHeaderLive label="Ticker" k="ticker" sort={liveSort} onClick={toggleLiveSort} align="left" filter={lf("ticker")} />
-                  <th className="text-left px-3 py-2 font-bold"><span className="inline-flex items-center gap-1">Name{lf("name")}</span></th>
-                  <SortableHeaderLive label="Last" k="last" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("last")} />
-                  <th className="text-right px-3 py-2 font-bold"><span className="inline-flex items-center gap-1">Prev Close{lf("previousClose")}</span></th>
-                  <SortableHeaderLive label="$ Change" k="dollarChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("dollarChange")} />
-                  <SortableHeaderLive label="% Change" k="pctChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("pctChange")} />
-                  <SortableHeaderLive label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaAnnualized")} />
-                  <SortableHeaderLive label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaEwmaAnnualized")} />
-                  <SortableHeaderLive label="σ Move" k="sigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaMove")} />
-                  <SortableHeaderLive label="σ Move (EWMA)" k="sigmaMoveEwma" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaMoveEwma")} />
-                  <SortableHeaderLive label="|σ|" k="absSigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("absSigmaMove")} />
-                  <SortableHeaderLive label="Pctile" k="percentile" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("percentile")} />
+                  <SortableHeaderLive label="Ticker" k="ticker" sort={liveSort} onClick={toggleLiveSort} align="left" filter={lf("ticker")} title={hintTitle("sigma-live-head-ticker")} testId="sigma-live-head-ticker" />
+                  <th className="text-left px-3 py-2 font-bold" title={hintTitle("sigma-live-head-name")} data-testid="sigma-live-head-name"><span className="inline-flex items-center gap-1">Name{lf("name")}</span></th>
+                  <SortableHeaderLive label="Last" k="last" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("last")} title={hintTitle("sigma-live-head-last")} testId="sigma-live-head-last" />
+                  <th className="text-right px-3 py-2 font-bold" title={hintTitle("sigma-live-head-prev")} data-testid="sigma-live-head-prev"><span className="inline-flex items-center gap-1">Prev Close{lf("previousClose")}</span></th>
+                  <SortableHeaderLive label="$ Change" k="dollarChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("dollarChange")} title={hintTitle("sigma-live-head-dollar")} testId="sigma-live-head-dollar" />
+                  <SortableHeaderLive label="% Change" k="pctChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("pctChange")} title={hintTitle("sigma-live-head-pct")} testId="sigma-live-head-pct" />
+                  <SortableHeaderLive label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaAnnualized")} title={hintTitle("sigma-live-head-hv")} testId="sigma-live-head-hv" />
+                  <SortableHeaderLive label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaEwmaAnnualized")} title={hintTitle("sigma-live-head-ewma-hv")} testId="sigma-live-head-ewma-hv" />
+                  <SortableHeaderLive label="σ Move" k="sigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaMove")} title={hintTitle("sigma-live-head-sigma")} testId="sigma-live-head-sigma" />
+                  <SortableHeaderLive label="σ Move (EWMA)" k="sigmaMoveEwma" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaMoveEwma")} title={hintTitle("sigma-live-head-sigma-ewma")} testId="sigma-live-head-sigma-ewma" />
+                  <SortableHeaderLive label="|σ|" k="absSigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("absSigmaMove")} title={hintTitle("sigma-live-head-abs")} testId="sigma-live-head-abs" />
+                  <SortableHeaderLive label="Pctile" k="percentile" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("percentile")} title={hintTitle("sigma-live-head-pctile")} testId="sigma-live-head-pctile" />
                   {analogDailyOk && (
                     <>
                       <SortableHeaderLive label="N" k="analogN" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analogN")} title={hintTitle("sigma-analog-n")} testId="sigma-analog-head-n" />
@@ -3175,7 +3160,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                       <SortableHeaderLive label="+20d" k="analog20" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analog20")} title={hintTitle("sigma-analog-20")} testId="sigma-analog-head-20" />
                     </>
                   )}
-                  {onOpenStudy && <th className="px-1 py-1.5 w-8" />}
+                  {onOpenStudy && <th className="px-1 py-1.5 w-8" title={hintTitle("sigma-live-head-study")} data-testid="sigma-live-head-study" />}
                 </tr>
               </thead>
               <tbody>
@@ -3365,7 +3350,6 @@ export default function SigmaFamily({ onOpenStudy }: {
                                 e.stopPropagation();
                                 openStudyFor(row);
                               }}
-                              title={`Event study: what happened after ${Math.abs(row.sigmaMove ?? 0).toFixed(1)}σ ${(row.pctChange ?? 0) >= 0 ? "up" : "down"} moves in ${row.ticker}?`}
                               data-testid={`sigma-study-${row.ticker}`}
                             >
                               <FlaskConical className="w-3 h-3" />
@@ -3415,18 +3399,18 @@ export default function SigmaFamily({ onOpenStudy }: {
             <table className="w-full text-[11px] font-mono" data-testid="sigma-period-table">
               <thead className="sticky top-0 z-10 bg-card border-b border-border">
                 <tr className="text-muted-foreground">
-                  <SortableHeaderLive label="Ticker" k="ticker" sort={liveSort} onClick={toggleLiveSort} align="left" filter={pf("ticker")} />
-                  <th className="text-left px-3 py-2 font-bold"><span className="inline-flex items-center gap-1">Name{pf("name")}</span></th>
-                  <SortableHeaderLive label="Last" k="last" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("last")} />
-                  <th className="text-right px-3 py-2 font-bold"><span className="inline-flex items-center gap-1">{periodWindow}d ago{pf("previousClose")}</span></th>
-                  <SortableHeaderLive label="Δ $" k="dollarChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("dollarChange")} />
-                  <SortableHeaderLive label="Δ %" k="pctChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("pctChange")} />
-                  <SortableHeaderLive label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaAnnualized")} />
-                  <SortableHeaderLive label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaEwmaAnnualized")} />
-                  <SortableHeaderLive label="σ Move" k="sigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaMove")} />
-                  <SortableHeaderLive label="σ Move (EWMA)" k="sigmaMoveEwma" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaMoveEwma")} />
-                  <SortableHeaderLive label="|σ|" k="absSigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("absSigmaMove")} />
-                  <SortableHeaderLive label="Pctile" k="percentile" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("percentile")} />
+                  <SortableHeaderLive label="Ticker" k="ticker" sort={liveSort} onClick={toggleLiveSort} align="left" filter={pf("ticker")} title={hintTitle("sigma-period-head-ticker")} testId="sigma-period-head-ticker" />
+                  <th className="text-left px-3 py-2 font-bold" title={hintTitle("sigma-period-head-name")} data-testid="sigma-period-head-name"><span className="inline-flex items-center gap-1">Name{pf("name")}</span></th>
+                  <SortableHeaderLive label="Last" k="last" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("last")} title={hintTitle("sigma-period-head-last")} testId="sigma-period-head-last" />
+                  <th className="text-right px-3 py-2 font-bold" title={hintTitle("sigma-period-head-ago")} data-testid="sigma-period-head-ago"><span className="inline-flex items-center gap-1">{periodWindow}d ago{pf("previousClose")}</span></th>
+                  <SortableHeaderLive label="Δ $" k="dollarChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("dollarChange")} title={hintTitle("sigma-period-head-dollar")} testId="sigma-period-head-dollar" />
+                  <SortableHeaderLive label="Δ %" k="pctChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("pctChange")} title={hintTitle("sigma-period-head-pct")} testId="sigma-period-head-pct" />
+                  <SortableHeaderLive label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaAnnualized")} title={hintTitle("sigma-period-head-hv")} testId="sigma-period-head-hv" />
+                  <SortableHeaderLive label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaEwmaAnnualized")} title={hintTitle("sigma-period-head-ewma-hv")} testId="sigma-period-head-ewma-hv" />
+                  <SortableHeaderLive label="σ Move" k="sigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaMove")} title={hintTitle("sigma-period-head-sigma")} testId="sigma-period-head-sigma" />
+                  <SortableHeaderLive label="σ Move (EWMA)" k="sigmaMoveEwma" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaMoveEwma")} title={hintTitle("sigma-period-head-sigma-ewma")} testId="sigma-period-head-sigma-ewma" />
+                  <SortableHeaderLive label="|σ|" k="absSigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("absSigmaMove")} title={hintTitle("sigma-period-head-abs")} testId="sigma-period-head-abs" />
+                  <SortableHeaderLive label="Pctile" k="percentile" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("percentile")} title={hintTitle("sigma-period-head-pctile")} testId="sigma-period-head-pctile" />
                 </tr>
               </thead>
               <tbody>

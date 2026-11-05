@@ -15,6 +15,10 @@
 import { useState, useMemo, useCallback } from "react";
 import { FilterDropdown } from "@/components/ClassificationFilters";
 import { useGlobalGeoMap } from "@/lib/globalUniverse";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
+// The two dropdowns render their hover hint inside FilterDropdown from the key passed as
+// `hintId`; scripts/test-hints.ts discovers live keys from JSX `<Hinted id>` markers, so
+// the equivalents are named here: <Hinted id="shared-geo-nation"> <Hinted id="shared-geo-exchange">
 
 export interface GeoFilterResult {
   /** Keep only rows whose nation/exchange match the active selections. */
@@ -100,6 +104,7 @@ export function useGeoFilter(
         onChange={setNations}
         testId={`${testIdPrefix}-filter-nation`}
         counts={nationCounts}
+        hintId="shared-geo-nation"
       />
       <FilterDropdown
         label="Exchange"
@@ -108,6 +113,7 @@ export function useGeoFilter(
         onChange={setExchanges}
         testId={`${testIdPrefix}-filter-exchange`}
         counts={exchangeCounts}
+        hintId="shared-geo-exchange"
       />
     </>
   );

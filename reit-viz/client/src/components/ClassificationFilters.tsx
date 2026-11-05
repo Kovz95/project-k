@@ -28,6 +28,9 @@ import {
 } from "lucide-react";
 
 import { computeClassTaxonomy, useClassTaxonomy } from "@/lib/classLevels";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 import { CLASSIFICATION_FIELDS, emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassKey, type ClassFilters } from "@/lib/classFilterCore";
 export { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassFilters };
@@ -60,6 +63,7 @@ export function FilterDropdown({
   onChange,
   testId,
   counts,
+  hintId = "shared-clf-level-chip",
 }: {
   label: string;
   options: string[];
@@ -68,6 +72,9 @@ export function FilterDropdown({
   testId: string;
   /** Optional per-option ticker count, shown right-aligned next to each option. */
   counts?: Record<string, number>;
+  /** Shared-catalog hint key for the trigger (lib/hints/sharedPickers); the
+   *  geo filters pass their own (`shared-geo-nation` / `shared-geo-exchange`). */
+  hintId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [ddSearch, setDdSearch] = useState("");
@@ -106,8 +113,15 @@ export function FilterDropdown({
   // Always show all 6 classification levels, even if only 1 value
   // (new workbooks with different sectors may have many values)
 
+  // Generic catalog text + this instance's level and current selection. The default
+  // key is <Hinted id="shared-clf-level-chip"> (named here for scripts/test-hints.ts,
+  // which reads JSX ids; below it is `id={hintId}`).
+  const base = SHARED_PICKER_HINTS[hintId];
+  const hint = base ? { ...base, read: `${label}: ${selected.size === 0 ? "All (no filter)" : [...selected].join(", ")}.${base.read ? " " + base.read : ""}` } : undefined;
+
   return (
     <div ref={ref} className="relative">
+      <Hinted id={hintId} hint={hint}>
       <button
         onClick={() => { setOpen(!open); setDdSearch(""); }}
         className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border transition-colors whitespace-nowrap ${
@@ -122,12 +136,14 @@ export function FilterDropdown({
         <span className="whitespace-nowrap">{displayText}</span>
         <ChevronDown className={`w-2.5 h-2.5 transition-transform flex-shrink-0 ${open ? "rotate-180" : ""}`} />
       </button>
+      </Hinted>
       {open && (
         <div className="absolute z-50 mt-1 w-60 max-h-72 rounded-md border border-border bg-popover shadow-lg flex flex-col">
           {/* Search inside dropdown */}
           <div className="p-1.5 border-b border-border">
             <div className="relative">
               <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
+              <Hinted id="shared-clf-dropdown-search" side="right">
               <input
                 className="w-full h-6 pl-7 pr-2 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
                 placeholder={`Search ${label.toLowerCase()}...`}
@@ -135,9 +151,11 @@ export function FilterDropdown({
                 onChange={(e) => setDdSearch(e.target.value)}
                 autoFocus
               />
+              </Hinted>
             </div>
           </div>
           <div className="overflow-auto flex-1 p-1">
+            <Hinted id="shared-clf-dropdown-clear" side="right">
             <button
               className="flex items-center gap-2 w-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent rounded"
               onClick={() => onChange(new Set())}
@@ -145,6 +163,7 @@ export function FilterDropdown({
               <span className="w-3 h-3" />
               Clear all
             </button>
+            </Hinted>
             {filteredOptions.map((opt) => (
               <button
                 key={opt}
@@ -244,6 +263,7 @@ export function ClassFilterRow({
         />
       ))}
       {anyActive && (
+        <Hinted id="shared-clf-row-clear">
         <button
           onClick={() => onChange(emptyClassFilters())}
           className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-destructive"
@@ -252,6 +272,7 @@ export function ClassFilterRow({
           <X className="w-2.5 h-2.5" />
           Clear
         </button>
+        </Hinted>
       )}
     </div>
   );
@@ -335,6 +356,7 @@ function ManualTickerAdd({
     <div ref={ref} className="flex items-center gap-1">
       <div className="relative">
         <Plus className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
+        <Hinted id="shared-clf-manual-add">
         <input
           className="h-6 pl-6 pr-2 w-40 text-[11px] bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
           placeholder="Add ticker or name"
@@ -344,6 +366,7 @@ function ManualTickerAdd({
           onKeyDown={handleKeyDown}
           data-testid="manual-ticker-input"
         />
+        </Hinted>
         {showSuggestions && (suggestions.length > 0 || rawSymbol) && (
           <div className="absolute z-50 mt-1 w-56 max-h-48 overflow-auto rounded-md border border-border bg-popover shadow-lg p-1">
             {suggestions.map((s) => (
@@ -357,6 +380,7 @@ function ManualTickerAdd({
               </button>
             ))}
             {rawSymbol && !suggestions.some((s) => s.ticker === rawSymbol) && !manualTickers.has(rawSymbol) && (
+              <Hinted id="shared-clf-manual-add-unknown" side="right">
               <button
                 className="flex items-center gap-2 w-full px-2 py-0.5 text-xs text-left hover:bg-accent rounded"
                 onClick={() => addTicker(rawSymbol)}
@@ -365,6 +389,7 @@ function ManualTickerAdd({
                 <span className="font-mono flex-shrink-0">{rawSymbol}</span>
                 <span className="truncate text-muted-foreground">add off-universe (Yahoo)</span>
               </button>
+              </Hinted>
             )}
           </div>
         )}
@@ -376,12 +401,14 @@ function ManualTickerAdd({
           className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[11px] font-mono"
         >
           {t}
+          <Hinted id="shared-clf-manual-remove" hint={{ ...SHARED_PICKER_HINTS["shared-clf-manual-remove"], read: `Removes ${t}.` }}>
           <button
             className="hover:text-destructive"
             onClick={() => onRemove(t)}
           >
             <X className="w-2.5 h-2.5" />
           </button>
+          </Hinted>
         </span>
       ))}
     </div>
@@ -510,6 +537,7 @@ export default function ClassificationFilters({
       {/* Text search */}
       <div className="relative">
         <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
+        <Hinted id="shared-clf-search">
         <input
           className="h-6 pl-7 pr-2 w-44 text-[11px] bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
           placeholder="Search ticker or name..."
@@ -517,6 +545,7 @@ export default function ClassificationFilters({
           onChange={(e) => onSearchChange(e.target.value)}
           data-testid={`${testIdPrefix}-search`}
         />
+        </Hinted>
       </div>
 
       {/* Manual ticker add */}
@@ -543,6 +572,7 @@ export default function ClassificationFilters({
         {filteredCount} / {totalCount}
       </span>
       {hasActiveFilters && (
+        <Hinted id="shared-clf-clear">
         <Button
           variant="ghost"
           size="sm"
@@ -553,6 +583,7 @@ export default function ClassificationFilters({
           <X className="w-3 h-3 mr-0.5" />
           Clear
         </Button>
+        </Hinted>
       )}
 
       {/* Extra controls (e.g. export buttons) */}

@@ -11,6 +11,8 @@ import ClassificationFilters, {
 import type { ClassFilters } from "@/components/ClassificationFilters";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 type UniverseSource = "workbook" | "global";
 
@@ -114,44 +116,51 @@ export function useOptimizerClassFilter(
           { className: "text-slate-400 uppercase tracking-wide" },
           "Universe Source:"
         ),
-        createElement(
-          "button",
-          {
-            type: "button",
-            onClick: () => setSource("workbook"),
-            className: `px-2 py-1 rounded border transition-colors ${
-              source === "workbook"
-                ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
-                : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
-            }`,
-            "data-testid": `${testIdPrefix}-source-workbook`,
-          },
-          "REIT Workbook (",
-          workbookCount,
-          ")"
-        ),
-        createElement(
-          "button",
-          {
-            type: "button",
-            onClick: () => setSource("global"),
-            className: `px-2 py-1 rounded border transition-colors ${
-              source === "global"
-                ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
-                : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
-            }`,
-            "data-testid": `${testIdPrefix}-source-global`,
-            title:
-              "FactSet/RBICS GLOBAL universe (~9,000 tickers, Yahoo-priced)",
-          },
-          "Global",
-          " ",
-          source === "global"
-            ? loading
-              ? "(loading…)"
-              : `(${metas.length.toLocaleString()})`
-            : "(~9k)"
-        ),
+        // Hover hints + "?" from lib/hints/sharedPickers (same keys as
+        // ClassificationFiltersWithSource, which names them in JSX).
+        createElement(HintExplainer, { id: "shared-source" }),
+        createElement(Hinted, {
+          id: "shared-source-workbook",
+          children: createElement(
+            "button",
+            {
+              type: "button",
+              onClick: () => setSource("workbook"),
+              className: `px-2 py-1 rounded border transition-colors ${
+                source === "workbook"
+                  ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
+                  : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
+              }`,
+              "data-testid": `${testIdPrefix}-source-workbook`,
+            },
+            "REIT Workbook (",
+            workbookCount,
+            ")"
+          ),
+        }),
+        createElement(Hinted, {
+          id: "shared-source-global",
+          children: createElement(
+            "button",
+            {
+              type: "button",
+              onClick: () => setSource("global"),
+              className: `px-2 py-1 rounded border transition-colors ${
+                source === "global"
+                  ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
+                  : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
+              }`,
+              "data-testid": `${testIdPrefix}-source-global`,
+            },
+            "Global",
+            " ",
+            source === "global"
+              ? loading
+                ? "(loading…)"
+                : `(${metas.length.toLocaleString()})`
+              : "(~9k)"
+          ),
+        }),
         source === "global" && error
           ? createElement(
               "span",

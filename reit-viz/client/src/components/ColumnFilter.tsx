@@ -9,6 +9,8 @@ import { Filter, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BLANK, describeFilter, type ColumnFilters, type ColumnType } from "@/lib/columnFilters";
 import { cn } from "@/lib/utils";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 const HELP: Record<Exclude<ColumnType, "cat" | "bool">, { placeholder: string; hint: string }> = {
   num: { placeholder: ">5   1-3   <=0.5", hint: ">5 · >=5 · <0.5 · =0 · 1-3 (range) · blank · !blank" },
@@ -28,9 +30,10 @@ export function ColumnFilterButton<T>({ cf, columnKey, rows, className }: { cf: 
   if (!col) return null;
   const active = cf.isFiltered(columnKey);
   const tid = `colfilter-${cf.persistKey ?? "t"}-${columnKey}`;
+  const label = col.label ?? columnKey;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+      <Hinted id="shared-colfilter-button" hint={{ ...SHARED_WIDGET_HINTS["shared-colfilter-button"], read: active ? `${label}: filtered to ${describeFilter(col.type, cf.filters[columnKey])}.` : `${label}: no filter. ${SHARED_WIDGET_HINTS["shared-colfilter-button"].read ?? ""}` }}><PopoverTrigger asChild>
         <button
           type="button"
           onClick={(e) => e.stopPropagation()}
@@ -40,13 +43,12 @@ export function ColumnFilterButton<T>({ cf, columnKey, rows, className }: { cf: 
             active ? "text-primary bg-primary/15" : "text-muted-foreground/40 hover:text-foreground hover:bg-muted/60",
             className,
           )}
-          title={active ? `Filtered: ${describeFilter(col.type, cf.filters[columnKey])}` : `Filter ${col.label ?? columnKey}`}
           data-testid={tid}
-          aria-label={`Filter ${col.label ?? columnKey}`}
+          aria-label={`Filter ${label}`}
         >
           <Filter className="w-2.5 h-2.5" fill={active ? "currentColor" : "none"} />
         </button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent
         align="start"
         className="w-64 p-2 text-xs normal-case font-normal tracking-normal"
@@ -54,11 +56,14 @@ export function ColumnFilterButton<T>({ cf, columnKey, rows, className }: { cf: 
         data-testid={`${tid}-pop`}
       >
         <div className="flex items-center justify-between mb-1.5">
-          <span className="font-semibold text-foreground">{col.label ?? columnKey}</span>
+          <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+            {label}
+            {col.type !== "cat" && col.type !== "bool" && <HintExplainer id="shared-colfilter-input" side="right" />}
+          </span>
           {active && (
-            <button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => cf.setFilter(columnKey, undefined)} data-testid={`${tid}-clear`}>
+            <Hinted id="shared-colfilter-clear"><button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => cf.setFilter(columnKey, undefined)} data-testid={`${tid}-clear`}>
               Clear
-            </button>
+            </button></Hinted>
           )}
         </div>
         {col.type === "cat" ? <CatBody cf={cf} columnKey={columnKey} rows={rows} tid={tid} />
@@ -79,7 +84,7 @@ function ExprBody<T>({ cf, columnKey, type, rows, tid, onDone }: { cf: ColumnFil
   const scale = cf.columns.find((c) => c.key === columnKey)?.scale;
   return (
     <div className="space-y-1.5">
-      <input
+      <Hinted id={`shared-colfilter-input-${type}`}><input
         autoFocus
         value={draft}
         onChange={(e) => { const v = e.target.value; setDraft(v); clearTimeout(timer.current); timer.current = setTimeout(() => cf.setFilter(columnKey, v), 250); }}
@@ -87,7 +92,7 @@ function ExprBody<T>({ cf, columnKey, type, rows, tid, onDone }: { cf: ColumnFil
         placeholder={HELP[type].placeholder}
         className={cn("w-full h-7 px-2 rounded border border-border bg-background font-mono text-xs outline-none focus:ring-1 focus:ring-primary", type === "num" && "text-right")}
         data-testid={`${tid}-input`}
-      />
+      /></Hinted>
       <p className="text-[10px] text-muted-foreground leading-snug">{HELP[type].hint}{type === "num" && " · suffixes: 500M, 2B · |>2| = absolute value"}</p>
       {range && (
         <p className="text-[10px] text-muted-foreground font-mono">
@@ -104,10 +109,10 @@ function BoolBody<T>({ cf, columnKey, tid }: { cf: ColumnFilters<T>; columnKey: 
   return (
     <div className="flex gap-1">
       {opts.map(([val, label]) => (
-        <button key={label} type="button" onClick={() => cf.setFilter(columnKey, val || undefined)} data-testid={`${tid}-${label.toLowerCase()}`}
+        <Hinted key={label} id={`shared-colfilter-bool-${label.toLowerCase()}`}><button type="button" onClick={() => cf.setFilter(columnKey, val || undefined)} data-testid={`${tid}-${label.toLowerCase()}`}
           className={cn("flex-1 h-7 rounded border text-xs", v === val ? "border-primary bg-primary/15 text-primary" : "border-border hover:bg-muted/50")}>
           {label}
-        </button>
+        </button></Hinted>
       ))}
     </div>
   );
@@ -123,21 +128,21 @@ function CatBody<T>({ cf, columnKey, rows, tid }: { cf: ColumnFilters<T>; column
   return (
     <div className="space-y-1.5">
       {facets.length > 8 && (
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search values…"
-          className="w-full h-7 px-2 rounded border border-border bg-background text-xs outline-none focus:ring-1 focus:ring-primary" data-testid={`${tid}-search`} />
+        <Hinted id="shared-colfilter-search"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search values…"
+          className="w-full h-7 px-2 rounded border border-border bg-background text-xs outline-none focus:ring-1 focus:ring-primary" data-testid={`${tid}-search`} /></Hinted>
       )}
       <div className="flex gap-2 text-[10px]">
-        <button type="button" className="text-primary hover:underline" onClick={() => set(new Set([...selected, ...shown.map((f) => f.value)]))} data-testid={`${tid}-all`}>Select {q ? "matches" : "all"}</button>
-        <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => set(new Set())}>None</button>
+        <Hinted id="shared-colfilter-all"><button type="button" className="text-primary hover:underline" onClick={() => set(new Set([...selected, ...shown.map((f) => f.value)]))} data-testid={`${tid}-all`}>Select {q ? "matches" : "all"}</button></Hinted>
+        <Hinted id="shared-colfilter-none"><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => set(new Set())}>None</button></Hinted>
         <span className="ml-auto text-muted-foreground">{selected.size ? `${selected.size} selected` : `${facets.length} values`}</span>
       </div>
       <div className="max-h-56 overflow-y-auto -mx-1 px-1 space-y-px">
         {shown.map((f) => (
-          <label key={f.value} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-muted/50 cursor-pointer" data-testid={`${tid}-opt`}>
+          <Hinted key={f.value} id="shared-colfilter-opt" hint={{ ...SHARED_WIDGET_HINTS["shared-colfilter-opt"], read: `${f.value} · ${f.count} ${f.count === 1 ? "row" : "rows"}. ${SHARED_WIDGET_HINTS["shared-colfilter-opt"].read ?? ""}` }} side="right"><label className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-muted/50 cursor-pointer" data-testid={`${tid}-opt`}>
             <input type="checkbox" className="accent-[hsl(var(--primary))]" checked={selected.has(f.value)} onChange={() => toggle(f.value)} />
-            <span className={cn("flex-1 truncate", f.value === BLANK && "italic text-muted-foreground")} title={f.value}>{f.value}</span>
+            <span className={cn("flex-1 truncate", f.value === BLANK && "italic text-muted-foreground")}>{f.value}</span>
             <span className="text-[10px] text-muted-foreground tabular-nums">{f.count}</span>
-          </label>
+          </label></Hinted>
         ))}
         {shown.length === 0 && <p className="text-[10px] text-muted-foreground px-1 py-2">No values</p>}
       </div>
@@ -158,14 +163,14 @@ export function ColumnFilterBar<T>({ cf, shown, total, className }: { cf: Column
         <span key={a.key} className="inline-flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20" data-testid={`${tid}-chip-${a.key}`}>
           <span className="font-semibold">{a.label}:</span>
           <span className="font-mono max-w-[180px] truncate">{describeFilter(a.type, a.value)}</span>
-          <button type="button" onClick={() => cf.setFilter(a.key, undefined)} className="hover:bg-primary/20 rounded p-0.5" aria-label={`Remove ${a.label} filter`}>
+          <Hinted id="shared-colfilter-chip-remove" hint={{ ...SHARED_WIDGET_HINTS["shared-colfilter-chip-remove"], read: `Removes the ${a.label} filter.` }}><button type="button" onClick={() => cf.setFilter(a.key, undefined)} className="hover:bg-primary/20 rounded p-0.5" aria-label={`Remove ${a.label} filter`}>
             <X className="w-2.5 h-2.5" />
-          </button>
+          </button></Hinted>
         </span>
       ))}
-      <button type="button" onClick={cf.clearAll} className="text-muted-foreground hover:text-foreground underline-offset-2 hover:underline" data-testid={`${tid}-clear-all`}>
+      <Hinted id="shared-colfilter-clear-all"><button type="button" onClick={cf.clearAll} className="text-muted-foreground hover:text-foreground underline-offset-2 hover:underline" data-testid={`${tid}-clear-all`}>
         Clear all
-      </button>
+      </button></Hinted>
     </div>
   );
 }

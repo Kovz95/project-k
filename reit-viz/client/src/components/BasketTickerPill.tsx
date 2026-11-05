@@ -14,6 +14,8 @@ import {
   CommandItem,
 } from "@/components/ui/command";
 import { Package, ChevronsUpDown, X, Check } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 interface BasketTickerPillProps {
   activeTicker: string | null;
@@ -48,7 +50,7 @@ function BasketTickerPill({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild={true}>
+      <Hinted id="shared-basketpill-open" hint={isBasket && activeBasket ? { ...SHARED_WIDGET_HINTS["shared-basketpill-open"], read: `Active: "${activeBasket.name}" (${activeBasket.tickers.length} members, ${activeBasket.weighting ?? "market_cap"} weighted). ${SHARED_WIDGET_HINTS["shared-basketpill-open"].read ?? ""}` } : undefined}><PopoverTrigger asChild={true}>
         <Button
           variant={isBasket ? "default" : "outline"}
           size="sm"
@@ -57,7 +59,7 @@ function BasketTickerPill({
         >
           <Package className="w-3.5 h-3.5 flex-shrink-0" />
           {isBasket && activeBasket ? (
-            <span className="font-mono font-semibold text-xs truncate" title={activeBasket.name}>
+            <span className="font-mono font-semibold text-xs truncate">
               {activeBasket.name}
             </span>
           ) : (
@@ -70,7 +72,7 @@ function BasketTickerPill({
           )}
           <ChevronsUpDown className="w-3 h-3 text-muted-foreground/50 flex-shrink-0" />
         </Button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent className="w-[360px] p-0" align="start">
         <Command>
           <CommandInput placeholder="Search baskets..." className="h-8 text-xs" />

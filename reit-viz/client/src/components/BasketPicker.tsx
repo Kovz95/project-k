@@ -4,6 +4,8 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useBaskets } from "@/lib/useBaskets";
 import { FolderOpen, Save, X, Check, Trash2 } from "lucide-react";
 import { dedupeUpperTickers } from "@/lib/basketUtils";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 interface TickerEntry {
   ticker: string;
@@ -177,37 +179,34 @@ function BasketPicker({
           </span>
         </label>
         <div className="flex items-center gap-1">
-          <button
+          <Hinted id="shared-basketpicker-load"><button
             type="button"
             className="text-[9px] font-mono text-muted-foreground hover:text-foreground border border-border rounded px-1 py-0.5 flex items-center gap-1"
             onClick={() => setPanelMode((prev) => (prev === "load" ? null : "load"))}
             disabled={disabled}
             data-testid={`${testIdPrefix}-load-btn`}
-            title="Load a saved basket"
           >
             <FolderOpen className="h-3 w-3" /> Load
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="shared-basketpicker-save"><button
             type="button"
             className="text-[9px] font-mono text-muted-foreground hover:text-foreground border border-border rounded px-1 py-0.5 flex items-center gap-1"
             onClick={() => setPanelMode((prev) => (prev === "save" ? null : "save"))}
             disabled={disabled || value.length === 0}
             data-testid={`${testIdPrefix}-save-btn`}
-            title="Save current basket"
           >
             <Save className="h-3 w-3" /> Save
-          </button>
+          </button></Hinted>
           {value.length > 0 && (
-            <button
+            <Hinted id="shared-basketpicker-clear"><button
               type="button"
               className="text-[9px] font-mono text-muted-foreground hover:text-foreground border border-border rounded px-1 py-0.5"
               onClick={() => onChange([])}
               disabled={disabled}
               data-testid={`${testIdPrefix}-clear-btn`}
-              title="Clear basket"
             >
               Clear
-            </button>
+            </button></Hinted>
           )}
         </div>
       </div>
@@ -215,15 +214,9 @@ function BasketPicker({
         {value.map((ticker, idx) => {
           const inUniverse = isInUniverse(ticker);
           return (
-            <span
-              key={`${ticker}-${idx}`}
+            <Hinted key={`${ticker}-${idx}`} id={`shared-basketpicker-chip-${inUniverse ? "workbook" : "yahoo"}`}><span
               className={`inline-flex items-center gap-1 text-[10px] font-mono rounded px-1.5 py-0.5 ${inUniverse ? "bg-blue-500/15 text-blue-700 dark:text-blue-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}
               data-testid={`${testIdPrefix}-chip-${ticker}`}
-              title={
-                inUniverse
-                  ? "Workbook ticker (data still fetched from Yahoo)"
-                  : "Yahoo symbol"
-              }
             >
               <span className="font-bold">{ticker}</span>
               <button
@@ -235,10 +228,10 @@ function BasketPicker({
               >
                 <X className="h-2.5 w-2.5" />
               </button>
-            </span>
+            </span></Hinted>
           );
         })}
-        <input
+        <Hinted id="shared-basketpicker-input"><input
           ref={inputRef}
           type="text"
           placeholder={value.length === 0 ? "Type a ticker, press Enter…" : "Add another…"}
@@ -254,7 +247,7 @@ function BasketPicker({
           disabled={disabled || value.length >= maxTickers}
           className="text-[11px] font-mono bg-transparent flex-1 min-w-[140px] focus:outline-none px-1"
           data-testid={`${testIdPrefix}-input`}
-        />
+        /></Hinted>
       </div>
       {dropdownOpen && !panelMode && (
         <div className="absolute z-50 mt-0.5 top-full left-0 w-[420px] max-h-[300px] overflow-auto bg-popover border border-border rounded shadow-lg">
@@ -318,7 +311,7 @@ function BasketPicker({
             Save these {value.length} tickers as a named basket
           </div>
           <div className="flex items-center gap-1">
-            <input
+            <Hinted id="shared-basketpicker-save-name"><input
               type="text"
               placeholder="Basket name…"
               value={basketName}
@@ -331,8 +324,8 @@ function BasketPicker({
               maxLength={64}
               autoFocus={true}
               data-testid={`${testIdPrefix}-save-name-input`}
-            />
-            <button
+            /></Hinted>
+            <Hinted id="shared-basketpicker-save-confirm"><button
               type="button"
               onClick={handleSaveBasket}
               disabled={!basketName.trim() || value.length === 0}
@@ -341,7 +334,7 @@ function BasketPicker({
             >
               <Check className="h-3 w-3 inline-block mr-1" />
               Save
-            </button>
+            </button></Hinted>
           </div>
           {sortedBaskets.length > 0 && (
             <div className="text-[9px] font-mono text-muted-foreground mt-1">
@@ -362,7 +355,7 @@ function BasketPicker({
                 key={basket.id}
                 className="flex items-center gap-1 px-2 py-1 hover:bg-accent/50 text-[11px] font-mono group"
               >
-                <button
+                <Hinted id="shared-basketpicker-load-item" hint={{ ...SHARED_WIDGET_HINTS["shared-basketpicker-load-item"], read: `Loads "${basket.name}" (${basket.tickers.length} tickers).` }} side="right"><button
                   type="button"
                   className="flex-1 text-left flex flex-col gap-0.5"
                   onClick={() => handleLoadBasket(basket.id)}
@@ -374,16 +367,16 @@ function BasketPicker({
                     {basket.tickers.slice(0, 6).join(", ")}
                     {basket.tickers.length > 6 ? "…" : ""}
                   </span>
-                </button>
-                <button
+                </button></Hinted>
+                <Hinted id="shared-basketpicker-delete" hint={{ ...SHARED_WIDGET_HINTS["shared-basketpicker-delete"], read: `Deletes "${basket.name}".` }} side="right"><button
                   type="button"
                   onClick={() => deleteBasket(basket.id)}
                   className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive p-1"
-                  title={`Delete "${basket.name}"`}
+                  aria-label={`Delete "${basket.name}"`}
                   data-testid={`${testIdPrefix}-delete-${basket.name}`}
                 >
                   <Trash2 className="h-3 w-3" />
-                </button>
+                </button></Hinted>
               </div>
             ))
           )}

@@ -9,6 +9,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { Plus, X } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 const LEG_RE = /^[A-Z0-9.\-^=]{1,12}$/;
 
@@ -68,17 +70,16 @@ export function AddPairControl({ tickers, onAdd, existing, onRemove, testIdPrefi
 
   return (
     <Popover open={open} onOpenChange={(v) => { setOpen(v); if (!v) setError(null); }}>
-      <PopoverTrigger asChild>
+      <Hinted id="shared-addpair-open"><PopoverTrigger asChild>
         <Button
           variant="outline"
           size="sm"
           className={buttonClassName}
-          title="Add a pair ratio row (A/B) — searchable workbook pickers; any Yahoo symbol works as a leg"
           data-testid={`${testIdPrefix}-open`}
         >
           <Plus className="w-3 h-3 mr-1" /> Pair{onRemove && existing?.length ? ` (${existing.length})` : ""}
         </Button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent
         align="end"
         collisionPadding={8}
@@ -112,7 +113,7 @@ export function AddPairControl({ tickers, onAdd, existing, onRemove, testIdPrefi
           <span className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground">or type</span>
           <div className="h-px flex-1 bg-border" />
         </div>
-        <input
+        <Hinted id="shared-addpair-quick"><input
           type="text"
           value={quick}
           onChange={(e) => { setQuick(e.target.value.toUpperCase()); setError(null); }}
@@ -120,7 +121,7 @@ export function AddPairControl({ tickers, onAdd, existing, onRemove, testIdPrefi
           placeholder="WELL/VTR — Enter to add"
           className="h-7 px-2 text-[11px] font-mono bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
           data-testid={`${testIdPrefix}-quick`}
-        />
+        /></Hinted>
         {error && <div className="text-[10px] text-red-400" data-testid={`${testIdPrefix}-error`}>{error}</div>}
         {onRemove && (existing?.length ?? 0) > 0 && (
           <div className="flex flex-col gap-1">
@@ -133,23 +134,23 @@ export function AddPairControl({ tickers, onAdd, existing, onRemove, testIdPrefi
                   data-testid={`${testIdPrefix}-chip-${p.replace("/", "-")}`}
                 >
                   {p}
-                  <button
+                  <Hinted id="shared-addpair-remove" hint={{ ...SHARED_WIDGET_HINTS["shared-addpair-remove"], read: `Removes ${p}.` }}><button
                     type="button"
                     className="p-0.5 hover:text-foreground"
                     onClick={() => onRemove(p)}
-                    title={`Remove ${p}`}
+                    aria-label={`Remove ${p}`}
                     data-testid={`${testIdPrefix}-remove-${p.replace("/", "-")}`}
                   >
                     <X className="w-2.5 h-2.5" />
-                  </button>
+                  </button></Hinted>
                 </span>
               ))}
             </div>
           </div>
         )}
         <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" size="sm" className="h-7 text-[11px]" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button
+          <Hinted id="shared-addpair-cancel"><Button variant="ghost" size="sm" className="h-7 text-[11px]" onClick={() => setOpen(false)}>Cancel</Button></Hinted>
+          <Hinted id="shared-addpair-add"><Button
             size="sm"
             className="h-7 text-[11px]"
             onClick={() => {
@@ -161,7 +162,7 @@ export function AddPairControl({ tickers, onAdd, existing, onRemove, testIdPrefi
             data-testid={`${testIdPrefix}-add`}
           >
             Add pair
-          </Button>
+          </Button></Hinted>
         </div>
       </PopoverContent>
     </Popover>

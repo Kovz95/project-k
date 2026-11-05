@@ -5,12 +5,14 @@
 //
 // Value protocol matches the native input: "" (unset) or "YYYY-MM-DD".
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedWidgets";
 
 interface DateInputProps {
   value: string;
@@ -51,6 +53,13 @@ export default function DateInput({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const fromInput = useRef(false);
+  // Pages that explain what the date MEANS wrap the whole widget in their own
+  // <Hinted span>; nesting a second tooltip inside it would open both. Keep the
+  // generic widget hints only when no ancestor already carries a hint.
+  const [outerHinted, setOuterHinted] = useState(false);
+  useLayoutEffect(() => {
+    setOuterHinted(!!wrapRef.current?.parentElement?.closest("[data-hint-id]"));
+  }, []);
   const selected = toDate(value);
   const minDate = min ? toDate(min) : undefined;
   const maxDate = max ? toDate(max) : undefined;
@@ -60,38 +69,43 @@ export default function DateInput({
         ...(maxDate ? [{ after: maxDate }] : []),
       ]
     : undefined;
+  const input = (
+    <Input
+      type="date"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      // Clicking the box opens the calendar too; focus stays in the input so
+      // typing still works (the calendar follows the typed value).
+      onClick={() => {
+        if (disabled) return;
+        fromInput.current = true;
+        setOpen(true);
+      }}
+      className={`${className} [&::-webkit-calendar-picker-indicator]:hidden`}
+      min={min}
+      max={max}
+      disabled={disabled}
+      data-testid={testId}
+    />
+  );
+  const calendarTrigger = (
+    <PopoverTrigger asChild>
+      <Button
+        variant="outline"
+        size="sm"
+        className={`${buttonClassName} p-0 flex-shrink-0`}
+        disabled={disabled}
+        data-testid={testId ? `${testId}-calendar` : undefined}
+      >
+        <CalendarDays className="w-3.5 h-3.5" />
+      </Button>
+    </PopoverTrigger>
+  );
   return (
     <div ref={wrapRef} className={`flex items-center gap-0.5 ${wrapperClassName}`}>
-      <Input
-        type="date"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        // Clicking the box opens the calendar too; focus stays in the input so
-        // typing still works (the calendar follows the typed value).
-        onClick={() => {
-          if (disabled) return;
-          fromInput.current = true;
-          setOpen(true);
-        }}
-        className={`${className} [&::-webkit-calendar-picker-indicator]:hidden`}
-        min={min}
-        max={max}
-        disabled={disabled}
-        data-testid={testId}
-      />
+      {outerHinted ? input : <Hinted id="shared-datepicker-input">{input}</Hinted>}
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            className={`${buttonClassName} p-0 flex-shrink-0`}
-            disabled={disabled}
-            title="Pick a date"
-            data-testid={testId ? `${testId}-calendar` : undefined}
-          >
-            <CalendarDays className="w-3.5 h-3.5" />
-          </Button>
-        </PopoverTrigger>
+        {outerHinted ? calendarTrigger : <Hinted id="shared-datepicker-calendar">{calendarTrigger}</Hinted>}
         <PopoverContent
           className="w-auto p-0"
           align="end"

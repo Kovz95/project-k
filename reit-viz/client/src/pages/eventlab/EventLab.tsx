@@ -12,6 +12,8 @@
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
 import { CalendarRange, FlaskConical, Activity, Megaphone, CalendarDays, Target, Gauge } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers"; // family-tab hints (shared-family-eventlab-*)
 import type { StudyPreset } from "./StudyFamily";
 
 const PerfFamily = lazy(() => import("./PerfFamily"));
@@ -86,8 +88,8 @@ export default function EventLab({ initialFamily, initialTicker }: { initialFami
       {available.length > 1 && (
         <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-card/60 flex-shrink-0">
           {available.map((t) => (
+            <Hinted key={t.id} id={`shared-family-eventlab-${t.id}`}>
             <button
-              key={t.id}
               onClick={() => { pinnedRef.current = false; setFamily(t.id); }}
               className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded transition-colors ${
                 active === t.id ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground hover:bg-accent"
@@ -96,6 +98,7 @@ export default function EventLab({ initialFamily, initialTicker }: { initialFami
             >
               <t.icon className="w-3.5 h-3.5" /> {t.label}
             </button>
+            </Hinted>
           ))}
         </div>
       )}

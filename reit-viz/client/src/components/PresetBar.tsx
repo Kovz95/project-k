@@ -5,6 +5,8 @@ import { useOptimizerPresets } from "@/lib/optimizerPresets";
 import { foreignModeLabel } from "@/lib/dataMode";
 import { OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { takeAlertApply, alertPresetKey } from "@/lib/alerts";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 const EPHEMERAL_KEYS = new Set([
   "selectedTicker",
@@ -152,7 +154,7 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
       <span className="text-[10px] font-mono text-muted-foreground font-semibold shrink-0">
         Presets:
       </span>
-      <select
+      <Hinted id="shared-preset-select"><select
         className="text-[10px] font-mono bg-background border border-border rounded px-2 py-0.5 text-foreground max-w-[160px] min-w-[120px] disabled:opacity-50"
         value={selectedId}
         onChange={(e) => {
@@ -161,6 +163,7 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
           setConfirmDelete(false);
         }}
         disabled={!hasPresets}
+        data-testid="shared-preset-select"
       >
         <option value="">{hasPresets ? "— select preset —" : "No presets saved"}</option>
         {shownPresets.map((p: any) => (
@@ -168,16 +171,16 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
             {p.name}{foreignModeLabel(p.dataMode) ? ` · ${foreignModeLabel(p.dataMode)}` : ""}
           </option>
         ))}
-      </select>
+      </select></Hinted>
       <OtherModeToggle count={presets.filter((p: any) => foreignModeLabel(p.dataMode)).length} className="shrink-0" />
-      <button
+      <Hinted id="shared-preset-apply" hint={selectedPreset ? { ...SHARED_WIDGET_HINTS["shared-preset-apply"], read: `Applies "${selectedPreset.name}".` } : undefined}><button
         className="text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-foreground hover:bg-accent disabled:opacity-40 transition-colors shrink-0"
         onClick={handleApply}
         disabled={!selectedId}
-        title="Apply selected preset"
+        data-testid="shared-preset-apply"
       >
         Apply
-      </button>
+      </button></Hinted>
       {appliedLabel && (
         <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 animate-in fade-in shrink-0">
           Applied: {appliedLabel}
@@ -185,70 +188,76 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
       )}
       {savingNew ? (
         <span className="flex items-center gap-1 shrink-0">
-          <input
+          <Hinted id="shared-preset-name"><input
             ref={newNameInputRef}
             className="text-[10px] font-mono bg-background border border-primary rounded px-2 py-0.5 text-foreground w-[140px] outline-none"
             placeholder="Preset name…"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={handleSaveNewKeyDown}
-          />
-          <button
+            data-testid="shared-preset-name"
+          /></Hinted>
+          <Hinted id="shared-preset-save-confirm"><button
             className="text-[10px] font-mono px-2 py-0.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
             onClick={handleSaveNew}
             disabled={!newName.trim()}
+            data-testid="shared-preset-save-confirm"
           >
             Save
-          </button>
-          <button
+          </button></Hinted>
+          <Hinted id="shared-preset-save-cancel"><button
             className="text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground transition-colors"
             onClick={() => { setSavingNew(false); setNewName(""); }}
+            data-testid="shared-preset-save-cancel"
           >
             ✕
-          </button>
+          </button></Hinted>
         </span>
       ) : (
-        <button
+        <Hinted id="shared-preset-save-new"><button
           className="text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-foreground hover:bg-accent transition-colors shrink-0"
           onClick={() => { setSavingNew(true); setRenaming(false); setConfirmDelete(false); }}
-          title="Save current inputs as a new preset"
+          data-testid="shared-preset-save-new"
         >
           Save current…
-        </button>
+        </button></Hinted>
       )}
       {selectedId && !savingNew && (
         renaming ? (
           <span className="flex items-center gap-1 shrink-0">
-            <input
+            <Hinted id="shared-preset-rename-name"><input
               ref={renameInputRef}
               className="text-[10px] font-mono bg-background border border-primary rounded px-2 py-0.5 text-foreground w-[140px] outline-none"
               placeholder="New name…"
               value={renameName}
               onChange={(e) => setRenameName(e.target.value)}
               onKeyDown={handleRenameKeyDown}
-            />
-            <button
+              data-testid="shared-preset-rename-name"
+            /></Hinted>
+            <Hinted id="shared-preset-rename-confirm"><button
               className="text-[10px] font-mono px-2 py-0.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
               onClick={handleRenameConfirm}
               disabled={!renameName.trim()}
+              data-testid="shared-preset-rename-confirm"
             >
               Save
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="shared-preset-rename-cancel"><button
               className="text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground transition-colors"
               onClick={() => { setRenaming(false); setRenameName(""); }}
+              data-testid="shared-preset-rename-cancel"
             >
               ✕
-            </button>
+            </button></Hinted>
           </span>
         ) : (
-          <button
+          <Hinted id="shared-preset-rename" hint={{ ...SHARED_WIDGET_HINTS["shared-preset-rename"], read: `Renames "${selectedPreset?.name}".` }}><button
             className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground transition-colors shrink-0"
             onClick={handleStartRename}
-            title={`Rename "${selectedPreset?.name}"`}
+            data-testid="shared-preset-rename"
           >
             ✏
-          </button>
+          </button></Hinted>
         )
       )}
       {selectedId && !savingNew && !renaming && (
@@ -257,27 +266,29 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
             <span className="text-[10px] font-mono text-red-400">
               Delete &quot;{selectedPreset?.name}&quot;?
             </span>
-            <button
+            <Hinted id="shared-preset-delete-yes"><button
               className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-600 text-white hover:bg-red-700 transition-colors"
               onClick={handleDelete}
+              data-testid="shared-preset-delete-yes"
             >
               Yes
-            </button>
-            <button
+            </button></Hinted>
+            <Hinted id="shared-preset-delete-no"><button
               className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground transition-colors"
               onClick={() => setConfirmDelete(false)}
+              data-testid="shared-preset-delete-no"
             >
               No
-            </button>
+            </button></Hinted>
           </span>
         ) : (
-          <button
+          <Hinted id="shared-preset-delete" hint={{ ...SHARED_WIDGET_HINTS["shared-preset-delete"], read: `Deletes "${selectedPreset?.name}".` }}><button
             className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-red-400 transition-colors shrink-0"
             onClick={() => setConfirmDelete(true)}
-            title={`Delete "${selectedPreset?.name}"`}
+            data-testid="shared-preset-delete"
           >
             🗑
-          </button>
+          </button></Hinted>
         )
       )}
     </div>

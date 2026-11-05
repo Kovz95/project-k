@@ -1,0 +1,257 @@
+// Shared picker / filter hints (docs/control-hints-plan.md, T5). These components get
+// their testids from props (`testId`, `testIdPrefix`) or carry none, so the catalog is
+// keyed by CONSTANT ids (`shared-<component>-…`) that each component names in its own
+// `<Hinted id>` — every page that mounts the component inherits the hint. No `routes`:
+// the text must be true wherever the component renders; per-instance detail (current
+// value, level label) goes through an inline `hint={{ ...SHARED_PICKER_HINTS[k], read }}`.
+// `lib/hints/sharedWidgets.ts` shares the `shared` prefix with component-specific second
+// segments, so keys never clash.
+import { FAMILY_TITLES } from "@/lib/useMetricFamilyScope";
+import { METRIC_FAMILIES } from "@/lib/metricCategories";
+import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+
+export const HINT_PAGE: HintPageSpec = {
+  name: "Shared pickers",
+  prefix: "shared",
+  files: [
+    "client/src/components/UnifiedTickerPicker.tsx",
+    "client/src/components/MetricPicker.tsx",
+    "client/src/lib/inputSeriesSelector.tsx",
+    "client/src/components/ClassificationFilters.tsx",
+    "client/src/components/ClassificationFiltersWithSource.tsx",
+    "client/src/lib/usePairComboPicker.tsx",
+    "client/src/lib/useFrequency.ts",
+    "client/src/lib/useOptimizerClassFilter.ts",
+    "client/src/lib/useGeoFilter.tsx",
+    "client/src/pages/eventlab/EventLab.tsx",
+    "client/src/pages/Setups.tsx",
+    "client/src/pages/SensitivityHub.tsx",
+  ],
+};
+
+const SOURCE_SWITCH_NOTE = "Switching source empties the classification chips, the search box and the manually added names.";
+const GLOBAL_UNIVERSE = "the global universe: ~9,400 listed names classified by the active data mode's taxonomy (Bloomberg BICS or FactSet RBICS) and priced from Yahoo";
+
+export const SHARED_PICKER_HINTS: HintCatalog = {
+  // ── UnifiedTickerPicker ───────────────────────────────────────────────────
+  "shared-ticker-search": {
+    does: "Type part of a ticker or company name to filter the universe list (first 50 matches); Enter takes the exact symbol, or the highlighted row after arrow-key navigation.",
+    read: "Any Yahoo symbol works when no universe name matches (AAPL, ^GSPC, BRK-B, EURUSD=X): Enter, or the 'Use as Yahoo symbol' row, loads live Yahoo prices instead of workbook data.",
+    note: "The chips above the list narrow it by classification level. Esc closes; clicking outside the box closes it too.",
+  },
+  // Universe-only pickers (allowYahoo=false): pages whose data is workbook-only.
+  "shared-ticker-search-universe-only": {
+    does: "Type part of a ticker or company name to filter the universe list (first 50 matches); Enter takes the exact symbol, the highlighted row after arrow-key navigation, else the first match.",
+    read: "This page reads workbook data only, so unknown symbols are ignored and the box snaps back to the current pick.",
+    note: "The chips above the list narrow it by classification level. Esc closes; clicking outside the box closes it too.",
+  },
+  "shared-ticker-yahoo-row": {
+    does: "Use this exact symbol as an off-universe Yahoo name: the page loads its prices live from Yahoo Finance instead of the workbook.",
+    note: "Prices (and series derived from them) only — workbook metrics, estimates and classifications are empty for an off-universe name.",
+  },
+  "shared-ticker-source-badge": {
+    does: "Where the current pick's data comes from: Universe = the uploaded workbook (metrics, estimates, classifications); Yahoo = an off-universe symbol with live Yahoo prices only.",
+  },
+
+  // ── FilterDropdown (classification level chips, in filter bars and inside ticker pickers) ──
+  "shared-clf-level-chip": {
+    does: "Keep only names whose value at this classification level is one of the ticked options; ticks within a level are OR-ed, levels are AND-ed with each other and with the search.",
+    read: "All = no filter on this level. The chip turns primary-coloured while something is ticked; the dropdown has its own search and a Clear all.",
+    note: "Levels that only repeat another level in this universe (Bloomberg BICS fills six fields from four) are hidden unless they carry a tick.",
+  },
+  "shared-clf-dropdown-search": {
+    does: "Narrow the option list to values containing this text (case-insensitive); existing ticks are kept even when hidden.",
+  },
+  "shared-clf-dropdown-clear": {
+    does: "Untick every value on this level (back to All) without touching the other levels.",
+  },
+  "shared-clf-row-clear": {
+    does: "Reset every classification chip in this picker to All.",
+  },
+
+  // ── useGeoFilter (Country / Exchange) ─────────────────────────────────────
+  "shared-geo-nation": {
+    does: "Keep only names whose primary listing is in one of the ticked countries (OR within, AND with the classification chips and the Exchange filter).",
+    read: "The number beside each country is how many names of the current pool it covers.",
+    note: "Geography is looked up per ticker in the global-universe map, so a workbook name missing from that map drops out as soon as any country is ticked.",
+  },
+  "shared-geo-exchange": {
+    does: "Keep only names listed on one of the ticked stock exchanges (OR within, AND with the classification chips and the Country filter).",
+    read: "The number beside each exchange is how many names of the current pool it covers.",
+    note: "Geography is looked up per ticker in the global-universe map, so a workbook name missing from that map drops out as soon as any exchange is ticked.",
+  },
+
+  // ── ClassificationFilters bar ─────────────────────────────────────────────
+  "shared-clf-search": {
+    does: "Keep only names whose ticker or company name contains this text (case-insensitive), on top of the classification chips.",
+    note: "Manually added names bypass the search and the chips.",
+  },
+  "shared-clf-manual-add": {
+    does: "Force a name into the scope by symbol or company name, whatever the chips and search exclude; Enter takes the exact match, else the top suggestion.",
+    read: "Suggestions rank symbol-prefix matches first, then name-prefix, then substrings (8 shown). Added names appear as removable chips to the right.",
+    note: "Where the page allows it, a symbol absent from the universe (AAPL, ^GSPC) is added as an off-universe Yahoo name: prices only, no workbook metrics.",
+  },
+  "shared-clf-manual-add-unknown": {
+    does: "Add this exact symbol although no universe name matches; the page loads it from Yahoo (prices only, no workbook metrics or classification).",
+  },
+  "shared-clf-manual-remove": {
+    does: "Drop this manually added name from the scope (the chips and search are unchanged).",
+  },
+  "shared-clf-clear": {
+    does: "Reset every chip to All, empty the search and drop the manually added names in one click.",
+    note: "Shown only while something is active. The Universe Source and Country / Exchange filters (where present) are not touched here.",
+  },
+
+  // ── Universe source (ClassificationFiltersWithSource, useOptimizerClassFilter) ──
+  "shared-source-workbook": {
+    does: "Scope the page to the uploaded workbook universe: the names that carry workbook metrics, estimates and classifications.",
+    note: SOURCE_SWITCH_NOTE,
+  },
+  "shared-source-global": {
+    does: `Scope the page to ${GLOBAL_UNIVERSE} — instead of the workbook.`,
+    read: "The count in brackets fills in once the list has loaded; the chips then offer the global taxonomy's values.",
+    note: "Global names have prices and classification only: no workbook metrics, estimates or fundamentals. " + SOURCE_SWITCH_NOTE,
+  },
+
+  // ── useFrequency (optimizer bar frequency) ───────────────────────────────
+  "shared-freq-daily": {
+    does: "Run on daily bars: one bar per trading day; signals, lookbacks and forward horizons are counted in trading days.",
+  },
+  "shared-freq-weekly": {
+    does: "Down-sample to weekly bars (last close of each week) before computing indicators and signals, so lookbacks and horizons are counted in weeks.",
+    note: "Fewer bars than daily: expect smaller samples and coarser entry timing.",
+  },
+  "shared-freq-monthly": {
+    does: "Down-sample to calendar-month bars (last close of each month) before computing indicators and signals, so lookbacks and horizons are counted in months.",
+    note: "Very few bars on a 10-year history; treat statistics as small-sample.",
+  },
+  "shared-freq-weekly_on_daily": {
+    does: "Compute the indicators on weekly bars, then project them back onto every daily bar so signals are detected at daily resolution against weekly values.",
+    note: "Horizons stay in daily bars (1M = 21 trading days).",
+  },
+  "shared-freq-monthly_on_daily": {
+    does: "Compute the indicators on calendar-month bars, then project them back onto every daily bar so signals are detected at daily resolution against monthly values.",
+    note: "Horizons stay in daily bars (1M = 21 trading days).",
+  },
+
+  // ── InputSeriesSelector ───────────────────────────────────────────────────
+  "shared-input-series": {
+    does: "Which price series the engine computes on: Close, HL/2 = (high + low) / 2, OHLC/4 = the bar's mean, Heikin Ashi (smoothed synthetic candles) or Log Close (natural log of the close).",
+    read: "Where the page offers them, workbook metrics appear here too, so a sweep can run on a multiple or fundamental instead of price.",
+    note: "Saved presets and workspaces restore the choice; an unrecognised saved value falls back to Close.",
+  },
+
+  // ── usePairComboPicker (leg set → all A/B combinations) ──────────────────
+  "shared-pair-combo-add-leg": {
+    does: "Add a name to the leg set; the scope becomes every A/B pair the legs can form (N·(N−1)/2), each as a ratio series.",
+    read: "Any universe name or Yahoo symbol; duplicates are ignored. The box clears after each add so the next leg can be typed straight away.",
+    note: "Capped at 32 legs = 496 pairs (500 pairs max). The leg set is remembered in this browser per page.",
+  },
+  "shared-pair-combo-clear-legs": {
+    does: "Empty the leg set; no pairs are formed until at least two legs are added again.",
+  },
+  "shared-pair-combo-leg-remove": {
+    does: "Drop this leg from the set; every pair it formed disappears from the scope.",
+  },
+
+  // ── MetricPicker ──────────────────────────────────────────────────────────
+  "shared-metric-trigger": {
+    does: "Open the metric list: every series the loaded data can plot or rank, grouped by category (Price, Valuation, Yields, Estimates, Reported fundamentals …), with a search box and the All / Market / Fundamentals family tabs.",
+    note: "The list is narrowed to what this page can use and, where names are chosen, to metrics they have data for; a current value no longer offered stays reachable under 'Current'. '(Default)' metrics pick the right basis per name (EPS vs FFO).",
+  },
+  "shared-metric-search": {
+    does: "Filter the list to metrics whose name (or label) contains this text, or every metric of a category whose name matches; the family-tab counts follow the query.",
+    note: "Case-insensitive substring match. Collapsed categories re-expand while a search is active.",
+  },
+  "shared-metric-category": {
+    does: "Collapse or expand this category; the number on the right is how many metrics it holds after the current family scope and search.",
+    note: "Collapsed categories are remembered in this browser across every metric picker; an active search shows everything regardless.",
+  },
+  "shared-metric-show-all": {
+    does: "Switch the family scope back to All so the metrics hidden by the current tab are listed.",
+    note: "The family scope is one app-wide setting, so this also changes which tab other metric pickers open on.",
+  },
+
+  // ── Family tabs: Event Lab ────────────────────────────────────────────────
+  "shared-family-eventlab-performance": {
+    does: "Performance: period returns for every name in scope — trailing windows, calendar months, seasonality averages and event-window returns, ranked and grouped.",
+  },
+  "shared-family-eventlab-study": {
+    does: "Event Study: what a name (or scope) did after a condition — a technical trigger, an earnings or ex-dividend date, a macro print or a calendar window — with the average forward path and hit rates.",
+  },
+  "shared-family-eventlab-sigma": {
+    does: "Sigma: today's (or a trailing or earnings-day) move for every name in σ units of its own recent volatility, with the percentile rank and, per row, what happened the last times it moved like this.",
+  },
+  "shared-family-eventlab-earnings": {
+    does: "Earnings: how a name moved after prints like its latest one (Playbook), and who just reported or reports next with a Follow / Fade / Noise verdict (Screen).",
+  },
+  "shared-family-eventlab-guidance": {
+    does: "Guidance: one company's guidance walk — the low–high band and midpoint at every issuance, the Street's FY1 consensus at those prints and the eventual actual, with raises / cuts per year.",
+    note: "Needs uploaded fundamentals carrying guidance low / high / midpoint rows.",
+  },
+  "shared-family-eventlab-drivers": {
+    does: "Drivers: which reported KPI explains this stock's print-day reactions — the reaction regressed on each KPI's level, QoQ, YoY, acceleration and vs-Street reading, ranked by |t|.",
+    note: "Needs uploaded fundamentals for the name.",
+  },
+  "shared-family-eventlab-calendar": {
+    does: "Earnings Calendar: a month grid of upcoming earnings dates (FMP forward calendar) with the classification and Country / Exchange filters.",
+    note: "Near-term dates are company-confirmed; further-out ones are FMP's projection from past cadence.",
+  },
+
+  // ── Family tabs: Setups ───────────────────────────────────────────────────
+  "shared-family-setups-similar": {
+    does: "Similar Setups: one name (or pair / basket) — find the past dates whose technical setup most resembles today's and what followed them.",
+  },
+  "shared-family-setups-screener": {
+    does: "Setups Screener: the Similar Setups engine fanned out over a universe — every name's current analog verdict in one table.",
+  },
+  "shared-family-setups-mtf": {
+    does: "MTF Setups: which cross-timeframe condition conjunctions (hourly RSI AND daily trend …) were most predictive historically, custom combos to test, and the current setup grid.",
+  },
+
+  // ── Family tabs: Macro › Sensitivity ──────────────────────────────────────
+  "shared-family-sens-sensitivity": {
+    does: "Sensitivity: every name in scope ranked by its β to one macro factor (a FRED series or any ticker), optionally net of the equity market, with rolling β, regimes and lag.",
+  },
+  "shared-family-sens-yields": {
+    does: "Yield Corr: REIT returns against Treasury yield changes — rolling correlations, betas, curve, regimes and spreads (the 16 views of the former standalone app).",
+  },
+};
+
+export const SHARED_PICKER_EXPLAINERS: ExplainerCatalog = {
+  "shared-metric-families": {
+    title: "Metric families",
+    intro: "One app-wide, persisted scope: pick Fundamentals once and every metric picker opens there. Tabs for empty families are hidden; the counts follow the search.",
+    rows: [
+      { label: "All", does: FAMILY_TITLES.all, reads: "Every category, pinned groups first." },
+      ...METRIC_FAMILIES.map((f) => ({
+        label: f.label,
+        does: FAMILY_TITLES[f.key],
+        reads: f.key === "fundamental" ? "Includes the uploaded 'TICKER › Category › Sub' groups." : f.key === "other" ? "Usually empty; a catch-all for unrecognised names." : "Workbook market data, derived series and client metrics.",
+      })),
+    ],
+    more: "docs/metric-picker-rollout-plan.md §2.2",
+  },
+  "shared-source": {
+    title: "Universe source",
+    intro: "Which pool the classification chips, search and manual add draw from. Switching clears all three.",
+    rows: [
+      { label: "REIT Workbook", does: "The uploaded workbook's names, with their metrics, estimates, fundamentals and classifications.", reads: "Full data; the default." },
+      { label: "Global", does: "~9,400 listed names classified by the active data mode's taxonomy (Bloomberg BICS or FactSet RBICS), priced from Yahoo.", reads: "Prices and classification only — no workbook metrics." },
+    ],
+  },
+  "shared-freq": {
+    title: "Bar frequency",
+    intro: "What one bar is for the engine. D / W / M change the bars themselves; W/D and M/D keep daily bars and only compute the indicator on the coarser series.",
+    rows: [
+      { label: "D", does: "Daily bars; everything counted in trading days.", reads: "Most bars, finest timing." },
+      { label: "W", does: "Weekly bars (last close of each week); lookbacks and horizons in weeks.", reads: "1M horizon = 21 weekly bars." },
+      { label: "M", does: "Calendar-month bars; lookbacks and horizons in months.", reads: "Few bars: small samples." },
+      { label: "W/D", does: "Indicator on weekly bars, projected onto every daily bar; signals at daily resolution.", reads: "Horizons stay in trading days." },
+      { label: "M/D", does: "Indicator on monthly bars, projected onto every daily bar; signals at daily resolution.", reads: "Horizons stay in trading days." },
+    ],
+    finding: "Only the frequencies a page's engine supports in its current mode are offered; a saved choice outside that set falls back to D so a run never differs from what the picker shows.",
+  },
+};
+
+registerHints(SHARED_PICKER_HINTS, SHARED_PICKER_EXPLAINERS, HINT_PAGE);

@@ -6,6 +6,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { LayoutGrid } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
+import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 
 export type GridLayout = "1x1" | "2x1" | "1x2" | "2x2" | "3x2" | "2x3" | "3x3" | "4x2" | "2x4" | "4x4";
 
@@ -59,7 +61,7 @@ export default function GridLayoutPicker({ value, onChange, testId }: GridLayout
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+      <Hinted id="shared-gridlayout-open"><PopoverTrigger asChild>
         <Button
           variant="ghost"
           size="sm"
@@ -69,15 +71,14 @@ export default function GridLayoutPicker({ value, onChange, testId }: GridLayout
           <LayoutGrid className="w-3 h-3" />
           {GRID_OPTIONS.find(o => o.layout === value)?.label ?? value}
         </Button>
-      </PopoverTrigger>
+      </PopoverTrigger></Hinted>
       <PopoverContent className="w-auto p-2" align="end">
         <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 px-1">
           Chart Grid Layout
         </p>
         <div className="grid grid-cols-4 gap-1.5">
           {GRID_OPTIONS.map((opt) => (
-            <button
-              key={opt.layout}
+            <Hinted key={opt.layout} id="shared-gridlayout-option" hint={{ ...SHARED_WIDGET_HINTS["shared-gridlayout-option"], read: `${opt.cols} column${opt.cols > 1 ? "s" : ""} × ${opt.rows} row${opt.rows > 1 ? "s" : ""} = ${opt.cols * opt.rows} tile${opt.cols * opt.rows > 1 ? "s" : ""}.` }}><button
               className={`flex flex-col items-center justify-center w-14 h-14 rounded border text-[10px] font-mono transition-colors ${
                 value === opt.layout
                   ? "border-primary bg-primary/10 text-primary"
@@ -106,7 +107,7 @@ export default function GridLayoutPicker({ value, onChange, testId }: GridLayout
                 ))}
               </div>
               <span>{opt.label}</span>
-            </button>
+            </button></Hinted>
           ))}
         </div>
         <p className="text-[9px] text-muted-foreground/60 mt-2 px-1">

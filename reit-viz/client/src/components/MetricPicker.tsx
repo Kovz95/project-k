@@ -36,6 +36,9 @@ import {
   type MetricGroup, type FamilyScope,
 } from "@/lib/useMetricFamilyScope";
 import MetricFamilyTabs from "@/components/MetricFamilyTabs";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 import { cn } from "@/lib/utils";
 
 export type MetricPickerMode = "single" | "multi" | "add";
@@ -238,6 +241,7 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
     const isCollapsed = !searching && collapsed.has(g.category);
     return (
       <div key={(pinned ? "front:" : "") + g.category} data-testid={`${testId}-group`}>
+        <Hinted id="shared-metric-category" side="right">
         <button
           type="button"
           className="flex items-center gap-1 w-full text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-2 py-1 hover:bg-accent hover:text-foreground sticky top-0 bg-popover z-[1]"
@@ -249,6 +253,7 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
           <span className="truncate">{g.category}</span>
           <span className="ml-auto font-mono text-[9px] opacity-60">{g.metrics.length}</span>
         </button>
+        </Hinted>
         {!isCollapsed && g.metrics.map((m) => row(m))}
       </div>
     );
@@ -256,6 +261,9 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
 
   return (
     <Command shouldFilter={false} loop className="bg-transparent" data-testid={`${testId}-panel`}>
+      {/* Hint on a block wrapper around the cmdk input (not on cmdk's internals); the
+          span is forced to display:flex + full width so the input keeps its layout. */}
+      <Hinted id="shared-metric-search" span className="flex flex-col w-full" side="top">
       <CommandInput
         placeholder="Search metrics…"
         value={query}
@@ -264,9 +272,11 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
         autoFocus={props.autoFocus}
         data-testid={`${testId}-search`}
       />
+      </Hinted>
       {model.showTabs && (
-        <div className="px-1.5 pt-1.5">
-          <MetricFamilyTabs scope={model.scope} onChange={model.setScope} counts={model.counts} tabs={model.tabs} testIdPrefix={`${testId}-family`} />
+        <div className="px-1.5 pt-1.5 flex items-center gap-1">
+          <MetricFamilyTabs scope={model.scope} onChange={model.setScope} counts={model.counts} tabs={model.tabs} testIdPrefix={`${testId}-family`} className="flex-1 min-w-0" />
+          <HintExplainer id="shared-metric-families" side="left" />
         </div>
       )}
       <CommandList className="max-h-[380px]">
@@ -286,7 +296,7 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
         {model.empty ? (
           <div className="px-2 py-3 text-[11px] text-muted-foreground" data-testid={`${testId}-family-empty`}>
             No {familyLabel(model.scope)} metrics{searching ? " match" : " here"} —{" "}
-            <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => model.setScope("all")}>show all</button>
+            <Hinted id="shared-metric-show-all"><button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => model.setScope("all")}>show all</button></Hinted>
           </div>
         ) : model.scoped.length === 0 && model.front.length === 0 && !model.keepMissing ? (
           <div className="px-2 py-3 text-[11px] text-muted-foreground text-center" data-testid={`${testId}-empty`}>No metrics match.</div>
@@ -311,30 +321,40 @@ export default function MetricPicker(props: MetricPickerProps) {
       : mode === "add" ? placeholder
       : (value ? label(value) : placeholder);
   const isPlaceholder = mode === "multi" ? selected.length === 0 : mode === "add" ? true : !value;
+  // Hover hint on the default trigger: the shared catalog text plus, as its `read`
+  // line, the host's `title` or the current selection (what the native title used to
+  // show, incl. the full text of a truncated label). A custom `renderTrigger` carries
+  // its own title / hint, so it is left untouched.
+  const current = mode === "multi"
+    ? (selected.length ? `Selected: ${selected.map(label).join(", ")}.` : undefined)
+    : mode === "single" && value ? `Current: ${label(value)}.` : undefined;
+  const triggerHint = { ...SHARED_PICKER_HINTS["shared-metric-trigger"], read: title ?? current };
+  const defaultTrigger = (
+    <button
+      type="button"
+      role="combobox"
+      aria-expanded={open}
+      disabled={disabled}
+      style={triggerStyle}
+      data-testid={testId}
+      data-value={mode === "single" ? value ?? "" : undefined}
+      className={cn(
+        "h-7 min-w-0 inline-flex items-center justify-between gap-1 rounded-md border border-input bg-background px-2 text-xs hover:bg-muted/40 disabled:opacity-50 disabled:cursor-not-allowed",
+        isPlaceholder && "text-muted-foreground",
+        triggerClassName,
+      )}
+    >
+      <span className="truncate">{text}</span>
+      <ChevronsUpDown className="w-3 h-3 opacity-50 flex-shrink-0" />
+    </button>
+  );
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        {renderTrigger ? renderTrigger({ open }) : (
-        <button
-          type="button"
-          role="combobox"
-          aria-expanded={open}
-          disabled={disabled}
-          style={triggerStyle}
-          data-testid={testId}
-          data-value={mode === "single" ? value ?? "" : undefined}
-          title={title ?? (mode === "multi" ? selected.map(label).join(", ") : typeof text === "string" ? text : undefined)}
-          className={cn(
-            "h-7 min-w-0 inline-flex items-center justify-between gap-1 rounded-md border border-input bg-background px-2 text-xs hover:bg-muted/40 disabled:opacity-50 disabled:cursor-not-allowed",
-            isPlaceholder && "text-muted-foreground",
-            triggerClassName,
-          )}
-        >
-          <span className="truncate">{text}</span>
-          <ChevronsUpDown className="w-3 h-3 opacity-50 flex-shrink-0" />
-        </button>
-        )}
-      </PopoverTrigger>
+      {renderTrigger ? (
+        <PopoverTrigger asChild>{renderTrigger({ open })}</PopoverTrigger>
+      ) : (
+        <Hinted id="shared-metric-trigger" hint={triggerHint}><PopoverTrigger asChild>{defaultTrigger}</PopoverTrigger></Hinted>
+      )}
       <PopoverContent className={cn("p-0", panelClassName)} align={align} side={side}>
         {open && <MetricPickerPanel {...props} mode={mode} onClose={() => setOpen(false)} />}
       </PopoverContent>

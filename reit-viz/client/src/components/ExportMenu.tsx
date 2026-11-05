@@ -17,6 +17,8 @@ import {
   exportCanvasPng,
   exportCanvasPdf,
 } from "@/lib/chartExport";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedWidgets";
 
 interface ExportMenuProps {
   /** LWC chart instance OR a ref to a raw canvas */
@@ -50,15 +52,14 @@ export default function ExportMenu({ getChart, getCanvas, label, className = "" 
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+      <Hinted id="shared-export-open"><DropdownMenuTrigger asChild>
         <button
           className={`p-0.5 rounded bg-background/80 hover:bg-accent transition-colors text-muted-foreground hover:text-foreground ${className}`}
-          title="Export chart"
           data-testid="export-chart"
         >
           <Camera className="w-3 h-3" />
         </button>
-      </DropdownMenuTrigger>
+      </DropdownMenuTrigger></Hinted>
       <DropdownMenuContent align="end" className="min-w-[120px]">
         <DropdownMenuItem onClick={handlePng} data-testid="export-png">
           Export PNG

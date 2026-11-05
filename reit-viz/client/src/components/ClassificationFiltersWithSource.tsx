@@ -4,6 +4,8 @@ import { useState, useCallback, useMemo } from "react";
 import { emptyClassFilters, ClassFilters } from "@/lib/dataService";
 import { ClassificationFilters } from "@/lib/classificationFilters";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 interface ClassificationFiltersWithSourceProps {
   workbookTickers?: any[];
@@ -78,6 +80,8 @@ export function ClassificationFiltersWithSource({
         <span className="text-slate-400 uppercase tracking-wide">
           Universe Source:
         </span>
+        <HintExplainer id="shared-source" />
+        <Hinted id="shared-source-workbook">
         <button
           type="button"
           onClick={() => handleSourceChange("workbook")}
@@ -90,6 +94,8 @@ export function ClassificationFiltersWithSource({
         >
           REIT Workbook ({workbookCount})
         </button>
+        </Hinted>
+        <Hinted id="shared-source-global">
         <button
           type="button"
           onClick={() => handleSourceChange("global")}
@@ -99,7 +105,6 @@ export function ClassificationFiltersWithSource({
               : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
           }`}
           data-testid={`${testIdPrefix}-source-global`}
-          title="GLOBAL universe (~9,400 tickers, Bloomberg BICS, Yahoo-priced)"
         >
           Global{" "}
           {effectiveSource === "global"
@@ -108,6 +113,7 @@ export function ClassificationFiltersWithSource({
               : `(${metas.length.toLocaleString()})`
             : "(~9k)"}
         </button>
+        </Hinted>
         {effectiveSource === "global" && error && (
           <span className="text-rose-400" title={error}>
             load error
