@@ -17,6 +17,7 @@ import { fetchSeasonalPatterns } from "@/lib/fetchSeasonalPatterns";
 import { MONTHLY_LABELS } from "@/lib/monthlyLabels";
 import {
   getEventReturns,
+  getPairEventReturns,
   EVENT_WINDOWS_PRE,
   EVENT_WINDOWS_POST,
   EVENT_WINDOW_LABELS,
@@ -28,6 +29,11 @@ import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
 import { Download, Loader2, Search, X } from "lucide-react";
 import { AddPairControl } from "@/components/AddPairControl";
+import { usePairSet } from "@/lib/usePairSet";
+import { legsOf } from "@/lib/pairSet";
+import { splitPairKey } from "@/lib/wallPairs";
+import { loadLegCloses, mapPool, ratioBars, type LegPoint } from "@/lib/pairLegSeries";
+import { yieldMain } from "@/lib/yieldMain";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TrendingDown } from "@/lib/trending-down";
@@ -45,6 +51,8 @@ import { seasonalWindowPool, checkWindowRelevance, type SeasonalWindow, type Sea
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
+/** Pair rows built per run; three row builders each, the slowest step on the page. */
+const PERF_PAIR_CAP = 200;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -705,11 +713,12 @@ export default function PerfFamily() {
   const [showBaskets, setShowBaskets] = useState(false);
   // User-defined pair rows ("A/B") — computed like basket composites but on
   // the A/B close ratio, so every view shows the SPREAD's behavior.
-  const [pairDefs, setPairDefs] = useState<string[]>([]);
-  const addPair = useCallback((a: string, b: string) => {
-    const key = `${a}/${b}`;
-    setPairDefs((prev) => (prev.includes(key) ? prev : [...prev, key]));
-  }, []);
+  const pairSet = usePairSet("event-lab:perf");
+  const { hydrate: hydratePairSet } = pairSet;
+  // The row builders are the slowest step, so the tab runs the first PERF_PAIR_CAP.
+  const pairDefs = useMemo(() => pairSet.pairs.slice(0, PERF_PAIR_CAP), [pairSet.pairs]);
+  const [pairsOnly, setPairsOnly] = useState(false);
+  const [pairProgress, setPairProgress] = useState<[number, number] | null>(null);
   // Group rows by one of the six classification levels (main-table views).
   const [groupBy, setGroupBy] = useState<string>("none");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -806,7 +815,8 @@ export default function PerfFamily() {
       seasonalMinDays,
       seasonalMaxDays,
       showBaskets,
-      pairDefs,
+      pairDefs: pairSet.state,
+      pairsOnly,
       groupBy,
       collapsedGroups: [...collapsedGroups],
       monthlyStat,
@@ -815,7 +825,7 @@ export default function PerfFamily() {
       colFilters: cfMain.filters,
       colFiltersSeasonal: cfSeasonal.filters,
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonalMinDays, seasonalMaxDays, showBaskets, pairDefs, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonalMinDays, seasonalMaxDays, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -831,7 +841,8 @@ export default function PerfFamily() {
     if (state.seasonalMinDays !== undefined) setSeasonalMinDays(state.seasonalMinDays);
     if (state.seasonalMaxDays !== undefined) setSeasonalMaxDays(state.seasonalMaxDays);
     if (state.showBaskets !== undefined) setShowBaskets(state.showBaskets);
-    if (Array.isArray(state.pairDefs)) setPairDefs(state.pairDefs.filter((p: any) => typeof p === "string"));
+    if (state.pairDefs !== undefined) hydratePairSet(state.pairDefs);
+    if (typeof state.pairsOnly === "boolean") setPairsOnly(state.pairsOnly);
     if (state.groupBy !== undefined) setGroupBy(state.groupBy);
     if (state.collapsedGroups !== undefined) setCollapsedGroups(new Set(state.collapsedGroups));
     if (state.monthlyStat !== undefined) setMonthlyStat(state.monthlyStat);
@@ -839,7 +850,7 @@ export default function PerfFamily() {
     if (state.touchPct !== undefined) setTouchPct(state.touchPct);
     if (state.colFilters !== undefined) cfMainSetAll(state.colFilters);
     if (state.colFiltersSeasonal !== undefined) cfSeasonalSetAll(state.colFiltersSeasonal);
-  }, [cfMainSetAll, cfSeasonalSetAll]);
+  }, [cfMainSetAll, cfSeasonalSetAll, hydratePairSet]);
 
   useWorkspaceState("performance", serializeState, hydrateState);
 
@@ -905,46 +916,54 @@ export default function PerfFamily() {
   // Pair ratio rows — same row builders as baskets, fed the A/B close ratio.
   // Legs resolve from the workbook, falling back to the Yahoo/FMP proxy for
   // external symbols.
+  // Each leg is fetched once for the whole set (lib/pairLegSeries).
+  const loadPairBars = useCallback(async (defs: string[], legs: readonly string[]) => {
+    const legSet = new Set(legs);
+    const series = new Map<string, LegPoint[]>();
+    await mapPool(legsOf(defs, legSet), 6, async (sym) => { series.set(sym, await loadLegCloses(sym)); });
+    return defs.map((def) => {
+      const ab = splitPairKey(def, legSet);
+      const sa = ab ? series.get(ab[0]) : undefined;
+      const sb = ab ? series.get(ab[1]) : undefined;
+      return { def, legs: ab, bars: sa?.length && sb?.length ? ratioBars(sa, sb) : [] };
+    });
+  }, []);
   const { data: pairRowData, isFetching: pairsComputing } = useQuery({
     queryKey: ["/perf-pair-rows", pairDefs.join("|"), customStart, customEnd, seasonalMinDays, seasonalMaxDays, touchNum],
     enabled: pairDefs.length > 0,
     queryFn: async () => {
-      const legSeries = async (sym: string): Promise<Array<{ time: string; value: number }>> => {
-        try {
-          const s = await getMetricSeries(sym, "close", { slim: true });
-          if (s.length) return s;
-        } catch { /* fall through */ }
-        try {
-          const resp = await fetch(`/api/yahoo-prices/${encodeURIComponent(sym)}`);
-          if (!resp.ok) return [];
-          const j = await resp.json();
-          const closes: number[] = (j.adjCloses?.length ? j.adjCloses : j.closes) ?? [];
-          return (j.dates ?? []).map((d: string, i: number) => ({ time: d, value: closes[i] })).filter((p: any) => Number.isFinite(p.value));
-        } catch { return []; }
-      };
       const perf: any[] = [];
       const monthly: any[] = [];
       const seasonal: any[] = [];
-      for (const def of pairDefs) {
-        const [a, b] = def.split("/");
+      const skipped: string[] = [];
+      setPairProgress([0, pairDefs.length]);
+      const all = await loadPairBars(pairDefs, pairSet.legs);
+      for (let i = 0; i < all.length; i++) {
+        const { def, legs, bars } = all[i];
+        // Keep the tab responsive while hundreds of rows build.
+        if (i % 25 === 24) { setPairProgress([i, all.length]); await yieldMain(); }
+        if (!legs || bars.length < 30) { skipped.push(def); continue; }
         try {
-          const [sa, sb] = await Promise.all([legSeries(a), legSeries(b)]);
-          if (!sa.length || !sb.length) continue;
-          const mb = new Map(sb.map((p) => [p.time, p.value]));
-          const bars: BasketBar[] = [];
-          for (const p of sa) {
-            const v = mb.get(p.time);
-            if (v != null && v > 0 && p.value > 0) bars.push({ date: p.time, close: p.value / v });
-          }
-          if (bars.length < 30) continue;
-          const pseudo: any = { id: `PAIR:${def}`, name: def, tickers: [a, b] };
+          const pseudo: any = { id: `PAIR:${def}`, name: def, tickers: legs };
           const brand = (row: any) => row && Object.assign(row, { name: "Pair · ratio", isPair: true });
-          perf.push(brand(basketPerfRow(pseudo, bars, customStart || undefined, customEnd || undefined)));
-          monthly.push(brand(basketMonthlyRow(pseudo, bars, touchNum)));
-          seasonal.push(brand(basketSeasonalRow(pseudo, bars, seasonalMinDays, seasonalMaxDays)));
-        } catch { /* skip pair */ }
+          perf.push(brand(basketPerfRow(pseudo, bars as BasketBar[], customStart || undefined, customEnd || undefined)));
+          monthly.push(brand(basketMonthlyRow(pseudo, bars as BasketBar[], touchNum)));
+          seasonal.push(brand(basketSeasonalRow(pseudo, bars as BasketBar[], seasonalMinDays, seasonalMaxDays)));
+        } catch { skipped.push(def); }
       }
-      return { perf: perf.filter(Boolean), monthly: monthly.filter(Boolean), seasonal: seasonal.filter(Boolean) };
+      setPairProgress(null);
+      return { perf: perf.filter(Boolean), monthly: monthly.filter(Boolean), seasonal: seasonal.filter(Boolean), skipped };
+    },
+  });
+  // Events view: macro calendars are shared, company events are leg A's.
+  const { data: pairEventRows } = useQuery({
+    queryKey: ["/perf-pair-events", pairDefs.join("|"), eventType],
+    enabled: pairDefs.length > 0 && viewMode === "events",
+    queryFn: async () => {
+      const all = await loadPairBars(pairDefs, pairSet.legs);
+      const usable = all.filter((p) => p.legs && p.bars.length >= 30).map((p) => ({ key: p.def, legA: p.legs![0], bars: p.bars }));
+      const rows = await getPairEventReturns(eventType as EventType, usable);
+      return rows.map((r) => Object.assign(r, { isPair: true }));
     },
   });
 
@@ -1022,6 +1041,7 @@ export default function PerfFamily() {
       else if (viewMode === "monthly") basketExtras = [...basketExtras, ...pairRowData.monthly];
       else if (viewMode === "seasonal-patterns") basketExtras = [...basketExtras, ...(pairRowData.seasonal ?? [])];
     }
+    if (pairDefs.length && viewMode === "events" && pairEventRows) basketExtras = [...basketExtras, ...pairEventRows];
     {
       const q = searchText.trim().toLowerCase();
       if (q) {
@@ -1031,8 +1051,9 @@ export default function PerfFamily() {
       }
     }
 
+    if (pairsOnly && pairDefs.length) return basketExtras.filter((r: any) => r.isPair);
     return [...geo.filterByGeo(filterPerformanceData(rows, filters, searchText, manualTickers)), ...basketExtras];
-  }, [perfData, monthlyData, eventData, seasonalData, viewMode, filters, searchText, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, showBaskets, basketRowData, pairDefs, pairRowData]);
+  }, [perfData, monthlyData, eventData, seasonalData, viewMode, filters, searchText, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly]);
 
   const activeCf = viewMode === "seasonal-patterns" ? cfSeasonal : cfMain;
   const displayRows = useMemo(() => {
@@ -1093,6 +1114,9 @@ export default function PerfFamily() {
     return m;
   }, [perfData]);
 
+  // The filtered names offered as legs ("Legs from scope").
+  const scopeNames = useMemo(() => baseRows.filter((r: any) => !r.isPair && !r.isBasket).map((r: any) => r.ticker as string), [baseRows]);
+
   // Grouped render list for the main table (periods/quarterly/monthly/events).
   // Groups appear in order of their best row under the current sort; rows stay
   // sorted within groups; baskets group under "Baskets".
@@ -1102,7 +1126,7 @@ export default function PerfFamily() {
     const map = new Map<string, any[]>();
     for (const row of displayRows) {
       const cls = (row as any)[groupBy] ?? classByTicker.get(row.ticker)?.[groupBy];
-      const key = row.isBasket ? "Baskets" : (cls || "Other");
+      const key = row.isBasket ? "Baskets" : row.isPair ? "Pairs" : (cls || "Other");
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(row);
     }
@@ -1502,12 +1526,29 @@ export default function PerfFamily() {
             <div className="flex items-center gap-1">
               <AddPairControl
                 tickers={perfData ?? []}
-                onAdd={addPair}
-                existing={pairDefs}
-                onRemove={(p) => setPairDefs((prev) => prev.filter((x) => x !== p))}
+                set={pairSet}
+                basketScope={basketScope}
+                scopeTickers={scopeNames}
+                runCap={PERF_PAIR_CAP}
                 testIdPrefix="perf-pair"
               />
+              {pairDefs.length > 0 && (
+                <Button
+                  variant={pairsOnly ? "default" : "outline"}
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => setPairsOnly((v) => !v)}
+                  data-testid="perf-pairs-only"
+                  title="Show only the pair rows"
+                >
+                  Pairs only
+                </Button>
+              )}
               {pairsComputing && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
+              {pairsComputing && pairProgress && <span className="text-[10px] font-mono text-muted-foreground" data-testid="perf-pair-progress">{pairProgress[0]} / {pairProgress[1]}</span>}
+              {!pairsComputing && (pairRowData?.skipped.length ?? 0) > 0 && (
+                <span className="text-[10px] text-amber-400" title={pairRowData!.skipped.join(", ")} data-testid="perf-pair-skipped">{pairRowData!.skipped.length} pair{pairRowData!.skipped.length === 1 ? "" : "s"} without enough history</span>
+              )}
             </div>
             <BasketScopeSelect scope={basketScope} className="h-6 text-[11px] w-auto min-w-[130px]" />
             <Button

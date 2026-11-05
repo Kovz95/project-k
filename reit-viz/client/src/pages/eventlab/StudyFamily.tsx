@@ -24,6 +24,13 @@ import { emitChartSignals } from "@/lib/chartBridge";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
+import { AddPairControl } from "@/components/AddPairControl";
+import { usePairSet } from "@/lib/usePairSet";
+import { legsOf } from "@/lib/pairSet";
+import { splitPairKey } from "@/lib/wallPairs";
+import { mapPool } from "@/lib/pairLegSeries";
+import { pairToCharts } from "@/lib/pairToCharts";
+import { yieldMain } from "@/lib/yieldMain";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -85,7 +92,8 @@ interface CrossTickerResult {
 }
 
 interface RunConfig {
-  mode: "single" | "cross" | "pairs";
+  /** "pairset": one study per pair of the set, shown like a cross run. */
+  mode: "single" | "cross" | "pairs" | "pairset";
   symbol: string;
   symbolB?: string;
   tickers: Array<{ ticker: string; name: string }>;
@@ -95,6 +103,38 @@ interface RunConfig {
   nonce: number;
   /** Builder-state fingerprint at run time — drives the "settings changed" hint. */
   sig: string;
+}
+
+type StudySeries = { dates: string[]; closes: (number | null)[]; opens: (number | null)[]; external: boolean };
+
+/** The A ÷ B bundle a pair study runs on. */
+function ratioBundle(A: StudySeries, B: StudySeries, dates: string[]): EventBundle {
+  if (!A.external && !B.external) {
+    // Both workbook legs share the global axis — keep the original
+    // index-aligned ratio path (exact parity with the old page).
+    const n = Math.min(A.closes.length, B.closes.length);
+    const ratioClose: (number | null)[] = new Array(n), ratioOpen: (number | null)[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = A.closes[i], b = B.closes[i];
+      ratioClose[i] = (a != null && b != null && b > 0) ? a / b : null;
+      const oa = A.opens[i], ob = B.opens[i];
+      ratioOpen[i] = (oa != null && ob != null && ob > 0) ? oa / ob : null;
+    }
+    return { dates, closes: ratioClose, opens: ratioOpen };
+  }
+  // Mixed/external legs live on different axes — inner-join on dates.
+  const idxB = new Map(B.dates.map((d, i) => [d, i]));
+  const dts: string[] = [], ratioClose: (number | null)[] = [], ratioOpen: (number | null)[] = [];
+  for (let i = 0; i < A.dates.length; i++) {
+    const j = idxB.get(A.dates[i]);
+    if (j === undefined) continue;
+    const a = A.closes[i], b = B.closes[j];
+    dts.push(A.dates[i]);
+    ratioClose.push(a != null && b != null && b > 0 ? a / b : null);
+    const oa = A.opens[i], ob = B.opens[j];
+    ratioOpen.push(oa != null && ob != null && ob > 0 ? oa / ob : null);
+  }
+  return { dates: dts, closes: ratioClose, opens: ratioOpen };
 }
 
 function studySignature(mode: string, symbol: string, symbolB: string, conditions: StudyCondition[], combinator: string, barMode: string): string {
@@ -576,14 +616,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                     label: triggerSummary,
                   }));
                   if (isPairs) {
-                    // Pair: build the A/B RELVAL pane on Charts (same dual write as MTF Setups /
-                    // MA Slope) instead of opening leg A alone with a "Pair A/B" label (P3).
-                    const payload = { ticker: pairsTickerA.toUpperCase(), label: `Pair ${pairsTickerA}/${pairsTickerB} · ${result.events.length} signals · ${triggerSummary}`, signals };
-                    try {
-                      sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: pairsTickerA, tickerB: pairsTickerB, metric: "close" }));
-                      sessionStorage.setItem(`reit-viz:chart-signals:${pairsTickerA.toUpperCase()}`, JSON.stringify(payload));
-                    } catch {}
-                    window.location.hash = "#/";
+                    pairToCharts(pairsTickerA!, pairsTickerB!, `Pair ${pairsTickerA}/${pairsTickerB} · ${result.events.length} signals · ${triggerSummary}`, signals);
                     return;
                   }
                   (emitChartSignals as any)?.({
@@ -656,6 +689,8 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
  *  behaved after moves like today's?"). A new nonce applies + auto-runs. */
 export interface StudyPreset {
   ticker: string;
+  /** Present for a pair: the study runs on ticker ÷ tickerB. */
+  tickerB?: string;
   sigma: number;
   /** Band upper bound (|z| < sigmaMax); undefined = floor semantics. */
   sigmaMax?: number;
@@ -695,6 +730,10 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const [runConfig, setRunConfig] = useState<RunConfig | null>(null);
   const [crossProgress, setCrossProgress] = useState<{ done: number; total: number } | null>(null);
   const [crossResults, setCrossResults] = useState<CrossTickerResult[] | null>(null);
+  // Pair-set runs: every pair of the set through the cross results.
+  const pairSet = usePairSet("event-lab:study");
+  const { hydrate: hydratePairSet } = pairSet;
+  const [crossSkipped, setCrossSkipped] = useState<string[]>([]);
   const [isCrossRunning, setIsCrossRunning] = useState(false);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [showAllSingleEvents, setShowAllSingleEvents] = useState(false);
@@ -798,35 +837,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
 
   const pairsResult = useMemo(() => {
     if (!runConfig || runConfig.mode !== "pairs" || !pairsData?.a || !pairsData?.b) return null;
-    const A = pairsData.a, B = pairsData.b;
-    let bundle: EventBundle;
-    if (!A.external && !B.external) {
-      // Both workbook legs share the global axis — keep the original
-      // index-aligned ratio path (exact parity with the old page).
-      const n = Math.min(A.closes.length, B.closes.length);
-      const ratioClose: (number | null)[] = new Array(n), ratioOpen: (number | null)[] = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const a = A.closes[i], b = B.closes[i];
-        ratioClose[i] = (a != null && b != null && b > 0) ? a / b : null;
-        const oa = A.opens[i], ob = B.opens[i];
-        ratioOpen[i] = (oa != null && ob != null && ob > 0) ? oa / ob : null;
-      }
-      bundle = { dates, closes: ratioClose, opens: ratioOpen };
-    } else {
-      // Mixed/external legs live on different axes — inner-join on dates.
-      const idxB = new Map(B.dates.map((d, i) => [d, i]));
-      const dts: string[] = [], ratioClose: (number | null)[] = [], ratioOpen: (number | null)[] = [];
-      for (let i = 0; i < A.dates.length; i++) {
-        const j = idxB.get(A.dates[i]);
-        if (j === undefined) continue;
-        const a = A.closes[i], b = B.closes[j];
-        dts.push(A.dates[i]);
-        ratioClose.push(a != null && b != null && b > 0 ? a / b : null);
-        const oa = A.opens[i], ob = B.opens[j];
-        ratioOpen.push(oa != null && ob != null && ob > 0 ? oa / ob : null);
-      }
-      bundle = { dates: dts, closes: ratioClose, opens: ratioOpen };
-    }
+    const bundle = ratioBundle(pairsData.a, pairsData.b, dates);
     return computeStudy(bundle, runConfig.conditions, runConfig.combinator, pairsData.calendar, runConfig.barMode, pairsData.fundPts);
   }, [runConfig, pairsData, dates]);
 
@@ -867,6 +878,50 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     setIsCrossRunning(false);
   }, [dates]);
 
+  // Same loop and results as a cross run, with each leg loaded once. Calendar and
+  // guidance conditions read leg A, the single-pair convention.
+  const runPairSetStudy = useCallback(async (cfg: { pairs: string[]; legs: string[]; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode }) => {
+    setIsCrossRunning(true);
+    setCrossResults(null);
+    setCrossSkipped([]);
+    setCrossProgress({ done: 0, total: cfg.pairs.length });
+    const legSet = new Set(cfg.legs);
+    const needsCal = needsCalendar(cfg.conditions);
+    const series = new Map<string, StudySeries | null>();
+    await mapPool(legsOf(cfg.pairs, legSet), 8, async (sym) => { series.set(sym, await loadAnySeries(sym).catch(() => null)); });
+    const legAInputs = new Map<string, Promise<[Awaited<ReturnType<typeof fetchCalendarDates>> | null, FundPts | null]>>();
+    const inputsFor = (sym: string) => {
+      let p = legAInputs.get(sym);
+      if (!p) {
+        p = Promise.all([needsCal ? fetchCalendarDates(sym) : Promise.resolve(null), fetchFundPts(sym, cfg.conditions)]);
+        legAInputs.set(sym, p);
+      }
+      return p;
+    };
+    const results: CrossTickerResult[] = [];
+    const skipped: string[] = [];
+    for (let i = 0; i < cfg.pairs.length; i++) {
+      const pair = cfg.pairs[i];
+      try {
+        const ab = splitPairKey(pair, legSet);
+        const A = ab ? series.get(ab[0]) : null;
+        const B = ab ? series.get(ab[1]) : null;
+        if (!ab || !A || !B) { skipped.push(pair); continue; }
+        const [calendar, fundPts] = await inputsFor(ab[0]);
+        const res = computeStudy(ratioBundle(A, B, dates), cfg.conditions, cfg.combinator, calendar, cfg.barMode, fundPts);
+        results.push({ ticker: pair, name: "Pair ratio", events: res.events.length, stats: res.stats, baseline: res.baseline, eventRows: res.events });
+      } catch {
+        skipped.push(pair);
+      } finally {
+        setCrossProgress((p) => (p ? { ...p, done: p.done + 1 } : null));
+        if (i % 8 === 7) await yieldMain(); // keep the tab responsive across hundreds of pairs
+      }
+    }
+    setCrossResults(results);
+    setCrossSkipped(skipped);
+    setIsCrossRunning(false);
+  }, [dates, loadAnySeries]);
+
   // Apply an incoming preset: reflect it in the builder UI AND run directly
   // with a locally-built config (state updates are async — building the config
   // here avoids racing the setters).
@@ -886,39 +941,59 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       sigmaWindow: preset.sigmaWindow,
       sigmaBasis: "rolling",
     };
-    setMode("single");
+    const presetMode = preset.tickerB ? "pairs" : "single";
+    setMode(presetMode);
     setTicker(preset.ticker);
+    if (preset.tickerB) {
+      // Legs may be Yahoo symbols outside the current scope; keep them in the pickers.
+      customSymbolsRef.current.add(preset.ticker);
+      customSymbolsRef.current.add(preset.tickerB);
+      setTickerB(preset.tickerB);
+    }
     setConditions([cond]);
     // Sigma hand-offs are daily-calibrated (sigmaWindow in days).
     setBarMode("daily");
     setRunConfig({
-      mode: "single", symbol: preset.ticker, symbolB: undefined,
+      mode: presetMode, symbol: preset.ticker, symbolB: preset.tickerB,
       tickers: filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name })),
       conditions: [{ ...cond }],
       combinator: "AND", barMode: "daily", nonce: preset.nonce,
-      sig: studySignature("single", preset.ticker, "", [cond], "AND", "daily"),
+      sig: studySignature(presetMode, preset.ticker, preset.tickerB ?? "", [cond], "AND", "daily"),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset]);
 
+  // Builder-state fingerprint; a non-empty pair set replaces the A/B pickers.
+  const builderSig = useCallback(() => {
+    const setRun = mode === "pairs" && pairSet.pairs.length > 0;
+    return setRun
+      ? studySignature("pairset", pairSet.pairs.join(","), "", conditions, combinator, barMode)
+      : studySignature(mode, ticker, mode === "pairs" ? tickerB : "", conditions, combinator, barMode);
+  }, [mode, ticker, tickerB, conditions, combinator, barMode, pairSet.pairs]);
+
   const handleRun = useCallback(() => {
+    const setRun = mode === "pairs" && pairSet.pairs.length > 0;
     if (mode === "single" && !ticker) return;
-    if (mode === "pairs" && (!ticker || !tickerB || ticker === tickerB)) return;
+    if (mode === "pairs" && !setRun && (!ticker || !tickerB || ticker === tickerB)) return;
     const cfg: RunConfig = {
-      mode, symbol: ticker,
-      symbolB: mode === "pairs" ? tickerB : undefined,
+      mode: setRun ? "pairset" : mode, symbol: ticker,
+      symbolB: mode === "pairs" && !setRun ? tickerB : undefined,
       tickers: filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name })),
       conditions: conditions.map(c => ({ ...c })),
       combinator, barMode, nonce: Date.now(),
-      sig: studySignature(mode, ticker, mode === "pairs" ? tickerB : "", conditions, combinator, barMode),
+      sig: builderSig(),
     };
     setRunConfig(cfg);
+    setExpandedTicker(null);
     if (mode === "cross") {
+      setCrossSkipped([]);
       runCrossStudy({ tickers: cfg.tickers, conditions: cfg.conditions, combinator: cfg.combinator, barMode: cfg.barMode });
+    } else if (setRun) {
+      runPairSetStudy({ pairs: pairSet.pairs, legs: pairSet.legs, conditions: cfg.conditions, combinator: cfg.combinator, barMode: cfg.barMode });
     } else {
       setCrossResults(null);
     }
-  }, [mode, ticker, tickerB, filteredTickers, conditions, combinator, barMode, runCrossStudy]);
+  }, [mode, ticker, tickerB, filteredTickers, conditions, combinator, barMode, runCrossStudy, runPairSetStudy, pairSet.pairs, pairSet.legs, builderSig]);
 
   const triggerSummary = useMemo(() => runConfig
     ? runConfig.conditions.map(studyConditionLabel).join(runConfig.combinator === "AND" ? " AND " : " OR ")
@@ -959,13 +1034,14 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   // (or still pending) wins over the snapshot's builder fields. ──
   const serializeStudy = useCallback(() => ({
     mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents,
+    pairSet: pairSet.state,
     customSymbols: [ticker, tickerB].filter((t) => t && customSymbolsRef.current.has(t)),
     basketId: basketScope.basketId,
     colFiltersSingleEvents: cfSingleEvents.filters,
     colFiltersPairsEvents: cfPairsEvents.filters,
     colFiltersCrossEvents: cfCrossEvents.filters,
     colFiltersCross: cfCross.filters,
-  }), [mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents,
+  }), [mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents, pairSet.state,
     basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters]);
   const { setBasketId: setStudyBasketId } = basketScope;
   const restoreStudy = useCallback((s: any) => {
@@ -976,6 +1052,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       if (Array.isArray(s.customSymbols)) for (const sym of s.customSymbols) if (typeof sym === "string" && sym) customSymbolsRef.current.add(sym);
       if (s.mode === "single" || s.mode === "cross" || s.mode === "pairs") setMode(s.mode);
       if (typeof s.ticker === "string") setTicker(s.ticker);
+      if (typeof s.tickerB === "string") setTickerB(s.tickerB);
+      if (s.pairSet !== undefined) hydratePairSet(s.pairSet);
       if (Array.isArray(s.conditions) && s.conditions.length) {
         setConditions(s.conditions
           .filter((c: any) => c && typeof c === "object")
@@ -983,7 +1061,6 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       }
       if (s.barMode === "daily" || s.barMode === "weekly" || s.barMode === "monthly") setBarMode(s.barMode);
     }
-    if (typeof s.tickerB === "string") setTickerB(s.tickerB);
     if (s.combinator === "AND" || s.combinator === "OR") setCombinator(s.combinator);
     if (typeof s.rankHorizon === "number" && Number.isFinite(s.rankHorizon)) setRankHorizon(s.rankHorizon);
     if (typeof s.sortKey === "string") setSortKey(s.sortKey);
@@ -994,7 +1071,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     if (s.colFiltersPairsEvents !== undefined) cfPairsEvents.setAll(s.colFiltersPairsEvents);
     if (s.colFiltersCrossEvents !== undefined) cfCrossEvents.setAll(s.colFiltersCrossEvents);
     if (s.colFiltersCross !== undefined) cfCross.setAll(s.colFiltersCross);
-  }, [preset, setStudyBasketId, cfSingleEvents.setAll, cfPairsEvents.setAll, cfCrossEvents.setAll, cfCross.setAll]);
+  }, [preset, setStudyBasketId, hydratePairSet, cfSingleEvents.setAll, cfPairsEvents.setAll, cfCrossEvents.setAll, cfCross.setAll]);
   useWorkspaceTab("event-lab:study", serializeStudy, restoreStudy);
   const filteredCrossResults = useMemo(() => (crossResults ? cfCross.apply(crossResults) : null), [crossResults, cfCross.apply]);
 
@@ -1107,11 +1184,15 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const noDataSingle = !!runConfig && runConfig.mode === "single" && !loadingSingle && singleData != null && !singleResult;
   const isLoadingPairs = !!runConfig && runConfig.mode === "pairs" && (loadingPairs || (!pairsResult && pairsData == null));
   const noDataPairs = !!runConfig && runConfig.mode === "pairs" && !loadingPairs && pairsData != null && !pairsResult;
-  const canRun = !(mode === "single" && !ticker) && !(mode === "pairs" && (!ticker || !tickerB || ticker === tickerB))
+  const pairSetActive = mode === "pairs" && pairSet.pairs.length > 0;
+  const isCrossRun = runConfig?.mode === "cross" || runConfig?.mode === "pairset";
+  const isPairSetRun = runConfig?.mode === "pairset";
+  const crossUnit = isPairSetRun ? "pair" : "ticker";
+  const canRun = !(mode === "single" && !ticker) && !(mode === "pairs" && !pairSetActive && (!ticker || !tickerB || ticker === tickerB))
     && !(mode === "cross" && filteredTickers.length === 0);
   // Results on screen no longer match the builder — nudge to re-run.
   const isStale = runConfig != null
-    && runConfig.sig !== studySignature(mode, ticker, mode === "pairs" ? tickerB : "", conditions, combinator, barMode);
+    && runConfig.sig !== builderSig();
 
   return (
     <div className="flex flex-col gap-3 p-3 h-full overflow-auto">
@@ -1211,8 +1292,22 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                   />
                   <BasketTickerPill activeTicker={tickerB} onSelectTicker={setTickerB} fallbackTicker={filteredTickers[1]?.ticker ?? null} />
                 </div>
-                {ticker && tickerB && ticker === tickerB && (
+                {ticker && tickerB && ticker === tickerB && !pairSetActive && (
                   <span className="text-[10px] text-red-400 pb-2">Legs must differ.</span>
+                )}
+                <div className="flex flex-col gap-1">
+                  <Label className="text-xs text-muted-foreground">Pair set</Label>
+                  <AddPairControl
+                    tickers={filteredTickers as any[]}
+                    set={pairSet}
+                    basketScope={basketScope}
+                    scopeTickers={filteredTickers.map((t: any) => t.ticker as string)}
+                    testIdPrefix="study-pair"
+                    buttonClassName="h-8 px-2 text-xs"
+                  />
+                </div>
+                {pairSetActive && (
+                  <span className="text-[10px] text-muted-foreground pb-2 max-w-[180px]" data-testid="study-pair-set-note">Running the pair set; Ticker A and B are ignored until it is cleared.</span>
                 )}
               </>
             )}
@@ -1258,7 +1353,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               <Button onClick={handleRun} disabled={!canRun || isCrossRunning}
                 data-testid="button-run-study" className={`h-8 ${isStale ? "ring-1 ring-amber-400/60" : ""}`}>
                 <Play className="w-3.5 h-3.5 mr-1.5" />
-                {mode === "cross" ? `Run on ${filteredTickers.length}` : mode === "pairs" ? "Run pair study" : "Run study"}
+                {mode === "cross" ? `Run on ${filteredTickers.length}` : pairSetActive ? `Run on ${pairSet.pairs.length} pair${pairSet.pairs.length === 1 ? "" : "s"}` : mode === "pairs" ? "Run pair study" : "Run study"}
               </Button>
               {runConfig?.mode === "single" && singleResult && singleResult.events.length > 0 && (
                 <Button variant="outline" onClick={exportSingleCsv} data-testid="button-download-csv" className="h-8">
@@ -1270,7 +1365,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                   <Download className="w-3.5 h-3.5 mr-1.5" /> CSV
                 </Button>
               )}
-              {runConfig?.mode === "cross" && sortedCrossResults && !isCrossRunning && (
+              {isCrossRun && sortedCrossResults && !isCrossRunning && (
                 <>
                   <Button variant="outline" onClick={exportCrossCsv} data-testid="button-download-cross-csv" className="h-8">
                     <Download className="w-3.5 h-3.5 mr-1.5" /> Summary
@@ -1386,11 +1481,11 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
           barMode={runConfig.barMode} cf={cfPairsEvents} />
       )}
 
-      {runConfig?.mode === "cross" && (isCrossRunning || crossProgress) && (
+      {isCrossRun && (isCrossRunning || crossProgress) && (
         <Card>
           <CardContent className="py-3 text-sm flex items-center gap-3">
             <div className="flex-1">
-              {isCrossRunning ? "Running event study across universe…" : "Complete"}
+              {isCrossRunning ? (isPairSetRun ? "Running event study across the pair set…" : "Running event study across universe…") : "Complete"}
               {crossProgress && <span className="ml-2 text-muted-foreground">{crossProgress.done} / {crossProgress.total}</span>}
             </div>
             <div className="w-48 h-1.5 rounded bg-muted overflow-hidden">
@@ -1401,18 +1496,19 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         </Card>
       )}
 
-      {runConfig?.mode === "cross" && sortedCrossResults && !isCrossRunning && (
+      {isCrossRun && sortedCrossResults && !isCrossRunning && (
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge variant="outline">{triggerSummary}</Badge>
-            <Badge variant="secondary">{crossResults?.length ?? 0} tickers · {totalCrossEvents} events</Badge>
-            <span className="text-xs text-muted-foreground">{(crossResults ?? []).filter(t => t.events > 0).length} tickers had at least one match</span>
+            <Badge variant="secondary">{crossResults?.length ?? 0} {crossUnit}s · {totalCrossEvents} events</Badge>
+            <span className="text-xs text-muted-foreground">{(crossResults ?? []).filter(t => t.events > 0).length} {crossUnit}s had at least one match</span>
+            {crossSkipped.length > 0 && <span className="text-xs text-amber-400" title={crossSkipped.join(", ")} data-testid="study-pair-skipped">{crossSkipped.length} pair{crossSkipped.length === 1 ? "" : "s"} skipped: no price data</span>}
           </div>
 
           {crossAggregate && (
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-semibold text-muted-foreground">Cross-sectional aggregate (average across tickers)</CardTitle>
+                <CardTitle className="text-xs font-semibold text-muted-foreground">Cross-sectional aggregate (average across {crossUnit}s)</CardTitle>
               </CardHeader>
               <CardContent className="pt-0">
                 <div className="overflow-auto">
@@ -1449,7 +1545,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
 
           <Card>
             <CardHeader className="pb-2 flex flex-row items-center justify-between gap-2 flex-wrap">
-              <CardTitle className="text-xs font-semibold text-muted-foreground">Per-ticker ranked results</CardTitle>
+              <CardTitle className="text-xs font-semibold text-muted-foreground">Per-{crossUnit} ranked results</CardTitle>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground">Rank horizon</Label>
                 <Select value={String(effRankHorizon)} onValueChange={v => setRankHorizon(parseInt(v))}>
@@ -1504,7 +1600,11 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                               ) : null}
                             </td>
                             <td className="py-1 pr-3 font-semibold cursor-pointer hover:underline"
-                              onClick={() => navigateToTicker(row.ticker)}
+                              onClick={() => {
+                                const ab = isPairSetRun ? splitPairKey(row.ticker, new Set(pairSet.legs)) : null;
+                                if (ab) pairToCharts(ab[0], ab[1], `Pair ${row.ticker}`, []);
+                                else navigateToTicker(row.ticker);
+                              }}
                               title="Open in Charts tab">{row.ticker}</td>
                             <td className="py-1 pr-3 text-muted-foreground truncate max-w-[220px]">{row.name}</td>
                             <td className="py-1 pr-3">{row.events}</td>
@@ -1526,6 +1626,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                                       <Button variant="outline" size="sm" className="h-6 text-[10px] gap-1 px-2"
                                         onClick={() => {
                                           const signals = row.eventRows.map(ev => ({ date: ev.date, value: ev.triggerValue, direction: ev.triggerValue >= 0 ? "up" : "down", label: triggerSummary }));
+                                          const pairLegs = isPairSetRun ? splitPairKey(row.ticker, new Set(pairSet.legs)) : null;
+                                          if (pairLegs) { pairToCharts(pairLegs[0], pairLegs[1], `Pair ${row.ticker} · ${row.eventRows.length} signals · ${triggerSummary}`, signals); return; }
                                           (emitChartSignals as any)?.({ ticker: row.ticker, label: `Price Action · ${row.eventRows.length} signals · ${triggerSummary}`, signals });
                                         }}
                                         data-testid={`button-show-on-chart-${row.ticker}`}

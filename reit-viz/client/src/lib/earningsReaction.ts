@@ -13,7 +13,7 @@
 // prints aren't skewed by the adjustment factor.
 
 import { computeHorizonStats, type HorizonStats } from "@/lib/eventStudy";
-import { fetchDailyAnySymbol } from "@/lib/mtfData";
+import { fetchDailyAnySymbol, type DailySeriesInput } from "@/lib/mtfData";
 import { getTickerEvents, getMetricSeries } from "@/lib/dataService";
 import { loadMetricCatalog, conceptRowFor } from "@/lib/metricCatalog";
 import { loadFundamentalPeriods, periodOfPrint, type AllPeriods } from "@/lib/fundamentalPeriods";
@@ -533,6 +533,8 @@ export interface LoadedPrints {
   /** First known print after the series end (the next scheduled report), if any. */
   nextPrintDate: string | null;
   source: { workbookDates: number; fmpRows: number; timed: number };
+  /** Set when prices are the ratio ticker ÷ relativeTo; prints and surprise stay the ticker's. */
+  relativeTo?: string | null;
   /** The surprise basis the events carry + whether the consensus series existed. */
   surprise: SurpriseConfig & { available: boolean; /** last date the consensus series is known (the workbook date) */ consensusTo: string | null };
 }
@@ -541,17 +543,23 @@ export interface LoadedPrints {
  *  GAAP EPS surprise; adds prints the workbook doesn't have yet), onto the
  *  name's daily series, with the configured surprise basis (default: FFO FY1
  *  Street revision +3d from the workbook consensus). `asOf` cuts the series
- *  after that day. */
-export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; horizons?: readonly number[]; surprise?: SurpriseConfig | null }): Promise<LoadedPrints | null> {
+ *  after that day. `relativeTo` swaps the prices for the ratio ticker ÷ relativeTo,
+ *  so reactions and forward returns read relative to that name; which prints
+ *  exist, their timing and their surprise stay the ticker's. */
+export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; horizons?: readonly number[]; surprise?: SurpriseConfig | null; relativeTo?: string | null }): Promise<LoadedPrints | null> {
   const t = ticker.toUpperCase();
+  const rel = opts?.relativeTo ? opts.relativeTo.toUpperCase() : null;
   const sc: SurpriseConfig = { ...DEFAULT_SURPRISE, ...(opts?.surprise ?? {}) };
   const sDef = sc.basis === "revision" ? surpriseMetricDef(sc.metric) : undefined;
   const rDef = sc.basis === "reported" ? surpriseMetricDef(sc.metric) ?? surpriseMetricDef("auto")! : undefined;
-  const [daily, ev, fmp] = await Promise.all([
+  const [dailyT, ev, fmp, dailyRel] = await Promise.all([
     fetchDailyAnySymbol(t).catch(() => null),
     getTickerEvents(t).catch(() => ({} as Record<string, any>)),
     fetchEarningsHistory(t),
+    rel ? fetchDailyAnySymbol(rel).catch(() => null) : Promise.resolve(null),
   ]);
+  if (rel && !dailyRel) return null;
+  const daily = dailyT && dailyRel ? ratioDaily(dailyT, dailyRel) : dailyT;
   const knownRolls: string[] = Array.isArray((ev as any)?.fy_roll) ? (ev as any).fy_roll.filter((d: any) => typeof d === "string") : [];
   const consSeries = sDef ? await loadConsensusSeries(t, sDef, knownRolls).catch(() => [] as MetricSeriesPoint[]) : [];
   if (!daily || !daily.dates.length) return null;
@@ -600,7 +608,27 @@ export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; ho
   const seriesEnd = dates[dates.length - 1];
   const past = printsInRange.map((p) => p.date).filter((d) => d <= seriesEnd).sort();
   const future = prints.map((p) => p.date).filter((d) => d > seriesEnd).sort();
-  return { ticker: t, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed }, surprise: { ...sc, available: sc.basis === "fmp" ? fmp.length > 0 : sc.basis === "reported" ? !!reported?.available : consSeries.length > 0, consensusTo: consSeries.length ? consSeries[consSeries.length - 1].time.slice(0, 10) : null } };
+  return { ticker: t, relativeTo: rel, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed }, surprise: { ...sc, available: sc.basis === "fmp" ? fmp.length > 0 : sc.basis === "reported" ? !!reported?.available : consSeries.length > 0, consensusTo: consSeries.length ? consSeries[consSeries.length - 1].time.slice(0, 10) : null } };
+}
+
+/** a ÷ b on the dates both legs share, in the shape the print builder reads. */
+function ratioDaily(a: DailySeriesInput, b: DailySeriesInput): DailySeriesInput {
+  const idx = new Map(b.dates.map((d, i) => [d, i]));
+  const adjOf = (x: DailySeriesInput) => (x.adjCloses.length === x.dates.length ? x.adjCloses : x.closes);
+  const aAdj = adjOf(a), bAdj = adjOf(b);
+  const out: DailySeriesInput = { dates: [], opens: [], highs: [], lows: [], closes: [], adjCloses: [] };
+  for (let i = 0; i < a.dates.length; i++) {
+    const j = idx.get(a.dates[i]);
+    if (j === undefined || !(b.closes[j] > 0) || !(bAdj[j] > 0) || !(a.closes[i] > 0) || !(aAdj[i] > 0)) continue;
+    const close = a.closes[i] / b.closes[j];
+    out.dates.push(a.dates[i]);
+    out.closes.push(close);
+    out.adjCloses.push(aAdj[i] / bAdj[j]);
+    out.opens.push(b.opens[j] > 0 && a.opens[i] > 0 ? a.opens[i] / b.opens[j] : close);
+    out.highs.push(close);
+    out.lows.push(close);
+  }
+  return out;
 }
 
 function shift(iso: string, days: number): string {

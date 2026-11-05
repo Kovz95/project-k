@@ -223,16 +223,24 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
 
   // ── AddPairControl ─────────────────────────────────────────────────────────
   "shared-addpair-open": {
-    does: "Open the pair builder: pick two legs, or type A/B, to add a ratio row A ÷ B to the page.",
-    read: "Any workbook ticker or Yahoo symbol works as a leg (WELL/VTR, XLRE/SPY, ^TNX). Where the page lists its pairs here, the count on the button is how many are active.",
+    does: "Open the pair builder: add legs to get every pair they can form, or pick two legs / type A/B for a single ratio A ÷ B.",
+    read: "Any workbook ticker or Yahoo symbol works as a leg (WELL/VTR, XLRE/SPY, ^TNX). The count on the button is how many pairs are active. Order does not matter for which pairs exist; A/B and B/A are one pair.",
   },
   "shared-addpair-quick": { does: "Type the pair as A/B and press Enter to add it; it is validated the same way as the pickers (two different plain symbols, not already added)." },
-  "shared-addpair-remove": { does: "Remove this pair ratio from the page." },
-  "shared-addpair-cancel": { does: "Close the pair builder without adding anything." },
+  "shared-addpair-remove": { does: "Remove this pair ratio from the page. A pair the legs still form stays out until it is added again." },
+  "shared-addpair-cancel": { does: "Close the pair builder; pairs already added stay." },
   "shared-addpair-add": {
-    does: "Add the pair from the two pickers (they win over leftover text in the A/B box); legs must differ, be plain symbols and not already be added.",
-    note: "With a pair list below, the builder stays open so several pairs can be added in one visit.",
+    does: "Add the pair from the two pickers (they win over leftover text in the A/B box); legs must differ, be plain symbols and not already be in the set in either order.",
+    note: "The builder stays open so several pairs can be added in one visit.",
   },
+  "shared-pairset-from-basket": { does: "Add this basket's members to the leg set, so every pair among them is formed.", note: "The leg set holds 32 names; anything past that is left out and reported." },
+  "shared-pairset-from-scope": { does: "Add the names this page is currently filtered to as legs, so every pair among them is formed.", note: "The leg set holds 32 names; anything past that is left out and reported." },
+  "shared-pairset-paste-toggle": { does: "Open a box to paste many pairs or legs at once." },
+  "shared-pairset-paste": { does: "Paste pairs as A/B and plain symbols as legs, separated by commas, spaces or new lines." },
+  "shared-pairset-paste-add": { does: "Add the pasted list; anything that is not a valid pair or symbol is skipped and named." },
+  "shared-pairset-flip": { does: "Swap this pair's legs, so its ratio reads B ÷ A.", read: "Flipping turns the numbers over: a move up in A/B is a move down in B/A." },
+  "shared-pairset-show-all": { does: "Show every active pair; the list stops at 60 until asked." },
+  "shared-pairset-clear-all": { does: "Remove every leg and pair from this page." },
 };
 
 export const SHARED_WIDGET_EXPLAINERS: ExplainerCatalog = {

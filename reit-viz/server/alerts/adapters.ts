@@ -852,14 +852,15 @@ const stockScreener: Adapter = async (spec) => {
 // for each name that reported in the last `lastDays` trading days, match past
 // prints within ±band pp of the reaction (peer-pooled when thin) and post the
 // ones whose primary-horizon history says Follow or Fade. Key = name + print +
-// verdict, so a verdict change on the same print posts again.
+// verdict, so a verdict change on the same print posts again. With spec.pairs the
+// tickers are "A/B" keys: A's prints, reactions measured on the A ÷ B ratio.
 const earningsReaction: Adapter = async (spec) => {
   const er = await import("@/lib/earningsReaction");
   const tickers = (spec.tickers as string[]).map((t) => String(t).toUpperCase());
   const groups: Record<string, string> = spec.groups ?? {};
   const loaded = new Map<string, any>();
   for (let i = 0; i < tickers.length; i += 6) {
-    const batch = await Promise.all(tickers.slice(i, i + 6).map(async (t) => [t, await er.loadPrintEvents(t, { surprise: spec.surpriseCfg ?? null }).catch(() => null)] as const));
+    const batch = await Promise.all(tickers.slice(i, i + 6).map(async (t) => [t, await er.loadPrintEvents(spec.pairs ? t.slice(0, t.indexOf("/")) : t, { surprise: spec.surpriseCfg ?? null, relativeTo: spec.pairs ? t.slice(t.indexOf("/") + 1) : null }).catch(() => null)] as const));
     for (const [t, L] of batch) if (L && L.events.length) loaded.set(t, L);
   }
   const sLabel = er.surpriseLabel(spec.surpriseCfg ?? null);
