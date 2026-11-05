@@ -25,6 +25,13 @@ func TestConvergeFamilyResolves(t *testing.T) {
 		"bars_since(converging(Close, ema(50), 3))[-1] < 5",
 		"bars_to_cross(macd_sr_line(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'), 3)[-1] <= 3 and gap(macd_sr_line(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'))[-1] < 0",
 		"bars_to_cross(Close, macd_sr_resistance(fast=12, slow=26, signal=9, lookback=6), 3)[-1] <= 5 and gap(Close, macd_sr_resistance(fast=12, slow=26, signal=9, lookback=6))[-1] < 0",
+		// Tier B presets
+		"bars_to_cross(ichimoku_conversion(periods=9), ichimoku_base(periods=26), 3)[-1] <= 5 and gap(ichimoku_conversion(periods=9), ichimoku_base(periods=26))[-1] < 0",
+		"bars_to_cross(Close, ichimoku_base(periods=26), 3)[-1] <= 5 and gap(Close, ichimoku_base(periods=26))[-1] > 0",
+		"bars_to_cross(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True), 3)[-1] <= 5 and gap(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True))[-1] < 0",
+		"bars_to_cross(Close, sar(0.02, 0.2), 3)[-1] <= 5 and gap(Close, sar(0.02, 0.2))[-1] > 0",
+		"bars_to_cross(stoch_k(5, 3, 3), stoch_d(5, 3, 3), 3)[-1] <= 5 and gap(stoch_k(5, 3, 3), stoch_d(5, 3, 3))[-1] < 0",
+		"bars_to_cross(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 5 and gap(fisher(9), fisher(9, type='trigger'))[-1] > 0",
 		"bars_to_cross(Close, 100, 3)[-1] >= 0",
 		"gap_pct(Close, sma(200))[-1] >= -2 and gap_pct(Close, sma(200))[-1] <= 2",
 	}

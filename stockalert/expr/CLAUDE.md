@@ -376,7 +376,7 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 `rsi`, `stoch_k`, `stoch_d`, `stoch_rsi_k`, `stoch_rsi_d`, `cci`, `willr`, `roc`, `mom`, `cmo`, `mfi`, `adx`
 
 **Trend / Volatility:**
-`atr`, `natr`, `atr`, `bbands` (alias: `bb`), `sar` (alias: `psar`), `supertrend`, `supertrend_upper`, `supertrend_lower`
+`atr`, `natr`, `atr`, `bbands` (alias: `bb`), `sar` (alias: `psar`), `supertrend`, `supertrend_upper`, `supertrend_lower`, `supertrend_line` (the active band: support in an uptrend, resistance in a downtrend)
 
 **MACD family:**
 `macd`, `macd_line`, `macd_signal`, `macd_histogram`

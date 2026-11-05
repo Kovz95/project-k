@@ -121,6 +121,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("supertrend", Supertrend)
 	r.Register("supertrend_upper", SupertrendUpper)
 	r.Register("supertrend_lower", SupertrendLower)
+	r.Register("supertrend_line", SupertrendLine)
 
 	// Ichimoku
 	r.Register("ichimoku_conversion", IchimokuConversion)

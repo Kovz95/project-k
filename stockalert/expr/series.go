@@ -151,7 +151,7 @@ var overlayIndicators = map[string]bool{
 	// Bands / stops / channels (price-scale lines)
 	"bbands":           true,
 	"sar":              true,
-	"supertrend_upper": true, "supertrend_lower": true,
+	"supertrend_upper": true, "supertrend_lower": true, "supertrend_line": true,
 	"donchian_upper": true, "donchian_lower": true, "donchian_basis": true,
 	"ichimoku_conversion": true, "ichimoku_base": true, "ichimoku_span_a": true,
 	"ichimoku_span_b": true, "ichimoku_lagging": true,

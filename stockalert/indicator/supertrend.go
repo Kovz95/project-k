@@ -85,6 +85,30 @@ func SupertrendUpper(data *OHLCV, params map[string]interface{}) ([]float64, err
 	return out, nil
 }
 
+// SupertrendLine returns the active SuperTrend line every bar: the support
+// band while in an uptrend, the resistance band while in a downtrend. This is
+// the line price crosses when the trend flips, so convergence signals
+// (bars_to_cross(Close, supertrend_line(...))) anticipate the flip.
+// Params: period (int, default 10), multiplier (float64, default 3.0).
+func SupertrendLine(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	period := paramInt(params, "period", 10)
+	multiplier := paramFloat(params, "multiplier", 3.0)
+	trend, up, dn := computeSupertrend(data, period, multiplier)
+
+	out := make([]float64, len(trend))
+	for i := range out {
+		switch trend[i] {
+		case 1:
+			out[i] = up[i]
+		case -1:
+			out[i] = dn[i]
+		default:
+			out[i] = math.NaN()
+		}
+	}
+	return out, nil
+}
+
 // SupertrendLower returns the lower band (resistance line) only during downtrend, NaN otherwise.
 // Params: period (int, default 10), multiplier (float64, default 3.0).
 func SupertrendLower(data *OHLCV, params map[string]interface{}) ([]float64, error) {

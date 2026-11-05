@@ -280,6 +280,8 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "Stochastic",
         description: "Fast / full Stochastic %K / %D.",
         signals: [
+          { value: "k_cross_above_d_expected", label: "%K cross above %D expected", example: "bars_to_cross(stoch_k(5, 3, 3), stoch_d(5, 3, 3), 3)[-1] <= 5 and gap(stoch_k(5, 3, 3), stoch_d(5, 3, 3))[-1] < 0" },
+          { value: "k_cross_below_d_expected", label: "%K cross below %D expected", example: "bars_to_cross(stoch_k(5, 3, 3), stoch_d(5, 3, 3), 3)[-1] <= 5 and gap(stoch_k(5, 3, 3), stoch_d(5, 3, 3))[-1] > 0" },
           { value: "overbought", label: "Overbought (%K > 80)", example: "stoch_k(5, 3, 3)[-1] > 80" },
           { value: "oversold", label: "Oversold (%K < 20)", example: "stoch_k(5, 3, 3)[-1] < 20" },
           { value: "k_cross_above_d", label: "%K Crosses Above %D", example: "(stoch_k(...)[-1] > stoch_d(...)[-1]) and (stoch_k(...)[-2] <= stoch_d(...)[-2])" },
@@ -388,6 +390,8 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "Fisher Transform",
         description: "Fisher Transform with a trigger line.",
         signals: [
+          { value: "cross_above_trigger_expected", label: "Cross above trigger expected", example: "bars_to_cross(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 5 and gap(fisher(9), fisher(9, type='trigger'))[-1] < 0" },
+          { value: "cross_below_trigger_expected", label: "Cross below trigger expected", example: "bars_to_cross(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 5 and gap(fisher(9), fisher(9, type='trigger'))[-1] > 0" },
           { value: "above_zero", label: "Above Zero", example: "fisher(9)[-1] > 0" },
           { value: "below_zero", label: "Below Zero", example: "fisher(9)[-1] < 0" },
           { value: "cross_above_zero", label: "Cross Above Zero", example: "(fisher(9)[-1] > 0) and (fisher(9)[-2] <= 0)" },
@@ -499,6 +503,8 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "SuperTrend",
         description: "ATR-band trend follower with flip signals.",
         signals: [
+          { value: "flip_up_expected", label: "Flip to uptrend expected (price converging on the line)", example: "bars_to_cross(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True), 3)[-1] <= 5 and gap(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True))[-1] < 0" },
+          { value: "flip_down_expected", label: "Flip to downtrend expected (price converging on the line)", example: "bars_to_cross(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True), 3)[-1] <= 5 and gap(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True))[-1] > 0" },
           { value: "st_uptrend", label: "Uptrend", example: "supertrend(10, 3)[-1] == 1" },
           { value: "st_downtrend", label: "Downtrend", example: "supertrend(10, 3)[-1] == -1" },
           { value: "st_price_above", label: "Price Above SuperTrend", example: "Close[-1] > supertrend_upper(10, 3)[-1]" },
@@ -528,6 +534,8 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "Parabolic SAR",
         description: "Parabolic Stop-and-Reverse dots.",
         signals: [
+          { value: "flip_up_expected", label: "SAR flip up expected (price converging on SAR from below)", example: "bars_to_cross(Close, sar(0.02, 0.2), 3)[-1] <= 5 and gap(Close, sar(0.02, 0.2))[-1] < 0" },
+          { value: "flip_down_expected", label: "SAR flip down expected (price converging on SAR from above)", example: "bars_to_cross(Close, sar(0.02, 0.2), 3)[-1] <= 5 and gap(Close, sar(0.02, 0.2))[-1] > 0" },
           { value: "sar_value", label: "SAR Value", example: "sar(0.02, 0.2)[-1]" },
           { value: "sar_price_above", label: "Price Above SAR", example: "Close[-1] > sar(0.02, 0.2)[-1]" },
           { value: "sar_price_below", label: "Price Below SAR", example: "Close[-1] < sar(0.02, 0.2)[-1]" },
@@ -540,6 +548,10 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "Ichimoku Cloud",
         description: "Full Ichimoku system: cloud, TK cross, conversion / base lines and lagging span.",
         signals: [
+          { value: "tk_cross_up_expected", label: "Bullish TK cross expected (Tenkan converging up on Kijun)", example: "bars_to_cross(ichimoku_conversion(periods=9), ichimoku_base(periods=26), 3)[-1] <= 5 and gap(ichimoku_conversion(periods=9), ichimoku_base(periods=26))[-1] < 0" },
+          { value: "tk_cross_down_expected", label: "Bearish TK cross expected (Tenkan converging down on Kijun)", example: "bars_to_cross(ichimoku_conversion(periods=9), ichimoku_base(periods=26), 3)[-1] <= 5 and gap(ichimoku_conversion(periods=9), ichimoku_base(periods=26))[-1] > 0" },
+          { value: "approaching_kijun_from_below", label: "Price approaching Kijun from below", example: "bars_to_cross(Close, ichimoku_base(periods=26), 3)[-1] <= 5 and gap(Close, ichimoku_base(periods=26))[-1] < 0" },
+          { value: "approaching_kijun_from_above", label: "Price approaching Kijun from above", example: "bars_to_cross(Close, ichimoku_base(periods=26), 3)[-1] <= 5 and gap(Close, ichimoku_base(periods=26))[-1] > 0" },
           { value: "ichimoku_price_above_cloud", label: "Price Above Cloud", example: "Close[-1] > ichimoku_cloud_top(9, 26, 52)[-1]" },
           { value: "ichimoku_price_below_cloud", label: "Price Below Cloud", example: "Close[-1] < ichimoku_cloud_bottom(9, 26, 52)[-1]" },
           { value: "ichimoku_price_in_cloud", label: "Price In Cloud", example: "(Close[-1] <= cloud_top[-1]) and (Close[-1] >= cloud_bottom[-1])" },
