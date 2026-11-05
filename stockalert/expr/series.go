@@ -100,6 +100,19 @@ func operandKey(op *Operand) string {
 // a generic name(k=v, ...) form, or the bare name when there are no params.
 func OperandLabel(op *Operand) string {
 	name := strings.ToLower(op.Indicator)
+	// Two-operand transforms (crossover family, convergence family): render as
+	// name(a, b[, length]) so e.g. bars_to_cross(Close, sma(200), 3) and
+	// bars_to_cross(Close, sma(50), 3) get distinct scanner column labels
+	// instead of both collapsing to "bars_to_cross(3)".
+	if a, okA := op.Params["a"]; okA {
+		if b, okB := op.Params["b"]; okB {
+			parts := []string{formatParam(a), formatParam(b)}
+			if l, ok := op.Params["length"]; ok {
+				parts = append(parts, formatParam(l))
+			}
+			return fmt.Sprintf("%s(%s)", name, strings.Join(parts, ", "))
+		}
+	}
 	// Common single "length" params, in preference order.
 	for _, k := range []string{"timeperiod", "period", "length", "ma_len"} {
 		if v, ok := op.Params[k]; ok {
@@ -158,6 +171,10 @@ func PaneFor(name string) (pane string, overlay bool) {
 		return "price", true
 	}
 	switch {
+	case n == "converging", n == "bars_to_cross": // convergence family: bars / 0-1 pulse
+		return "converge", false
+	case n == "gap", n == "gap_pct": // signed distance between two operands
+		return "gap", false
 	case strings.HasPrefix(n, "macd_sr_"): // dist / count / pulse series (support & resistance are overlays)
 		return "macd_sr", false
 	case strings.HasPrefix(n, "macd"):
