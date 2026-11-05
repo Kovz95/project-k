@@ -569,7 +569,8 @@ Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5
 | `ichimoku` | Ichimoku Cloud signals | Price vs cloud, TK cross, cloud color, lagging span (28 types) |
 | `pivot_sr` | Pivot support/resistance | `pivot_sr_near_support`, `pivot_sr_crossover_bullish`, `pivot_sr_broke_strong_support`, … (9 types) |
 | `auto_trendline` | Auto pivot trendlines | `break_resistance`, `break_support`, `cross_any`, `above_resistance`, `new_trendline` (10 types) |
-| `macd_sr` | MACD-cross support/resistance levels (TradingView "MACD Support and Resistance" port) | `break_support`, `break_resistance`, `new_support`, `new_resistance`, `near_support`, `near_resistance`, `has_support`, `has_resistance` |
+| `macd_sr` | MACD-cross support/resistance levels (TradingView "MACD Support and Resistance" port) | `break_support`, `break_resistance`, `new_support`, `new_resistance`, `near_support`, `near_resistance`, `has_support`, `has_resistance`, `flip_to_blue_expected`, `flip_to_orange_expected`, `approaching_support`, `approaching_resistance` |
+| `converging` | Generic "A approaching B" — `bars_to_cross` / `gap` / `gap_pct` transforms; the MA, MACD, MACD S/R and Price families carry preset `converging_*` / `approaching_*` signals that share the same inputs (`convWindow`, `convWithinBars`, `convMaxGapPct`; see `docs/CONVERGING_SIGNALS_PLAN.md`) | `converging_up`, `converging_down`, `converging_any` |
 | `adx` | ADX + DI trend strength | `strong_trend`, `weak_trend`, `adx_level`, `di_bullish_cross`, `di_bearish_cross`, `plus_above_minus` |
 | `vortex` | Vortex Indicator | `bullish_cross`, `bearish_cross`, `plus_above_minus`, `minus_above_plus` |
 | `volume` | Volume spikes | `volume_above_average`, `volume_spike` |

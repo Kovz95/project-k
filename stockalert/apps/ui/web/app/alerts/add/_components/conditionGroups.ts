@@ -109,6 +109,7 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
 
   // Composite & transforms (operate on other indicators / expressions)
   indicator_cross: "Composite & Transforms",
+  converging: "Composite & Transforms",
   rolling_extreme: "Composite & Transforms",
   indicator_trend: "Composite & Transforms",
   arithmetic: "Composite & Transforms",

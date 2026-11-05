@@ -406,6 +406,7 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 
 **MACD Support/Resistance** (`indicator/macd_sr.go`; params `fast, slow, signal,
 lookback` positional or keyword, plus `max_levels`, `ma_type`, `signal_ma_type`):
+`macd_sr_line`, `macd_sr_signal` (the engine's own MACD/signal lines, ma types honoured),
 `macd_sr_support`, `macd_sr_resistance` (nearest live level price),
 `macd_sr_support_dist`, `macd_sr_resistance_dist` (% from close),
 `macd_sr_break_down`, `macd_sr_break_up`, `macd_sr_new_support`,

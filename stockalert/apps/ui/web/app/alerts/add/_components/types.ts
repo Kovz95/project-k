@@ -65,6 +65,7 @@ export type ConditionCategory =
   | "hist_vol"
   | "squeeze"
   | "indicator_cross"
+  | "converging"
   | "rolling_extreme"
   | "indicator_trend"
   | "arithmetic"
@@ -77,19 +78,32 @@ export type ConditionCategory =
   | "td_combo"
   | "cross_timeframe";
 
-export type PriceConditionType = "price_above" | "price_below" | "price_equals";
+export type PriceConditionType =
+  | "price_above"
+  | "price_below"
+  | "price_equals"
+  // Converging (approaching a price level)
+  | "approaching_from_below"
+  | "approaching_from_above";
 export type MAConditionType =
   | "price_above_ma"
   | "price_below_ma"
   | "price_cross_above_ma"
   | "price_cross_below_ma"
   | "price_near_ma"
-  | "ma_crossover";
+  | "ma_crossover"
+  // Converging (price approaching the MA)
+  | "converging_up"
+  | "converging_down"
+  | "converging_any";
 export type RSIConditionType = "rsi_oversold" | "rsi_overbought" | "rsi_level";
 export type MACDConditionType =
   | "macd_bullish_crossover"
   | "macd_bearish_crossover"
-  | "macd_histogram_positive";
+  | "macd_histogram_positive"
+  // Converging (line approaching the signal line)
+  | "converging_up"
+  | "converging_down";
 export type BBConditionType =
   | "price_above_upper_band"
   | "price_below_lower_band";
@@ -324,7 +338,15 @@ export type MacdSrConditionType =
   | "near_resistance"
   // Level book depth
   | "has_support"
-  | "has_resistance";
+  | "has_resistance"
+  // Converging (docs/CONVERGING_SIGNALS_PLAN.md)
+  | "flip_to_blue_expected"
+  | "flip_to_orange_expected"
+  | "approaching_support"
+  | "approaching_resistance";
+
+/** Generic "Converging" category: any A approaching any B. */
+export type ConvergingConditionType = "converging_up" | "converging_down" | "converging_any";
 
 export type KalmanConditionType =
   | "price_above_kalman"
@@ -819,6 +841,17 @@ export type ConditionParams = {
   crossRightInd?: string;
   crossRightPeriod?: number;
   crossRightValue?: number;
+  // Converging (generic A vs B)
+  convLeftInd?: string;
+  convLeftPeriod?: number;
+  convRightMode?: string; // "indicator" | "value"
+  convRightInd?: string;
+  convRightPeriod?: number;
+  convRightValue?: number;
+  // Converging — shared by every family's converging_* / approaching_* signals
+  convWindow?: number; // bars the closure rate is measured over (default 3)
+  convWithinBars?: number; // projected bars-to-cross must be <= this (default 5)
+  convMaxGapPct?: number; // optional: |gap_pct| must also be <= this (price-scale pairs)
   // Rolling High / Low
   reInd?: string;
   rePeriod?: number;
@@ -965,6 +998,110 @@ export function transformNeedsPeriod(indicator: string): boolean {
  * e.g. ("RSI", 14) → "rsi(14)", ("Close") → "Close", ("OBV") → "obv()". The
  * transforms (crossover/highest/…) take these as nested indicator arguments.
  */
+// ── Converging family ───────────────────────────────────────────────────────
+
+/** A pair (A approaching B) plus which side A must be on. */
+export interface ConvergePair {
+  a: string;
+  b: string;
+  /** "below": gap < 0 (A under B, bullish cross coming); "above": gap > 0; "any": no side clause. */
+  side: "below" | "above" | "any";
+  /** Both operands are on the price scale, so a % max-gap clause makes sense. */
+  pct: boolean;
+}
+
+const PRICE_SCALE_OPERANDS = new Set(["Close", "Open", "High", "Low", "SMA", "EMA", "WMA", "HMA", "VWAP"]);
+
+/** Registry name for an MA type (mirror of expr/catalog.go maIndicator; KAMA/FRAMA need special forms → EMA). */
+function maRegistryName(maType: string): string {
+  const t = (maType || "SMA").toUpperCase();
+  if (t === "SMMA") return "rma";
+  if (t === "KAMA" || t === "FRAMA") return "ema";
+  return t.toLowerCase();
+}
+
+/**
+ * The (A, B) pair a converging signal measures, or null when the entry is not
+ * a converging signal. One row per family that has a preset; the generic
+ * "converging" category builds its pair from the operand pickers.
+ */
+export function convergePair(category: ConditionCategory, type: string, params: ConditionParams): ConvergePair | null {
+  switch (category) {
+    case "converging": {
+      if (type !== "converging_up" && type !== "converging_down" && type !== "converging_any") return null;
+      const leftInd = params.convLeftInd ?? "Close";
+      const a = buildTransformOperand(leftInd, params.convLeftPeriod);
+      const valueMode = (params.convRightMode ?? "indicator") === "value";
+      const rightInd = params.convRightInd ?? "SMA";
+      const b = valueMode ? `${params.convRightValue ?? 0}` : buildTransformOperand(rightInd, params.convRightPeriod);
+      const pct = PRICE_SCALE_OPERANDS.has(leftInd) && (valueMode || PRICE_SCALE_OPERANDS.has(rightInd));
+      return { a, b, side: type === "converging_up" ? "below" : type === "converging_down" ? "above" : "any", pct };
+    }
+    case "moving_average": {
+      if (type !== "converging_up" && type !== "converging_down" && type !== "converging_any") return null;
+      const b = `${maRegistryName(params.maType ?? "SMA")}(${params.maPeriod ?? 200})`;
+      return { a: "Close", b, side: type === "converging_up" ? "below" : type === "converging_down" ? "above" : "any", pct: true };
+    }
+    case "macd": {
+      if (type !== "converging_up" && type !== "converging_down") return null;
+      return { a: "macd_line(12, 26, 9)", b: "macd_signal(12, 26, 9)", side: type === "converging_up" ? "below" : "above", pct: false };
+    }
+    case "macd_sr": {
+      const fast = params.macdSrFast ?? 12;
+      const slow = params.macdSrSlow ?? 26;
+      const signal = params.macdSrSignal ?? 9;
+      const lookback = params.macdSrLookback ?? 6;
+      const maType = (params.macdSrMaType ?? "EMA").toUpperCase();
+      const sigMaType = (params.macdSrSignalMaType ?? "EMA").toUpperCase();
+      const args =
+        `fast=${fast}, slow=${slow}, signal=${signal}, lookback=${lookback}` +
+        (maType === "SMA" ? ", ma_type='SMA'" : "") +
+        (sigMaType === "SMA" ? ", signal_ma_type='SMA'" : "");
+      switch (type) {
+        case "flip_to_blue_expected":
+          return { a: `macd_sr_line(${args})`, b: `macd_sr_signal(${args})`, side: "below", pct: false };
+        case "flip_to_orange_expected":
+          return { a: `macd_sr_line(${args})`, b: `macd_sr_signal(${args})`, side: "above", pct: false };
+        case "approaching_support":
+          return { a: "Close", b: `macd_sr_support(${args})`, side: "above", pct: true };
+        case "approaching_resistance":
+          return { a: "Close", b: `macd_sr_resistance(${args})`, side: "below", pct: true };
+        default:
+          return null;
+      }
+    }
+    case "price": {
+      if (type !== "approaching_from_below" && type !== "approaching_from_above") return null;
+      return { a: "Close", b: `${params.priceValue ?? 0}`, side: type === "approaching_from_below" ? "below" : "above", pct: true };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Whether (category, type) is a converging signal (drives the shared builder fields). */
+export function isConvergingSignal(category: ConditionCategory, type: string): boolean {
+  return convergePair(category, type, {}) !== null;
+}
+
+/**
+ * bars_to_cross(a, b, W)[-1] <= N [and gap(a, b)[-1] <|> 0] [and |gap_pct| <= X].
+ * Read N as "at least this many bars" — the projection extrapolates the recent
+ * closure rate (backtest: docs/CONVERGING_SIGNALS_PLAN.md §8).
+ */
+export function serializeConverging(pair: ConvergePair, params: ConditionParams): string {
+  const w = params.convWindow ?? 3;
+  const n = params.convWithinBars ?? 5;
+  const parts = [`bars_to_cross(${pair.a}, ${pair.b}, ${w})[-1] <= ${n}`];
+  if (pair.side === "below") parts.push(`gap(${pair.a}, ${pair.b})[-1] < 0`);
+  if (pair.side === "above") parts.push(`gap(${pair.a}, ${pair.b})[-1] > 0`);
+  if (pair.pct && params.convMaxGapPct != null && params.convMaxGapPct > 0) {
+    const x = params.convMaxGapPct;
+    parts.push(`gap_pct(${pair.a}, ${pair.b})[-1] >= ${-x}`, `gap_pct(${pair.a}, ${pair.b})[-1] <= ${x}`);
+  }
+  return parts.join(" and ");
+}
+
 export function buildTransformOperand(indicator: string, period?: number): string {
   switch (indicator) {
     case "Close": case "Open": case "High": case "Low": case "Volume":
@@ -1091,6 +1228,10 @@ export function conditionEntryToExpression(entry: ConditionEntry): string {
 
 function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
   const { category, type, params } = entry;
+  // Convergence signals share one serializer across families; the pair comes
+  // from the family's own params (docs/CONVERGING_SIGNALS_PLAN.md §5).
+  const conv = convergePair(category, type, params);
+  if (conv) return serializeConverging(conv, params);
   switch (category) {
     case "price":
       if (type === "price_above" && params.priceValue != null)
@@ -2966,7 +3107,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "percent_rank", "percentile",
     "rolling_median", "mad", "robust_zscore", "skew", "kurtosis", "winsor_zscore", "entropy",
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
-    "indicator_cross", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
+    "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",
   ];

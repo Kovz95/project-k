@@ -23,6 +23,8 @@ func TestConvergeFamilyResolves(t *testing.T) {
 		"bars_to_cross(rsi(14), 30, 3)[-1] <= 4 and gap(rsi(14), 30)[-1] > 0",
 		"converging(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6), 3)[-1] == 1",
 		"bars_since(converging(Close, ema(50), 3))[-1] < 5",
+		"bars_to_cross(macd_sr_line(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'), 3)[-1] <= 3 and gap(macd_sr_line(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'), macd_sr_signal(fast=12, slow=26, signal=9, lookback=6, ma_type='SMA'))[-1] < 0",
+		"bars_to_cross(Close, macd_sr_resistance(fast=12, slow=26, signal=9, lookback=6), 3)[-1] <= 5 and gap(Close, macd_sr_resistance(fast=12, slow=26, signal=9, lookback=6))[-1] < 0",
 		"bars_to_cross(Close, 100, 3)[-1] >= 0",
 		"gap_pct(Close, sma(200))[-1] >= -2 and gap_pct(Close, sma(200))[-1] <= 2",
 	}

@@ -237,6 +237,26 @@ func macdSRSeries(data *OHLCV, params map[string]interface{}, pick func(macdSRRe
 	return pick(computeMACDSR(data, parseMACDSRParams(params))), nil
 }
 
+// MACDSRLine is the MACD line exactly as the level engine computes it (SMA-seeded
+// EMA or SMA per ma_type), so convergence signals on the colour flip use the
+// same lines that create the levels.
+func MACDSRLine(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := data.Validate(); err != nil {
+		return nil, err
+	}
+	line, _ := macdSRLines(data.Close, parseMACDSRParams(params))
+	return line, nil
+}
+
+// MACDSRSignal is the signal line paired with MACDSRLine (signal_ma_type honoured).
+func MACDSRSignal(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := data.Validate(); err != nil {
+		return nil, err
+	}
+	_, sig := macdSRLines(data.Close, parseMACDSRParams(params))
+	return sig, nil
+}
+
 // MACDSRSupport is the nearest live support level price (NaN when none).
 func MACDSRSupport(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return macdSRSeries(data, params, func(r macdSRResult) []float64 { return r.support })
