@@ -258,6 +258,34 @@ bars_since(crossover(ema(10), ema(50)))[-1] < 5
 streak(rising(Close, 1))[-1] >= 10
 ```
 
+### Convergence family (`gap`, `gap_pct`, `converging`, `bars_to_cross`)
+
+Two-operand transforms (`indicator/converge.go`) that answer "is A approaching B, and
+how soon?" for any pair: price vs an MA, MACD line vs signal, %K vs %D, an oscillator
+vs a level, price vs a support/resistance series. With `gap_t = A_t − B_t` and window
+`n` (default 3):
+
+| Series | Value | NaN when |
+|---|---|---|
+| `gap(a, b)` | `A_t − B_t` | either side NaN |
+| `gap_pct(a, b)` | `(A_t − B_t) / |B_t| × 100` (negative = A below B) | `B_t == 0` |
+| `converging(a, b, n)` | 1 when the last n+1 gaps are finite, same sign, and `|gap_t| < |gap_{t−n}|`; else 0 | warmup |
+| `bars_to_cross(a, b, n)` | `|gap_t| / rate`, `rate = (|gap_{t−n}| − |gap_t|) / n` | not converging, sign flipped inside the window, warmup |
+
+```
+bars_to_cross(Close, sma(200), 3)[-1] <= 5 and gap_pct(Close, sma(200))[-1] < 0
+bars_to_cross(macd_line(12, 26, 9), macd_signal(12, 26, 9), 3)[-1] <= 3
+  and gap(macd_line(12, 26, 9), macd_signal(12, 26, 9))[-1] < 0      # MACD S/R flip to blue
+bars_to_cross(rsi(14), 30, 3)[-1] <= 4 and gap(rsi(14), 30)[-1] > 0   # RSI closing in on 30
+converging(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6), 3)[-1] == 1
+```
+
+Read `bars_to_cross` as "at least this many bars" (it extrapolates the recent closure
+rate linearly; backtest in `docs/CONVERGING_SIGNALS_PLAN.md` §8). It pays off on
+pairs that cross rarely (standard MACD, price vs a long MA) and adds nothing on pairs
+that flip every few bars (HARSI candles). Positional form: `bars_to_cross(a, b, n)` →
+`{a, b, length}`; `gap(a, b)` shares the crossover remap.
+
 ### Indicator response vs the stock's own history (`ind_response_*` / `ind_leg_*`)
 
 "Is price responding to this indicator move the way it did the last times this
@@ -396,7 +424,7 @@ either cross), `macd_sr_support_count`,
 
 **Transforms (compose over any operand):**
 `crossover`, `crossunder`, `cross`, `rising`, `falling`, `change`, `highest`,
-`lowest`, `slope`, `bars_since`, `streak`
+`lowest`, `slope`, `bars_since`, `streak`, `gap`, `gap_pct`, `converging`, `bars_to_cross`
 
 **Indicator response vs history (compose over any operand; see section above):**
 `ind_response_pctile`, `ind_response_ratio`, `ind_leg_price_pct`, `ind_leg_move`,

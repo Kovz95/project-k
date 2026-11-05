@@ -252,6 +252,11 @@ func NewDefaultRegistry() *Registry {
 	r.Register("slope", Slope)
 	r.Register("bars_since", BarsSince)
 	r.Register("streak", Streak)
+	// Convergence family (converge.go): is A approaching B, and how soon?
+	r.Register("gap", Gap)
+	r.Register("gap_pct", GapPct)
+	r.Register("converging", Converging)
+	r.Register("bars_to_cross", BarsToCross)
 
 	// Price response vs the stock's own history (response_analog.go)
 	r.Register("ind_response_pctile", IndResponsePctile)

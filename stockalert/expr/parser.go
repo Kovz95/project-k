@@ -709,9 +709,9 @@ func remapPositionalParams(op *Operand) {
 			op.Params["timeperiod"] = v
 			delete(op.Params, "period")
 		}
-	case "crossover", "crossunder", "cross":
-		// cross*(a, b): first operand → "a", second → "b" (each a nested
-		// indicator, column, or constant threshold).
+	case "crossover", "crossunder", "cross", "gap", "gap_pct":
+		// cross*(a, b) / gap*(a, b): first operand → "a", second → "b" (each a
+		// nested indicator, column, or constant threshold).
 		if v, ok := op.Params["period"]; ok {
 			op.Params["a"] = v
 			delete(op.Params, "period")
@@ -719,6 +719,20 @@ func remapPositionalParams(op *Operand) {
 		if v, ok := op.Params["_pos_1"]; ok {
 			op.Params["b"] = v
 			delete(op.Params, "_pos_1")
+		}
+	case "converging", "bars_to_cross":
+		// converge(a, b, length): two operands then the window length.
+		if v, ok := op.Params["period"]; ok {
+			op.Params["a"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["b"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["length"] = v
+			delete(op.Params, "_pos_2")
 		}
 	case "rising", "falling", "change", "highest", "lowest", "slope":
 		// transform(input, length): first operand → "input" (nested/column),
