@@ -1,6 +1,6 @@
 # Event Lab — pair SETS on every sub-tab ("all the pairs, order doesn't matter") — plan
 
-_Drafted 2026-11-05. Status: **P0–P3 BUILT 2026-11-05 on `feat/event-lab-pair-sets`, verified locally against prod's API, not yet deployed.** Companions: `components/AddPairControl.tsx`
+_Drafted 2026-11-05. Status: **P0–P3 SHIPPED 334bd50 2026-11-05, prod-verified.** Companions: `components/AddPairControl.tsx`
 (today's one-at-a-time "+ Pair"), `lib/usePairComboPicker.tsx` (the research-tab leg-set →
 all-combinations picker this copies), `lib/wallPairs.ts` (pair-key helpers + the 32-leg cap),
 `lib/yahooPairsRatio.ts` (A ÷ B series on the global date axis, Yahoo fallback)._
