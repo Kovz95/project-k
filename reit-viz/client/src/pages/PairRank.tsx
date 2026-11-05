@@ -58,6 +58,8 @@ import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import MetricPicker from "@/components/MetricPicker";
+import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { PRK_HINTS } from "@/lib/hints/pairRank"; // importing also registers the prk-* hint catalog (docs/control-hints-plan.md)
 import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
 
 // ─── Constants / types ──────────────────────────────────────────────────────
@@ -1357,11 +1359,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         <span className="text-sm font-bold flex items-center gap-1.5"><Swords className="w-4 h-4 text-primary" /> Pair Rank</span>
         <BasketScopeSelect scope={basketScope} />
         <div className="flex items-center gap-1">
-          <Input value={addText} onChange={(e) => setAddText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
-            placeholder="Add leg…" className="h-7 w-24 text-xs" data-testid="prk-add-input" />
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="prk-add-btn">Add</Button>
+          <Hinted id="prk-add-input"><Input value={addText} onChange={(e) => setAddText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
+            placeholder="Add leg…" className="h-7 w-24 text-xs" data-testid="prk-add-input" /></Hinted>
+          <Hinted id="prk-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="prk-add-btn">Add</Button></Hinted>
         </div>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Which pairs are scored: every pair in scope, or only pairs of names that share a value at a classification level (one tournament per group)">pairs
+        <Hinted id="prk-pairing"><label className="text-[11px] text-muted-foreground flex items-center gap-1">pairs
           <select
             value={within ? `within:${pairingLevel}` : "all"}
             onChange={(e) => { const v = e.target.value; patch({ pairing: v === "all" ? DEFAULT_PAIRING : { mode: "within", level: v.slice("within:".length), minGroup: within ? (pairing as { minGroup: number }).minGroup : 2 } }); }}
@@ -1369,39 +1371,39 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             <option value="all">All pairs in scope</option>
             {visibleLevelsOf(PAIRING_LEVELS, "value").map((g) => <option key={g.value} value={`within:${g.value}`}>Within {g.label}</option>)}
           </select>
-        </label>
+        </label></Hinted>
         {within && (
-          <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Groups with fewer names at this level are skipped (2 = a single pair still counts)">min group
+          <Hinted id="prk-pairing-min"><label className="text-[11px] text-muted-foreground flex items-center gap-1">min group
             <Input type="number" step="1" min={2} value={(pairing as { minGroup: number }).minGroup}
               onChange={(e) => patch({ pairing: { mode: "within", level: pairingLevel as string, minGroup: Math.max(2, Math.floor(+e.target.value || 2)) } })}
               className="h-7 w-14 text-xs" data-testid="prk-pairing-min" />
-          </label>
+          </label></Hinted>
         )}
-        <span className="text-[11px] text-muted-foreground" data-testid="prk-scope-count">
+        <Hinted id="prk-scope-count"><span className="text-[11px] text-muted-foreground" data-testid="prk-scope-count">
           <b className="text-foreground">{legs.length}</b> legs{within && <> · <b className="text-foreground">{groupCount}</b> {groupCount === 1 ? "group" : "groups"}</>} → <b className="text-foreground">{P.toLocaleString()}</b> pairs
           {truncated > 0 && <span className="text-amber-400"> · {truncated} over the {LEG_CAP}-leg{within ? " per-group" : ""} cap dropped</span>}
           {judgeSeries.length > 0 && <span title={judgeSeries.map(judgeSeriesKey).join(", ")} data-testid="prk-judge-series-count"> · +{judgeSeries.length} judge series ({(legs.length * (1 + judgeSeries.length)).toLocaleString()} fetches)</span>}
           {within && scopeSkipped.small.length > 0 && <span className="text-amber-400" title={scopeSkipped.small.join(", ")}> · {scopeSkipped.small.length} in groups under the minimum</span>}
           {within && scopeSkipped.unclassified.length > 0 && <span className="text-amber-400" title={scopeSkipped.unclassified.join(", ")}> · {scopeSkipped.unclassified.length} without a {pairingLevelLabel}</span>}
-        </span>
+        </span></Hinted>
         <div className="h-5 w-px bg-border mx-0.5" />
-        <div className="inline-flex rounded border border-border overflow-hidden h-7" title="Single: one compute frequency. Ladder: one verdict per timeframe rung, combined top-down — the highest timeframe decides, lower rungs confirm or time (docs/pair-rank-mtf-plan.md)">
+        <div className="inline-flex rounded border border-border overflow-hidden h-7" data-testid="prk-mode">
           {(["single", "ladder"] as const).map((md, mi) => (
-            <button key={md} onClick={() => patch({ mode: md })} data-testid={`prk-mode-${md}`}
-              className={`px-2 text-xs ${mi > 0 ? "border-l border-border" : ""} ${cfg.mode === md ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{md === "single" ? "Single" : "Ladder"}</button>
+            <Hinted key={md} id={`prk-mode-${md}`}><button onClick={() => patch({ mode: md })} data-testid={`prk-mode-${md}`}
+              className={`px-2 text-xs ${mi > 0 ? "border-l border-border" : ""} ${cfg.mode === md ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{md === "single" ? "Single" : "Ladder"}</button></Hinted>
           ))}
         </div>
+        <HintExplainer id="prk-mode" />
         {cfg.mode !== "ladder" ? (
-          <div className="inline-flex rounded border border-border overflow-hidden h-7" title={`Compute frequency — H: 60-minute price bars (≈7 per session; lookbacks and min bars count those bars; Validate rebalances at week-ends over 1W / 1M). D: daily. W: week-end closes. M: month-end closes.`}>
+          <div className="inline-flex rounded border border-border overflow-hidden h-7" data-testid="prk-freq">
             {FREQUENCIES.map((f, fi) => (
-              <button key={f} onClick={() => patch(f === "hourly" && !hourlyBasisOk(cfg.basis) ? { freq: f, basis: "close" } : { freq: f })} data-testid={`prk-freq-${f}`}
-                title={f === "hourly" ? "Hourly: 60-minute price bars (price basis only)" : f === "daily" ? "Daily closes" : f === "weekly" ? "Weekly: last close of each closed week" : "Monthly: last close of each closed month"}
-                className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${cfg.freq === f ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button>
+              <Hinted key={f} id={`prk-freq-${f}`}><button onClick={() => patch(f === "hourly" && !hourlyBasisOk(cfg.basis) ? { freq: f, basis: "close" } : { freq: f })} data-testid={`prk-freq-${f}`}
+                className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${cfg.freq === f ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button></Hinted>
             ))}
           </div>
         ) : (
           <>
-            <div className="inline-flex rounded border border-border overflow-hidden h-7" title="Rungs, highest timeframe first. The leftmost selected rung is the top (it decides); pick at least two." data-testid="prk-rungs">
+            <div className="inline-flex rounded border border-border overflow-hidden h-7" data-testid="prk-rungs">
               {RUNG_ORDER.map((f, fi) => {
                 const on = (cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs).includes(f);
                 const toggle = () => {
@@ -1412,40 +1414,38 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   patch(p);
                 };
                 return (
-                  <button key={f} onClick={toggle} data-testid={`prk-rung-${f}`}
-                    title={f === "hourly" ? "Hourly rung: 60-minute price bars (price basis only)" : f === "monthly" ? "Monthly rung: closed month-end closes" : f === "weekly" ? "Weekly rung: closed week-end closes" : "Daily rung"}
-                    className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${on ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button>
+                  <Hinted key={f} id={`prk-rung-${f}`}><button onClick={toggle} data-testid={`prk-rung-${f}`}
+                    className={`px-2 text-xs ${fi > 0 ? "border-l border-border" : ""} ${on ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{FREQ_LABEL[f]}</button></Hinted>
                 );
               })}
             </div>
-            <select value={cfg.ladder?.rule ?? "ladder"} onChange={(e) => patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), rule: e.target.value as LadderRule } })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-ladder-rule"
-              title={LADDER_RULES.map((r) => `${r.label}: ${r.hint}`).join("\n")}>
+            <Hinted id="prk-ladder-rule"><select value={cfg.ladder?.rule ?? "ladder"} onChange={(e) => patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), rule: e.target.value as LadderRule } })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-ladder-rule">
               {LADDER_RULES.map((r) => <option key={r.value} value={r.value} title={r.hint}>{r.label}</option>)}
-            </select>
+            </select></Hinted>
             {/* Plan L4: each rung may score with its own preset; the classic setup is top = trend, lowest = fade (pullback). */}
-            <div className="inline-flex items-center gap-1" data-testid="prk-rung-presets" title="Judges per rung: the run's own judges ('run') or a preset. Classic: ride the top rung's trend, enter on the lowest rung's pullback (use the Confluence rule so the pullback vote only counts WITH the trend).">
+            <div className="inline-flex items-center gap-1" data-testid="prk-rung-presets">
               {sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs).map((f) => (
-                <label key={f} className="text-[11px] text-muted-foreground flex items-center gap-0.5">{FREQ_LABEL[f]}
+                <Hinted key={f} id={`prk-rung-preset-${f}`}><label className="text-[11px] text-muted-foreground flex items-center gap-0.5">{FREQ_LABEL[f]}
                   <select value={cfg.ladder?.presets?.[f] ?? "run"} data-testid={`prk-rung-preset-${f}`}
                     onChange={(e) => { const presets = { ...(cfg.ladder?.presets ?? {}) }; if (e.target.value === "run") delete presets[f]; else presets[f] = e.target.value; patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), presets } }); }}
                     className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[120px]">
-                    <option value="run">run judges</option>
-                    {JUDGE_PRESETS.filter((p) => p.basis === (cfg.basis === "close" ? "close" : "multiple")).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                    <option value="run" title="The run's own composite: the 'looking for' preset plus any judge-editor edits">run judges</option>
+                    {JUDGE_PRESETS.filter((p) => p.basis === (cfg.basis === "close" ? "close" : "multiple")).map((p) => <option key={p.id} value={p.id} title={p.question}>{p.label}</option>)}
                   </select>
-                </label>
+                </label></Hinted>
               ))}
-              <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" data-testid="prk-ladder-classic"
-                title="Top rung: Ride relative strength · lowest rung: Fade the extreme · rule: Confluence"
-                onClick={() => { const rungs = sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs); patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), rungs, rule: "confluence", presets: classicPresets(rungs) } }); }}>trend ▸ pullback</Button>
+              <Hinted id="prk-ladder-classic"><Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" data-testid="prk-ladder-classic"
+                onClick={() => { const rungs = sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs); patch({ ladder: { ...(cfg.ladder ?? DEFAULT_LADDER), rungs, rule: "confluence", presets: classicPresets(rungs) } }); }}>trend ▸ pullback</Button></Hinted>
+              <HintExplainer id="prk-ladder-classic" />
             </div>
           </>
         )}
         {usesPeriods && (
-          <label className="text-[11px] text-muted-foreground flex items-center gap-1 cursor-pointer" title="Weekly / monthly bars: score closed periods only (default) or also the forming week / month as its own bar">
+          <Hinted id="prk-partial"><label className="text-[11px] text-muted-foreground flex items-center gap-1 cursor-pointer">
             <input type="checkbox" checked={!!cfg.partial} onChange={(e) => patch({ partial: e.target.checked })} data-testid="prk-partial" /> forming bar
-          </label>
+          </label></Hinted>
         )}
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title={needHourly ? HOURLY_BASIS_NOTE : undefined}>basis
+        <Hinted id="prk-basis" hint={needHourly ? { does: HOURLY_BASIS_NOTE } : undefined}><label className="text-[11px] text-muted-foreground flex items-center gap-1">basis
           <MetricPicker
             value={cfg.basis}
             onChange={(m) => patch({ basis: m })}
@@ -1455,44 +1455,46 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             panelClassName="w-[320px]"
             disabled={needHourly}
           />
-        </label>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="How the two legs' series become one pair chart. Ratio: x = ln(A/B) — needs positive values (prices, multiples). Spread: x = A − B — for additive metrics (yields, growth, margins; any sign). Auto = spread for %-type metrics, ratio otherwise. Every judge scores x, so both are exactly antisymmetric.">as
+        </label></Hinted>
+        <Hinted id="prk-basis-mode"><label className="text-[11px] text-muted-foreground flex items-center gap-1">as
           <select value={cfg.basisMode ?? "auto"} onChange={(e) => patch({ basisMode: e.target.value as "auto" | BasisMode })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-basis-mode">
             <option value="auto">auto → {effBasisMode}</option>
             <option value="ratio">ratio A/B</option>
             <option value="spread">spread A−B</option>
           </select>
-        </label>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1">looking for
+        </label></Hinted>
+        <Hinted id="prk-preset"><label className="text-[11px] text-muted-foreground flex items-center gap-1">looking for
           <select value={cfg.presetId} onChange={(e) => choosePreset(e.target.value)} className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[190px]" data-testid="prk-preset">
-            {JUDGE_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            {JUDGE_PRESETS.map((p) => <option key={p.id} value={p.id} title={p.question}>{p.label}</option>)}
             <option value="custom">Custom composite…</option>
           </select>
-        </label>
-        <Button size="sm" variant={showJudgeEditor ? "default" : "outline"} className="h-7 px-2 text-xs" onClick={() => setShowJudgeEditor((v) => !v)} data-testid="prk-judge-editor-toggle">Judges ({activeSpecs.length})</Button>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1">aggregate
+        </label></Hinted>
+        <HintExplainer id="prk-preset" />
+        <Hinted id="prk-judge-editor-toggle"><Button size="sm" variant={showJudgeEditor ? "default" : "outline"} className="h-7 px-2 text-xs" onClick={() => setShowJudgeEditor((v) => !v)} data-testid="prk-judge-editor-toggle">Judges ({activeSpecs.length})</Button></Hinted>
+        <Hinted id="prk-aggregation"><label className="text-[11px] text-muted-foreground flex items-center gap-1">aggregate
           <select value={cfg.aggregation} onChange={(e) => patch({ aggregation: e.target.value as Aggregation })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-aggregation">
             <option value="mean">Mean margin</option>
             <option value="copeland">Copeland (W−L)</option>
             <option value="bt">Bradley–Terry</option>
           </select>
-        </label>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Neutral band: |s| below this is no opinion">τ
+        </label></Hinted>
+        <HintExplainer id="prk-aggregation" />
+        <Hinted id="prk-tau"><label className="text-[11px] text-muted-foreground flex items-center gap-1">τ
           <Input type="number" step="0.05" min={0} max={1} value={cfg.tau} onChange={(e) => patch({ tau: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 text-xs" data-testid="prk-tau" />
-        </label>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Confidence floor: pairs below are neutral">conf≥
+        </label></Hinted>
+        <Hinted id="prk-confmin"><label className="text-[11px] text-muted-foreground flex items-center gap-1">conf≥
           <Input type="number" step="0.05" min={0} max={1} value={cfg.confMin} onChange={(e) => patch({ confMin: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 text-xs" data-testid="prk-confmin" />
-        </label>
-        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Minimum aligned bars per pair, counted at the compute frequency (hourly bars for H, closed weeks for W, closed months for M — 126 months is 10.5 years, so lower this for M)">min bars
+        </label></Hinted>
+        <Hinted id="prk-minbars"><label className="text-[11px] text-muted-foreground flex items-center gap-1">min bars
           <Input type="number" step="21" min={30} value={cfg.minBars} onChange={(e) => patch({ minBars: Math.max(30, +e.target.value || 126) })} className="h-7 w-16 text-xs" data-testid="prk-minbars" />
-        </label>
+        </label></Hinted>
         {busy ? (
-          <Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={cancel} data-testid="prk-cancel"><Square className="w-3 h-3" /> Cancel {progress ? `(${progress.phase === "load" ? "loading" : "scoring"} ${progress.done}/${progress.total})` : ""}</Button>
+          <Hinted id="prk-cancel"><Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={cancel} data-testid="prk-cancel"><Square className="w-3 h-3" /> Cancel {progress ? `(${progress.phase === "load" ? "loading" : "scoring"} ${progress.done}/${progress.total})` : ""}</Button></Hinted>
         ) : (
-          <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void run()} disabled={!canRun} data-testid="prk-run"><Play className="w-3 h-3" /> Run</Button>
+          <Hinted id="prk-run"><Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void run()} disabled={!canRun} data-testid="prk-run"><Play className="w-3 h-3" /> Run</Button></Hinted>
         )}
         <div className="ml-auto flex items-center gap-1">
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} disabled={!result} data-testid="prk-export"><Download className="w-3 h-3" />CSV</Button>
+          <Hinted id="prk-export"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} disabled={!result} data-testid="prk-export"><Download className="w-3 h-3" />CSV</Button></Hinted>
           <AlertMeButton
             screenId="pair-rank"
             route="/pair-rank"
@@ -1539,31 +1541,32 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-semibold">{presetLabel}</span>
             {preset && <span className="text-muted-foreground">{preset.question}</span>}
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title={COMBINE_RULES.find((r) => r.value === combineCfg.rule)?.hint}>combine
+            <Hinted id="prk-combine"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">combine
               <select value={combineCfg.rule} onChange={(e) => patch({ combine: { ...combineCfg, rule: e.target.value as CombineCfg["rule"] } })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-combine">
                 {COMBINE_RULES.map((r) => <option key={r.value} value={r.value} title={r.hint}>{r.label}</option>)}
               </select>
-            </label>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="Minimum weighted share of non-abstaining voters that must agree with the verdict's sign; below it the pair is neutral (0 = off)">min agree
+            </label></Hinted>
+            <HintExplainer id="prk-combine" />
+            <Hinted id="prk-combine-minagree"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">min agree
               <Input type="number" step="0.1" min={0} max={1} value={combineCfg.minAgree} onChange={(e) => patch({ combine: { ...combineCfg, minAgree: Math.max(0, Math.min(1, +e.target.value || 0)) } })} className="h-6 w-14 text-[11px]" data-testid="prk-combine-minagree" />
-            </label>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="|vote| below this counts as abstaining (vote rule, veto, min agree)">vote τ
+            </label></Hinted>
+            <Hinted id="prk-combine-votetau"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">vote τ
               <Input type="number" step="0.05" min={0} max={1} value={combineCfg.voteTau} onChange={(e) => patch({ combine: { ...combineCfg, voteTau: Math.max(0, Math.min(1, +e.target.value || 0)) } })} className="h-6 w-14 text-[11px]" data-testid="prk-combine-votetau" />
-            </label>
+            </label></Hinted>
             <div className="h-4 w-px bg-border mx-1" />
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="Named composites (judges + combine rule) saved on the server — shared across scopes and devices">composites
+            <Hinted id="prk-comp-select"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">composites
               <select value="" onChange={(e) => { const c = composites.find((x) => x.id === e.target.value); if (c) loadComposite(c); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] max-w-[160px]" data-testid="prk-comp-select">
                 <option value="">— load —</option>
                 {composites.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.specs.length})</option>)}
               </select>
-            </label>
-            <Input value={compName} onChange={(e) => setCompName(e.target.value)} placeholder="name…" className="h-6 w-28 text-[11px]" data-testid="prk-comp-name" />
-            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={saveComposite} disabled={!compName.trim()} title="Save the current judges + combine rule under this name (overwrites a same-named composite)" data-testid="prk-comp-save">Save</Button>
+            </label></Hinted>
+            <Hinted id="prk-comp-name"><Input value={compName} onChange={(e) => setCompName(e.target.value)} placeholder="name…" className="h-6 w-28 text-[11px]" data-testid="prk-comp-name" /></Hinted>
+            <Hinted id="prk-comp-save"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={saveComposite} disabled={!compName.trim()} data-testid="prk-comp-save">Save</Button></Hinted>
             {composites.some((c) => c.name === compName.trim()) && (
-              <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] text-destructive" onClick={deleteComposite} data-testid="prk-comp-delete">Delete</Button>
+              <Hinted id="prk-comp-delete"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] text-destructive" onClick={deleteComposite} data-testid="prk-comp-delete">Delete</Button></Hinted>
             )}
             <div className="h-4 w-px bg-border mx-1" />
-            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={runSelfCheck} title="Score this composite on random walks and their mirror images: a composite that respects 'order does not matter' returns exactly s(−x) = −s(x). Catches a judge (e.g. a screener signal with asymmetric long / short rules) that would make A/B disagree with B/A." data-testid="prk-selfcheck">Self-check</Button>
+            <Hinted id="prk-selfcheck"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={runSelfCheck} data-testid="prk-selfcheck">Self-check</Button></Hinted>
             {selfCheck && (
               <span className={`text-[11px] ${selfCheck.maxS < 1e-9 && selfCheck.maxConf < 1e-9 ? "text-emerald-400" : "text-rose-400"}`} data-testid="prk-selfcheck-result"
                 title={selfCheck.byMember.map((m) => `${m.id}: ${m.maxS.toExponential(1)}`).join("\n")}>
@@ -1572,13 +1575,13 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               </span>
             )}
             {cfg.presetId !== "custom" && <span className="text-[10px] text-muted-foreground">(editing any row makes this a Custom composite)</span>}
-            <select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
+            <Hinted id="prk-judge-add"><select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
               <option value="">+ add judge…</option>
               {(["trend", "reversion", "breakout", "oscillator", "value", "estimates", "event", "regime"] as const).map((fam) => (
                 <optgroup key={fam} label={JUDGE_FAMILY_LABELS[fam]}>{JUDGES.filter((j) => j.family === fam).map((j) => <option key={j.id} value={j.id}>{j.label}{j.defaultSeries ? ` (on ${judgeSeriesKey(j.defaultSeries)})` : ""}</option>)}</optgroup>
               ))}
               <optgroup label="Screener catalog (on the ratio)">{catalogJudgeCandidates().map((s) => <option key={s.id} value={CATALOG_JUDGE_PREFIX + s.id}>{s.label}</option>)}</optgroup>
-            </select>
+            </select></Hinted>
           </div>
           <table className="text-[11px]">
             <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Judge</th><th className="text-left pr-3">Reads</th><th className="text-left pr-3" title="The pair series this judge scores: the run's basis, or its own metric (ratio A/B or spread A−B) — so one composite can mix price momentum with a valuation ratio and a growth spread">Series</th><th className="pr-3">Weight</th><th className="pr-3">Sign</th><th className="text-left pr-3">Params</th><th /></tr></thead>
@@ -1602,11 +1605,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                         />
                         {sp.series && (
                           <>
-                            <select value={sp.series.mode} onChange={(e) => updateSpec(k, { series: { ...sp.series!, mode: e.target.value as BasisMode } })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid={`prk-judge-series-mode-${k}`}>
+                            <Hinted id="prk-judge-series-mode"><select value={sp.series.mode} onChange={(e) => updateSpec(k, { series: { ...sp.series!, mode: e.target.value as BasisMode } })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid={`prk-judge-series-mode-${k}`}>
                               <option value="ratio">A/B</option>
                               <option value="spread">A−B</option>
-                            </select>
-                            <button onClick={() => updateSpec(k, { series: undefined })} className="text-muted-foreground hover:text-foreground" title="Back to the run's basis" data-testid={`prk-judge-series-clear-${k}`}><X className="w-3 h-3" /></button>
+                            </select></Hinted>
+                            <Hinted id="prk-judge-series-clear"><button onClick={() => updateSpec(k, { series: undefined })} className="text-muted-foreground hover:text-foreground" data-testid={`prk-judge-series-clear-${k}`}><X className="w-3 h-3" /></button></Hinted>
                           </>
                         )}
                       </div>
@@ -1615,19 +1618,19 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       <>
                         <td className="pr-3 text-muted-foreground text-[10px]" title="A gate never votes — it scales the confidence of the voters it targets">gate</td>
                         <td className="pr-3">
-                          <select value={sp.gateTo ?? def.defaultGateTo ?? "all"} onChange={(e) => updateSpec(k, { gateTo: e.target.value as GateTarget })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" title="Which voters this gate scales" data-testid={`prk-judge-gateto-${k}`}>
+                          <Hinted id="prk-judge-gateto"><select value={sp.gateTo ?? def.defaultGateTo ?? "all"} onChange={(e) => updateSpec(k, { gateTo: e.target.value as GateTarget })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid={`prk-judge-gateto-${k}`}>
                             {GATE_TARGETS.map((t) => <option key={t} value={t}>{t === "all" ? "→ all voters" : `→ ${JUDGE_FAMILY_LABELS[t]}`}</option>)}
-                          </select>
+                          </select></Hinted>
                         </td>
                       </>
                     ) : (
                       <>
                         <td className="pr-3"><Input type="number" step="0.25" min={0} value={sp.weight} onChange={(e) => updateSpec(k, { weight: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px]" /></td>
                         <td className="pr-3">
-                          <button onClick={() => updateSpec(k, { sign: sp.sign === 1 ? -1 : 1 })} className={`h-6 px-2 rounded border border-border ${sp.sign === 1 ? "text-emerald-400" : "text-rose-400"}`} title="Flip: − fades the judge's natural reading" data-testid={`prk-judge-sign-${k}`}>{sp.sign === 1 ? "+ ride" : "− fade"}</button>
-                          <label className="ml-1 inline-flex items-center gap-0.5 text-[10px] text-muted-foreground cursor-pointer" title="Veto: if this voter opposes the verdict's sign by ≥ vote τ, the pair goes neutral">
+                          <Hinted id="prk-judge-sign"><button onClick={() => updateSpec(k, { sign: sp.sign === 1 ? -1 : 1 })} className={`h-6 px-2 rounded border border-border ${sp.sign === 1 ? "text-emerald-400" : "text-rose-400"}`} data-testid={`prk-judge-sign-${k}`}>{sp.sign === 1 ? "+ ride" : "− fade"}</button></Hinted>
+                          <Hinted id="prk-judge-veto"><label className="ml-1 inline-flex items-center gap-0.5 text-[10px] text-muted-foreground cursor-pointer">
                             <input type="checkbox" checked={!!sp.veto} onChange={(e) => updateSpec(k, { veto: e.target.checked || undefined })} data-testid={`prk-judge-veto-${k}`} /> veto
-                          </label>
+                          </label></Hinted>
                         </td>
                       </>
                     )}
@@ -1657,9 +1660,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               <span className="text-muted-foreground" data-testid="prk-run-meta">
                 <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.ladder ? <span data-testid="prk-run-ladder" title={`Top-down ladder (${LADDER_RULES.find((r) => r.value === result.ladder!.rule)?.label ?? result.ladder.rule}): the highest timeframe decides, lower rungs confirm`}>{ladderLabel(result.ladder)} {result.ladder.rule}{ladderPresetLabel(result.ladder) ? ` (${ladderPresetLabel(result.ladder)})` : ""}</span> : (FREQ_LABEL[result.freq] ?? "D")}{result.partial ? " (forming bar)" : ""} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate)} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
               </span>
-              <span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency" title="1 − cyclic/decided triangles (Kendall's coefficient of consistency)">
+              <Hinted id="prk-consistency"><span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency">
                 consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
-              </span>
+              </span></Hinted>
               <span className="text-muted-foreground">{derived.decidedPairs.toLocaleString()} decided · {derived.neutralPairs.toLocaleString()} neutral pairs · {derived.conflicts.length} overruled · {overrides.length} override{overrides.length === 1 ? "" : "s"}</span>
               {compareSnap && <span className="text-muted-foreground">Δ vs {compareSnap.date}</span>}
             </>
@@ -1672,51 +1675,50 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       {/* Tabs */}
       <div className="flex items-center gap-1 px-3 py-1 border-b border-border flex-shrink-0">
         {([["rank", "Ranking"], ["ratios", "Ratios"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Calls"], ["validate", "Validate"]] as [Tab, string][]).map(([t, label]) => (
-          <button key={t} onClick={() => setTab(t)} data-testid={`prk-tab-${t}`}
+          <Hinted key={t} id={`prk-tab-${t}`}><button onClick={() => setTab(t)} data-testid={`prk-tab-${t}`}
             className={`px-2.5 h-6 rounded text-xs ${tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>
             {label}{t === "logic" && derived && derived.census.cyclic > 0 ? ` (${derived.census.cyclic})` : ""}
-          </button>
+          </button></Hinted>
         ))}
         {tab === "rank" && (
           <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
             {judgeRanks && (
-              <label className="flex items-center gap-1 cursor-pointer" title="One column per composite member with that judge's OWN rank, computed from its votes alone — see where Trend, Value and Revisions disagree on a name">
+              <Hinted id="prk-judge-ranks"><label className="flex items-center gap-1 cursor-pointer">
                 <input type="checkbox" checked={!!cfg.showJudgeRanks} onChange={(e) => patch({ showJudgeRanks: e.target.checked })} data-testid="prk-judge-ranks" /> judge ranks ({judgeRanks.labels.length})
-              </label>
+              </label></Hinted>
             )}
             {result && !result.groups && (
-              <label className="flex items-center gap-1" title="Also rank each name inside its classification group and pool those ranks — from this same run (every group's tournament is a sub-matrix of the full verdict matrix). Adds Group / Group # / Pooled # columns.">rank cols by
+              <Hinted id="prk-rankcols"><label className="flex items-center gap-1">rank cols by
                 <select value={rankColsLevel ?? "none"} onChange={(e) => patch({ rankColsLevel: e.target.value as GroupLevel })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-rankcols">
                   {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <option key={g.value} value={g.value}>{g.value === "none" ? "— none —" : g.label}</option>)}
                 </select>
-              </label>
+              </label></Hinted>
             )}
             {result?.groups && (
-              <div className="inline-flex rounded border border-border overflow-hidden h-6" title="By group: one block per group, ranked inside. Pooled: every name by its percentile within its own group — a group winner outranks a group loser whatever the groups' drift (ties by score).">
+              <div className="inline-flex rounded border border-border overflow-hidden h-6" data-testid="prk-rank-view">
                 {([["group", "By group"], ["pooled", "Pooled"]] as Array<["group" | "pooled", string]>).map(([v, label]) => (
-                  <button key={v} onClick={() => patch({ rankView: v })} data-testid={`prk-rank-view-${v}`}
-                    className={`px-2 text-[11px] ${v === "pooled" ? "border-l border-border" : ""} ${cfg.rankView === v ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{label}</button>
+                  <Hinted key={v} id={`prk-rank-view-${v}`}><button onClick={() => patch({ rankView: v })} data-testid={`prk-rank-view-${v}`}
+                    className={`px-2 text-[11px] ${v === "pooled" ? "border-l border-border" : ""} ${cfg.rankView === v ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{label}</button></Hinted>
                 ))}
               </div>
             )}
             group by
-            <select value={result?.groups ? (result.pairing as { level: string }).level : cfg.groupBy} onChange={(e) => patch({ groupBy: e.target.value as GroupLevel })} disabled={!!result?.groups}
-              title={result?.groups ? "Grouped by the pairing level — names were only ranked within their group" : undefined}
+            <Hinted id="prk-groupby" hint={result?.groups ? { does: "Grouped by the pairing level — names were only ranked within their group, so this is locked." } : undefined} span={!!result?.groups}><select value={result?.groups ? (result.pairing as { level: string }).level : cfg.groupBy} onChange={(e) => patch({ groupBy: e.target.value as GroupLevel })} disabled={!!result?.groups}
               className="h-6 bg-background border border-border rounded px-1 text-[11px] disabled:opacity-60" data-testid="prk-groupby">
               {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
-            </select>
+            </select></Hinted>
             {groups && groups.length > 0 && (
-              <button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))} className="h-6 px-2 rounded border border-border hover:text-foreground" data-testid="prk-collapse-all">
+              <Hinted id="prk-collapse-all"><button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))} className="h-6 px-2 rounded border border-border hover:text-foreground" data-testid="prk-collapse-all">
                 {grpCollapse.allCollapsed(groups.map((g) => g.label)) ? "Expand all" : "Collapse all"}
-              </button>
+              </button></Hinted>
             )}
             {mySnaps.length > 1 && (
-              <label className="flex items-center gap-1">Δ vs
+              <Hinted id="prk-compare-snap"><label className="flex items-center gap-1">Δ vs
                 <select value={compareId} onChange={(e) => setCompareId(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-compare-snap">
                   <option value="">previous day</option>
                   {mySnaps.slice().reverse().map((s) => <option key={s.id} value={s.id}>{s.date}</option>)}
                 </select>
-              </label>
+              </label></Hinted>
             )}
           </div>
         )}
@@ -1744,7 +1746,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <div className="text-[11px] text-muted-foreground mt-1">Pick any judges, set weight and sign — like Ranking → Weights. Includes the Screener catalog signals run on the ratio.</div>
               </button>
             </div>
-            <Button onClick={() => void run()} disabled={!canRun} className="gap-1" data-testid="prk-run-empty"><Play className="w-3.5 h-3.5" /> Run on {legs.length} legs ({P.toLocaleString()} pairs{within ? `, ${groupCount} ${groupCount === 1 ? "group" : "groups"}` : ""})</Button>
+            <Hinted id="prk-run-empty"><Button onClick={() => void run()} disabled={!canRun} className="gap-1" data-testid="prk-run-empty"><Play className="w-3.5 h-3.5" /> Run on {legs.length} legs ({P.toLocaleString()} pairs{within ? `, ${groupCount} ${groupCount === 1 ? "group" : "groups"}` : ""})</Button></Hinted>
             {!canRun && <div className="text-xs text-amber-400">{within ? `No ${pairingLevelLabel} group has enough names — pick a broader level, lower the minimum, or widen the universe.` : "Pick a basket or widen the universe — need at least 3 legs."}</div>}
           </div>
         )}
@@ -1782,7 +1784,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 ))}
                 {rungRanks && (
                   <th className="text-right py-1 pr-2 border-l border-border/40" data-testid="prk-align-head">
-                    <SortHeader label="Aligned" columnKey="align" sort={sort} align="right" title={`Mean number of rungs (of ${rungRanks.R}) agreeing with the top rung over this name's top-decided pairs`} filter={<ColumnFilterButton cf={cf} columnKey="align" rows={rows} />} />
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      <SortHeader label="Aligned" columnKey="align" sort={sort} align="right" title={hintTitle("prk-align-head")} filter={<ColumnFilterButton cf={cf} columnKey="align" rows={rows} />} />
+                      <HintExplainer id="prk-align-head" side="left" />
+                    </span>
                   </th>
                 )}
                 {showJR && judgeRanks!.labels.map((l, k) => (
@@ -1811,8 +1816,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                             {" "}({grp.info.cyclic} cyclic / {grp.info.decided} decided)
                             {grp.members.length < grp.info.size && <> · {grp.members.length} shown</>}
                             <span className="ml-3 inline-flex items-center gap-1 align-middle" onClick={(e) => e.stopPropagation()}>
-                              <button className="h-5 px-1.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1" title="New Weekly Ranks list for this group (its order + contradiction-free calls as pins)" onClick={() => sendGroupToWeeklyRanks(grp.label)} data-testid={`prk-send-wr-group-${gi}`}><Trophy className="w-2.5 h-2.5" /> Weekly Ranks</button>
-                              <button className="h-5 px-1.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1" title="Chart Wall of this group in rank order" onClick={() => { if (!result) return; createWallFromTickers(`Pair Rank · ${result.presetLabel} · ${grp.label}`, groupOrder(grp.label)); window.location.hash = "#/walls"; }} data-testid={`prk-wall-group-${gi}`}><WallIcon className="w-2.5 h-2.5" /> Wall</button>
+                              <Hinted id="prk-send-wr-group"><button className="h-5 px-1.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1" onClick={() => sendGroupToWeeklyRanks(grp.label)} data-testid={`prk-send-wr-group-${gi}`}><Trophy className="w-2.5 h-2.5" /> Weekly Ranks</button></Hinted>
+                              <Hinted id="prk-wall-group"><button className="h-5 px-1.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1" onClick={() => { if (!result) return; createWallFromTickers(`Pair Rank · ${result.presetLabel} · ${grp.label}`, groupOrder(grp.label)); window.location.hash = "#/walls"; }} data-testid={`prk-wall-group-${gi}`}><WallIcon className="w-2.5 h-2.5" /> Wall</button></Hinted>
                             </span>
                           </span>
                         ) : (
@@ -1950,13 +1955,13 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 </div>
                 <div className="px-2 py-1.5 border-t border-border text-[11px] flex items-center gap-2">
                   <b>Your overrides</b><span className="text-muted-foreground">{overrides.length} (scoped to this judge + universe)</span>
-                  {overrides.length > 0 && <button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => setOverridesAll((prev) => ({ ...prev, [resultKey]: [] }))} data-testid="prk-overrides-clear">clear all</button>}
+                  {overrides.length > 0 && <Hinted id="prk-overrides-clear"><button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => setOverridesAll((prev) => ({ ...prev, [resultKey]: [] }))} data-testid="prk-overrides-clear">clear all</button></Hinted>}
                 </div>
                 <div className="max-h-[100px] overflow-auto">
                   {overrides.map((o, k) => (
                     <div key={k} className="flex items-center gap-2 px-2 py-0.5 text-[11px] font-mono border-b border-border/40" data-testid={`prk-override-${k}`}>
                       <span className="text-amber-400">✎</span> {o.dir === 1 ? `${o.a} ▸ ${o.b}` : `${o.b} ▸ ${o.a}`}
-                      <button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => removeOverride(o.a, o.b)}><X className="w-3 h-3" /></button>
+                      <Hinted id="prk-override-remove"><button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => removeOverride(o.a, o.b)} data-testid={`prk-override-remove-${k}`}><X className="w-3 h-3" /></button></Hinted>
                     </div>
                   ))}
                 </div>
@@ -1985,17 +1990,18 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   ? <>Ladder walk-forward: at each month-end over the trailing window, every rung ({ladderLabel(effLadder)}) is re-scored as-of that date (closed W / M bars only; the H rung cut at the session boundary), combined top-down under <b>every</b> rule and also scored alone, and each ranking is checked against the next 1M / 3M realised returns. The chosen rule's row also buckets forward pair returns by how the lower rungs lined up — the direct test of trading the highest timeframe's trend. Nothing here peeks.</>
                   : <>Walk-forward: at each {freqCal(cfg.freq).rebalance}-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next {freqCal(cfg.freq).horizons.map((h) => horizonLabel(h, cfg.freq)).join(" / ")} realised returns{cfg.freq === "hourly" ? " (60-minute bars: 35 ≈ 1 week, 147 ≈ 1 month)" : ""}. IC = Spearman(score, forward return). Q1−Q5 = mean forward log return of the top fifth minus the bottom fifth. Nothing here peeks.</>}
               </span>
-              <label className="flex items-center gap-1 text-muted-foreground">years
+              <Hinted id="prk-val-years"><label className="flex items-center gap-1 text-muted-foreground">years
                 <Input type="number" step="1" min={1} max={15} value={valYears} onChange={(e) => setValYears(Math.max(1, Math.min(15, +e.target.value || 5)))} className="h-7 w-14 text-xs" data-testid="prk-val-years" />
-              </label>
-              <label className="flex items-center gap-1 text-muted-foreground cursor-pointer">
+              </label></Hinted>
+              <Hinted id="prk-val-all"><label className="flex items-center gap-1 text-muted-foreground cursor-pointer">
                 <input type="checkbox" checked={valAll} onChange={(e) => setValAll(e.target.checked)} data-testid="prk-val-all" /> compare all presets ({cfg.basis === "close" ? "price" : "multiple"} basis)
-              </label>
+              </label></Hinted>
               {valBusy ? (
-                <Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={() => { valCancelRef.current = true; }} data-testid="prk-val-cancel"><Square className="w-3 h-3" /> Cancel {valProgress ? `(${valProgress.label} ${valProgress.done}/${valProgress.total})` : ""}</Button>
+                <Hinted id="prk-val-cancel"><Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={() => { valCancelRef.current = true; }} data-testid="prk-val-cancel"><Square className="w-3 h-3" /> Cancel {valProgress ? `(${valProgress.label} ${valProgress.done}/${valProgress.total})` : ""}</Button></Hinted>
               ) : (
-                <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} title={effLadder ? `Ladder: scores every rung as-of each month-end (closed bars only), combines under all three rules and each rung alone — ${effLadder.rungs.length + 2} rows` : undefined} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
+                <Hinted id="prk-val-run"><Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button></Hinted>
               )}
+              <HintExplainer id="prk-val-run" />
               <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll && !effLadder ? "all presets" : presetLabel}</b> · {effLadder ? <span data-testid="prk-val-ladder-label" title="Ladder validation: all three rules + each rung alone, month-end rebalances on the daily axis">{ladderLabel(effLadder)} ladder{ladderPresetLabel(effLadder) ? ` (${ladderPresetLabel(effLadder)})` : ""}</span> : FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
               {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
@@ -2107,7 +2113,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <span className="text-muted-foreground">walk-forward ridge (λ {f.lambda}) of {horizonLabel(wf.summaries[0].horizon, en.freq)} forward returns on the voters' as-of scores · {f.rows.toLocaleString()} name-dates over {f.dates} {freqCal(en.freq).rebalanceLabel} · fits on earlier dates only:</span>
                           <span className={`font-mono ${good ? "text-emerald-400" : "text-muted-foreground"}`} data-testid="prk-fit-oos">OOS IC {num2(f.oosIc)} (t {num2(f.oosT)}, {f.oosPeriods} periods)</span>
                           <span className="text-muted-foreground">· in-sample {num2(f.inIc)} · composite as run {num2(en.wf.summaries[0].meanIc)}</span>
-                          <Button size="sm" variant={good ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={apply} data-testid="prk-fit-apply" title="Replace the voters' weights / signs with the fitted proposal (becomes a Custom composite). A suggestion — read the OOS IC first.">Apply to composite</Button>
+                          <Hinted id="prk-fit-apply"><Button size="sm" variant={good ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={apply} data-testid="prk-fit-apply">Apply to composite</Button></Hinted>
                         </div>
                         <div className="flex flex-wrap gap-1 mt-1">
                           {proposed.map((p) => (
@@ -2195,28 +2201,29 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-2 flex-wrap">
                 {ladderR ? (
                   <span className="inline-flex rounded border border-border overflow-hidden" data-testid="prk-calls-view">
-                    <button className={`px-2 h-6 ${callsView === "calls" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => setCallsView("calls")} data-testid="prk-calls-view-calls" title="Strongest combined calls, with each rung's verdict and the alignment badge">Strongest calls</button>
-                    <button className={`px-2 h-6 border-l border-border ${callsView === "pullbacks" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => setCallsView("pullbacks")} data-testid="prk-calls-view-pullbacks" title={`Entry list: the top rung (${FREQ_LABEL[result.rungs![0].freq]}) is decided and the lowest rung (${FREQ_LABEL[result.rungs![ladderR - 1].freq]}) currently opposes it — trade the higher-timeframe trend on the lower-timeframe pullback`}>Pullbacks{pullbackRows.length ? ` (${pullbackRows.length})` : ""}</button>
+                    <Hinted id="prk-calls-view-calls"><button className={`px-2 h-6 ${callsView === "calls" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => setCallsView("calls")} data-testid="prk-calls-view-calls">Strongest calls</button></Hinted>
+                    <Hinted id="prk-calls-view-pullbacks"><button className={`px-2 h-6 border-l border-border ${callsView === "pullbacks" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => setCallsView("pullbacks")} data-testid="prk-calls-view-pullbacks">Pullbacks{pullbackRows.length ? ` (${pullbackRows.length})` : ""}</button></Hinted>
                   </span>
                 ) : <b>Strongest calls</b>}
-                {callsView === "calls" && <label className="flex items-center gap-1 text-muted-foreground">min |s| <Input type="number" step="0.05" min={0} max={1} value={callMin} onChange={(e) => setCallMin(+e.target.value || 0)} className="h-6 w-16 text-[11px]" data-testid="prk-call-min" /></label>}
-                <label className="flex items-center gap-1 text-muted-foreground">top <Input type="number" step="10" min={1} value={callMax} onChange={(e) => setCallMax(Math.max(1, +e.target.value || 1))} className="h-6 w-16 text-[11px]" data-testid="prk-call-max" /></label>
+                {callsView === "calls" && <Hinted id="prk-call-min"><label className="flex items-center gap-1 text-muted-foreground">min |s| <Input type="number" step="0.05" min={0} max={1} value={callMin} onChange={(e) => setCallMin(+e.target.value || 0)} className="h-6 w-16 text-[11px]" data-testid="prk-call-min" /></label></Hinted>}
+                <Hinted id="prk-call-max"><label className="flex items-center gap-1 text-muted-foreground">top <Input type="number" step="10" min={1} value={callMax} onChange={(e) => setCallMax(Math.max(1, +e.target.value || 1))} className="h-6 w-16 text-[11px]" data-testid="prk-call-max" /></label></Hinted>
                 {ladderR > 0 && callsView === "calls" && (
-                  <label className="flex items-center gap-1 text-muted-foreground" title={`Keep calls whose rungs agree with the top rung at least this many times (of ${ladderR}); default ${ladderR - 1} = at most one dissenter`}>min aligned
-                    <select value={effMinAlign} onChange={(e) => setCallMinAlign(+e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-calls-min-align">
-                      {Array.from({ length: ladderR + 1 }, (_, a) => <option key={a} value={a}>{a}/{ladderR}</option>)}
-                    </select>
-                  </label>
+                  <>
+                    <Hinted id="prk-calls-min-align"><label className="flex items-center gap-1 text-muted-foreground">min aligned
+                      <select value={effMinAlign} onChange={(e) => setCallMinAlign(+e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-calls-min-align">
+                        {Array.from({ length: ladderR + 1 }, (_, a) => <option key={a} value={a}>{a}/{ladderR}</option>)}
+                      </select>
+                    </label></Hinted>
+                    <HintExplainer id="prk-align-head" />
+                  </>
                 )}
                 <span className="text-muted-foreground" data-testid="prk-calls-count">{callsView === "pullbacks" ? `${pullbackRows.length} pullbacks` : `${callRows.length} calls`}</span>
-                <Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length} data-testid="prk-send-wr"
-                  title={result.groups ? `Create one new Weekly Ranks list per ${tax.label((result.pairing as { level: string }).level)} group (its order + contradiction-free calls as pins)` : "Create a new Weekly Ranks list seeded with this order and these calls as pins"}>
+                <Hinted id="prk-send-wr" span><Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length} data-testid="prk-send-wr">
                   <Trophy className="w-3 h-3" /> Send to Weekly Ranks{result.groups ? ` (${result.groups.length} lists)` : ""}
-                </Button>
-                <Button
+                </Button></Hinted>
+                <Hinted id="prk-open-wall"><Button
                   size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1"
                   disabled={!result || !derived}
-                  title={result.groups ? "Create one Chart Wall per group, each in its ranked order" : "Create a Chart Wall in this ranked order"}
                   onClick={() => {
                     if (!result || !derived) return;
                     if (result.groups) { for (const g of result.groups) createWallFromTickers(`Pair Rank · ${result.presetLabel} · ${g.label}`, groupOrder(g.label)); }
@@ -2226,17 +2233,15 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   data-testid="prk-open-wall"
                 >
                   <WallIcon className="w-3 h-3" /> Wall
-                </Button>
+                </Button></Hinted>
                 {pooledOrderIdx && (
                   <>
-                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => { const imp = pooledImport(); if (imp) stashWeeklyRanksImport(imp); }} disabled={!callRows.length} data-testid="prk-send-wr-pooled"
-                      title={`ONE Weekly Ranks list in the pooled individual order (by percentile within ${pooledLevelLabel}), intra-group calls as pins`}>
+                    <Hinted id="prk-send-wr-pooled"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => { const imp = pooledImport(); if (imp) stashWeeklyRanksImport(imp); }} disabled={!callRows.length} data-testid="prk-send-wr-pooled">
                       <Trophy className="w-3 h-3" /> Pooled list
-                    </Button>
-                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => { if (!result || !pooledOrderIdx) return; createWallFromTickers(`Pair Rank · ${result.presetLabel} · pooled within ${pooledLevelLabel}`, pooledOrderIdx.map((i) => result.legs[i])); window.location.hash = "#/walls"; }} data-testid="prk-wall-pooled"
-                      title="One Chart Wall in the pooled individual order">
+                    </Button></Hinted>
+                    <Hinted id="prk-wall-pooled"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => { if (!result || !pooledOrderIdx) return; createWallFromTickers(`Pair Rank · ${result.presetLabel} · pooled within ${pooledLevelLabel}`, pooledOrderIdx.map((i) => result.legs[i])); window.location.hash = "#/walls"; }} data-testid="prk-wall-pooled">
                       <WallIcon className="w-3 h-3" /> Pooled wall
-                    </Button>
+                    </Button></Hinted>
                   </>
                 )}
               </div>
@@ -2254,7 +2259,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <span className="text-muted-foreground w-6 text-right">{k + 1}.</span>
                           <button className="hover:underline" onClick={() => setDetail({ a: result.legs[c.i], b: result.legs[c.j] })}>{result.legs[c.i]} ▸ {result.legs[c.j]}</button>
                           <RungBars reads={rr.reads} tau={cfg.tau} />
-                          <span className="text-amber-400" data-testid={`prk-pullback-align-${k}`}>{rr.align}/{ladderR} pullback</span>
+                          <Hinted id="prk-pullback-align"><span className="text-amber-400" data-testid={`prk-pullback-align-${k}`}>{rr.align}/{ladderR} pullback</span></Hinted>
                           {result.groups && <span className="text-muted-foreground truncate max-w-[160px]" title={derived.groupOfIdx[c.i]}>{derived.groupOfIdx[c.i]}</span>}
                           <span className="text-muted-foreground ml-auto">#{derived.groupRank[c.i]} / #{derived.groupRank[c.j]}</span>
                         </div>
@@ -2271,10 +2276,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       <span className="text-muted-foreground">conf {Math.round(matrix.conf[c.i * result.n + c.j] * 100)}%</span>
                       {rr && <RungBars reads={rr.reads} tau={cfg.tau} />}
                       {rr && (
-                        <span className={rr.align >= ladderR ? "text-emerald-400" : rr.pullback ? "text-amber-400" : rr.align >= ladderR - 1 ? "" : "text-muted-foreground"} data-testid={`prk-call-align-${k}`}
-                          title={rr.pullback ? "Lowest rung currently opposes the top rung (pullback)" : `${rr.align} of ${ladderR} rungs agree with the top rung`}>
+                        <Hinted id="prk-call-align" hint={{ does: rr.pullback ? `${rr.align} of ${ladderR} rungs agree with the top rung; the lowest rung currently opposes it (pullback).` : `${rr.align} of ${ladderR} rungs agree with the top rung's direction.`, read: PRK_HINTS["prk-call-align"].does, note: PRK_HINTS["prk-call-align"].note }}><span className={rr.align >= ladderR ? "text-emerald-400" : rr.pullback ? "text-amber-400" : rr.align >= ladderR - 1 ? "" : "text-muted-foreground"} data-testid={`prk-call-align-${k}`}>
                           {rr.align}/{ladderR}{rr.pullback ? " pullback" : ""}
-                        </span>
+                        </span></Hinted>
                       )}
                       {result.groups && <span className="text-muted-foreground truncate max-w-[160px]" title={derived.groupOfIdx[c.i]}>{derived.groupOfIdx[c.i]}</span>}
                       <span className="text-muted-foreground ml-auto">#{derived.groupRank[c.i]} / #{derived.groupRank[c.j]}</span>
@@ -2286,10 +2290,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             <div className="border border-border rounded flex flex-col min-h-0" data-testid="prk-wr-compare">
               <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-2">
                 <GitCompareArrows className="w-3 h-3" /><b>Compare with a Weekly Ranks list</b>
-                <select value={compareWr} onChange={(e) => setCompareWr(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto max-w-[200px]" data-testid="prk-wr-select">
+                <Hinted id="prk-wr-select"><select value={compareWr} onChange={(e) => setCompareWr(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto max-w-[200px]" data-testid="prk-wr-select">
                   <option value="">— pick a list —</option>
                   {wrLists.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.order.length})</option>)}
-                </select>
+                </select></Hinted>
               </div>
               {wrCompare ? (
                 <div className="text-[11px]">
@@ -2348,14 +2352,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               </>
             )}
             <div className="ml-auto flex items-center gap-1">
-              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setDetail({ a: detail.b, b: detail.a })} title="Flip numerator/denominator" data-testid="prk-detail-swap"><Repeat className="w-3 h-3" /></Button>
-              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOverride(detail.a, detail.b, 1)} title={`Override verdict: ${detail.a} over ${detail.b}`} data-testid="prk-detail-trust-a">Trust {detail.a} ▸ {detail.b}</Button>
-              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOverride(detail.b, detail.a, 1)} title={`Override verdict: ${detail.b} over ${detail.a}`} data-testid="prk-detail-trust-b">Trust {detail.b} ▸ {detail.a}</Button>
+              <Hinted id="prk-detail-swap"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setDetail({ a: detail.b, b: detail.a })} data-testid="prk-detail-swap"><Repeat className="w-3 h-3" /></Button></Hinted>
+              <Hinted id="prk-detail-trust-a" hint={{ does: `Override the verdict to ${detail.a} ▸ ${detail.b}; the ranking and Logic Check use the override until removed.` }}><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOverride(detail.a, detail.b, 1)} data-testid="prk-detail-trust-a">Trust {detail.a} ▸ {detail.b}</Button></Hinted>
+              <Hinted id="prk-detail-trust-b" hint={{ does: `Override the verdict to ${detail.b} ▸ ${detail.a}; the ranking and Logic Check use the override until removed.` }}><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOverride(detail.b, detail.a, 1)} data-testid="prk-detail-trust-b">Trust {detail.b} ▸ {detail.a}</Button></Hinted>
               {overrides.some((o) => (o.a === detail.a && o.b === detail.b) || (o.a === detail.b && o.b === detail.a)) && (
-                <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-amber-400" onClick={() => removeOverride(detail.a, detail.b)} data-testid="prk-detail-unoverride">Remove override</Button>
+                <Hinted id="prk-detail-unoverride"><Button size="sm" variant="outline" className="h-7 px-2 text-xs text-amber-400" onClick={() => removeOverride(detail.a, detail.b)} data-testid="prk-detail-unoverride">Remove override</Button></Hinted>
               )}
-              <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={() => navigateToPairs(detail.a, detail.b)} data-testid="prk-detail-open-pairs"><ExternalLink className="w-3 h-3" /> Open in Pairs</Button>
-              <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setDetail(null)} data-testid="prk-detail-close"><X className="w-4 h-4" /></Button>
+              <Hinted id="prk-detail-open-pairs"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={() => navigateToPairs(detail.a, detail.b)} data-testid="prk-detail-open-pairs"><ExternalLink className="w-3 h-3" /> Open in Pairs</Button></Hinted>
+              <Hinted id="prk-detail-close"><Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setDetail(null)} data-testid="prk-detail-close"><X className="w-4 h-4" /></Button></Hinted>
             </div>
           </div>
           {detailVerdict && (
