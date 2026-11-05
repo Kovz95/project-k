@@ -117,7 +117,9 @@ if (rich.length) {
     if (!studyBtn) fail('panel study button missing');
     else {
       await studyBtn.click();
-      await sleep(1500);
+      // The Study family is a lazy chunk and auto-runs on arrival; give prod time to paint.
+      await page.waitForFunction(() => /[+−]\d(\.\d)?–\d(\.\d)?σ 1d \(\d+d\)/.test(document.body.innerText), { timeout: 30000 }).catch(() => {});
+      await page.waitForSelector(sel('input-sigma-max'), { timeout: 15000 }).catch(() => {});
       const label = await page.evaluate(() => document.body.innerText.match(/[+−]\d(\.\d)?–\d(\.\d)?σ 1d \(\d+d\)/)?.[0] || '');
       log('study condition label:', label || '(not found)');
       if (!label) fail('study did not show a band condition label');

@@ -47,9 +47,20 @@ for (const route of ROUTES) {
   const onErr = (e) => errors.push('PAGEERROR: ' + String(e).slice(0, 200));
   page.on('pageerror', onErr);
   try {
+    // Hash routes don't reload the SPA, so a plain goto leaves the previous page's DOM
+    // up until the lazy chunk arrives; reload to start every route from a clean app.
     await page.goto(`${BASE}/#/${route}`, { waitUntil: 'networkidle2', timeout: 120000 });
+    await page.reload({ waitUntil: 'networkidle2', timeout: 120000 });
   } catch (e) { fail(`${route}: navigation failed: ${String(e).slice(0, 120)}`); page.off('pageerror', onErr); continue; }
-  await sleep(1500);
+  // Wait until the page has settled: the count of visible interactive elements is
+  // unchanged across three consecutive half-second polls (prod data loads are slow).
+  await page.waitForFunction(() => {
+    const count = [...document.querySelectorAll('button, select, input, th')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length;
+    const w = window; const h = w.__hintProbe || (w.__hintProbe = { last: -1, stable: 0 });
+    if (count === h.last) h.stable++; else { h.last = count; h.stable = 0; }
+    return count > 10 && h.stable >= 3;
+  }, { timeout: 90000, polling: 500 }).catch(() => log(`   ${route}: DOM did not settle within 90 s (continuing)`));
+  await sleep(500);
   if (route === 'pair-rank') {
     await page.waitForSelector('[data-testid="prk-root"]', { timeout: 60000 }).catch(() => {});
     await page.click('[data-testid="prk-mode-ladder"]').catch(() => {});
