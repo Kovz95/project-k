@@ -34,6 +34,11 @@ func TestConvergeFamilyResolves(t *testing.T) {
 		"bars_to_cross(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 5 and gap(fisher(9), fisher(9, type='trigger'))[-1] > 0",
 		"bars_to_cross(Close, 100, 3)[-1] >= 0",
 		"gap_pct(Close, sma(200))[-1] >= -2 and gap_pct(Close, sma(200))[-1] <= 2",
+		"relative_gap(Close, sma(200), 3)[-1] <= 0.2 and gap(Close, sma(200))[-1] < 0",
+		"relative_gap(rsi(14), 30, 3)[-1] <= 0.2",
+		"relative_gap(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 0.2",
+		"relative_gap(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6), 3)[-1] <= 0.2",
+		"(Close[-1] > donchian_upper(20, 1)[-1]) and (Close[-2] <= donchian_upper(20, 1)[-2])",
 	}
 	for _, e := range exprs {
 		if _, err := eval.EvalCondition(data, e, nil); err != nil {
@@ -120,6 +125,27 @@ func TestConvergePaneAndLabel(t *testing.T) {
 	for _, want := range []string{"bars_to_cross(Close, sma(200), 3)", "bars_to_cross(Close, sma(50), 3)", "gap_pct(Close, sma(200))"} {
 		if !labels[want] {
 			t.Fatalf("label %q missing; got %v", want, labels)
+		}
+	}
+}
+
+func TestRelativeGapPositionalRemap(t *testing.T) {
+	op, err := ParseOperand("relative_gap(Close, sma(200), 4, 50)[-1]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := op.Params["b"].(*Operand); !ok {
+		t.Fatalf("b should be a nested operand: %v", op.Params)
+	}
+	if l := op.Params["length"]; l != 4 && l != 4.0 {
+		t.Fatalf("length = %v (%T), want 4", l, l)
+	}
+	if v := op.Params["typical"]; v != 50 && v != 50.0 {
+		t.Fatalf("typical = %v (%T), want 50", v, v)
+	}
+	for _, k := range []string{"period", "_pos_1", "_pos_2", "_pos_3"} {
+		if _, ok := op.Params[k]; ok {
+			t.Fatalf("%s left behind: %v", k, op.Params)
 		}
 	}
 }

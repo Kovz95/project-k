@@ -720,8 +720,13 @@ func remapPositionalParams(op *Operand) {
 			op.Params["b"] = v
 			delete(op.Params, "_pos_1")
 		}
-	case "converging", "bars_to_cross":
+	case "converging", "bars_to_cross", "relative_gap":
 		// converge(a, b, length): two operands then the window length.
+		// relative_gap also takes a fourth positional, the typical-gap span.
+		if v, ok := op.Params["_pos_3"]; ok {
+			op.Params["typical"] = v
+			delete(op.Params, "_pos_3")
+		}
 		if v, ok := op.Params["period"]; ok {
 			op.Params["a"] = v
 			delete(op.Params, "period")

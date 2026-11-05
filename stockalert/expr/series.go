@@ -173,7 +173,7 @@ func PaneFor(name string) (pane string, overlay bool) {
 	switch {
 	case n == "converging", n == "bars_to_cross": // convergence family: bars / 0-1 pulse
 		return "converge", false
-	case n == "gap", n == "gap_pct": // signed distance between two operands
+	case n == "gap", n == "gap_pct", n == "relative_gap": // distance between two operands
 		return "gap", false
 	case strings.HasPrefix(n, "macd_sr_"): // dist / count / pulse series (support & resistance are overlays)
 		return "macd_sr", false

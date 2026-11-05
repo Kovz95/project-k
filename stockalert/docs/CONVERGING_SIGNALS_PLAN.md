@@ -1,6 +1,6 @@
 # Plan: "Converging" signals across the indicator families (alert app)
 
-_Drafted 2026-11-05 on `main` (HEAD c9a3cb1). Status: **P0 engine + P1 generic category + Tier A presets shipped 2026-11-05 (49954d7, 4d8b763); Tier B presets shipped 2026-11-05 (b0eac6d); Tier C backtested 2026-11-05, no presets built. **§8d corrects the §8, §8b and §8c comparisons against the distance rule; read it first.**_
+_Drafted 2026-11-05 on `main` (HEAD c9a3cb1). Status: **P0 engine + P1 generic category + Tier A presets shipped 2026-11-05 (49954d7, 4d8b763); Tier B presets shipped 2026-11-05 (b0eac6d); Tier C backtested 2026-11-05, no presets built. **§8d corrects the §8, §8b and §8c comparisons against the distance rule; §8e records what shipped instead. Read those first.**_
 _Scope: alert app only (Go `indicator/` + `expr/`, Next.js builder/scanner). The viz app is out of scope._
 
 ## 0. Ask (user's words)
@@ -403,5 +403,45 @@ repeat this and has not been run.
 
 **Separate bug found.** `donchian_upper` / `donchian_lower` include the current bar, so at the default
 offset 0 `Close > donchian_upper(...)` cannot be true on clean data: 52 crossings in 1.5M bars. The
-Donchian price-vs-channel and breakout signals in `types.ts` use that form. Not fixed here.
+Donchian price-vs-channel and breakout signals in `types.ts` used that form. Fixed in §8e.
 
+### 8e. `relative_gap`, preset changes, Donchian fix (2026-11-05)
+
+Script: `research/converge-bars-to-cross/approach/`; tables: `results-relative-gap.md`.
+
+**Signal.** `relative_gap(a, b, n, typical)` is `|gap|` over the pair's own EMA of past `|gap|`
+(100 bars), NaN for n bars after a sign change. It is scale-free, so one default works across
+pairs and tickers.
+
+**Rule, fixed before the run.** Choose one threshold on even tickers, first half of bars: best median
+gain over random among thresholds firing on at least 3% of bars. Score on odd tickers, second half.
+Pass at H = 3 needs lift >= 1.5x, +5 points over random, and precision at the shipped forecast's
+signal count (`bars_to_cross <= 5`) no worse than the forecast. Result: T = 0.20.
+
+| pair | fires | precision | random | lift | edge vs forecast, same count | result |
+|---|---|---|---|---|---|---|
+| Close vs SMA(200) | 3.8% | 47.9% | 8.2% | 5.85x | +7.1 | pass |
+| Close vs SMA(50) | 4.7% | 58.5% | 16.8% | 3.47x | +7.9 | pass |
+| Close vs EMA(20) | 4.4% | 62.8% | 30.3% | 2.07x | +7.1 | pass |
+| Close to MACD S/R support (break) | 3.4% | 57.3% | 8.2% | 7.00x | +5.7 | pass |
+| Close to MACD S/R resistance (break) | 4.1% | 60.8% | 10.9% | 5.58x | +6.0 | pass |
+| Close vs Kijun | 4.1% | 62.7% | 22.7% | 2.76x | +6.1 | pass |
+| Close vs SuperTrend line | 3.5% | 55.1% | 8.6% | 6.42x | +4.9 | pass |
+| Close vs SAR | 2.6% | 82.1% | 26.2% | 3.14x | +4.2 | pass |
+| Fisher vs trigger | 3.1% | 79.7% | 50.3% | 1.58x | +3.5 | pass |
+| %K vs %D | 4.5% | 89.3% | 69.5% | 1.28x | -1.9 | fail |
+| MACD line vs signal | 5.9% | 74.0% | 22.1% | 3.35x | -0.8 | forecast stays |
+| Tenkan vs Kijun | 5.9% | 49.5% | 11.1% | 4.44x | -2.4 | forecast stays |
+
+Precision means the cross or level break follows within 3 bars. It measures proximity, not a trading
+edge: nothing here tests returns after the signal. Truncated history is safe: on Close vs SMA(200),
+275 loaded bars (scanner) agree with full history on 99.4% of fires, and 520 bars (alerts) on 100%.
+
+**Presets.** Moved to `relative_gap`: MA, MACD S/R approaching support/resistance, Ichimoku approaching
+Kijun, SuperTrend, SAR, Fisher. Unchanged on `bars_to_cross`: MACD, MACD S/R flip, Tenkan/Kijun, and
+the generic `converging_*` entries, which gain `approaching_*` distance siblings. Removed: Stochastic.
+Price approaching a fixed level is untested and unchanged. Saved alerts store their expression string,
+and `bars_to_cross` stays in the engine, so existing alerts keep evaluating as saved.
+
+**Donchian.** Price-vs-channel and breakout presets at offset 0 now compare against the prior bar's
+channel, `donchian_upper(20, 1)`. Saved alerts keep the old string and stay dead until recreated.
