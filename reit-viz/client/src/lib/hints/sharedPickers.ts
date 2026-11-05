@@ -20,6 +20,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/ClassificationFilters.tsx",
     "client/src/components/ClassificationFiltersWithSource.tsx",
     "client/src/lib/usePairComboPicker.tsx",
+    "client/src/components/PairLegSetEditor.tsx",
     "client/src/lib/useFrequency.ts",
     "client/src/lib/useOptimizerClassFilter.ts",
     "client/src/lib/useGeoFilter.tsx",

@@ -52,7 +52,7 @@ export const SIGMA_HINTS: HintCatalog = {
   "sigma-analog-busy": { does: "Past moves are being computed for the rows that have a σ-move; results fill in as each batch returns." },
   "sigma-study": {
     does: "Open the full Event Study for this move: same band (or floor), direction and σ window, auto-run, with distributions, the average path and a 60-day horizon.",
-    note: "The study cannot exclude earnings days; the Past-moves columns can.",
+    note: "A pair row opens the study on the A/B ratio. The study cannot exclude earnings days; the Past-moves columns can.",
   },
   "sigma-analog-panel-study": { does: "Open the full Event Study with this panel's band, direction and window." },
 };

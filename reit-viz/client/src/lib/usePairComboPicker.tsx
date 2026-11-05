@@ -4,10 +4,7 @@
 // {tickerA, tickerB}); both spellings are populated.
 
 import React, { useState, useCallback, useEffect, useMemo } from "react";
-import { X } from "lucide-react";
-import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
-import { Hinted } from "@/components/Hinted";
-import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
+import { PairLegSetEditor } from "@/components/PairLegSetEditor";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 export interface TickerPair {
@@ -78,8 +75,6 @@ export function usePairComboPicker(
   const [legs, setLegs] = useState<string[]>(() => loadStoredLegs(storageKey));
   // Explicit pairs added via addPair()/hydrate() take precedence over combos.
   const [manualPairs, setManualPairs] = useState<TickerPair[]>([]);
-  // Remount key for the add-leg picker so its input clears after each add.
-  const [pickerEpoch, setPickerEpoch] = useState(0);
 
   useEffect(() => {
     if (!storageKey) return;
@@ -94,7 +89,6 @@ export function usePairComboPicker(
     setLegs((prev) =>
       prev.includes(t) || prev.length >= MAX_LEGS ? prev : [...prev, t]
     );
-    setPickerEpoch((e) => e + 1);
   }, []);
 
   const removeLeg = useCallback((t: string) => {
@@ -180,67 +174,19 @@ export function usePairComboPicker(
   const ui = useMemo(() => {
     if (!active) return null;
     return (
-      <div className="flex flex-col gap-1.5" data-testid={`${testPrefix}-picker`}>
-        <div className="flex items-end gap-2 flex-wrap">
-          {/* The box's hover hint is the leg-set wording, not the generic ticker search
-              (test-hints marker: <Hinted id="shared-pair-combo-add-leg">). */}
-          <UnifiedTickerPicker
-            key={pickerEpoch}
-            tickers={pickerTickers}
-            value=""
-            onChange={addLeg}
-            label="Add leg"
-            placeholder="Add ticker to leg set…"
-            hint={SHARED_PICKER_HINTS["shared-pair-combo-add-leg"]}
-          />
-          {legs.length > 0 && (
-            <Hinted id="shared-pair-combo-clear-legs">
-            <button
-              onClick={clearLegs}
-              className="text-[10px] font-mono px-2 py-1 border border-border rounded text-muted-foreground hover:text-foreground hover:bg-accent"
-              data-testid={`${testPrefix}-clear-legs`}
-            >
-              Clear
-            </button>
-            </Hinted>
-          )}
-          <span className="text-[10px] text-muted-foreground font-mono pb-1">
-            {legs.length} leg{legs.length === 1 ? "" : "s"} →{" "}
-            {cappedPairCount} pair{cappedPairCount === 1 ? "" : "s"}
-            {capped ? " (capped)" : ""}
-            {legs.length >= MAX_LEGS ? ` · max ${MAX_LEGS} legs` : ""}
-          </span>
-        </div>
-        {legs.length > 0 && (
-          <div className="flex items-center gap-1 flex-wrap">
-            {legs.map((t) => (
-              <span
-                key={t}
-                className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300"
-                data-testid={`${testPrefix}-leg-${t}`}
-              >
-                {t}
-                <Hinted id="shared-pair-combo-leg-remove" hint={{ ...SHARED_PICKER_HINTS["shared-pair-combo-leg-remove"], read: `Removes ${t} and its ${Math.max(0, legs.length - 1)} pair(s).` }}>
-                <button
-                  onClick={() => removeLeg(t)}
-                  className="hover:text-foreground"
-                  data-testid={`${testPrefix}-leg-remove-${t}`}
-                >
-                  <X className="w-2.5 h-2.5" />
-                </button>
-                </Hinted>
-              </span>
-            ))}
-          </div>
-        )}
-        {legs.length === 1 && (
-          <span className="text-[10px] font-mono text-muted-foreground/70">
-            Add at least 2 legs to form pairs.
-          </span>
-        )}
-      </div>
+      <PairLegSetEditor
+        tickers={pickerTickers}
+        legs={legs}
+        pairCount={cappedPairCount}
+        capped={capped}
+        maxLegs={MAX_LEGS}
+        onAddLeg={addLeg}
+        onRemoveLeg={removeLeg}
+        onClear={clearLegs}
+        testPrefix={testPrefix}
+      />
     );
-  }, [active, testPrefix, pickerEpoch, pickerTickers, addLeg, clearLegs, legs, cappedPairCount, capped, removeLeg]);
+  }, [active, testPrefix, pickerTickers, addLeg, clearLegs, legs, cappedPairCount, capped, removeLeg]);
 
   // Stable return identity: only changes when its contents actually change.
   return useMemo(

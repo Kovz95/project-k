@@ -34,6 +34,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AddPairControl } from "@/components/AddPairControl";
+import { usePairSet } from "@/lib/usePairSet";
+import { splitPairKey } from "@/lib/wallPairs";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -757,7 +759,7 @@ function SigmaHistogram({
 
 export default function SigmaFamily({ onOpenStudy }: {
   /** Open a preconfigured, auto-run Event Study for this row's move (wired by the Event Lab shell). */
-  onOpenStudy?: (p: { ticker: string; sigma: number; sigmaMax?: number; direction: "up" | "down" | "either"; sigmaWindow: number }) => void;
+  onOpenStudy?: (p: { ticker: string; tickerB?: string; sigma: number; sigmaMax?: number; direction: "up" | "down" | "either"; sigmaWindow: number }) => void;
 }) {
   const { filteredTickersList: tickerList } = useAppContext();
   const { setLastQuoteFetchedAt } = useAppStatus();
@@ -912,30 +914,16 @@ export default function SigmaFamily({ onOpenStudy }: {
   // /api/yahoo-prices, inner-joined on date, ratio piped through the exact same
   // σ/percentile math as any other row. Live + Period modes only (earnings mode
   // needs workbook earnings-date events, which a ratio doesn't have).
-  const [customPairs, setCustomPairs] = React.useState<string[]>(() => {
-    try {
-      const s = localStorage.getItem("sigma-custom-pairs-v1");
-      if (s) {
-        const p = JSON.parse(s);
-        if (Array.isArray(p)) return p.filter((t): t is string => typeof t === "string" && !!t);
-      }
-    } catch {}
-    return [];
-  });
-  React.useEffect(() => {
-    try { localStorage.setItem("sigma-custom-pairs-v1", JSON.stringify(customPairs)); } catch {}
-  }, [customPairs]);
+  const pairSet = usePairSet("event-lab:sigma", "sigma-custom-pairs-v1");
+  const { hydrate: hydratePairSet } = pairSet;
+  const customPairs = pairSet.pairs;
+  const pairLegSetRef = React.useRef<ReadonlySet<string>>(new Set());
+  pairLegSetRef.current = new Set(pairSet.legs);
+  const splitPair = React.useCallback((key: string): string[] => splitPairKey(key, pairLegSetRef.current) ?? [], []);
   // Leg histories cached separately from customHistoryCache so removing a
-  // custom ticker never evicts a pair leg (and vice versa).
-  const pairLegHistoryCache = React.useRef<Map<string, { dates: string[]; closes: number[] }>>(new Map());
-  // Legs arrive validated + uppercased from AddPairControl.
-  const addCustomPair = React.useCallback((a: string, b: string) => {
-    const key = `${a}/${b}`;
-    setCustomPairs((prev) => (prev.includes(key) ? prev : [...prev, key]));
-  }, []);
-  const removeCustomPair = React.useCallback((p: string) => {
-    setCustomPairs((prev) => prev.filter((x) => x !== p));
-  }, []);
+  // custom ticker never evicts a pair leg (and vice versa). Promises, so pairs
+  // sharing a leg share one request.
+  const pairLegHistoryCache = React.useRef<Map<string, Promise<{ dates: string[]; closes: number[] }>>>(new Map());
 
   // Per-ticker distribution: selected ticker + its own lookback (persisted)
   const [selectedTicker, setSelectedTicker] = React.useState<string | null>(() => {
@@ -1182,15 +1170,16 @@ export default function SigmaFamily({ onOpenStudy }: {
         customPairs
           .filter((p, i, a) => p && !have.has(p) && a.indexOf(p) === i)
           .map(async (pair) => {
-            const [legA, legB] = pair.split("/");
+            const [legA, legB] = splitPair(pair);
             if (!legA || !legB) { failed.push(pair); return; }
             try {
               const [histA, histB] = await Promise.all(
                 [legA, legB].map(async (leg) => {
                   let h = pairLegHistoryCache.current.get(leg);
                   if (!h) {
-                    h = await fetchYahooPrices(leg);
+                    h = fetchYahooPrices(leg);
                     pairLegHistoryCache.current.set(leg, h);
+                    h.catch(() => pairLegHistoryCache.current.delete(leg)); // a failed fetch must not stick
                   }
                   return h;
                 }),
@@ -1282,7 +1271,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       const symbolSet = new Set<string>();
       for (const r of liveRows) {
         if (r.ticker.includes("/")) {
-          for (const leg of r.ticker.split("/")) if (leg) symbolSet.add(leg);
+          for (const leg of splitPair(r.ticker)) if (leg) symbolSet.add(leg);
         } else {
           symbolSet.add(r.ticker);
         }
@@ -1296,7 +1285,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       // Inject synthetic pair quotes; if either leg lacks a usable quote the
       // pair row simply stays history-only (same as custom tickers w/o quotes).
       for (const pair of pairRowTickers) {
-        const [legA, legB] = pair.split("/");
+        const [legA, legB] = splitPair(pair);
         const qa = quoteMap.get(legA);
         const qb = quoteMap.get(legB);
         if (!qa || !qb) continue;
@@ -1789,6 +1778,12 @@ export default function SigmaFamily({ onOpenStudy }: {
   // On-page filters, Period rows, and distribution data
   // ---------------------------------------------------------------------------
 
+  // The filtered names offered as legs ("Legs from scope"), without the pinned extras.
+  const scopeNames = React.useMemo(() => {
+    const r = geo.filterByGeo(applyClassFilters(tickerList as any[], classFilters, "", manualTickers) as any[]) as any[];
+    return r.filter((t) => basketScope.inScope(t.ticker)).map((t) => t.ticker as string);
+  }, [tickerList, classFilters, manualTickers, geo.filterByGeo, basketScope.inScope]);
+
   // Working subset (classification + geo + manual pins) — the tickers that show
   // in every mode. Applied to already-built rows so filter changes are instant.
   const allowedTickers = React.useMemo(() => {
@@ -1905,7 +1900,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     basketId: basketScope.basketId,
-    customTickers, customPairs,
+    customTickers, customPairs: pairSet.state,
     selectedTicker, distLookback, showDistributions,
     showIndices, activeIndexGroups,
     earningsYears, liveSort, earningsSort,
@@ -1915,7 +1910,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     earningsColFilters: earningsCf.filters,
     analogCfg,
   }), [mode, freq, lookbackDays, horizonN, periodWindow, classFilters, manualTickers, geo.state.nations, geo.state.exchanges,
-    basketScope.basketId, customTickers, customPairs, selectedTicker, distLookback, showDistributions, showIndices,
+    basketScope.basketId, customTickers, pairSet.state, selectedTicker, distLookback, showDistributions, showIndices,
     activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters, analogCfg]);
   const { setNations: setSigmaGeoNations, setExchanges: setSigmaGeoExchanges } = geo;
   const { setBasketId: setSigmaBasketId } = basketScope;
@@ -1935,7 +1930,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     if (Array.isArray(s.geoExchanges)) setSigmaGeoExchanges(new Set(s.geoExchanges));
     if (typeof s.basketId === "string") setSigmaBasketId(s.basketId);
     const ct = strArr(s.customTickers); if (ct) setCustomTickers(ct);
-    const cp = strArr(s.customPairs); if (cp) setCustomPairs(cp);
+    if (s.customPairs !== undefined) hydratePairSet(s.customPairs);
     if (s.selectedTicker === null || typeof s.selectedTicker === "string") setSelectedTicker(s.selectedTicker || null);
     if (num(s.distLookback) && s.distLookback >= 20) setDistLookback(s.distLookback);
     if (typeof s.showDistributions === "boolean") setShowDistributions(s.showDistributions);
@@ -2049,8 +2044,10 @@ export default function SigmaFamily({ onOpenStudy }: {
   const openStudyFor = React.useCallback((row: LiveRow) => {
     if (!onOpenStudy || row.sigmaMove == null) return;
     const { lo, hi } = analogBand(row.sigmaMove, { match: analogCfg.match, bandWidth: DEFAULT_ANALOG_QUERY.bandWidth });
+    const pairLegs = row.ticker.includes("/") ? splitPair(row.ticker) : null;
     onOpenStudy({
-      ticker: row.ticker,
+      ticker: pairLegs ? pairLegs[0] : row.ticker,
+      tickerB: pairLegs ? pairLegs[1] : undefined,
       sigma: lo,
       sigmaMax: hi ?? undefined,
       direction: analogCfg.direction === "either" ? "either" : (row.sigmaMove >= 0 ? "up" : "down"),
@@ -2601,9 +2598,9 @@ export default function SigmaFamily({ onOpenStudy }: {
           {!isEarningsMode && (
             <AddPairControl
               tickers={tickerList as any[]}
-              onAdd={addCustomPair}
-              existing={customPairs}
-              onRemove={removeCustomPair}
+              set={pairSet}
+              basketScope={basketScope}
+              scopeTickers={scopeNames}
               testIdPrefix="sigma-pair"
               buttonClassName="h-7 px-2 text-[11px]"
             />
@@ -3342,8 +3339,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                       {anCell(20)}
                       {onOpenStudy && (
                         <td className="px-1 py-1.5 text-center">
-                          {/* Pair rows ("A/B") get no study button — the study preset expects a single symbol. */}
-                          {row.sigmaMove != null && !row.ticker.includes("/") && (
+                          {row.sigmaMove != null && (
                             <Hinted id="sigma-study"><button
                               className="p-0.5 rounded text-muted-foreground/60 hover:text-primary hover:bg-accent"
                               onClick={(e) => {
@@ -3368,7 +3364,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                             result={an}
                             excludeEarnings={analogCfg.excludeEarnings === "pm1d"}
                             live={!!marketState && marketState !== "CLOSED"}
-                            onStudy={onOpenStudy && !row.ticker.includes("/") ? () => openStudyFor(row) : undefined}
+                            onStudy={onOpenStudy ? () => openStudyFor(row) : undefined}
                           />
                         </td>
                       </tr>

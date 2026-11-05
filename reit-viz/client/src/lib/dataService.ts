@@ -2787,6 +2787,120 @@ function convertEventDate(d: string): string {
   return d; // already YYYY-MM-DD
 }
 
+/** Fills a row's event count and per-window avg / win rate / median from a close
+ *  series keyed by global date index. */
+function fillEventStats(
+  row: EventReturnRow,
+  closeMap: Map<number, number>,
+  eventDates: string[],
+  dates: string[],
+  dateToIdx: Map<string, number>,
+  windowsToUse: readonly number[],
+): void {
+  // For each event date, find the date index, then compute return for each window
+  const windowReturns: Record<number, number[]> = {};
+  for (const w of windowsToUse) windowReturns[w] = [];
+
+  let counted = 0;
+  for (const ed of eventDates) {
+    // Find the event date index (or closest trading day on/after)
+    let eventIdx = dateToIdx.get(ed);
+    if (eventIdx === undefined) {
+      // Find next trading day
+      const found = findDateIdx(dates, ed);
+      if (found < 0) continue;
+      // findDateIdx returns last date <= target; we want on or after
+      eventIdx = found;
+      if (dates[found] < ed && found + 1 < dates.length) eventIdx = found + 1;
+    }
+
+    // Check we have close data at this point
+    let eventClose: number | undefined;
+    for (let i = eventIdx; i <= Math.min(eventIdx + 3, dates.length - 1); i++) {
+      if (closeMap.has(i)) { eventClose = closeMap.get(i)!; eventIdx = i; break; }
+    }
+    if (eventClose === undefined) continue;
+
+    counted++;
+    for (const w of windowsToUse) {
+      if (w > 0) {
+        // Post-event: return from event close to future close
+        const futureIdx = eventIdx + w;
+        if (futureIdx >= dates.length) continue;
+        let futureClose: number | undefined;
+        for (let i = futureIdx; i >= Math.max(futureIdx - 3, eventIdx + 1); i--) {
+          if (closeMap.has(i)) { futureClose = closeMap.get(i)!; break; }
+        }
+        if (futureClose !== undefined && eventClose !== 0) {
+          windowReturns[w].push(((futureClose - eventClose) / eventClose) * 100);
+        }
+      } else {
+        // Pre-event: return from past close to event close
+        const pastIdx = eventIdx + w; // w is negative
+        if (pastIdx < 0) continue;
+        let pastClose: number | undefined;
+        for (let i = pastIdx; i <= Math.min(pastIdx + 3, eventIdx - 1); i++) {
+          if (closeMap.has(i)) { pastClose = closeMap.get(i)!; break; }
+        }
+        if (pastClose !== undefined && pastClose !== 0) {
+          windowReturns[w].push(((eventClose - pastClose) / pastClose) * 100);
+        }
+      }
+    }
+  }
+
+  row.eventCount = counted;
+
+  for (const w of windowsToUse) {
+    const arr = windowReturns[w];
+    if (arr.length === 0) continue;
+    row.avg[w] = arr.reduce((s, v) => s + v, 0) / arr.length;
+    row.winRate[w] = (arr.filter(v => v > 0).length / arr.length) * 100;
+    const sorted = [...arr].sort((a, b) => a - b);
+    row.median[w] = sorted.length % 2 === 0
+      ? (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
+      : sorted[Math.floor(sorted.length / 2)];
+  }
+}
+
+/** Event returns of ratio series. Macro events share one calendar; a company
+ *  event (earnings, ex-div) is leg A's. */
+export async function getPairEventReturns(
+  eventType: EventType,
+  pairs: ReadonlyArray<{ key: string; legA: string; bars: ReadonlyArray<{ date: string; close: number }> }>,
+): Promise<EventReturnRow[]> {
+  const dates = await getDates();
+  const allEvents = await getEvents();
+  const dateToIdx = new Map<string, number>();
+  dates.forEach((d, i) => dateToIdx.set(d, i));
+  const isMacro = isMacroEvent(eventType);
+  const macroDates: string[] = isMacro
+    ? ((allEvents["__macro__"] || {})[eventType] || []).map((d: string) => (d.includes("/") ? convertEventDate(d) : d))
+    : [];
+  const windowsToUse = eventHasPreWindows(eventType) ? EVENT_WINDOWS : EVENT_WINDOWS_POST;
+  return pairs.map(({ key, legA, bars }) => {
+    const row: EventReturnRow = {
+      ticker: key, name: "Pair · ratio",
+      economy: "", sector: "", subsector: "", industryGroup: "", industry: "", subindustry: "",
+      eventType, eventCount: 0, avg: {}, winRate: {}, median: {},
+    };
+    for (const w of windowsToUse) { row.avg[w] = null; row.winRate[w] = null; row.median[w] = null; }
+    const closeMap = new Map<number, number>();
+    for (const b of bars) {
+      const i = dateToIdx.get(b.date);
+      if (i !== undefined) closeMap.set(i, b.close);
+    }
+    let eventDates = macroDates;
+    if (!isMacro) {
+      const ev = allEvents[legA] || allEvents[legA.toUpperCase()] || {};
+      const jsonKey = eventType === "ex_div" ? "ex_dividend" : eventType;
+      eventDates = (ev[jsonKey] || ev[eventType] || []).map(convertEventDate);
+    }
+    if (eventDates.length) fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse);
+    return row;
+  });
+}
+
 export async function getEventReturns(eventType: EventType): Promise<EventReturnRow[]> {
   const tickersMeta = await getTickers();
   const dates = await getDates();
@@ -2848,70 +2962,7 @@ export async function getEventReturns(eventType: EventType): Promise<EventReturn
 
           if (eventDates.length === 0) return row;
 
-          // For each event date, find the date index, then compute return for each window
-          const windowReturns: Record<number, number[]> = {};
-          for (const w of windowsToUse) windowReturns[w] = [];
-
-          let counted = 0;
-          for (const ed of eventDates) {
-            // Find the event date index (or closest trading day on/after)
-            let eventIdx = dateToIdx.get(ed);
-            if (eventIdx === undefined) {
-              // Find next trading day
-              const found = findDateIdx(dates, ed);
-              if (found < 0) continue;
-              // findDateIdx returns last date <= target; we want on or after
-              eventIdx = found;
-              if (dates[found] < ed && found + 1 < dates.length) eventIdx = found + 1;
-            }
-
-            // Check we have close data at this point
-            let eventClose: number | undefined;
-            for (let i = eventIdx; i <= Math.min(eventIdx + 3, dates.length - 1); i++) {
-              if (closeMap.has(i)) { eventClose = closeMap.get(i)!; eventIdx = i; break; }
-            }
-            if (eventClose === undefined) continue;
-
-            counted++;
-            for (const w of windowsToUse) {
-              if (w > 0) {
-                // Post-event: return from event close to future close
-                const futureIdx = eventIdx + w;
-                if (futureIdx >= dates.length) continue;
-                let futureClose: number | undefined;
-                for (let i = futureIdx; i >= Math.max(futureIdx - 3, eventIdx + 1); i--) {
-                  if (closeMap.has(i)) { futureClose = closeMap.get(i)!; break; }
-                }
-                if (futureClose !== undefined && eventClose !== 0) {
-                  windowReturns[w].push(((futureClose - eventClose) / eventClose) * 100);
-                }
-              } else {
-                // Pre-event: return from past close to event close
-                const pastIdx = eventIdx + w; // w is negative
-                if (pastIdx < 0) continue;
-                let pastClose: number | undefined;
-                for (let i = pastIdx; i <= Math.min(pastIdx + 3, eventIdx - 1); i++) {
-                  if (closeMap.has(i)) { pastClose = closeMap.get(i)!; break; }
-                }
-                if (pastClose !== undefined && pastClose !== 0) {
-                  windowReturns[w].push(((eventClose - pastClose) / pastClose) * 100);
-                }
-              }
-            }
-          }
-
-          row.eventCount = counted;
-
-          for (const w of windowsToUse) {
-            const arr = windowReturns[w];
-            if (arr.length === 0) continue;
-            row.avg[w] = arr.reduce((s, v) => s + v, 0) / arr.length;
-            row.winRate[w] = (arr.filter(v => v > 0).length / arr.length) * 100;
-            const sorted = [...arr].sort((a, b) => a - b);
-            row.median[w] = sorted.length % 2 === 0
-              ? (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
-              : sorted[Math.floor(sorted.length / 2)];
-          }
+          fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse);
         } catch { /* skip */ }
         return row;
       })

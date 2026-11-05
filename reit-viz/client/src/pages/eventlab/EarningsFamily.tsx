@@ -31,6 +31,10 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { apiRequest } from "@/lib/queryClient";
+import { AddPairControl } from "@/components/AddPairControl";
+import { usePairSet } from "@/lib/usePairSet";
+import { splitPairKey } from "@/lib/wallPairs";
+import { pairToCharts } from "@/lib/pairToCharts";
 import { Play, Loader2, LineChart as LineChartIcon } from "lucide-react";
 import {
   EARNINGS_HORIZONS, RUNUP_WINDOWS, SURPRISE_METRICS, REPORTED_SURPRISE_METRICS, REPORTED_SURPRISE_KIND_LABEL, SURPRISE_BARS, DEFAULT_SURPRISE, surpriseKey, surpriseLabel, loadPrintEvents, matchPrints, summarizePrints, verdictFor, reactionBand, VERDICT_LABEL,
@@ -43,6 +47,8 @@ type Pool = "off" | "subsector" | "sector" | "scope";
 type Surprise = "any" | "beat" | "miss";
 
 const HORIZON_CHOICES = [5, 7, 10, 14, 20, 30, 60];
+/** Pairs per screen run; each loads a full print history for its reporting leg. */
+const EARN_PAIR_CAP = 100;
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const num = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const hit = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? "—" : `${(p * 100).toFixed(0)}%`);
@@ -69,13 +75,15 @@ interface Settings {
   lastDays: number;
   upcoming: boolean;
   asOf: string;
+  /** Pair screen: rows on leg A's prints, or on either leg's (reporter always on top). */
+  pairPrints: "a" | "either";
 }
 const DEFAULTS: Settings = {
   band: 2, years: 0, primaryH: 14, minN: 10,
   runUpOn: false, runUpBars: 10, runUpLo: 3, runUpHi: 100,
   driftOn: false, driftBars: 5, driftLo: -100, driftHi: -2,
   surprise: "any", surpriseBasis: DEFAULT_SURPRISE.basis, surpriseMetric: DEFAULT_SURPRISE.metric, surpriseBars: DEFAULT_SURPRISE.bars, surpriseMin: 0,
-  pool: "off", lastDays: 5, upcoming: false, asOf: "",
+  pool: "off", lastDays: 5, upcoming: false, asOf: "", pairPrints: "a",
 };
 const surpriseCfgOf = (s: Settings): SurpriseConfig => ({ basis: s.surpriseBasis, metric: s.surpriseMetric, bars: s.surpriseBars });
 
@@ -104,20 +112,22 @@ function peersOf(t: TickerMeta | undefined, all: TickerMeta[], pool: Pool, scope
 
 /** Load many names' prints with bounded concurrency (cached per ticker + asOf + surprise basis). */
 const loadCache = new Map<string, Promise<LoadedPrints | null>>();
-function loadCached(ticker: string, asOf: string, surprise: SurpriseConfig): Promise<LoadedPrints | null> {
-  const k = `${ticker}|${asOf}|${surpriseKey(surprise)}`;
+function loadCached(ticker: string, asOf: string, surprise: SurpriseConfig, relativeTo?: string): Promise<LoadedPrints | null> {
+  const k = `${ticker}|${relativeTo ?? ""}|${asOf}|${surpriseKey(surprise)}`;
   let p = loadCache.get(k);
-  if (!p) { p = loadPrintEvents(ticker, { asOf: asOf || undefined, surprise }).catch(() => null); loadCache.set(k, p); }
+  if (!p) { p = loadPrintEvents(ticker, { asOf: asOf || undefined, surprise, relativeTo }).catch(() => null); loadCache.set(k, p); }
   return p;
 }
-async function loadMany(tickers: string[], asOf: string, surprise: SurpriseConfig, onProgress?: (done: number, total: number) => void, cancel?: { current: boolean }): Promise<Map<string, LoadedPrints>> {
+/** A screen subject: a name, or a pair keyed "A/B" with A's prints on the A ÷ B ratio. */
+interface LoadSubject { ticker: string; legA?: string; legB?: string }
+async function loadMany(tickers: LoadSubject[], asOf: string, surprise: SurpriseConfig, onProgress?: (done: number, total: number) => void, cancel?: { current: boolean }): Promise<Map<string, LoadedPrints>> {
   const out = new Map<string, LoadedPrints>();
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (next < tickers.length && !cancel?.current) {
       const t = tickers[next++];
-      const L = await loadCached(t, asOf, surprise);
-      if (L) out.set(t, L);
+      const L = await loadCached(t.legA ?? t.ticker, asOf, surprise, t.legB);
+      if (L) out.set(t.ticker, L);
       done++; onProgress?.(done, tickers.length);
     }
   }));
@@ -125,7 +135,7 @@ async function loadMany(tickers: string[], asOf: string, surprise: SurpriseConfi
 }
 
 interface ScreenRow {
-  ticker: string; name: string; group: string;
+  ticker: string; legA?: string; legB?: string; name: string; group: string;
   reportDate: string; timing: string; reactionDate: string;
   reactionRet: number; gapRet: number | null; runUp10: number | null; driftSoFar: number | null; barsSince: number;
   surprisePct: number | null; surpriseBars: number | null; surpriseKind?: string | null;
@@ -155,8 +165,28 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
   );
 
+  // ── Pairs: the Screen's pair set, the Playbook's "relative to" name ──
+  const pairSet = usePairSet("event-lab:earnings");
+  const { hydrate: hydratePairSet } = pairSet;
+  const earnPairs = useMemo(() => pairSet.pairs.slice(0, EARN_PAIR_CAP), [pairSet.pairs]);
+  const pairMode = earnPairs.length > 0;
+  const subjects = useMemo<Array<LoadSubject & { name?: string; subsector?: string }>>(() => {
+    if (!pairMode) return scoped as any[];
+    const legSet = new Set(pairSet.legs);
+    const out: Array<LoadSubject & { name: string; subsector: string }> = [];
+    for (const p of earnPairs) {
+      const ab = splitPairKey(p, legSet);
+      if (!ab) continue;
+      out.push({ ticker: p, legA: ab[0], legB: ab[1], name: "Pair ratio", subsector: "Pair" });
+      if (settings.pairPrints === "either") out.push({ ticker: `${ab[1]}/${ab[0]}`, legA: ab[1], legB: ab[0], name: "Pair ratio", subsector: "Pair" });
+    }
+    return out;
+  }, [pairMode, scoped, earnPairs, pairSet.legs, settings.pairPrints]);
+
   // ── Playbook state ──
   const [ticker, setTicker] = useState(initialTicker ?? "");
+  const [vsTicker, setVsTicker] = useState("");
+  const effVs = vsTicker && vsTicker !== ticker ? vsTicker : "";
   const [loaded, setLoaded] = useState<LoadedPrints | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -173,15 +203,15 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     if (!ticker) return;
     let cancelled = false;
     setLoading(true); setErr(null); setLive(null); setSelectedPrint(null);
-    loadCached(ticker, settings.asOf, sCfg).then((L) => {
+    loadCached(ticker, settings.asOf, sCfg, effVs || undefined).then((L) => {
       if (cancelled) return;
       setLoaded(L);
-      if (!L) setErr(`No price history for ${ticker}.`);
+      if (!L) setErr(effVs ? `No shared price history for ${ticker} and ${effVs}.` : `No price history for ${ticker}.`);
       else if (!L.events.length) setErr(`No earnings prints found for ${ticker} (workbook dates + FMP).`);
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [ticker, settings.asOf, sKey]);
+  }, [ticker, effVs, settings.asOf, sKey]);
 
   // A print after the series end (reported, reaction bar not in the data yet) → live quote.
   useEffect(() => {
@@ -189,22 +219,30 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     let cancelled = false;
     (async () => {
       try {
-        const resp = await apiRequest("POST", "/api/quotes/live", { symbols: [loaded.ticker] });
+        const rel = loaded.relativeTo;
+        const resp = await apiRequest("POST", "/api/quotes/live", { symbols: rel ? [loaded.ticker, rel] : [loaded.ticker] });
         const data = await resp.json();
-        const q = (data?.quotes ?? []).find((x: any) => x.symbol === loaded.ticker);
-        if (!cancelled && q && q.last != null && q.previousClose != null && q.previousClose > 0) setLive({ last: q.last, prev: q.previousClose, asOfTime: q.regularMarketTime ?? null });
+        const quote = (sym: string) => (data?.quotes ?? []).find((x: any) => x.symbol === sym);
+        const q = quote(loaded.ticker);
+        const usable = (x: any) => x && x.last != null && x.previousClose != null && x.previousClose > 0;
+        if (cancelled || !usable(q)) return;
+        if (!rel) { setLive({ last: q.last, prev: q.previousClose, asOfTime: q.regularMarketTime ?? null }); return; }
+        const r = quote(rel);
+        if (usable(r) && r.last > 0) setLive({ last: q.last / r.last, prev: q.previousClose / r.previousClose, asOfTime: q.regularMarketTime ?? null });
       } catch { /* history-only */ }
     })();
     return () => { cancelled = true; };
   }, [loaded, settings.asOf]);
 
   // Peer pooling data.
-  const peerTickers = useMemo(() => peersOf(meta, allTickers as TickerMeta[], settings.pool, scoped), [meta, allTickers, settings.pool, scoped]);
+  // Peers of a ratio are not defined, so relative mode never pools.
+  const playPool: Pool = effVs ? "off" : settings.pool;
+  const peerTickers = useMemo(() => peersOf(meta, allTickers as TickerMeta[], playPool, scoped), [meta, allTickers, playPool, scoped]);
   useEffect(() => {
     if (!peerTickers.length) { setPeerData(new Map()); setPeerProgress(null); return; }
     const cancel = { current: false };
     setPeerProgress([0, peerTickers.length]);
-    loadMany(peerTickers, settings.asOf, sCfg, (d, t) => setPeerProgress([d, t]), cancel).then((m) => { if (!cancel.current) { setPeerData(m); setPeerProgress(null); } });
+    loadMany(peerTickers.map((t) => ({ ticker: t })), settings.asOf, sCfg, (d, t) => setPeerProgress([d, t]), cancel).then((m) => { if (!cancel.current) { setPeerData(m); setPeerProgress(null); } });
     return () => { cancel.current = true; };
   }, [peerTickers, settings.asOf, sKey]);
 
@@ -228,15 +266,15 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     const own = matchPrints(loaded.events, filter);
     const ownAll = loaded.events;
     const peerEvents = [...peerData.values()].flatMap((L) => L.events);
-    const pooledMatched = settings.pool !== "off" ? [...own, ...matchPrints(peerEvents, filter)] : own;
-    const pooledAll = settings.pool !== "off" ? [...ownAll, ...peerEvents] : ownAll;
-    const usePooled = settings.pool !== "off";
+    const pooledMatched = playPool !== "off" ? [...own, ...matchPrints(peerEvents, filter)] : own;
+    const pooledAll = playPool !== "off" ? [...ownAll, ...peerEvents] : ownAll;
+    const usePooled = playPool !== "off";
     const summary = summarizePrints(usePooled ? pooledMatched : own, usePooled ? pooledAll : ownAll, EARNINGS_HORIZONS, { closes: loaded.closes });
     const ownSummary = usePooled ? summarizePrints(own, ownAll, EARNINGS_HORIZONS, { closes: loaded.closes }) : summary;
     const st = summary.stats.find((s) => s.horizon === settings.primaryH);
     const verdict = verdictFor(current.reactionRet, st, settings.minN);
     return { filter, own, matched: usePooled ? pooledMatched : own, summary, ownSummary, usePooled, verdict, band: filter.reaction! };
-  }, [loaded, current, settings, peerData]);
+  }, [loaded, current, settings, peerData, playPool]);
 
   // Drift so far for a past print = the last known forward return.
   const driftSoFar = (e: PrintEvent, L: LoadedPrints) => {
@@ -279,7 +317,12 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     });
   }, [analysis, cfMatched.apply, sortMatched]);
 
+  const printSignal = (e: PrintEvent, d?: number) => ({ date: e.reactionDate, value: e.reactionRet, direction: e.reactionRet >= 0 ? "up" : "down", label: `${e.reactionRet >= 0 ? "▲" : "▼"} ${pct(e.reactionRet, d)}` });
   const chartPrint = (e: PrintEvent) => {
+    if (loaded?.relativeTo && e.ticker === loaded.ticker) {
+      pairToCharts(e.ticker, loaded.relativeTo, `Earnings ${e.ticker}/${loaded.relativeTo} · print ${e.reportDate} (${e.timing}) reaction ${pct(e.reactionRet)}`, [printSignal(e)]);
+      return;
+    }
     sendConfigToCharts({
       ticker: e.ticker,
       label: `Earnings ${e.ticker} · print ${e.reportDate} (${e.timing}) reaction ${pct(e.reactionRet)}`,
@@ -291,6 +334,10 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   const chartAllMatched = () => {
     if (!analysis || !loaded) return;
     const own = analysis.matched.filter((e) => e.ticker === loaded.ticker);
+    if (loaded.relativeTo) {
+      pairToCharts(loaded.ticker, loaded.relativeTo, `Earnings ${loaded.ticker}/${loaded.relativeTo} · ${own.length} prints like ${pct(current?.reactionRet ?? 0, 1)}`, own.map((e) => printSignal(e, 1)));
+      return;
+    }
     if (!own.length) { navigateToTicker(loaded.ticker); return; }
     sendConfigToCharts({
       ticker: loaded.ticker,
@@ -309,18 +356,18 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   const [lastRunAsOf, setLastRunAsOf] = useState("");
 
   const runScreen = useCallback(async () => {
-    if (running || !scoped.length) return;
+    if (running || !subjects.length) return;
     cancelRef.current = { current: false };
-    setRunning(true); setRows([]); setProgress([0, scoped.length]); setLastRunAsOf(settings.asOf);
+    setRunning(true); setRows([]); setProgress([0, subjects.length]); setLastRunAsOf(settings.asOf);
     try {
-      const tickers = scoped.map((t) => t.ticker);
-      const data = await loadMany(tickers, settings.asOf, sCfg, (d, t) => setProgress([d, t]), cancelRef.current);
-      const groupKey = settings.pool === "sector" ? "sector" : "subsector";
+      const poolMode: Pool = pairMode ? "off" : settings.pool;
+      const data = await loadMany(subjects, settings.asOf, sCfg, (d, t) => setProgress([d, t]), cancelRef.current);
+      const groupKey = poolMode === "sector" ? "sector" : "subsector";
       const byGroup = new Map<string, PrintEvent[]>();
-      if (settings.pool !== "off") for (const t of scoped) { const L = data.get(t.ticker); if (!L) continue; const g = settings.pool === "scope" ? "*" : String((t as any)[groupKey] ?? ""); byGroup.set(g, [...(byGroup.get(g) ?? []), ...L.events]); }
+      if (poolMode !== "off") for (const t of subjects) { const L = data.get(t.ticker); if (!L) continue; const g = poolMode === "scope" ? "*" : String((t as any)[groupKey] ?? ""); byGroup.set(g, [...(byGroup.get(g) ?? []), ...L.events]); }
       const today = etToday();
       const out: ScreenRow[] = [];
-      for (const t of scoped) {
+      for (const t of subjects) {
         const L = data.get(t.ticker); if (!L || !L.events.length) continue;
         const name = (t as any).name ?? "";
         const group = String((t as any).subsector ?? (t as any).sector ?? "");
@@ -334,12 +381,12 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           const ru10 = n - 11 >= 0 ? (c[n - 1] / c[n - 11] - 1) * 100 : null;
           const f: MatchFilter = { runUp: ru10 != null ? { bars: 10, lo: ru10 >= 0 ? Math.max(0, ru10 - settings.band) : ru10 - settings.band, hi: ru10 >= 0 ? ru10 + settings.band : Math.min(0, ru10 + settings.band) } : null, years: settings.years, requireHorizon: settings.primaryH, surprise: "any" };
           const own = matchPrints(L.events, f);
-          const g = settings.pool === "scope" ? "*" : group;
-          const pool = settings.pool !== "off" && own.length < settings.minN ? matchPrints((byGroup.get(g) ?? []).filter((e) => e.ticker !== t.ticker), f) : [];
+          const g = poolMode === "scope" ? "*" : group;
+          const pool = poolMode !== "off" && own.length < settings.minN ? matchPrints((byGroup.get(g) ?? []).filter((e) => e.ticker !== t.ticker), f) : [];
           const use = pool.length ? [...own, ...pool] : own;
           const s = summarizePrints(use, L.events, EARNINGS_HORIZONS).stats.find((x) => x.horizon === settings.primaryH);
           const base = summarizePrints(L.events, L.events, EARNINGS_HORIZONS).baselinePrints.find((x) => x.horizon === settings.primaryH);
-          out.push({ ticker: t.ticker, name, group, reportDate: nd, timing: "", reactionDate: "", reactionRet: NaN, gapRet: null, runUp10: ru10, driftSoFar: null, barsSince: 0, surprisePct: null, surpriseBars: null,
+          out.push({ ticker: t.ticker, legA: t.legA, legB: t.legB, name, group, reportDate: nd, timing: "", reactionDate: "", reactionRet: NaN, gapRet: null, runUp10: ru10, driftSoFar: null, barsSince: 0, surprisePct: null, surpriseBars: null,
             n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null, edge: s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null,
             verdict: verdictFor(ru10 ?? 0, s, settings.minN), upcoming: true, nextPrintDate: nd });
           continue;
@@ -349,20 +396,20 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
         if (barsSince > settings.lastDays) continue;
         const f = buildFilter(settings, e.reactionRet, e.reportDate, settings.primaryH);
         const own = matchPrints(L.events, f);
-        const g = settings.pool === "scope" ? "*" : group;
-        const pool = settings.pool !== "off" && own.length < settings.minN ? matchPrints((byGroup.get(g) ?? []).filter((x) => x.ticker !== t.ticker), f) : [];
+        const g = poolMode === "scope" ? "*" : group;
+        const pool = poolMode !== "off" && own.length < settings.minN ? matchPrints((byGroup.get(g) ?? []).filter((x) => x.ticker !== t.ticker), f) : [];
         const use = pool.length ? [...own, ...pool] : own;
         const sum = summarizePrints(use, L.events, EARNINGS_HORIZONS);
         const s = sum.stats.find((x) => x.horizon === settings.primaryH);
         const base = sum.baselinePrints.find((x) => x.horizon === settings.primaryH);
         const d = driftSoFar(e, L);
-        out.push({ ticker: t.ticker, name, group, reportDate: e.reportDate, timing: e.timing + (e.timingInferred ? "*" : ""), reactionDate: e.reactionDate, reactionRet: e.reactionRet, gapRet: e.gapRet, runUp10: e.runUp[10], driftSoFar: d?.ret ?? null, barsSince,
+        out.push({ ticker: t.ticker, legA: t.legA, legB: t.legB, name, group, reportDate: e.reportDate, timing: e.timing + (e.timingInferred ? "*" : ""), reactionDate: e.reactionDate, reactionRet: e.reactionRet, gapRet: e.gapRet, runUp10: e.runUp[10], driftSoFar: d?.ret ?? null, barsSince,
           surprisePct: e.surprisePct, surpriseBars: e.surpriseBars, surpriseKind: e.surpriseKind ?? null, n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null,
           edge: s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null, verdict: verdictFor(e.reactionRet, s, settings.minN) });
       }
       setRows(out);
     } finally { setRunning(false); setProgress(null); }
-  }, [running, scoped, settings, sCfg]);
+  }, [running, subjects, pairMode, settings, sCfg]);
 
   const screenCols = useMemo<FilterColumn<ScreenRow>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
@@ -394,15 +441,17 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
 
   // ── Persistence ──
   const serializeWorkspace = useCallback(() => ({
-    view, settings, ticker, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers],
+    view, settings, ticker, vsTicker, pairSet: pairSet.state, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers],
     geoNations: [...geo.state.nations], geoExchanges: [...geo.state.exchanges], basketId: basketScope.basketId,
     colFiltersMatched: cfMatched.filters, colFiltersScreen: cfScreen.filters,
-  }), [view, settings, ticker, classFilters, search, manualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, cfMatched.filters, cfScreen.filters]);
+  }), [view, settings, ticker, vsTicker, pairSet.state, classFilters, search, manualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, cfMatched.filters, cfScreen.filters]);
   const restoreWorkspace = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     if (c.view === "playbook" || c.view === "screen") setView(c.view);
     if (c.settings && typeof c.settings === "object") setSettings({ ...DEFAULTS, ...c.settings });
     if (typeof c.ticker === "string" && c.ticker) setTicker(c.ticker);
+    if (typeof c.vsTicker === "string") setVsTicker(c.vsTicker);
+    if (c.pairSet !== undefined) hydratePairSet(c.pairSet);
     if (c.classFilters) setClassFilters(deserializeClassFilters(c.classFilters));
     if (typeof c.search === "string") setSearch(c.search);
     if (Array.isArray(c.manualTickers)) setManualTickers(new Set(c.manualTickers));
@@ -411,15 +460,16 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     if (c.basketId !== undefined) basketScope.setBasketId(String(c.basketId ?? ""));
     if (c.colFiltersMatched !== undefined) cfMatched.setAll(c.colFiltersMatched);
     if (c.colFiltersScreen !== undefined) cfScreen.setAll(c.colFiltersScreen);
-  }, [geo.setNations, geo.setExchanges, basketScope.setBasketId, cfMatched.setAll, cfScreen.setAll]);
+  }, [geo.setNations, geo.setExchanges, basketScope.setBasketId, cfMatched.setAll, cfScreen.setAll, hydratePairSet]);
   useWorkspaceTab("earnings-reaction", serializeWorkspace, restoreWorkspace);
   const serializeRows = useCallback(() => ({ rows: running ? [] : rows, lastRunAsOf }), [rows, running, lastRunAsOf]);
   const hydrateRows = useCallback((s: any) => { if (Array.isArray(s?.rows)) setRows(s.rows); if (typeof s?.lastRunAsOf === "string") setLastRunAsOf(s.lastRunAsOf); }, []);
   useWorkspaceState("earnings-reaction", serializeRows, hydrateRows, { resultFields: ["rows"] });
 
-  const presetConfig = () => ({ settings, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], basketId: basketScope.basketId });
-  const applyPreset = (c: any) => { if (c?.settings) setSettings({ ...DEFAULTS, ...c.settings }); if (c?.classFilters) setClassFilters(deserializeClassFilters(c.classFilters)); if (typeof c?.search === "string") setSearch(c.search); if (Array.isArray(c?.manualTickers)) setManualTickers(new Set(c.manualTickers)); if (c?.basketId !== undefined) basketScope.setBasketId(String(c.basketId ?? "")); };
+  const presetConfig = () => ({ settings, pairSet: pairSet.state, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], basketId: basketScope.basketId });
+  const applyPreset = (c: any) => { if (c?.pairSet !== undefined) hydratePairSet(c.pairSet); if (c?.settings) setSettings({ ...DEFAULTS, ...c.settings }); if (c?.classFilters) setClassFilters(deserializeClassFilters(c.classFilters)); if (typeof c?.search === "string") setSearch(c.search); if (Array.isArray(c?.manualTickers)) setManualTickers(new Set(c.manualTickers)); if (c?.basketId !== undefined) basketScope.setBasketId(String(c.basketId ?? "")); };
 
+  const poolBlocked = view === "playbook" ? !!effVs : pairMode;
   const st = analysis?.summary.stats.find((s) => s.horizon === settings.primaryH);
   const curDrift = current?.kind === "past" && loaded ? driftSoFar(current.e, loaded) : null;
 
@@ -449,7 +499,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
         <div className="flex flex-col"><span className={lbl}>Years</span>
           <select className={selectCls} value={settings.years} onChange={(e) => set("years", Number(e.target.value))} data-testid="earnings-years"><option value={0}>All</option><option value={3}>3</option><option value={5}>5</option><option value={10}>10</option></select></div>
         <div className="flex flex-col"><span className={lbl} title="Pool matched prints from peers when the name's own count is thin (Playbook: always pooled when on; Screen: pooled when n < min)">Pool peers</span>
-          <select className={selectCls} value={settings.pool} onChange={(e) => set("pool", e.target.value as Pool)} data-testid="earnings-pool"><option value="off">Off</option><option value="subsector">Sub-sector</option><option value="sector">Sector</option><option value="scope">Whole scope</option></select></div>
+          <select className={selectCls} value={poolBlocked ? "off" : settings.pool} disabled={poolBlocked} title={poolBlocked ? "Peers of a pair ratio are not defined, so pooling is off." : undefined} onChange={(e) => set("pool", e.target.value as Pool)} data-testid="earnings-pool"><option value="off">Off</option><option value="subsector">Sub-sector</option><option value="sector">Sector</option><option value="scope">Whole scope</option></select></div>
         <div className="flex flex-col"><span className={lbl}>Min n</span>
           <input type="number" min={3} className={inputCls} value={settings.minN} onChange={(e) => set("minN", Math.max(3, Number(e.target.value) || 10))} data-testid="earnings-minn" /></div>
         <div className="flex flex-col"><span className={lbl} title={settings.surpriseBasis === "revision"
@@ -497,7 +547,12 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
             <div className="flex flex-col gap-1 min-w-[260px]" data-testid="earnings-picker">
               <UnifiedTickerPicker tickers={universeNarrowed as any} value={ticker} onChange={(t) => setTicker(t.toUpperCase())} label="Ticker" />
             </div>
-            {loaded && <span className="text-[10px] text-muted-foreground" data-testid="earnings-source">{loaded.events.length} prints · {loaded.source.timed} timed by FMP · surprise: {sLabel}{loaded.surprise.available ? "" : " (no series for this name)"} · series to {loaded.dates[loaded.dates.length - 1]}{loaded.nextPrintDate ? ` · next print ${loaded.nextPrintDate}` : ""}</span>}
+            <div className="flex flex-col gap-1 min-w-[220px]" data-testid="earnings-vs" title="Measure the reaction relative to this name: prices become Ticker ÷ this name. Prints, timing and surprise stay the Ticker's.">
+              <UnifiedTickerPicker tickers={universeNarrowed as any} value={vsTicker} onChange={(t) => setVsTicker(t.toUpperCase())} label="Relative to (optional)" placeholder="Reaction vs another name…" testId="earnings-vs-input" />
+            </div>
+            {vsTicker && <button type="button" className="text-[10px] text-muted-foreground hover:text-foreground pb-1.5" onClick={() => setVsTicker("")} title="Back to the name's own reaction" data-testid="earnings-vs-clear">Clear</button>}
+            {vsTicker && !effVs && <span className="text-[10px] text-red-400 pb-1.5">Pick a different name.</span>}
+            {loaded && <span className="text-[10px] text-muted-foreground" data-testid="earnings-source">{loaded.relativeTo ? `relative to ${loaded.relativeTo} · ` : ""}{loaded.events.length} prints · {loaded.source.timed} timed by FMP · surprise: {sLabel}{loaded.surprise.available ? "" : " (no series for this name)"} · series to {loaded.dates[loaded.dates.length - 1]}{loaded.nextPrintDate ? ` · next print ${loaded.nextPrintDate}` : ""}</span>}
             {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />}
             {peerProgress && <span className="text-[10px] text-muted-foreground">pooling peers {peerProgress[0]}/{peerProgress[1]}…</span>}
             {err && <span className="text-xs text-destructive">{err}</span>}
@@ -508,7 +563,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               {/* Current print card */}
               <Card data-testid="earnings-current">
                 <CardContent className="pt-3 pb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                  <Badge variant="secondary">{loaded.ticker}</Badge>
+                  <Badge variant="secondary">{loaded.relativeTo ? `${loaded.ticker}/${loaded.relativeTo}` : loaded.ticker}</Badge>
                   {current.kind === "live" ? (
                     <>
                       <span>Print <b>{current.reportDate}</b> · <span className="text-amber-400">live reaction</span> <b className={signCls(current.reactionRet)}>{pct(current.reactionRet)}</b> (quote vs. prior close)</span>
@@ -616,6 +671,12 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
             <ClassificationFilters filters={classFilters} onFiltersChange={setClassFilters} search={search} onSearchChange={setSearch} manualTickers={manualTickers} onManualTickersChange={setManualTickers}
               filteredCount={scoped.length} totalCount={universeNarrowed.length} testIdPrefix="earnings" extraFilters={geo.geoFilterUI} />
             <BasketScopeSelect scope={basketScope} />
+            <AddPairControl tickers={universeNarrowed as any[]} set={pairSet} basketScope={basketScope} scopeTickers={scoped.map((t) => t.ticker)} runCap={EARN_PAIR_CAP} testIdPrefix="earnings-pair" buttonClassName="h-7 px-2 text-[11px]" />
+            {pairMode && (
+              <select className={selectCls} value={settings.pairPrints} onChange={(e) => set("pairPrints", e.target.value as Settings["pairPrints"])} title="Which prints make a row. Either leg adds rows on B's prints, read as B/A so the reporter is always on top." data-testid="earnings-pair-prints">
+                <option value="a">Prints: leg A</option><option value="either">Prints: either leg</option>
+              </select>
+            )}
           </div>
           <div className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col"><span className={lbl}>Window</span>
@@ -627,19 +688,19 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               {running ? (
                 <Button size="sm" variant="destructive" className="h-7 text-[11px]" onClick={() => { cancelRef.current.current = true; }} data-testid="earnings-cancel"><Loader2 className="w-3 h-3 mr-1 animate-spin" />Cancel {progress ? `${progress[0]}/${progress[1]}` : ""}</Button>
               ) : (
-                <Button size="sm" className="h-7 text-[11px]" onClick={() => void runScreen()} disabled={!scoped.length} data-testid="earnings-run"><Play className="w-3 h-3 mr-1" />Run {scoped.length} names</Button>
+                <Button size="sm" className="h-7 text-[11px]" onClick={() => void runScreen()} disabled={!subjects.length} data-testid="earnings-run"><Play className="w-3 h-3 mr-1" />Run {subjects.length} {pairMode ? "pairs" : "names"}</Button>
               )}
               <AlertMeButton
                 screenId="earnings-reaction"
                 route="/earnings-reaction"
                 presetKey="reit-viz:earnings-reaction:presets"
-                defaultName={`Earnings reaction · ${scoped.length} names · ${settings.primaryH}d`}
+                defaultName={`Earnings reaction · ${subjects.length} ${pairMode ? "pairs" : "names"} · ${settings.primaryH}d`}
                 getSpec={() => {
-                  if (!scoped.length) return { error: "Nothing in scope — pick a universe or basket first." };
+                  if (!subjects.length) return { error: "Nothing in scope — pick a universe or basket first." };
                   if (settings.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
                   return {
-                    spec: { tickers: scoped.map((t) => t.ticker), groups: Object.fromEntries(scoped.map((t) => [t.ticker, String((t as any).subsector ?? (t as any).sector ?? "")])), band: settings.band, years: settings.years, primaryH: settings.primaryH, minN: settings.minN, pool: settings.pool, lastDays: settings.lastDays, surprise: settings.surprise, surpriseMin: settings.surpriseMin, surpriseCfg: sCfg, runUp: settings.runUpOn ? { bars: settings.runUpBars, lo: settings.runUpLo, hi: settings.runUpHi } : null },
-                    summary: `Every night: for the ${scoped.length} names that reported in the last ${settings.lastDays} trading days, match past prints within ±${settings.band} pp of the reaction${settings.surprise !== "any" ? ` with a ${settings.surprise === "beat" ? "positive" : "negative"} ${sLabel}${settings.surpriseMin > 0 ? ` of ≥ ${settings.surpriseMin}%` : ""}` : ""} and post the ones whose ${settings.primaryH}-day history says Follow or Fade (n ≥ ${settings.minN}).`,
+                    spec: { tickers: subjects.map((t) => t.ticker), pairs: pairMode, groups: Object.fromEntries(subjects.map((t) => [t.ticker, String((t as any).subsector ?? (t as any).sector ?? "")])), band: settings.band, years: settings.years, primaryH: settings.primaryH, minN: settings.minN, pool: pairMode ? "off" : settings.pool, lastDays: settings.lastDays, surprise: settings.surprise, surpriseMin: settings.surpriseMin, surpriseCfg: sCfg, runUp: settings.runUpOn ? { bars: settings.runUpBars, lo: settings.runUpLo, hi: settings.runUpHi } : null },
+                    summary: `Every night: for the ${subjects.length} ${pairMode ? "pairs whose top leg" : "names that"} reported in the last ${settings.lastDays} trading days, match past prints within ±${settings.band} pp of the reaction${settings.surprise !== "any" ? ` with a ${settings.surprise === "beat" ? "positive" : "negative"} ${sLabel}${settings.surpriseMin > 0 ? ` of ≥ ${settings.surpriseMin}%` : ""}` : ""} and post the ones whose ${settings.primaryH}-day history says Follow or Fade (n ≥ ${settings.minN}).`,
                   };
                 }}
                 getConfig={presetConfig}
@@ -658,7 +719,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               </tr></thead>
               <tbody>
                 {screenRows.map((r) => (
-                  <tr key={r.ticker} className="border-b border-border/40 hover:bg-muted/30 cursor-pointer" onClick={() => { setTicker(r.ticker); setView("playbook"); }} data-testid={`earnings-row-${r.ticker}`} title="Open in the Playbook">
+                  <tr key={r.ticker} className="border-b border-border/40 hover:bg-muted/30 cursor-pointer" onClick={() => { setTicker(r.legA ?? r.ticker); setVsTicker(r.legB ?? ""); setView("playbook"); }} data-testid={`earnings-row-${r.ticker}`} title="Open in the Playbook">
                     <td className="py-1 px-2 font-semibold text-primary">{r.ticker}</td><td className="py-1 px-2 text-muted-foreground truncate max-w-[160px]">{r.name}</td><td className="py-1 px-2 text-muted-foreground truncate max-w-[140px]">{r.group}</td>
                     <td className="py-1 px-2">{r.reportDate}</td><td className="py-1 px-2 text-muted-foreground">{r.timing}</td>
                     <td className={`py-1 px-2 font-semibold ${signCls(r.reactionRet)}`}>{Number.isFinite(r.reactionRet) ? pct(r.reactionRet) : "—"}</td><td className={`py-1 px-2 ${signCls(r.gapRet)}`}>{pct(r.gapRet)}</td>
