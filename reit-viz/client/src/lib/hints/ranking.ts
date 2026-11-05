@@ -92,12 +92,12 @@ export const RANKING_HINTS: HintCatalog = {
 
   // ── History / columns ─────────────────────────────────────────────────────
   "rank-history-select": {
-    does: "Lookback for each metric's own history: the Hist% percentile, the HistZ z-score and the Trail sparkline are all computed over this many trading days.",
+    does: "Lookback for each metric's own history: the %ile-vs-own-history percentile, the Z-vs-own-history z-score and the Trend sparkline are all computed over this many trading days.",
     read: "Default 1yr (250 d). A print series (parsed fundamentals) is judged on its prints and needs at least 4 of them; a daily metric needs more than 5 bars.",
   },
   "rank-history-custom": { does: "History lookback in trading days (5–5000); Enter or blur applies." },
   "rank-columns-btn": {
-    does: "Choose which sub-columns every metric shows: raw Value, cross-sectional z (AllZ), a percentile and / or z within each classification level, own-history percentile and z, and the sparkline Trail.",
+    does: "Choose which sub-columns every metric shows: raw Value, cross-sectional z (Z vs all names), a percentile and / or z within each classification level, own-history percentile and z, and the sparkline Trend.",
     read: "Group columns compare a name only with names sharing its value at that level (Subindustry %ile is on by default); history columns compare a name with its own past.",
     note: "Hidden columns keep their filters but those filters are ignored; the CSV export follows the visible set.",
   },
@@ -120,11 +120,11 @@ export const RANKING_HINTS: HintCatalog = {
   "rank-sort-metric": { does: "Sort the table by this metric's raw value (click again to flip direction)." },
   "rank-sort-composite": { does: "Sort by Composite Z. " + COMPOSITE },
   "rank-sort-val": { does: "Sort by the metric's value in its display units (the only sub-column in units; the rest are unitless)." },
-  "rank-sort-z": { does: "Sort by AllZ: the metric's z-score across every loaded name, (value − mean) ÷ sample σ. Green ≤ −0.5 reads cheap / low, red ≥ +0.5 rich / high." },
+  "rank-sort-z": { does: "Sort by Z vs all names: the metric's z-score across every loaded name, (value − mean) ÷ sample σ. Green ≤ −0.5 reads cheap / low, red ≥ +0.5 rich / high." },
   "rank-sort-gp": { does: "Sort by the metric's percentile within the name's own group at this classification level (0 = lowest in group, 100 = highest); needs at least two names in the group." },
   "rank-sort-gz": { does: "Sort by the metric's z-score within the name's group at this classification level." },
-  "rank-sort-hp": { does: "Sort by Hist%: where today's value sits in the name's own history over the History window (share of past values strictly below it)." },
-  "rank-sort-hz": { does: "Sort by HistZ: (today − history mean) ÷ history σ over the History window." },
+  "rank-sort-hp": { does: "Sort by %ile vs own history: where today's value sits in the name's own history over the History window (share of past values strictly below it)." },
+  "rank-sort-hz": { does: "Sort by Z vs own history: (today − history mean) ÷ history σ over the History window." },
   "rank-sort-rev30d": { does: "Sort by the 30-day % change of the chosen estimate." },
   "rank-sort-rev60d": { does: "Sort by the 60-day % change of the chosen estimate." },
   "rank-sort-rev90d": { does: "Sort by the 90-day % change of the chosen estimate." },
@@ -186,12 +186,12 @@ export const RANKING_EXPLAINERS: ExplainerCatalog = {
     intro: "Each metric can show up to five kinds of column. Colours: green = low / cheap side, red = high / rich side (by value, not by sign).",
     rows: [
       { label: "Value", does: "The raw value in display units, with the latest print chip for parsed fundamentals.", reads: "Only column the filters read in units." },
-      { label: "AllZ", does: "Cross-sectional z across every loaded name.", reads: "±0.5 tinted, ±1.5 strong." },
-      { label: "<Level> %ile", does: "Percentile within the name's group at that classification level.", reads: "0 = lowest in group; needs ≥ 2 names." },
-      { label: "<Level> Z", does: "Z within the name's group at that level.", reads: "Same tints as AllZ." },
-      { label: "Hist%", does: "Share of the name's own past values (History window) strictly below today's.", reads: "Low = cheap versus its own history." },
-      { label: "HistZ", does: "(today − own mean) ÷ own σ over the History window.", reads: "Off by default." },
-      { label: "Trail", does: "Sparkline of the metric over the History window with today marked.", reads: "Visual only." },
+      { label: "Z vs all names", does: "Cross-sectional z-score of the metric across every loaded name.", reads: "±0.5 tinted, ±1.5 strong." },
+      { label: "%ile in <Level>", does: "Percentile within the name's group at that classification level.", reads: "0 = lowest in group; needs ≥ 2 names." },
+      { label: "Z in <Level>", does: "Z-score within the name's group at that level.", reads: "Same tints as Z vs all names." },
+      { label: "%ile vs own history", does: "Share of the name's own past values (History window) strictly below today's.", reads: "Low = cheap versus its own history." },
+      { label: "Z vs own history", does: "(today − own mean) ÷ own σ over the History window.", reads: "Off by default." },
+      { label: "Trend", does: "Sparkline of the metric over the History window with today marked.", reads: "Visual only." },
     ],
   },
   "rk-val-scope": {
