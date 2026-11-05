@@ -1,6 +1,6 @@
 # Plan: "Converging" signals across the indicator families (alert app)
 
-_Drafted 2026-11-05 on `main` (HEAD c9a3cb1). Status: **P0 engine + P1 generic category + Tier A presets shipped 2026-11-05 (49954d7, 4d8b763); Tier B backtested + presets built 2026-11-05 (§8c)**._
+_Drafted 2026-11-05 on `main` (HEAD c9a3cb1). Status: **P0 engine + P1 generic category + Tier A presets shipped 2026-11-05 (49954d7, 4d8b763); Tier B presets shipped 2026-11-05 (b0eac6d); Tier C backtested 2026-11-05, no presets built. **§8d corrects the §8, §8b and §8c comparisons against the distance rule; read it first.**_
 _Scope: alert app only (Go `indicator/` + `expr/`, Next.js builder/scanner). The viz app is out of scope._
 
 ## 0. Ask (user's words)
@@ -323,6 +323,9 @@ wiring its presets.
 
 ### 8c. Tier B backtest (line-vs-line and price-vs-line pairs, daily, n = 3)
 
+> **Superseded by §8d.** The naive column below pooled raw gaps across stocks, which handicapped it on
+> every price-scale pair, and the ship rule below was loosened after seeing the results.
+
 Script: `research/converge-bars-to-cross/tierb/` (operands computed by the app's own registry
 via `expr.ParseOperand`, exactly as the builder emits them). Full tables in
 `research/converge-bars-to-cross/results-tier-b.md`. Verdict rule: ship when lift >= 1.5× **and**
@@ -354,3 +357,51 @@ today — a raw-units max-gap for oscillator pairs is the natural follow-up. (2)
 from §8b holds: rare-flip pairs (TK cross, SuperTrend, SAR) get 2–4× lift; constant-flip pairs
 (stochastic, Fisher, Kalman) get little lift, though the fast stochastic is the exception where the
 projection still clearly beats proximity.
+
+### 8d. Correction: fair baselines, Tier A re-test, Tier C (2026-11-05)
+
+Script: `research/converge-bars-to-cross/tierb/`; full tables: `results-tiers-abc.md` (same folder as
+`results.md`). `results-tier-b.md` is superseded.
+
+**What was wrong.** (1) From the second script onward the "tiny gap" baseline pooled raw gaps across
+all stocks, so $0.50 meant the same on a $10 and a $500 stock. Oscillator pairs share a scale, so
+only price-scale pairs were handicapped, which is exactly where the §8c ship verdicts landed.
+(2) §8c added exceptions to the verdict rule after seeing results. (3) Tier A's MA and level presets
+shipped without being backtested. (4) The MACD S/R level pairs need the level-break pulse as the
+outcome: levels are deleted when traded through, so the gap almost never changes sign.
+
+**Baselines now.** Gap as % of close for price pairs; gap relative to the ticker's own trailing typical
+gap for all pairs; both tuned to the forecast's signal count. The deciding baseline also drops bars
+with a cross in the last n bars, because the forecast excludes those by construction and a pure
+distance rule otherwise scores on chop. Its threshold is global, a mild in-sample advantage. Verdict
+thresholds are unchanged (ship = lift >= 1.5x and +5 points; marginal = 1.3x and +3), no exceptions.
+
+| tier | pair | forecast, flips <= 3 | random | best like-for-like distance rule | edge | verdict |
+|---|---|---|---|---|---|---|
+| B | Tenkan vs Kijun | 47.7% | 11.2% | 43.1% | +4.7 | marginal |
+| A | MACD line vs signal | 64.4% | 22.4% | 61.2% | +3.2 | marginal |
+| B | Stochastic %K vs %D | 90.3% | 69.4% | 88.2% | +2.1 | skip |
+| B | Fisher vs trigger | 71.9% | 50.1% | 74.6% | -2.7 | skip |
+| B | Close vs SAR | 62.2% | 26.3% | 64.9% | -2.7 | skip |
+| B | Close vs Kijun | 47.4% | 22.8% | 52.3% | -4.8 | skip |
+| B | Close vs SuperTrend line | 34.6% | 8.5% | 39.8% | -5.2 | skip |
+| A | Close vs SMA(200) | 36.2% | 8.0% | 42.4% | -6.2 | skip |
+| A | Close vs SMA(50) | 41.9% | 17.0% | 48.7% | -6.8 | skip |
+| A | Close to MACD S/R resistance (break) | 40.4% | 11.2% | 46.9% | -6.5 | skip |
+| A | Close to MACD S/R support (break) | 32.5% | 8.0% | 40.0% | -7.6 | skip |
+
+Tier C, all skip: Bollinger -2.4 / -2.5, Keltner -4.8 / -3.8, percentile band -5.1 / -4.4,
+Donchian offset 1 -4.3 / -4.2, auto trendline -7.0 / -6.3, prior 20-bar closing extreme -5.3 / -5.3.
+`pivot_sr` is untested: it has no level series and only scores the last 20 bars. No Tier C presets.
+
+**Conclusions.** The signals do fire 2-8x above the random-bar rate, and the precision figures in §8 stand.
+What does not stand is that the projection adds information beyond distance: the §8 claim and the §8b
+rule of thumb are withdrawn. Adding "gap shrinking" to a distance rule also did not beat the distance
+rule alone at equal signal count on price-scale pairs. The better primitive for "approaching" looks
+like a gap normalised by the pair's own typical gap, with no recent cross. Tier D is expected to
+repeat this and has not been run.
+
+**Separate bug found.** `donchian_upper` / `donchian_lower` include the current bar, so at the default
+offset 0 `Close > donchian_upper(...)` cannot be true on clean data: 52 crossings in 1.5M bars. The
+Donchian price-vs-channel and breakout signals in `types.ts` use that form. Not fixed here.
+

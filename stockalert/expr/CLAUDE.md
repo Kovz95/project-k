@@ -281,9 +281,9 @@ converging(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6), 3)[-1
 ```
 
 Read `bars_to_cross` as "at least this many bars" (it extrapolates the recent closure
-rate linearly; backtest in `docs/CONVERGING_SIGNALS_PLAN.md` §8). It pays off on
-pairs that cross rarely (standard MACD, price vs a long MA) and adds nothing on pairs
-that flip every few bars (HARSI candles). Positional form: `bars_to_cross(a, b, n)` →
+rate linearly; backtest in `docs/CONVERGING_SIGNALS_PLAN.md` §8). It fires
+well above the random-bar rate, but on most pairs a plain distance check does as well or
+better (plan §8d); it keeps a small edge only on standard MACD and Tenkan/Kijun. Positional form: `bars_to_cross(a, b, n)` →
 `{a, b, length}`; `gap(a, b)` shares the crossover remap.
 
 ### Indicator response vs the stock's own history (`ind_response_*` / `ind_leg_*`)
