@@ -852,6 +852,8 @@ export default function Heatmap() {
           </SelectContent>
         </Select>
 
+        {/* A Global matrix takes its legs from the group control, so the table's own filters would do nothing here. */}
+        {!(viewMode === "matrix" && matrixScope.source === "global") && (<>
         <div className="mx-1 w-px h-4 bg-border" />
 
         <ClassificationFilters
@@ -868,6 +870,7 @@ export default function Heatmap() {
         />
 
         <BasketScopeSelect scope={basketScope} className="h-6 text-[11px] w-auto min-w-[130px]" />
+        </>)}
 
         <div className="mx-1 w-px h-4 bg-border" />
 
@@ -1069,6 +1072,7 @@ export default function Heatmap() {
             <GroupRunButton
               count={matrixLegs.length}
               running={matrixRun.isFetching}
+              ran={!!matrixGroupData}
               onRun={() => setMatrixRanKey(matrixRunKey)}
               testId="heatmap-matrix-run"
             />

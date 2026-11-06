@@ -1787,7 +1787,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       {/* Body */}
       <div className="flex-1 min-h-0 overflow-y-auto" data-testid="prk-body">
         {/* Ratios: the former /pair-ratios page on this scope — needs no run */}
-        {tab === "ratios" && <PairRatiosTab legs={legsAll} />}
+        {tab === "ratios" && <PairRatiosTab legs={legsAll} priceOnly={legsAll.filter((l) => !workbookLegs.has(l)).length} />}
         {!result && !busy && tab !== "validate" && (
           <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="prk-empty">
             <div className="text-base font-semibold">What makes a pair “good” for you?</div>

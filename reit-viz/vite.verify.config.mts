@@ -2,9 +2,14 @@
 // proxied to the Docker build on 5001. Used by the verify workflow only —
 // not part of the build. Launch:
 //   npx vite --config vite.verify.config.mts
-import { defineConfig } from "vite";
+import { defineConfig, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
+
+// Through Vite, not a plain import: this config is bundled without resolve.alias,
+// so a server file reaching @shared would stop it loading.
+const loadServer = (server: ViteDevServer, file: string): Promise<any> =>
+  server.ssrLoadModule(path.resolve(import.meta.dirname, "server", `${file}.ts`));
 
 export default defineConfig({
   plugins: [
@@ -18,7 +23,7 @@ export default defineConfig({
           const m = req.url?.match(/^\/api\/intraday\/([^/?]+)(?:\?(.*))?$/);
           if (!m) return next();
           try {
-            const { fetchYahooIntraday } = await import("./server/intradayPrices");
+            const { fetchYahooIntraday } = await loadServer(server, "intradayPrices");
             const params = new URLSearchParams(m[2] ?? "");
             const days = params.get("days");
             const data = await fetchYahooIntraday(
@@ -42,7 +47,7 @@ export default defineConfig({
       configureServer(server) {
         server.middlewares.use(async (req, res, next) => {
           if (!/^\/api\/market-holidays(\?|$)/.test(req.url ?? "")) return next();
-          const { getMarketHolidays } = await import("./server/marketHolidays");
+          const { getMarketHolidays } = await loadServer(server, "marketHolidays");
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify(await getMarketHolidays()));
         });
@@ -60,7 +65,7 @@ export default defineConfig({
           req.on("data", (c) => (body += c));
           req.on("end", async () => {
             try {
-              const { getAdvBatch } = await import("./server/adv");
+              const { getAdvBatch } = await loadServer(server, "adv");
               const parsed = JSON.parse(body || "{}");
               const tickers: string[] = Array.isArray(parsed.tickers) ? parsed.tickers.map(String) : [];
               const window = Number.isFinite(Number(parsed.window)) && Number(parsed.window) > 0
@@ -88,7 +93,7 @@ export default defineConfig({
             res.end(JSON.stringify(body));
           };
           if (req.url?.startsWith("/api/liquidity/adv-bulk") && req.method === "GET") {
-            import("./server/advNightly").then(({ getGlobalAdvBulk, nightlyStatus, GLOBAL_ADV_WINDOW }) => {
+            loadServer(server, "advNightly").then(({ getGlobalAdvBulk, nightlyStatus, GLOBAL_ADV_WINDOW }) => {
               json({ window: GLOBAL_ADV_WINDOW, results: getGlobalAdvBulk(), nightly: nightlyStatus() });
             }).catch((e) => json({ error: e?.message ?? String(e) }, 500));
             return;
@@ -98,7 +103,7 @@ export default defineConfig({
             req.on("data", (c) => (body += c));
             req.on("end", async () => {
               try {
-                const { runGlobalAdvRefresh } = await import("./server/advNightly");
+                const { runGlobalAdvRefresh } = await loadServer(server, "advNightly");
                 const limit = Number(JSON.parse(body || "{}").limit) || 25;
                 json({ status: await runGlobalAdvRefresh(limit) });
               } catch (e: any) {
@@ -122,7 +127,7 @@ export default defineConfig({
           req.on("data", (c) => (body += c));
           req.on("end", async () => {
             try {
-              const { readCachedPrices } = await import("./server/yahooPrices");
+              const { readCachedPrices } = await loadServer(server, "yahooPrices");
               const parsed = JSON.parse(body || "{}");
               const tickers: string[] = Array.isArray(parsed.tickers) ? parsed.tickers.map(String) : [];
               const d = Math.min(Math.max(Math.floor(Number(parsed.days)) || 80, 10), 300);

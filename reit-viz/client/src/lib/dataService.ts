@@ -3313,6 +3313,8 @@ export function filterTickersByDimension(
   dimension: string,
   value: string
 ): any[] {
+  // "__ALL__" is the All REITs option in the peer pickers.
+  if (value === "__ALL__") return tickers;
   return tickers.filter((t) => t[dimension] === value);
 }
 

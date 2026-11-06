@@ -332,7 +332,7 @@ function PairSparkline({ pair }: { pair: RatioPair }) {
 // ---------------------------------------------------------------------------
 // Main PairRatios page
 // ---------------------------------------------------------------------------
-export function PairRatiosTab({ legs }: { legs: string[] }) {
+export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Legs with Yahoo prices only, in their own currency. */ priceOnly?: number }) {
   const [metric, setMetric] = useState("close");
   const [lookback, setLookback] = useState("252");
   const [zThreshold, setZThreshold] = useState(2);
@@ -833,7 +833,7 @@ export function PairRatiosTab({ legs }: { legs: string[] }) {
             </Button>
             <div className="flex items-center gap-2 ml-auto">
               <div className="border border-border/30 rounded px-2 py-1 text-[10px]">
-                <span className="text-muted-foreground">Ratio: </span>
+                <span className="text-muted-foreground">{priceOnly > 0 ? "Ratio (local currency): " : "Ratio: "}</span>
                 <span className="font-mono font-bold">{selectedPair.currentRatio.toFixed(4)}</span>
               </div>
               <div className="border border-border/30 rounded px-2 py-1 text-[10px]">
@@ -893,6 +893,11 @@ export function PairRatiosTab({ legs }: { legs: string[] }) {
           <div className="text-[10px] text-muted-foreground mt-0.5" data-testid="ratio-scope-count">
             {tickerList.length} legs · Pair Rank scope
           </div>
+          {priceOnly > 0 && (
+            <div className="text-[10px] leading-snug text-sky-300 mt-1" data-testid="ratio-local-currency">
+              Local-currency closes, no FX. Across two currencies the ratio's level means little; read the z-score and % changes.
+            </div>
+          )}
         </div>
         <div className="p-3 space-y-3 flex-1">
           {/* Metric */}
@@ -1187,7 +1192,7 @@ export function PairRatiosTab({ legs }: { legs: string[] }) {
                 <thead className="sticky top-0 z-10 bg-card border-b border-border">
                   <tr>
                     <th className={`text-left px-3 py-2 font-semibold text-muted-foreground ${legKeys.length ? "w-[260px]" : "w-[140px]"}`}><SortHeader label="Pair (A/B)" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[90px]"><SortHeader label="Ratio" columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[90px]"><SortHeader label={priceOnly > 0 ? "Ratio (local)" : "Ratio"} columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[70px]" title="Z of ln(ratio) over the lookback: (ln ratio − mean of ln ratio) ÷ σ of ln ratio. Mean / Std columns are the plain ratio's, so they won't reproduce this Z exactly."><SortHeader label="Z (log)" columnKey="zscore" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="zscore" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]" title="Mean of the ratio (A ÷ B) over the lookback"><SortHeader label="Mean" columnKey="mean" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="mean" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]" title="Standard deviation of the ratio (A ÷ B) over the lookback"><SortHeader label="Std" columnKey="std" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="std" rows={searchFilteredPairs} />} /></th>

@@ -19,6 +19,7 @@ export function AddGroupButton({ count, onAdd, testId }: { count: number; onAdd:
 export function GroupRunButton({
   count,
   running,
+  ran = false,
   onRun,
   onCancel,
   testId,
@@ -26,11 +27,14 @@ export function GroupRunButton({
 }: {
   count: number;
   running: boolean;
+  /** The results on screen are from this exact scope, so there's nothing to run. */
+  ran?: boolean;
   onRun: () => void;
   onCancel?: () => void;
   testId: string;
   noun?: string;
 }) {
+  if (ran && !running) return null;
   return (
     <Hinted id="shared-scope-run">
       <Button

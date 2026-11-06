@@ -150,7 +150,7 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   },
   "shared-scope-run": {
     does: "Start the run on the names in scope.",
-    note: "Group runs never start by themselves, so changing a filter is free until you press this.",
+    note: "Group runs never start by themselves, so changing a filter is free until you press this. It goes away once the results match the scope, and comes back when you change it.",
   },
   "shared-picker-global-switch": {
     does: "Swap this list for the whole Global Universe, with classification filters and search. Names outside the workbook plot from Yahoo.",

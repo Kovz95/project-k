@@ -923,7 +923,7 @@ export default function LiquidityCapacity() {
             </div>
             {isGlobal && (
               <div className="pb-0.5">
-                <GroupRunButton count={rows.length} running={pairsRunning} onRun={runGlobalPairs} testId="liqcap-pairs-run" />
+                <GroupRunButton count={rows.length} running={pairsRunning} ran={globalPairs?.key === pairKey} onRun={runGlobalPairs} testId="liqcap-pairs-run" />
               </div>
             )}
           </div>

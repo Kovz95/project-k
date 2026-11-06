@@ -2647,92 +2647,19 @@ export async function registerRoutes(server: Server, app: Express) {
   }
 
   // ── Live quotes (Yahoo Finance proxy) ──
-  // Uses Yahoo's free chart endpoint (no auth/key needed). Returns last price
-  // and previous close for a batch of symbols. ~15-min delayed during market hours.
+  // Yahoo's free spark and chart endpoints (no auth/key needed), see
+  // server/liveQuotes.ts. Returns last price and previous close for a batch of
+  // symbols. ~15-min delayed during market hours.
   app.post("/api/quotes/live", express.json(), async (req, res) => {
     const symbols: string[] = Array.isArray(req.body?.symbols) ? req.body.symbols : [];
     if (!symbols.length) return res.status(400).json({ error: "symbols array required" });
 
-    interface Quote {
-      symbol: string;
-      last: number | null;
-      previousClose: number | null;
-      regularMarketTime: number | null; // unix seconds
-      currency: string | null;
-      marketState: string | null;
-      error?: string;
-    }
-
-    // Yahoo allows comma-separated symbols on the v7 quote endpoint, but it now
-    // requires a crumb. The chart endpoint (1 symbol per call) is auth-free and
-    // reliable. We parallelise with limited concurrency.
-    async function fetchQuote(sym: string, yahooSym: string): Promise<Quote> {
-      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1d&range=5d`;
-      try {
-        const r = await fetch(url, {
-          headers: {
-            // Yahoo sometimes 401s without a UA
-            "User-Agent": "Mozilla/5.0 (compatible; reit-viz/1.0)",
-            "Accept": "application/json",
-          },
-        });
-        if (!r.ok) {
-          return { symbol: sym, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: `HTTP ${r.status}` };
-        }
-        const j: any = await r.json();
-        const result = j?.chart?.result?.[0];
-        if (!result) {
-          return { symbol: sym, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: "no result" };
-        }
-        const meta = result.meta || {};
-        const last = typeof meta.regularMarketPrice === "number" ? meta.regularMarketPrice : null;
-        // Derive previous close from the daily closes array. The last entry is
-        // today (or the most-recent trading day); the entry before it is the
-        // true previous close. Falls back to meta if the array is unavailable.
-        const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close || [];
-        const validCloses = closes.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-        let previousClose: number | null = null;
-        if (validCloses.length >= 2) {
-          previousClose = validCloses[validCloses.length - 2];
-        } else if (typeof meta.chartPreviousClose === "number") {
-          previousClose = meta.chartPreviousClose;
-        } else if (typeof meta.previousClose === "number") {
-          previousClose = meta.previousClose;
-        }
-        return {
-          symbol: sym,
-          last,
-          previousClose,
-          regularMarketTime: typeof meta.regularMarketTime === "number" ? meta.regularMarketTime : null,
-          currency: meta.currency || null,
-          marketState: meta.marketState || null,
-        };
-      } catch (e: any) {
-        return { symbol: sym, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: e?.message || "fetch failed" };
-      }
-    }
-    async function fetchOne(sym: string): Promise<Quote> {
-      // A regional listing (HSBA-GB) needs Yahoo's venue suffix, and some countries
-      // have two venues. Anything else: dots to dashes (BRK.B = BRK-B on Yahoo).
-      const listing = /-[A-Z]{2}$/.test(resolvePriceSymbol(sym));
-      const tries = listing ? yahooSymbolCandidates(sym) : [sym.replace(/\./g, "-")];
-      let q = await fetchQuote(sym, tries[0] ?? sym);
-      for (let k = 1; k < tries.length && q.error; k++) q = await fetchQuote(sym, tries[k]);
-      return q;
-    }
-
-    // Limit concurrency to avoid Yahoo throttling
-    const CONCURRENCY = 8;
-    const out: Quote[] = new Array(symbols.length);
-    let cursor = 0;
-    async function worker() {
-      while (true) {
-        const i = cursor++;
-        if (i >= symbols.length) return;
-        out[i] = await fetchOne(symbols[i]);
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, symbols.length) }, () => worker()));
+    // A regional listing (HSBA-GB) needs Yahoo's venue suffix, and some countries
+    // have two venues. Anything else: dots to dashes (BRK.B = BRK-B on Yahoo).
+    const candidates = (sym: string) =>
+      /-[A-Z]{2}$/.test(resolvePriceSymbol(sym)) ? yahooSymbolCandidates(sym) : [sym.replace(/\./g, "-")];
+    const { fetchLiveQuotes } = await import("./liveQuotes");
+    const out = await fetchLiveQuotes(symbols, candidates);
 
     res.json({ quotes: out, fetchedAt: new Date().toISOString() });
   });
