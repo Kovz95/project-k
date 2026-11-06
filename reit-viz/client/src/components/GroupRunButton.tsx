@@ -5,6 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import "@/lib/hints/sharedPickers";
 
+/** Puts a whole group into a leg set in one click. */
+export function AddGroupButton({ count, onAdd, testId }: { count: number; onAdd: () => void; testId: string }) {
+  return (
+    <Hinted id="shared-pair-combo-add-group">
+      <Button size="sm" variant="outline" className="h-6 text-[10px] mt-1" onClick={onAdd} data-testid={testId}>
+        Add all {count.toLocaleString()} in this group
+      </Button>
+    </Hinted>
+  );
+}
+
 export function GroupRunButton({
   count,
   running,

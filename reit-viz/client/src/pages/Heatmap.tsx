@@ -36,7 +36,7 @@ import { useGroupScope } from "@/lib/useGroupScope";
 import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { GroupRunButton } from "@/components/GroupRunButton";
-import { CanvasMatrix } from "@/components/CanvasMatrix";
+import { CanvasMatrix, MatrixFind } from "@/components/CanvasMatrix";
 import { VirtualRows } from "@/components/VirtualRows";
 import { fetchRatioMatrix, type RatioMatrixData, type RatioProgress } from "@/lib/ratioMatrixRun";
 import type { RatioSeries } from "@/lib/ratioMatrix";
@@ -1117,7 +1117,7 @@ export default function Heatmap() {
             <div className="p-3 max-w-[720px] space-y-1" data-testid="heatmap-matrix-canvas-wrap">
               <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                 <span className="font-semibold text-foreground" data-testid="heatmap-matrix-size">{matrixGroupData.labels.length.toLocaleString()}×{matrixGroupData.labels.length.toLocaleString()} ratios</span>
-                <Input value={matrixFind} onChange={(e) => setMatrixFind(e.target.value)} placeholder="Find a name" className="h-6 w-40 text-[11px] font-mono px-1.5" data-testid="heatmap-matrix-find" />
+                <MatrixFind value={matrixFind} onChange={setMatrixFind} testId="heatmap-matrix-find" />
                 {matrixFind && matrixFocus == null && <span className="text-[10px]">Not in this run</span>}
               </div>
               <CanvasMatrix

@@ -200,7 +200,19 @@ export interface ScreenerResult {
   subsector: string;
   values: Record<string, number | null>; // keyed by condition id → left value (latest or value at match date)
   matchDates: Record<string, string | null>; // keyed by condition id → date when condition was true (lookback mode)
+  /** Not in the workbook: Yahoo price and volume only, so no verdict. */
+  priceOnly?: boolean;
   rv?: RvVerdict; // relative-value verdict (attached when rvFilter !== "all")
+}
+
+const PRICE_FIELDS = new Set(["close", "open", "high", "low", "volume", "volume (shares)", "adj close", "adjclose"]);
+export const isPriceField = (metric: string | undefined): boolean => !metric || PRICE_FIELDS.has(metric.toLowerCase());
+
+/** True when a condition reads something a price-only name doesn't have. */
+export function conditionNeedsWorkbook(c: ScreenerCondition): boolean {
+  if (!isPriceField(c.leftMetric)) return true;
+  if (c.sourceMetric2 && !isPriceField(c.sourceMetric2)) return true;
+  return c.rightType === "metric" && !isPriceField(c.rightMetric);
 }
 
 export function newCondition(): ScreenerCondition {

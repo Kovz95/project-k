@@ -1,8 +1,20 @@
 // An N×N grid of any size on one canvas: one pixel per cell before zoom. A DOM
 // table of that many cells locks the tab. Scroll zooms, a click picks a cell.
 import { useEffect, useRef, useState } from "react";
+import { Hinted } from "@/components/Hinted";
+import { Input } from "@/components/ui/input";
+import "@/lib/hints/sharedPickers";
 
 const SIZE = 720;
+
+/** Search box that marks a name on the matrix. */
+export function MatrixFind({ value, onChange, testId }: { value: string; onChange: (v: string) => void; testId: string }) {
+  return (
+    <Hinted id="shared-matrix-find">
+      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="Find a name" className="h-6 w-40 text-[11px] font-mono px-1.5" data-testid={testId} />
+    </Hinted>
+  );
+}
 
 export function CanvasMatrix({
   size: N,

@@ -89,7 +89,7 @@ export function PairsCointegrationScreener() {
   const resultsForSave = savedResultsRef.current;
 
   const getWorkspaceState = useCallback(() => ({
-    model, scope,
+    model, scope, source,
     pcFiltersSer: {
       economy: Array.from(classFilters.economy),
       sector: Array.from(classFilters.sector),
@@ -110,6 +110,7 @@ export function PairsCointegrationScreener() {
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state) return;
     if (state.model === "ols" || state.model === "ratio") setModel(state.model);
+    if (state.source === "workbook" || state.source === "global") setSource(state.source);
     if (typeof state.asOf === "string") setAsOf(state.asOf);
     if (state.scope === "universe" || state.scope === "pairCombo") setScope(state.scope);
     if (state.pcFiltersSer && typeof state.pcFiltersSer === "object") {
