@@ -84,13 +84,14 @@ export function hasScopeFilters(sel: ScopeSelection): boolean {
 export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
   const manual = new Set([...sel.manual].map((m) => m.toUpperCase()));
   const picked = new Set<string>();
+  const typed: ScopeRow[] = [];
   let out: ScopeRow[] = [];
   for (const r of pool) {
     const id = String(r.ticker).toUpperCase();
     const listing = String(r.fdsTicker ?? "").toUpperCase();
     const named = manual.has(id) || (!!listing && manual.has(listing));
     if (named || (matchesLevels(r, sel.filters) && matchesGeo(r, sel.nations, sel.exchanges))) {
-      out.push(r);
+      (named ? typed : out).push(r);
       picked.add(id);
       if (named) { manual.delete(id); manual.delete(listing); }
     }
@@ -98,7 +99,9 @@ export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
   if (sel.limit != null && sel.limit > 0 && out.length > sel.limit) {
     out = [...out].sort((a, b) => (b.marketCapMM ?? -1) - (a.marketCapMM ?? -1)).slice(0, sel.limit);
   }
-  // Typed symbols nobody classified (XLK, a workbook-less ETF) still run.
+  // Typed names are outside Top N: the user asked for them by name. That covers
+  // symbols nobody classified (XLK, a workbook-less ETF) too.
+  out = [...typed, ...out];
   for (const m of manual) if (!picked.has(m)) out.push({ ticker: m, name: m });
   return out;
 }

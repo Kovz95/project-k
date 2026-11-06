@@ -66,13 +66,13 @@ function loadStoredLegs(storageKey?: string): string[] {
  * @param tickers     Ticker universe offered in the add-leg picker.
  * @param active      When false, the hook returns empty state and no UI.
  * @param storageKey  Unique key for localStorage persistence of the leg set.
- * @param unlimited   Lift the 32-leg / 500-pair limits, for pages that can run any size.
+ * @param unlimited   No leg or pair limit (docs/group-scope-plan.md §2.6). False restores 32 / 500.
  */
 export function usePairComboPicker(
   tickers: Array<{ ticker: string } | string> | null | undefined,
   active: boolean,
   storageKey?: string,
-  unlimited = false,
+  unlimited = true,
 ): PairComboPickerResult {
   const maxPairs = unlimited ? Infinity : MAX_PAIRS;
   const maxLegs = unlimited ? Infinity : MAX_LEGS;

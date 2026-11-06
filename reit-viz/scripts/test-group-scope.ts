@@ -100,6 +100,8 @@ async function main() {
   check("top N by market cap", top.map((r) => r.ticker).join() === "AAA,054052", top.map((r) => r.ticker).join());
   const typed = applyScope(pool, sel({ filters: { sector: new Set(["Tech"]) }, manual: new Set(["HSBA-GB", "XLK"]) }));
   check("typed names join by listing, and unknowns still run", typed.map((r) => r.ticker).sort().join() === "054052,AAA,BBB,XLK", typed.map((r) => r.ticker).sort().join());
+  const kept = applyScope(pool, sel({ limit: 1, manual: new Set(["7203-JP", "XLK"]) }));
+  check("top N keeps typed names", kept.map((r) => r.ticker).sort().join() === "7203,AAA,XLK", kept.map((r) => r.ticker).sort().join());
   check("no limit means every match", applyScope(pool, sel()).length === pool.length);
   check("faceted options", Object.keys(levelOptions(pool, sel({ filters: { sector: new Set(["Tech"]) } }), "subindustry")).sort().join() === "Chips,Software");
   check("regions by listing", regionsIn(rows).join() === "Americas,Asia-Pacific,EMEA", regionsIn(rows).join());
