@@ -363,6 +363,10 @@ export interface ChunkPayload {
   start: number;
   end: number;
   n: number;
+  /** A tile: `series` holds two blocks, split here, and the pairs are every
+   *  i < crossAt with every j >= crossAt, row by row. A large run sends these,
+   *  so a job carries two blocks of legs rather than the whole panel. */
+  crossAt?: number;
   minBars: number;
   freq: Frequency;
   /** Weekly / monthly: include the forming (incomplete) period as a bar. Default false = completed periods only. */
@@ -1169,7 +1173,8 @@ export function partialTailKey(dates: string[], freq: Frequency, end = dates.len
  *  obs per week when `wk` is given. */
 export function alignedLogRatio(a: Float64Array, b: Float64Array, wk: Int32Array | null, dropKey: number | null = null): Float64Array {
   const n = a.length;
-  const out: number[] = [];
+  const out = new Float64Array(n);
+  let len = 0;
   let lastWk = -1;
   for (let t = 0; t < n; t++) {
     const av = a[t], bv = b[t];
@@ -1178,12 +1183,12 @@ export function alignedLogRatio(a: Float64Array, b: Float64Array, wk: Int32Array
     if (wk) {
       const k = wk[t];
       if (dropKey !== null && k === dropKey) continue; // forming period: not a closed bar
-      if (k === lastWk) { out[out.length - 1] = v; continue; }
+      if (k === lastWk) { out[len - 1] = v; continue; }
       lastWk = k;
     }
-    out.push(v);
+    out[len++] = v;
   }
-  return Float64Array.from(out);
+  return out.subarray(0, len);
 }
 
 export function pairCount(n: number): number { return (n * (n - 1)) / 2; }
@@ -1215,7 +1220,8 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
   const whys: string[] = lite ? [] : new Array(cnt).fill("");
   const wk = periodKeys(dates, freq, endIdx);
   const dropKey = wk && !payload.partial ? partialTailKey(dates, freq, endIdx, payload.today) : null;
-  let [i, j] = pairAt(n, start);
+  const crossAt = payload.crossAt;
+  let [i, j] = crossAt === undefined ? pairAt(n, start) : [0, crossAt];
   for (let p = 0; p < cnt; p++) {
     const x = alignedLogRatio(series[i], series[j], wk, dropKey);
     bars[p] = x.length;
@@ -1234,7 +1240,7 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
       whys[p] = `only ${x.length} aligned bars (min ${minBars})`;
     }
     j++;
-    if (j >= n) { i++; j = i + 1; }
+    if (j >= n) { i++; j = crossAt === undefined ? i + 1 : crossAt; }
   }
   return { start, s, conf, parts, whys, bars };
 }
@@ -1396,11 +1402,45 @@ export function triangleCensus(m: VerdictMatrix, tau: number, confMin: number, t
   return { triples, decided, cyclic, consistency: decided ? 1 - cyclic / decided : 1, top };
 }
 
+/** The `cap` largest by s, in the order a stable sort would give, without
+ *  holding every pair: a large run has millions. */
+class TopConflicts {
+  private heap: Array<Conflict & { seq: number }> = [];
+  private seq = 0;
+  constructor(private cap: number) {}
+  /** True when a sits below b: lower s, or the same s and later. */
+  private below(a: { s: number; seq: number }, b: { s: number; seq: number }) { return a.s < b.s || (a.s === b.s && a.seq > b.seq); }
+  push(c: Conflict) {
+    const e = { ...c, seq: this.seq++ };
+    const h = this.heap;
+    if (h.length < this.cap) {
+      h.push(e);
+      for (let k = h.length - 1; k > 0;) {
+        const up = (k - 1) >> 1;
+        if (!this.below(h[k], h[up])) break;
+        [h[k], h[up]] = [h[up], h[k]]; k = up;
+      }
+    } else if (this.cap > 0 && this.below(h[0], e)) {
+      h[0] = e;
+      for (let k = 0; ;) {
+        let low = k; const l = 2 * k + 1, r = l + 1;
+        if (l < h.length && this.below(h[l], h[low])) low = l;
+        if (r < h.length && this.below(h[r], h[low])) low = r;
+        if (low === k) break;
+        [h[k], h[low]] = [h[low], h[k]]; k = low;
+      }
+    }
+  }
+  result(): Conflict[] {
+    return this.heap.sort((a, b) => b.s - a.s || a.seq - b.seq).map(({ i, j, s }) => ({ i, j, s }));
+  }
+}
+
 /** Decided pairs whose verdict the final order overrules, strongest first. */
 export function orderConflicts(m: VerdictMatrix, order: number[], tau: number, confMin: number, cap = 500): Conflict[] {
   const { n, s } = m;
   const rank = new Array<number>(n); order.forEach((idx, r) => { rank[idx] = r; });
-  const out: Conflict[] = [];
+  const out = new TopConflicts(cap);
   for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
     if (!isDecided(m, i, j, tau, confMin)) continue;
     const v = s[i * n + j];
@@ -1408,21 +1448,223 @@ export function orderConflicts(m: VerdictMatrix, order: number[], tau: number, c
     const orderHasIAbove = rank[i] < rank[j];
     if (chartSaysIAbove !== orderHasIAbove) out.push(chartSaysIAbove ? { i, j, s: v } : { i: j, j: i, s: -v });
   }
-  out.sort((a, b) => b.s - a.s);
-  return out.slice(0, cap);
+  return out.result();
 }
 
 /** Strongest calls (i ▸ j) for hand-off, strongest first. */
 export function strongestCalls(m: VerdictMatrix, tau: number, confMin: number, cap = 200): Conflict[] {
   const { n, s } = m;
-  const out: Conflict[] = [];
+  const out = new TopConflicts(cap);
   for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
     if (!isDecided(m, i, j, tau, confMin)) continue;
     const v = s[i * n + j];
     out.push(v > 0 ? { i, j, s: v } : { i: j, j: i, s: -v });
   }
-  out.sort((a, b) => b.s - a.s);
-  return out.slice(0, cap);
+  return out.result();
+}
+
+// ─── Census and results for a large run ─────────────────────────────────────
+
+/** Past this the page runs the census and the results below on a worker. */
+export const LARGE_RUN_LEGS = 300;
+
+function popcount32(x: number): number {
+  x -= (x >>> 1) & 0x55555555;
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  x = (x + (x >>> 4)) & 0x0f0f0f0f;
+  return Math.imul(x, 0x01010101) >>> 24;
+}
+
+/** Beats-bitsets for a set of edges, row i has bit j when i beats j. `inb` is its transpose. */
+function edgeBits(n: number, W: number) {
+  return { out: new Uint32Array(n * W), inb: new Uint32Array(n * W) };
+}
+const setBit = (b: Uint32Array, W: number, r: number, c: number) => { b[r * W + (c >>> 5)] |= 1 << (c & 31); };
+
+/** Cycles a▸b▸c▸a. Each is counted once, from its smallest index. */
+function countCycles(n: number, W: number, out: Uint32Array, inb: Uint32Array, onRow?: (i: number) => void): number {
+  let cyclic = 0;
+  for (let i = 0; i < n; i++) {
+    const iw = i >>> 5, keep = i & 31; // only names after i
+    for (let w = iw; w < W; w++) {
+      let bits = out[i * W + w];
+      if (w === iw) bits &= keep === 31 ? 0 : (-1 << (keep + 1));
+      while (bits !== 0) {
+        const j = w * 32 + (31 - Math.clz32(bits & -bits));
+        bits &= bits - 1;
+        for (let v = iw; v < W; v++) {
+          let x = out[j * W + v] & inb[i * W + v];
+          if (v === iw) x &= keep === 31 ? 0 : (-1 << (keep + 1));
+          if (x !== 0) cyclic += popcount32(x);
+        }
+      }
+    }
+    onRow?.(i);
+  }
+  return cyclic;
+}
+
+/** Same counts as triangleCensus, with bitsets, so a large run takes seconds rather
+ *  than hours: Decided pairs become rows of bits and a row AND answers 32 names at
+ *  once. `top` holds the strongest cycles, found by growing the set of strongest
+ *  edges until it holds at least topN of them; equal strengths may swap places. */
+export function triangleCensusBits(m: VerdictMatrix, tau: number, confMin: number, topN = 300, onProgress?: (fraction: number) => void): TriangleCensus {
+  const { n, s } = m;
+  const W = (n + 31) >>> 5;
+  const und = new Uint32Array(n * W);
+  const { out, inb } = edgeBits(n, W);
+  const strengths = new Float32Array(pairCount(n));
+  let E = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (!isDecided(m, i, j, tau, confMin)) continue;
+    setBit(und, W, i, j); setBit(und, W, j, i);
+    const v = s[i * n + j];
+    if (v > 0) { setBit(out, W, i, j); setBit(inb, W, j, i); }
+    else if (v < 0) { setBit(out, W, j, i); setBit(inb, W, i, j); }
+    if (v !== 0) strengths[E++] = Math.abs(v);
+  }
+  // All three pairs decided: for each decided i<j, the k>j decided with both.
+  let decided = 0;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (!((und[i * W + (j >>> 5)] >>> (j & 31)) & 1)) continue;
+      const jw = j >>> 5, keep = j & 31;
+      for (let v = jw; v < W; v++) {
+        let x = und[i * W + v] & und[j * W + v];
+        if (v === jw) x &= keep === 31 ? 0 : (-1 << (keep + 1));
+        if (x !== 0) decided += popcount32(x);
+      }
+    }
+    if ((i & 15) === 0) onProgress?.((i / n) * 0.4);
+  }
+  const cyclic = countCycles(n, W, out, inb, (i) => { if ((i & 15) === 0) onProgress?.(0.4 + (i / n) * 0.4); });
+  const triples = (n * (n - 1) * (n - 2)) / 6;
+
+  // Strongest cycles: any cycle at strength >= t uses only edges >= t, so a graph of
+  // the strongest edges holding >= topN cycles holds the true top topN.
+  const top: Triangle[] = [];
+  if (cyclic > 0 && topN > 0) {
+    const sorted = strengths.subarray(0, E).sort(); // ascending
+    let take = Math.min(E, Math.max(4096, topN * 8));
+    let floor = 0, a: ReturnType<typeof edgeBits>;
+    for (;;) {
+      floor = take >= E ? 0 : sorted[E - take];
+      a = edgeBits(n, W);
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        if (!isDecided(m, i, j, tau, confMin)) continue;
+        const v = s[i * n + j];
+        if (v === 0 || Math.abs(v) < floor) continue;
+        if (v > 0) { setBit(a.out, W, i, j); setBit(a.inb, W, j, i); }
+        else { setBit(a.out, W, j, i); setBit(a.inb, W, i, j); }
+      }
+      if (take >= E || countCycles(n, W, a.out, a.inb) >= topN) break;
+      take = Math.min(E, take * 2);
+    }
+    for (let i = 0; i < n; i++) {
+      const iw = i >>> 5, keep = i & 31;
+      for (let w = iw; w < W; w++) {
+        let bits = a.out[i * W + w];
+        if (w === iw) bits &= keep === 31 ? 0 : (-1 << (keep + 1));
+        while (bits !== 0) {
+          const j = w * 32 + (31 - Math.clz32(bits & -bits));
+          bits &= bits - 1;
+          for (let v = iw; v < W; v++) {
+            let x = a.out[j * W + v] & a.inb[i * W + v];
+            if (v === iw) x &= keep === 31 ? 0 : (-1 << (keep + 1));
+            while (x !== 0) {
+              const k = v * 32 + (31 - Math.clz32(x & -x));
+              x &= x - 1;
+              const sab = s[i * n + j], sbc = s[j * n + k], sca = s[k * n + i];
+              top.push({ a: i, b: j, c: k, sab, sbc, sca, strength: Math.min(Math.abs(sab), Math.abs(sbc), Math.abs(sca)) });
+            }
+          }
+        }
+      }
+      // A dense top set can run long: trim as it grows.
+      if (top.length > topN * 64) { top.sort((p, q) => q.strength - p.strength); top.length = topN; }
+    }
+    top.sort((p, q) => q.strength - p.strength);
+    top.length = Math.min(top.length, topN);
+  }
+  onProgress?.(1);
+  return { triples, decided, cyclic, consistency: decided ? 1 - cyclic / decided : 1, top };
+}
+
+export interface GroupStat { label: string; size: number; pairs: number; consistency: number; cyclic: number; decided: number }
+
+/** Everything the page reads off a result except the census (it comes after). */
+export interface DerivedCore {
+  scores: number[];
+  order: number[];
+  stats: NameStats[];
+  conflicts: Conflict[];
+  calls: Conflict[];
+  rank: number[];
+  groupRank: number[];
+  groupOfIdx: string[];
+  groupInfo: GroupStat[] | null;
+  neutralPairs: number;
+  decidedPairs: number;
+  pct: number[] | null;
+  pooledOrder: number[];
+  pooledRank: number[];
+}
+
+/** `census` runs per group, so a small result and a worker each pass their own. */
+export function deriveResult(
+  matrix: VerdictMatrix, groups: PairGroup[] | undefined, legs: string[], aggregation: Aggregation, tau: number, confMin: number,
+  census: (m: VerdictMatrix) => TriangleCensus,
+): DerivedCore {
+  const n = matrix.n;
+  // Within-group run: aggregate per group (Copeland's n−1 and the Bradley–Terry
+  // fit are per tournament); the display order is groups in label order with
+  // names ranked inside each. Cross-group cells carry conf 0 so the census,
+  // conflicts and calls below only ever see intra-group pairs.
+  const grouped = groups ? aggregateGrouped(matrix, groups, legs, aggregation, tau, confMin) : null;
+  const scores = grouped ? grouped.scores : aggregate(matrix, aggregation, tau, confMin);
+  const order = grouped ? grouped.order : orderByScore(scores, legs);
+  const stats = nameStats(matrix, order, tau, confMin, scores);
+  const conflicts = orderConflicts(matrix, order, tau, confMin, 500);
+  const calls = strongestCalls(matrix, tau, confMin, 400);
+  const rank = new Array<number>(n); order.forEach((idx, r) => { rank[idx] = r + 1; });
+  /** Rank shown in the table: within the name's group in within mode, else the global rank. */
+  const groupRank = grouped ? grouped.groupRank : rank;
+  const groupOfIdx = new Array<string>(n).fill("");
+  const groupInfo = groups?.map((g) => {
+    g.idx.forEach((i) => { groupOfIdx[i] = g.label; });
+    const c = census(subMatrix(matrix, g.idx));
+    return { label: g.label, size: g.idx.length, pairs: pairCount(g.idx.length), consistency: c.consistency, cyclic: c.cyclic, decided: c.decided };
+  }) ?? null;
+  let neutralPairs = 0, decidedPairs = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (groupOfIdx[i] !== groupOfIdx[j]) continue; // not a scored pair
+    if (matrix.conf[i * n + j] >= confMin && Math.abs(matrix.s[i * n + j]) >= tau) decidedPairs++; else neutralPairs++;
+  }
+  return {
+    scores, order, stats, conflicts, calls, rank, groupRank, groupOfIdx, groupInfo, neutralPairs, decidedPairs,
+    pct: grouped ? grouped.pct : null, pooledOrder: grouped ? grouped.pooledOrder : order, pooledRank: grouped ? grouped.pooledRank : rank,
+  };
+}
+
+/** Stitch one tile (or a canonical chunk) into a large run's matrix as it lands. */
+export function stitchTile(
+  n: number, m: VerdictMatrix, bars: Uint16Array, r: ChunkResult,
+  rows: number[], crossAt: number, partsOut?: Float32Array | null, nSpecs = 0,
+): void {
+  // rows: run indices of the job's series. crossAt 0 = a block against itself.
+  const ng = rows.length;
+  let a: number, b: number;
+  if (crossAt > 0) { a = 0; b = crossAt; } else { [a, b] = pairAt(ng, r.start); }
+  for (let q = 0; q < r.s.length; q++) {
+    const i = rows[a], j = rows[b];
+    m.s[i * n + j] = r.s[q]; m.s[j * n + i] = -r.s[q];
+    m.conf[i * n + j] = r.conf[q]; m.conf[j * n + i] = r.conf[q];
+    const p = pairIndexOf(n, i, j);
+    bars[p] = Math.min(r.bars[q], 65535);
+    if (partsOut && r.parts.length) for (let k = 0; k < nSpecs; k++) partsOut[p * nSpecs + k] = r.parts[q * nSpecs + k];
+    b++;
+    if (b >= ng) { a++; b = crossAt > 0 ? crossAt : a + 1; }
+  }
 }
 
 // ─── Within-group tournaments (pair only names sharing a classification) ────
