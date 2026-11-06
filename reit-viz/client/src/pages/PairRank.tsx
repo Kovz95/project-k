@@ -651,6 +651,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     setBusy(true); cancelRef.current = false; setNote(null);
     const t0 = performance.now();
     let bulk: BulkLoad | null = null;
+    let pool: ReturnType<typeof createSweepPool> | null = null;
     try {
       // Rungs to score (top first). Single mode = one rung. The daily feed serves D / W / M
       // (W / M collapse inside the kernel); the H rung reads 60m bars.
@@ -708,7 +709,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const specsFor = (f: Frequency) => rungSpecs(effLadder, f, activeSpecs);
       const specs = specsFor(rungs[0]);
       const extra = rungs.flatMap(specsFor).some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
-      const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      const scorers = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      pool = scorers;
       // One sub-panel per group PER FEED; jobs are per-group × per-rung pair ranges sized so the pool stays busy.
       const panelsD = bulk
         ? await bulk.panels(groups.map((g) => g.idx.map((i) => usable[i])))
@@ -729,7 +731,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       // A big run keeps scores only. rankMean still needs the per-judge parts.
       const lean = n > LEAN_RUN_LEGS;
       const leanFlags = lean ? { lite: true, keepParts: combineCfg.rule === "rankMean" } : {};
-      const chunkCount = Math.max(1, Math.min(P, Math.ceil((pool.size * 3) / R)));
+      const chunkCount = Math.max(1, Math.min(P, Math.ceil((scorers.size * 3) / R)));
       const per = Math.max(1, Math.ceil(P / chunkCount));
       const jobs: Array<{ r: number; g: number; start: number; end: number; a?: number; b?: number }> = [];
       rungs.forEach((_, r) => groups.forEach((g, gi) => {
@@ -774,7 +776,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             crossAt: rowsB.length ? rowsA.length : undefined,
             minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg,
           };
-          const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
+          // A large run never falls back to the page: that would freeze the tab, so it stops and says so.
+          const r = await scorers.run<ChunkResult>({ type: "run", payload }, async () => {
+            if (lean) throw new RangeError("scoring worker stopped");
+            return scorePairChunk(payload, extra);
+          });
           if (r && leanOut) {
             const o = leanOut[job.r];
             stitchTile(n, o.m, o.bars, r, rows.map((i) => groups[job.g].idx[i]), rowsB.length ? rowsA.length : 0, o.parts.length ? o.parts : null, specsFor(f).length);
@@ -783,8 +789,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           setProgress({ phase: "score", done, total: P * R });
         }
       };
-      await Promise.all(Array.from({ length: pool.size }, lane));
-      pool.terminate();
+      await Promise.all(Array.from({ length: scorers.size }, lane));
+      scorers.terminate();
       if (cancelRef.current) { setNote("Cancelled."); return; }
       // Stitch each rung into its own N×N; rank-average rule is a per-rung post-pass.
       const sts: Array<{ m: VerdictMatrix; parts: Float32Array; whys: string[]; bars: Int32Array | Uint16Array }> = leanOut
@@ -846,9 +852,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       if (bulk?.missing.length) notes.push(`${bulk.missing.length} name(s) had no prices: ${bulk.missing.slice(0, 8).join(", ")}${bulk.missing.length > 8 ? "…" : ""}`);
       if (notes.length) setNote(notes.join(" · "));
     } catch (e: any) {
-      setNote(e instanceof RunCancelled ? "Cancelled." : e?.message ?? String(e));
+      cancelRef.current = true; // stops any lane still going
+      const tooBig = e instanceof RangeError || /allocation failed|out of memory/i.test(String(e?.message));
+      setNote(e instanceof RunCancelled ? "Cancelled."
+        : tooBig ? `This run stopped before finishing, most likely out of memory: ${legs.length.toLocaleString()} names, ${pairCount(legs.length).toLocaleString()} pairs. Nothing was trimmed. Narrow the group or set a Top N.`
+        : e?.message ?? String(e));
     } finally {
       bulk?.close();
+      pool?.terminate();
       setBusy(false); setProgress(null);
     }
   }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly, priceOnlyLegs, priceGate, global, workbookLegs]);
