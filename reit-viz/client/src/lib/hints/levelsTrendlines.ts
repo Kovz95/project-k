@@ -36,7 +36,7 @@ export const LEVELS_HINTS: HintCatalog = {
   "cs-source-pair": { does: "Scan one A/B price ratio: levels and trendlines are detected on A ÷ B, so a break is a relative move, not an outright one.", note: "Ratios have no volume, so Vol× is blank and the Min Vol× filter hides every row." },
   "cs-source-pairCombo": {
     does: "Build every unordered A/B pair from a classification-filter selection and scan each ratio (A/B and B/A count once).",
-    read: "n legs give n·(n−1)/2 pairs, capped at 500. Each pair fetches two series and runs the full detection, so 50+ pairs is a long run.",
+    read: "n legs give n·(n−1)/2 pairs, with no cap. Each pair fetches two series and runs the full detection, so 50+ pairs is a long run.",
   },
   "cs-source-basket": { does: "Scan every member of a saved basket; names outside the workbook are fetched through the Yahoo fallback." },
   "cs-source-universe": { does: "Scan the whole universe, narrowed by the classification filters below and the app-wide universe (geo / liquidity) filter." },
@@ -284,7 +284,7 @@ export const LEVELS_EXPLAINERS: ExplainerCatalog = {
     rows: [
       { label: "Single", does: "One ticker, or one basket composite (weighted aggregate price).", reads: "Auto-expands the Detector row after Run." },
       { label: "Pair (A/B)", does: "Levels and lines on the ratio A ÷ B.", reads: "A break = relative move; no volume, no Vol×." },
-      { label: "Pair combo", does: "All unordered pairs from a class-filter selection (cap 500).", reads: "n legs → n·(n−1)/2 ratios; slow past ~50." },
+      { label: "Pair combo", does: "All unordered pairs from a class-filter selection.", reads: "n legs → n·(n−1)/2 ratios; slow past ~50." },
       { label: "Basket", does: "Every member of a saved basket.", reads: "Membership re-resolved nightly by alerts." },
       { label: "Universe", does: "Every name passing the classification filters and the app-wide universe filter.", reads: "Class filters re-resolved nightly; geo / liquidity narrowing freezes the list." },
     ],

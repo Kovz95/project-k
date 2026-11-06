@@ -9,7 +9,6 @@
 // lib/mtfEngine, conditions in lib/mtfConditions, data + no-lookahead
 // alignment in lib/mtfData.
 
-import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
@@ -19,15 +18,12 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { formatHitRate, hitRateColorClass } from "@/lib/signalUtils";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { emitChartSignals } from "@/lib/chartBridge";
-import {
-  FilterDropdown,
-  applyClassFilters,
-  emptyClassFilters,
-  serializeClassFilters,
-  deserializeClassFilters,
-  type ClassFilters,
-} from "@/components/ClassificationFilters";
-import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { LARGE_RUN_NAMES, type ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { SkippedNames, type SkippedName } from "@/components/SkippedNames";
+import { RUN_LANES, scopeTargets } from "@/lib/boundedRun";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { buildMtfBundle, buildPairMtfBundle, type MtfBundle, type Timeframe } from "@/lib/mtfData";
@@ -77,10 +73,13 @@ const SCOPE_LABEL: Record<ScanScope, string> = {
   combos: "Pair combos",
 };
 
-/** Hard cap on symbols per run — each one is a full engine pass. */
-const MAX_TARGETS = 100;
 /** In multi-symbol runs keep only each symbol's best rows (by hit rate). */
 const PER_SYMBOL_KEEP = 300;
+/** Past 100 symbols the per-symbol keep shrinks so the run holds about this many
+ *  rows. Every symbol still gets its best rows. */
+const MAX_KEPT_ROWS = 30000;
+const MIN_PER_SYMBOL_KEEP = 20;
+const perSymbolKeep = (symbols: number) => Math.max(MIN_PER_SYMBOL_KEEP, Math.min(PER_SYMBOL_KEEP, Math.floor(MAX_KEPT_ROWS / symbols)));
 
 /** A saved custom combo: symbol (ticker or A/B pair), legs, and direction. */
 interface MtfBookmark {
@@ -120,15 +119,6 @@ function loadBookmarks(): MtfBookmark[] {
   } catch {}
   return [...DEFAULT_BOOKMARKS];
 }
-
-const CLASS_FIELDS = [
-  { key: "economy", label: "Economy" },
-  { key: "sector", label: "Sector" },
-  { key: "subsector", label: "Subsector" },
-  { key: "industryGroup", label: "Ind. Group" },
-  { key: "industry", label: "Industry" },
-  { key: "subindustry", label: "Subindustry" },
-] as const;
 
 // Column filters for the discovered-setups table. Hit%/Win% are 0–1 fractions
 // shown as % → filter in the shown %; Avg is already in %.
@@ -177,54 +167,32 @@ export default function MTFSetups() {
 
   // ── Scan scope ─────────────────────────────────────────────────────────────
   const [scope, setScope] = useState<ScanScope>("single");
-  const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters());
-  const geo = useGeoFilter(workbookTickers, "mtf");
+  const group = useGroupScope(workbookTickers as ScopeRow[], "mtf");
   const [listTickers, setListTickers] = useState<string[]>([]);
   const [pairA, setPairA] = useState("");
   const [pairB, setPairB] = useState("");
   const combo = usePairComboPicker(workbookTickers, scope === "combos", "mtf-setups");
 
-  const classOpts = useMemo(() => {
-    const dims: Record<string, Record<string, number>> = {};
-    for (const f of CLASS_FIELDS) dims[f.key] = {};
-    for (const t of workbookTickers) {
-      for (const f of CLASS_FIELDS) {
-        const v = (t as any)[f.key];
-        if (v) dims[f.key][v] = (dims[f.key][v] || 0) + 1;
-      }
-    }
-    return dims;
-  }, [workbookTickers]);
-
   const basketScope = useBasketScope("reit-viz:basket-scope:mtf-setups");
   const universeTickers = useMemo(() => {
     if (scope !== "universe") return [];
-    const rows = applyClassFilters(workbookTickers as any[], classFilters, "", new Set<string>());
-    return geo.filterByGeo(rows)
-      .map((r: any) => String(r.ticker).toUpperCase())
-      .filter((t: string) => basketScope.inScope(t));
-  }, [scope, workbookTickers, classFilters, geo.filterByGeo, basketScope.members, basketScope.inScope]);
+    return scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual }).map((t) => t.ticker.toUpperCase());
+  }, [scope, group.members, group.manual, basketScope.members, basketScope.inScope]);
 
   const scanTargets = useMemo<ScanTarget[]>(() => {
     switch (scope) {
       case "single":
         return ticker ? [{ kind: "ticker", ticker }] : [];
       case "universe":
-        return universeTickers.slice(0, MAX_TARGETS).map((t) => ({ kind: "ticker" as const, ticker: t }));
+        return universeTickers.map((t) => ({ kind: "ticker" as const, ticker: t }));
       case "list":
-        return listTickers.slice(0, MAX_TARGETS).map((t) => ({ kind: "ticker" as const, ticker: t }));
+        return listTickers.map((t) => ({ kind: "ticker" as const, ticker: t }));
       case "pair":
         return pairA && pairB && pairA !== pairB ? [{ kind: "pair", a: pairA, b: pairB }] : [];
       case "combos":
-        return combo.pairs.slice(0, MAX_TARGETS).map((p) => ({ kind: "pair" as const, a: p.a, b: p.b }));
+        return combo.pairs.map((p) => ({ kind: "pair" as const, a: p.a, b: p.b }));
     }
   }, [scope, ticker, universeTickers, listTickers, pairA, pairB, combo.pairs]);
-
-  const fullTargetCount =
-    scope === "universe" ? universeTickers.length
-    : scope === "list" ? listTickers.length
-    : scope === "combos" ? combo.pairs.length
-    : scanTargets.length;
 
   const [settings, setSettings] = useState<MtfSettings>({ ...DEFAULT_MTF_SETTINGS });
   const set = useCallback(<K extends keyof MtfSettings>(k: K, v: MtfSettings[K]) => {
@@ -292,6 +260,7 @@ export default function MTFSetups() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [progressLabel, setProgressLabel] = useState("");
   const [scanNote, setScanNote] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState<SkippedName[]>([]);
   const cancelRef = useRef(false);
 
   const handleRun = async () => {
@@ -300,24 +269,35 @@ export default function MTFSetups() {
     cancelRef.current = false;
     setScan(null);
     setScanNote(null);
+    setSkipped([]);
     const multi = scanTargets.length > 1;
+    const keep = perSymbolKeep(scanTargets.length);
+    // Only an Hourly base reads hourly bars.
+    const loadOpts = { skipHourly: multi && settings.baseTf !== "H" };
+    const load = (t: ScanTarget): Promise<MtfBundle> => t.kind === "ticker"
+      ? scope === "single" && bundle && !asOf ? Promise.resolve(bundle) : buildMtfBundle(t.ticker, asOf || undefined, loadOpts)
+      : scope === "pair" && bundle && !asOf ? Promise.resolve(bundle) : buildPairMtfBundle(t.a, t.b, asOf || undefined, loadOpts);
+    // The engine is CPU work, so symbols run in turn while the next few load.
+    const loading = new Map<number, Promise<MtfBundle | string>>();
+    let nextLoad = 0;
     const qualified: MtfSetupRow[] = [];
     let combosEvaluated = 0;
     let baseBars = 0;
     let spanYears = 0;
-    let failures = 0;
+    const failed: SkippedName[] = [];
     try {
       for (let i = 0; i < scanTargets.length && !cancelRef.current; i++) {
+        while (nextLoad < scanTargets.length && nextLoad < i + RUN_LANES) {
+          loading.set(nextLoad, load(scanTargets[nextLoad]).catch((e) => String(e?.message ?? e)));
+          nextLoad++;
+        }
         const t = scanTargets[i];
         const label = t.kind === "ticker" ? t.ticker : `${t.a}/${t.b}`;
         setProgressLabel(multi ? `${label} (${i + 1}/${scanTargets.length})` : label);
-        let b: MtfBundle;
-        try {
-          b = t.kind === "ticker"
-            ? scope === "single" && bundle && !asOf ? bundle : await buildMtfBundle(t.ticker, asOf || undefined)
-            : scope === "pair" && bundle && !asOf ? bundle : await buildPairMtfBundle(t.a, t.b, asOf || undefined);
-        } catch {
-          failures++;
+        const b = await loading.get(i)!;
+        loading.delete(i);
+        if (typeof b === "string") {
+          failed.push({ ticker: label, reason: b });
           continue;
         }
         // runMtfScan itself falls back to the Daily base per bundle when a
@@ -333,14 +313,15 @@ export default function MTFSetups() {
         spanYears = Math.max(spanYears, res.spanYears);
         qualified.push(
           ...(multi
-            ? [...res.qualified].sort((x, y) => y.hitRate - x.hitRate).slice(0, PER_SYMBOL_KEEP)
+            ? [...res.qualified].sort((x, y) => y.hitRate - x.hitRate).slice(0, keep)
             : res.qualified),
         );
       }
       setScan({ qualified, combosEvaluated, baseBars, spanYears });
+      setSkipped(failed);
       const notes: string[] = [];
-      if (failures) notes.push(`${failures} symbol${failures > 1 ? "s" : ""} skipped (no data)`);
-      if (multi) notes.push(`kept each symbol's top ${PER_SYMBOL_KEEP} by hit rate`);
+      if (failed.length) notes.push(`${failed.length} symbol${failed.length > 1 ? "s" : ""} skipped (no data)`);
+      if (multi) notes.push(`kept each symbol's top ${keep} by hit rate`);
       setScanNote(notes.length ? notes.join(" · ") : null);
     } finally {
       setScanning(false);
@@ -499,11 +480,6 @@ export default function MTFSetups() {
     });
   }, [baseRows, cf.apply, sortApply]);
 
-  // The expanded catalog can qualify tens of thousands of (mostly redundant)
-  // combos — rendering them all stalls the DOM. Sort first, then cap.
-  const MAX_RENDERED_ROWS = 300;
-  const shownRows = useMemo(() => visibleRows.slice(0, MAX_RENDERED_ROWS), [visibleRows]);
-
   // Net bias: active qualified setups, sign × (win−0.5) × confidence(N).
   const bias = useMemo(() => {
     const active = (scan?.qualified ?? []).filter((r) => r.activeNow);
@@ -553,11 +529,11 @@ export default function MTFSetups() {
     () => ({
       ticker, settings, customLegs, customDir, onlyActive, gridOpen,
       scope, listTickers, pairA, pairB,
-      classFilters: serializeClassFilters(classFilters),
+      groupScope: group.serialize(),
       combo: combo.serialize(),
       colFilters: cf.filters,
     }),
-    [ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, classFilters, combo, cf.filters],
+    [ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, group.serialize, combo, cf.filters],
   );
   const hydrate = useCallback((s: any) => {
     if (typeof s?.ticker === "string" && s.ticker) setTicker(s.ticker);
@@ -577,10 +553,12 @@ export default function MTFSetups() {
     if (Array.isArray(s?.listTickers)) setListTickers(s.listTickers.filter((t: any) => typeof t === "string"));
     if (typeof s?.pairA === "string") setPairA(s.pairA);
     if (typeof s?.pairB === "string") setPairB(s.pairB);
-    if (s?.classFilters) setClassFilters(deserializeClassFilters(s.classFilters));
+    if (s?.groupScope) group.hydrate(s.groupScope);
+    // State saved before the group scope: always the workbook.
+    else if (s?.classFilters) group.hydrate({ source: "workbook", filters: s.classFilters });
     if (s?.combo) combo.hydrate(s.combo);
     if (s?.colFilters !== undefined) cf.setAll(s.colFilters);
-  }, [combo.hydrate, cf.setAll]);
+  }, [combo.hydrate, cf.setAll, group.hydrate]);
   useWorkspaceState("mtf-setups", serialize, hydrate);
 
   // ── Saved workspace: same controls + geo/basket scope + table sort (scan
@@ -589,25 +567,23 @@ export default function MTFSetups() {
   const serializeWorkspace = useCallback(() => ({
     ticker, settings, customLegs, customDir, onlyActive, gridOpen,
     scope, listTickers, pairA, pairB,
-    classFilters: serializeClassFilters(classFilters),
+    groupScope: group.serialize(),
     combo: comboSerialize(),
     colFilters: cf.filters,
-    geoNations: [...geo.state.nations],
-    geoExchanges: [...geo.state.exchanges],
     basketId: basketScope.basketId,
     sortKey: sort.sortKey,
     sortDir: sort.sortDir,
     asOf,
-  }), [asOf, ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, classFilters, comboSerialize, cf.filters, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
+  }), [asOf, ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, group.serialize, comboSerialize, cf.filters, basketScope.basketId, sort.sortKey, sort.sortDir]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     hydrate(s);
     if (typeof s.asOf === "string") setAsOf(s.asOf);
-    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
-    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+    // Workspaces saved before the group scope kept geography here.
+    if (!s.groupScope) group.hydrate({ nations: Array.isArray(s.geoNations) ? s.geoNations : undefined, exchanges: Array.isArray(s.geoExchanges) ? s.geoExchanges : undefined });
     if (typeof s.basketId === "string") basketScope.setBasketId(s.basketId);
     if (typeof s.sortKey === "string") sort.setSort(s.sortKey, s.sortDir === "asc" ? "asc" : "desc");
-  }, [hydrate, geo.setNations, geo.setExchanges, basketScope.setBasketId, sort.setSort]);
+  }, [hydrate, group.hydrate, basketScope.setBasketId, sort.setSort]);
   useWorkspaceTab("mtf-setups", serializeWorkspace, restoreWorkspace);
 
   const horizonOptions = horizonsForBase(effectiveBase);
@@ -747,26 +723,20 @@ export default function MTFSetups() {
           )}
           {scanTargets.length > 1 && (
             <span className="text-[10px] text-muted-foreground font-mono">
-              {scanTargets.length} symbols{fullTargetCount > MAX_TARGETS ? ` (of ${fullTargetCount} — first ${MAX_TARGETS} scanned)` : ""}
+              {scanTargets.length} symbols
             </span>
+          )}
+          {settings.baseTf === "H" && scanTargets.length >= LARGE_RUN_NAMES && (
+            <span className="text-[10px] text-yellow-500" data-testid="mtf-hourly-note">Hourly base loads hourly bars for every symbol, which is slow on a run this size. Daily or Monthly base skips them.</span>
           )}
         </div>
         {scope === "universe" && (
-          <div className="flex items-center gap-2 flex-wrap text-[11px]" data-testid="mtf-universe-filters">
-            {visibleLevelsOf(CLASS_FIELDS).map((f) => (
-              <FilterDropdown
-                key={f.key}
-                label={f.label}
-                options={Object.keys(classOpts[f.key] ?? {}).sort()}
-                selected={classFilters[f.key]}
-                onChange={(sel: Set<string>) => setClassFilters((prev) => ({ ...prev, [f.key]: sel }))}
-                testId={`mtf-class-${f.key}`}
-                counts={classOpts[f.key]}
-              />
-            ))}
-            {geo.geoFilterUI}
-            <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
-            <span className="text-[10px] text-muted-foreground font-mono">{universeTickers.length} tickers match</span>
+          <div className="flex flex-col gap-1 text-[11px]" data-testid="mtf-universe-filters">
+            <GroupScopeControl scope={group} dailySessions={false} />
+            <div className="flex items-center gap-2 flex-wrap">
+              <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
+              <span className="text-[10px] text-muted-foreground font-mono">{universeTickers.length} tickers match</span>
+            </div>
           </div>
         )}
         {scope === "list" && (
@@ -891,11 +861,6 @@ export default function MTFSetups() {
                 {scan.qualified.length} qualified of {scan.combosEvaluated} combos · {scan.baseBars} bars · {scan.spanYears.toFixed(1)}y
               </span>
             )}
-            {scan && visibleRows.length > MAX_RENDERED_ROWS && (
-              <span className="text-[10px] text-yellow-500/80">
-                showing top {MAX_RENDERED_ROWS} of {visibleRows.length} by current sort
-              </span>
-            )}
             {scanNote && <span className="text-[10px] text-muted-foreground">{scanNote}</span>}
             {scan && (
               <Hinted id="mtf-only-active"><label className="flex items-center gap-1 text-[10px] text-muted-foreground">
@@ -904,6 +869,7 @@ export default function MTFSetups() {
               </label></Hinted>
             )}
           </div>
+          <SkippedNames skipped={skipped} label="Skipped symbols" testId="mtf-skipped" />
           {!scan ? (
             <div className="text-sm text-muted-foreground py-6 text-center">Run a scan to discover the highest-hit-rate cross-timeframe setups.</div>
           ) : baseRows.length === 0 ? (
@@ -913,6 +879,7 @@ export default function MTFSetups() {
           ) : (
             <>
             <ColumnFilterBar cf={cf} shown={visibleRows.length} total={baseRows.length} className="mb-1" />
+            <TableWindow count={visibleRows.length} threshold={300} testId="mtf-results-window">{(w) => (
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="mtf-results-table">
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
@@ -934,7 +901,8 @@ export default function MTFSetups() {
                 {visibleRows.length === 0 && (
                   <tr><td colSpan={12} className="py-4 text-center text-muted-foreground text-[11px]">No rows match the column filters.</td></tr>
                 )}
-                {shownRows.map((r) => {
+                <SpacerRow height={w.padTop} colSpan={12} />
+                {visibleRows.slice(w.start, w.end).map((r) => {
                   const expanded = expandedKey === r.key;
                   return (
                     <Fragment key={r.key}>
@@ -1013,8 +981,10 @@ export default function MTFSetups() {
                     </Fragment>
                   );
                 })}
+                <SpacerRow height={w.padBottom} colSpan={12} />
               </tbody>
             </table>
+            )}</TableWindow>
             </>
           )}
         </div>

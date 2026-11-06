@@ -19,13 +19,13 @@ const NO_LOOKAHEAD = "Weekly and monthly legs use completed bars only, projected
 export const MTF_HINTS: HintCatalog = {
   // ── Scope ─────────────────────────────────────────────────────────────────
   "mtf-scope-single": { does: "Scan one name; its bundle also feeds the Current setup grid and the custom combo tester." },
-  "mtf-scope-universe": { does: "Scan every name passing the classification, geo and basket filters that appear below (first 100 scanned).", note: "Multi-symbol runs keep each symbol's top 300 rows by hit rate." },
-  "mtf-scope-list": { does: "Scan an explicit ticker list you build with the picker below (first 100 scanned)." },
+  "mtf-scope-universe": { does: "Scan every name in the source, classification, geo and basket filters that appear below. Global reaches any listed name; those have price and volume only.", note: "Multi-symbol runs keep each symbol's top 300 rows by hit rate, fewer past 100 symbols (never under 20)." },
+  "mtf-scope-list": { does: "Scan an explicit ticker list you build with the picker below." },
   "mtf-scope-pair": {
     does: "Scan one A/B price ratio: every condition is evaluated on the ratio, so a setup is a relative call.",
     note: "Switching into a pair scope swaps the default Target% 3 → 1.5 (ratios move about half as much); a custom target is left alone. Per-bar ratio highs / lows are approximations (only stochastic-family legs read them).",
   },
-  "mtf-scope-combos": { does: "Scan every A/B pair from a leg set (first 100 pairs), each as a ratio.", note: "Same 1.5 % default target as Pair." },
+  "mtf-scope-combos": { does: "Scan every A/B pair from a leg set, each as a ratio.", note: "Same 1.5 % default target as Pair." },
 
   // ── Base timeframe ────────────────────────────────────────────────────────
   "mtf-base-M": {
@@ -124,13 +124,13 @@ export const MTF_HINTS: HintCatalog = {
 export const MTF_EXPLAINERS: ExplainerCatalog = {
   "mtf-scope": {
     title: "Scan scope",
-    intro: "Each symbol is a full engine pass over every condition pair (and seeded triples); 100 symbols is the cap per run.",
+    intro: "Each symbol is a full engine pass over every condition pair (and seeded triples), so run time grows with the group.",
     rows: [
       { label: "Single", does: "One ticker; also drives the Current setup grid and the combo tester.", reads: "Fastest; full result list." },
-      { label: "Universe", does: "Class + geo + basket filters, first 100 names.", reads: "Top 300 rows per symbol kept." },
+      { label: "Universe", does: "Source, class, geo and basket filters; every name.", reads: "Top 300 rows per symbol kept, fewer past 100 symbols." },
       { label: "Ticker list", does: "Hand-picked names.", reads: "Same caps as Universe." },
       { label: "Pair", does: "One A/B ratio; conditions read the ratio.", reads: "Target% defaults to 1.5." },
-      { label: "Pair combos", does: "Every pair of a leg set, first 100.", reads: "Relative setups across a group." },
+      { label: "Pair combos", does: "Every pair of a leg set.", reads: "Relative setups across a group." },
     ],
   },
   "mtf-base": {

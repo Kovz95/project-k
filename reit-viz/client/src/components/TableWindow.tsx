@@ -1,0 +1,62 @@
+// Row windowing for an existing <table> or row list: keeps its columns, sticky
+// header and expandable rows, which a fixed-height VirtualRows can't. Short lists
+// render exactly as they always did. Scroll state lives here, so scrolling
+// re-renders the table and not the page.
+import { useState, type ReactNode } from "react";
+
+export interface RowWindow {
+  /** False below the threshold: render every row, no spacers. */
+  on: boolean;
+  start: number;
+  end: number;
+  padTop: number;
+  padBottom: number;
+}
+
+const OVERSCAN = 30;
+const STEP = 10;
+
+export function TableWindow({
+  count,
+  rowHeight = 25,
+  threshold = 200,
+  className = "",
+  testId,
+  children,
+}: {
+  count: number;
+  /** Estimate in px. Rows may be a little taller; overscan covers the gap. */
+  rowHeight?: number;
+  threshold?: number;
+  className?: string;
+  testId?: string;
+  children: (w: RowWindow) => ReactNode;
+}) {
+  const [top, setTop] = useState(0);
+  const on = count > threshold;
+  const height = typeof window === "undefined" ? 640 : Math.round(window.innerHeight * 0.7);
+  let w: RowWindow = { on: false, start: 0, end: count, padTop: 0, padBottom: 0 };
+  if (on) {
+    const span = Math.ceil(height / rowHeight) + OVERSCAN * 2;
+    const start = Math.max(0, Math.min(Math.floor(top / rowHeight) - OVERSCAN, count - span));
+    const end = Math.min(count, start + span);
+    w = { on, start, end, padTop: start * rowHeight, padBottom: (count - end) * rowHeight };
+  }
+  return (
+    <div
+      className={className}
+      style={on ? { maxHeight: height, overflowY: "auto" } : undefined}
+      // Stepped, so a scroll tick inside the overscan renders nothing.
+      onScroll={on ? (e) => setTop(Math.floor(e.currentTarget.scrollTop / (rowHeight * STEP)) * rowHeight * STEP) : undefined}
+      data-testid={testId}
+    >
+      {children(w)}
+    </div>
+  );
+}
+
+/** Spacer row for a windowed <tbody>. */
+export function SpacerRow({ height, colSpan }: { height: number; colSpan: number }) {
+  if (height <= 0) return null;
+  return <tr aria-hidden="true"><td colSpan={colSpan} style={{ height, padding: 0, border: 0 }} /></tr>;
+}

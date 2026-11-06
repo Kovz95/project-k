@@ -11,6 +11,8 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 import { wilderRSI } from "@/lib/rsi";
+import { scannerPairRow, type PairResult } from "@/lib/scannerPairRow";
+import { fetchDailyAnySymbol } from "@/lib/mtfData";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -33,24 +35,7 @@ export interface SingleResult {
   halfLifeDays: number | null;
 }
 
-export interface PairResult {
-  tickerA: string;
-  tickerB: string;
-  classA: string;
-  classB: string;
-  ratio: number;
-  bestSignal: string | null;
-  bestSignalValue: number | null;
-  bestBucketLabel: string;
-  direction: string | null;
-  quality: number;
-  expectedMove20dPct: number | null;
-  expectedRatio20d: number | null;
-  expectedAIfBFlat: number | null;
-  expectedBIfAFlat: number | null;
-  hit20d: number | null;
-  n: number;
-}
+export type { PairResult };
 
 // ── Rolling Z-score (60-bar) ──────────────────────────────────────────────────
 export const Z_WINDOW = 60;
@@ -349,6 +334,20 @@ export async function loadScannerPrices(ticker: string, asOf?: string): Promise<
   return pts.length >= 250 ? pts : null;
 }
 
+/** Adjusted closes on the name's own calendar, for names outside the workbook.
+ *  fetchOhlcSeries reads the workbook date axis and would drop foreign sessions. */
+export async function yahooScannerPoints(symbol: string): Promise<Array<{ time: string; value: number }>> {
+  const d = await fetchDailyAnySymbol(symbol);
+  if (!d) return [];
+  const px = d.adjCloses.length === d.dates.length ? d.adjCloses : d.closes;
+  return d.dates.map((time, j) => ({ time, value: px[j] })).filter((p) => p.value > 0 && isFinite(p.value));
+}
+
+export async function loadYahooScannerPrices(symbol: string, asOf?: string): Promise<Array<{ time: string; value: number }> | null> {
+  const pts = cutScannerPricesAsOf(await yahooScannerPoints(symbol), asOf);
+  return pts.length >= 250 ? pts : null;
+}
+
 /** One Singles row, exactly as runScan builds it. */
 export function scannerSingleRow(ticker: string, classification: string, prices: Array<{ time: string; value: number }>): SingleResult {
   const analysis = analyzeTicker(prices, ticker);
@@ -363,15 +362,7 @@ export function scannerSingleRow(ticker: string, classification: string, prices:
   return row;
 }
 
-/** One Pairs row, exactly as runScan builds it. */
-export function scannerPairRow(tA: string, tB: string, classA: string, classB: string, pA: Array<{ time: string; value: number }>, pB: Array<{ time: string; value: number }>): PairResult {
-  const pairAnalysis = analyzePairSignals(pA, pB, tA, tB);
-  if (pairAnalysis) {
-    const best = pairAnalysis.bestNow;
-    return { tickerA: tA, tickerB: tB, classA, classB, ratio: pairAnalysis.currentRatio, bestSignal: best?.signal ?? null, bestSignalValue: best?.currentSignalValue ?? null, bestBucketLabel: best?.bucket.label ?? "current buckets too small (n<20)", direction: best?.direction ?? null, quality: best?.bucket.quality ?? 0, expectedMove20dPct: best?.expectedMove20dPct ?? null, expectedRatio20d: best?.expectedRatio20d ?? null, expectedAIfBFlat: best?.expectedAPrice20dIfBHolds ?? null, expectedBIfAFlat: best?.expectedBPrice20dIfAHolds ?? null, hit20d: best?.bucket.hit_20d ?? null, n: best?.bucket.n ?? 0 };
-  }
-  return { tickerA: tA, tickerB: tB, classA, classB, ratio: NaN, bestSignal: null, bestSignalValue: null, bestBucketLabel: "insufficient overlap (<250 bars)", direction: null, quality: 0, expectedMove20dPct: null, expectedRatio20d: null, expectedAIfBFlat: null, expectedBIfAFlat: null, hit20d: null, n: 0 };
-}
+export { scannerPairRow };
 
 /** The tables' base filter (before the text filter and column filters). */
 export function scannerRowShown(r: { bestSignal: string | null; n: number }, hideSmall: boolean, minN: number): boolean {
