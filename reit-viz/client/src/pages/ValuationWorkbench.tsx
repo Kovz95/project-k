@@ -67,7 +67,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   const [attrFreq, setAttrFreq] = useState<"daily" | "weekly" | "monthly">("daily");
   const basisFamilies = useBasisFamilies();
   const [aligned, setAligned] = useState<AlignedData | null>(null);
-  // Universe-table filters (classification + country/exchange)
+  // Lens scope (classification + country/exchange): the run list on Table and
+  // Compare, the ticker picker on Single and Side by Side.
   const [classFilters, setClassFilters] = useState(emptyClassFilters());
   const [clfSearch, setClfSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
@@ -332,6 +333,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
     return rows.map((t: any) => t.ticker as string);
   }, [filteredTickersList, classFilters, clfSearch, manualTickers, geo.filterByGeo]);
 
+  const inLensScope = useMemo(() => new Set(filteredUniverseTickers), [filteredUniverseTickers]);
+
   const activeBasket = useMemo(() => baskets.find(b => b.id === basketId) ?? null, [baskets, basketId]);
 
   // Run attribution over an arbitrary ticker list (universe table or basket members).
@@ -446,11 +449,13 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
 
   const tickerOptions = useMemo(
     () => [
-      ...filteredTickersList.map((t: any) => ({ ticker: t.ticker as string, name: t.name as string | undefined })),
+      ...filteredTickersList
+        .filter((t: any) => inLensScope.has(t.ticker))
+        .map((t: any) => ({ ticker: t.ticker as string, name: t.name as string | undefined })),
       // Baskets are selectable directly or as pair legs ("WELL/healthcare").
       ...baskets.map(b => ({ ticker: `BASKET:${b.id}`, name: `${b.tickers.length} names · ${b.weighting || "equal"}`, label: b.name })),
     ],
-    [filteredTickersList, baskets]
+    [filteredTickersList, inLensScope, baskets]
   );
 
   // Friendly display for pickers/headers: swap BASKET:<id> legs for names.
@@ -727,6 +732,23 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
         </div>
       </div>
 
+      {mode !== "pd" && mode !== "basket" && (
+        <div className="px-3 py-1.5 border-b border-border bg-muted/10 flex-shrink-0" data-testid="attr-lens-scope">
+          <ClassificationFilters
+            filters={classFilters}
+            onFiltersChange={setClassFilters}
+            search={clfSearch}
+            onSearchChange={setClfSearch}
+            manualTickers={manualTickers}
+            onManualTickersChange={setManualTickers}
+            filteredCount={filteredUniverseTickers.length}
+            totalCount={filteredTickersList.length}
+            testIdPrefix="attr"
+            extraFilters={geo.geoFilterUI}
+          />
+        </div>
+      )}
+
       {/* Body — flex row so the indicators panel docks as a right sibling */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
       <div className={mode === "pd" ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden" : "flex-1 min-w-0 overflow-auto"}>
@@ -845,20 +867,6 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
           </div>
         ) : (
           <div>
-            <div className="px-3 py-1.5 border-b border-border bg-muted/10">
-              <ClassificationFilters
-                filters={classFilters}
-                onFiltersChange={setClassFilters}
-                search={clfSearch}
-                onSearchChange={setClfSearch}
-                manualTickers={manualTickers}
-                onManualTickersChange={setManualTickers}
-                filteredCount={filteredUniverseTickers.length}
-                totalCount={filteredTickersList.length}
-                testIdPrefix="attr"
-                extraFilters={geo.geoFilterUI}
-              />
-            </div>
             <TablePanel
               rows={sortedRows}
               baseRows={tableRows}

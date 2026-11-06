@@ -32,8 +32,9 @@ import { Hinted } from "@/components/Hinted";
 import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
-import { CLASSIFICATION_FIELDS, emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassKey, type ClassFilters } from "@/lib/classFilterCore";
-export { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassFilters };
+import { CLASSIFICATION_FIELDS, emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, hasClassFilters, matchesClassFilters, type ClassKey, type ClassFilters } from "@/lib/classFilterCore";
+import { levelOptions } from "@/lib/groupScope";
+export { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, hasClassFilters, matchesClassFilters, type ClassFilters };
 
 /** Append manually added symbols that aren't in `universe` (off-universe Yahoo
  *  names, from an `allowUnknownTickers` add box) to an already-filtered pool.
@@ -227,19 +228,38 @@ export function useTickerClassFilter<T extends { ticker: string }>(tickers: T[])
   return { classFilters, setClassFilters, classOptions, filtered, anyActive };
 }
 
-/** The chip row rendered at the top of a picker popover. Shows every visible
- *  classification level that has at least one value. Renders
- *  nothing when the ticker list carries no classification metadata. */
+/** Options and name counts for a ClassFilterRow on a page's own list. Each level
+ *  is narrowed by the picks at the others; a pick stays listed so it can be
+ *  unticked even when nothing matches it any more. */
+export function classFilterChoices(pool: { ticker: string }[], filters: ClassFilters) {
+  const sel = { filters, nations: new Set<string>(), exchanges: new Set<string>(), manual: new Set<string>(), limit: null };
+  const options: Record<string, string[]> = {};
+  const counts: Record<string, Record<string, number>> = {};
+  for (const { key } of CLASSIFICATION_FIELDS) {
+    counts[key] = levelOptions(pool, sel, key);
+    options[key] = [...new Set([...Object.keys(counts[key]), ...filters[key]])].sort((a, b) => a.localeCompare(b));
+  }
+  return { options, counts };
+}
+
+/** The chip row rendered at the top of a picker popover, or in a page's own
+ *  toolbar. Shows every visible classification level that has at least one
+ *  value. Renders nothing when the ticker list carries no classification
+ *  metadata. */
 export function ClassFilterRow({
   filters,
   onChange,
   options,
+  counts,
   testIdPrefix,
+  className = "p-1.5 border-b border-border",
 }: {
   filters: ClassFilters;
   onChange: (f: ClassFilters) => void;
   options: Record<string, string[]>;
+  counts?: Record<string, Record<string, number>>;
   testIdPrefix: string;
+  className?: string;
 }) {
   // Levels that only repeat another level (Bloomberg BICS fills six fields from
   // four levels) are hidden unless a filter on them is active. A level with a
@@ -251,12 +271,13 @@ export function ClassFilterRow({
   if (shown.length === 0) return null;
   const anyActive = Object.values(filters).some((s) => s.size > 0);
   return (
-    <div className="flex flex-wrap items-center gap-1 p-1.5 border-b border-border">
+    <div className={`flex flex-wrap items-center gap-1 ${className}`}>
       {shown.map((f) => (
         <FilterDropdown
           key={f.key}
           label={f.label}
           options={options[f.key] || []}
+          counts={counts?.[f.key]}
           selected={filters[f.key] || new Set()}
           onChange={(next) => onChange({ ...filters, [f.key]: next })}
           testId={`${testIdPrefix}-filter-${f.key}`}

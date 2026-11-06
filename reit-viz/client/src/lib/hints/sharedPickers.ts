@@ -20,6 +20,8 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/ClassificationFilters.tsx",
     "client/src/components/ClassificationFiltersWithSource.tsx",
     "client/src/components/GroupScopeControl.tsx",
+    "client/src/components/valuation/PremiumDiscountLens.tsx",
+    "client/src/pages/ValuationRerateResidence.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
     "client/src/lib/useFrequency.ts",
@@ -68,7 +70,21 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     does: "Untick every value on this level (back to All) without touching the other levels.",
   },
   "shared-clf-row-clear": {
-    does: "Reset every classification chip in this picker to All.",
+    does: "Reset every classification chip in this row to All.",
+  },
+  "shared-vrr-levels": {
+    does: "Narrow the table to workbook names at any classification level. Tick several values to keep them all.",
+    read: "Six levels on FactSet data, four on BICS. The counts on each option follow the picks at the other levels.",
+    note: "Pair mode forms legs from the same names. Pinned pairs are explicit picks and ignore these filters. This page needs fundamentals, so it has no Global source.",
+  },
+  "shared-vrr-pairs-run-anyway": {
+    does: "Start this pair run. Runs above about 4,000 pairs wait for this click, because they can keep the tab busy for a while.",
+    note: "Nothing is dropped: every leg in scope forms pairs. The filters shorten the run.",
+  },
+  "shared-pd-peer-levels": {
+    does: "Narrow the peer set inside the chosen peer group, at any classification level. The peer median, the relative-return charts and the PEERS count all use the narrowed set.",
+    read: "Blank means the whole peer group. The subject never counts as its own peer.",
+    note: "Applies to Peer Group comparisons only. If no peer matches, the page says so and shows no peer comparison.",
   },
 
   // ── useGeoFilter (Country / Exchange) ─────────────────────────────────────

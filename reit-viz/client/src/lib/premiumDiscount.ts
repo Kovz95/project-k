@@ -128,9 +128,12 @@ export async function computePremiumSeries(
 
   // Filter peers by dimension/peerLabel
   const ALL_KEY = "__ALL__";
-  const peers = peerLabel === ALL_KEY
+  const grouped = peerLabel === ALL_KEY
     ? tickers
     : tickers.filter((t) => t[dimension] === peerLabel);
+  // opts.only: the page's peer filter narrowed the group to these names.
+  const only: Set<string> | undefined = _opts?.only;
+  const peers = only ? grouped.filter((t) => only.has(t.ticker)) : grouped;
 
   if (peers.length === 0) {
     return {
