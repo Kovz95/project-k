@@ -9,6 +9,8 @@ import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { BasketEditorPanel } from "@/lib/basketEditorPanel";
 import { BasketManager } from "@/components/BasketManager";
 import { FolderOpen } from "lucide-react";
+import { withBasketSymbols } from "@/lib/basketMembers";
+import { mergeScopePool, type ScopeRow } from "@/lib/groupScope";
 
 export default function Baskets() {
   const { data: workbookTickers } = useQuery({
@@ -18,8 +20,13 @@ export default function Baskets() {
   const { baskets } = useBaskets();
   const [source, setSource] = useState("workbook");
   const { metas, loading, error } = useGlobalUniverse();
+  // Global rows carry a price-ready symbol, so search shows and stores HSBA-GB and
+  // never the row id. Workbook names keep their ticker.
   const tickerList = useMemo(
-    () => (source === "workbook" ? workbookTickers : metas),
+    () =>
+      source === "workbook"
+        ? workbookTickers
+        : withBasketSymbols(mergeScopePool("global", (workbookTickers ?? []) as ScopeRow[], metas as ScopeRow[])),
     [source, workbookTickers, metas]
   );
 

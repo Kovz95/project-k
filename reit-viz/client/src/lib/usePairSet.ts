@@ -12,7 +12,7 @@ export interface PairSet {
   addPair: (a: string, b: string) => void;
   addLeg: (t: string) => void;
   /** Appends legs; returns how many did not fit under the leg cap. */
-  addLegs: (list: readonly string[]) => number;
+  addLegs: (list: readonly string[]) => void;
   removeLeg: (t: string) => void;
   clearLegs: () => void;
   removePair: (key: string) => void;
@@ -48,12 +48,8 @@ export function usePairSet(storageKey?: string, legacyKey?: string): PairSet {
 
   const has = useCallback((a: string, b: string) => identities.has(unorderedKey(a, b)), [identities]);
   const addPair = useCallback((a: string, b: string) => setState((s) => withPair(s, a, b)), []);
-  const addLeg = useCallback((t: string) => setState((s) => withLegs(s, [t]).state), []);
-  const addLegs = useCallback((list: readonly string[]) => {
-    const { state: next, dropped } = withLegs(state, list);
-    setState(next);
-    return dropped;
-  }, [state]);
+  const addLeg = useCallback((t: string) => setState((s) => withLegs(s, [t])), []);
+  const addLegs = useCallback((list: readonly string[]) => setState((s) => withLegs(s, list)), []);
   const removeLeg = useCallback((t: string) => setState((s) => withoutLeg(s, t)), []);
   const clearLegs = useCallback(() => setState((s) => ({ ...s, legs: [], excluded: [] })), []);
   const removePair = useCallback((key: string) => setState((s) => withoutPair(s, key)), []);

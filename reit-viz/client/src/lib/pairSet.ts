@@ -4,10 +4,8 @@
 // each pair resolves to exactly one "A/B" key: combos take leg order (first-added
 // leg = numerator), explicit pairs keep the typed order, a flip swaps either.
 // React-free so the alert worker and scripts/test-pair-set.ts can import it.
-import { MAX_PAIR_LEGS, splitPairKey } from "./wallPairs";
+import { splitPairKey } from "./wallPairs";
 
-export { MAX_PAIR_LEGS };
-export const MAX_PAIRS = (MAX_PAIR_LEGS * (MAX_PAIR_LEGS - 1)) / 2; // 496
 
 const LEG_RE = /^[A-Z0-9.\-^=]{1,12}$/;
 
@@ -47,8 +45,8 @@ export function legCombos(legs: readonly string[]): string[] {
 }
 
 /** Explicit pairs first (they win orientation), then the combos; one key per
- *  unordered pair, flips applied, removed combos skipped, capped. */
-export function resolvePairs(s: PairSetState, cap: number = MAX_PAIRS): string[] {
+ *  unordered pair, flips applied, removed combos skipped. */
+export function resolvePairs(s: PairSetState, cap = Infinity): string[] {
   const legSet = new Set(s.legs);
   const flips = new Set(s.flipped);
   const excluded = new Set(s.excluded);
@@ -70,7 +68,7 @@ export function resolvePairs(s: PairSetState, cap: number = MAX_PAIRS): string[]
 export function pairIdentities(s: PairSetState): Set<string> {
   const legSet = new Set(s.legs);
   const out = new Set<string>();
-  for (const p of resolvePairs(s, Infinity)) {
+  for (const p of resolvePairs(s)) {
     const u = unorderedOf(p, legSet);
     if (u) out.add(u);
   }
@@ -98,7 +96,7 @@ export function migrateLegacy(x: unknown): PairSetState {
   if (x && typeof x === "object") {
     const o = x as Record<string, unknown>;
     return {
-      legs: [...new Set(strings(o.legs).map((t) => t.toUpperCase()))].slice(0, MAX_PAIR_LEGS),
+      legs: [...new Set(strings(o.legs).map((t) => t.toUpperCase()))],
       explicit: strings(o.explicit).map((p) => p.toUpperCase()),
       flipped: strings(o.flipped),
       excluded: strings(o.excluded),
@@ -115,17 +113,15 @@ export function withPair(s: PairSetState, a: string, b: string): PairSetState {
   return pairIdentities(base).has(u) ? base : { ...base, explicit: [...base.explicit, `${a}/${b}`] };
 }
 
-/** Appends legs up to the cap; `dropped` counts the ones that did not fit. */
-export function withLegs(s: PairSetState, list: readonly string[]): { state: PairSetState; dropped: number } {
+/** Appends legs, deduped. */
+export function withLegs(s: PairSetState, list: readonly string[]): PairSetState {
   const legs = [...s.legs];
-  let dropped = 0;
   for (const raw of list) {
     const t = raw.trim().toUpperCase();
     if (!t || legs.includes(t)) continue;
-    if (legs.length >= MAX_PAIR_LEGS) { dropped++; continue; }
     legs.push(t);
   }
-  return { state: legs.length === s.legs.length ? s : { ...s, legs }, dropped };
+  return legs.length === s.legs.length ? s : { ...s, legs };
 }
 
 export function withoutLeg(s: PairSetState, leg: string): PairSetState {

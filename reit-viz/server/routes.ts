@@ -16,7 +16,7 @@ import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioRepor
 import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
-import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, yahooFetchStats } from "./yahooPrices";
+import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol, yahooFetchStats, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
@@ -25,6 +25,7 @@ import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
+import { capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -2665,10 +2666,7 @@ export async function registerRoutes(server: Server, app: Express) {
     // Yahoo allows comma-separated symbols on the v7 quote endpoint, but it now
     // requires a crumb. The chart endpoint (1 symbol per call) is auth-free and
     // reliable. We parallelise with limited concurrency.
-    async function fetchOne(sym: string): Promise<Quote> {
-      // Map any internal-only suffixes (e.g. "COMP.EQ") to the Yahoo form.
-      // Yahoo uses dots for share classes (e.g. BRK.B = BRK-B on Yahoo).
-      const yahooSym = sym.replace(/\./g, "-");
+    async function fetchQuote(sym: string, yahooSym: string): Promise<Quote> {
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1d&range=5d`;
       try {
         const r = await fetch(url, {
@@ -2712,6 +2710,15 @@ export async function registerRoutes(server: Server, app: Express) {
       } catch (e: any) {
         return { symbol: sym, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: e?.message || "fetch failed" };
       }
+    }
+    async function fetchOne(sym: string): Promise<Quote> {
+      // A regional listing (HSBA-GB) needs Yahoo's venue suffix, and some countries
+      // have two venues. Anything else: dots to dashes (BRK.B = BRK-B on Yahoo).
+      const listing = /-[A-Z]{2}$/.test(resolvePriceSymbol(sym));
+      const tries = listing ? yahooSymbolCandidates(sym) : [sym.replace(/\./g, "-")];
+      let q = await fetchQuote(sym, tries[0] ?? sym);
+      for (let k = 1; k < tries.length && q.error; k++) q = await fetchQuote(sym, tries[k]);
+      return q;
     }
 
     // Limit concurrency to avoid Yahoo throttling
@@ -6285,6 +6292,268 @@ export async function registerRoutes(server: Server, app: Express) {
     return ((t - f) / f) * 100;
   }
 
+  // One row each, shared by the workbook scans and POST /api/performance/group.
+  // `closeMap` keys index `dates`, so a Yahoo name can run on its own calendar.
+  const PERF_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  interface PerfMonthStats { ymRet: Map<string, number>; ymMaxRet: Map<string, number>; years: number }
+
+  function perfPeriodContext(dates: string[], customStart?: string, customEnd?: string) {
+  const lastDate = dates[dates.length - 1];
+  const periodOffsets: Record<string, number> = { "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365 };
+
+  let customFromIdx = -1, customToIdx = -1;
+  if (customStart && customEnd) {
+    customFromIdx = perfFindDateIdx(dates, customStart);
+    customToIdx = perfFindDateIdx(dates, customEnd);
+  }
+
+  const firstYear = parseInt(dates[0].slice(0, 4));
+  const lastYear = parseInt(lastDate.slice(0, 4));
+  const qRanges: { quarter: number; fromIdx: number; toIdx: number }[] = [];
+  for (let y = firstYear; y <= lastYear; y++) {
+    for (const [q, from, to] of [[1, `${y}-01-01`, `${y}-03-31`], [2, `${y}-04-01`, `${y}-06-30`], [3, `${y}-07-01`, `${y}-09-30`], [4, `${y}-10-01`, `${y}-12-31`]] as [number, string, string][]) {
+      const fi = perfFindDateIdx(dates, from), ti = perfFindDateIdx(dates, to);
+      if (fi >= 0 && ti > fi) qRanges.push({ quarter: q, fromIdx: fi, toIdx: ti });
+    }
+  }
+    return { lastDate, periodOffsets, customFromIdx, customToIdx, qRanges };
+  }
+
+  function perfFillPeriodRow(row: any, closeMap: Map<number, number>, dates: string[], ctx: ReturnType<typeof perfPeriodContext>): void {
+    let lastIdx = -1;
+    for (const idx of closeMap.keys()) if (idx > lastIdx) lastIdx = idx;
+    if (lastIdx < 0) return;
+    row.lastClose = closeMap.get(lastIdx) ?? null;
+    const tickerLastDate = lastIdx < dates.length ? dates[lastIdx] : ctx.lastDate;
+    // Sorted (idx, close) pairs once per ticker — used for the
+    // intra-period excursion scan below.
+    const sortedPts = [...closeMap.entries()].sort((a, b) => a[0] - b[0]);
+    // Intra-period excursions: highest / lowest close TOUCHED within the
+    // period, vs the period-start close ("did it hit X% at some point?"
+    // — not just where it ended).
+    const excursion = (startIdx: number, endIdx: number): { max: number; min: number } | null => {
+      const startClose = perfCloseAtForward(closeMap, startIdx);
+      if (startClose === null || startClose === 0) return null;
+      let max = -Infinity, min = Infinity;
+      for (const [idx, close] of sortedPts) {
+        if (idx <= startIdx || idx > endIdx) continue;
+        const r = ((close - startClose) / startClose) * 100;
+        if (r > max) max = r;
+        if (r < min) min = r;
+      }
+      return max === -Infinity ? null : { max, min };
+    };
+    for (const key of Object.keys(ctx.periodOffsets)) {
+      const startIdx = Math.max(0, perfFindDateIdx(dates, periodStartDate(tickerLastDate, key)));
+      row[key] = perfReturn(closeMap, startIdx, lastIdx);
+      const exc = excursion(startIdx, lastIdx);
+      row[`${key}Max`] = exc ? exc.max : null;
+      row[`${key}Min`] = exc ? exc.min : null;
+    }
+    if (ctx.customFromIdx >= 0 && ctx.customToIdx >= 0) {
+      row.custom = perfReturn(closeMap, ctx.customFromIdx, ctx.customToIdx);
+      const exc = excursion(ctx.customFromIdx, ctx.customToIdx);
+      row.customMax = exc ? exc.max : null;
+      row.customMin = exc ? exc.min : null;
+    }
+    const qReturns: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
+    for (const qr of ctx.qRanges) {
+      const ret = perfReturn(closeMap, qr.fromIdx, qr.toIdx);
+      if (ret !== null) qReturns[qr.quarter].push(ret);
+    }
+    for (const q of [1, 2, 3, 4]) {
+      const arr = qReturns[q];
+      if (arr.length) row[`Q${q}`] = arr.reduce((s, v) => s + v, 0) / arr.length;
+    }
+  }
+
+  function perfMonthStats(closeMap: Map<number, number>, dates: string[]): PerfMonthStats {
+  const monthEnd = new Map<string, { idx: number; close: number }>();
+  const monthHigh = new Map<string, number>();
+  const years = new Set<number>();
+  for (const [idx, close] of closeMap.entries()) {
+    if (idx >= dates.length) continue;
+    const d = dates[idx];
+    const ym = d.slice(0, 7);
+    const prev = monthEnd.get(ym);
+    if (!prev || idx > prev.idx) monthEnd.set(ym, { idx, close });
+    const hi = monthHigh.get(ym);
+    if (hi === undefined || close > hi) monthHigh.set(ym, close);
+    years.add(parseInt(d.slice(0, 4)));
+  }
+  const ymRet = new Map<string, number>();
+  const ymMaxRet = new Map<string, number>();
+  const sortedKeys = [...monthEnd.keys()].sort();
+  for (let i = 1; i < sortedKeys.length; i++) {
+    const cur = monthEnd.get(sortedKeys[i])!;
+    const prv = monthEnd.get(sortedKeys[i - 1])!;
+    if (!prv.close) continue;
+    ymRet.set(sortedKeys[i], (cur.close / prv.close - 1) * 100);
+    const hi = monthHigh.get(sortedKeys[i]);
+    if (hi !== undefined) ymMaxRet.set(sortedKeys[i], (hi / prv.close - 1) * 100);
+  }
+  return { ymRet, ymMaxRet, years: years.size };
+  }
+
+  function perfFillMonthlyRow(row: any, rec: PerfMonthStats, agg: Map<string, { sum: number; n: number }> | undefined, touchPct: number): void {
+    const MONTHS = PERF_MONTHS;
+  row.yearsOfData = rec.years;
+  const byMonth: Record<number, number[]> = {};
+  const relByMonth: Record<number, number[]> = {};
+  const maxByMonth: Record<number, number[]> = {};
+  for (const [ym, ret] of rec.ymRet) {
+    const mo = parseInt(ym.slice(5, 7));
+    (byMonth[mo] ||= []).push(ret);
+    const mx = rec.ymMaxRet.get(ym);
+    if (mx !== undefined) (maxByMonth[mo] ||= []).push(mx);
+    const cell = agg?.get(ym);
+    // Peer mean excluding self; needs at least 2 OTHER members.
+    if (cell && cell.n >= 3) {
+      (relByMonth[mo] ||= []).push(ret - (cell.sum - ret) / (cell.n - 1));
+    }
+  }
+  for (let m = 1; m <= 12; m++) {
+    const arr = byMonth[m];
+    if (arr && arr.length) {
+      row[MONTHS[m - 1]] = arr.reduce((s, v) => s + v, 0) / arr.length;
+      row[`${MONTHS[m - 1]}Win`] = (arr.filter((v) => v > 0).length / arr.length) * 100;
+    }
+    const rel = relByMonth[m];
+    if (rel && rel.length) {
+      row[`${MONTHS[m - 1]}Rel`] = rel.reduce((s, v) => s + v, 0) / rel.length;
+    }
+    const mx = maxByMonth[m];
+    if (mx && mx.length) {
+      row[`${MONTHS[m - 1]}Hit`] = (mx.filter((v) => v >= touchPct).length / mx.length) * 100;
+    }
+  }
+  }
+
+  function perfFillSeasonalRow(row: any, closeMap: Map<number, number>, dates: string[], minYears: number, minDays: number, maxDays: number): void {
+  const mmdd = (d: string) => d.slice(5); // MM-DD
+  const labelOf = (d: string) => {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${months[parseInt(d.slice(5, 7)) - 1]} ${parseInt(d.slice(8, 10))}`;
+  };
+  const median = (a: number[]) => {
+    const s = [...a].sort((x, y) => x - y); const m = s.length;
+    return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
+  };
+
+  // Candidate windows: 1st AND 15th of each month, with several durations —
+  // mid-month starts catch patterns the month-boundary grid misses.
+  const starts = [
+    "01-01", "01-15", "02-01", "02-15", "03-01", "03-15", "04-01", "04-15",
+    "05-01", "05-15", "06-01", "06-15", "07-01", "07-15", "08-01", "08-15",
+    "09-01", "09-15", "10-01", "10-15", "11-01", "11-15", "12-01", "12-15",
+  ];
+  const durations = [minDays, Math.round((minDays + maxDays) / 2), maxDays].filter((v, i, arr) => arr.indexOf(v) === i);
+
+  const yearSet = new Set<number>();
+  for (const idx of closeMap.keys()) if (idx < dates.length) yearSet.add(parseInt(dates[idx].slice(0, 4)));
+  const years = [...yearSet].sort();
+  row.yearsOfData = years.length;
+  if (years.length < minYears) return;
+
+  const windows: any[] = [];
+  for (const sMMDD of starts) {
+    for (const dur of durations) {
+      const rets: number[] = [];
+      let startD = "", endD = "";
+      for (const y of years) {
+        const sDate = `${y}-${sMMDD}`;
+        const eDateRaw = perfSubtractDays(sDate, -dur);
+        const si = perfFindDateIdx(dates, sDate);
+        const ei = perfFindDateIdx(dates, eDateRaw);
+        if (si < 0 || ei <= si) continue;
+        const r = perfReturn(closeMap, si, ei);
+        if (r === null) continue;
+        rets.push(r);
+        if (!startD) { startD = sDate; endD = eDateRaw; }
+      }
+      if (rets.length < minYears) continue;
+      const mean = rets.reduce((s, v) => s + v, 0) / rets.length;
+      const variance = rets.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, rets.length - 1);
+      const std = Math.sqrt(variance);
+      const tStat = std === 0 ? 0 : (mean / (std / Math.sqrt(rets.length)));
+      windows.push({
+        startLabel: labelOf(startD), endLabel: labelOf(endD),
+        startMMDD: mmdd(startD), endMMDD: mmdd(endD),
+        calendarDays: dur, avgReturn: mean, medianReturn: median(rets),
+        winRate: (rets.filter((v) => v > 0).length / rets.length) * 100,
+        years: rets.length, tStat,
+      });
+    }
+  }
+  // Bullish = highest positive t-stat; bearish = lowest negative t-stat.
+  const sortedByT = [...windows].sort((a, b) => b.tStat - a.tStat);
+  row.bullish = sortedByT.filter((w) => w.avgReturn > 0).slice(0, 5);
+  row.bearish = sortedByT.filter((w) => w.avgReturn < 0).sort((a, b) => a.tStat - b.tStat).slice(0, 5);
+  }
+
+  // ── POST /api/performance/group — the same rows for explicit tickers ──
+  // Body: { view: "periods"|"monthly"|"seasonal", tickers, start?, end?, touch?,
+  // minDays?, maxDays? } → { rows, missing, pending }. Names outside the workbook
+  // run on adjusted Yahoo closes and their own calendar. Peer-relative monthly
+  // columns stay blank here: the peer set is workbook subindustries.
+  const PERF_GROUP_COLD_BUDGET_MS = 6_000;
+  app.post("/api/performance/group", async (req, res) => {
+    try {
+      const { view, tickers, start, end } = req.body as Record<string, any>;
+      if (!Array.isArray(tickers) || !tickers.length) return res.status(400).json({ error: "Body must include tickers: string[]" });
+      const touch = Number.isFinite(Number(req.body.touch)) ? Number(req.body.touch) : 3;
+      const minDays = parseInt(req.body.minDays) || 5;
+      const maxDays = parseInt(req.body.maxDays) || 30;
+      const { readCachedPrices } = await import("./yahooPrices");
+      const rows: any[] = [];
+      const missing: string[] = [];
+      const fill = (sym: string, y: YahooPriceData | null) => {
+        const own = y ? yahooOwnCloses(y) : null;
+        if (!own) { missing.push(sym); return; }
+        const row: any = { ticker: sym, yearsOfData: 0 };
+        if (view === "monthly") {
+          for (const mo of PERF_MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
+          perfFillMonthlyRow(row, perfMonthStats(own.closeMap, own.dates), undefined, touch);
+        } else if (view === "seasonal") {
+          row.bullish = [];
+          row.bearish = [];
+          perfFillSeasonalRow(row, own.closeMap, own.dates, 5, minDays, maxDays);
+        } else {
+          Object.assign(row, { "1W": null, "1M": null, "3M": null, "6M": null, "12M": null, custom: null, Q1: null, Q2: null, Q3: null, Q4: null, lastClose: null });
+          perfFillPeriodRow(row, own.closeMap, own.dates, perfPeriodContext(own.dates, start, end));
+        }
+        rows.push(row);
+      };
+      const waiting = new Set<string>();
+      const cold: Promise<void>[] = [];
+      let seen = 0;
+      for (const raw of (tickers as unknown[]).slice(0, 100)) {
+        const sym = String(raw).toUpperCase();
+        if (++seen % 10 === 0) await yieldToLoop();
+        const cached = readCachedPrices(sym);
+        if (cached?.dates?.length) { fill(sym, cached); continue; }
+        waiting.add(sym);
+        cold.push(fetchYahooPricesPaced(sym).then(
+          (y) => { if (waiting.delete(sym)) fill(sym, y); },
+          () => { if (waiting.delete(sym)) missing.push(sym); },
+        ));
+      }
+      if (cold.length) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          Promise.all(cold),
+          new Promise<void>((r) => { timer = setTimeout(r, PERF_GROUP_COLD_BUDGET_MS); }),
+        ]);
+        clearTimeout(timer);
+      }
+      const pending = [...waiting];
+      waiting.clear();
+      res.json({ rows, missing, pending });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "performance group failed" });
+    }
+  });
+
   // ── GET /api/performance — period & quarterly returns for all tickers ──
   // Query: start?, end? (custom range). Returns a flat array of rows:
   // { ticker, name, classification…, 1W,1M,3M,6M,12M, custom, Q1..Q4, lastClose }.
@@ -6312,24 +6581,7 @@ export async function registerRoutes(server: Server, app: Express) {
         })));
       }
 
-      const lastDate = dates[dates.length - 1];
-      const periodOffsets: Record<string, number> = { "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365 };
-
-      let customFromIdx = -1, customToIdx = -1;
-      if (customStart && customEnd) {
-        customFromIdx = perfFindDateIdx(dates, customStart);
-        customToIdx = perfFindDateIdx(dates, customEnd);
-      }
-
-      const firstYear = parseInt(dates[0].slice(0, 4));
-      const lastYear = parseInt(lastDate.slice(0, 4));
-      const qRanges: { quarter: number; fromIdx: number; toIdx: number }[] = [];
-      for (let y = firstYear; y <= lastYear; y++) {
-        for (const [q, from, to] of [[1, `${y}-01-01`, `${y}-03-31`], [2, `${y}-04-01`, `${y}-06-30`], [3, `${y}-07-01`, `${y}-09-30`], [4, `${y}-10-01`, `${y}-12-31`]] as [number, string, string][]) {
-          const fi = perfFindDateIdx(dates, from), ti = perfFindDateIdx(dates, to);
-          if (fi >= 0 && ti > fi) qRanges.push({ quarter: q, fromIdx: fi, toIdx: ti });
-        }
-      }
+      const ctx = perfPeriodContext(dates, customStart, customEnd);
 
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
       const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
@@ -6350,52 +6602,7 @@ export async function registerRoutes(server: Server, app: Express) {
         try {
           const raw = readJSON(path.join(tickerDir, file));
           if (!raw.close) { rows.push(row); continue; }
-          const closeMap = decodeMetricToMap(raw.close);
-          let lastIdx = -1;
-          for (const idx of closeMap.keys()) if (idx > lastIdx) lastIdx = idx;
-          if (lastIdx < 0) { rows.push(row); continue; }
-          row.lastClose = closeMap.get(lastIdx) ?? null;
-          const tickerLastDate = lastIdx < dates.length ? dates[lastIdx] : lastDate;
-          // Sorted (idx, close) pairs once per ticker — used for the
-          // intra-period excursion scan below.
-          const sortedPts = [...closeMap.entries()].sort((a, b) => a[0] - b[0]);
-          // Intra-period excursions: highest / lowest close TOUCHED within the
-          // period, vs the period-start close ("did it hit X% at some point?"
-          // — not just where it ended).
-          const excursion = (startIdx: number, endIdx: number): { max: number; min: number } | null => {
-            const startClose = perfCloseAtForward(closeMap, startIdx);
-            if (startClose === null || startClose === 0) return null;
-            let max = -Infinity, min = Infinity;
-            for (const [idx, close] of sortedPts) {
-              if (idx <= startIdx || idx > endIdx) continue;
-              const r = ((close - startClose) / startClose) * 100;
-              if (r > max) max = r;
-              if (r < min) min = r;
-            }
-            return max === -Infinity ? null : { max, min };
-          };
-          for (const key of Object.keys(periodOffsets)) {
-            const startIdx = Math.max(0, perfFindDateIdx(dates, periodStartDate(tickerLastDate, key)));
-            row[key] = perfReturn(closeMap, startIdx, lastIdx);
-            const exc = excursion(startIdx, lastIdx);
-            row[`${key}Max`] = exc ? exc.max : null;
-            row[`${key}Min`] = exc ? exc.min : null;
-          }
-          if (customFromIdx >= 0 && customToIdx >= 0) {
-            row.custom = perfReturn(closeMap, customFromIdx, customToIdx);
-            const exc = excursion(customFromIdx, customToIdx);
-            row.customMax = exc ? exc.max : null;
-            row.customMin = exc ? exc.min : null;
-          }
-          const qReturns: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
-          for (const qr of qRanges) {
-            const ret = perfReturn(closeMap, qr.fromIdx, qr.toIdx);
-            if (ret !== null) qReturns[qr.quarter].push(ret);
-          }
-          for (const q of [1, 2, 3, 4]) {
-            const arr = qReturns[q];
-            if (arr.length) row[`Q${q}`] = arr.reduce((s, v) => s + v, 0) / arr.length;
-          }
+          perfFillPeriodRow(row, decodeMetricToMap(raw.close), dates, ctx);
         } catch { /* skip */ }
         rows.push(row);
       }
@@ -6417,7 +6624,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.get("/api/performance/monthly-seasonality", cachedScanRoute("/api/performance/monthly-seasonality", async (_req, res) => {
     try {
       const touchPct = Number.isFinite(parseFloat(_req.query.touch as string)) ? parseFloat(_req.query.touch as string) : 3;
-      const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const MONTHS = PERF_MONTHS;
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
@@ -6443,31 +6650,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const raw = readJSON(path.join(tickerDir, file));
           if (!raw.close) { perTicker.set(ticker, { ymRet: new Map(), ymMaxRet: new Map(), years: 0 }); continue; }
           const closeMap = decodeMetricToMap(raw.close);
-          const monthEnd = new Map<string, { idx: number; close: number }>();
-          const monthHigh = new Map<string, number>();
-          const years = new Set<number>();
-          for (const [idx, close] of closeMap.entries()) {
-            if (idx >= dates.length) continue;
-            const d = dates[idx];
-            const ym = d.slice(0, 7);
-            const prev = monthEnd.get(ym);
-            if (!prev || idx > prev.idx) monthEnd.set(ym, { idx, close });
-            const hi = monthHigh.get(ym);
-            if (hi === undefined || close > hi) monthHigh.set(ym, close);
-            years.add(parseInt(d.slice(0, 4)));
-          }
-          const ymRet = new Map<string, number>();
-          const ymMaxRet = new Map<string, number>();
-          const sortedKeys = [...monthEnd.keys()].sort();
-          for (let i = 1; i < sortedKeys.length; i++) {
-            const cur = monthEnd.get(sortedKeys[i])!;
-            const prv = monthEnd.get(sortedKeys[i - 1])!;
-            if (!prv.close) continue;
-            ymRet.set(sortedKeys[i], (cur.close / prv.close - 1) * 100);
-            const hi = monthHigh.get(sortedKeys[i]);
-            if (hi !== undefined) ymMaxRet.set(sortedKeys[i], (hi / prv.close - 1) * 100);
-          }
-          perTicker.set(ticker, { ymRet, ymMaxRet, years: years.size });
+          perTicker.set(ticker, perfMonthStats(closeMap, dates));
         } catch {
           perTicker.set(ticker, { ymRet: new Map(), ymMaxRet: new Map(), years: 0 });
         }
@@ -6497,39 +6680,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const row: any = { ticker, name: meta?.name || "", yearsOfData: 0 };
         for (const mo of MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
         const rec = perTicker.get(ticker);
-        if (rec) {
-          row.yearsOfData = rec.years;
-          const agg = meta?.subindustry ? groupAgg.get(meta.subindustry) : undefined;
-          const byMonth: Record<number, number[]> = {};
-          const relByMonth: Record<number, number[]> = {};
-          const maxByMonth: Record<number, number[]> = {};
-          for (const [ym, ret] of rec.ymRet) {
-            const mo = parseInt(ym.slice(5, 7));
-            (byMonth[mo] ||= []).push(ret);
-            const mx = rec.ymMaxRet.get(ym);
-            if (mx !== undefined) (maxByMonth[mo] ||= []).push(mx);
-            const cell = agg?.get(ym);
-            // Peer mean excluding self; needs at least 2 OTHER members.
-            if (cell && cell.n >= 3) {
-              (relByMonth[mo] ||= []).push(ret - (cell.sum - ret) / (cell.n - 1));
-            }
-          }
-          for (let m = 1; m <= 12; m++) {
-            const arr = byMonth[m];
-            if (arr && arr.length) {
-              row[MONTHS[m - 1]] = arr.reduce((s, v) => s + v, 0) / arr.length;
-              row[`${MONTHS[m - 1]}Win`] = (arr.filter((v) => v > 0).length / arr.length) * 100;
-            }
-            const rel = relByMonth[m];
-            if (rel && rel.length) {
-              row[`${MONTHS[m - 1]}Rel`] = rel.reduce((s, v) => s + v, 0) / rel.length;
-            }
-            const mx = maxByMonth[m];
-            if (mx && mx.length) {
-              row[`${MONTHS[m - 1]}Hit`] = (mx.filter((v) => v >= touchPct).length / mx.length) * 100;
-            }
-          }
-        }
+        if (rec) perfFillMonthlyRow(row, rec, meta?.subindustry ? groupAgg.get(meta.subindustry) : undefined, touchPct);
         rows.push(row);
       }
       res.json(rows);
@@ -6669,27 +6820,8 @@ export async function registerRoutes(server: Server, app: Express) {
         })));
       }
 
-      const mmdd = (d: string) => d.slice(5); // MM-DD
-      const labelOf = (d: string) => {
-        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        return `${months[parseInt(d.slice(5, 7)) - 1]} ${parseInt(d.slice(8, 10))}`;
-      };
-      const median = (a: number[]) => {
-        const s = [...a].sort((x, y) => x - y); const m = s.length;
-        return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
-      };
-
       const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
       const rows: any[] = [];
-      // Candidate windows: 1st AND 15th of each month, with several durations —
-      // mid-month starts catch patterns the month-boundary grid misses.
-      const starts = [
-        "01-01", "01-15", "02-01", "02-15", "03-01", "03-15", "04-01", "04-15",
-        "05-01", "05-15", "06-01", "06-15", "07-01", "07-15", "08-01", "08-15",
-        "09-01", "09-15", "10-01", "10-15", "11-01", "11-15", "12-01", "12-15",
-      ];
-      const durations = [minDays, Math.round((minDays + maxDays) / 2), maxDays].filter((v, i, arr) => arr.indexOf(v) === i);
-
       for (const file of files) {
         await yieldToLoop();
         const ticker = file.replace(".json", "");
@@ -6698,47 +6830,7 @@ export async function registerRoutes(server: Server, app: Express) {
         try {
           const raw = readJSON(path.join(tickerDir, file));
           if (!raw.close) { rows.push(row); continue; }
-          const closeMap = decodeMetricToMap(raw.close);
-          const yearSet = new Set<number>();
-          for (const idx of closeMap.keys()) if (idx < dates.length) yearSet.add(parseInt(dates[idx].slice(0, 4)));
-          const years = [...yearSet].sort();
-          row.yearsOfData = years.length;
-          if (years.length < minYears) { rows.push(row); continue; }
-
-          const windows: any[] = [];
-          for (const sMMDD of starts) {
-            for (const dur of durations) {
-              const rets: number[] = [];
-              let startD = "", endD = "";
-              for (const y of years) {
-                const sDate = `${y}-${sMMDD}`;
-                const eDateRaw = perfSubtractDays(sDate, -dur);
-                const si = perfFindDateIdx(dates, sDate);
-                const ei = perfFindDateIdx(dates, eDateRaw);
-                if (si < 0 || ei <= si) continue;
-                const r = perfReturn(closeMap, si, ei);
-                if (r === null) continue;
-                rets.push(r);
-                if (!startD) { startD = sDate; endD = eDateRaw; }
-              }
-              if (rets.length < minYears) continue;
-              const mean = rets.reduce((s, v) => s + v, 0) / rets.length;
-              const variance = rets.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, rets.length - 1);
-              const std = Math.sqrt(variance);
-              const tStat = std === 0 ? 0 : (mean / (std / Math.sqrt(rets.length)));
-              windows.push({
-                startLabel: labelOf(startD), endLabel: labelOf(endD),
-                startMMDD: mmdd(startD), endMMDD: mmdd(endD),
-                calendarDays: dur, avgReturn: mean, medianReturn: median(rets),
-                winRate: (rets.filter((v) => v > 0).length / rets.length) * 100,
-                years: rets.length, tStat,
-              });
-            }
-          }
-          // Bullish = highest positive t-stat; bearish = lowest negative t-stat.
-          const sortedByT = [...windows].sort((a, b) => b.tStat - a.tStat);
-          row.bullish = sortedByT.filter((w) => w.avgReturn > 0).slice(0, 5);
-          row.bearish = sortedByT.filter((w) => w.avgReturn < 0).sort((a, b) => a.tStat - b.tStat).slice(0, 5);
+          perfFillSeasonalRow(row, decodeMetricToMap(raw.close), dates, minYears, minDays, maxDays);
         } catch { /* skip */ }
         rows.push(row);
       }
@@ -6755,22 +6847,35 @@ export async function registerRoutes(server: Server, app: Express) {
   // blocked the event loop for all of it. A cache miss yields between files.
   const CAP_WEIGHTINGS = new Set(["market_cap", "fmp_cap_daily", "yahoo_cap"]);
   const memberCache = new Map<string, { sig: string; m: Omit<MemberSeries, "cap"> }>();
-  async function loadBasketMembers(spec: BasketSpec): Promise<MemberSeries[]> {
+  // Yahoo members live beside workbook ones but are bounded: a saved group can run
+  // to thousands of names, and a miss is only a small disk read.
+  const yahooMemberCache = new Map<string, { sig: string; at: number; m: Omit<MemberSeries, "cap"> }>();
+  const YAHOO_MEMBER_CACHE_MAX = 400;
+  const YAHOO_MEMBER_TTL_MS = 15 * 60 * 1000;
+  const BASKET_COLD_BUDGET_MS = 8_000;
+  async function loadBasketMembersReport(spec: BasketSpec): Promise<{ members: MemberSeries[]; coverage: BasketCoverage }> {
     const dates = getDates();
     const n = dates.length;
     const tickers = [...new Set((spec.tickers || []).map((t) => String(t).toUpperCase()))];
-    const caps = CAP_WEIGHTINGS.has(String(spec.weighting)) ? await getMarketCaps(tickers) : new Map<string, Map<string, number>>();
+    const onDisk = new Map<string, number>();
+    const outside: string[] = [];
+    for (const tk of tickers) {
+      try { onDisk.set(tk, fs.statSync(path.join(modeDataDir(), "tickers", `${tk}.json`)).mtimeMs); }
+      catch { memberCache.delete(tk); outside.push(tk); }
+    }
+    // Caps stay workbook-only: a global basket must not spend FMP calls name by name.
+    const wantCaps = CAP_WEIGHTINGS.has(String(spec.weighting));
+    const caps = wantCaps ? await getMarketCaps([...onDisk.keys()]) : new Map<string, Map<string, number>>();
     const dateIdx = caps.size ? new Map(dates.map((d, i) => [d, i])) : null;
     const members: MemberSeries[] = [];
-    for (const tk of tickers) {
-      const fp = path.join(modeDataDir(), "tickers", `${tk}.json`);
-      let sig: string;
-      try { sig = `${getActiveMode()}:${fs.statSync(fp).mtimeMs}:${n}`; } catch { memberCache.delete(tk); continue; }
+    const unpriced: string[] = [];
+    for (const [tk, mtime] of onDisk) {
+      const sig = `${getActiveMode()}:${mtime}:${n}`;
       let hit = memberCache.get(tk);
       if (!hit || hit.sig !== sig) {
         await yieldToLoop();
         const raw = readTickerRaw(tk);
-        if (!raw || !raw.close) { memberCache.delete(tk); continue; }
+        if (!raw || !raw.close) { memberCache.delete(tk); unpriced.push(tk); continue; }
         hit = {
           sig,
           m: {
@@ -6793,7 +6898,75 @@ export async function registerRoutes(server: Server, app: Express) {
       }
       members.push({ ...hit.m, cap });
     }
-    return members;
+    const workbook = members.length;
+
+    // Names with no workbook file: warm ones read the disk cache at once; cold ones
+    // get a short budget, and any still going come back `pending` (they land in
+    // the cache for the next ask).
+    const yahoo: string[] = [];
+    const pending = new Set<string>();
+    if (outside.length) {
+      const sig = `${getActiveMode()}:${n}`;
+      const axis = new Map(dates.map((d, i) => [d, i]));
+      const { readCachedPrices } = await import("./yahooPrices");
+      const add = (tk: string, y: YahooPriceData | null) => {
+        const m = y ? yahooMemberSeries(tk, y, axis, n) : null;
+        if (!m) { unpriced.push(tk); return; }
+        yahooMemberCache.delete(tk);
+        yahooMemberCache.set(tk, { sig, at: Date.now(), m });
+        if (yahooMemberCache.size > YAHOO_MEMBER_CACHE_MAX) yahooMemberCache.delete(yahooMemberCache.keys().next().value as string);
+        members.push(m);
+        yahoo.push(tk);
+      };
+      const cold: Promise<void>[] = [];
+      let reads = 0;
+      // A basket saved with a row id and its listing is one name, not two.
+      const seen = new Set<string>();
+      for (const tk of outside) {
+        const sym = resolvePriceSymbol(tk);
+        if (seen.has(sym)) continue;
+        seen.add(sym);
+        const hit = yahooMemberCache.get(tk);
+        if (hit && hit.sig === sig && Date.now() - hit.at < YAHOO_MEMBER_TTL_MS) {
+          members.push(hit.m);
+          yahoo.push(tk);
+          continue;
+        }
+        if (++reads % 10 === 0) await yieldToLoop();
+        const cached = readCachedPrices(tk);
+        if (cached?.dates?.length) { add(tk, cached); continue; }
+        pending.add(tk);
+        cold.push(fetchYahooPricesPaced(tk).then(
+          (y) => { if (pending.delete(tk)) add(tk, y); },
+          () => { if (pending.delete(tk)) unpriced.push(tk); },
+        ));
+      }
+      if (cold.length) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          Promise.all(cold),
+          new Promise<void>((res) => { timer = setTimeout(res, BASKET_COLD_BUDGET_MS); }),
+        ]);
+        clearTimeout(timer);
+      }
+    }
+    const stillPending = [...pending];
+    pending.clear(); // late finishers land in the cache, not this response
+    const coverage: BasketCoverage = {
+      requested: tickers.length,
+      workbook,
+      yahoo,
+      unpriced,
+      pending: stillPending,
+      weightNote: wantCaps && members.length ? capWeightNote(members) : null,
+    };
+    if (unpriced.length || stillPending.length) {
+      console.warn(`[basket] ${unpriced.length} unpriced, ${stillPending.length} pending of ${tickers.length}`);
+    }
+    return { members, coverage };
+  }
+  async function loadBasketMembers(spec: BasketSpec): Promise<MemberSeries[]> {
+    return (await loadBasketMembersReport(spec)).members;
   }
   function basketSpecOf(body: any): BasketSpec {
     const b = body?.basket || {};
@@ -6831,6 +7004,19 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  // ── POST /api/basket/coverage — which members really priced, and from where ──
+  // Body: { basket } → BasketCoverage. /ohlc returns a bare array, so this is how a
+  // page learns about members the index had to leave out.
+  app.post("/api/basket/coverage", async (req, res) => {
+    try {
+      const spec = basketSpecOf(req.body);
+      if (!spec.tickers.length) return res.json({ requested: 0, workbook: 0, yahoo: [], unpriced: [], pending: [], weightNote: null });
+      res.json((await loadBasketMembersReport(spec)).coverage);
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "basket/coverage failed" });
+    }
+  });
+
   // ── POST /api/basket/weights — the index's weight schedule ──
   // Body: { basket, asOf? } → { weighting, rebalance, sources,
   //   latest: {date, weights}            today's (drifted) holdings,
@@ -6843,8 +7029,10 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const spec = basketSpecOf(req.body);
       const dates = getDates();
-      const members = spec.tickers.length ? await loadBasketMembers(spec) : [];
-      if (!members.length) return res.json({ schedule: [], latest: null, asOf: null, point: null, holdings: null, sources: {} });
+      const { members, coverage } = spec.tickers.length
+        ? await loadBasketMembersReport(spec)
+        : { members: [] as MemberSeries[], coverage: null };
+      if (!members.length) return res.json({ schedule: [], latest: null, asOf: null, point: null, holdings: null, sources: {}, coverage });
       const asOfStr = typeof (req.body as any)?.asOf === "string" ? (req.body as any).asOf : null;
       let asOfIndex: number | undefined;
       if (asOfStr) {
@@ -6872,7 +7060,7 @@ export async function registerRoutes(server: Server, app: Express) {
       for (let k = out.schedule.length - 1; k >= 0; k--) if (out.schedule[k].i <= limit) { pointRaw = out.schedule[k]; break; }
       const point = pointRaw ? { date: dates[pointRaw.i], reason: pointRaw.reason, weights: pointRaw.weights, basis: pointRaw.basis ?? {} } : null;
       const holdings = out.asOfHoldings ? { date: dates[out.asOfHoldings.i], weights: out.asOfHoldings.weights } : latest;
-      res.json({ weighting: out.weighting, rebalance: out.rebalance, sources: out.sources, latest, asOf, point, holdings, schedule });
+      res.json({ weighting: out.weighting, rebalance: out.rebalance, sources: out.sources, latest, asOf, point, holdings, schedule, coverage });
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "basket/weights failed" });
     }
@@ -6937,10 +7125,11 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       // Default: the basket OHLC index (basketIndex.ts), as parallel arrays.
-      const members = await loadBasketMembers(basketSpecOf(req.body));
-      if (!members.length) return res.json(empty);
+      const { members, coverage } = await loadBasketMembersReport(basketSpecOf(req.body));
+      if (!members.length) return res.json({ ...empty, coverage });
       const { bars } = computeBasketIndex(basketSpecOf(req.body), members, dates);
       res.json({
+        coverage,
         closes: bars.map((b) => b.close),
         highs: bars.map((b) => b.high),
         lows: bars.map((b) => b.low),

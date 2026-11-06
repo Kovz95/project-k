@@ -31,6 +31,11 @@ export const WR_HINTS: HintCatalog = {
   // ── Book ──────────────────────────────────────────────────────────────────
   "wr-add-input": { does: "Type a ticker and press Enter (or Add) to put it in the book beyond the basket; it lands at the bottom, to be placed." },
   "wr-add-btn": { does: "Add the typed ticker to the book (and undo an earlier removal of it)." },
+  "wr-seed-group": {
+    does: "Pick a classification group and add its names to this list, for ranking by hand.",
+    note: "It adds names once; it doesn't follow the group afterwards. Names outside the workbook still show their classification.",
+  },
+  "wr-seed-apply": { does: "Add every name in the chosen group to the book, at the bottom, to be placed." },
   "wr-committed-pct": {
     does: "Share of all C(N, 2) pairs you have explicitly pinned or tied.",
     read: "Rises only with direct calls; implied calls do not count here.",

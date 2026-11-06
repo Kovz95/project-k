@@ -1,6 +1,6 @@
 // Pair-set model tests. Run: npx tsx scripts/test-pair-set.ts
 import {
-  EMPTY_PAIR_SET, MAX_PAIRS, legCombos, legsOf, migrateLegacy, parsePairList, resolvePairs, unorderedKey,
+  EMPTY_PAIR_SET, legCombos, legsOf, migrateLegacy, parsePairList, resolvePairs, unorderedKey,
   withFlip, withLegs, withPair, withoutLeg, withoutPair, type PairSetState,
 } from "../client/src/lib/pairSet";
 
@@ -20,7 +20,8 @@ eq(resolvePairs(S({ explicit: ["A/B", "B/A"] })), ["A/B"], "explicit reversed du
 eq(resolvePairs(S({ legs: ["A", "B"], flipped: [unorderedKey("A", "B")] })), ["B/A"], "flip applies to a combo");
 eq(resolvePairs(S({ legs: ["A", "B", "C"], excluded: [unorderedKey("A", "C")] })), ["A/B", "B/C"], "removed combo stays out");
 const legs32 = Array.from({ length: 32 }, (_, i) => `T${i}`);
-eq(resolvePairs(S({ legs: legs32 })).length, MAX_PAIRS, "32 legs -> 496 pairs");
+eq(resolvePairs(S({ legs: legs32 })).length, 496, "32 legs -> 496 pairs");
+eq(resolvePairs(S({ legs: Array.from({ length: 100 }, (_, i) => `L${i}`) })).length, 4950, "no leg cap: 100 legs -> 4,950 pairs");
 eq(resolvePairs(S({ legs: legs32 }), 200).length, 200, "cap respected");
 eq(resolvePairs(S({ legs: ["A", "B"], explicit: ["X/Y"] }), 1), ["X/Y"], "explicit pairs run first under a cap");
 eq(resolvePairs(S({ legs: ["BRK/A", "O"] })), ["BRK/A/O"], "slashed leg splits on the page's legs");
@@ -34,9 +35,8 @@ eq(resolvePairs(withPair(s2, "B", "A")), ["A/B", "A/C", "B/C"], "re-adding a rem
 eq(resolvePairs(withoutPair(S({ explicit: ["A/B"] }), "A/B")), [], "removing an explicit pair");
 eq(resolvePairs(withoutPair(S({ explicit: ["X/Y"] }), "Y/X")), [], "removal ignores orientation");
 eq(resolvePairs(withFlip(withFlip(S({ explicit: ["A/B"] }), "A/B"), "B/A")), ["A/B"], "double flip round-trips");
-const w = withLegs(S({ legs: legs32.slice(0, 31) }), ["X", "Y", "Z"]);
-eq([w.state.legs.length, w.dropped], [32, 2], "legs cap reports what was dropped");
-eq(withLegs(S({ legs: ["A"] }), ["a", " A "]).state.legs, ["A"], "legs normalised and deduped");
+eq(withLegs(S({ legs: legs32 }), ["X", "Y", "Z"]).legs.length, 35, "no leg cap: nothing dropped");
+eq(withLegs(S({ legs: ["A"] }), ["a", " A "]).legs, ["A"], "legs normalised and deduped");
 eq(resolvePairs(withoutLeg(S({ legs: ["A", "B", "C"], explicit: ["A/X"] }), "A")), ["A/X", "B/C"], "removing a leg keeps explicit pairs");
 
 eq(migrateLegacy(["well/vtr", 3]).explicit, ["WELL/VTR"], "legacy string[] migrates");

@@ -25,6 +25,10 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { isAutoBasketId, groupAutoBaskets, AUTO_BASKET_GROUP_LABELS } from "@/lib/autoBaskets";
 import { foreignModeLabel } from "@/lib/dataMode";
 import BulkAddByGroup from "./BulkAddByGroup";
+import { BasketCoverageNote } from "./BasketCoverageNote";
+import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { listingLabels } from "@/lib/basketMembers";
+import type { ScopeRow } from "@/lib/groupScope";
 import BasketMetricInspector, {
   type InspectableBasket,
 } from "./BasketMetricInspector";
@@ -115,6 +119,9 @@ function BasketCard({
 }) {
   const { baskets, updateBasket, deleteBasket, addBasket } = useBaskets();
   const [expanded, setExpanded] = useState(false);
+  // Baskets saved with row ids (054052) still read as listings.
+  const { metas } = useGlobalUniverse();
+  const labels = useMemo(() => listingLabels(metas as ScopeRow[]), [metas]);
   const [search, setSearch] = useState("");
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(basket.name);
@@ -352,7 +359,7 @@ function BasketCard({
                     key={t}
                     className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/15 border border-sky-500/40 text-sky-200 rounded px-1.5 py-0.5"
                   >
-                    {t}
+                    {labels.get(t) ?? t}
                     <button
                       type="button"
                       onClick={() => removeTicker(t)}
@@ -365,6 +372,9 @@ function BasketCard({
                   </span>
                 ))
               )}
+            </div>
+            <div className="mt-1">
+              <BasketCoverageNote basket={basket} testId={`basket-${basket.id}-coverage`} />
             </div>
             {/* Add-ticker search */}
             <div className="relative mt-1.5">

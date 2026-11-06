@@ -14,6 +14,9 @@ import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import ClassificationFilters, { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { GroupScopeSlot } from "@/components/GroupScopeSlot";
+import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -47,8 +50,6 @@ type Pool = "off" | "subsector" | "sector" | "scope";
 type Surprise = "any" | "beat" | "miss";
 
 const HORIZON_CHOICES = [5, 7, 10, 14, 20, 30, 60];
-/** Pairs per screen run; each loads a full print history for its reporting leg. */
-const EARN_PAIR_CAP = 100;
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const num = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const hit = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? "—" : `${(p * 100).toFixed(0)}%`);
@@ -112,21 +113,29 @@ function peersOf(t: TickerMeta | undefined, all: TickerMeta[], pool: Pool, scope
 
 /** Load many names' prints with bounded concurrency (cached per ticker + asOf + surprise basis). */
 const loadCache = new Map<string, Promise<LoadedPrints | null>>();
+const LOAD_CACHE_MAX = 600;
 function loadCached(ticker: string, asOf: string, surprise: SurpriseConfig, relativeTo?: string): Promise<LoadedPrints | null> {
   const k = `${ticker}|${relativeTo ?? ""}|${asOf}|${surpriseKey(surprise)}`;
   let p = loadCache.get(k);
-  if (!p) { p = loadPrintEvents(ticker, { asOf: asOf || undefined, surprise, relativeTo }).catch(() => null); loadCache.set(k, p); }
+  if (!p) {
+    p = loadPrintEvents(ticker, { asOf: asOf || undefined, surprise, relativeTo }).catch(() => null);
+    loadCache.set(k, p);
+    // A large group must not pin every name's history for the session.
+    if (loadCache.size > LOAD_CACHE_MAX) loadCache.delete(loadCache.keys().next().value as string);
+  }
   return p;
 }
 /** A screen subject: a name, or a pair keyed "A/B" with A's prints on the A ÷ B ratio. */
-interface LoadSubject { ticker: string; legA?: string; legB?: string }
+interface LoadSubject { ticker: string; legA?: string; legB?: string; priceOnly?: boolean }
 async function loadMany(tickers: LoadSubject[], asOf: string, surprise: SurpriseConfig, onProgress?: (done: number, total: number) => void, cancel?: { current: boolean }): Promise<Map<string, LoadedPrints>> {
   const out = new Map<string, LoadedPrints>();
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (next < tickers.length && !cancel?.current) {
       const t = tickers[next++];
-      const L = await loadCached(t.legA ?? t.ticker, asOf, surprise, t.legB);
+      // The workbook bases need uploaded data; a price-only name has FMP's beat or nothing.
+      const basis = t.priceOnly && surprise.basis !== "fmp" ? { ...surprise, basis: "fmp" as const } : surprise;
+      const L = await loadCached(t.legA ?? t.ticker, asOf, basis, t.legB);
       if (L) out.set(t.ticker, L);
       done++; onProgress?.(done, tickers.length);
     }
@@ -160,16 +169,33 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const geo = useGeoFilter(universeNarrowed, "earnings-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:earnings-reaction");
-  const scoped = useMemo(
+  const scopedWorkbook = useMemo(
     () => geo.filterByGeo(applyClassFilters(universeNarrowed as any[], classFilters, search, manualTickers)).filter((t: TickerMeta) => basketScope.inScope(t.ticker)) as TickerMeta[],
     [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
   );
+  // Global group: price-only names carry their listing and read prints from FMP.
+  const group = useGroupScope(universeNarrowed as any[], "earnings");
+  const { hydrate: hydrateGroup } = group;
+  const scoped = useMemo(() => {
+    if (group.source !== "global") {
+      const extra = basketOutsiders(basketScope.members, allTickers as any[]).map((t) => ({ ticker: t, name: t, priceOnly: true }));
+      return extra.length ? ([...scopedWorkbook, ...extra] as unknown as TickerMeta[]) : scopedWorkbook;
+    }
+    const out: any[] = [];
+    for (const m of group.members) {
+      const sym = basketSymbolOf(m);
+      if (sym) out.push({ ...m, ticker: sym, priceOnly: !m.inWorkbook });
+    }
+    return out as TickerMeta[];
+  }, [group.source, group.members, scopedWorkbook, basketScope.members, allTickers]);
 
   // ── Pairs: the Screen's pair set, the Playbook's "relative to" name ──
   const pairSet = usePairSet("event-lab:earnings");
   const { hydrate: hydratePairSet } = pairSet;
-  const earnPairs = useMemo(() => pairSet.pairs.slice(0, EARN_PAIR_CAP), [pairSet.pairs]);
+  const earnPairs = pairSet.pairs;
   const pairMode = earnPairs.length > 0;
+  // The group control lives on the Screen view, so a hand-off must land there.
+  useEffect(() => { if (group.source === "global") setView("screen"); }, [group.source]);
   const subjects = useMemo<Array<LoadSubject & { name?: string; subsector?: string }>>(() => {
     if (!pairMode) return scoped as any[];
     const legSet = new Set(pairSet.legs);
@@ -441,10 +467,10 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
 
   // ── Persistence ──
   const serializeWorkspace = useCallback(() => ({
-    view, settings, ticker, vsTicker, pairSet: pairSet.state, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers],
+    view, settings, ticker, vsTicker, pairSet: pairSet.state, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], groupScope: group.serialize(),
     geoNations: [...geo.state.nations], geoExchanges: [...geo.state.exchanges], basketId: basketScope.basketId,
     colFiltersMatched: cfMatched.filters, colFiltersScreen: cfScreen.filters,
-  }), [view, settings, ticker, vsTicker, pairSet.state, classFilters, search, manualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, cfMatched.filters, cfScreen.filters]);
+  }), [view, settings, ticker, vsTicker, pairSet.state, classFilters, search, manualTickers, group.serialize, geo.state.nations, geo.state.exchanges, basketScope.basketId, cfMatched.filters, cfScreen.filters]);
   const restoreWorkspace = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     if (c.view === "playbook" || c.view === "screen") setView(c.view);
@@ -452,6 +478,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     if (typeof c.ticker === "string" && c.ticker) setTicker(c.ticker);
     if (typeof c.vsTicker === "string") setVsTicker(c.vsTicker);
     if (c.pairSet !== undefined) hydratePairSet(c.pairSet);
+    hydrateGroup(c.groupScope);
     if (c.classFilters) setClassFilters(deserializeClassFilters(c.classFilters));
     if (typeof c.search === "string") setSearch(c.search);
     if (Array.isArray(c.manualTickers)) setManualTickers(new Set(c.manualTickers));
@@ -460,7 +487,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     if (c.basketId !== undefined) basketScope.setBasketId(String(c.basketId ?? ""));
     if (c.colFiltersMatched !== undefined) cfMatched.setAll(c.colFiltersMatched);
     if (c.colFiltersScreen !== undefined) cfScreen.setAll(c.colFiltersScreen);
-  }, [geo.setNations, geo.setExchanges, basketScope.setBasketId, cfMatched.setAll, cfScreen.setAll, hydratePairSet]);
+  }, [geo.setNations, geo.setExchanges, basketScope.setBasketId, cfMatched.setAll, cfScreen.setAll, hydratePairSet, hydrateGroup]);
   useWorkspaceTab("earnings-reaction", serializeWorkspace, restoreWorkspace);
   const serializeRows = useCallback(() => ({ rows: running ? [] : rows, lastRunAsOf }), [rows, running, lastRunAsOf]);
   const hydrateRows = useCallback((s: any) => { if (Array.isArray(s?.rows)) setRows(s.rows); if (typeof s?.lastRunAsOf === "string") setLastRunAsOf(s.lastRunAsOf); }, []);
@@ -668,16 +695,23 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
       {view === "screen" && (
         <>
           <div className="flex items-center gap-1.5 flex-wrap">
-            <ClassificationFilters filters={classFilters} onFiltersChange={setClassFilters} search={search} onSearchChange={setSearch} manualTickers={manualTickers} onManualTickersChange={setManualTickers}
-              filteredCount={scoped.length} totalCount={universeNarrowed.length} testIdPrefix="earnings" extraFilters={geo.geoFilterUI} />
-            <BasketScopeSelect scope={basketScope} />
-            <AddPairControl tickers={universeNarrowed as any[]} set={pairSet} basketScope={basketScope} scopeTickers={scoped.map((t) => t.ticker)} runCap={EARN_PAIR_CAP} testIdPrefix="earnings-pair" buttonClassName="h-7 px-2 text-[11px]" />
+            <GroupScopeSlot scope={group}>
+              <ClassificationFilters filters={classFilters} onFiltersChange={setClassFilters} search={search} onSearchChange={setSearch} manualTickers={manualTickers} onManualTickersChange={setManualTickers}
+                filteredCount={scoped.length} totalCount={universeNarrowed.length} testIdPrefix="earnings" extraFilters={geo.geoFilterUI} />
+              <BasketScopeSelect scope={basketScope} />
+            </GroupScopeSlot>
+            <AddPairControl tickers={universeNarrowed as any[]} set={pairSet} basketScope={basketScope} scopeTickers={scoped.map((t) => t.ticker)} testIdPrefix="earnings-pair" buttonClassName="h-7 px-2 text-[11px]" />
             {pairMode && (
               <select className={selectCls} value={settings.pairPrints} onChange={(e) => set("pairPrints", e.target.value as Settings["pairPrints"])} title="Which prints make a row. Either leg adds rows on B's prints, read as B/A so the reporter is always on top." data-testid="earnings-pair-prints">
                 <option value="a">Prints: leg A</option><option value="either">Prints: either leg</option>
               </select>
             )}
           </div>
+          {group.source === "global" && group.priceOnlyCount > 0 && settings.surpriseBasis !== "fmp" && (
+            <div className="text-[10px] text-yellow-400" data-testid="earnings-group-basis-note">
+              The {group.priceOnlyCount.toLocaleString()} price-only names use FMP's EPS beat as their surprise. They have no consensus or reported data here.
+            </div>
+          )}
           <div className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col"><span className={lbl}>Window</span>
               <select className={selectCls} value={settings.upcoming ? "next" : "last"} onChange={(e) => set("upcoming", e.target.value === "next")} data-testid="earnings-window"><option value="last">Reported in the last</option><option value="next">Reports in the next</option></select></div>

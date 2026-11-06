@@ -101,7 +101,8 @@ const wallScan: Adapter = async (spec) => {
   const baskets = (await fetch("/api/baskets").then((r) => r.json()).catch(() => null))?.baskets ?? [];
   const excluded = (await fetch("/api/excluded-tickers/workbook").then((r) => r.json()).catch(() => null))?.tickers ?? [];
   const metas = await ds.getTickers();
-  const tickers = walls.resolveWallTickers(wall, baskets, metas, new Set(excluded.map((t: string) => t.toUpperCase())));
+  const globalRows = wall.source?.kind === "class" && wall.source.scope?.source === "global" ? await globalUniverseMetas() : [];
+  const tickers = walls.resolveWallTickers(wall, baskets, metas, new Set(excluded.map((t: string) => t.toUpperCase())), globalRows);
   const pairOpt = walls.wallPairOpt(wall, baskets);
   const kinds: Record<string, boolean> = spec.kinds ?? {};
   const dir: "all" | "bull" | "bear" = spec.dir ?? "all";
@@ -316,20 +317,26 @@ async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ ticker: 
     const tickers = await resolveTargets(undefined, u);
     return tickers.map((t) => ({ ticker: t, name: nameOf.get(t) ?? t }));
   }
-  // "class": the Universe tab's own filter over the workbook tickers (minus hidden names).
+  // "class": the Universe tab's own filter over the workbook tickers (minus hidden
+  // names), or over the global pool when the page ran on Global. Global names go out
+  // as price symbols; the nightly loaders reach Yahoo through the server.
   const { applyClassFilters, deserializeClassFilters } = await import("@/lib/classFilterCore");
-  let pool = metas;
+  const global = u.source === "global";
+  const { mergeScopePool } = await import("@/lib/groupScope");
+  const { scopeSymbolOf } = await import("@/lib/scopeResolve");
+  const symbolOf = (m: any): string => (global ? scopeSymbolOf(m) ?? m.ticker : m.ticker);
+  let pool: any[] = global ? mergeScopePool("global", metas, await globalUniverseMetas()) : metas;
   if (u.basketId) {
     const b = baskets.find((x: any) => x?.id === u.basketId) ?? baskets.find((x: any) => x?.name === u.basketId);
     if (!b) throw new Error(`universe basket "${u.basketId}" no longer exists`);
     const set = new Set((b.tickers as string[]).map((t) => String(t).toUpperCase()));
-    pool = pool.filter((m) => set.has(String(m.ticker).toUpperCase()));
+    pool = pool.filter((m) => set.has(String(symbolOf(m)).toUpperCase()) || set.has(String(m.ticker).toUpperCase()));
   }
   let rows = applyClassFilters(pool, deserializeClassFilters(u.filters), u.search ?? "", new Set(u.manualTickers ?? []));
   const hidden = await hiddenTickers("workbook");
   if (hidden.size) rows = rows.filter((m) => !hidden.has(String(m.ticker).toUpperCase()));
   if (!rows.length) throw new Error("the alert's universe resolves to no names");
-  return rows.map((m) => ({ ticker: m.ticker, name: m.name }));
+  return rows.map((m) => ({ ticker: symbolOf(m), name: m.name }));
 }
 
 // ── MA Crossover optimizer "Screen this config" (/ma-crossover) —

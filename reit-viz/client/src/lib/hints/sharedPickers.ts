@@ -23,6 +23,10 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/valuation/PremiumDiscountLens.tsx",
     "client/src/pages/ValuationRerateResidence.tsx",
     "client/src/components/GroupRunButton.tsx",
+    "client/src/components/GroupScopeSlot.tsx",
+    "client/src/components/SaveGroupAsBasket.tsx",
+    "client/src/components/GlobalTickerPicker.tsx",
+    "client/src/pages/GlobalUniverseExplorer.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
     "client/src/lib/useFrequency.ts",
@@ -133,6 +137,22 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-scope-run": {
     does: "Start the run on the names in scope.",
     note: "Group runs never start by themselves, so changing a filter is free until you press this.",
+  },
+  "shared-picker-global-switch": {
+    does: "Swap this list for the whole Global Universe, with classification filters and search. Names outside the workbook plot from Yahoo.",
+    note: "Price-only names have close, open, high, low and volume. Their prices are in local currency.",
+  },
+  "shared-scope-go-global": {
+    does: "Swap the workbook filters for the group control, so the page can run on any group in the Global Universe.",
+    note: "Names outside the workbook get Yahoo price and volume only, in local currency. The Workbook button there brings the old filters back.",
+  },
+  "shared-scope-run-on-group": {
+    does: "Open a page with this group already chosen in its group control, source Global.",
+    note: "It carries the classification levels. Search, pasted tickers and column filters don't travel; Save as basket keeps exactly the rows on screen.",
+  },
+  "shared-scope-save-basket": {
+    does: "Save the names in this group as a basket, equal weight. The basket then works on every page that takes baskets, in Charts and as a ratio leg.",
+    note: "It stores today's names, so it won't follow later universe changes. Names outside the workbook price from Yahoo, in local currency.",
   },
   "shared-scope-clear": {
     does: "Clear the group, country, exchange, typed names and Top N in one click.",
