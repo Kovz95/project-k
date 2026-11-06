@@ -12,6 +12,11 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { SourceToggle } from "@/components/SourceToggle";
+import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -153,13 +158,25 @@ export default function MacroSensitivity() {
     () => [...new Set(extraSymbols.split(/[\s,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean))],
     [extraSymbols],
   );
-  const metaByTicker = useMemo(() => new Map(allTickers.map((t) => [t.ticker, t])), [allTickers]);
+  // Global replaces the workbook filters with a group; names go by their listing.
+  const group = useGroupScope(universeNarrowed as ScopeRow[], "msens-scope");
+  const global = group.source === "global";
+  const groupNames = useMemo(() => {
+    if (!global) return [];
+    const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
+    return group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m }));
+  }, [global, group.members, basketScope.members, basketScope.inScope]);
+  const metaByTicker = useMemo(() => {
+    const m = new Map<string, any>(allTickers.map((t) => [t.ticker, t]));
+    for (const n of groupNames) if (!m.has(n.label)) m.set(n.label, n.row);
+    return m;
+  }, [allTickers, groupNames]);
   const targets = useMemo(() => {
-    const out = filteredPool.map((t: TickerMeta) => t.ticker);
+    const out: string[] = global ? groupNames.map((n) => n.label) : filteredPool.map((t: TickerMeta) => t.ticker);
     const have = new Set(out);
     for (const s of extraList) if (!have.has(s)) { out.push(s); have.add(s); }
     return out;
-  }, [filteredPool, extraList]);
+  }, [filteredPool, extraList, global, groupNames]);
 
   // ── Config
   const [factorSource, setFactorSource] = useState<FactorSource>("macro");
@@ -213,12 +230,14 @@ export default function MacroSensitivity() {
       factorSource, macroId, factorTicker, freq, lookback, marketCtrl, customMarket,
       lag, rollWindow, regimeWindow, groupField,
       colFilters: cf.filters,
-      rows: results,
+      groupScope: group.serialize(),
+      // A global run can be thousands of rows, too many for session storage.
+      rows: global ? [] : results,
       skipped,
       runMeta,
     }),
     [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
-     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, results, skipped, runMeta],
+     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, results, skipped, runMeta, group.serialize, global],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -242,7 +261,8 @@ export default function MacroSensitivity() {
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (state.runMeta && typeof state.runMeta === "object") setRunMeta(state.runMeta);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
-  }, [cf.setAll]);
+    group.hydrate(state.groupScope);
+  }, [cf.setAll, group.hydrate]);
   useWorkspaceState("macro-sensitivity", serializeState, hydrateState);
 
   // ── Saved-workspace snapshot (settings only — run results are too large and
@@ -256,12 +276,13 @@ export default function MacroSensitivity() {
       factorSource, macroId, factorTicker, freq, lookback, marketCtrl, customMarket,
       lag, rollWindow, regimeWindow, groupField,
       colFilters: cf.filters,
+      groupScope: group.serialize(),
       basketId: basketScope.basketId,
       geoNations: [...geo.state.nations],
       geoExchanges: [...geo.state.exchanges],
     }),
     [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
-     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, basketScope.basketId,
+     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, basketScope.basketId, group.serialize,
      geo.state.nations, geo.state.exchanges],
   );
   const restoreWorkspace = useCallback((state: any) => {
@@ -336,6 +357,7 @@ export default function MacroSensitivity() {
   const sort = useTableSort<Row>(runMeta?.market ? "betaCtrl" : "beta", "asc", "desc", "macro-sens");
   const cfRows = useMemo(() => cf.apply(results), [cf.apply, results]);
   const sortedRows = sort.apply(cfRows, (row, key) => (row as any)[key] ?? null);
+  const rowsPager = usePagedRows(sortedRows);
 
   // Group summary on the headline β (controlled when a market control was used).
   const headline = (r: Row) => (runMeta?.market ? r.betaCtrl : r.beta);
@@ -442,8 +464,10 @@ export default function MacroSensitivity() {
         </div>
 
         {/* Scope */}
+        {global && <GroupScopeControl scope={group} dailySessions={effFreq === "daily"} />}
         <div className="flex items-center gap-1.5 flex-wrap">
-          <ClassificationFilters
+          {!global && <SourceToggle scope={group} />}
+          {!global && <ClassificationFilters
             filters={classFilters}
             onFiltersChange={setClassFilters}
             search={search}
@@ -454,7 +478,7 @@ export default function MacroSensitivity() {
             totalCount={universeNarrowed.length}
             testIdPrefix="msens"
             extraFilters={geo.geoFilterUI}
-          />
+          />}
           <BasketScopeSelect scope={basketScope} />
           <input value={extraSymbols} onChange={(e) => setExtraSymbols(e.target.value)}
             placeholder="+ any symbols (AAPL, XLU, …)"
@@ -629,7 +653,7 @@ export default function MacroSensitivity() {
                   return { ...r, group: (tm?.[f] as string) || (tm ? "—" : "Off-universe") };
                 }));
               }} className={`${inputCls} py-0.5`} data-testid="msens-group-field">
-                {PEER_GROUP_KEYS.map((k) => <option key={k} value={k}>{classTax.label(k)}</option>)}
+                {PEER_GROUP_KEYS.map((k) => <option key={k} value={k}>{(global ? group.taxonomy : classTax).label(k)}</option>)}
               </select>
             </div>
             <div className="flex flex-wrap gap-1 p-2">
@@ -702,7 +726,7 @@ export default function MacroSensitivity() {
                   {sortedRows.length === 0 && results.length > 0 && (
                     <tr><td colSpan={20} className="px-2 py-2 text-muted-foreground">No rows match the column filters.</td></tr>
                   )}
-                  {sortedRows.map((r) => (
+                  {rowsPager.shown.map((r) => (
                     <tr key={r.ticker} className="border-t border-border hover:bg-card/40" data-testid={`msens-row-${r.ticker}`}>
                       <td className="px-2 py-1 font-bold whitespace-nowrap" title={r.name}>
                         {r.ticker}
@@ -750,6 +774,7 @@ export default function MacroSensitivity() {
                   ))}
                 </tbody>
               </table>
+              <PagedRowsBar pager={rowsPager} testId="msens-pager" />
             </div>
           )}
         </div>
