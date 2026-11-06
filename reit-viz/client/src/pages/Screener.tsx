@@ -45,6 +45,7 @@ import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { SourceToggle } from "@/components/SourceToggle";
 import { AddGroupButton } from "@/components/GroupRunButton";
 import { fetchPairsScreen } from "@/lib/pairsScreenFetch";
+import { SAVE_ROWS } from "@/lib/pairsScreenerMath";
 import { PagePresets } from "@/components/PagePresets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
@@ -982,7 +983,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     pairsMinCorr,
     pairsMaxHalfLife,
     pairsZFilter,
-    pairsResults,
+    pairsResults: pairsResults.length > SAVE_ROWS ? [] : pairsResults,
     pairsHasRun,
     pairsSort,
     pairsRel,

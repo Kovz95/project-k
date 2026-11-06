@@ -36,6 +36,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { PAIR_SCREENER_COLUMNS, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, ALERT_MAX_PAIRS, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { runCointScreen } from "@/lib/pairsCointRun";
+import { SAVE_ROWS } from "@/lib/pairsScreenerMath";
 import { scopeLabel } from "@/lib/groupScope";
 import { SourceToggle } from "@/components/SourceToggle";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
@@ -73,7 +75,8 @@ export function PairsCointegrationScreener() {
   // anchored there. Empty = today. Nightly alerts can't take it.
   const [asOf, setAsOf] = useState("");
   const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState({ current: 0, total: 0 });
+  const [progress, setProgress] = useState<{ current: number; total: number; phase?: "load" | "score" }>({ current: 0, total: 0 });
+  const [runNote, setRunNote] = useState<string | null>(null);
   const [allResults, setAllResults] = useState<PairResult[]>([]);
   const cancelRef = useRef(false);
 
@@ -85,7 +88,7 @@ export function PairsCointegrationScreener() {
   // The live array changed every batch, and each change re-serialised (JSON)
   // every accumulated result — quadratic main-thread work over a scan.
   const savedResultsRef = useRef<PairResult[]>(allResults);
-  if (!running) savedResultsRef.current = allResults;
+  if (!running) savedResultsRef.current = allResults.length > SAVE_ROWS ? [] : allResults;
   const resultsForSave = savedResultsRef.current;
 
   const getWorkspaceState = useCallback(() => ({
@@ -175,41 +178,30 @@ export function PairsCointegrationScreener() {
     setAllResults([]);
     cancelRef.current = false;
 
-    // Pairs come off a cursor, so a big run never holds them all.
-    const total = totalPairs;
-    let ia = 0, ib = 1, done = 0;
-    const nextBatch = () => {
-      const batch: [string, string][] = [];
-      while (batch.length < BATCH_SIZE && ia < tickerList.length - 1) {
-        batch.push([tickerList[ia], tickerList[ib]]);
-        if (++ib >= tickerList.length) { ia++; ib = ia + 1; }
-      }
-      return batch;
-    };
-    const keep = (r: PairResult) => total <= KEEP_ALL_PAIRS || pairPassesFilters(r, { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate });
-
-    setProgress({ current: 0, total });
-    const results: PairResult[] = [];
     let lastPaint = 0;
-
-    for (let batch = nextBatch(); batch.length > 0 && !cancelRef.current; batch = nextBatch()) {
-      const batchResults = await Promise.all(batch.map(async ([A, B]) => {
-        try {
-          return await screenPair(A, B, { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, asOf: /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined });
-        } catch {
-          return null;
-        }
-      }));
-      for (const r of batchResults) if (r && keep(r)) results.push(r);
-      done += batch.length;
-      setProgress({ current: done, total });
-      // Repaint the table at most ~4×/s, not after every batch of 8 pairs.
-      if (performance.now() - lastPaint > 250) { lastPaint = performance.now(); setAllResults([...results]); }
-      await new Promise(r => setTimeout(r, 0));
+    const total = totalPairs;
+    const st = { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, asOf: /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined };
+    const filters = total > KEEP_ALL_PAIRS ? { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate } : null;
+    setProgress({ current: 0, total, phase: "load" });
+    try {
+      const { rows } = await runCointScreen({
+        legs: tickerList, st, filters, global: source === "global",
+        isCancelled: () => cancelRef.current,
+        onLoad: (done, n) => setProgress({ current: done, total: n, phase: "load" }),
+        onPairs: (done, rowsSoFar) => {
+          setProgress({ current: done, total, phase: "score" });
+          // Repaint at most ~4×/s, and rarely once the list is large.
+          const every = rowsSoFar.length > 20_000 ? 5_000 : 250;
+          if (performance.now() - lastPaint > every) { lastPaint = performance.now(); setAllResults(rowsSoFar.slice()); }
+        },
+      });
+      setAllResults(rows);
+      setRunNote(null);
+    } catch (e: any) {
+      setRunNote(e?.message ?? String(e));
     }
-    setAllResults([...results]);
     setRunning(false);
-  }, [tickerList, totalPairs, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope, asOf, pMax, hlMin, hlMax, stableOnly, minWinRate]);
+  }, [tickerList, totalPairs, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope, asOf, pMax, hlMin, hlMax, stableOnly, minWinRate, source]);
 
   const handleCancel = useCallback(() => { cancelRef.current = true; }, []);
 
@@ -337,6 +329,7 @@ export function PairsCointegrationScreener() {
           }
           <span className="text-muted-foreground font-mono">
             {tickerList.length} tickers · {totalPairs.toLocaleString()} pairs
+            {runNote && <span className="text-rose-400 ml-1" data-testid="screener-run-note">{runNote}</span>}
             {totalPairs > KEEP_ALL_PAIRS && <span className="text-amber-400 ml-1" data-testid="screener-keep-note">(keeps only pairs passing the screen, so changing a filter needs a new run)</span>}
           </span>
           {scope === "universe" && !isFiltered && totalCount > 50 && <span className="text-amber-400 text-[11px]">(tip: filter the Universe to keep this fast)</span>}
@@ -496,7 +489,7 @@ export function PairsCointegrationScreener() {
         <div className="px-3 py-1.5 border-b border-border bg-card/40 flex-shrink-0">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="w-3 h-3 animate-spin" />
-            <span className="font-mono">Scanning {progress.current.toLocaleString()} / {progress.total.toLocaleString()} pairs</span>
+            <span className="font-mono">{progress.phase === "load" ? "Loading" : "Scanning"} {progress.current.toLocaleString()} / {progress.total.toLocaleString()} {progress.phase === "load" ? "names" : "pairs"}</span>
             <span className="font-mono text-foreground">{progress.total > 0 ? (progress.current / progress.total * 100).toFixed(1) : "0.0"}%</span>
           </div>
           <div className="h-1 bg-muted rounded mt-1 overflow-hidden">

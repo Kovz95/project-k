@@ -15,8 +15,8 @@ import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTicker
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
   buildLiquidityPairs,
-  pairReturnCorrelation,
-  pairSpreadZ,
+  computePairStats,
+  type PairStat,
   type PairLeg,
   type LiquidityPair,
   type CloseSeries,
@@ -25,6 +25,7 @@ import type { PairGenResult } from "@/lib/liquidityPairs";
 import { RealWorkerPool } from "@/lib/realWorkerPool";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { GroupRunButton } from "@/components/GroupRunButton";
+import { createSweepPool } from "@/lib/sweepPool";
 import { useWorkbookAdv, useBulkAdv, type AdvEntry } from "@/lib/workbookAdv";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -526,43 +527,17 @@ export default function LiquidityCapacity() {
       return out;
     },
   });
-  const pairStats = useMemo(() => {
-    const m = new Map<string, { corr: number | null; z: number | null; asOf: string | null; stale: boolean }>();
-    if (!pairResult || !closesData) return m;
-    // The server trims phantom zero-volume tails, so a series ending early
-    // means the ticker stopped trading (delisting / merger close — e.g.
-    // EQR/AVB→VMRK 2026-08-17) or lost its feed. Staleness is measured in
-    // TRADING sessions against the freshest series' calendar, so a long
-    // weekend never false-positives but a dead leg flags within ~3 sessions.
-    let freshSeries: CloseSeries | null = null;
-    for (const s of Object.values(closesData)) {
-      const last = s.dates[s.dates.length - 1];
-      if (last && (!freshSeries || last > freshSeries.dates[freshSeries.dates.length - 1])) freshSeries = s;
-    }
-    const sessionsBehind = (asOf: string): number => {
-      if (!freshSeries) return 0;
-      let k = 0;
-      for (let i = freshSeries.dates.length - 1; i >= 0 && freshSeries.dates[i] > asOf; i--) k++;
-      return k;
-    };
-    for (const g of pairResult.groups) {
-      for (const p of g.pairs) {
-        const sa = closesData[p.a.display.toUpperCase()];
-        const sb = closesData[p.b.display.toUpperCase()];
-        if (!sa || !sb) { m.set(p.key, { corr: null, z: null, asOf: null, stale: false }); continue; }
-        const lastA = sa.dates[sa.dates.length - 1] ?? "";
-        const lastB = sb.dates[sb.dates.length - 1] ?? "";
-        const asOf = lastA < lastB ? lastA : lastB;
-        const stale = !!asOf && sessionsBehind(asOf) >= 3;
-        m.set(p.key, {
-          corr: pairReturnCorrelation(sa, sb, ADV_WINDOW),
-          z: pairSpreadZ(sa, sb, ADV_WINDOW),
-          asOf,
-          stale,
-        });
-      }
-    }
-    return m;
+  // On a worker: a Global group's corr and z are a full pass over every pair.
+  const [pairStats, setPairStats] = useState<Map<string, PairStat>>(() => new Map());
+  useEffect(() => {
+    if (!pairResult || !closesData) { setPairStats(new Map()); return; }
+    let live = true;
+    const pairs = pairResult.groups.flatMap((g) => g.pairs.map((p) => ({ key: p.key, a: p.a.display.toUpperCase(), b: p.b.display.toUpperCase() })));
+    const pool = createSweepPool(() => new Worker(new URL("../workers/liquidityPairs.worker.ts", import.meta.url), { type: "module" }), 1);
+    void pool.run<[string, PairStat][]>({ type: "stats", pairs, closes: closesData, window: ADV_WINDOW }, async () => computePairStats(pairs, closesData, ADV_WINDOW))
+      .then((rows) => { if (live && rows) setPairStats(new Map(rows)); })
+      .finally(() => pool.terminate());
+    return () => { live = false; pool.terminate(); };
   }, [pairResult, closesData]);
   pairStatsRef.current = pairStats;
 

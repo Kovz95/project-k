@@ -6,6 +6,7 @@
  * Example: "close": [[0, 23.29], [1, 23.73], ...]
  */
 
+import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
 import { periodStartDate } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
@@ -933,6 +934,19 @@ export async function getOhlcData(symbol: string, opts?: { slim?: boolean }): Pr
   return ohlc;
 }
 
+/** One leg's closes by index on the global date axis, for a Pair Screener run:
+ *  the same values getPairsData joins on. Null when the leg has none. */
+export async function getCloseLegMap(ticker: string, dates: string[]): Promise<Map<number, number> | null> {
+  const raw = await getTickerRawSlim(ticker, ["close"]);
+  if (raw["close"]) return toIndexMap(raw["close"]);
+  const pts = await getMetricSeries(ticker, "close", { slim: true }).catch(() => [] as TimeValue[]);
+  if (!pts.length) return null;
+  const at = new Map(dates.map((d, i) => [d, i]));
+  const m = new Map<number, number>();
+  for (const p of pts) { const gi = at.get(p.time); if (gi !== undefined && Number.isFinite(p.value)) m.set(gi, p.value); }
+  return m;
+}
+
 /** Get time series for a specific metric of a ticker. `slim`: fetch only the
  *  series this metric reads instead of the full record (unless it's cached) —
  *  for many-ticker reads like basket legs. Same output either way. */
@@ -1590,79 +1604,11 @@ export async function getPairsData(
 
   // Beta-adjusted spread: Price_A - beta * Price_B (using full-sample OLS on log prices)
   const betaAdjSpread: TimeValue[] = [];
-  // Full-sample OLS: log(A) = alpha + hedgeRatio * log(B)
-  let fullSumX2 = 0, fullSumY2 = 0, fullSumXY2 = 0, fullSumXX2 = 0;
+  const eg = engleGrangerStats(priceA.map((p) => p.value), priceB.map((p) => p.value));
+  const { hedgeRatio, residuals } = eg;
+  const cointStats: PairsData["cointStats"] = eg.cointStats;
   for (let i = 0; i < priceA.length; i++) {
-    const x = Math.log(priceB[i].value);
-    const y = Math.log(priceA[i].value);
-    fullSumX2 += x; fullSumY2 += y;
-    fullSumXY2 += x * y; fullSumXX2 += x * x;
-  }
-  const fullN = priceA.length;
-  const fullMeanX = fullSumX2 / fullN;
-  const fullMeanY = fullSumY2 / fullN;
-  const fullSSXX = fullSumXX2 - fullN * fullMeanX * fullMeanX;
-  const fullSSXY = fullSumXY2 - fullN * fullMeanX * fullMeanY;
-  const hedgeRatio = fullSSXX === 0 ? 1 : fullSSXY / fullSSXX;
-  const fullAlpha = fullMeanY - hedgeRatio * fullMeanX;
-
-  // Compute residual (beta-adjusted spread)
-  const residuals: number[] = [];
-  for (let i = 0; i < priceA.length; i++) {
-    const resid = Math.log(priceA[i].value) - hedgeRatio * Math.log(priceB[i].value) - fullAlpha;
-    residuals.push(resid);
-    betaAdjSpread.push({ time: priceA[i].time, value: Math.round(resid * 10000) / 10000 });
-  }
-
-  // Engle-Granger cointegration: ADF test on residuals
-  // Simplified ADF: fit resid[t] = rho * resid[t-1] + eps, test H0: rho=1
-  let cointStats: PairsData["cointStats"] = null;
-  if (residuals.length > 30) {
-    // OLS: delta_resid = (rho-1) * resid_lag
-    let sumXr = 0, sumYr = 0, sumXYr = 0, sumXXr = 0;
-    for (let i = 1; i < residuals.length; i++) {
-      const x = residuals[i - 1];
-      const y = residuals[i] - residuals[i - 1];
-      sumXr += x; sumYr += y;
-      sumXYr += x * y; sumXXr += x * x;
-    }
-    const nr = residuals.length - 1;
-    const mXr = sumXr / nr;
-    const mYr = sumYr / nr;
-    const ssXXr = sumXXr - nr * mXr * mXr;
-    const ssXYr = sumXYr - nr * mXr * mYr;
-    const gamma = ssXXr === 0 ? 0 : ssXYr / ssXXr; // gamma = rho - 1
-
-    // Standard error of gamma
-    let sse = 0;
-    for (let i = 1; i < residuals.length; i++) {
-      const predicted = gamma * residuals[i - 1];
-      const actual = residuals[i] - residuals[i - 1];
-      sse += (actual - predicted) ** 2;
-    }
-    const sigmaHat = Math.sqrt(sse / (nr - 1));
-    const seGamma = ssXXr === 0 ? Infinity : sigmaHat / Math.sqrt(ssXXr);
-    const adfStat = seGamma === 0 ? 0 : gamma / seGamma;
-
-    // Approximate p-value using MacKinnon critical values for n=2
-    // CV: 1%=-3.96, 5%=-3.37, 10%=-3.07
-    let pValue: number;
-    if (adfStat < -3.96) pValue = 0.01;
-    else if (adfStat < -3.37) pValue = 0.05;
-    else if (adfStat < -3.07) pValue = 0.10;
-    else if (adfStat < -2.57) pValue = 0.25;
-    else pValue = 0.50;
-
-    // Half-life of mean reversion: -ln(2) / ln(1 + gamma)
-    const rho = 1 + gamma;
-    const halfLife = rho >= 1 || rho <= 0 ? Infinity : -Math.log(2) / Math.log(Math.abs(rho));
-
-    cointStats = {
-      adfStat: Math.round(adfStat * 100) / 100,
-      pValue,
-      halfLife: Math.round(halfLife * 10) / 10,
-      hedgeRatio: Math.round(hedgeRatio * 1000) / 1000,
-    };
+    betaAdjSpread.push({ time: priceA[i].time, value: Math.round(residuals[i] * 10000) / 10000 });
   }
 
   // ── Model 1: Short-term Spread Z (dual-window) ──
@@ -1715,31 +1661,7 @@ export async function getPairsData(
     const logB2: number[] = priceB.map(d => Math.log(d.value));
 
     for (let i = olsResidWindow - 1; i < logA2.length; i++) {
-      let sX = 0, sY = 0, sXY = 0, sXX = 0;
-      for (let j = i - olsResidWindow + 1; j <= i; j++) {
-        sX += logB2[j]; sY += logA2[j];
-        sXY += logB2[j] * logA2[j]; sXX += logB2[j] * logB2[j];
-      }
-      const n = olsResidWindow;
-      const mX = sX / n;
-      const mY = sY / n;
-      const dXX = sXX - n * mX * mX;
-      const dXY = sXY - n * mX * mY;
-      const beta = dXX === 0 ? 1 : dXY / dXX;
-      const alpha = mY - beta * mX;
-
-      // Compute residuals within the window to get StdDev
-      let sumResidSq = 0;
-      for (let j = i - olsResidWindow + 1; j <= i; j++) {
-        const resid = logA2[j] - (alpha + beta * logB2[j]);
-        sumResidSq += resid * resid;
-      }
-      const residStd = Math.sqrt(sumResidSq / n);
-
-      // Current residual
-      const currentResid = logA2[i] - (alpha + beta * logB2[i]);
-      const z = residStd === 0 ? 0 : currentResid / residStd;
-      olsResidZ.push({ time: priceA[i].time, value: Math.round(z * 10000) / 10000 });
+      olsResidZ.push({ time: priceA[i].time, value: olsResidZAt(logA2, logB2, i, olsResidWindow) });
     }
   }
 
