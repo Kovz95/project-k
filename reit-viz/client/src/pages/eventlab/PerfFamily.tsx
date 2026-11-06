@@ -50,9 +50,10 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { seasonalWindowPool, checkWindowRelevance, type SeasonalWindow, type SeasonalPatternRow } from "@/lib/seasonalWindows";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
+import { loadPerfGroupRows, type PerfGroupView } from "@/lib/perfGroupRows";
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
-/** Pair rows built per run; three row builders each, the slowest step on the page. */
-const PERF_PAIR_CAP = 200;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -715,10 +716,10 @@ export default function PerfFamily() {
   // the A/B close ratio, so every view shows the SPREAD's behavior.
   const pairSet = usePairSet("event-lab:perf");
   const { hydrate: hydratePairSet } = pairSet;
-  // The row builders are the slowest step, so the tab runs the first PERF_PAIR_CAP.
-  const pairDefs = useMemo(() => pairSet.pairs.slice(0, PERF_PAIR_CAP), [pairSet.pairs]);
+  const pairDefs = pairSet.pairs;
   const [pairsOnly, setPairsOnly] = useState(false);
   const [pairProgress, setPairProgress] = useState<[number, number] | null>(null);
+  const [groupProgress, setGroupProgress] = useState<[number, number]>([0, 0]);
   // Group rows by one of the six classification levels (main-table views).
   const [groupBy, setGroupBy] = useState<string>("none");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -860,6 +861,35 @@ export default function PerfFamily() {
     queryFn: () => fetchPerfData(customStart || undefined, customEnd || undefined),
   });
   const touchNum = Math.max(0.5, parseFloat(touchPct) || 3);
+  // Group scope: workbook names come from the rows above, the rest from Yahoo.
+  const groupWorkbook = useMemo(
+    () => (perfData ?? []).filter((r: any) => !universeTickers || universeTickers.has(r.ticker)),
+    [perfData, universeTickers],
+  );
+  const group = useGroupScope(groupWorkbook, "perf");
+  const { hydrate: hydrateGroup } = group;
+  const groupView: PerfGroupView | null =
+    viewMode === "periods" || viewMode === "seasonality" ? "periods" : viewMode === "monthly" ? "monthly" : viewMode === "seasonal-patterns" ? "seasonal" : null;
+  const groupPriceOnly = useMemo(
+    () => (group.source === "global" ? group.members.filter((m) => !m.inWorkbook) : []),
+    [group.source, group.members],
+  );
+  const { data: groupRows, isFetching: groupFetching } = useQuery({
+    queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalMinDays, seasonalMaxDays],
+    enabled: !!groupView && groupPriceOnly.length > 0,
+    staleTime: 10 * 60 * 1000,
+    gcTime: 60 * 1000,
+    queryFn: () => {
+      setGroupProgress([0, groupPriceOnly.length]);
+      return loadPerfGroupRows(
+        groupView!,
+        groupPriceOnly,
+        { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, minDays: seasonalMinDays, maxDays: seasonalMaxDays },
+        (d, t) => setGroupProgress([d, t]),
+      );
+    },
+  });
+
   const { data: monthlyData, isLoading: monthlyLoading } = useQuery<any[]>({
     queryKey: ["/monthly-seasonality", touchNum],
     queryFn: () => fetchMonthlySeasonality(touchNum),
@@ -994,7 +1024,8 @@ export default function PerfFamily() {
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     basketId: basketScope.basketId,
-  }), [serializeState, searchText, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
+    groupScope: group.serialize(),
+  }), [serializeState, searchText, geo.state.nations, geo.state.exchanges, basketScope.basketId, group.serialize]);
   const { setNations: setPerfGeoNations, setExchanges: setPerfGeoExchanges } = geo;
   const { setBasketId: setPerfBasketId } = basketScope;
   const restorePerfWs = useCallback((s: any) => {
@@ -1008,7 +1039,8 @@ export default function PerfFamily() {
     if (Array.isArray(s.geoNations)) setPerfGeoNations(new Set(s.geoNations));
     if (Array.isArray(s.geoExchanges)) setPerfGeoExchanges(new Set(s.geoExchanges));
     if (typeof s.basketId === "string") setPerfBasketId(s.basketId);
-  }, [hydrateState, setPerfGeoNations, setPerfGeoExchanges, setPerfBasketId]);
+    hydrateGroup(s.groupScope);
+  }, [hydrateState, setPerfGeoNations, setPerfGeoExchanges, setPerfBasketId, hydrateGroup]);
   useWorkspaceTab("event-lab:perf", serializePerfWs, restorePerfWs);
 
   // Rows after page-level filters (universe / basket scope / classification /
@@ -1019,6 +1051,14 @@ export default function PerfFamily() {
     else if (viewMode === "monthly") rows = monthlyData || [];
     else if (viewMode === "seasonal-patterns") rows = seasonalData || [];
     else rows = eventData || [];
+
+    // Global group: workbook members keep their server rows, the rest come from Yahoo.
+    if (group.source === "global") {
+      const inGroup = new Set(group.members.filter((m) => m.inWorkbook).map((m) => String(m.ticker)));
+      const q = searchText.trim().toLowerCase();
+      const all = [...rows.filter((r: any) => inGroup.has(r.ticker)), ...(groupView ? groupRows?.rows ?? [] : [])];
+      return q ? all.filter((r: any) => r.ticker.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q)) : all;
+    }
 
     if (universeTickers) {
       rows = rows.filter((r: any) => universeTickers.has(r.ticker));
@@ -1053,7 +1093,7 @@ export default function PerfFamily() {
 
     if (pairsOnly && pairDefs.length) return basketExtras.filter((r: any) => r.isPair);
     return [...geo.filterByGeo(filterPerformanceData(rows, filters, searchText, manualTickers)), ...basketExtras];
-  }, [perfData, monthlyData, eventData, seasonalData, viewMode, filters, searchText, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly]);
+  }, [perfData, monthlyData, eventData, seasonalData, viewMode, filters, searchText, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly, group.source, group.members, groupView, groupRows]);
 
   const activeCf = viewMode === "seasonal-patterns" ? cfSeasonal : cfMain;
   const displayRows = useMemo(() => {
@@ -1529,7 +1569,6 @@ export default function PerfFamily() {
                 set={pairSet}
                 basketScope={basketScope}
                 scopeTickers={scopeNames}
-                runCap={PERF_PAIR_CAP}
                 testIdPrefix="perf-pair"
               />
               {pairDefs.length > 0 && (
@@ -1565,18 +1604,35 @@ export default function PerfFamily() {
         </div>
 
         {/* Classification filter */}
-        <ClassificationFilters
-          filters={filters}
-          onFiltersChange={setFilters}
-          search={searchText}
-          onSearchChange={setSearchText}
-          manualTickers={manualTickers}
-          onManualTickersChange={setManualTickers}
-          filteredCount={displayRows.length}
-          totalCount={totalRowCount}
-          testIdPrefix="perf"
-          extraFilters={geo.geoFilterUI}
-        />
+        <div className="flex items-start gap-1.5 flex-wrap">
+          <GroupScopeSlot scope={group}>
+            <ClassificationFilters
+              filters={filters}
+              onFiltersChange={setFilters}
+              search={searchText}
+              onSearchChange={setSearchText}
+              manualTickers={manualTickers}
+              onManualTickersChange={setManualTickers}
+              filteredCount={displayRows.length}
+              totalCount={totalRowCount}
+              testIdPrefix="perf"
+              extraFilters={geo.geoFilterUI}
+            />
+          </GroupScopeSlot>
+        </div>
+        {group.source === "global" && (groupView ? (
+          <GroupRunNote
+            loaded={groupRows?.rows.length ?? groupProgress[0]}
+            total={groupPriceOnly.length}
+            missing={groupRows?.missing ?? []}
+            loading={groupFetching}
+            testId="perf-group-report"
+          />
+        ) : group.priceOnlyCount > 0 && (
+          <div className="text-[10px] text-yellow-400" data-testid="perf-group-events-note">
+            Event returns need workbook event dates, so the {group.priceOnlyCount.toLocaleString()} price-only names aren't shown in this view.
+          </div>
+        ))}
       </div>
 
       {/* ── Content ── */}

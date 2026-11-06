@@ -68,6 +68,22 @@ export function yahooMemberSeries(
   };
 }
 
+/** Adjusted closes on the name's own calendar, dead tail cut. Null when empty. */
+export function yahooOwnCloses(y: YahooPriceData): { dates: string[]; closeMap: Map<number, number> } | null {
+  const len = y.dates?.length ?? 0;
+  let end = len;
+  if (y.volumes?.length === len) {
+    const floor = Math.max(0, end - 15);
+    while (end > floor && !(y.volumes[end - 1] > 0)) end--;
+  }
+  if (!end) return null;
+  const dates = y.dates.slice(0, end);
+  const closes = y.adjCloses?.length === len ? y.adjCloses : y.closes;
+  const closeMap = new Map<number, number>();
+  for (let i = 0; i < end; i++) if (closes[i] > 0) closeMap.set(i, closes[i]);
+  return closeMap.size ? { dates, closeMap } : null;
+}
+
 /** Plain words for a cap scheme that lacked data. Null when nothing fell back. */
 export function capWeightNote(members: Pick<MemberSeries, "ticker" | "cap" | "ev">[]): string | null {
   const noCap = members.filter((m) => !m.cap?.size && !m.ev?.size).length;

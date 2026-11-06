@@ -43,6 +43,11 @@ import ClassificationFilters, {
   deserializeClassFilters,
   type ClassFilters,
 } from "@/components/ClassificationFilters";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
+import { basketSymbolOf } from "@/lib/basketMembers";
+import { loadBars, sinceForWindow } from "@/lib/yahooBars";
+import { yieldMain } from "@/lib/yieldMain";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -876,6 +881,22 @@ export default function SigmaFamily({ onOpenStudy }: {
   const [manualTickers, setManualTickers] = React.useState<Set<string>>(new Set());
   const geo = useGeoFilter(tickerList as any[], "sigma-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:sigma-move");
+  // Global group: workbook members keep their rows; the rest ride the custom-ticker
+  // path, loaded in bulk.
+  const group = useGroupScope(tickerList as any[], "sigma");
+  const { hydrate: hydrateGroup } = group;
+  const groupGlobal = group.source === "global";
+  const groupPriceOnly = React.useMemo(() => {
+    if (!groupGlobal) return [] as { sym: string; name: string; sector: string; subindustry: string }[];
+    const out: { sym: string; name: string; sector: string; subindustry: string }[] = [];
+    for (const m of group.members) {
+      if (m.inWorkbook) continue;
+      const sym = basketSymbolOf(m);
+      if (sym) out.push({ sym: sym.toUpperCase(), name: m.name ?? sym, sector: m.sector ?? "", subindustry: m.subindustry ?? "" });
+    }
+    return out;
+  }, [groupGlobal, group.members]);
+  const [groupLoad, setGroupLoad] = React.useState<{ loaded: number; missing: string[]; loading: boolean } | null>(null);
 
   // Custom tickers — any Yahoo symbol, not just workbook names. Persisted;
   // history via /api/yahoo-prices (same pipe as the index/ETF rows), quotes
@@ -1243,6 +1264,45 @@ export default function SigmaFamily({ onOpenStudy }: {
           }),
       );
       if (failed.length) setCustomTickerError(`No price history for: ${failed.join(", ")}`);
+      // Group names outside the workbook: same math, adjusted closes, bulk load.
+      if (groupPriceOnly.length) {
+        const have2 = new Set(rows.map((r) => r.ticker));
+        const todo = groupPriceOnly.filter((g) => !have2.has(g.sym));
+        const bySym = new Map(todo.map((g) => [g.sym, g]));
+        let loaded = 0;
+        setGroupLoad({ loaded: 0, missing: [], loading: true });
+        const report = await loadBars(todo.map((g) => g.sym), {
+          since: sinceForWindow(Math.max(minBars, 2520)),
+          fields: ["closes", "adjCloses"],
+          onChunk: async (chunk, done) => {
+            let k = 0;
+            for (const [sym, b] of Object.entries(chunk)) {
+              const g = bySym.get(sym);
+              const all = b.adjCloses ?? b.closes ?? [];
+              if (!g || all.length < 2) continue;
+              analogHistoryRef.current.set(sym, { dates: b.dates, closes: all });
+              let closes = all.slice(-minBars);
+              const barDates = b.dates.slice(-minBars);
+              if (effFreq !== "daily") closes = weeklyDownsamplePrices(closes, barDates, effFreq).prices;
+              const { sigmaDaily, sigmaEwmaDaily, hvWindow } = computeVolAndDistribution(closes, closes.length - 1, lookbackDays, horizonN);
+              rows.push({
+                ticker: sym, name: g.name, sector: g.sector, subindustry: g.subindustry, closes,
+                last: null, previousClose: null, quoteTime: null, marketState: null,
+                dollarChange: null, pctChange: null, logReturnToday: null, logReturnN: null, pctChangeN: null,
+                sigmaDaily, sigmaAnnualized: sigmaDaily != null ? sigmaDaily * effAnnFactor : null,
+                sigmaEwmaDaily, sigmaEwmaAnnualized: sigmaEwmaDaily != null ? sigmaEwmaDaily * effAnnFactor : null,
+                hvWindow, sigmaMove: null, sigmaMoveEwma: null, percentile: null, percentileN: 0,
+              });
+              loaded++;
+              if (++k % 25 === 0) await yieldMain();
+            }
+            setGroupLoad({ loaded, missing: [], loading: done < todo.length });
+          },
+        });
+        setGroupLoad({ loaded, missing: report.missing, loading: false });
+      } else {
+        setGroupLoad(null);
+      }
       rows.sort((a, b) => a.ticker.localeCompare(b.ticker));
       needQuoteRefreshRef.current = true;
       setLiveRows(rows);
@@ -1251,7 +1311,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     } finally {
       setLoadingHistory(false);
     }
-  }, [tickerList, customTickers, customPairs, lookbackDays, horizonN, distLookback, isPeriodMode, isEarningsMode, periodWindow, freq]);
+  }, [tickerList, customTickers, customPairs, lookbackDays, horizonN, distLookback, isPeriodMode, isEarningsMode, periodWindow, freq, groupPriceOnly]);
 
   React.useEffect(() => {
     loadHistoricalData();
@@ -1780,9 +1840,10 @@ export default function SigmaFamily({ onOpenStudy }: {
 
   // The filtered names offered as legs ("Legs from scope"), without the pinned extras.
   const scopeNames = React.useMemo(() => {
+    if (groupGlobal) return group.members.map((m) => (m.inWorkbook ? String(m.ticker) : basketSymbolOf(m) ?? "")).filter(Boolean);
     const r = geo.filterByGeo(applyClassFilters(tickerList as any[], classFilters, "", manualTickers) as any[]) as any[];
     return r.filter((t) => basketScope.inScope(t.ticker)).map((t) => t.ticker as string);
-  }, [tickerList, classFilters, manualTickers, geo.filterByGeo, basketScope.inScope]);
+  }, [tickerList, classFilters, manualTickers, geo.filterByGeo, basketScope.inScope, groupGlobal, group.members]);
 
   // Working subset (classification + geo + manual pins) — the tickers that show
   // in every mode. Applied to already-built rows so filter changes are instant.
@@ -1790,14 +1851,16 @@ export default function SigmaFamily({ onOpenStudy }: {
     let r = applyClassFilters(tickerList as any[], classFilters, "", manualTickers);
     r = geo.filterByGeo(r as any[]);
     r = (r as any[]).filter((t) => basketScope.inScope(t.ticker));
-    const set = new Set((r as any[]).map((t) => t.ticker));
+    const set = groupGlobal
+      ? new Set<string>([...group.members.filter((m) => m.inWorkbook).map((m) => String(m.ticker)), ...groupPriceOnly.map((g) => g.sym)])
+      : new Set((r as any[]).map((t) => t.ticker));
     // User-added custom tickers always show — they were pinned explicitly and
     // have no workbook classification for the filters to act on.
     for (const t of customTickers) set.add(t.toUpperCase());
     // Same for user-added pair-ratio rows ("A/B", stored uppercased).
     for (const p of customPairs) set.add(p);
     return set;
-  }, [tickerList, classFilters, manualTickers, geo.filterByGeo, customTickers, customPairs, basketScope.members, basketScope.inScope]);
+  }, [tickerList, classFilters, manualTickers, geo.filterByGeo, customTickers, customPairs, basketScope.members, basketScope.inScope, groupGlobal, group.members, groupPriceOnly]);
 
   // Period-mode rows: most-recent trailing-window return in σ units, from the
   // historical closes already loaded for the live rows (no live quotes needed).
@@ -1900,6 +1963,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     basketId: basketScope.basketId,
+    groupScope: group.serialize(),
     customTickers, customPairs: pairSet.state,
     selectedTicker, distLookback, showDistributions,
     showIndices, activeIndexGroups,
@@ -1910,7 +1974,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     earningsColFilters: earningsCf.filters,
     analogCfg,
   }), [mode, freq, lookbackDays, horizonN, periodWindow, classFilters, manualTickers, geo.state.nations, geo.state.exchanges,
-    basketScope.basketId, customTickers, pairSet.state, selectedTicker, distLookback, showDistributions, showIndices,
+    basketScope.basketId, group.serialize, customTickers, pairSet.state, selectedTicker, distLookback, showDistributions, showIndices,
     activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters, analogCfg]);
   const { setNations: setSigmaGeoNations, setExchanges: setSigmaGeoExchanges } = geo;
   const { setBasketId: setSigmaBasketId } = basketScope;
@@ -1929,6 +1993,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     if (Array.isArray(s.geoNations)) setSigmaGeoNations(new Set(s.geoNations));
     if (Array.isArray(s.geoExchanges)) setSigmaGeoExchanges(new Set(s.geoExchanges));
     if (typeof s.basketId === "string") setSigmaBasketId(s.basketId);
+    hydrateGroup(s.groupScope);
     const ct = strArr(s.customTickers); if (ct) setCustomTickers(ct);
     if (s.customPairs !== undefined) hydratePairSet(s.customPairs);
     if (s.selectedTicker === null || typeof s.selectedTicker === "string") setSelectedTicker(s.selectedTicker || null);
@@ -2844,22 +2909,27 @@ export default function SigmaFamily({ onOpenStudy }: {
 
       {/* Classification + geo filters (subset the universe on-page) */}
       <div className="flex items-center gap-1.5 px-3 py-1 border-b border-border/50 bg-card/40 flex-wrap">
-        <ClassificationFilters
-          filters={classFilters}
-          onFiltersChange={setClassFilters}
-          search={tickerSearch}
-          onSearchChange={setTickerSearch}
-          manualTickers={manualTickers}
-          onManualTickersChange={setManualTickers}
-          filteredCount={allowedTickers.size}
-          totalCount={tickerList.length}
-          testIdPrefix="sigma"
-          extraFilters={geo.geoFilterUI}
-        />
-        <label className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider ml-auto">
-          Basket
-          <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
-        </label>
+        <GroupScopeSlot scope={group}>
+          <ClassificationFilters
+            filters={classFilters}
+            onFiltersChange={setClassFilters}
+            search={tickerSearch}
+            onSearchChange={setTickerSearch}
+            manualTickers={manualTickers}
+            onManualTickersChange={setManualTickers}
+            filteredCount={allowedTickers.size}
+            totalCount={tickerList.length}
+            testIdPrefix="sigma"
+            extraFilters={geo.geoFilterUI}
+          />
+          <label className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider ml-auto">
+            Basket
+            <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
+          </label>
+        </GroupScopeSlot>
+        {groupLoad && (
+          <GroupRunNote loaded={groupLoad.loaded} total={groupPriceOnly.length} missing={groupLoad.missing} loading={groupLoad.loading} testId="sigma-group-report" />
+        )}
       </div>
 
       {/* Distribution plots (cross-sectional + per-ticker) */}

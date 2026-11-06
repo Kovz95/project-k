@@ -29,6 +29,10 @@ import { usePairSet } from "@/lib/usePairSet";
 import { legsOf } from "@/lib/pairSet";
 import { splitPairKey } from "@/lib/wallPairs";
 import { mapPool } from "@/lib/pairLegSeries";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
+import { basketSymbolOf } from "@/lib/basketMembers";
+import { loadBars } from "@/lib/yahooBars";
 import { pairToCharts } from "@/lib/pairToCharts";
 import { yieldMain } from "@/lib/yieldMain";
 import { getBasketOhlc } from "@/lib/basketOhlc";
@@ -91,12 +95,15 @@ interface CrossTickerResult {
   eventRows: EventEntry[];
 }
 
+/** These read workbook dates or uploads, so they can't fire for a Yahoo-only name. */
+const WORKBOOK_ONLY_CONDITIONS = new Set<string>(["fundamental", "earnings", "ex_dividend"]);
+
 interface RunConfig {
   /** "pairset": one study per pair of the set, shown like a cross run. */
   mode: "single" | "cross" | "pairs" | "pairset";
   symbol: string;
   symbolB?: string;
-  tickers: Array<{ ticker: string; name: string }>;
+  tickers: Array<{ ticker: string; name: string; priceOnly?: boolean }>;
   conditions: StudyCondition[];
   combinator: "AND" | "OR";
   barMode: StudyBarMode;
@@ -711,6 +718,20 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     return base.filter((t: any) => basketScope.inScope(t.ticker));
   }, [allTickers, universeTickers, basketScope.members, basketScope.inScope]);
 
+  // Global group for the cross-section. The picker lists stay on the workbook.
+  const group = useGroupScope(filteredTickers as any[], "study");
+  const { hydrate: hydrateGroup } = group;
+  const crossTickers = useMemo<RunConfig["tickers"]>(() => {
+    if (group.source !== "global") return filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name }));
+    const out: RunConfig["tickers"] = [];
+    for (const m of group.members) {
+      const sym = basketSymbolOf(m);
+      if (sym) out.push({ ticker: sym, name: m.name ?? "", priceOnly: !m.inWorkbook });
+    }
+    return out;
+  }, [group.source, group.members, filteredTickers]);
+  const [groupLoad, setGroupLoad] = useState<{ total: number; loaded: number; missing: string[]; skippedWhy: string | null } | null>(null);
+
   const getBasketName = useCallback((ticker: string) => {
     if (!isBasketTicker(ticker)) return ticker;
     const id = ticker.replace("BASKET:", "");
@@ -841,18 +862,20 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     return computeStudy(bundle, runConfig.conditions, runConfig.combinator, pairsData.calendar, runConfig.barMode, pairsData.fundPts);
   }, [runConfig, pairsData, dates]);
 
-  const runCrossStudy = useCallback(async (cfg: { tickers: Array<{ ticker: string; name: string }>; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode }) => {
+  const runCrossStudy = useCallback(async (cfg: { tickers: RunConfig["tickers"]; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode }) => {
     setIsCrossRunning(true);
     setCrossResults(null);
     setCrossProgress({ done: 0, total: cfg.tickers.length });
     const needsCal = needsCalendar(cfg.conditions);
     const results: CrossTickerResult[] = [];
     const batchSize = 8;
+    const workbookNames = cfg.tickers.filter((t) => !t.priceOnly);
+    const priceOnly = cfg.tickers.filter((t) => t.priceOnly);
     let i = 0;
     async function worker() {
-      while (i < cfg.tickers.length) {
+      while (i < workbookNames.length) {
         const idx = i++;
-        const t = cfg.tickers[idx];
+        const t = workbookNames[idx];
         try {
           // Per-ticker calendar fetch is cheap: macro dates are shared/cached by dataService.
           const [raw, calendar, fundPts] = await Promise.all([
@@ -874,6 +897,39 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       }
     }
     await Promise.all(Array.from({ length: batchSize }, () => worker()));
+    // Names outside the workbook: bulk Yahoo bars, studied on their own calendar.
+    // Conditions built on workbook data can't fire for them, and that's said out loud.
+    setGroupLoad(null);
+    if (priceOnly.length) {
+      const blocked = cfg.conditions.find((c) => WORKBOOK_ONLY_CONDITIONS.has(c.type));
+      if (blocked) {
+        setGroupLoad({ total: priceOnly.length, loaded: 0, missing: [], skippedWhy: `"${blocked.type}" conditions need workbook data` });
+      } else {
+        const names = new Map(priceOnly.map((t) => [t.ticker.toUpperCase(), t.name]));
+        let loaded = 0;
+        const { missing } = await loadBars([...names.keys()], {
+          fields: ["opens", "closes", "adjCloses"],
+          onChunk: async (rows) => {
+            let k = 0;
+            for (const [sym, r] of Object.entries(rows)) {
+              try {
+                const adj = r.adjCloses ?? r.closes ?? [];
+                const raw = r.closes ?? adj;
+                // Adjust opens too, so a gap isn't a dividend.
+                const opens = (r.opens ?? []).map((o, j) => (raw[j] > 0 ? (o * adj[j]) / raw[j] : o));
+                const calendar = needsCal ? await fetchCalendarDates(sym).catch(() => null) : null;
+                const res = computeStudy({ dates: r.dates, closes: adj, opens }, cfg.conditions, cfg.combinator, calendar, cfg.barMode, null);
+                results.push({ ticker: sym, name: names.get(sym) ?? "", events: res.events.length, stats: res.stats, baseline: res.baseline, eventRows: res.events });
+                loaded++;
+              } catch { /* reported as not loaded */ }
+              if (++k % 10 === 0) await yieldMain();
+            }
+            setCrossProgress({ done: workbookNames.length + loaded, total: cfg.tickers.length });
+          },
+        });
+        setGroupLoad({ total: priceOnly.length, loaded, missing, skippedWhy: null });
+      }
+    }
     setCrossResults(results);
     setIsCrossRunning(false);
   }, [dates]);
@@ -978,7 +1034,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     const cfg: RunConfig = {
       mode: setRun ? "pairset" : mode, symbol: ticker,
       symbolB: mode === "pairs" && !setRun ? tickerB : undefined,
-      tickers: filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name })),
+      tickers: crossTickers,
       conditions: conditions.map(c => ({ ...c })),
       combinator, barMode, nonce: Date.now(),
       sig: builderSig(),
@@ -993,7 +1049,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     } else {
       setCrossResults(null);
     }
-  }, [mode, ticker, tickerB, filteredTickers, conditions, combinator, barMode, runCrossStudy, runPairSetStudy, pairSet.pairs, pairSet.legs, builderSig]);
+  }, [mode, ticker, tickerB, crossTickers, conditions, combinator, barMode, runCrossStudy, runPairSetStudy, pairSet.pairs, pairSet.legs, builderSig]);
 
   const triggerSummary = useMemo(() => runConfig
     ? runConfig.conditions.map(studyConditionLabel).join(runConfig.combinator === "AND" ? " AND " : " OR ")
@@ -1037,15 +1093,17 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     pairSet: pairSet.state,
     customSymbols: [ticker, tickerB].filter((t) => t && customSymbolsRef.current.has(t)),
     basketId: basketScope.basketId,
+    groupScope: group.serialize(),
     colFiltersSingleEvents: cfSingleEvents.filters,
     colFiltersPairsEvents: cfPairsEvents.filters,
     colFiltersCrossEvents: cfCrossEvents.filters,
     colFiltersCross: cfCross.filters,
   }), [mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents, pairSet.state,
-    basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters]);
+    basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters, group.serialize]);
   const { setBasketId: setStudyBasketId } = basketScope;
   const restoreStudy = useCallback((s: any) => {
     if (!s) return;
+    hydrateGroup(s.groupScope);
     const presetPending = !!preset && preset.nonce !== appliedPresetNonce.current;
     const presetJustApplied = Date.now() - presetAppliedAtRef.current < 2000;
     if (!presetPending && !presetJustApplied) {
@@ -1189,7 +1247,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const isPairSetRun = runConfig?.mode === "pairset";
   const crossUnit = isPairSetRun ? "pair" : "ticker";
   const canRun = !(mode === "single" && !ticker) && !(mode === "pairs" && !pairSetActive && (!ticker || !tickerB || ticker === tickerB))
-    && !(mode === "cross" && filteredTickers.length === 0);
+    && !(mode === "cross" && crossTickers.length === 0);
   // Results on screen no longer match the builder — nudge to re-run.
   const isStale = runConfig != null
     && runConfig.sig !== builderSig();
@@ -1353,7 +1411,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               <Button onClick={handleRun} disabled={!canRun || isCrossRunning}
                 data-testid="button-run-study" className={`h-8 ${isStale ? "ring-1 ring-amber-400/60" : ""}`}>
                 <Play className="w-3.5 h-3.5 mr-1.5" />
-                {mode === "cross" ? `Run on ${filteredTickers.length}` : pairSetActive ? `Run on ${pairSet.pairs.length} pair${pairSet.pairs.length === 1 ? "" : "s"}` : mode === "pairs" ? "Run pair study" : "Run study"}
+                {mode === "cross" ? `Run on ${crossTickers.length}` : pairSetActive ? `Run on ${pairSet.pairs.length} pair${pairSet.pairs.length === 1 ? "" : "s"}` : mode === "pairs" ? "Run pair study" : "Run study"}
               </Button>
               {runConfig?.mode === "single" && singleResult && singleResult.events.length > 0 && (
                 <Button variant="outline" onClick={exportSingleCsv} data-testid="button-download-csv" className="h-8">
@@ -1425,6 +1483,20 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
           sigmaWindow={conditions.find(c => c.type === "sigma")?.sigmaWindow ?? 60}
           sigmaBasis={conditions.find(c => c.type === "sigma")?.sigmaBasis ?? "rolling"}
           dates={dates} />
+      )}
+
+      {mode === "cross" && (
+        <div className="px-3 py-1 flex items-start gap-2 flex-wrap border-b border-border/50" data-testid="study-group-scope">
+          <GroupScopeSlot scope={group} />
+          {groupLoad && !groupLoad.skippedWhy && !isCrossRunning && (
+            <GroupRunNote loaded={groupLoad.loaded} total={groupLoad.total} missing={groupLoad.missing} testId="study-group-report" />
+          )}
+          {groupLoad?.skippedWhy && (
+            <span className="text-[10px] text-yellow-400" data-testid="study-group-skipped">
+              {groupLoad.total.toLocaleString()} price-only names were left out: {groupLoad.skippedWhy}.
+            </span>
+          )}
+        </div>
       )}
 
       {mode === "cross" && (

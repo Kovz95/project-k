@@ -1,11 +1,12 @@
 // State for a group scope on a page (docs/group-scope-plan.md §2.2). Keep this
 // separate from useUniverse: that context is workbook-bound and dozens of pages
 // assume it. A page takes `members` and renders <GroupScopeControl scope={…} />.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeClassTaxonomy, type ClassKey, type ClassTaxonomy } from "@/lib/classTaxonomy";
 import { emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/classFilterCore";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { applyScope, mergeScopePool, type ScopeRow, type ScopeSelection, type ScopeSource } from "@/lib/groupScope";
+import { takeScopeHandoff } from "@/lib/scopeHandoff";
 
 export interface GroupScopeState {
   source: ScopeSource;
@@ -104,8 +105,10 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
     manual: [...manual],
     limit,
   }), [source, filters, nations, exchanges, manual, limit]);
+  const pinnedUntil = useRef(0);
   const hydrate = useCallback((s: Partial<SerializedGroupScope> | null | undefined) => {
-    if (!s) return;
+    // A hand-off from Universe › Global beats the workspace state restored just after it.
+    if (!s || Date.now() < pinnedUntil.current) return;
     if (s.source === "workbook" || s.source === "global") setSourceState(s.source);
     if (s.filters !== undefined) setFilters(deserializeClassFilters(s.filters as any));
     if (Array.isArray(s.nations)) setNations(new Set(s.nations));
@@ -113,6 +116,13 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
     if (Array.isArray(s.manual)) setManual(new Set(s.manual));
     if (s.limit !== undefined) setLimit(s.limit);
   }, []);
+
+  useEffect(() => {
+    const handed = takeScopeHandoff();
+    if (!handed) return;
+    hydrate(handed);
+    pinnedUntil.current = Date.now() + 2_000;
+  }, [hydrate]);
 
   return {
     testIdPrefix, source, filters, nations, exchanges, manual, limit,

@@ -18,6 +18,12 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useEarningsNow } from "@/lib/earningsNow";
 import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
+import { useQuery } from "@tanstack/react-query";
+import { getTickers } from "@/lib/dataService";
+import { Hinted } from "@/components/Hinted";
+import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
+import { handOffScope, SCOPE_TARGETS } from "@/lib/scopeHandoff";
+import "@/lib/hints/sharedPickers";
 
 // Classification cell colours, broad → narrow (by position among the visible levels).
 const CLASS_CELL_CLASS = ["text-cyan-400 max-w-[140px]", "text-cyan-300 max-w-[160px]", "text-cyan-200 max-w-[180px]",
@@ -198,6 +204,27 @@ export default function GlobalUniverseExplorer() {
     () => sortedRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
     [sortedRows, page]
   );
+
+  // Run on this group / Save as basket. Run carries the rule, so the group stays
+  // live; Save stores exactly the rows on screen.
+  const { data: workbookTickers } = useQuery({ queryKey: ["tickers"], queryFn: getTickers });
+  const groupPicked = useMemo(() => Object.values(classFilters).some((s) => (s as Set<string>).size > 0), [classFilters]);
+  const groupSize = useMemo(
+    () => (groupPicked ? applyClassFilters(records as any[], classFilters, "", new Set<string>()).length : 0),
+    [groupPicked, records, classFilters],
+  );
+  const groupName = useMemo(() => {
+    const picked = classTax.keys.flatMap((k) => [...((classFilters as any)[k] ?? [])] as string[]);
+    if (!picked.length) return "Global selection";
+    return picked.length > 1 ? `${picked[0]} +${picked.length - 1}` : picked[0];
+  }, [classTax, classFilters]);
+  const saveRows = useMemo(() => {
+    const wb = new Set((workbookTickers ?? []).map((t: any) => String(t.ticker).toUpperCase()));
+    return (sortedRows as GlobalRecord[]).map((r) => (wb.has(String(r.ticker).toUpperCase()) ? { ...r, inWorkbook: true } : r));
+  }, [sortedRows, workbookTickers]);
+  const runOnGroup = (route: string) => {
+    handOffScope(route, { source: "global", filters: serializeClassFilters(classFilters), nations: [], exchanges: [], manual: [], limit: null });
+  };
 
   const handleSort = (key: string) => {
     setSort((prev) =>
@@ -411,7 +438,30 @@ export default function GlobalUniverseExplorer() {
                   data-testid="global-universe-manual"
                 />
               </div>
-              <div className="flex flex-col gap-1 ml-auto">
+              <div className="flex flex-col gap-1 ml-auto max-w-[280px]">
+                {groupPicked && (
+                  <Hinted id="shared-scope-run-on-group">
+                    <select
+                      value=""
+                      onChange={(e) => { if (e.target.value) runOnGroup(e.target.value); }}
+                      className="h-6 text-[10px] font-mono bg-background border border-border rounded px-1 text-foreground"
+                      data-testid="global-universe-run"
+                    >
+                      <option value="">Run on this group ({groupSize.toLocaleString()})…</option>
+                      {SCOPE_TARGETS.map((t) => <option key={t.route} value={t.route}>{t.label}</option>)}
+                    </select>
+                  </Hinted>
+                )}
+                {groupPicked && groupSize !== sortedRows.length && (
+                  <div className="text-[10px] text-yellow-400 leading-snug" data-testid="global-universe-run-note">
+                    Run covers the group's {groupSize.toLocaleString()} names. Save as basket keeps these {sortedRows.length.toLocaleString()} rows.
+                  </div>
+                )}
+                {sortedRows.length > 0 && sortedRows.length < records.length && (
+                  <SaveGroupAsBasket rows={saveRows} suggestedName={groupName} testIdPrefix="global-universe" />
+                )}
+              </div>
+              <div className="flex flex-col gap-1">
                 <button
                   onClick={handleExportCsv}
                   disabled={sortedRows.length === 0}

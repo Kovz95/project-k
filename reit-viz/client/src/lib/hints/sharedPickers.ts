@@ -20,6 +20,9 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/ClassificationFilters.tsx",
     "client/src/components/ClassificationFiltersWithSource.tsx",
     "client/src/components/GroupScopeControl.tsx",
+    "client/src/components/GroupScopeSlot.tsx",
+    "client/src/components/SaveGroupAsBasket.tsx",
+    "client/src/pages/GlobalUniverseExplorer.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
     "client/src/lib/useFrequency.ts",
@@ -112,6 +115,14 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-scope-top-n": {
     does: "Optional. Keep only the N largest names by market cap. Blank runs every match.",
     note: "Pages never trim a group on their own; this is the only thing that does.",
+  },
+  "shared-scope-go-global": {
+    does: "Swap the workbook filters for the group control, so the page can run on any group in the Global Universe.",
+    note: "Names outside the workbook get Yahoo price and volume only, in local currency. The Workbook button there brings the old filters back.",
+  },
+  "shared-scope-run-on-group": {
+    does: "Open a page with this group already chosen in its group control, source Global.",
+    note: "It carries the classification levels. Search, pasted tickers and column filters don't travel; Save as basket keeps exactly the rows on screen.",
   },
   "shared-scope-save-basket": {
     does: "Save the names in this group as a basket, equal weight. The basket then works on every page that takes baskets, in Charts and as a ratio leg.",
