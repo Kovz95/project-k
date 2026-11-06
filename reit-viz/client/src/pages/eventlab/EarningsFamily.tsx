@@ -194,6 +194,8 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   const { hydrate: hydratePairSet } = pairSet;
   const earnPairs = pairSet.pairs;
   const pairMode = earnPairs.length > 0;
+  // The group control lives on the Screen view, so a hand-off must land there.
+  useEffect(() => { if (group.source === "global") setView("screen"); }, [group.source]);
   const subjects = useMemo<Array<LoadSubject & { name?: string; subsector?: string }>>(() => {
     if (!pairMode) return scoped as any[];
     const legSet = new Set(pairSet.legs);

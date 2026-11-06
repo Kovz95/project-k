@@ -13,6 +13,7 @@ export const SCOPE_TARGETS: { label: string; route: string }[] = [
   { label: "Event Lab: Performance", route: "/performance" },
   { label: "Event Lab: Event Study", route: "/price-action" },
   { label: "Event Lab: Sigma", route: "/sigma-move" },
+  { label: "Event Lab: Earnings", route: "/earnings-reaction" },
 ];
 
 const routeNow = () => window.location.hash.replace(/^#/, "").split("?")[0];

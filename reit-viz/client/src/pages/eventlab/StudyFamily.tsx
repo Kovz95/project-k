@@ -734,6 +734,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     return out;
   }, [group.source, group.members, filteredTickers, basketScope.members, allTickers]);
   const [groupLoad, setGroupLoad] = useState<{ total: number; loaded: number; missing: string[]; skippedWhy: string | null } | null>(null);
+  // Groups belong to the cross-section, so a hand-off must land there.
+  useEffect(() => { if (group.source === "global") setMode("cross"); }, [group.source]);
 
   const getBasketName = useCallback((ticker: string) => {
     if (!isBasketTicker(ticker)) return ticker;
