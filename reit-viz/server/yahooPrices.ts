@@ -199,6 +199,7 @@ async function fetchChart(sym: string, period1: number): Promise<ChartBars> {
       `?period1=${period1}&period2=${period2}` +
       `&interval=1d&includePrePost=false&events=div%2Csplit&includeAdjustedClose=true`;
     const resp = await fetch(url, {
+      signal: AbortSignal.timeout(15_000), // a silent Yahoo must not hang its caller
       headers: {
         // Yahoo rate-limits/blocks requests without a browser-like User-Agent.
         "User-Agent":
@@ -345,16 +346,39 @@ export async function fetchYahooPrices(
 // several hundred names is a steady trickle rather than a burst. Cache hits
 // never wait; the nightly job paces itself.
 const MAX_LIVE_FETCHES = 4;
+const LIVE_FETCH_TIMEOUT_MS = 20_000;
 let liveFetches = 0;
 const fetchWaiters: (() => void)[] = [];
+// Names Yahoo just failed on (dead listings, unknown codes) aren't retried on
+// every group run, which would spend the queue on them.
+const MISS_TTL_MS = 6 * 60 * 60 * 1000;
+const recentMisses = new Map<string, number>();
 export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceData> {
-  const cached = readCache(resolvePriceSymbol(ticker));
+  const sym = resolvePriceSymbol(ticker);
+  const cached = readCache(sym);
   if (cached) return cached;
+  const missedAt = recentMisses.get(sym);
+  if (missedAt && Date.now() - missedAt < MISS_TTL_MS) throw new Error(`No recent data for ${sym}`);
   if (liveFetches >= MAX_LIVE_FETCHES) await new Promise<void>((res) => fetchWaiters.push(res));
   else liveFetches++;
+  // A request Yahoo never answers must not hold a slot, or four of them would
+  // stop every later cold name.
+  let timer: NodeJS.Timeout | undefined;
   try {
-    return await fetchYahooPrices(ticker);
+    const data = await Promise.race([
+      fetchYahooPrices(ticker),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Yahoo timed out for ${ticker}`)), LIVE_FETCH_TIMEOUT_MS);
+      }),
+    ]);
+    recentMisses.delete(sym);
+    return data;
+  } catch (e) {
+    if (recentMisses.size > 20_000) recentMisses.clear();
+    recentMisses.set(sym, Date.now());
+    throw e;
   } finally {
+    clearTimeout(timer);
     const next = fetchWaiters.shift();
     if (next) next();
     else liveFetches--;

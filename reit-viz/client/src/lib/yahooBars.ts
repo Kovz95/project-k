@@ -20,6 +20,8 @@ export interface BarsReport {
 
 const CHUNK = 100;
 const LANES = 3;
+// A chunk that can't answer counts as missing, so one bad chunk can't stall a run.
+const CHUNK_TIMEOUT_MS = 120_000;
 
 /** Streams rows to `onChunk` so a caller never has to hold every name at once. */
 export async function loadBars(ids: string[], opts: BarsOptions = {}): Promise<BarsReport> {
@@ -37,6 +39,7 @@ export async function loadBars(ids: string[], opts: BarsOptions = {}): Promise<B
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tickers: chunk, since, fields }),
+          signal: AbortSignal.timeout(CHUNK_TIMEOUT_MS),
         });
         if (!res.ok) throw new Error(`bars ${res.status}`);
         const body = await res.json();
