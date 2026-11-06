@@ -18,7 +18,13 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
-import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useGroupScope } from "@/lib/useGroupScope";
+import type { ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { Hinted } from "@/components/Hinted";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { SkippedNames } from "@/components/SkippedNames";
+import { forEachBounded, scopeTargets, sessionRows } from "@/lib/boundedRun";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
@@ -26,14 +32,6 @@ import { scanGapsItem, MIN_BARS, type GapRow } from "@/lib/gapFillEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import ClassificationFilters, {
-  appendOffUniverseManual,
-  emptyClassFilters,
-  applyClassFilters,
-  serializeClassFilters,
-  deserializeClassFilters,
-  type ClassFilters,
-} from "@/components/ClassificationFilters";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
 import { GAP_FILL_SIGNALS } from "@/lib/universalHandoff";
 
@@ -52,6 +50,9 @@ function gapFarLevel(row: GapRow): number {
 const rowKey = (row: GapRow) => `${row.ticker}|${row.gapDate}|${row.direction}`;
 
 interface SkippedEntry { ticker: string; reason: string; }
+
+/** Gap rows kept in the session copy; a group run can make far more. */
+const MAX_SESSION_ROWS = 5000;
 
 // Column filters — % columns are already stored in % units.
 const GAP_COLUMNS: FilterColumn<GapRow>[] = [
@@ -73,28 +74,20 @@ export default function GapFillScreener() {
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   useEffect(() => { fetchWorkbookTickers().then(setAllTickers).catch(() => {}); }, []);
 
-  // ── Filters: 6 classification levels + search + manual add + Country/Exchange
-  const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
   const [search, setSearch] = useState("");
-  const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
 
   // Global universe narrowing first (so basket-as-universe works), then page filters.
   const universeNarrowed = useMemo(
     () => (universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers),
     [allTickers, universeTickers],
   );
-  const geo = useGeoFilter(universeNarrowed, "gapfill-geo");
-  // Optional basket scope on top of the universe/class/geo filters (no-op when unset).
+  // Source, levels, geography and typed names (docs/group-scope-plan.md).
+  const group = useGroupScope(universeNarrowed as ScopeRow[], "gapfill");
+  // Optional basket scope on top of the group filters (no-op when unset).
   const basketScope = useBasketScope("reit-viz:basket-scope:gap-fill");
-  const filteredPool = useMemo(
-    () => geo.filterByGeo(applyClassFilters(universeNarrowed as any[], classFilters, search, manualTickers))
-      .filter((t: TickerMeta) => basketScope.inScope(t.ticker)),
-    [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
-  );
-  // Manually added off-universe symbols (Yahoo prices via fetchTickerOHLCV).
   const scanPool = useMemo(
-    () => appendOffUniverseManual(filteredPool, manualTickers, allTickers),
-    [filteredPool, manualTickers, allTickers],
+    () => scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual, search }),
+    [group.members, group.manual, search, basketScope.members],
   );
 
   // ── Scan config
@@ -117,25 +110,25 @@ export default function GapFillScreener() {
   // ── Persistence (config + results)
   const serializeState = useCallback(
     () => ({
-      classFiltersSer: serializeClassFilters(classFilters),
+      groupScope: group.serialize(),
       search,
-      manualTickers: [...manualTickers],
       datePreset,
       asOf,
       minGapPct,
       dirFilter,
       includeFilled,
       colFilters: cf.filters,
-      rows: results,
+      rows: sessionRows(results, MAX_SESSION_ROWS),
       skipped,
     }),
-    [classFilters, search, manualTickers, datePreset, asOf, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
+    [group.serialize, search, datePreset, asOf, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
-    if (state.classFiltersSer) setClassFilters(deserializeClassFilters(state.classFiltersSer));
+    if (state.groupScope) group.hydrate(state.groupScope);
+    // State saved before the group scope: always the workbook.
+    else if (state.classFiltersSer) group.hydrate({ source: "workbook", filters: state.classFiltersSer, manual: Array.isArray(state.manualTickers) ? state.manualTickers.filter((t: any) => typeof t === "string") : [] });
     if (typeof state.search === "string") setSearch(state.search);
-    if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers.filter((t: any) => typeof t === "string")));
     if (typeof state.datePreset === "string" && DATE_PRESETS.some((p) => p.key === state.datePreset)) setDatePreset(state.datePreset);
     if (typeof state.asOf === "string") setAsOf(state.asOf);
     if (typeof state.minGapPct === "number" && Number.isFinite(state.minGapPct)) setMinGapPct(state.minGapPct);
@@ -144,7 +137,7 @@ export default function GapFillScreener() {
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
-  }, [cf.setAll]);
+  }, [cf.setAll, group.hydrate]);
   useWorkspaceState("gap-fill", serializeState, hydrateState);
 
   // ── Run
@@ -157,21 +150,25 @@ export default function GapFillScreener() {
     setSkipped([]);
     setProgress({ current: 0, total: scanPool.length });
     const dateRange = dateRangeAsOf(getDateRangeFromPreset(datePreset), asOf);
-    const rows: GapRow[] = [];
-    const resultSkipped: SkippedEntry[] = [];
-
-    for (let i = 0; i < scanPool.length; i++) {
-      if (cancelRef.current) break;
-      const item = scanPool[i];
+    // Slots keep input order, so the result doesn't depend on which load finishes first.
+    const slots: Array<{ rows: GapRow[] } | { skip: SkippedEntry }> = new Array(scanPool.length);
+    let done = 0;
+    await forEachBounded(scanPool, async (item, i) => {
       try {
         const r = await scanGapsItem(item, { dateRange, minGapPct, dirFilter, includeFilled });
-        if ("skip" in r) resultSkipped.push({ ticker: item.ticker, reason: r.skip });
-        else rows.push(...r.rows);
+        slots[i] = "skip" in r ? { skip: { ticker: item.ticker, reason: r.skip } } : { rows: r.rows };
       } catch (err: any) {
-        resultSkipped.push({ ticker: item.ticker, reason: err?.message || "error" });
+        slots[i] = { skip: { ticker: item.ticker, reason: err?.message || "error" } };
       }
-      setProgress({ current: i + 1, total: scanPool.length });
-      if (i % 5 === 4) await new Promise((r) => setTimeout(r, 0));
+      setProgress({ current: ++done, total: scanPool.length });
+      if (done % 5 === 0) await new Promise((r) => setTimeout(r, 0));
+    }, { isCancelled: () => cancelRef.current });
+    const rows: GapRow[] = [];
+    const resultSkipped: SkippedEntry[] = [];
+    for (const s of slots) {
+      if (!s) continue;
+      if ("skip" in s) resultSkipped.push(s.skip);
+      else for (const r of s.rows) rows.push(r);
     }
 
     // Nearest-to-fill first (open gaps closest to price at top).
@@ -189,22 +186,20 @@ export default function GapFillScreener() {
     const { rows: _r, skipped: _s, ...settings } = serializeState() as any;
     return {
       ...settings,
-      geoNations: [...geo.state.nations],
-      geoExchanges: [...geo.state.exchanges],
       basketId: basketScope.basketId,
       sortKey: sort.sortKey,
       sortDir: sort.sortDir,
     };
-  }, [serializeState, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
+  }, [serializeState, basketScope.basketId, sort.sortKey, sort.sortDir]);
   const restoreWorkspace = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     const { rows: _r, skipped: _s, ...settings } = state;
     hydrateState(settings);
-    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
-    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
+    // Workspaces saved before the group scope kept geography here.
+    if (!state.groupScope) group.hydrate({ nations: Array.isArray(state.geoNations) ? state.geoNations : undefined, exchanges: Array.isArray(state.geoExchanges) ? state.geoExchanges : undefined });
     if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
     if (typeof state.sortKey === "string") sort.setSort(state.sortKey, state.sortDir === "asc" ? "asc" : "desc");
-  }, [hydrateState, geo.setNations, geo.setExchanges, basketScope.setBasketId, sort.setSort]);
+  }, [hydrateState, group.hydrate, basketScope.setBasketId, sort.setSort]);
   useWorkspaceTab("gap-fill-screener", serializeWorkspace, restoreWorkspace);
   const cfResults = useMemo(() => cf.apply(results), [cf.apply, results]);
   const sortedResults = sort.apply(cfResults, (row, key) => {
@@ -322,22 +317,12 @@ export default function GapFillScreener() {
           />
         </div>
 
-        {/* Classification + Country/Exchange filters */}
+        {/* Source, classification, geography, typed names */}
+        <GroupScopeControl scope={group} dailySessions={false} />
         <div className="flex items-center gap-1.5 flex-wrap">
-          <ClassificationFilters
-            filters={classFilters}
-            onFiltersChange={setClassFilters}
-            search={search}
-            onSearchChange={setSearch}
-            manualTickers={manualTickers}
-            onManualTickersChange={setManualTickers}
-            filteredCount={scanPool.length}
-            totalCount={universeNarrowed.length}
-            testIdPrefix="gapfill"
-            allowUnknownTickers
-            extraFilters={geo.geoFilterUI}
-          />
+          <Hinted id="shared-clf-search"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search ticker or name" className={`${inputCls} w-44`} data-testid="gapfill-search" /></Hinted>
           <BasketScopeSelect scope={basketScope} />
+          {(search || basketScope.basketId) && (<span className="text-[10px] text-muted-foreground" data-testid="gapfill-pool-count">{scanPool.length} of {group.members.length} after search and basket</span>)}
         </div>
 
         {/* Scan config */}
@@ -433,7 +418,7 @@ export default function GapFillScreener() {
           {results.length === 0 && !running ? (
             <div className="p-3 text-[11px] text-muted-foreground">No gaps yet. Set the filters and date range above, then click Run.</div>
           ) : (
-            <div className="overflow-x-auto">
+            <TableWindow count={sortedResults.length} className="overflow-x-auto" testId="gapfill-table-window">{(w) => (<>
               <ColumnFilterBar cf={cf} shown={cfResults.length} total={results.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
                 <thead className="bg-card/40 sticky top-0">
@@ -464,7 +449,8 @@ export default function GapFillScreener() {
                   {sortedResults.length === 0 && results.length > 0 && (
                     <tr><td colSpan={10} className="px-2 py-2 text-muted-foreground" data-testid="gapfill-cf-empty">No rows match the column filters.</td></tr>
                   )}
-                  {sortedResults.map((row, idx) => (
+                  <SpacerRow height={w.padTop} colSpan={10} />
+                  {sortedResults.slice(w.start, w.end).map((row, k) => { const idx = w.start + k; return (
                     <tr key={`${row.ticker}-${row.gapDate}-${idx}`} className="border-t border-border hover:bg-card/40" data-testid={`gapfill-row-${row.ticker}-${idx}`}>
                       <td className="px-2 py-1">
                         <input
@@ -499,22 +485,16 @@ export default function GapFillScreener() {
                         </button>
                       </td>
                     </tr>
-                  ))}
+                  ); })}
+                  <SpacerRow height={w.padBottom} colSpan={10} />
                 </tbody>
               </table>
-            </div>
+            </>)}</TableWindow>
           )}
         </div>
 
         {/* Skipped */}
-        {skipped.length > 0 && (
-          <details className="text-[10px] text-muted-foreground">
-            <summary className="cursor-pointer">Skipped tickers ({skipped.length})</summary>
-            <ul className="mt-1 pl-4 list-disc">
-              {skipped.map((s, idx) => (<li key={idx}>{s.ticker}: {s.reason}</li>))}
-            </ul>
-          </details>
-        )}
+        <SkippedNames skipped={skipped} testId="gapfill-skipped" />
       </div>
     </div>
   );

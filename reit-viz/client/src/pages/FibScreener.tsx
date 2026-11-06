@@ -13,13 +13,18 @@ import DateInput from "@/components/DateInput";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { unorderedPairs, MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
-import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useGroupScope } from "@/lib/useGroupScope";
+import type { ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { Hinted } from "@/components/Hinted";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { SkippedNames } from "@/components/SkippedNames";
+import { forEachBounded, pairCountOf, pairsOf, scopeTargets, sessionRows } from "@/lib/boundedRun";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
@@ -29,14 +34,6 @@ import { PairSeriesDetailOverlay } from "@/components/pairs/PairDetailCharts";
 import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
 import { fibScanItem, fibDisplayRow, MIN_BARS, type FibRowLevel, type FibRow, type FibDisplayRow, type ScanTarget, type FibFreq } from "@/lib/fibScreenEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import ClassificationFilters, {
-  appendOffUniverseManual,
-  emptyClassFilters,
-  applyClassFilters,
-  serializeClassFilters,
-  deserializeClassFilters,
-  type ClassFilters,
-} from "@/components/ClassificationFilters";
 import { pairKeyOf } from "@/lib/seedPane";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -49,6 +46,9 @@ type LevelKind = "all" | "retracement" | "extension";
 
 
 interface SkippedEntry { ticker: string; reason: string; }
+
+/** Fib rows kept in the session copy (each carries its full ladder). */
+const MAX_SESSION_ROWS = 1000;
 
 const FREQS: Array<{ key: FibFreq; label: string }> = [
   { key: "daily", label: "Daily" },
@@ -82,25 +82,17 @@ export default function FibScreener() {
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   useEffect(() => { fetchWorkbookTickers().then(setAllTickers).catch(() => {}); }, []);
 
-  // ── Scope: universe → classification/search/manual → geo → basket
-  const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
+  // ── Scope: universe → group (source, levels, geo, typed) → search → basket
   const [search, setSearch] = useState("");
-  const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const universeNarrowed = useMemo(
     () => (universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers),
     [allTickers, universeTickers],
   );
-  const geo = useGeoFilter(universeNarrowed, "fib-geo");
+  const group = useGroupScope(universeNarrowed as ScopeRow[], "fib");
   const basketScope = useBasketScope("reit-viz:basket-scope:fib");
-  const filteredPool = useMemo(
-    () => geo.filterByGeo(applyClassFilters(universeNarrowed as any[], classFilters, search, manualTickers))
-      .filter((t: TickerMeta) => basketScope.inScope(t.ticker)),
-    [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
-  );
-  // Manually added off-universe symbols (Yahoo prices via fetchTickerOHLCV).
   const scanPool = useMemo(
-    () => appendOffUniverseManual(filteredPool, manualTickers, allTickers),
-    [filteredPool, manualTickers, allTickers],
+    () => scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual, search }),
+    [group.members, group.manual, search, basketScope.members],
   );
 
   // ── Scan config
@@ -130,44 +122,44 @@ export default function FibScreener() {
   const cancelRef = useRef(false);
 
   // ── Scan targets
-  const pairLegInfo = useMemo(() => {
-    if (mode !== "pairs") return { legs: [] as string[], total: 0 };
-    const legs = [...new Set(scanPool.map((t: TickerMeta) => t.ticker))].sort();
-    return { legs: legs.slice(0, MAX_PAIR_LEGS), total: legs.length };
-  }, [mode, scanPool]);
-  const targets = useMemo<ScanTarget[]>(() => {
+  const pairLegs = useMemo(
+    () => (mode === "pairs" ? [...new Set(scanPool.map((t) => t.ticker))].sort() : []),
+    [mode, scanPool],
+  );
+  // Pairs grow with the square, so the list is walked at run time, never built on a filter click.
+  const targetCount = mode === "tickers" ? scanPool.length : pairCountOf(pairLegs.length);
+  const iterTargets = useCallback(function* (): Generator<ScanTarget> {
     if (mode === "tickers") {
-      return scanPool.map((t: TickerMeta) => ({ key: t.ticker, ticker: t.ticker, name: t.name || t.ticker }));
+      for (const t of scanPool) yield { key: t.ticker, ticker: t.ticker, name: t.name || t.ticker };
+      return;
     }
-    return unorderedPairs(pairLegInfo.legs).map(([a, b]) => ({
-      key: `${a}/${b}`, ticker: `${a}/${b}`, name: `${a}/${b}`, pairA: a, pairB: b,
-    }));
-  }, [mode, scanPool, pairLegInfo.legs]);
+    for (const [a, b] of pairsOf(pairLegs)) yield { key: `${a}/${b}`, ticker: `${a}/${b}`, name: `${a}/${b}`, pairA: a, pairB: b };
+  }, [mode, scanPool, pairLegs]);
 
   const cf = useColumnFilters(FIB_COLUMNS, { persistKey: "fib-screener" });
 
   // ── Persistence (config + results)
   const serializeState = useCallback(
     () => ({
-      classFiltersSer: serializeClassFilters(classFilters),
+      groupScope: group.serialize(),
       search,
-      manualTickers: [...manualTickers],
       mode, freq, datePreset, asOf, lookbackBars,
       tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars,
       maxAbsDistPct, minTouchesFilter, onlyRecentBounces, levelKind,
       colFilters: cf.filters,
-      rows: results,
+      rows: sessionRows(results, MAX_SESSION_ROWS),
       skipped,
     }),
-    [classFilters, search, manualTickers, mode, freq, datePreset, asOf, lookbackBars, tolPct,
+    [group.serialize, search, mode, freq, datePreset, asOf, lookbackBars, tolPct,
      bounceThreshPct, bounceLookahead, holdBars, recentBounceBars, maxAbsDistPct,
      minTouchesFilter, onlyRecentBounces, levelKind, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
-    if (state.classFiltersSer) setClassFilters(deserializeClassFilters(state.classFiltersSer));
+    if (state.groupScope) group.hydrate(state.groupScope);
+    // State saved before the group scope: always the workbook.
+    else if (state.classFiltersSer) group.hydrate({ source: "workbook", filters: state.classFiltersSer, manual: Array.isArray(state.manualTickers) ? state.manualTickers.filter((t: any) => typeof t === "string") : [] });
     if (typeof state.search === "string") setSearch(state.search);
-    if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers.filter((t: any) => typeof t === "string")));
     if (state.mode === "tickers" || state.mode === "pairs") setMode(state.mode);
     if (state.freq === "daily" || state.freq === "weekly" || state.freq === "monthly") setFreq(state.freq);
     if (typeof state.datePreset === "string" && DATE_PRESETS.some((p) => p.key === state.datePreset)) setDatePreset(state.datePreset);
@@ -186,18 +178,18 @@ export default function FibScreener() {
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
-  }, [cf.setAll]);
+  }, [cf.setAll, group.hydrate]);
   useWorkspaceState("fib-analysis", serializeState, hydrateState);
 
   // ── Run
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
   const handleRun = useCallback(async () => {
-    if (targets.length === 0) return;
+    if (targetCount === 0) return;
     cancelRef.current = false;
     setRunning(true);
     setResults([]);
     setSkipped([]);
-    setProgress({ current: 0, total: targets.length });
+    setProgress({ current: 0, total: targetCount });
     const dateRange = dateRangeAsOf(getDateRangeFromPreset(datePreset), asOf);
     const fibCfg: Partial<FibConfig> = {
       lookbackBars,
@@ -207,35 +199,36 @@ export default function FibScreener() {
       holdBars,
       recentBounceBars,
     };
-    const rows: FibRow[] = [];
-    const resultSkipped: SkippedEntry[] = [];
-
     let globalDates: string[] = [];
     if (mode === "pairs") {
       try { globalDates = await fetchGlobalDates(); } catch {}
     }
 
-    for (let i = 0; i < targets.length; i++) {
-      if (cancelRef.current) break;
-      const item = targets[i];
+    // Slots keep input order, so the result doesn't depend on which load finishes first.
+    const slots: Array<{ row: FibRow } | { skip: SkippedEntry }> = new Array(targetCount);
+    let done = 0;
+    await forEachBounded(iterTargets(), async (item, i) => {
       try {
         const r = await fibScanItem(item, { dateRange, freq, fibCfg }, { globalDates });
-        if ("skip" in r) {
-          resultSkipped.push({ ticker: item.key, reason: r.skip });
-        } else {
-          rows.push(r.row);
-        }
+        slots[i] = "skip" in r ? { skip: { ticker: item.key, reason: r.skip } } : { row: r.row };
       } catch (err: any) {
-        resultSkipped.push({ ticker: item.key, reason: err?.message || "error" });
+        slots[i] = { skip: { ticker: item.key, reason: err?.message || "error" } };
       }
-      setProgress({ current: i + 1, total: targets.length });
-      if (item.pairA || i % 5 === 4) await new Promise((r) => setTimeout(r, 0));
+      setProgress({ current: ++done, total: targetCount });
+      if (item.pairA || done % 5 === 0) await new Promise((r) => setTimeout(r, 0));
+    }, { isCancelled: () => cancelRef.current });
+    const rows: FibRow[] = [];
+    const resultSkipped: SkippedEntry[] = [];
+    for (const s of slots) {
+      if (!s) continue;
+      if ("skip" in s) resultSkipped.push(s.skip);
+      else rows.push(s.row);
     }
 
     setResults(rows);
     setSkipped(resultSkipped);
     setRunning(false);
-  }, [targets, mode, freq, datePreset, asOf, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars]);
+  }, [iterTargets, targetCount, mode, freq, datePreset, asOf, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars]);
 
   // ── Display rows: nearest level per kind filter, then row filters
   const displayRows = useMemo<FibDisplayRow[]>(() => {
@@ -254,22 +247,20 @@ export default function FibScreener() {
     const { rows: _r, skipped: _s, ...settings } = serializeState() as any;
     return {
       ...settings,
-      geoNations: [...geo.state.nations],
-      geoExchanges: [...geo.state.exchanges],
       basketId: basketScope.basketId,
       sortKey: sort.sortKey,
       sortDir: sort.sortDir,
     };
-  }, [serializeState, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
+  }, [serializeState, basketScope.basketId, sort.sortKey, sort.sortDir]);
   const restoreWorkspace = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     const { rows: _r, skipped: _s, ...settings } = state;
     hydrateState(settings);
-    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
-    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
+    // Workspaces saved before the group scope kept geography here.
+    if (!state.groupScope) group.hydrate({ nations: Array.isArray(state.geoNations) ? state.geoNations : undefined, exchanges: Array.isArray(state.geoExchanges) ? state.geoExchanges : undefined });
     if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
     if (typeof state.sortKey === "string") sort.setSort(state.sortKey, state.sortDir === "desc" ? "desc" : "asc");
-  }, [hydrateState, geo.setNations, geo.setExchanges, basketScope.setBasketId, sort.setSort]);
+  }, [hydrateState, group.hydrate, basketScope.setBasketId, sort.setSort]);
   useWorkspaceTab("fib-screener", serializeWorkspace, restoreWorkspace);
   const cfRows = useMemo(() => cf.apply(displayRows), [cf.apply, displayRows]);
   const sortedRows = sort.apply(cfRows, (row, key) => {
@@ -409,8 +400,8 @@ export default function FibScreener() {
   const inputCls = "text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground";
   const lblCls = "text-[9px] uppercase text-muted-foreground tracking-wider";
   const runLabel = mode === "pairs"
-    ? `Run · ${targets.length} pairs (${pairLegInfo.legs.length}${pairLegInfo.total > pairLegInfo.legs.length ? ` of ${pairLegInfo.total}` : ""} legs)`
-    : `Run · ${targets.length} tickers`;
+    ? `Run · ${targetCount.toLocaleString()} pairs (${pairLegs.length} legs)`
+    : `Run · ${targetCount} tickers`;
 
   if (detailRow && detailRow.pairA && detailRow.pairB) {
     return (
@@ -455,22 +446,12 @@ export default function FibScreener() {
           />
         </div>
 
-        {/* Classification + geo + basket scope */}
+        {/* Source, classification, geography, typed names, basket */}
+        <GroupScopeControl scope={group} pairs={mode === "pairs"} dailySessions={mode === "pairs" && freq === "daily"} />
         <div className="flex items-center gap-1.5 flex-wrap">
-          <ClassificationFilters
-            filters={classFilters}
-            onFiltersChange={setClassFilters}
-            search={search}
-            onSearchChange={setSearch}
-            manualTickers={manualTickers}
-            onManualTickersChange={setManualTickers}
-            filteredCount={scanPool.length}
-            totalCount={universeNarrowed.length}
-            testIdPrefix="fib"
-            allowUnknownTickers
-            extraFilters={geo.geoFilterUI}
-          />
+          <Hinted id="shared-clf-search"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search ticker or name" className={`${inputCls} w-44`} data-testid="fib-search" /></Hinted>
           <BasketScopeSelect scope={basketScope} />
+          {(search || basketScope.basketId) && (<span className="text-[10px] text-muted-foreground" data-testid="fib-pool-count">{scanPool.length} of {group.members.length} after search and basket</span>)}
         </div>
 
         {/* Scan config */}
@@ -557,7 +538,7 @@ export default function FibScreener() {
           {running ? (
             <button onClick={handleStop} className="text-[11px] font-bold px-4 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40" data-testid="fib-stop">Stop</button>
           ) : (
-            <button onClick={handleRun} disabled={targets.length === 0}
+            <button onClick={handleRun} disabled={targetCount === 0}
               className="text-[11px] font-bold px-4 py-1 rounded bg-primary text-primary-foreground disabled:opacity-50"
               data-testid="fib-run">
               {runLabel}
@@ -569,15 +550,15 @@ export default function FibScreener() {
             presetKey="reit-viz:fib:presets"
             defaultName={`Fib · ${mode === "pairs" ? "pairs" : "names"} · ${freq} · within ${maxAbsDistPct}%`}
             getSpec={() => {
-              if (targets.length === 0) return { error: "Nothing in scope to screen." };
+              if (targetCount === 0) return { error: "Nothing in scope to screen." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
-                  targets, datePreset, freq,
+                  targets: [...iterTargets()], datePreset, freq,
                   fibCfg: { lookbackBars, tolerancePct: tolPct / 100, bounceThresholdPct: bounceThreshPct / 100, bounceLookahead, holdBars, recentBounceBars },
                   filters: { levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces },
                 },
-                summary: `Every night: scan ${targets.length} ${mode === "pairs" ? "pairs" : "names"} and report each one that newly comes within ${maxAbsDistPct}% of a ${levelKind === "all" ? "fib" : levelKind} level${minTouchesFilter > 0 ? ` with ≥${minTouchesFilter} touches` : ""}${onlyRecentBounces ? " that just bounced" : ""}.`,
+                summary: `Every night: scan ${targetCount} ${mode === "pairs" ? "pairs" : "names"} and report each one that newly comes within ${maxAbsDistPct}% of a ${levelKind === "all" ? "fib" : levelKind} level${minTouchesFilter > 0 ? ` with ≥${minTouchesFilter} touches` : ""}${onlyRecentBounces ? " that just bounced" : ""}.`,
               };
             }}
             getConfig={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}
@@ -648,7 +629,7 @@ export default function FibScreener() {
           {results.length === 0 && !running ? (
             <div className="p-3 text-[11px] text-muted-foreground">No results yet. Set the scope and config above, then click Run.</div>
           ) : (
-            <div className="overflow-x-auto">
+            <TableWindow count={sortedRows.length} className="overflow-x-auto" testId="fib-table-window">{(w) => (<>
               <ColumnFilterBar cf={cf} shown={cfRows.length} total={displayRows.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
                 <thead className="bg-card/40 sticky top-0">
@@ -679,7 +660,9 @@ export default function FibScreener() {
                   {sortedRows.length === 0 && displayRows.length > 0 && (
                     <tr><td colSpan={15} className="px-2 py-2 text-muted-foreground" data-testid="fib-cf-empty">No rows match the column filters.</td></tr>
                   )}
-                  {sortedRows.map((row, idx) => {
+                  <SpacerRow height={w.padTop} colSpan={15} />
+                  {sortedRows.slice(w.start, w.end).map((row, k) => {
+                    const idx = w.start + k;
                     const isPair = !!(row.pairA && row.pairB);
                     const isOpen = expanded.has(row.key);
                     return [
@@ -783,21 +766,15 @@ export default function FibScreener() {
                       ),
                     ];
                   })}
+                  <SpacerRow height={w.padBottom} colSpan={15} />
                 </tbody>
               </table>
-            </div>
+            </>)}</TableWindow>
           )}
         </div>
 
         {/* Skipped */}
-        {skipped.length > 0 && (
-          <details className="text-[10px] text-muted-foreground">
-            <summary className="cursor-pointer">Skipped ({skipped.length})</summary>
-            <ul className="mt-1 pl-4 list-disc">
-              {skipped.map((s, idx) => (<li key={idx}>{s.ticker}: {s.reason}</li>))}
-            </ul>
-          </details>
-        )}
+        <SkippedNames skipped={skipped} label="Skipped" testId="fib-skipped" />
       </div>
     </div>
   );

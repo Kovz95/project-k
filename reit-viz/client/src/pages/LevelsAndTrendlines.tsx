@@ -36,7 +36,13 @@ import { C as ClassificationFiltersWithSource } from "@/components/Classificatio
 import { u as useGlobalUniverse } from "@/lib/globalUniverse";
 import { filterTickersByClassification } from "@/lib/filterTickersByClassification";
 import { useGeoFilter } from "@/lib/useGeoFilter";
-import ClassificationFilters from "@/components/ClassificationFilters";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { SkippedNames } from "@/components/SkippedNames";
+import { forEachBounded, pairCountOf, pairsOf, scopeTargets, sessionRows } from "@/lib/boundedRun";
+import { displaySymbolOf } from "@shared/priceSymbol";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -52,7 +58,7 @@ import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, KEY_DEFAULTS, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 import {
   MIN_BARS, scanLevelsItem, sortCrossRows, getLevelSeries, getTrendlineValue, getLevelLabel, rollingExtremePrior, rollingMeanStd, volumeRatioAt,
-  type LevelsScanParams, type TickerMeta, type CrossResult, type DetectorBars, type DetectorResult, type SkippedEntry,
+  type LevelsScanParams, type LevelsItemResult, type TickerMeta, type CrossResult, type DetectorBars, type DetectorResult, type SkippedEntry,
 } from "@/lib/levelsScreenEngine";
 import {
   createChart,
@@ -81,6 +87,13 @@ const ALL_MA_PERIODS = [10, 20, 50, 100, 150, 200];
 // ─── Column filters (values in DISPLAYED units: fractions shown as % are ×100) ──
 
 interface LevelRow { level: any; originalIdx: number; dist: number; isResistance: boolean }
+
+/** Rows kept in the session copy. Detector rows carry their bars, so far fewer fit. */
+const MAX_SESSION_ROWS = 5000;
+const MAX_SESSION_DET_ROWS = 150;
+/** Past this many items a run drops each name's bars and reloads them on demand. */
+const MAX_RUN_WITH_BARS = 400;
+const NO_BARS: DetectorBars = { dates: [], closes: [], highs: [], lows: [] };
 interface LineRow { line: any; originalIdx: number }
 
 const DET_COLUMNS: FilterColumn<DetectorResult>[] = [
@@ -384,17 +397,7 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
 
 export default function LevelsAndTrendlines() {
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
-  const {
-    universeTickers,
-    filters,
-    setFilters,
-    search,
-    setSearch,
-    manualTickers,
-    setManualTickers,
-    filteredCount,
-    totalCount,
-  } = useAppContext();
+  const { universeTickers, filters, search, manualTickers } = useAppContext();
   // Universe narrowing the nightly alert can't re-resolve (geo / liquidity) → frozen list.
   const { nationFilter, exchangeFilter, advFilter, universeBasketId } = useUniverse();
   const { baskets, getBasket } = useBaskets();
@@ -424,8 +427,14 @@ export default function LevelsAndTrendlines() {
   const [pcSource, setPcSource] = useState("workbook");
   const { metas: universeMetas } = useGlobalUniverse();
 
-  const PC_MAX_PAIRS = 500;
   const PC_WARN_PAIRS = 50;
+  // The app's universe filter narrows the workbook; the group scope adds source,
+  // levels, geography and typed names (docs/group-scope-plan.md).
+  const universeWorkbook = useMemo(
+    () => (universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers),
+    [allTickers, universeTickers],
+  );
+  const group = useGroupScope(universeWorkbook as ScopeRow[], "cs-universe-filter");
 
   const [datePreset, setDatePreset] = useState("3y");
   const [dateRange, setDateRange] = useState(() => getDateRangeFromPreset("3y"));
@@ -544,6 +553,8 @@ export default function LevelsAndTrendlines() {
   const [detResults, setDetResults] = useState<DetectorResult[]>([]);
   const [skipped, setSkipped] = useState<SkippedEntry[]>([]);
   const cancelRef = useRef(false);
+  // What the last run scanned with, so a name's bars can be reloaded on demand.
+  const lastRun = useRef<{ params: LevelsScanParams; globalDates: string[] } | null>(null);
 
   // ── Detector view state ──
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
@@ -658,15 +669,12 @@ export default function LevelsAndTrendlines() {
       (pcFilters.economy.size + pcFilters.sector.size + pcFilters.subsector.size + pcFilters.industryGroup.size + pcFilters.industry.size + pcFilters.subindustry.size + pcManualTickers.size + (pcClassSearch.trim().length > 0 ? 1 : 0) === 0) && !pcGeo.hasActiveGeo;
     if (noFilters) return [];
     const source_ = pcSource === "global" ? universeMetas : allTickers;
-    return pcGeo.filterByGeo(filterTickersByClassification(source_, pcFilters, pcClassSearch, pcManualTickers))
-      .map((t: any) => t.ticker.toUpperCase())
-      .filter((t: string, idx: number, arr: string[]) => arr.indexOf(t) === idx);
+    const rows = pcGeo.filterByGeo(filterTickersByClassification(source_, pcFilters, pcClassSearch, pcManualTickers));
+    // Listings, not row ids: the leg names are what the table shows.
+    return [...new Set<string>(rows.map((t: any) => (pcSource === "global" ? displaySymbolOf(t) : t.ticker).toUpperCase()))];
   }, [source, allTickers, universeMetas, pcSource, pcFilters, pcClassSearch, pcManualTickers, pcGeo.filterByGeo, pcGeo.hasActiveGeo]);
 
-  const pcPairCount = useMemo(() => {
-    const n = pcLegs.length;
-    return n >= 2 ? (n * (n - 1)) / 2 : 0;
-  }, [pcLegs]);
+  const pcPairCount = pairCountOf(pcLegs.length);
 
   const tickerList = useMemo<TickerMeta[]>(() => {
     if (source === "single") {
@@ -685,20 +693,8 @@ export default function LevelsAndTrendlines() {
       const label = `${a}/${b}`;
       return [{ ticker: label, name: label, pairA: a, pairB: b }];
     }
-    if (source === "pairCombo") {
-      const pairs: TickerMeta[] = [];
-      const legs = pcLegs;
-      for (let i = 0; i < legs.length; i++) {
-        for (let j = i + 1; j < legs.length; j++) {
-          const a = legs[i], b = legs[j];
-          const label = `${a}/${b}`;
-          pairs.push({ ticker: label, name: label, pairA: a, pairB: b });
-          if (pairs.length >= PC_MAX_PAIRS) break;
-        }
-        if (pairs.length >= PC_MAX_PAIRS) break;
-      }
-      return pairs;
-    }
+    // Pair combos grow with the square: walked at run time, see iterRunItems.
+    if (source === "pairCombo") return [];
     if (source === "basket") {
       if (!basketId) return [];
       const basket = getBasket(basketId);
@@ -712,8 +708,16 @@ export default function LevelsAndTrendlines() {
       }
       return [...matched, ...extras];
     }
-    return universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers;
-  }, [source, basketId, singleTicker, pairTickerA, pairTickerB, pcLegs, getBasket, universeTickers, allTickers, baskets]);
+    return scopeTargets(group.members, { inScope: () => true, manual: group.manual });
+  }, [source, basketId, singleTicker, pairTickerA, pairTickerB, getBasket, group.members, group.manual, allTickers, baskets]);
+  const queuedCount = source === "pairCombo" ? pcPairCount : tickerList.length;
+  const iterRunItems = useCallback(function* (): Generator<TickerMeta> {
+    if (source !== "pairCombo") { yield* tickerList; return; }
+    for (const [a, b] of pairsOf(pcLegs)) {
+      const label = `${a}/${b}`;
+      yield { ticker: label, name: label, pairA: a, pairB: b };
+    }
+  }, [source, tickerList, pcLegs]);
 
   // ── Nightly-alert scope: what the server re-resolves each night, and how the
   // alert is named. Geo / liquidity narrowing can't be replayed in the worker,
@@ -725,14 +729,19 @@ export default function LevelsAndTrendlines() {
   const macdSrOnly = scanMacdSr && !anyLevelScan && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns;
   const alertUniverse = useMemo<AlertUniverse>(() => {
     if (source === "basket" && basketId && getBasket(basketId)) return { kind: "basket", id: basketId };
-    if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter) {
-      return { kind: "class", filters: serializeClassFilters(filters), search, manualTickers: Array.from(manualTickers), basketId: universeBasketId || null };
+    if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter && group.source === "workbook"
+      && group.nations.size === 0 && group.exchanges.size === 0 && group.manual.size === 0 && group.limit == null) {
+      // One filter set can be replayed nightly; the app's and the page's together can't.
+      const pageLevels = hasScopeFilters(group.selection);
+      const appLevels = Object.values(filters as Record<string, Set<string>>).some((s) => s.size > 0) || !!search || manualTickers.size > 0;
+      if (!pageLevels) return { kind: "class", filters: serializeClassFilters(filters), search, manualTickers: Array.from(manualTickers), basketId: universeBasketId || null };
+      if (!appLevels) return { kind: "class", filters: serializeClassFilters(group.filters), search: "", manualTickers: [], basketId: universeBasketId || null };
     }
     if (source === "pairCombo" && !pcGeo.hasActiveGeo && pcLegs.length >= 2) {
-      return { kind: "pairCombo", filters: serializeClassFilters(pcFilters), search: pcClassSearch, manualTickers: Array.from(pcManualTickers), source: pcSource === "global" ? "global" : "workbook", maxPairs: PC_MAX_PAIRS };
+      return { kind: "pairCombo", filters: serializeClassFilters(pcFilters), search: pcClassSearch, manualTickers: Array.from(pcManualTickers), source: pcSource === "global" ? "global" : "workbook", maxPairs: Number.MAX_SAFE_INTEGER };
     }
     return { kind: "list" };
-  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId, pcGeo.hasActiveGeo, pcLegs.length, pcFilters, pcClassSearch, pcManualTickers, pcSource, PC_MAX_PAIRS]);
+  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId, pcGeo.hasActiveGeo, pcLegs.length, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.source, group.nations, group.exchanges, group.manual, group.limit, group.selection, group.filters]);
   const scopeLabel = useMemo(() => {
     if (source === "basket") return getBasket(basketId)?.name ?? "basket";
     if (source === "single") return tickerList[0]?.ticker ?? "name";
@@ -740,12 +749,12 @@ export default function LevelsAndTrendlines() {
     if (source === "pairCombo") {
       const chips = Object.values(pcFilters as Record<string, Set<string>>).flatMap((s) => Array.from(s));
       const legs = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : `${pcLegs.length}-leg`;
-      return `${legs} pairs (${tickerList.length})`;
+      return `${legs} pairs (${queuedCount})`;
     }
-    const chips = Object.values(filters as Record<string, Set<string>>).flatMap((s) => Array.from(s));
+    const chips = [...Object.values(filters as Record<string, Set<string>>), ...Object.values(group.filters as Record<string, Set<string>>)].flatMap((s) => Array.from(s));
     const base = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : "universe";
-    return `${base} (${tickerList.length})`;
-  }, [source, basketId, getBasket, tickerList, filters, pcFilters, pcLegs.length]);
+    return `${base} (${queuedCount})`;
+  }, [source, basketId, getBasket, tickerList, queuedCount, filters, group.filters, pcFilters, pcLegs.length]);
 
   // ── Workspace state (one consolidated key) ──
   const serializeState = useCallback(
@@ -758,6 +767,7 @@ export default function LevelsAndTrendlines() {
           industryGroup: Array.from(pcFilters.industryGroup), industry: Array.from(pcFilters.industry), subindustry: Array.from(pcFilters.subindustry),
         },
         pcClassSearch, pcManualTickersSer: Array.from(pcManualTickers), pcSource,
+        groupScope: group.serialize(),
         datePreset, dateRange, asOfDate, timeframe,
         scanHorizontal, scanMA, scanFib, scanTrendlines,
         scanMacdSr, macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule,
@@ -765,7 +775,7 @@ export default function LevelsAndTrendlines() {
         lookback, minScore, topN, futureBars,
         srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList,
         tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken,
-        rows: results, detRows: detResults, skipped, expandedTicker,
+        rows: sessionRows(results, MAX_SESSION_ROWS), detRows: sessionRows(detResults, MAX_SESSION_DET_ROWS), skipped, expandedTicker,
         detectorCollapsed, screenerCollapsed,
         selLevels: serSel(selectedLevelIdxs), selLines: serSel(selectedLineIdxs),
         levelSort, lineSort, outerSort,
@@ -773,7 +783,7 @@ export default function LevelsAndTrendlines() {
         colFiltersDet: cfDet.filters, colFiltersSr: cfSr.filters, colFiltersTl: cfTl.filters, colFiltersCross: cfCross.filters,
       };
     },
-    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
+    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.serialize, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -798,6 +808,7 @@ export default function LevelsAndTrendlines() {
     if (typeof state.pcClassSearch === "string") setPcClassSearch(state.pcClassSearch);
     if (Array.isArray(state.pcManualTickersSer)) setPcManualTickers(new Set(state.pcManualTickersSer));
     if (typeof state.pcSource === "string") setPcSource(state.pcSource);
+    if (state.groupScope) group.hydrate(state.groupScope);
     if (typeof state.datePreset === "string") setDatePreset(state.datePreset);
     if (state.dateRange) setDateRange(state.dateRange);
     if (typeof state.asOfDate === "string") setAsOfDate(state.asOfDate);
@@ -856,7 +867,7 @@ export default function LevelsAndTrendlines() {
     if (state.colFiltersSr !== undefined) cfSr.setAll(state.colFiltersSr);
     if (state.colFiltersTl !== undefined) cfTl.setAll(state.colFiltersTl);
     if (state.colFiltersCross !== undefined) cfCross.setAll(state.colFiltersCross);
-  }, [cfDet.setAll, cfSr.setAll, cfTl.setAll, cfCross.setAll]);
+  }, [cfDet.setAll, cfSr.setAll, cfTl.setAll, cfCross.setAll, group.hydrate]);
 
   useWorkspaceState("levels-trendlines", serializeState, hydrateState);
 
@@ -886,18 +897,14 @@ export default function LevelsAndTrendlines() {
 
   // ── Run: detector + screener in one pass ──
   const handleRun = useCallback(async () => {
-    if (!anyDetector || tickerList.length === 0 || lookback < 1 || !Number.isFinite(lookback)) return;
+    if (!anyDetector || queuedCount === 0 || lookback < 1 || !Number.isFinite(lookback)) return;
     cancelRef.current = false;
     setRunning(true);
     setResults([]);
     setDetResults([]);
     setSkipped([]);
     setExpandedTicker(null);
-    setProgress({ current: 0, total: tickerList.length });
-
-    const crossRows: CrossResult[] = [];
-    const detRows: DetectorResult[] = [];
-    const resultSkipped: SkippedEntry[] = [];
+    setProgress({ current: 0, total: queuedCount });
 
     let globalDates: string[] = [];
     if (source === "pair" || source === "pairCombo") {
@@ -908,20 +915,32 @@ export default function LevelsAndTrendlines() {
       anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
       includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, lookback, dateRange: scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source,
     };
-    for (let i = 0; i < tickerList.length && !cancelRef.current; i++) {
-      const item = tickerList[i];
+    lastRun.current = { params: scanParams, globalDates };
+    // A big run can't hold every name's bars; they reload when a row needs them.
+    const keepBars = queuedCount <= MAX_RUN_WITH_BARS;
+    // Slots keep input order, so the result doesn't depend on which load finishes first.
+    const slots: LevelsItemResult[] = new Array(queuedCount);
+    let done = 0;
+    await forEachBounded(iterRunItems(), async (item, i) => {
       try {
         const r = await scanLevelsItem(item, scanParams, { globalDates, baskets: baskets as any[] });
-        crossRows.push(...r.crossRows);
-        if (r.det) detRows.push(r.det);
-        if (r.skipped) resultSkipped.push(r.skipped);
+        slots[i] = !keepBars && r.det ? { ...r, det: { ...r.det, bars: NO_BARS } } : r;
       } catch (err: any) {
-        resultSkipped.push({ ticker: item.ticker, reason: err?.message || "error" });
+        slots[i] = { crossRows: [], skipped: { ticker: item.ticker, reason: err?.message || "error" } };
       }
-      setProgress({ current: i + 1, total: tickerList.length });
+      setProgress({ current: ++done, total: queuedCount });
       // Yield after every ticker: one ticker's detection (more at Max range / pair
       // combos) is already up to hundreds of ms; batches of 5 stalled for seconds.
       await new Promise((res) => setTimeout(res, 0));
+    }, { isCancelled: () => cancelRef.current });
+    const crossRows: CrossResult[] = [];
+    const detRows: DetectorResult[] = [];
+    const resultSkipped: SkippedEntry[] = [];
+    for (const s of slots) {
+      if (!s) continue;
+      for (const row of s.crossRows) crossRows.push(row);
+      if (s.det) detRows.push(s.det);
+      if (s.skipped) resultSkipped.push(s.skipped);
     }
 
     sortCrossRows(crossRows);
@@ -933,10 +952,25 @@ export default function LevelsAndTrendlines() {
     setSelectedLevelIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setSelectedLineIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setRunning(false);
-  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, tickerList, lookback, scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
+  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, tickerList, lookback, scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets, queuedCount, iterRunItems]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
+
+  /** This row with its bars, reloading them if the run didn't keep them. */
+  const ensureBars = useCallback(async (det: DetectorResult): Promise<DetectorResult> => {
+    if (det.bars.dates.length || !lastRun.current) return det;
+    const { params, globalDates } = lastRun.current;
+    const r = await scanLevelsItem({ ticker: det.ticker, name: det.name, pairA: det.pairA, pairB: det.pairB }, params, { globalDates, baskets: baskets as any[] });
+    if (!r.det) return det;
+    const bars = r.det.bars;
+    setDetResults((rows) => rows.map((d) => (d.ticker === det.ticker ? { ...d, bars } : d)));
+    return { ...det, bars };
+  }, [baskets]);
+  useEffect(() => {
+    const det = expandedTicker ? detResults.find((d) => d.ticker === expandedTicker) : null;
+    if (det && !det.bars.dates.length) void ensureBars(det).catch(() => {});
+  }, [expandedTicker, detResults, ensureBars]);
 
   // Research view on Charts: the ticker's price, or the pair's A/B ratio (its
   // pane anchors on leg A, which is where the seeds above are keyed).
@@ -981,9 +1015,10 @@ export default function LevelsAndTrendlines() {
   }, [futureBars, openLevelsView]);
 
   // ── Send trendlines to Charts (adj→raw conversion; trendline seed keys) ──
-  const sendLinesToCharts = useCallback((det: DetectorResult, lines: any[]) => {
+  const sendLinesToCharts = useCallback(async (det0: DetectorResult, lines: any[]) => {
     if (!lines || lines.length === 0) return;
     try {
+      const det = await ensureBars(det0);
       const isPair = !!(det.pairA && det.pairB);
       const primary = isPair && det.pairA ? det.pairA.toUpperCase() : det.ticker.toUpperCase();
       const metric = det.metric;
@@ -1025,8 +1060,9 @@ export default function LevelsAndTrendlines() {
   // trendline seeds (upper / lower boundary over the pattern's span, extended
   // `futureBars` like any sent line). Prices are rescaled adj→raw by the
   // raw/adj close ratio at each anchor (pattern lines aren't pivot closes).
-  const sendPatternToCharts = useCallback((det: DetectorResult, pattern: any) => {
+  const sendPatternToCharts = useCallback(async (det0: DetectorResult, pattern: any) => {
     try {
+      const det = await ensureBars(det0);
       const isPair = !!(det.pairA && det.pairB);
       const primary = isPair && det.pairA ? det.pairA.toUpperCase() : det.ticker.toUpperCase();
       const { dates, closes, rawCloses } = det.bars;
@@ -1173,16 +1209,16 @@ export default function LevelsAndTrendlines() {
           )}
 
           <span className="ml-2 text-[10px] text-muted-foreground">
-            {source === "pairCombo" ? `${pcLegs.length} leg${pcLegs.length === 1 ? "" : "s"} → ${tickerList.length} pair${tickerList.length === 1 ? "" : "s"} queued${pcPairCount > tickerList.length ? ` (capped from ${pcPairCount})` : ""}` : `${tickerList.length} ticker${tickerList.length === 1 ? "" : "s"} queued`}
+            {source === "pairCombo" ? `${pcLegs.length} leg${pcLegs.length === 1 ? "" : "s"} → ${queuedCount.toLocaleString()} pair${queuedCount === 1 ? "" : "s"} queued` : `${queuedCount} ticker${queuedCount === 1 ? "" : "s"} queued`}
           </span>
-          {source === "pairCombo" && tickerList.length >= PC_WARN_PAIRS && (
-            <span className="text-[10px] font-bold text-amber-400" title="Heads up: many pairs queued. Each pair fetches two Yahoo series and runs full S/R + trendline detection. Larger scans take longer.">⚠ {tickerList.length} pairs — this may take a while</span>
+          {source === "pairCombo" && queuedCount >= PC_WARN_PAIRS && (
+            <span className="text-[10px] font-bold text-amber-400" title="Heads up: many pairs queued. Each pair fetches two Yahoo series and runs full S/R + trendline detection. Larger scans take longer.">⚠ {queuedCount.toLocaleString()} pairs — this may take a while</span>
           )}
         </div>
 
         {/* Universe filter */}
         {source === "universe" && (
-          <ClassificationFilters filters={filters} onFiltersChange={setFilters} search={search} onSearchChange={setSearch} manualTickers={manualTickers} onManualTickersChange={setManualTickers} filteredCount={filteredCount} totalCount={totalCount} testIdPrefix="cs-universe-filter" />
+          <GroupScopeControl scope={group} dailySessions={false} />
         )}
 
         {/* PairCombo filter */}
@@ -1191,7 +1227,7 @@ export default function LevelsAndTrendlines() {
             <ClassificationFiltersWithSource workbookTickers={allTickers} filters={pcFilters} onFiltersChange={setPcFilters} search={pcClassSearch} onSearchChange={setPcClassSearch} manualTickers={pcManualTickers} onManualTickersChange={setPcManualTickers} filteredCount={pcLegs.length} totalCount={allTickers.length} testIdPrefix="cs-paircombo-filter" source={pcSource} onSourceChange={setPcSource} extraFilters={pcGeo.geoFilterUI} />
             <div className="text-[10px] text-muted-foreground">
               {pcLegs.length < 2 ? ("Pick at least two legs to generate pairs. Each selection level intersects with the others.") : (
-                <>{pcLegs.length} legs → <span className="font-bold">{pcPairCount}</span> unordered pairs (A/B == B/A) {pcPairCount > PC_MAX_PAIRS && (<span className="text-amber-400 font-bold">— capped at {PC_MAX_PAIRS}</span>)}</>
+                <>{pcLegs.length} legs → <span className="font-bold">{pcPairCount}</span> unordered pairs (A/B == B/A)</>
               )}
               {pcLegs.length > 0 && pcLegs.length <= 24 && (<span className="ml-2 text-muted-foreground/70">[{pcLegs.join(", ")}]</span>)}
             </div>
@@ -1295,11 +1331,12 @@ export default function LevelsAndTrendlines() {
               screenId="levels-breakouts"
               route="/levels"
               defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : levelsOnly ? `Level breaks · ${scopeLabel}` : macdSrOnly ? `MACD S/R breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
-              getSpec={() => (!anyDetector || tickerList.length === 0 || asOfDate)
+              getSpec={() => (!anyDetector || queuedCount === 0 || asOfDate)
                 ? { error: !anyDetector ? "Select at least one detector method first." : asOfDate ? "Clear the as-of date first — a nightly alert runs on each night's data." : "No names in scope." }
                 : {
                     spec: {
-                      items: tickerList,
+                      // A pair combo re-resolves nightly, so it needs no frozen list.
+                      items: alertUniverse.kind === "pairCombo" ? [] : [...iterRunItems()],
                       // A basket, or a classification-filtered universe, is re-resolved every night
                       // (the alert follows the membership); anything else keeps today's names.
                       universe: alertUniverse,
@@ -1311,17 +1348,17 @@ export default function LevelsAndTrendlines() {
                       },
                     },
                     summary: trendlinesOnly
-                      ? `Every night: re-draw the Trendlines v2 lines on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
+                      ? `Every night: re-draw the Trendlines v2 lines on ${alertUniverse.kind === "list" ? `${queuedCount} name${queuedCount === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${queuedCount} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
                       : levelsOnly
-                      ? `Every night: re-detect the horizontal support / resistance levels on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks — support broken down, resistance broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
-                      : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
+                      ? `Every night: re-detect the horizontal support / resistance levels on ${alertUniverse.kind === "list" ? `${queuedCount} name${queuedCount === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${queuedCount} today)`} and report NEW breaks — support broken down, resistance broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
+                      : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${queuedCount} name${queuedCount === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${queuedCount} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
                   }}
               testIdPrefix="levels-alert"
             />
             {running ? (
               <Hinted id="cs-stop"><button onClick={handleStop} className="text-[11px] font-bold px-3 py-1 rounded bg-destructive text-destructive-foreground" data-testid="cs-stop">Stop</button></Hinted>
             ) : (
-              <Hinted id="cs-run"><button onClick={handleRun} disabled={tickerList.length === 0 || !anyDetector} className="text-[11px] font-bold px-4 py-1 rounded bg-primary text-primary-foreground disabled:opacity-50" data-testid="cs-run">Run</button></Hinted>
+              <Hinted id="cs-run"><button onClick={handleRun} disabled={queuedCount === 0 || !anyDetector} className="text-[11px] font-bold px-4 py-1 rounded bg-primary text-primary-foreground disabled:opacity-50" data-testid="cs-run">Run</button></Hinted>
             )}
           </div>
         </div>
@@ -1479,7 +1516,9 @@ export default function LevelsAndTrendlines() {
               {sortedDetResults.length === 0 && detResults.length > 0 && (
                 <div className="px-3 py-2 text-[11px] text-muted-foreground border-t border-border" data-testid="lt-det-cf-empty">No rows match the column filters.</div>
               )}
-              {sortedDetResults.map((item) => {
+              <TableWindow count={sortedDetResults.length} rowHeight={38} testId="lt-det-window">{(w) => (<>
+              {w.padTop > 0 && <div style={{ height: w.padTop }} />}
+              {sortedDetResults.slice(w.start, w.end).map((item) => {
                 const isExpanded = expandedTicker === item.ticker;
                 const bestLevel = item.topLevels[0];
                 const bestLine = item.topLines[0];
@@ -1674,12 +1713,14 @@ export default function LevelsAndTrendlines() {
                         )}
 
                         {/* Merged chart */}
-                        <CombinedChart ticker={item.ticker} bars={item.bars} levels={selectedLevels} lines={selectedLines} height={480} futureBars={futureBars} activeIndicators={indicatorsMap[item.ticker]} anchorPickActive={anchorPick} onAnchorPick={(date) => handleAnchorPick(item.ticker, date)} />
+                        {item.bars.dates.length === 0 ? <div className="py-2 text-[10px] font-mono text-muted-foreground">Loading chart…</div> : <CombinedChart ticker={item.ticker} bars={item.bars} levels={selectedLevels} lines={selectedLines} height={480} futureBars={futureBars} activeIndicators={indicatorsMap[item.ticker]} anchorPickActive={anchorPick} onAnchorPick={(date) => handleAnchorPick(item.ticker, date)} />}
                       </div>
                     )}
                   </div>
                 );
               })}
+              {w.padBottom > 0 && <div style={{ height: w.padBottom }} />}
+              </>)}</TableWindow>
             </>
           ))}
         </div>
@@ -1736,6 +1777,7 @@ export default function LevelsAndTrendlines() {
                   return (
                     <details key={c} open data-testid={`cs-group-${slug}`}>
                       <summary className="cursor-pointer select-none text-[10px] font-mono font-bold text-muted-foreground hover:text-foreground py-0.5">{c} ({rows.length})</summary>
+                      <TableWindow count={rows.length} testId={`cs-window-${slug}`}>{(w) => (
                       <table className="w-full text-[11px]">
                         <thead className="bg-card/40">
                           <tr>
@@ -1758,7 +1800,8 @@ export default function LevelsAndTrendlines() {
                           {rows.length === 0 && (
                             <tr><td colSpan={13} className="px-2 py-2 text-muted-foreground" data-testid={`cs-cf-empty-${slug}`}>No rows match the column filters.</td></tr>
                           )}
-                          {rows.map((row, idx) => (
+                          <SpacerRow height={w.padTop} colSpan={13} />
+                          {rows.slice(w.start, w.end).map((row, k) => { const idx = w.start + k; return (
                             <tr key={`${row.ticker}-${row.kind}-${idx}`} className="border-t border-border hover:bg-card/40" data-testid={`cs-row-${row.ticker}-${slug}-${idx}`}>
                               <td className="px-2 py-1 font-bold">{row.ticker}</td>
                               <td className="px-2 py-1">{row.subtype}</td>
@@ -1782,9 +1825,11 @@ export default function LevelsAndTrendlines() {
                                 <Hinted id="cs-send"><button onClick={() => handleSendCross(row)} className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30" data-testid={`cs-send-${row.ticker}-${slug}-${idx}`}>→ Charts</button></Hinted>
                               </td>
                             </tr>
-                          ))}
+                          ); })}
+                          <SpacerRow height={w.padBottom} colSpan={13} />
                         </tbody>
                       </table>
+                      )}</TableWindow>
                     </details>
                   );
                 });
@@ -1794,14 +1839,7 @@ export default function LevelsAndTrendlines() {
         </div>
 
         {/* Skipped */}
-        {skipped.length > 0 && (
-          <details className="text-[10px] text-muted-foreground">
-            <summary className="cursor-pointer">Skipped tickers ({skipped.length})</summary>
-            <ul className="mt-1 pl-4 list-disc">
-              {skipped.map((s, idx) => (<li key={idx}>{s.ticker}: {s.reason}</li>))}
-            </ul>
-          </details>
-        )}
+        <SkippedNames skipped={skipped} testId="cs-skipped" />
       </div>
     </div>
 

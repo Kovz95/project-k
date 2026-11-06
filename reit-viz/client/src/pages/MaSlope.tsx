@@ -10,7 +10,6 @@
 //
 // Math in lib/maSlope, data in lib/maSlopeData, kernels in lib/maSlopeSweep.
 
-import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
@@ -24,11 +23,12 @@ import { useLocation } from "wouter";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { BasketScopeSelect, useBasketScope } from "@/components/BasketScopeSelect";
-import {
-  FilterDropdown, applyClassFilters, emptyClassFilters,
-  serializeClassFilters, deserializeClassFilters, type ClassFilters,
-} from "@/components/ClassificationFilters";
-import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { hasScopeFilters, LARGE_RUN_NAMES, type ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { SkippedNames } from "@/components/SkippedNames";
+import { RUN_LANES, scopeTargets } from "@/lib/boundedRun";
 import { useRunResultsState } from "@/lib/runResultsState";
 import { usePersistedState } from "@/lib/persistedState";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
@@ -64,19 +64,6 @@ const SCOPE_LABEL: Record<ScanScope, string> = {
   pairs: "Pairs",
   combos: "Pair combos",
 };
-
-/** Hard cap on symbols per scan run (each is a full fetch + eval; pair combos
- *  explode combinatorially). The UI says when a scope was truncated. */
-const MAX_TARGETS = 150;
-
-const CLASS_FIELDS = [
-  { key: "economy", label: "Economy" },
-  { key: "sector", label: "Sector" },
-  { key: "subsector", label: "Subsector" },
-  { key: "industryGroup", label: "Ind. Group" },
-  { key: "industry", label: "Industry" },
-  { key: "subindustry", label: "Subindustry" },
-] as const;
 
 /** Parse free-typed symbols: whitespace/comma separated, any Yahoo symbol.
  *  With pairMode, only "A/B" tokens survive. */
@@ -466,33 +453,18 @@ export default function MaSlope() {
     fetchWorkbookTickers().then((t) => { if (active) setWorkbook(t); }).catch(() => {});
     return () => { active = false; };
   }, []);
-  // ── Scan targets: universe (basket + class + geo filters), free ticker
-  //    list (any Yahoo symbol), explicit A/B pairs, or all pair combos ──
+  // ── Scan targets: universe (group scope + basket), free ticker list (any
+  //    Yahoo symbol), explicit A/B pairs, or all pair combos ──
   const scanScope = settings.scanScope;
-  const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters());
-  const geo = useGeoFilter(workbook, "ma-slope");
+  const group = useGroupScope(workbook as ScopeRow[], "ma-slope");
   const combo = usePairComboPicker(workbook, scanScope === "combos", "ma-slope");
 
-  const classOpts = useMemo(() => {
-    const dims: Record<string, Record<string, number>> = {};
-    for (const f of CLASS_FIELDS) dims[f.key] = {};
-    for (const t of workbook) {
-      for (const f of CLASS_FIELDS) {
-        const v = (t as any)[f.key];
-        if (v) dims[f.key][v] = (dims[f.key][v] || 0) + 1;
-      }
-    }
-    return dims;
-  }, [workbook]);
+  const universe = useMemo(
+    () => scopeTargets(group.members, { inScope: scope.inScope, manual: group.manual }).map((t) => t.ticker.toUpperCase()),
+    [group.members, group.manual, scope.inScope, scope.members],
+  );
 
-  const universe = useMemo(() => {
-    const rows = applyClassFilters(workbook as any[], classFilters, "", new Set<string>());
-    return geo.filterByGeo(rows)
-      .map((r: any) => String(r.ticker).toUpperCase())
-      .filter((t: string) => scope.inScope(t));
-  }, [workbook, classFilters, geo.filterByGeo, scope]);
-
-  const allTargets = useMemo<string[]>(() => {
+  const targets = useMemo<string[]>(() => {
     switch (scanScope) {
       case "universe": return universe;
       case "list": return parseSymbols(settings.listText, false);
@@ -500,7 +472,18 @@ export default function MaSlope() {
       case "combos": return combo.pairs.map((p) => `${p.a}/${p.b}`);
     }
   }, [scanScope, universe, settings.listText, settings.pairsText, combo.pairs]);
-  const targets = useMemo(() => allTargets.slice(0, MAX_TARGETS), [allTargets]);
+
+  /** Saved scope, or the fields state used before the group scope (always the workbook). */
+  const restoreGroup = useCallback((c: any) => {
+    if (c?.groupScope) group.hydrate(c.groupScope);
+    else if (c?.classFilters || c?.geo) {
+      group.hydrate({
+        source: "workbook", filters: c.classFilters,
+        nations: Array.isArray(c.geo?.nations) ? c.geo.nations : undefined,
+        exchanges: Array.isArray(c.geo?.exchanges) ? c.geo.exchanges : undefined,
+      });
+    }
+  }, [group.hydrate]);
 
   // ── Universe scan state ────────────────────────────────────────────────────
   const { results: scanRows, setResults: setScanRows, persistResults: persistScanRows } =
@@ -540,8 +523,7 @@ export default function MaSlope() {
   const captureTemplate = () => ({
     settings, primaryH, tab, ddTicker,
     combo: combo.serialize(),
-    classFilters: serializeClassFilters(classFilters),
-    geo: { nations: [...geo.state.nations], exchanges: [...geo.state.exchanges] },
+    groupScope: group.serialize(),
     basketId: scope.basketId,
     colFiltersScan: cfScan.filters,
     colFiltersConfigs: cfConfigs.filters,
@@ -557,8 +539,7 @@ export default function MaSlope() {
     const mode: ScanMode = settings.scanKind === "fixed"
       ? { kind: "fixed", params: { ...det, maType: settings.fixedType, period: settings.fixedPeriod } }
       : { kind: "auto", types: settings.autoTypes, periods: settings.autoPeriods, baseParams: det };
-    const narrowed = JSON.stringify(serializeClassFilters(classFilters)) !== JSON.stringify(serializeClassFilters(emptyClassFilters()))
-      || geo.state.nations.size > 0 || geo.state.exchanges.size > 0;
+    const narrowed = group.source === "global" || hasScopeFilters(group.selection) || group.manual.size > 0 || group.limit != null;
     const live = scanScope === "universe" && !!scope.basketId && !narrowed;
     return {
       spec: {
@@ -583,9 +564,23 @@ export default function MaSlope() {
     // Mirror of the rows appended to state — persisted once, when the scan
     // ends (complete or cancelled), without waiting for state to flush.
     const collected: ScanRow[] = [];
+    // Past a large run the per-event payload would run to hundreds of MB. The
+    // table reads the same slim row a reload restores.
+    const keep = targets.length >= LARGE_RUN_NAMES ? (r: ScanRow) => slimScanRows([r])[0] as ScanRow : (r: ScanRow) => r;
+    // Rows reach the table in batches, so a long run doesn't re-sort per name.
+    let buffer: ScanRow[] = [];
+    let lastFlush = 0;
+    const flush = () => {
+      lastFlush = Date.now();
+      if (!buffer.length) return;
+      const batch = buffer;
+      buffer = [];
+      setScanRows((rs) => [...rs, ...batch]);
+    };
     try {
       await runUniverseScan({
         tickers: targets,
+        concurrency: RUN_LANES,
         freq,
         mode,
         freshBars: settings.freshBars,
@@ -593,17 +588,27 @@ export default function MaSlope() {
         minEvents: settings.minEvents,
         holdoutFrac: settings.holdoutPct / 100,
         asOf: settings.asOf || undefined,
-        onRow: (row) => { collected.push(row); setScanRows((rs) => [...rs, row]); },
+        onRow: (row) => {
+          const kept = keep(row);
+          collected.push(kept);
+          buffer.push(kept);
+          if (Date.now() - lastFlush > 250) flush();
+        },
         onProgress: (d, t) => setScanProgress([d, t]),
         cancelRef: scanCancel.current,
       });
     } finally {
+      flush();
       persistScanRows(collected);
       setScanning(false);
     }
   };
 
   const baseScanRows = useMemo(() => (freshOnly ? scanRows.filter((r) => r.fresh) : scanRows), [scanRows, freshOnly]);
+  const noDataNames = useMemo(
+    () => scanRows.filter((r) => r.status !== "ok").map((r) => ({ ticker: r.ticker, reason: r.status === "no-hourly" ? "no usable hourly data (need 250+ bars)" : "no price data" })),
+    [scanRows],
+  );
   const visibleScanRows = useMemo(() => {
     const rows = cfScan.apply(baseScanRows);
     return sort.apply(rows, (r, key) => {
@@ -695,6 +700,8 @@ export default function MaSlope() {
    *  the pre-apply grid/targets). */
   const [autoRunSymbol, setAutoRunSymbol] = useState<string | null>(null);
   const [autoRunScan, setAutoRunScan] = useState(false);
+  // A template restores a scope, and a big group waits for the Scan button.
+  const autoRunFromTemplate = useRef(false);
 
   // ── Methodology shootout state ──
   // Boxed in a 1-element array so the persisted store stays array-shaped:
@@ -806,7 +813,9 @@ export default function MaSlope() {
     if (!autoRunScan || scanning) return;
     if (!targets.length && !workbook.length) return;
     setAutoRunScan(false);
-    if (targets.length) void runScan();
+    const held = autoRunFromTemplate.current && targets.length >= LARGE_RUN_NAMES;
+    autoRunFromTemplate.current = false;
+    if (targets.length && !held) void runScan();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRunScan, targets, workbook.length]);
 
@@ -907,8 +916,7 @@ export default function MaSlope() {
   const serializeWorkspace = useCallback(() => ({
     settings, primaryH, tab, ddTicker,
     combo: combo.serialize(),
-    classFilters: serializeClassFilters(classFilters),
-    geo: { nations: [...geo.state.nations], exchanges: [...geo.state.exchanges] },
+    groupScope: group.serialize(),
     basketId: scope.basketId,
     colFiltersScan: cfScan.filters,
     colFiltersConfigs: cfConfigs.filters,
@@ -918,7 +926,7 @@ export default function MaSlope() {
     scanSortDir: sort.sortDir,
     ddSide,
     ddSelectedKey,
-  }), [settings, primaryH, tab, ddTicker, combo.serialize, classFilters, geo.state.nations, geo.state.exchanges, scope.basketId,
+  }), [settings, primaryH, tab, ddTicker, combo.serialize, group.serialize, scope.basketId,
     cfScan.filters, cfConfigs.filters, cfEvents.filters, freshOnly, sort.sortKey, sort.sortDir, ddSide, ddSelectedKey]);
   const restoreWorkspace = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
@@ -936,11 +944,7 @@ export default function MaSlope() {
       });
     }
     if (c.combo) combo.hydrate(c.combo);
-    if (c.classFilters) setClassFilters(deserializeClassFilters(c.classFilters));
-    if (c.geo) {
-      geo.setNations(new Set(Array.isArray(c.geo.nations) ? c.geo.nations : []));
-      geo.setExchanges(new Set(Array.isArray(c.geo.exchanges) ? c.geo.exchanges : []));
-    }
+    restoreGroup(c);
     if (typeof c.basketId === "string") scope.setBasketId(c.basketId);
     if (c.tab === "scan" || c.tab === "deep") setTab(c.tab);
     if (typeof c.ddTicker === "string") setDdTicker(c.ddTicker);
@@ -954,7 +958,7 @@ export default function MaSlope() {
     // Deferred so it lands after the freq-change effect resets primaryH to the
     // frequency default (same as the Templates apply). No auto-run here.
     setTimeout(() => { if (Number.isFinite(c.primaryH)) setPrimaryH(c.primaryH); }, 0);
-  }, [combo.hydrate, geo.setNations, geo.setExchanges, scope.setBasketId, setDdTicker, cfScan.setAll, cfConfigs.setAll, cfEvents.setAll, sort.setSort]);
+  }, [combo.hydrate, restoreGroup, scope.setBasketId, setDdTicker, cfScan.setAll, cfConfigs.setAll, cfEvents.setAll, sort.setSort]);
   useWorkspaceTab("ma-slope", serializeWorkspace, restoreWorkspace);
 
   const eventRowsAll = useMemo(() => (selectedStudy ? [...selectedStudy.events].reverse() : []), [selectedStudy]);
@@ -998,11 +1002,7 @@ export default function MaSlope() {
               // filtered-universe template reproduces its exact ticker pool.
               // Templates saved before these keys existed leave current state alone.
               if (c?.combo) combo.hydrate(c.combo);
-              if (c?.classFilters) setClassFilters(deserializeClassFilters(c.classFilters));
-              if (c?.geo) {
-                geo.setNations(new Set(Array.isArray(c.geo.nations) ? c.geo.nations : []));
-                geo.setExchanges(new Set(Array.isArray(c.geo.exchanges) ? c.geo.exchanges : []));
-              }
+              restoreGroup(c);
               if (typeof c?.basketId === "string") scope.setBasketId(c.basketId);
               if (c?.tab === "scan" || c?.tab === "deep") setTab(c.tab);
               if (typeof c?.ddTicker === "string") setDdTicker(c.ddTicker);
@@ -1016,7 +1016,7 @@ export default function MaSlope() {
                 if (Number.isFinite(c?.primaryH)) setPrimaryH(c.primaryH);
                 const sym = typeof c?.ddTicker === "string" ? c.ddTicker.trim().toUpperCase() : "";
                 if (c?.tab === "deep" && sym) setAutoRunSymbol(sym);
-                else if (c?.tab === "scan") setAutoRunScan(true);
+                else if (c?.tab === "scan") { autoRunFromTemplate.current = true; setAutoRunScan(true); }
               }, 0);
             }}
           />
@@ -1193,9 +1193,6 @@ export default function MaSlope() {
                 <button type="button" className={btnCls} onClick={() => void runScan()}
                   disabled={!targets.length} data-testid="run-scan">
                   <Play className="w-3.5 h-3.5" /> Scan {targets.length} {scanScope === "pairs" || scanScope === "combos" ? "pairs" : "tickers"}
-                  {allTargets.length > MAX_TARGETS && (
-                    <span className="text-muted-foreground">(of {allTargets.length})</span>
-                  )}
                 </button>
               )
             ) : ddRunning ? (
@@ -1228,20 +1225,11 @@ export default function MaSlope() {
           </div>
         </div>
         {tab === "scan" && scanScope === "universe" && (
-          <div className="flex items-center gap-2 flex-wrap text-[11px]" data-testid="ma-slope-universe-filters">
-            {visibleLevelsOf(CLASS_FIELDS).map((f) => (
-              <FilterDropdown
-                key={f.key}
-                label={f.label}
-                options={Object.keys(classOpts[f.key] ?? {}).sort()}
-                selected={classFilters[f.key]}
-                onChange={(sel: Set<string>) => setClassFilters((prev) => ({ ...prev, [f.key]: sel }))}
-                testId={`ma-slope-class-${f.key}`}
-                counts={classOpts[f.key]}
-              />
-            ))}
-            {geo.geoFilterUI}
-            <span className="text-[10px] text-muted-foreground font-mono">{universe.length} tickers match</span>
+          <div className="flex flex-col gap-1 text-[11px]" data-testid="ma-slope-universe-filters">
+            <GroupScopeControl scope={group} dailySessions={false} />
+            {universe.length !== group.members.length && (
+              <span className="text-[10px] text-muted-foreground font-mono">{universe.length} of {group.members.length} in the basket</span>
+            )}
           </div>
         )}
         {tab === "scan" && scanScope === "list" && (
@@ -1294,7 +1282,7 @@ export default function MaSlope() {
             </span>
           </div>
           <ColumnFilterBar cf={cfScan} shown={visibleScanRows.length} total={baseScanRows.length} className="px-3 py-1 border-b border-border" />
-          <div className="overflow-x-auto">
+          <TableWindow count={visibleScanRows.length} rowHeight={27} className="overflow-x-auto" testId="ma-slope-scan-window">{(w) => (
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="ma-slope-scan-table">
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
@@ -1325,7 +1313,8 @@ export default function MaSlope() {
                 {visibleScanRows.length === 0 && baseScanRows.length > 0 && (
                   <tr><td colSpan={settings.holdoutPct > 0 ? 12 : 11} className="py-2 px-2 text-muted-foreground" data-testid="ma-slope-scan-cf-empty">No rows match the column filters.</td></tr>
                 )}
-                {visibleScanRows.map((r) => {
+                <SpacerRow height={w.padTop} colSpan={settings.holdoutPct > 0 ? 12 : 11} />
+                {visibleScanRows.slice(w.start, w.end).map((r) => {
                   const b = r.best;
                   const sideStudy = b ? (b.side === "up" ? b.upStudy : b.downStudy) : null;
                   const s = sideStudy ? statsAt(sideStudy, primaryH) : undefined;
@@ -1413,8 +1402,12 @@ export default function MaSlope() {
                     </Fragment>
                   );
                 })}
+                <SpacerRow height={w.padBottom} colSpan={settings.holdoutPct > 0 ? 12 : 11} />
               </tbody>
             </table>
+          )}</TableWindow>
+          <div className="px-3 py-1">
+            <SkippedNames skipped={noDataNames} label="No usable prices" testId="ma-slope-skipped" />
           </div>
         </div>
       )}

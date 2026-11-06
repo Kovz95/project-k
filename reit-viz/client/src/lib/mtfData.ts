@@ -152,10 +152,14 @@ function cutMtfInputsAsOf(daily: DailySeriesInput, hourly: IntradayBar[], asOf?:
   return { daily: d, hourly: hourly.filter((b) => dayOf((b as any).time) <= asOf) };
 }
 
-export async function buildMtfBundle(ticker: string, asOf?: string): Promise<MtfBundle> {
+/** `skipHourly`: a Daily or Monthly base reads no hourly bars, so a large run
+ *  needn't fetch them. */
+export interface MtfBundleOpts { skipHourly?: boolean }
+
+export async function buildMtfBundle(ticker: string, asOf?: string, opts?: MtfBundleOpts): Promise<MtfBundle> {
   const [daily0, hourlyBars] = await Promise.all([
     fetchDailyAnySymbol(ticker),
-    fetchIntradayBars(ticker, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
+    opts?.skipHourly ? ([] as IntradayBar[]) : fetchIntradayBars(ticker, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
   ]);
   if (!daily0 || !daily0.dates.length) throw new Error(`No daily data for ${ticker} (workbook or Yahoo)`);
   const cut = cutMtfInputsAsOf(daily0, hourlyBars, asOf);
@@ -170,12 +174,12 @@ export async function buildMtfBundle(ticker: string, asOf?: string): Promise<Mtf
  * envelope of open/close/high-ratio/low-ratio — only the stochastic-style
  * conditions read them, where a small level offset is immaterial.
  */
-export async function buildPairMtfBundle(a: string, b: string, asOf?: string): Promise<MtfBundle> {
+export async function buildPairMtfBundle(a: string, b: string, asOf?: string, opts?: MtfBundleOpts): Promise<MtfBundle> {
   const [dA, dB, hA, hB] = await Promise.all([
     fetchDailyAnySymbol(a),
     fetchDailyAnySymbol(b),
-    fetchIntradayBars(a, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
-    fetchIntradayBars(b, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
+    opts?.skipHourly ? ([] as IntradayBar[]) : fetchIntradayBars(a, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
+    opts?.skipHourly ? ([] as IntradayBar[]) : fetchIntradayBars(b, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
   ]);
   const label = `${a.toUpperCase()}/${b.toUpperCase()}`;
   if (!dA || !dA.dates.length) throw new Error(`No daily data for ${a}`);

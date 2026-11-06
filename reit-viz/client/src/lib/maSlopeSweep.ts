@@ -201,6 +201,14 @@ export function evalConfig(
 }
 
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
+const createYielder = (budgetMs = 40) => {
+  let last = Date.now();
+  return async () => {
+    if (Date.now() - last < budgetMs) return;
+    await yieldToUi();
+    last = Date.now();
+  };
+};
 
 export interface SweepOpts {
   data: SlopeSeriesData;
@@ -348,6 +356,8 @@ export interface ScanOpts {
   /** As-of replay (YYYY-MM-DD): every series is loaded as of that day. */
   asOf?: string;
   hourlyConcurrency?: number;
+  /** Names loading at once on daily/weekly/monthly runs. Default one at a time. */
+  concurrency?: number;
   onRow?: (row: ScanRow) => void;
   onProgress?: (done: number, total: number) => void;
   cancelRef?: { current: boolean };
@@ -362,6 +372,7 @@ async function scanOne(
   if (!data) return { ticker, status: freq === "hourly" ? "no-hourly" : "no-data", best: null, fresh: false };
 
   let best: ConfigEval | null = null;
+  const tick = createYielder();
   if (mode.kind === "fixed") {
     best = evalConfig(data, mode.params, primaryHorizonBars, minEvents, holdoutFrac);
   } else {
@@ -369,6 +380,7 @@ async function scanOne(
       for (const period of mode.periods) {
         if (opts.cancelRef?.current) break;
         if (period * 3 + 20 >= data.closes.length) continue;
+        await tick();
         const ev = evalConfig(data, { ...mode.baseParams, maType, period }, primaryHorizonBars, minEvents, holdoutFrac);
         const evScore = Number.isFinite(ev.score) ? ev.score : -Infinity;
         const bestScore = best && Number.isFinite(best.score) ? best.score : -Infinity;
@@ -382,10 +394,11 @@ async function scanOne(
   return { ticker, status: "ok", best, fresh };
 }
 
-/** Scan a universe. daily/weekly run sequentially (IDB-cached fetches);
- *  hourly uses a small promise pool (network-heavy). Rows stream via onRow. */
+/** Scan a universe. daily/weekly run one at a time unless `concurrency` says
+ *  otherwise; hourly always uses a small promise pool (network-heavy). Rows
+ *  stream via onRow, in completion order when more than one runs at once. */
 export async function runUniverseScan(opts: ScanOpts): Promise<ScanRow[]> {
-  const { tickers, freq, hourlyConcurrency = 3, onRow, onProgress, cancelRef } = opts;
+  const { tickers, freq, hourlyConcurrency = 3, concurrency = 1, onRow, onProgress, cancelRef } = opts;
   const rows: ScanRow[] = [];
   let done = 0;
   const finish = (row: ScanRow) => {
@@ -395,7 +408,7 @@ export async function runUniverseScan(opts: ScanOpts): Promise<ScanRow[]> {
     onProgress?.(done, tickers.length);
   };
 
-  if (freq !== "hourly") {
+  if (freq !== "hourly" && concurrency <= 1) {
     for (const ticker of tickers) {
       if (cancelRef?.current) break;
       finish(await scanOne(ticker, opts));
@@ -405,7 +418,7 @@ export async function runUniverseScan(opts: ScanOpts): Promise<ScanRow[]> {
   }
 
   let next = 0;
-  const workers = Array.from({ length: Math.max(1, hourlyConcurrency) }, async () => {
+  const workers = Array.from({ length: Math.max(1, freq === "hourly" ? hourlyConcurrency : concurrency) }, async () => {
     while (next < tickers.length && !cancelRef?.current) {
       const ticker = tickers[next++];
       finish(await scanOne(ticker, opts));

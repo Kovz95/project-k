@@ -1,5 +1,4 @@
 // Reconstructed from recovered-bundle/Scanner-d2v1M_Z9.js on 2026-06-11
-import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useBaskets } from "@/lib/basketsContext";
@@ -31,8 +30,19 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 
-import { Z_WINDOW, rollingZScore, rollingMean, computeRSI, computePercentile, computeHalfLife, ZSCORE_BINS, DIST200_BINS, RSI_BINS, PCT_BINS, HORIZON_DAYS, SIGNAL_TYPES, computeBuckets, analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, cutScannerPricesAsOf, scannerSingleRow, scannerPairRow, scannerRowShown, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
+import { analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { TableWindow, SpacerRow, type RowWindow } from "@/components/TableWindow";
+import { SkippedNames, type SkippedName } from "@/components/SkippedNames";
+import { forEachBounded, scopeSymbol, sessionRows } from "@/lib/boundedRun";
+import { runScannerPairs } from "@/lib/scannerPairsRun";
+import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
+
+/** Rows kept in the session copy; past this they stay in memory only. */
+const MAX_SESSION_ROWS = 8000;
 
 
 // ── MiniStat ──────────────────────────────────────────────────────────────────
@@ -59,6 +69,12 @@ function AvgHitCells({ avg, hit }: { avg: number | null; hit: number | null }) {
 
 // ── SingleSignalAnalyzer (floating drill-down) ────────────────────────────────
 
+async function drillPoints(ticker: string, priceOnly: boolean): Promise<Array<{ time: string; value: number }>> {
+  if (priceOnly) return yahooScannerPoints(ticker);
+  const data = await fetchOhlcSeries(ticker);
+  return data.dates.map((d: string, i: number) => ({ time: d, value: data.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0 && isFinite(p.value));
+}
+
 interface SingleSignalAnalyzerProps {
   ticker: string;
   initialPrices?: Array<{ time: string; value: number }>;
@@ -66,9 +82,11 @@ interface SingleSignalAnalyzerProps {
   onClose?: () => void;
   /** As-of replay: prices cut after this day (the scan's as-of). */
   asOf?: string;
+  /** Not a workbook name: read Yahoo's own calendar. */
+  priceOnly?: boolean;
 }
 
-function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose, asOf }: SingleSignalAnalyzerProps) {
+function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose, asOf, priceOnly = false }: SingleSignalAnalyzerProps) {
   const [activeSignal, setActiveSignal] = useState<SignalType>("price_z");
   const [prices, setPrices] = useState<Array<{ time: string; value: number }> | null>(null);
   const [loading, setLoading] = useState(false);
@@ -78,13 +96,12 @@ function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClo
     let cancelled = false;
     if (initialPrices && initialPrices.length >= 250) { setPrices(cutScannerPricesAsOf(initialPrices, asOf)); return; }
     setLoading(true); setErr(null);
-    fetchOhlcSeries(ticker).then(data => {
+    drillPoints(ticker, priceOnly).then(all => {
       if (cancelled) return;
-      const pts = cutScannerPricesAsOf(data.dates.map((d: string, i: number) => ({ time: d, value: data.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0 && isFinite(p.value)), asOf);
-      setPrices(pts); setLoading(false);
+      setPrices(cutScannerPricesAsOf(all, asOf)); setLoading(false);
     }).catch((e: Error) => { if (!cancelled) { setErr(String(e?.message ?? e)); setLoading(false); } });
     return () => { cancelled = true; };
-  }, [ticker, initialPrices, asOf]);
+  }, [ticker, initialPrices, asOf, priceOnly]);
 
   const result = useMemo(() => {
     if (!prices || prices.length < 250) return null;
@@ -220,16 +237,16 @@ function PairMiniStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function PairSignalAnalyzer({ tickerA, tickerB, onClose, asOf }: { tickerA: string; tickerB: string; onClose: () => void; asOf?: string }) {
+function PairSignalAnalyzer({ tickerA, tickerB, onClose, asOf, priceOnlyA = false, priceOnlyB = false }: { tickerA: string; tickerB: string; onClose: () => void; asOf?: string; priceOnlyA?: boolean; priceOnlyB?: boolean }) {
   const [pricesA, setPricesA] = useState<Array<{ time: string; value: number }> | null>(null);
   const [pricesB, setPricesB] = useState<Array<{ time: string; value: number }> | null>(null);
 
   useEffect(() => {
-    Promise.all([fetchOhlcSeries(tickerA), fetchOhlcSeries(tickerB)]).then(([a, b]) => {
-      setPricesA(cutScannerPricesAsOf(a.dates.map((d: string, i: number) => ({ time: d, value: a.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0), asOf));
-      setPricesB(cutScannerPricesAsOf(b.dates.map((d: string, i: number) => ({ time: d, value: b.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0), asOf));
+    Promise.all([drillPoints(tickerA, priceOnlyA), drillPoints(tickerB, priceOnlyB)]).then(([a, b]) => {
+      setPricesA(cutScannerPricesAsOf(a, asOf));
+      setPricesB(cutScannerPricesAsOf(b, asOf));
     });
-  }, [tickerA, tickerB, asOf]);
+  }, [tickerA, tickerB, asOf, priceOnlyA, priceOnlyB]);
 
   const result = useMemo(() => {
     if (!pricesA || !pricesB || pricesA.length < 200 || pricesB.length < 200) return null;
@@ -277,13 +294,6 @@ function PairSignalAnalyzer({ tickerA, tickerB, onClose, asOf }: { tickerA: stri
     </div>
   );
 }
-
-// ── Classification labels ─────────────────────────────────────────────────────
-
-const CLASS_LABELS: Record<string, string> = taxonomyLabelMap({
-  economy: "Economy", sector: "Sector", subsector: "Subsector",
-  industryGroup: "Industry Group", industry: "Industry", subindustry: "Subindustry",
-});
 
 // ── Sort header helpers (shared shape) ────────────────────────────────────────
 
@@ -337,7 +347,7 @@ const PAIRS_COLUMNS: FilterColumn<PairResult>[] = [
 
 // ── SinglesTable ──────────────────────────────────────────────────────────────
 
-function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: SingleResult[]; baseRows: SingleResult[]; cf: ColumnFilters<SingleResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (ticker: string) => void }) {
+function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w }: { rows: SingleResult[]; baseRows: SingleResult[]; cf: ColumnFilters<SingleResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (ticker: string) => void; w: RowWindow }) {
   const fb = (k: string) => <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />;
   return (
     <table className="w-full text-[10px] font-mono">
@@ -361,7 +371,8 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: Si
         {rows.length === 0 && baseRows.length > 0 && (
           <tr><td colSpan={12} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
         )}
-        {rows.map(t => (
+        <SpacerRow height={w.padTop} colSpan={12} />
+        {rows.slice(w.start, w.end).map(t => (
           <tr key={t.ticker} className="border-t border-border/20 hover:bg-card/40 cursor-pointer" onClick={() => onDrill(t.ticker)} data-testid={`singles-row-${t.ticker}`}>
             <td className="px-2 py-1 font-semibold text-foreground">
               <button type="button" className="hover:text-primary hover:underline" title="Open in Charts" data-testid={`singles-chart-${t.ticker}`}
@@ -387,6 +398,7 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: Si
             <td className="px-2 py-1 text-right text-muted-foreground">{t.halfLifeDays ? `${t.halfLifeDays.toFixed(0)}d` : "—"}</td>
           </tr>
         ))}
+        <SpacerRow height={w.padBottom} colSpan={12} />
       </tbody>
     </table>
   );
@@ -394,7 +406,7 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: Si
 
 // ── PairsTable ────────────────────────────────────────────────────────────────
 
-function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf }: { rows: PairResult[]; baseRows: PairResult[]; cf: ColumnFilters<PairResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (a: string, b: string) => void; asOf?: string }) {
+function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { rows: PairResult[]; baseRows: PairResult[]; cf: ColumnFilters<PairResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (a: string, b: string) => void; asOf?: string; w: RowWindow }) {
   const fb = (k: string) => <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />;
   return (
     <table className="w-full text-[10px] font-mono">
@@ -419,7 +431,8 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf }: { rows
         {rows.length === 0 && baseRows.length > 0 && (
           <tr><td colSpan={13} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
         )}
-        {rows.map(t => (
+        <SpacerRow height={w.padTop} colSpan={13} />
+        {rows.slice(w.start, w.end).map(t => (
           <tr key={`${t.tickerA}_${t.tickerB}`} className="border-t border-border/20 hover:bg-card/40 cursor-pointer" onClick={() => onDrill(t.tickerA, t.tickerB)} data-testid={`pairs-row-${t.tickerA}-${t.tickerB}`}>
             <td className="px-2 py-1 font-semibold text-foreground">
               <button type="button" className="hover:text-primary hover:underline" title="Open pair in Pairs" data-testid={`pairs-open-${t.tickerA}-${t.tickerB}`}
@@ -446,6 +459,7 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf }: { rows
             <td className="px-2 py-1 text-right text-muted-foreground">{t.n}</td>
           </tr>
         ))}
+        <SpacerRow height={w.padBottom} colSpan={13} />
       </tbody>
     </table>
   );
@@ -459,8 +473,11 @@ export default function Scanner() {
 
   const [universeMode, setUniverseMode] = useState<UniverseMode>("workbook");
   const [selectedBasket, setSelectedBasket] = useState("");
+  // The Class column's level outside a group scope (and the level old saves filtered on).
   const [classField, setClassField] = useState("industry");
-  const [classValue, setClassValue] = useState("");
+  const workbookRows = useMemo(() => (allTickers ?? []) as ScopeRow[], [allTickers]);
+  const group = useGroupScope(workbookRows, "scanner");
+  const [skipped, setSkipped] = useState<SkippedName[]>([]);
   const [scanMode, setScanMode] = useState<ScanMode>("singles");
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0, currentTask: "" });
@@ -491,11 +508,12 @@ export default function Scanner() {
     () => ({
       scanMode,
       progress: scanning ? { done: 0, total: 0, currentTask: "" } : progress,
-      singleResults: scanning ? [] : singleResults,
-      pairResults: scanning ? [] : pairResults,
+      singleResults: scanning ? [] : sessionRows(singleResults, MAX_SESSION_ROWS),
+      pairResults: scanning ? [] : sessionRows(pairResults, MAX_SESSION_ROWS),
+      skipped: scanning ? [] : skipped,
       lastRunAsOf: scanning ? "" : lastRunAsOf,
     }),
-    [scanMode, scanning, progress, singleResults, pairResults, lastRunAsOf],
+    [scanMode, scanning, progress, singleResults, pairResults, skipped, lastRunAsOf],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -505,6 +523,7 @@ export default function Scanner() {
     if (p && typeof p === "object" && Number.isFinite(p.done) && Number.isFinite(p.total)) {
       setProgress({ done: p.done, total: p.total, currentTask: typeof p.currentTask === "string" ? p.currentTask : "" });
     }
+    if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (Array.isArray(state.singleResults)) {
       setSingleResults(state.singleResults.filter((r: any) => r && typeof r.ticker === "string"));
     }
@@ -522,16 +541,23 @@ export default function Scanner() {
 
   // Saved-workspace snapshot: settings only (scan results can be large).
   const serializeWorkspace = useCallback(() => ({
-    universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort,
+    universeMode, selectedBasket, classField, groupScope: group.serialize(), scanMode, singleSort, pairSort,
     minN, filterQuery, hideSmall, asOf,
     colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
-  }), [universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
+  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
+  /** Saved scope, or the single level + value saved before the group scope. */
+  const restoreGroup = useCallback((c: any) => {
+    if (c?.groupScope) group.hydrate(c.groupScope);
+    else if (typeof c?.classValue === "string" && c.classValue) {
+      group.hydrate({ source: "workbook", filters: { [typeof c.classField === "string" ? c.classField : "industry"]: [c.classValue] } });
+    }
+  }, [group.hydrate]);
   const restoreWorkspace = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     if (c.universeMode === "workbook" || c.universeMode === "basket" || c.universeMode === "classification") setUniverseMode(c.universeMode);
     if (typeof c.selectedBasket === "string") setSelectedBasket(c.selectedBasket);
     if (typeof c.classField === "string" && c.classField) setClassField(c.classField);
-    if (typeof c.classValue === "string") setClassValue(c.classValue);
+    restoreGroup(c);
     if (c.scanMode === "singles" || c.scanMode === "pairs") setScanMode(c.scanMode);
     if (c.singleSort && typeof c.singleSort.key === "string" && (c.singleSort.dir === 1 || c.singleSort.dir === -1)) setSingleSort(c.singleSort);
     if (c.pairSort && typeof c.pairSort.key === "string" && (c.pairSort.dir === 1 || c.pairSort.dir === -1)) setPairSort(c.pairSort);
@@ -541,16 +567,11 @@ export default function Scanner() {
     if (typeof c.asOf === "string") setAsOf(c.asOf);
     if (c.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
     if (c.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
-  }, [singlesCf.setAll, pairsCf.setAll]);
+  }, [singlesCf.setAll, pairsCf.setAll, restoreGroup]);
   useWorkspaceTab("scanner", serializeWorkspace, restoreWorkspace);
 
-  // Classification options
-  const classOptions = useMemo(() => {
-    if (!allTickers) return [];
-    const vals = new Set<string>();
-    allTickers.forEach((t: any) => { const v = t[classField]; if (v) vals.add(v); });
-    return Array.from(vals).sort();
-  }, [allTickers, classField]);
+  // A group run needs a choice: without one this would be the whole source.
+  const groupPicked = hasScopeFilters(group.selection) || group.manual.size > 0;
 
   // Active universe
   const activeTickers = useMemo<string[]>(() => {
@@ -560,72 +581,76 @@ export default function Scanner() {
       return b ? b.tickers : [];
     }
     if (universeMode === "classification") {
-      return classValue ? allTickers.filter((t: any) => t[classField] === classValue).map((t: any) => t.ticker) : [];
+      return groupPicked ? group.members.map(scopeSymbol) : [];
     }
     return allTickers.map((t: any) => t.ticker);
-  }, [allTickers, universeMode, selectedBasket, baskets, classField, classValue]);
+  }, [allTickers, universeMode, selectedBasket, baskets, groupPicked, group.members]);
 
   const pairCount = scanMode === "singles" ? activeTickers.length : Math.max(0, activeTickers.length * (activeTickers.length - 1) / 2);
 
+  // Class column: the finest level the group filters on, else the saved level.
   const classMap = useMemo(() => {
     const m = new Map<string, string>();
-    if (allTickers) for (const t of allTickers as any[]) m.set(t.ticker, t[classField] || "—");
+    if (universeMode === "classification") {
+      const level = [...ALL_CLASS_KEYS].reverse().find((k) => group.filters[k]?.size) ?? classField;
+      for (const r of group.members) m.set(scopeSymbol(r), r[level] || "—");
+    } else if (allTickers) {
+      for (const t of allTickers as any[]) m.set(t.ticker, t[classField] || "—");
+    }
     return m;
-  }, [allTickers, classField]);
+  }, [allTickers, classField, universeMode, group.filters, group.members]);
+
+  // Group names with no workbook record load on their own calendar.
+  const priceOnly = useMemo(() => {
+    const s = new Set<string>();
+    if (universeMode === "classification") for (const r of group.members) if (!r.inWorkbook) s.add(scopeSymbol(r));
+    return s;
+  }, [universeMode, group.members]);
 
   async function runScan() {
     if (activeTickers.length < 2 && scanMode === "pairs") { setError("Need at least 2 tickers in the universe to scan pairs."); return; }
     if (activeTickers.length === 0) { setError("Universe is empty — pick a basket / classification with tickers."); return; }
     cancelRef.current = false;
-    setScanning(true); setError(null); setSingleResults([]); setPairResults([]);
+    setScanning(true); setError(null); setSingleResults([]); setPairResults([]); setSkipped([]);
     setLastRunAsOf(asOf);
-    setProgress({ done: 0, total: 0, currentTask: "Loading prices…" });
-    const CONCURRENCY = 8;
-    const priceMap = new Map<string, Array<{ time: string; value: number }>>();
-    {
-      let idx = 0;
-      const total = activeTickers.length;
-      setProgress({ done: 0, total, currentTask: "Loading prices…" });
-      const loadWorker = async () => {
-        while (idx < total) {
-          if (cancelRef.current) return;
-          const i = idx++, ticker = activeTickers[i];
-          try {
-            const pts = await loadScannerPrices(ticker, asOf || undefined);
-            if (pts) priceMap.set(ticker, pts);
-          } catch (e) { console.warn(`[Scanner] fetch failed for ${ticker}:`, e); }
-          setProgress(prev => ({ ...prev, done: prev.done + 1, currentTask: `Loading prices (${i + 1}/${total}): ${ticker}` }));
-        }
-      };
-      await Promise.all(Array.from({ length: CONCURRENCY }, () => loadWorker()));
-    }
-    if (cancelRef.current) { setScanning(false); return; }
-    if (scanMode === "singles") {
-      const results: SingleResult[] = [];
-      const loaded = Array.from(priceMap.keys());
-      setProgress({ done: 0, total: loaded.length, currentTask: "Analyzing tickers…" });
-      for (let i = 0; i < loaded.length && !cancelRef.current; i++) {
-        const ticker = loaded[i], prices = priceMap.get(ticker)!;
-        results.push(scannerSingleRow(ticker, classMap.get(ticker) || "—", prices));
-        if (i % 5 === 0) { setProgress({ done: i + 1, total: loaded.length, currentTask: `Analyzing ${ticker}` }); await new Promise(r => setTimeout(r, 0)); }
+    const total = activeTickers.length;
+    setProgress({ done: 0, total, currentTask: "Loading prices…" });
+    const LANES = 8;
+    const singles = scanMode === "singles";
+    // Slots keep input order. Singles analyze as they load, so a big group never
+    // holds every series; pairs need them all at once.
+    const priceSlots: Array<Array<{ time: string; value: number }> | undefined> = new Array(total);
+    const rowSlots: Array<SingleResult | undefined> = new Array(total);
+    const missed: SkippedName[] = [];
+    let done = 0;
+    await forEachBounded(activeTickers, async (ticker, i) => {
+      try {
+        const pts = priceOnly.has(ticker) ? await loadYahooScannerPrices(ticker, asOf || undefined) : await loadScannerPrices(ticker, asOf || undefined);
+        if (!pts) missed.push({ ticker, reason: "no prices, or under 250 bars" });
+        else if (singles) rowSlots[i] = scannerSingleRow(ticker, classMap.get(ticker) || "—", pts);
+        else priceSlots[i] = pts;
+      } catch (e) {
+        console.warn(`[Scanner] fetch failed for ${ticker}:`, e);
+        missed.push({ ticker, reason: "fetch failed" });
       }
-      setSingleResults(results);
-    } else {
-      const tickers = Array.from(priceMap.keys());
-      const totalPairs = tickers.length * (tickers.length - 1) / 2;
-      const results: PairResult[] = [];
-      setProgress({ done: 0, total: totalPairs, currentTask: "Analyzing pairs…" });
-      let pairDone = 0;
-      for (let a = 0; a < tickers.length && !cancelRef.current; a++) {
-        for (let b = a + 1; b < tickers.length && !cancelRef.current; b++) {
-          const tA = tickers[a], tB = tickers[b];
-          const pA = priceMap.get(tA)!, pB = priceMap.get(tB)!;
-          results.push(scannerPairRow(tA, tB, classMap.get(tA) || "—", classMap.get(tB) || "—", pA, pB));
-          pairDone++;
-          if (pairDone % 50 === 0) { setProgress({ done: pairDone, total: totalPairs, currentTask: `${tA}/${tB} (${pairDone}/${totalPairs})` }); await new Promise(r => setTimeout(r, 0)); }
-        }
-      }
-      setPairResults(results);
+      const d = ++done;
+      setProgress(prev => ({ ...prev, done: d, currentTask: `Loading prices (${d}/${total}): ${ticker}` }));
+      if (singles && done % 5 === 0) await new Promise(r => setTimeout(r, 0));
+    }, { lanes: LANES, isCancelled: () => cancelRef.current });
+    setSkipped(missed);
+    if (singles) {
+      setSingleResults(rowSlots.filter((r): r is SingleResult => !!r));
+    } else if (!cancelRef.current) {
+      const tickers: string[] = [];
+      const prices: Array<Array<{ time: string; value: number }>> = [];
+      activeTickers.forEach((t, i) => { const p = priceSlots[i]; if (p) { tickers.push(t); prices.push(p); } });
+      setProgress({ done: 0, total: (tickers.length * (tickers.length - 1)) / 2, currentTask: "Analyzing pairs…" });
+      setPairResults(await runScannerPairs({
+        tickers, prices,
+        classes: tickers.map((t) => classMap.get(t) || "—"),
+        onProgress: (d, t, label) => setProgress({ done: d, total: t, currentTask: label }),
+        isCancelled: () => cancelRef.current,
+      }));
     }
     setScanning(false); setProgress(prev => ({ ...prev, currentTask: asOf ? `Done — as of ${asOf}.` : "Done." }));
   }
@@ -675,12 +700,12 @@ export default function Scanner() {
             storageKey="reit-viz:scanner:presets"
             label="Templates"
             testIdPrefix="scanner-presets"
-            capture={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters })}
+            capture={serializeWorkspace}
             apply={(c) => {
               if (c?.universeMode === "workbook" || c?.universeMode === "basket" || c?.universeMode === "classification") setUniverseMode(c.universeMode);
               if (typeof c?.selectedBasket === "string") setSelectedBasket(c.selectedBasket);
               if (typeof c?.classField === "string" && c.classField) setClassField(c.classField);
-              if (typeof c?.classValue === "string") setClassValue(c.classValue);
+              restoreGroup(c);
               if (c?.scanMode === "singles" || c?.scanMode === "pairs") setScanMode(c.scanMode);
               if (c?.singleSort && typeof c.singleSort.key === "string") setSingleSort(c.singleSort);
               if (c?.pairSort && typeof c.pairSort.key === "string") setPairSort(c.pairSort);
@@ -721,26 +746,10 @@ export default function Scanner() {
               </SelectContent>
             </Select>
           )}
-          {universeMode === "classification" && (
-            <>
-              <Select value={classField} onValueChange={v => { setClassField(v); setClassValue(""); }}>
-                <SelectTrigger className="h-7 w-32 text-[11px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {Object.keys(CLASS_LABELS).filter(k => getClassTaxonomy().isVisible(k)).map(k => <SelectItem key={k} value={k} className="text-[11px]">{CLASS_LABELS[k]}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Select value={classValue} onValueChange={setClassValue}>
-                <SelectTrigger className="h-7 w-44 text-[11px]"><SelectValue placeholder={`Pick ${CLASS_LABELS[classField]}`} /></SelectTrigger>
-                <SelectContent>
-                  {classOptions.map(v => <SelectItem key={v} value={v} className="text-[11px]">{v}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </>
-          )}
           <span className="text-[10px] text-muted-foreground">
             Universe: <span className={`font-mono ${activeTickers.length === 0 ? "text-rose-400" : "text-foreground"}`}>{activeTickers.length}</span> tickers
             {scanMode === "pairs" && <> · <span className="font-mono text-foreground">{pairCount.toLocaleString()}</span> pairs</>}
-            {activeTickers.length === 0 && <span className="ml-2 text-rose-400">{universeMode === "basket" ? "— pick a basket above" : universeMode === "classification" ? `— pick a ${CLASS_LABELS[classField]}` : "— workbook is empty"}</span>}
+            {activeTickers.length === 0 && <span className="ml-2 text-rose-400">{universeMode === "basket" ? "— pick a basket above" : universeMode === "classification" ? "— pick a group below" : "— workbook is empty"}</span>}
             {scanMode === "pairs" && activeTickers.length === 1 && <span className="ml-2 text-amber-400">— need 2+ tickers for pairs</span>}
           </span>
           <label className="flex items-center gap-1 text-[10px] text-muted-foreground ml-1" title="As of: every close series is cut after this date before the signals and buckets are computed, so the scan ranks what it would have that day (drill-downs and the Pairs hand-off follow). Empty = latest. Nightly alerts can't take it.">
@@ -771,10 +780,11 @@ export default function Scanner() {
                 summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).`,
               };
             }}
-            getConfig={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters })}
+            getConfig={serializeWorkspace}
             testIdPrefix="scanner-alert"
           />
         </div>
+        {universeMode === "classification" && <GroupScopeControl scope={group} pairs={scanMode === "pairs"} dailySessions={scanMode === "pairs"} />}
         {/* Progress bar */}
         {(scanning || progress.done > 0) && (
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
@@ -787,6 +797,7 @@ export default function Scanner() {
           </div>
         )}
         {error && <div className="text-rose-400 text-xs">{error}</div>}
+        <SkippedNames skipped={skipped} testId="scanner-skipped" />
         {/* Post-scan filters */}
         {(singleResults.length > 0 || pairResults.length > 0) && (
           <div className="flex items-center gap-2 text-[10px]">
@@ -822,12 +833,16 @@ export default function Scanner() {
         {scanMode === "singles" ? (
           <>
             <ColumnFilterBar cf={singlesCf} shown={sortedSingles.length} total={baseSingles.length} className="px-2 py-1" />
-            <SinglesTable rows={sortedSingles} baseRows={baseSingles} cf={singlesCf} sort={singleSort} setSort={setSingleSort} onDrill={t => setDrillTicker(t)} />
+            <TableWindow count={sortedSingles.length} rowHeight={23} testId="scanner-singles-window">{(w) => (
+              <SinglesTable rows={sortedSingles} baseRows={baseSingles} cf={singlesCf} sort={singleSort} setSort={setSingleSort} onDrill={t => setDrillTicker(t)} w={w} />
+            )}</TableWindow>
           </>
         ) : (
           <>
             <ColumnFilterBar cf={pairsCf} shown={sortedPairs.length} total={basePairs.length} className="px-2 py-1" />
-            <PairsTable rows={sortedPairs} baseRows={basePairs} cf={pairsCf} sort={pairSort} setSort={setPairSort} onDrill={(a, b) => setDrillPair({ a, b })} asOf={lastRunAsOf || undefined} />
+            <TableWindow count={sortedPairs.length} rowHeight={23} testId="scanner-pairs-window">{(w) => (
+              <PairsTable rows={sortedPairs} baseRows={basePairs} cf={pairsCf} sort={pairSort} setSort={setPairSort} onDrill={(a, b) => setDrillPair({ a, b })} asOf={lastRunAsOf || undefined} w={w} />
+            )}</TableWindow>
           </>
         )}
         {!scanning && singleResults.length === 0 && pairResults.length === 0 && (
@@ -844,8 +859,8 @@ export default function Scanner() {
       </div>
 
       {/* Floating drill-down analyzers */}
-      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} asOf={lastRunAsOf || undefined} />}
-      {drillPair && <PairSignalAnalyzer tickerA={drillPair.a} tickerB={drillPair.b} onClose={() => setDrillPair(null)} asOf={lastRunAsOf || undefined} />}
+      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} asOf={lastRunAsOf || undefined} priceOnly={priceOnly.has(drillTicker)} />}
+      {drillPair && <PairSignalAnalyzer tickerA={drillPair.a} tickerB={drillPair.b} onClose={() => setDrillPair(null)} asOf={lastRunAsOf || undefined} priceOnlyA={priceOnly.has(drillPair.a)} priceOnlyB={priceOnly.has(drillPair.b)} />}
     </div>
   );
 }
