@@ -45,8 +45,8 @@ export interface PairGenOptions {
   minAdvRatio: number;
   /** Only legs with bucket ≤ maxTier pair up (Infinity-ish = any bucketed tier). */
   maxTier: number;
-  /** Per-group cap on names considered (largest effAdv first) to bound combinatorics. */
-  topPerGroup: number;
+  /** Optional per-group limit on names considered, largest effAdv first. Default none. */
+  topPerGroup?: number;
   /**
    * Cap on the number of groups generated (0/undefined = no cap). Global mode
    * grouped at subindustry yields 150+ groups — unbounded, that's tens of
@@ -87,7 +87,7 @@ export function buildLiquidityPairs(legs: PairLeg[], opts: PairGenOptions): Pair
       members
         .map((l) => l.effAdvMM ?? 0)
         .sort((x, y) => y - x)
-        .slice(0, Math.max(2, opts.topPerGroup))
+        .slice(0, Math.max(2, opts.topPerGroup ?? Infinity))
         .reduce((s, v) => s + v, 0);
     entries.sort((x, y) => poolAdv(y[1]) - poolAdv(x[1]));
     cappedGroups = entries.length - maxGroups;
@@ -96,7 +96,7 @@ export function buildLiquidityPairs(legs: PairLeg[], opts: PairGenOptions): Pair
 
   for (const [label, members] of entries.sort((x, y) => x[0].localeCompare(y[0]))) {
     const ranked = members.slice().sort((x, y) => (y.effAdvMM ?? 0) - (x.effAdvMM ?? 0));
-    const pool = ranked.slice(0, Math.max(2, opts.topPerGroup));
+    const pool = opts.topPerGroup == null ? ranked : ranked.slice(0, Math.max(2, opts.topPerGroup));
     cappedNames += ranked.length - pool.length;
 
     const pairs: LiquidityPair[] = [];
@@ -104,9 +104,10 @@ export function buildLiquidityPairs(legs: PairLeg[], opts: PairGenOptions): Pair
       for (let j = i + 1; j < pool.length; j++) {
         const a = pool[i]; // larger ADV (pool is ADV-sorted)
         const b = pool[j];
-        if (opts.sameBucketOnly && a.bucket !== b.bucket) continue;
         const ratio = (b.effAdvMM ?? 0) / (a.effAdvMM ?? 1);
-        if (!(ratio >= opts.minAdvRatio)) continue;
+        // The pool is ADV-sorted, so every later b fails too. This keeps a big group cheap.
+        if (!(ratio >= opts.minAdvRatio)) break;
+        if (opts.sameBucketOnly && a.bucket !== b.bucket) continue;
         const pcts = [a.maxPosPct, b.maxPosPct].filter((v): v is number => v != null);
         const mms = [a.maxPosMM, b.maxPosMM].filter((v): v is number => v != null);
         const exits = [a.exitDays, b.exitDays].filter((v): v is number => v != null);

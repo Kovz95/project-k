@@ -21,6 +21,10 @@ import {
   type LiquidityPair,
   type CloseSeries,
 } from "@/lib/liquidityPairs";
+import type { PairGenResult } from "@/lib/liquidityPairs";
+import { RealWorkerPool } from "@/lib/realWorkerPool";
+import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
+import { GroupRunButton } from "@/components/GroupRunButton";
 import { useWorkbookAdv, useBulkAdv, type AdvEntry } from "@/lib/workbookAdv";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -121,9 +125,9 @@ const fmtDays = (d: number | null): string => (d == null ? "—" : d >= 10 ? d.t
 
 // ── Pairs view config ────────────────────────────────────────────────────────
 // Names-view grouping: ADV bucket, a classification level, or none.
-type LiqClassGroup = "sector" | "industryGroup" | "industry" | "subindustry";
+type LiqClassGroup = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 type LiqGroupBy = "bucket" | LiqClassGroup | "flat";
-const LIQ_CLASS_GROUPS: LiqClassGroup[] = ["sector", "industryGroup", "industry", "subindustry"];
+const LIQ_CLASS_GROUPS: LiqClassGroup[] = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
 const isLiqGroupBy = (g: unknown): g is LiqGroupBy => g === "bucket" || g === "flat" || LIQ_CLASS_GROUPS.includes(g as LiqClassGroup);
 
 type PairLevel = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
@@ -157,15 +161,8 @@ function sanitizePairCfg(raw: any): PairCfg {
   };
 }
 
-// Per-group cap on names entering the pairing pool (largest ADV first) and on
-// rendered pairs — bounds the quadratic blow-up on the ~9.4k global universe.
-const PAIR_POOL_PER_GROUP = 25;
-const MAX_PAIRS_RENDERED_PER_GROUP = 100;
-// Group-count cap for the Pairs view — Global mode grouped at subindustry has
-// 150+ groups; unbounded that's ~45k pair objects and ~15k rendered rows.
-const PAIR_MAX_GROUPS = 60;
-// Unique symbols fetched for the correlation column (cache-only server read).
-const CORR_SYMBOL_CAP = 200;
+// /api/yahoo-prices/closes answers up to 250 symbols a call.
+const CLOSES_PAGE = 200;
 
 const fmtCorr = (c: number | null | undefined): string => (c == null ? "—" : c.toFixed(2));
 
@@ -203,8 +200,8 @@ export default function LiquidityCapacity() {
   const basketScope = useBasketScope("reit-viz:basket-scope:liquidity-capacity");
   const filteredPool = useMemo(
     () => geo.filterByGeo(applyClassFilters(basePool, classFilters, search, manualTickers))
-      // Baskets hold workbook tickers, so basket scoping only applies there.
-      .filter((t: any) => isGlobal || basketScope.inScope(t.ticker)),
+      // A basket may hold row ids or listings, so a global row matches on either.
+      .filter((t: any) => basketScope.inScope(t.ticker) || (isGlobal && !!t.fdsTicker && basketScope.inScope(t.fdsTicker))),
     [basePool, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members, isGlobal],
   );
 
@@ -297,7 +294,7 @@ export default function LiquidityCapacity() {
   // the baked snapshot supplies $ ADV, so live Yahoo is only fetched for
   // manually added symbols.
   const symbols = useMemo(
-    () => (isGlobal ? [...manualTickers] : poolMeta.map((t) => t.ticker).slice(0, 600)),
+    () => (isGlobal ? [...manualTickers] : poolMeta.map((t) => t.ticker)),
     [isGlobal, poolMeta, manualTickers],
   );
   const [refreshToken, setRefreshToken] = useState(0);
@@ -438,20 +435,17 @@ export default function LiquidityCapacity() {
   const collapsed = grpCollapse.collapsed;
   const toggleGroup = grpCollapse.toggle;
 
-  // Row budget shared by all expanded groups, allocated in render order —
-  // collapsed groups render no rows so they don't consume it. Each group's
-  // own "… N more" note covers whatever the budget trims.
-  const renderCaps = useMemo(() => {
-    const caps = new Map<string, number>();
-    let budget = MAX_RENDER_TOTAL;
+  // One list of header and name rows, paged, so every row stays reachable and the
+  // DOM stays small on the ~9.4k-name universe.
+  const nameItems = useMemo(() => {
+    const out: ({ kind: "group"; group: Group } | { kind: "row"; group: Group; row: Row })[] = [];
     for (const g of groups) {
-      if (groupBy !== "flat" && collapsed.has(g.key)) { caps.set(g.key, MAX_RENDER_PER_GROUP); continue; }
-      const cap = Math.max(0, Math.min(MAX_RENDER_PER_GROUP, budget));
-      caps.set(g.key, cap);
-      budget -= Math.min(g.rows.length, cap);
+      if (groupBy !== "flat") out.push({ kind: "group", group: g });
+      if (groupBy === "flat" || !collapsed.has(g.key)) for (const row of g.rows) out.push({ kind: "row", group: g, row });
     }
-    return caps;
+    return out;
   }, [groups, collapsed, groupBy]);
+  const namePager = usePagedRows(nameItems);
   const allCollapsed = groupBy !== "flat" && grpCollapse.allCollapsed(groups.map((g) => g.key));
   const collapseAll = useCallback(() => {
     grpCollapse.toggleAll(groups.map((g) => g.key));
@@ -466,38 +460,54 @@ export default function LiquidityCapacity() {
     [setStoredPairCfg],
   );
 
-  const pairResult = useMemo(() => {
-    if (pageView !== "pairs") return null;
-    const legs: PairLeg[] = rows.map((r) => ({
-      ticker: r.ticker,
-      display: r.display,
-      name: r.name,
-      group: r[pairCfg.level] || "—",
-      bucket: r.bucket,
-      effAdvMM: r.effAdvMM,
-      maxPosPct: r.maxPosPct,
-      maxPosMM: r.maxPosMM,
-      exitDays: r.exitDays,
-    }));
-    return buildLiquidityPairs(legs, {
-      sameBucketOnly: pairCfg.sameBucketOnly,
-      minAdvRatio: pairCfg.minAdvRatioPct / 100,
-      maxTier: Math.min(pairCfg.maxTier, Math.max(0, thresholds.length - 1)),
-      topPerGroup: PAIR_POOL_PER_GROUP,
-      maxGroups: PAIR_MAX_GROUPS,
-    });
-  }, [pageView, rows, pairCfg, thresholds.length]);
+  const pairLegs = useMemo<PairLeg[]>(() => (pageView !== "pairs" ? [] : rows.map((r) => ({
+    ticker: r.ticker,
+    display: r.display,
+    name: r.name,
+    group: r[pairCfg.level] || "—",
+    bucket: r.bucket,
+    effAdvMM: r.effAdvMM,
+    maxPosPct: r.maxPosPct,
+    maxPosMM: r.maxPosMM,
+    exitDays: r.exitDays,
+  }))), [pageView, rows, pairCfg.level]);
+  const pairOpts = useMemo(() => ({
+    sameBucketOnly: pairCfg.sameBucketOnly,
+    minAdvRatio: pairCfg.minAdvRatioPct / 100,
+    maxTier: Math.min(pairCfg.maxTier, Math.max(0, thresholds.length - 1)),
+  }), [pairCfg.sameBucketOnly, pairCfg.minAdvRatioPct, pairCfg.maxTier, thresholds.length]);
+  // Workbook pairs follow the settings live. A global run is thousands of names,
+  // so it waits for Run and works on a worker.
+  const localPairs = useMemo(() => (pageView === "pairs" && !isGlobal ? buildLiquidityPairs(pairLegs, pairOpts) : null), [pageView, isGlobal, pairLegs, pairOpts]);
+  const pairKey = useMemo(() => JSON.stringify([pairOpts, pairLegs.length, pairLegs.reduce((s, l) => s + (l.effAdvMM ?? 0), 0), pairCfg.level]), [pairOpts, pairLegs, pairCfg.level]);
+  const [globalPairs, setGlobalPairs] = useState<{ key: string; result: PairGenResult } | null>(null);
+  const [pairsRunning, setPairsRunning] = useState(false);
+  const [pairsError, setPairsError] = useState<string | null>(null);
+  const runGlobalPairs = useCallback(async () => {
+    setPairsRunning(true);
+    setPairsError(null);
+    const pool = new RealWorkerPool(() => new Worker(new URL("../workers/liquidityPairs.worker.ts", import.meta.url), { type: "module" }), 1);
+    try {
+      const result = await pool.run<PairGenResult>({ legs: pairLegs, opts: pairOpts });
+      if (result) setGlobalPairs({ key: pairKey, result });
+    } catch (e: any) {
+      setPairsError(`This run couldn't finish: ${e?.message ?? "unknown error"}. Raise the ADV ratio floor or narrow the group.`);
+    } finally {
+      pool.terminate();
+      setPairsRunning(false);
+    }
+  }, [pairLegs, pairOpts, pairKey]);
+  const pairResult = isGlobal ? (globalPairs?.key === pairKey ? globalPairs.result : null) : localPairs;
 
   // Correlation column: cache-only bulk closes read (the nightly ADV job keeps
   // the whole universe's bars warm server-side), Pearson on 63d daily returns.
   const corrSymbols = useMemo(() => {
     if (!pairResult) return [] as string[];
     const seen = new Set<string>();
-    outer: for (const g of pairResult.groups) {
-      for (const p of g.pairs.slice(0, MAX_PAIRS_RENDERED_PER_GROUP)) {
+    for (const g of pairResult.groups) {
+      for (const p of g.pairs) {
         seen.add(p.a.display.toUpperCase());
         seen.add(p.b.display.toUpperCase());
-        if (seen.size >= CORR_SYMBOL_CAP) break outer;
       }
     }
     return [...seen].sort();
@@ -507,9 +517,13 @@ export default function LiquidityCapacity() {
     enabled: pageView === "pairs" && corrSymbols.length > 0,
     staleTime: 10 * 60_000,
     queryFn: async () => {
-      const res = await apiRequest("POST", "/api/yahoo-prices/closes", { tickers: corrSymbols, days: ADV_WINDOW + 17 });
-      const json = await res.json();
-      return (json?.results ?? {}) as Record<string, CloseSeries>;
+      const out: Record<string, CloseSeries> = {};
+      for (let i = 0; i < corrSymbols.length; i += CLOSES_PAGE) {
+        const res = await apiRequest("POST", "/api/yahoo-prices/closes", { tickers: corrSymbols.slice(i, i + CLOSES_PAGE), days: ADV_WINDOW + 17 });
+        const json = await res.json();
+        Object.assign(out, json?.results ?? {});
+      }
+      return out;
     },
   });
   const pairStats = useMemo(() => {
@@ -611,6 +625,15 @@ export default function LiquidityCapacity() {
   }, [pairResult, pairSort.sortKey, pairSort.sortDir, pairAccessor, cfPairs.apply, pairFilterActive, pairStats]);
   const pairFilteredCount = useMemo(() => pairGroups.reduce((n, g) => n + g.pairs.length, 0), [pairGroups]);
   const pairCollapse = useCollapsedGroups("reit-viz:liquidity-capacity:pairs-collapsed-v1");
+  const pairItems = useMemo(() => {
+    const out: ({ kind: "group"; label: string; count: number } | { kind: "pair"; pair: LiquidityPair })[] = [];
+    for (const g of pairGroups) {
+      out.push({ kind: "group", label: g.label, count: g.pairs.length });
+      if (!pairCollapse.isCollapsed(g.label)) for (const pair of g.pairs) out.push({ kind: "pair", pair });
+    }
+    return out;
+  }, [pairGroups, pairCollapse.isCollapsed]);
+  const pairPager = usePagedRows(pairItems);
 
   const exportPairsCsv = useCallback(() => {
     if (!pairResult || pairResult.totalPairs === 0) return;
@@ -723,7 +746,7 @@ export default function LiquidityCapacity() {
             extraFilters={geo.geoFilterUI}
             allowUnknownTickers
           >
-            {!isGlobal && <BasketScopeSelect scope={basketScope} />}
+            <BasketScopeSelect scope={basketScope} />
           </ClassificationFiltersWithSource>
         </div>
 
@@ -897,9 +920,12 @@ export default function LiquidityCapacity() {
             </div>
             <div className="text-[10px] text-muted-foreground pb-1">
               Legs pair within a {visibleLevelsOf(PAIR_LEVELS, "value", () => true).find((l) => l.value === pairCfg.level)?.label.toLowerCase()}; pair size = the smaller leg's capacity, exit = the slower leg.
-              {(pairResult?.cappedNames ?? 0) > 0 && <span className="text-amber-400"> Pool capped at {PAIR_POOL_PER_GROUP} names/group by ADV ({pairResult!.cappedNames} skipped).</span>}
-              {(pairResult?.cappedGroups ?? 0) > 0 && <span className="text-amber-400" data-testid="liqcap-pairs-group-cap"> Showing top {PAIR_MAX_GROUPS} groups by pool ADV ({pairResult!.cappedGroups} more hidden — narrow filters or group coarser).</span>}
             </div>
+            {isGlobal && (
+              <div className="pb-0.5">
+                <GroupRunButton count={rows.length} running={pairsRunning} onRun={runGlobalPairs} testId="liqcap-pairs-run" />
+              </div>
+            )}
           </div>
         )}
 
@@ -935,10 +961,6 @@ export default function LiquidityCapacity() {
         {!isGlobal && loading && rows.every((r) => r.bucket === -1) && (
           <div className="text-[10px] text-muted-foreground">Computing {ADV_WINDOW}-day ADV for {symbols.length} names… (first run is cold; daily reloads are instant)</div>
         )}
-        {!isGlobal && poolMeta.length > 600 && (
-          <div className="text-[10px] text-amber-400">Pool capped at 600 names per ADV request — narrow the filters.</div>
-        )}
-
         {/* Bucketed table */}
         {pageView === "names" && (
         <div className="border border-border rounded">
@@ -987,13 +1009,12 @@ export default function LiquidityCapacity() {
                   </tr>
                 </thead>
                 <tbody>
-                  {groups.map((g) => (
-                    <GroupRows key={g.key} group={g} groupBy={groupBy} colCount={colCount} bucketName={bucketName} isGlobal={isGlobal}
-                      isCollapsed={collapsed.has(g.key)} onToggle={toggleGroup}
-                      renderCap={renderCaps.get(g.key) ?? MAX_RENDER_PER_GROUP} />
-                  ))}
+                  {namePager.shown.map((item) => item.kind === "group"
+                    ? <GroupHeaderRow key={item.group.key} group={item.group} colCount={colCount} isCollapsed={collapsed.has(item.group.key)} onToggle={toggleGroup} />
+                    : <NameRow key={`${item.group.key}|${item.row.ticker}`} row={item.row} groupBy={groupBy} bucketName={bucketName} isGlobal={isGlobal} />)}
                 </tbody>
               </table>
+              <PagedRowsBar pager={namePager} testId="liqcap-names-pager" />
             </div>
           )}
         </div>
@@ -1021,7 +1042,13 @@ export default function LiquidityCapacity() {
             </button>
           </div>
           <ColumnFilterBar cf={cfPairs} shown={pairFilteredCount} total={pairBaseRows.length} className="px-2 py-1 border-b border-border bg-card/30" />
-          {(pairResult?.groups.length ?? 0) === 0 ? (
+          {pairsError ? (
+            <div className="p-3 text-[11px] text-rose-400" data-testid="liqcap-pairs-error">{pairsError}</div>
+          ) : isGlobal && !pairResult ? (
+            <div className="p-3 text-[11px] text-muted-foreground" data-testid="liqcap-pairs-idle">
+              {pairsRunning ? `Pairing ${rows.length.toLocaleString()} names…` : `Press Run to pair these ${rows.length.toLocaleString()} names.`}
+            </div>
+          ) : (pairResult?.groups.length ?? 0) === 0 ? (
             <div className="p-3 text-[11px] text-muted-foreground">
               No pairs at these settings — loosen the ADV ratio floor, allow cross-bucket pairs, or widen the classification level.
             </div>
@@ -1043,12 +1070,12 @@ export default function LiquidityCapacity() {
                   </tr>
                 </thead>
                 <tbody>
-                  {pairGroups.map((g) => (
-                    <PairGroupRows key={g.label} label={g.label} pairs={g.pairs} stats={pairStats} bucketName={bucketName}
-                      isCollapsed={pairCollapse.isCollapsed(g.label)} onToggle={pairCollapse.toggle} />
-                  ))}
+                  {pairPager.shown.map((item) => item.kind === "group"
+                    ? <PairGroupHeader key={`g|${item.label}`} label={item.label} count={item.count} isCollapsed={pairCollapse.isCollapsed(item.label)} onToggle={pairCollapse.toggle} />
+                    : <PairRow key={item.pair.key} p={item.pair} stats={pairStats} bucketName={bucketName} />)}
                 </tbody>
               </table>
+              <PagedRowsBar pager={pairPager} testId="liqcap-pairs-pager" />
             </div>
           )}
         </div>
@@ -1064,33 +1091,29 @@ export default function LiquidityCapacity() {
   );
 }
 
-// Render cap per group so the ~9.4k-name global universe stays responsive; the
-// summary counts and CSV always cover the full filtered set.
-const MAX_RENDER_PER_GROUP = 400;
-// Total row budget across all expanded groups — Global mode can put ~9.4k
-// rows in scope, and per-group caps alone still let the DOM balloon.
-const MAX_RENDER_TOTAL = 1500;
-
-function PairGroupRows({ label, pairs, stats, bucketName, isCollapsed, onToggle }: {
+function PairGroupHeader({ label, count, isCollapsed, onToggle }: {
   label: string;
-  pairs: LiquidityPair[];
-  stats: Map<string, { corr: number | null; z: number | null; asOf: string | null; stale: boolean }>;
-  bucketName: (b: number) => string;
+  count: number;
   isCollapsed: boolean;
   onToggle: (key: string) => void;
 }) {
-  const shown = pairs.length > MAX_PAIRS_RENDERED_PER_GROUP ? pairs.slice(0, MAX_PAIRS_RENDERED_PER_GROUP) : pairs;
   return (
-    <>
-      <tr className="border-t border-border bg-card/60 cursor-pointer select-none hover:bg-card/80"
-        onClick={() => onToggle(label)} data-testid={`liqcap-pairgroup-${label}`}>
-        <td colSpan={10} className="px-2 py-1 font-bold text-[11px]">
-          <span className="inline-block w-3 text-muted-foreground">{isCollapsed ? "▸" : "▾"}</span>
-          {label}
-          <span className="ml-2 font-normal text-[10px] text-muted-foreground">· {pairs.length} pair{pairs.length === 1 ? "" : "s"}</span>
-        </td>
-      </tr>
-      {!isCollapsed && shown.map((p) => {
+    <tr className="border-t border-border bg-card/60 cursor-pointer select-none hover:bg-card/80"
+      onClick={() => onToggle(label)} data-testid={`liqcap-pairgroup-${label}`}>
+      <td colSpan={10} className="px-2 py-1 font-bold text-[11px]">
+        <span className="inline-block w-3 text-muted-foreground">{isCollapsed ? "▸" : "▾"}</span>
+        {label}
+        <span className="ml-2 font-normal text-[10px] text-muted-foreground">· {count} pair{count === 1 ? "" : "s"}</span>
+      </td>
+    </tr>
+  );
+}
+
+function PairRow({ p, stats, bucketName }: {
+  p: LiquidityPair;
+  stats: Map<string, { corr: number | null; z: number | null; asOf: string | null; stale: boolean }>;
+  bucketName: (b: number) => string;
+}) {
         const st = stats.get(p.key);
         const corr = st?.corr;
         const z = st?.z;
@@ -1123,45 +1146,35 @@ function PairGroupRows({ label, pairs, stats, bucketName, isCollapsed, onToggle 
             <td className="px-2 py-1 text-right">{fmtDays(p.pairExitDays)}</td>
           </tr>
         );
-      })}
-      {!isCollapsed && shown.length < pairs.length && (
-        <tr className="border-t border-border">
-          <td colSpan={10} className="px-2 py-1 text-[10px] text-muted-foreground italic" data-testid={`liqcap-pairs-truncated-${label}`}>
-            … {(pairs.length - shown.length).toLocaleString()} more — tighten the filters or export the CSV for the full list.
-          </td>
-        </tr>
-      )}
-    </>
+}
+
+function GroupHeaderRow({ group, colCount, isCollapsed, onToggle }: {
+  group: { key: string; label: string; sublabel?: string; rows: Row[] };
+  colCount: number;
+  isCollapsed: boolean;
+  onToggle: (key: string) => void;
+}) {
+  return (
+    <tr className="border-t border-border bg-card/60 cursor-pointer select-none hover:bg-card/80" data-testid={`liqcap-group-${group.key}`}
+      onClick={() => onToggle(group.key)}>
+      <td colSpan={colCount} className="px-2 py-1 font-bold text-[11px]">
+        <span className="inline-block w-3 text-muted-foreground">{isCollapsed ? "▸" : "▾"}</span>
+        {group.label}
+        {group.sublabel && <span className="ml-2 font-normal text-[10px] text-muted-foreground">{group.sublabel}</span>}
+        <span className="ml-2 font-normal text-[10px] text-muted-foreground">· {group.rows.length} name{group.rows.length === 1 ? "" : "s"}</span>
+      </td>
+    </tr>
   );
 }
 
-function GroupRows({ group, groupBy, colCount, bucketName, isGlobal, isCollapsed, onToggle, renderCap }: {
-  group: { key: string; label: string; sublabel?: string; rows: Row[] };
+function NameRow({ row, groupBy, bucketName, isGlobal }: {
+  row: Row;
   groupBy: LiqGroupBy;
-  colCount: number;
   bucketName: (b: number) => string;
   isGlobal: boolean;
-  isCollapsed: boolean;
-  onToggle: (key: string) => void;
-  renderCap: number;
 }) {
-  const cap = Math.min(MAX_RENDER_PER_GROUP, renderCap);
-  const shown = group.rows.length > cap ? group.rows.slice(0, cap) : group.rows;
   return (
-    <>
-      {groupBy !== "flat" && (
-        <tr className="border-t border-border bg-card/60 cursor-pointer select-none hover:bg-card/80" data-testid={`liqcap-group-${group.key}`}
-          onClick={() => onToggle(group.key)}>
-          <td colSpan={colCount} className="px-2 py-1 font-bold text-[11px]">
-            <span className="inline-block w-3 text-muted-foreground">{isCollapsed ? "▸" : "▾"}</span>
-            {group.label}
-            {group.sublabel && <span className="ml-2 font-normal text-[10px] text-muted-foreground">{group.sublabel}</span>}
-            <span className="ml-2 font-normal text-[10px] text-muted-foreground">· {group.rows.length} name{group.rows.length === 1 ? "" : "s"}</span>
-          </td>
-        </tr>
-      )}
-      {(groupBy === "flat" || !isCollapsed) && shown.map((row) => (
-        <tr key={row.ticker} className="border-t border-border hover:bg-card/40" data-testid={`liqcap-row-${row.ticker}`}>
+        <tr className="border-t border-border hover:bg-card/40" data-testid={`liqcap-row-${row.ticker}`}>
           <td className="px-2 py-1 font-bold">
             <button onClick={() => navigateToTicker(row.ticker.toUpperCase())} className="hover:text-primary hover:underline" title="Open in Charts">
               {row.display}
@@ -1180,14 +1193,5 @@ function GroupRows({ group, groupBy, colCount, bucketName, isGlobal, isCollapsed
           <td className="px-2 py-1 text-right text-muted-foreground">{fmtUsdMM(row.maxPosMM)}</td>
           <td className="px-2 py-1 text-right">{fmtDays(row.exitDays)}</td>
         </tr>
-      ))}
-      {(groupBy === "flat" || !isCollapsed) && shown.length < group.rows.length && (
-        <tr className="border-t border-border">
-          <td colSpan={colCount} className="px-2 py-1 text-[10px] text-muted-foreground italic" data-testid={`liqcap-truncated-${group.key}`}>
-            … {(group.rows.length - shown.length).toLocaleString()} more — narrow the filters or export the CSV for the full list.
-          </td>
-        </tr>
-      )}
-    </>
   );
 }
