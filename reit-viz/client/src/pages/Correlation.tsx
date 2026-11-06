@@ -96,6 +96,13 @@ import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn, type ColumnFilters, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { fetchGroupMatrix, type GroupMatrixData } from "@/lib/correlationEngine";
+import type { DataPoint } from "@/lib/macroStatic";
+import { GroupMatrixView } from "@/components/GroupMatrixView";
+import { VirtualRows } from "@/components/VirtualRows";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { hasScopeFilters, scopeLabel } from "@/lib/groupScope";
 import { CORR_PARTS, corrHint } from "@/lib/hints/correlation";
 import { getHint, type Hint } from "@/lib/hints/types";
 
@@ -161,7 +168,8 @@ interface MatrixResult {
   mode: string;
 }
 
-// Max series in the universe matrix — mirrors Heatmap's MATRIX_CAP. The N×N
+// Past this many series the labelled table stops being readable and the group
+// view takes over. Nothing is dropped. Was: Max series in the universe matrix — mirrors Heatmap's MATRIX_CAP. The N×N
 // table plus the O(n²) stat panels must stay bounded or the tab hard-locks.
 const UNI_MATRIX_CAP = 80;
 
@@ -3307,10 +3315,21 @@ export default function Correlation() {
   const [uniTransform, setUniTransform] = useState<LegTransform | null>(null);
   const [uniLag, setUniLag] = useState("0");
   const uniLagNum = Math.max(-250, Math.min(250, Math.round(parseInt(uniLag) || 0)));
-  // Local scope filters for the Universe correlation tab (classification + geo)
-  const [uniClassFilters, setUniClassFilters] = useState<ClassFilters>(() => emptyClassFilters());
-  const [uniNations, setUniNations] = useState<Set<string>>(new Set());
-  const [uniExchanges, setUniExchanges] = useState<Set<string>>(new Set());
+  // Local scope for the Universe correlation tab: the app's universe filter
+  // narrows the workbook; the group scope adds source, levels, geography and
+  // typed names (docs/group-scope-plan.md).
+  const { data: tickers = [] } = useQuery<TickerMeta[]>({ queryKey: ["tickers-list"], queryFn: async () => {
+    const { getTickers } = await import("@/lib/dataService");
+    return getTickers();
+  } });
+  const uniBaseList = useMemo(
+    () => ((isFiltered && universeTickers ? filteredTickersList : tickers) as any[]),
+    [universeTickers, isFiltered, filteredTickersList, tickers]
+  );
+  const uniGroup = useGroupScope(uniBaseList, "uni-corr");
+  const uniFilteredList = uniGroup.members;
+  const uniLocalFiltersActive = hasScopeFilters(uniGroup.selection);
+  const [uniFreq, setUniFreq] = useState<"daily" | "weekly">("daily");
 
   // Effective lookback (supports the "custom" option)
   const uniWindowEff = uniWindow === "custom"
@@ -3346,14 +3365,18 @@ export default function Correlation() {
     uniScope,
     uniTransform,
     uniLag,
-    uniClassFilters: serializeClassFilters(uniClassFilters),
-    uniNations: Array.from(uniNations),
-    uniExchanges: Array.from(uniExchanges),
+    uniClassFilters: serializeClassFilters(uniGroup.filters),
+    uniNations: Array.from(uniGroup.nations),
+    uniExchanges: Array.from(uniGroup.exchanges),
+    uniSource: uniGroup.source,
+    uniManual: Array.from(uniGroup.manual),
+    uniLimit: uniGroup.limit,
+    uniFreq,
     corrBasketId,
     sidebarCollapsed,
     sidebarWidth,
     dislocIndicators: dislocIndicatorsWs,
-  }), [activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniClassFilters, uniNations, uniExchanges, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
+  }), [activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniGroup.filters, uniGroup.nations, uniGroup.exchanges, uniGroup.source, uniGroup.manual, uniGroup.limit, uniFreq, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
 
   const pinFromDriver = useCallback((a: string, b: string, window: number) => {
     setSpecA(a);
@@ -3572,9 +3595,8 @@ export default function Correlation() {
     if (state.uniScope === "universe" || state.uniScope === "basket" || state.uniScope === "custom") setUniScope(state.uniScope);
     if (state.uniTransform !== undefined) setUniTransform(sanitizeTransform(state.uniTransform));
     if (typeof state.uniLag === "string") setUniLag(state.uniLag);
-    if (state.uniClassFilters !== undefined) setUniClassFilters(deserializeClassFilters(state.uniClassFilters));
-    if (Array.isArray(state.uniNations)) setUniNations(new Set(state.uniNations));
-    if (Array.isArray(state.uniExchanges)) setUniExchanges(new Set(state.uniExchanges));
+    uniGroup.hydrate({ source: state.uniSource, filters: state.uniClassFilters, nations: state.uniNations, exchanges: state.uniExchanges, manual: state.uniManual, limit: state.uniLimit });
+    if (state.uniFreq === "daily" || state.uniFreq === "weekly") setUniFreq(state.uniFreq);
     if (state.corrBasketId !== undefined) setCorrBasketId(state.corrBasketId);
     // Layout + Dislocation panel prefs (also localStorage-backed; their effects
     // / the panel write the restored values back).
@@ -3596,78 +3618,8 @@ export default function Correlation() {
     resultFields: ["specA", "specB", "matrixSpecs"],
   });
 
-  // Fetch tickers + macro catalog
-  const { data: tickers = [] } = useQuery<TickerMeta[]>({ queryKey: ["tickers-list"], queryFn: async () => {
-    const { getTickers } = await import("@/lib/dataService");
-    return getTickers();
-  } });
+  // Macro catalog
   const { data: macroCatalog = [] } = useQuery<MacroSeriesMeta[]>({ queryKey: ["macro-catalog"], queryFn: fetchMacroCatalog });
-
-  // Base list from the global universe (respects the Universe page's filter),
-  // then narrowed further by this tab's local classification/geo chips.
-  const uniBaseList = useMemo(
-    () => ((isFiltered && universeTickers ? filteredTickersList : tickers) as any[]),
-    [universeTickers, isFiltered, filteredTickersList, tickers]
-  );
-
-  const uniClassOptions = useMemo(() => {
-    const opts: Record<string, Set<string>> = {};
-    for (const f of CLASS_FIELDS) opts[f.key] = new Set();
-    for (const t of uniBaseList) {
-      for (const f of CLASS_FIELDS) {
-        const v = t[f.key];
-        if (v) opts[f.key].add(v);
-      }
-    }
-    const out: Record<string, string[]> = {};
-    for (const f of CLASS_FIELDS) out[f.key] = [...opts[f.key]].sort();
-    return out;
-  }, [uniBaseList]);
-
-  const uniGeoOptions = useMemo(() => {
-    const nations = new Set<string>();
-    const exchanges = new Set<string>();
-    for (const t of uniBaseList) {
-      const n = nationOf(t.ticker);
-      if (n) nations.add(n);
-      const x = exchangeOf(t.ticker);
-      if (x) exchanges.add(x);
-    }
-    return {
-      nations: [...nations].sort((a, b) => a.localeCompare(b)),
-      exchanges: [...exchanges].sort((a, b) => a.localeCompare(b)),
-    };
-  }, [uniBaseList, nationOf, exchangeOf]);
-
-  const uniFilteredList = useMemo(() => {
-    let out = uniBaseList;
-    for (const f of CLASS_FIELDS) {
-      const sel = uniClassFilters[f.key];
-      if (sel && sel.size > 0) out = out.filter((t) => sel.has(t[f.key]));
-    }
-    if (uniNations.size > 0) {
-      out = out.filter((t) => {
-        const n = nationOf(t.ticker);
-        return n != null && uniNations.has(n);
-      });
-    }
-    if (uniExchanges.size > 0) {
-      out = out.filter((t) => {
-        const x = exchangeOf(t.ticker);
-        return x != null && uniExchanges.has(x);
-      });
-    }
-    return out;
-  }, [uniBaseList, uniClassFilters, uniNations, uniExchanges, nationOf, exchangeOf]);
-
-  const uniLocalFiltersActive =
-    Object.values(uniClassFilters).some((s) => s.size > 0) || uniNations.size > 0 || uniExchanges.size > 0;
-
-  const clearUniLocalFilters = useCallback(() => {
-    setUniClassFilters(emptyClassFilters());
-    setUniNations(new Set());
-    setUniExchanges(new Set());
-  }, []);
 
   // Specs for the Universe matrix — universe scope (with local filters) or a
   // basket's members (the former Basket tab).
@@ -3680,14 +3632,19 @@ export default function Correlation() {
     if (uniScope === "basket") {
       return (uniScopeBasket?.tickers ?? []).map((t) => `${t}:${uniMetric}`);
     }
-    return uniFilteredList.map((t) => `${t.ticker}:${uniMetric}`);
+    // Price-only names go by their listing, which every loader and link accepts.
+    return uniFilteredList.map((t) => (t.inWorkbook ? `${t.ticker}:${uniMetric}` : `${scopeLabel(t)}:close`));
   }, [uniScope, uniScopeBasket, uniFilteredList, uniMetric, matrixSpecs]);
-  // An uncapped universe (~500 names) means a 500×500 DOM table plus O(n²)
-  // stats in one synchronous commit — enough to lock the tab for minutes.
-  const universeSpecs = useMemo(
-    () => (universeSpecsAll.length > UNI_MATRIX_CAP ? universeSpecsAll.slice(0, UNI_MATRIX_CAP) : universeSpecsAll),
-    [universeSpecsAll]
-  );
+  const universeSpecs = universeSpecsAll;
+  // A plain spec for a name the workbook doesn't hold loads from Yahoo.
+  const workbookSet = useMemo(() => new Set(tickers.map((t) => t.ticker.toUpperCase())), [tickers]);
+  const isPriceSpec = useCallback((s: string) => {
+    if (s.startsWith("MACRO:") || isBasketSpec(s)) return false;
+    return !workbookSet.has(s.split(":")[0].toUpperCase());
+  }, [workbookSet]);
+  // Group runs: past the table's size, any Yahoo name, or weekly bars. Everything
+  // else stays on the old path, so workbook numbers can't move.
+  const groupRun = universeSpecs.length > UNI_MATRIX_CAP || uniFreq === "weekly" || universeSpecs.some(isPriceSpec);
 
   // BASKET:<id> legs: cache-key signature (so editing a basket's members
   // refetches) + resolver producing the weighted aggregate close as the
@@ -3768,8 +3725,41 @@ export default function Correlation() {
       const overrides = Object.fromEntries(entries.filter(([, v]) => v != null)) as Record<string, { time: string; value: number }[]>;
       return fetchMatrixCorrelation(universeSpecs, uniMode, uniWindowEff, { transform: uniTransform, lagBars: uniLagNum, overrides });
     },
-    enabled: activeTab === "matrix" && universeSpecs.length >= 2,
+    enabled: activeTab === "matrix" && universeSpecs.length >= 2 && !groupRun,
   });
+
+  // A group run waits for Run: choosing Global alone would otherwise start a
+  // 9,414-name job on one click, and every chip click would restart it.
+  const groupKey = JSON.stringify([universeSpecs.map(basketLegSig), uniMode, uniWindowEff, uniLegKey, uniFreq]);
+  const [groupRanKey, setGroupRanKey] = useState("");
+  const [groupProgress, setGroupProgress] = useState<{ phase: string; done: number; total: number } | null>(null);
+  const groupQuery = useQuery<GroupMatrixData>({
+    queryKey: ["correlation-group-matrix", groupRanKey],
+    queryFn: async () => {
+      setGroupProgress(null);
+      const ids: { id: string; label: string }[] = [];
+      const given: { label: string; points: DataPoint[] }[] = [];
+      const needs = universeSpecs.filter((s) => {
+        if (isPriceSpec(s) && /:(close)?$/.test(s)) { ids.push({ id: s.split(":")[0], label: s }); return false; }
+        return true;
+      });
+      let next = 0;
+      await Promise.all(Array.from({ length: 6 }, async () => {
+        while (next < needs.length) {
+          const s = needs[next++];
+          const points = (await resolveBasketLeg(s)) ?? (await resolveSeriesDataStatic(s).catch(() => [] as DataPoint[]));
+          if (points.length) given.push({ label: s, points });
+        }
+      }));
+      return fetchGroupMatrix(ids, given, universeSpecs, uniMode, Number(uniWindowEff), { transform: uniTransform, lagBars: uniLagNum, freq: uniFreq, onProgress: setGroupProgress });
+    },
+    enabled: activeTab === "matrix" && groupRun && groupRanKey !== "" && groupRanKey === groupKey,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    structuralSharing: false,
+  });
+  const groupReady = groupRanKey === groupKey && !!groupQuery.data;
 
   // CSV export for pairwise rolling
   const exportPairwiseCSV = useCallback(() => {
@@ -3787,6 +3777,21 @@ export default function Correlation() {
 
   // CSV export for universe matrix
   const exportUniMatrixCSV = useCallback(() => {
+    if (groupRun) {
+      const g = groupQuery.data;
+      if (!g) return;
+      const n = g.labels.length;
+      const parts: string[] = [`,${g.labels.map(formatSpec).join(",")}\n`];
+      for (let i = 0; i < n; i++) {
+        const row = Array.from(g.flat.subarray(i * n, (i + 1) * n), (v) => (v === v ? v.toFixed(4) : ""));
+        parts.push(`${formatSpec(g.labels[i])},${row.join(",")}\n`);
+      }
+      const url = URL.createObjectURL(new Blob(parts, { type: "text/csv" }));
+      const a = document.createElement("a"); a.href = url;
+      a.download = "group_correlation_matrix.csv";
+      a.click(); URL.revokeObjectURL(url);
+      return;
+    }
     if (!uniMatrixData) return;
     const labels = uniMatrixData.labels.map(formatSpec);
     const header = `,${labels.join(",")}`;
@@ -3799,7 +3804,7 @@ export default function Correlation() {
     const a = document.createElement("a"); a.href = url;
     a.download = `universe_correlation_matrix.csv`;
     a.click(); URL.revokeObjectURL(url);
-  }, [uniMatrixData]);
+  }, [uniMatrixData, groupRun, groupQuery.data]);
 
   const addMatrixSpec = useCallback((spec: string) => {
     if (spec && !matrixSpecs.includes(spec)) {
@@ -4358,9 +4363,23 @@ export default function Correlation() {
               <div className="text-sm font-mono font-bold text-primary" data-testid="uni-corr-count">
                 {universeSpecs.length} {uniScope === "custom" ? "series" : "tickers"}
               </div>
-              {universeSpecsAll.length > UNI_MATRIX_CAP && (
-                <div className="text-[10px] text-yellow-400" data-testid="uni-corr-cap-note">
-                  Showing first {UNI_MATRIX_CAP} of {universeSpecsAll.length} — narrow scope via filters or a basket.
+              {groupRun && (
+                <div className="space-y-1 pt-1">
+                  <div className="flex gap-0.5">
+                    {(["daily", "weekly"] as const).map((f) => (
+                      <Hinted key={f} id="uni-corr-freq" className="flex-1"><button
+                        onClick={() => setUniFreq(f)}
+                        className={`w-full px-2 py-0.5 text-[10px] font-mono rounded border ${uniFreq === f ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}
+                        data-testid={`uni-corr-freq-${f}`}
+                      >
+                        {f === "daily" ? "Daily" : "Weekly"}
+                      </button></Hinted>
+                    ))}
+                  </div>
+                  <Hinted id="uni-corr-run" className="w-full"><Button size="sm" className="w-full h-7 text-xs" disabled={universeSpecs.length < 2 || groupQuery.isFetching}
+                    onClick={() => setGroupRanKey(groupKey)} data-testid="uni-corr-run">
+                    {groupQuery.isFetching ? "Running…" : `Run ${universeSpecs.length.toLocaleString()} names`}
+                  </Button></Hinted>
                 </div>
               )}
               <div className="text-[10px] text-muted-foreground">
@@ -4369,56 +4388,15 @@ export default function Correlation() {
                   : uniScope === "basket"
                     ? (uniScopeBasket ? uniScopeBasket.name : "Pick a basket above")
                     : uniLocalFiltersActive
-                      ? `Filtered here from ${uniBaseList.length}`
+                      ? `Filtered here from ${uniGroup.pool.length.toLocaleString()}`
                       : isFiltered
                         ? `Universe filter: ${filteredCount} of ${totalCount}`
                         : "All tickers (no filter)"}
               </div>
             </div>
 
-            {/* Scope filters — 6 classification levels + Country + Exchange */}
-            {uniScope === "universe" && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Filters</div>
-                {uniLocalFiltersActive && (
-                  <Hinted id="uni-corr-filter-clear"><button
-                    onClick={clearUniLocalFilters}
-                    className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-destructive"
-                    data-testid="uni-corr-filter-clear"
-                  >
-                    <X className="w-2.5 h-2.5" /> Clear
-                  </button></Hinted>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {visibleLevelsOf(CLASS_FIELDS).map(f => (
-                  <FilterDropdown
-                    key={f.key}
-                    label={f.label}
-                    options={uniClassOptions[f.key] || []}
-                    selected={uniClassFilters[f.key] || new Set()}
-                    onChange={(next) => setUniClassFilters({ ...uniClassFilters, [f.key]: next })}
-                    testId={`uni-corr-filter-${f.key}`}
-                  />
-                ))}
-                <FilterDropdown
-                  label="Country"
-                  options={uniGeoOptions.nations}
-                  selected={uniNations}
-                  onChange={setUniNations}
-                  testId="uni-corr-filter-nation"
-                />
-                <FilterDropdown
-                  label="Exchange"
-                  options={uniGeoOptions.exchanges}
-                  selected={uniExchanges}
-                  onChange={setUniExchanges}
-                  testId="uni-corr-filter-exchange"
-                />
-              </div>
-            </div>
-            )}
+            {/* Source, classification levels, geography, typed names */}
+            {uniScope === "universe" && <GroupScopeControl scope={uniGroup} pairs dailySessions={uniFreq === "daily"} />}
 
             {uniScope !== "custom" && (
             <div className="space-y-1">
@@ -4501,22 +4479,25 @@ export default function Correlation() {
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
                 Tickers ({universeSpecs.length})
               </div>
-              <div className="space-y-0 max-h-[300px] overflow-y-auto border border-border/20 rounded">
-                {(uniScope === "basket"
+              <VirtualRows
+                className="border border-border/20 rounded"
+                height={300}
+                rowHeight={20}
+                items={(uniScope === "basket"
                   ? (uniScopeBasket?.tickers ?? []).map((sym) => ({ ticker: sym, name: tickers.find((x) => x.ticker === sym)?.name ?? "" }))
-                  : uniFilteredList
-                ).map((t: any) => (
-                  <div key={t.ticker} className="flex items-baseline gap-1.5 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground hover:bg-accent/30 border-b border-border/10 last:border-b-0">
-                    <span className="font-bold text-foreground/80">{t.ticker}</span>
+                  : uniFilteredList) as any[]}
+                renderRow={(t: any) => (
+                  <div className="flex items-baseline gap-1.5 px-1.5 h-full text-[10px] font-mono text-muted-foreground hover:bg-accent/30 border-b border-border/10 overflow-hidden whitespace-nowrap">
+                    <span className="font-bold text-foreground/80">{scopeLabel(t)}</span>
                     <span className="truncate text-[9px] text-muted-foreground/60">{t.name}</span>
                   </div>
-                ))}
-              </div>
+                )}
+              />
             </div>
             )}
 
             <Hinted id="uni-export-csv" className="w-full"><Button variant="outline" size="sm" className="w-full h-7 text-xs gap-1.5"
-              onClick={exportUniMatrixCSV} disabled={!uniMatrixData} data-testid="uni-export-csv">
+              onClick={exportUniMatrixCSV} disabled={groupRun ? !groupReady : !uniMatrixData} data-testid="uni-export-csv">
               <Download className="w-3 h-3" /> Export CSV
             </Button></Hinted>
           </div>
@@ -4529,7 +4510,7 @@ export default function Correlation() {
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
         {activeTab === "dislocations" ? (
           <DislocationScanPanel
-            universeMeta={uniBaseList as any}
+            universeMeta={uniGroup.pool as any}
             allMeta={tickers as any}
             baskets={baskets}
             nationOf={nationOf}
@@ -4563,6 +4544,27 @@ export default function Correlation() {
             transformB={corrTransformB}
             timeRange={corrTimeRange}
             onTimeRangeChange={setCorrTimeRange}
+          />
+        ) : activeTab === "matrix" && groupRun ? (
+          <GroupMatrixView
+            data={groupQuery.data}
+            loading={groupQuery.isFetching}
+            progress={groupProgress}
+            error={groupQuery.error ? `This run couldn't finish: ${(groupQuery.error as Error).message}. Narrow the group or set a Top N.` : null}
+            ready={groupReady}
+            count={universeSpecs.length}
+            weekly={uniFreq === "weekly"}
+            onPair={(a, b) => navigateToPairs(a.split(":")[0], b.split(":")[0], "close")}
+            table={(rows, pRows) => {
+              const g = groupQuery.data!;
+              const shown = g.labels.map((l) => (l.startsWith("MACRO:") ? l.slice(6) : l.replace(/:close$/, "")));
+              return <HeatmapMatrix matrix={rows} labels={shown} pValues={pRows} lagApplied={!!uniLagNum} fullLabels={g.labels} />;
+            }}
+            clusters={(rows) => {
+              const g = groupQuery.data!;
+              const shown = g.labels.map((l) => (l.startsWith("MACRO:") ? l.slice(6) : l.replace(/:close$/, "")));
+              return <HrpPanel labels={g.labels} displayLabels={shown} matrix={rows} />;
+            }}
           />
         ) : activeTab === "matrix" ? (
           <UniverseMatrixView

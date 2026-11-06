@@ -21,6 +21,9 @@ import {
 } from "./corrMatrixMath";
 import type { LegTransform } from "./corrMatrixMath";
 import { createSweepPool } from "./sweepPool";
+import { computeGroupMatrix, type GroupMatrixResult, type GroupSeries } from "./groupMatrix";
+import { loadBars, sinceForWindow } from "./yahooBars";
+import { yieldMain } from "./yieldMain";
 export { applyLegTransform } from "./corrMatrixMath";
 export type { LegTransform } from "./corrMatrixMath";
 
@@ -779,6 +782,57 @@ export async function fetchPairwiseCorrelation(
     `/api/correlation/pairwise?a=${encodeURIComponent(specA)}&b=${encodeURIComponent(specB)}&window=${window}&mode=${mode}${extra}&freq=${opts.freq ?? "daily"}${lag}`
   );
   return resp.json();
+}
+
+export type GroupMatrixData = GroupMatrixResult & { missing: string[]; stale: string[] };
+
+/** A group run: mixed sources, any size (docs/group-scope-plan.md §2.6). Names
+ *  in `given` are already resolved; the rest load inside the worker. */
+export async function fetchGroupMatrix(
+  ids: { id: string; label: string }[],
+  given: { label: string; points: DataPoint[] }[],
+  labels: string[],
+  mode: string,
+  window: number,
+  opts: MatrixOpts & { freq?: "daily" | "weekly"; onProgress?: (m: { phase: string; done: number; total: number }) => void } = {},
+): Promise<GroupMatrixData> {
+  const { transform = null, lagBars = 0, onProgress, freq = "daily" } = opts;
+  const pool = createSweepPool(() =>
+    new Worker(new URL("../workers/corrMath.worker.ts", import.meta.url), { type: "module" }), 1);
+  const since = sinceForWindow(freq === "weekly" ? window * 5 : window, freq === "weekly" ? lagBars * 5 : lagBars);
+  try {
+    const out = await pool.run<GroupMatrixData>(
+      { type: "groupMatrix", ids, given, labels, mode, window, transform, lagBars, origin: self.location.origin, since, freq },
+      async () => {
+        // No worker: same kernel here, slower but correct.
+        const byLabel = new Map<string, GroupSeries>();
+        for (const g of given) {
+          const pts = transform ? applyLegTransform(g.points, transform) : g.points;
+          byLabel.set(g.label, { label: g.label, dates: pts.map((p) => p.time), values: pts.map((p) => p.value) });
+        }
+        const report = await loadBars(ids.map((x) => x.id), {
+          since, fields: ["adjCloses"],
+          onChunk: (rows) => {
+            for (const x of ids) {
+              const r = rows[x.id.toUpperCase()];
+              if (!r || byLabel.has(x.label)) continue;
+              const pts = r.dates.map((d, i) => ({ time: d, value: (r.adjCloses ?? [])[i] }));
+              const tp = transform ? applyLegTransform(pts, transform) : pts;
+              byLabel.set(x.label, { label: x.label, dates: tp.map((p) => p.time), values: tp.map((p) => p.value) });
+            }
+          },
+        });
+        const series = labels.map((l) => byLabel.get(l)).filter(Boolean) as GroupSeries[];
+        const r = await computeGroupMatrix(series, { mode, window, lagBars, freq, onRow: () => yieldMain() });
+        return { ...r, missing: report.missing, stale: report.stale };
+      },
+      (m) => onProgress?.(m),
+    );
+    if (!out) throw new Error("Group correlation returned nothing");
+    return out;
+  } finally {
+    pool.terminate();
+  }
 }
 
 export async function fetchMatrixCorrelation(

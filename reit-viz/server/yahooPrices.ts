@@ -341,6 +341,26 @@ export async function fetchYahooPrices(
   return data;
 }
 
+// Live Yahoo requests from page traffic go through one queue, so a cold group of
+// several hundred names is a steady trickle rather than a burst. Cache hits
+// never wait; the nightly job paces itself.
+const MAX_LIVE_FETCHES = 4;
+let liveFetches = 0;
+const fetchWaiters: (() => void)[] = [];
+export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceData> {
+  const cached = readCache(resolvePriceSymbol(ticker));
+  if (cached) return cached;
+  if (liveFetches >= MAX_LIVE_FETCHES) await new Promise<void>((res) => fetchWaiters.push(res));
+  else liveFetches++;
+  try {
+    return await fetchYahooPrices(ticker);
+  } finally {
+    const next = fetchWaiters.shift();
+    if (next) next();
+    else liveFetches--;
+  }
+}
+
 /** Clear the on-disk Yahoo price cache. */
 export function clearCache(): void {
   try {

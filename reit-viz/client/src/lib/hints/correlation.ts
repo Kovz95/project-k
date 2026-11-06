@@ -11,9 +11,9 @@ export const HINT_PAGE: HintPageSpec = {
   name: "Correlation",
   prefix: [
     "corr", "uni", "disloc", "driver", "matrix", "hrp", "acf", "tab",
-    "toggle-corr-chart", "methodology-toggle", "run-driver-scan", "run-disloc-scan",
+    "toggle-corr-chart", "methodology-toggle", "run-driver-scan", "run-disloc-scan", "group-matrix",
   ],
-  files: ["client/src/pages/Correlation.tsx"],
+  files: ["client/src/pages/Correlation.tsx", "client/src/components/GroupMatrixView.tsx"],
   // Shared components mounted under this page's prefixes (phase T5 catalogs):
   // the matrix metric picker is `MetricPicker`, not a page control.
   exempt: ["uni-corr-metric"],
@@ -37,6 +37,15 @@ export const CORR_HINTS: HintCatalog = {
   "corr-sidebar-handle": {
     does: "Drag to resize the sidebar between 200 and 520 px; double-click resets it to 250 px.",
   },
+  "uni-corr-freq": {
+    does: "Daily or weekly bars for a group run. Weekly lines every market up on Fridays, so names from different regions compare fairly.",
+  },
+  "uni-corr-run": {
+    does: "Start the group run. Prices load in the background and the page stays usable.",
+    note: "Group runs wait for this button so changing filters doesn't restart a large job.",
+  },
+  "group-matrix-find": { does: "Type a symbol to mark its row and column on the heatmap and show its average correlation." },
+  "group-matrix-clusters": { does: "Compute hierarchical clusters and HRP weights for this matrix. Large groups can take a while, so it runs on request." },
   "tab-pairwise": {
     does: "Two series head-to-head: Pearson and Spearman ρ, rolling ρ with a confidence band, rolling beta, lead/lag profile, ACF / PACF and cross-timeframe divergence.",
   },
@@ -168,11 +177,7 @@ export const CORR_HINTS: HintCatalog = {
   "matrix-list-load": { does: "Replace the custom list with this saved list." },
   "matrix-list-update": { does: "Overwrite this saved list with the current custom series." },
   "matrix-list-delete": { does: "Delete this saved list (no undo)." },
-  "matrix-preset": { does: "Replace the custom list with this preset set of REITs and macro series." },
-  "uni-corr-filter-clear": {
-    does: "Clear every classification, country and exchange chip on this tab; the Universe page's own filter still applies.",
-  },
-  "uni-corr-mode": {
+  "matrix-preset": { does: "Replace the custom list with this preset set of REITs and macro series." },  "uni-corr-mode": {
     does: "How every series is transformed before the matrix is computed.",
     read: MODE_LINES,
     note: "Applies to all three scopes. Sensitivity mode exists only on the Pair tab.",

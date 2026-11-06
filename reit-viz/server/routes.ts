@@ -16,7 +16,7 @@ import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioRepor
 import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
-import { fetchYahooPrices, clearCache, yahooFetchStats } from "./yahooPrices";
+import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, yahooFetchStats } from "./yahooPrices";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
@@ -5474,7 +5474,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.get("/api/yahoo-prices/:ticker", async (req, res) => {
     const ticker = req.params.ticker.toUpperCase();
     try {
-      const data = await fetchYahooPrices(ticker);
+      const data = await fetchYahooPricesPaced(ticker);
       res.set("Cache-Control", "public, max-age=300");
       res.json(data);
     } catch (e: any) {
@@ -5482,6 +5482,58 @@ export async function registerRoutes(server: Server, app: Express) {
         error: `Could not load price history for ${ticker} from Yahoo Finance`,
         detail: e?.message ?? String(e),
       });
+    }
+  });
+
+  // POST /api/yahoo-prices/bars  Body: { tickers: string[], since?: "YYYY-MM-DD", fields?: string[] }
+  // Bulk bars for a group run (docs/group-scope-plan.md §2.4). Tickers may be
+  // Global Universe row ids. Warm names read the disk cache (the nightly job
+  // keeps most of the universe there); cold names go through the paced queue.
+  // Names Yahoo has nothing for come back in `missing`, never silently dropped.
+  // A series whose last real bar is well behind the group's newest is `stale`.
+  app.post("/api/yahoo-prices/bars", async (req, res) => {
+    try {
+      const { tickers, since, fields } = req.body as { tickers?: unknown; since?: unknown; fields?: unknown };
+      if (!Array.isArray(tickers) || tickers.length === 0) {
+        return res.status(400).json({ error: "Body must include tickers: string[]" });
+      }
+      const BAR_FIELDS = ["opens", "highs", "lows", "closes", "adjCloses", "volumes"] as const;
+      const want = Array.isArray(fields) ? BAR_FIELDS.filter((f) => (fields as unknown[]).includes(f)) : [...BAR_FIELDS];
+      const from = typeof since === "string" ? since : "";
+      const { readCachedPrices } = await import("./yahooPrices");
+      const results: Record<string, Record<string, unknown>> = {};
+      const lastBar: Record<string, string> = {};
+      const missing: string[] = [];
+      await Promise.all((tickers as unknown[]).slice(0, 100).map(async (raw) => {
+        const sym = String(raw).toUpperCase();
+        let data = readCachedPrices(sym);
+        if (!data?.dates?.length) {
+          try { data = await fetchYahooPricesPaced(sym); } catch { data = null; }
+        }
+        if (!data?.dates?.length) { missing.push(sym); return; }
+        // Yahoo pads dead names with zero-volume repeats of the last close.
+        let end = data.dates.length;
+        if (data.volumes?.length === end) {
+          const floor = Math.max(0, end - 15);
+          while (end > floor && !(data.volumes[end - 1] > 0)) end--;
+        }
+        if (end === 0) { missing.push(sym); return; }
+        let start = 0;
+        if (from) while (start < end && data.dates[start] < from) start++;
+        const row: Record<string, unknown> = { dates: data.dates.slice(start, end) };
+        for (const f of want) {
+          const col = (f === "adjCloses" && data.adjCloses?.length !== data.dates.length ? data.closes : data[f]) as number[] | undefined;
+          if (Array.isArray(col)) row[f] = col.slice(start, end);
+        }
+        results[sym] = row;
+        lastBar[sym] = data.dates[end - 1];
+      }));
+      const newest = Object.values(lastBar).sort().at(-1) ?? "";
+      const cutoff = newest ? new Date(Date.parse(newest) - 14 * 86400000).toISOString().slice(0, 10) : "";
+      const stale = Object.entries(lastBar).filter(([, d]) => d < cutoff).map(([s]) => s);
+      res.json({ results, missing, stale });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? "failed to read bars" });
     }
   });
 

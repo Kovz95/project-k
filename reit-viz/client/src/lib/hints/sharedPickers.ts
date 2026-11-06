@@ -19,6 +19,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/lib/inputSeriesSelector.tsx",
     "client/src/components/ClassificationFilters.tsx",
     "client/src/components/ClassificationFiltersWithSource.tsx",
+    "client/src/components/GroupScopeControl.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
     "client/src/lib/useFrequency.ts",
@@ -101,6 +102,20 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-clf-clear": {
     does: "Reset every chip to All, empty the search and drop the manually added names in one click.",
     note: "Shown only while something is active. The Universe Source and Country / Exchange filters (where present) are not touched here.",
+  },
+
+  // ── Group scope (GroupScopeControl, docs/group-scope-plan.md) ──
+  "shared-scope-add-ticker": {
+    does: "Add one symbol to the run by name, on top of whatever the filters match. Any Yahoo symbol works, such as XLK or HSBA-GB.",
+    note: "Typed names ignore the filters. A symbol Yahoo doesn't know shows up as skipped after the run.",
+  },
+  "shared-scope-top-n": {
+    does: "Optional. Keep only the N largest names by market cap. Blank runs every match.",
+    note: "Pages never trim a group on their own; this is the only thing that does.",
+  },
+  "shared-scope-clear": {
+    does: "Clear the group, country, exchange, typed names and Top N in one click.",
+    note: "The source stays as it is.",
   },
 
   // ── Universe source (ClassificationFiltersWithSource, useOptimizerClassFilter) ──

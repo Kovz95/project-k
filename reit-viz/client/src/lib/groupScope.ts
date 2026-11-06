@@ -1,0 +1,148 @@
+// Group scope: run an analysis on classification groups, workbook or global
+// (docs/group-scope-plan.md §2.2). Pure, so workers and tests can use it.
+import { ALL_CLASS_KEYS, type ClassKey } from "@/lib/classTaxonomy";
+import { displaySymbolOf } from "@shared/priceSymbol";
+
+export type ScopeSource = "workbook" | "global";
+
+export interface ScopeRow {
+  ticker: string;
+  name?: string;
+  fdsTicker?: string;
+  nation?: string;
+  exchange?: string;
+  marketCapMM?: number | null;
+  /** In the active workbook: full data. Otherwise Yahoo price and volume only. */
+  inWorkbook?: boolean;
+  [key: string]: any;
+}
+
+type Filters = Partial<Record<ClassKey, Set<string>>>;
+
+export interface ScopeSelection {
+  filters: Filters;
+  nations: Set<string>;
+  exchanges: Set<string>;
+  /** Typed symbols. They join whatever the filters match. */
+  manual: Set<string>;
+  /** Optional, user-chosen: keep the N largest by market cap. No page imposes one. */
+  limit: number | null;
+}
+
+/** The pool for a source. Workbook classification and names win on overlap; a
+ *  workbook name missing from the global file (VMRK) still joins its groups. */
+export function mergeScopePool(source: ScopeSource, workbook: ScopeRow[], global: ScopeRow[]): ScopeRow[] {
+  const geo = new Map<string, ScopeRow>();
+  for (const g of global) {
+    geo.set(String(g.ticker).toUpperCase(), g);
+    if (g.fdsTicker) geo.set(String(g.fdsTicker).toUpperCase(), g);
+  }
+  // Geography and size only exist on the global row.
+  const wb = workbook.map((t) => {
+    const g = geo.get(String(t.ticker).toUpperCase());
+    return { ...t, nation: t.nation ?? g?.nation, exchange: t.exchange ?? g?.exchange, marketCapMM: t.marketCapMM ?? g?.marketCapMM, inWorkbook: true };
+  });
+  if (source === "workbook") return wb;
+  const byId = new Map<string, ScopeRow>();
+  for (const t of wb) byId.set(String(t.ticker).toUpperCase(), t);
+  const used = new Set<string>();
+  const out: ScopeRow[] = [];
+  for (const g of global) {
+    const id = String(g.ticker).toUpperCase();
+    const hit = byId.get(id) ?? (g.fdsTicker ? byId.get(String(g.fdsTicker).toUpperCase()) : undefined);
+    if (!hit) {
+      out.push(g);
+      continue;
+    }
+    used.add(String(hit.ticker).toUpperCase());
+    out.push({ ...g, ...hit });
+  }
+  for (const t of wb) if (!used.has(String(t.ticker).toUpperCase())) out.push(t);
+  return out;
+}
+
+function matchesLevels(row: ScopeRow, filters: Filters, skip?: ClassKey): boolean {
+  for (const k of ALL_CLASS_KEYS) {
+    if (k === skip) continue;
+    const sel = filters[k];
+    if (sel && sel.size > 0 && !sel.has(row[k])) return false;
+  }
+  return true;
+}
+
+function matchesGeo(row: ScopeRow, nations: Set<string>, exchanges: Set<string>): boolean {
+  if (nations.size > 0 && !nations.has(row.nation ?? "")) return false;
+  if (exchanges.size > 0 && !exchanges.has(row.exchange ?? "")) return false;
+  return true;
+}
+
+export function hasScopeFilters(sel: ScopeSelection): boolean {
+  return Object.values(sel.filters).some((s) => s && s.size > 0) || sel.nations.size > 0 || sel.exchanges.size > 0;
+}
+
+/** OR within a level, AND across levels and geography. Manual names always join. */
+export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
+  const manual = new Set([...sel.manual].map((m) => m.toUpperCase()));
+  const picked = new Set<string>();
+  let out: ScopeRow[] = [];
+  for (const r of pool) {
+    const id = String(r.ticker).toUpperCase();
+    const listing = String(r.fdsTicker ?? "").toUpperCase();
+    const named = manual.has(id) || (!!listing && manual.has(listing));
+    if (named || (matchesLevels(r, sel.filters) && matchesGeo(r, sel.nations, sel.exchanges))) {
+      out.push(r);
+      picked.add(id);
+      if (named) { manual.delete(id); manual.delete(listing); }
+    }
+  }
+  if (sel.limit != null && sel.limit > 0 && out.length > sel.limit) {
+    out = [...out].sort((a, b) => (b.marketCapMM ?? -1) - (a.marketCapMM ?? -1)).slice(0, sel.limit);
+  }
+  // Typed symbols nobody classified (XLK, a workbook-less ETF) still run.
+  for (const m of manual) if (!picked.has(m)) out.push({ ticker: m, name: m });
+  return out;
+}
+
+/** Options for one level given the choices made at the others, with counts. */
+export function levelOptions(pool: ScopeRow[], sel: ScopeSelection, level: ClassKey): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const r of pool) {
+    const v = r[level];
+    if (!v || !matchesLevels(r, sel.filters, level) || !matchesGeo(r, sel.nations, sel.exchanges)) continue;
+    counts[v] = (counts[v] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** Display label: the listing, never a row id like 054052. */
+export const scopeLabel = (r: ScopeRow): string => displaySymbolOf(r);
+
+// ── Honest labels (plan decisions 3 and 4) ─────────────────────────────────
+
+const APAC = new Set(["JP", "HK", "CN", "TW", "KR", "IN", "AU", "NZ", "SG", "MY", "TH", "ID", "PH", "VN"]);
+const AMERICAS = new Set(["US", "CA", "MX", "BR", "AR", "CL", "CO", "PE"]);
+
+/** Trading region of a row, by where it lists rather than where it's domiciled. */
+export function regionOf(row: ScopeRow): "Americas" | "EMEA" | "Asia-Pacific" {
+  const m = String(row.fdsTicker ?? "").match(/-([A-Z]{2})$/);
+  if (!m) return "Americas"; // workbook-only and typed symbols are US listings
+  if (APAC.has(m[1])) return "Asia-Pacific";
+  return AMERICAS.has(m[1]) ? "Americas" : "EMEA";
+}
+
+/** Regions present, for the mixed-session warning. */
+export function regionsIn(rows: ScopeRow[]): string[] {
+  return [...new Set(rows.map(regionOf))].sort();
+}
+
+// About 100 KB per name for full history (three prod responses, 2026-11-06).
+const MB_PER_NAME = 0.1;
+
+export interface ScopeSize { names: number; pairs: number; mb: number }
+
+export function scopeSize(names: number): ScopeSize {
+  return { names, pairs: (names * (names - 1)) / 2, mb: Math.round(names * MB_PER_NAME) };
+}
+
+/** Above this a run deserves a size note before it starts. It warns; it never blocks. */
+export const LARGE_RUN_NAMES = 150;

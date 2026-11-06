@@ -1,0 +1,129 @@
+// Group scope + group matrix kernels (docs/group-scope-plan.md §5).
+// Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-group-scope.ts [--bench]
+import fs from "fs";
+import { computeMatrixFromSeries } from "../client/src/lib/corrMatrixMath";
+import { computeGroupMatrix, toWeekly, weekEnding } from "../client/src/lib/groupMatrix";
+import { applyScope, levelOptions, mergeScopePool, regionsIn, type ScopeRow, type ScopeSelection } from "../client/src/lib/groupScope";
+import { computeClassTaxonomy } from "../client/src/lib/classTaxonomy";
+
+let fails = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => {
+  if (!ok) fails++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name} ${detail}`);
+};
+let seed = 7;
+const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+const days = (n: number, start = "2024-01-01") => {
+  const out: string[] = [];
+  const d = new Date(`${start}T00:00:00Z`);
+  while (out.length < n) {
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
+};
+const walk = (n: number, mkt: number[], beta: number) => {
+  let p = 100;
+  return Array.from({ length: n }, (_, i) => (p *= Math.exp(0.01 * (beta * mkt[i] + gauss()))));
+};
+
+async function main() {
+  // Parity: same calendar, the group kernel must equal the workbook kernel.
+  const T = 300, dates = days(T), mkt = Array.from({ length: T }, gauss);
+  const vals = Array.from({ length: 12 }, (_, i) => walk(T, mkt, i / 6));
+  const specs = vals.map((_, i) => `S${i}:close`);
+  const pts = vals.map((v) => v.map((value, k) => ({ time: dates[k], value })));
+  for (const [mode, window, lag] of [["returns", 252, 0], ["changes", 120, 0], ["levels", 60, 0], ["returns", 120, 3], ["returns", 120, -2]] as const) {
+    const old = await computeMatrixFromSeries(specs, pts, mode, window, null, lag);
+    const neu = await computeGroupMatrix(vals.map((v, i) => ({ label: specs[i], dates, values: v })), { mode, window, lagBars: lag });
+    let worst = 0, worstP = 0;
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
+      worst = Math.max(worst, Math.abs(old.matrix[i][j] - neu.flat[i * 12 + j]));
+      if (i !== j) worstP = Math.max(worstP, Math.abs(old.pValues[i][j] - neu.pFlat[i * 12 + j]));
+    }
+    check(`parity ${mode} w${window} lag${lag}`, worst < 2e-4, `max |Δρ| ${worst.toExponential(2)}, |Δp| ${worstP.toExponential(2)}, obs ${old.observations}/${neu.observations}`);
+  }
+
+  // Pairwise overlap: one recent listing must not shrink everyone else's cells.
+  const short = { label: "NEW:close", dates: dates.slice(-40), values: vals[0].slice(-40) };
+  const full = vals.slice(1, 4).map((v, i) => ({ label: `S${i + 1}:close`, dates, values: v }));
+  const g = await computeGroupMatrix([short, ...full], { mode: "returns", window: 252, lagBars: 0 });
+  check("recent listing keeps others at full depth", g.nFlat[1 * 4 + 2] === 251, g.nFlat[1 * 4 + 2]);
+  check("recent listing uses its own overlap", g.nFlat[0 * 4 + 1] === 39, g.nFlat[0 * 4 + 1]);
+
+  // Local holiday: the move after it isn't lost.
+  const holes = { label: "H:close", dates: dates.filter((_, i) => i % 50 !== 7), values: vals[1].filter((_, i) => i % 50 !== 7) };
+  const h = await computeGroupMatrix([holes, full[0]], { mode: "returns", window: 252, lagBars: 0 });
+  check("holiday only drops its own day", h.nFlat[1] >= 245 && h.nFlat[1] < 252, h.nFlat[1]);
+
+  // Too little data is reported, never a number.
+  const tiny = { label: "TINY:close", dates: dates.slice(-4), values: vals[2].slice(-4) };
+  const t = await computeGroupMatrix([tiny, ...full], { mode: "returns", window: 252, lagBars: 0 });
+  check("short series reported", t.tooShort.includes("TINY:close"), t.tooShort);
+  check("short series cell is NaN", Number.isNaN(t.flat[1]));
+
+  // Weekly.
+  check("week ending Fri", weekEnding("2026-11-06") === "2026-11-06" && weekEnding("2026-11-03") === "2026-11-06");
+  check("weekend folds back", weekEnding("2026-11-07") === "2026-11-06" && weekEnding("2026-11-08") === "2026-11-06");
+  const w = toWeekly({ label: "x", dates: ["2026-11-02", "2026-11-04", "2026-11-09"], values: [1, 2, 3] });
+  check("weekly keeps last bar", w.dates.join() === "2026-11-06,2026-11-13" && Array.from(w.values).join() === "2,3");
+  const tokyo = { label: "T:close", dates: dates.map((d) => d), values: vals[3] };
+  const ny = { label: "N:close", dates, values: [100, ...vals[3].slice(0, -1)] }; // same path, one day late
+  const dly = await computeGroupMatrix([tokyo, ny], { mode: "returns", window: 280, lagBars: 0 });
+  const wk = await computeGroupMatrix([tokyo, ny], { mode: "returns", window: 56, lagBars: 0, freq: "weekly" });
+  check("weekly recovers a one-day session lag", wk.flat[1] > dly.flat[1] + 0.3, `daily ${dly.flat[1].toFixed(2)} weekly ${wk.flat[1].toFixed(2)}`);
+
+  // Scope.
+  const rows: ScopeRow[] = [
+    { ticker: "AAA", fdsTicker: "AAA-US", sector: "Tech", subindustry: "Software", marketCapMM: 300 },
+    { ticker: "054052", fdsTicker: "HSBA-GB", sector: "Fin", subindustry: "Banks", nation: "UNITED KINGDOM", marketCapMM: 200 },
+    { ticker: "7203", fdsTicker: "7203-JP", sector: "Auto", subindustry: "Cars", nation: "JAPAN", marketCapMM: 100 },
+    { ticker: "BBB", fdsTicker: "BBB-US", sector: "Tech", subindustry: "Chips", marketCapMM: 50 },
+    { ticker: "WELL", fdsTicker: "WELL-US", sector: "RE", subindustry: "Health", marketCapMM: 90, nation: "UNITED STATES", exchange: "NYSE" },
+  ];
+  const wb: ScopeRow[] = [
+    { ticker: "WELL", sector: "Real Estate", subindustry: "Senior Housing" },
+    { ticker: "VMRK", sector: "Real Estate", subindustry: "Apartments" },
+  ];
+  const sel = (o: Partial<ScopeSelection> = {}): ScopeSelection => ({ filters: {}, nations: new Set(), exchanges: new Set(), manual: new Set(), limit: null, ...o });
+  const pool = mergeScopePool("global", wb, rows);
+  check("workbook classification wins", pool.find((r) => r.ticker === "WELL")?.subindustry === "Senior Housing");
+  check("workbook row keeps global geography", pool.find((r) => r.ticker === "WELL")?.exchange === "NYSE");
+  check("workbook name missing from global stays", pool.some((r) => r.ticker === "VMRK" && r.inWorkbook));
+  check("global name is price-only", pool.find((r) => r.ticker === "AAA")?.inWorkbook === undefined);
+  const wbPool = mergeScopePool("workbook", wb, rows);
+  check("workbook source is workbook only", wbPool.length === 2 && wbPool[0].nation === "UNITED STATES");
+  check("OR within a level", applyScope(pool, sel({ filters: { subindustry: new Set(["Software", "Chips"]) } })).length === 2);
+  check("AND across levels", applyScope(pool, sel({ filters: { sector: new Set(["Tech"]), subindustry: new Set(["Banks"]) } })).length === 0);
+  const top = applyScope(pool, sel({ limit: 2 }));
+  check("top N by market cap", top.map((r) => r.ticker).join() === "AAA,054052", top.map((r) => r.ticker).join());
+  const typed = applyScope(pool, sel({ filters: { sector: new Set(["Tech"]) }, manual: new Set(["HSBA-GB", "XLK"]) }));
+  check("typed names join by listing, and unknowns still run", typed.map((r) => r.ticker).sort().join() === "054052,AAA,BBB,XLK", typed.map((r) => r.ticker).sort().join());
+  check("no limit means every match", applyScope(pool, sel()).length === pool.length);
+  check("faceted options", Object.keys(levelOptions(pool, sel({ filters: { sector: new Set(["Tech"]) } }), "subindustry")).sort().join() === "Chips,Software");
+  check("regions by listing", regionsIn(rows).join() === "Americas,Asia-Pacific,EMEA", regionsIn(rows).join());
+  check("workbook only is one region", regionsIn(wb).join() === "Americas");
+
+  for (const [file, want, bics] of [["global-universe.factset.json", 6, false], ["global-universe.json", 4, true]] as const) {
+    const j = JSON.parse(fs.readFileSync(`client/public/data/${file}`, "utf8"));
+    const recs = j.records.map((r: any) => (j.source === "bloomberg" ? { ...r, classSource: "bloomberg-bics" } : r));
+    const tax = computeClassTaxonomy(recs);
+    check(`${file}: ${want} levels`, tax.keys.length === want && tax.isBics === bics, tax.keys.map((k) => tax.label(k)).join(" / "));
+  }
+
+  if (process.argv.includes("--bench")) {
+    for (const [n, tt] of [[346, 252], [1574, 252], [1964, 252], [1574, 1260], [3000, 252]] as const) {
+      const d = days(tt + 1);
+      const m = Array.from({ length: tt + 1 }, gauss);
+      const series = Array.from({ length: n }, (_, i) => ({ label: `N${i}`, dates: d, values: walk(tt + 1, m, 0.3 + (i % 7) / 7) }));
+      const t0 = Date.now();
+      const r = await computeGroupMatrix(series, { mode: "returns", window: tt, lagBars: 0 });
+      const heap = Math.round(process.memoryUsage().heapUsed / 1e6), ext = Math.round(process.memoryUsage().arrayBuffers / 1e6);
+      console.log(`bench ${n} names x ${tt} bars: ${((Date.now() - t0) / 1000).toFixed(1)}s, heap ${heap} MB, typed ${ext} MB, avg ρ ${r.avgAll.toFixed(3)}`);
+    }
+  }
+  console.log(fails ? `\n${fails} FAILED` : "\nall passed");
+  process.exit(fails ? 1 : 0);
+}
+main();

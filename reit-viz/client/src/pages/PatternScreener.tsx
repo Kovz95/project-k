@@ -3,7 +3,6 @@ import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { yieldMain } from "@/lib/yieldMain";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
-import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
@@ -170,7 +169,6 @@ export default function PatternScreener() {
   const { baskets } = useBaskets();
   const [selectedBasketId, setSelectedBasketId] = useState("");
 
-  const classFilterHook = useOptimizerClassFilter(allTickers as any[], scope === "universe", "ps-clf");
   const pairComboHook = usePairComboPicker(allTickers.map((t: { ticker: string }) => t.ticker), scope === "pairCombo", "ps-pc");
 
   // Classification-filter + manual-ticker state for the universe scope
