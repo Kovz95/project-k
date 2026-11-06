@@ -48,7 +48,7 @@ import { filterScatterPoints } from "@/lib/filterHelpers";
 import { defaultClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/filterHelpers";
 import { ClassificationFilters } from "@/lib/classificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import { CanvasDownloadButton } from "@/lib/exportMenu";
 import { fetchScatterData } from "@/lib/fetchWorkbookData";
 import { useFundamentalPeriods, periodLabelFor, type AllPeriods } from "@/lib/fundamentalPeriods";
@@ -2229,6 +2229,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       {/* Toolbar row 3: filters */}
       <div className="flex items-center gap-1.5 px-3 py-1 border-b border-border/50 flex-wrap">
         <BasketScopeSelect scope={basketScope} />
+        <BasketLeftOutNote scope={basketScope} />
         <ClassificationFilters
           filters={classFilters}
           onFiltersChange={setClassFilters}

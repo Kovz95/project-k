@@ -37,7 +37,8 @@ import { getTickers } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useQuery } from "@tanstack/react-query";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { scopeLabel } from "@/lib/groupScope";
+import { inSelection, scopeLabel } from "@/lib/groupScope";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { RealWorkerPool } from "@/lib/realWorkerPool";
@@ -780,16 +781,17 @@ export default function PCA() {
   // Who runs: the scope, narrowed by the basket. Basket members the workbook
   // doesn't hold still run, on price.
   const { data: allBook = [] } = useQuery<{ ticker: string }[]>({ queryKey: ["tickers-list"], queryFn: async () => (await import("@/lib/dataService")).getTickers() });
+  const basketOutside = useBasketOutsiders(basketScope.members, allBook, group.pool);
   const scopeNames = useMemo(() => {
     const inBasket = (m: { ticker: string; fdsTicker?: string }) =>
       basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
     const out = group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), inWorkbook: !!m.inWorkbook, row: m }));
-    if (basketScope.members && group.source === "workbook") {
-      const have = new Set([...allBook.map((b) => b.ticker.toUpperCase()), ...out.map((n) => n.label.toUpperCase())]);
-      for (const t of basketScope.members) if (!have.has(t)) out.push({ label: t, inWorkbook: false, row: { ticker: t } });
+    const have = new Set(out.map((n) => n.label.toUpperCase()));
+    for (const m of inSelection(basketOutside, group.selection)) {
+      if (!have.has(scopeLabel(m).toUpperCase())) out.push({ label: scopeLabel(m), inWorkbook: false, row: m });
     }
     return out;
-  }, [group.members, group.source, basketScope.members, basketScope.inScope, allBook]);
+  }, [group.members, group.selection, basketScope.members, basketScope.inScope, basketOutside]);
   const universeTickers = useMemo(() => scopeNames.filter((n) => n.inWorkbook).map((n) => n.label), [scopeNames]);
   const global = group.source === "global";
   // Anything beyond a workbook-sized run goes to the worker.
@@ -1126,7 +1128,6 @@ export default function PCA() {
           <Button
             size="sm"
             className="h-6 text-[10px] gap-1"
-            disabled={running}
             onClick={() => {
               if (running) { cancelRef.current = true; cancelPoolRef.current?.(); }
               else run();

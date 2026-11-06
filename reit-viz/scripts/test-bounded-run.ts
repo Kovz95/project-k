@@ -4,6 +4,7 @@ import { forEachBounded, pairCountOf, pairsOf, scopeSymbol, scopeTargets, sessio
 import { scannerPairRow } from "../client/src/lib/scannerPairRow";
 import { runScannerPairs, scannerPairRowsInline } from "../client/src/lib/scannerPairsRun";
 import { unorderedPairs } from "../client/src/lib/pairValuation";
+import { abortError, untilAborted } from "../client/src/lib/sweepPool";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -105,6 +106,33 @@ async function main() {
   for (const n of [0, 1]) {
     const rows = await runScannerPairs({ tickers: legsOf(n), classes: legsOf(n), prices: legsOf(n).map(() => []) });
     check(`scanner pairs n=${n} returns`, rows.length === 0);
+  }
+  // A basket's outside names join the run once, by listing, and search narrows them.
+  {
+    const wb = { ticker: "WELL", name: "Welltower", inWorkbook: true };
+    const hsbc = { ticker: "054052", fdsTicker: "HSBA-GB", name: "HSBC", nation: "UNITED KINGDOM", inWorkbook: false };
+    const basket = new Set(["WELL", "HSBA-GB"]);
+    const opts = { inScope: (t: string) => basket.has(t.toUpperCase()), manual: new Set<string>() };
+    const out = scopeTargets([wb], { ...opts, extras: [hsbc, hsbc] }).map((t) => t.ticker);
+    check("basket extras join by listing, once", out.join() === "WELL,HSBA-GB", out);
+    check("search narrows extras", scopeTargets([wb], { ...opts, extras: [hsbc], search: "welltower" }).length === 1);
+    const global = scopeTargets([hsbc], opts).map((t) => t.ticker);
+    check("a global row matches a basket by listing", global.join() === "HSBA-GB", global);
+  }
+  // Cancel must end the wait even though a terminated worker never answers.
+  {
+    const never = new Promise<number>(() => {});
+    const ctl = new AbortController();
+    const waiting = untilAborted(never, ctl.signal).then(() => "done", (e) => e.name);
+    ctl.abort();
+    check("abort settles a task that never answers", (await waiting) === "AbortError");
+    const early = await untilAborted(never, ctl.signal).then(() => "done", (e) => e.name);
+    check("an aborted signal settles at once", early === "AbortError");
+    check("a finished task is untouched", (await untilAborted(Promise.resolve(7), new AbortController().signal)) === 7);
+    const failed = await untilAborted(Promise.reject(new Error("boom")), new AbortController().signal).catch((e) => e.message);
+    check("a task's own error comes through", failed === "boom");
+    check("no signal passes through", (await untilAborted(Promise.resolve(1))) === 1);
+    check("abortError is an AbortError", abortError().name === "AbortError");
   }
   check("session copy keeps small runs", sessionRows([1, 2], 2).length === 2);
   check("session copy drops big runs", sessionRows([1, 2, 3], 2).length === 0);

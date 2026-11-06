@@ -33,7 +33,9 @@ import { PresetBar } from "@/components/PresetBar";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/dataService";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
+import { toListingRow } from "@/lib/scopeListing";
 import { useBaskets } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
 import { getCapWeightedBasketSeries, getCapWeightedPriceSeries } from "@/lib/basketAggregation";
@@ -129,10 +131,19 @@ export default function PairOptimizer() {
   const geo = useGeoFilter(clfPool, "pair-opt-clf-geo");
   const { baskets } = useBaskets();
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-optimizer");
+  const basketOutside = useBasketOutsiders(basketScope.members, allTickers, clfPool);
+  const basketExtras = useMemo(
+    () => geo.filterByGeo(applyClassFilters(basketOutside as any[], clfFilters, clfSearch, new Set())),
+    [basketOutside, clfFilters, clfSearch, geo.filterByGeo]
+  );
+  // Pair labels are built from `.ticker`, so outside names go by their listing.
   const scanFilteredTickers = useMemo(
-    () => geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
-      .filter((t: any) => basketScope.inScope(t.ticker)),
-    [clfPool, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope]
+    () => {
+      const hit = geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
+        .filter((t: any) => basketScope.inScope(t.ticker) || (!!t.fdsTicker && basketScope.inScope(t.fdsTicker)));
+      return [...(clfSource === "global" ? hit.map(toListingRow) : hit), ...basketExtras.map(toListingRow)];
+    },
+    [clfPool, clfSource, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope, basketExtras]
   );
   // Display label for pair legs: basket legs show the basket's name.
   const dispTicker = useCallback((tk: string) => basketDisplayName(tk, baskets as any[]), [baskets]);
@@ -548,6 +559,7 @@ export default function PairOptimizer() {
                   <>
                     {geo.geoFilterUI}
                     <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
+                    <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
                   </>
                 }
               />

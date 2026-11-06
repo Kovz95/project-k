@@ -8,7 +8,9 @@
  * (a no-op when no basket is selected), on top of the app-wide universe filter.
  */
 import { useCallback, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
+import { basketOutsiders } from "@/lib/basketMembers";
 import { isTwinLevelAutoBasket, isAutoBasketId } from "@/lib/autoBaskets";
 import { foreignModeLabel } from "@/lib/dataMode";
 import {
@@ -68,6 +70,32 @@ export function useBasketScope(storageKey?: string): BasketScope {
     members,
     inScope,
   };
+}
+
+/** Run pages: says the basket's outside names are in the run, and on what data. */
+export function BasketPriceOnlyNote({ scope, count }: { scope: BasketScope; count: number }) {
+  if (!scope.members || count === 0) return null;
+  return (
+    <div className="text-[10px] text-sky-300" data-testid="basket-price-only-note">
+      {count.toLocaleString()} of {scope.members.size.toLocaleString()} basket members are outside the workbook: price-only, from Yahoo, local-currency returns.
+    </div>
+  );
+}
+
+/** Workbook-only pages: says how many basket members can't appear, and why. */
+export function BasketLeftOutNote({ scope }: { scope: BasketScope }) {
+  const { data: book } = useQuery<{ ticker: string }[]>({
+    queryKey: ["tickers-list"],
+    queryFn: async () => (await import("@/lib/dataService")).getTickers(),
+    enabled: !!scope.members,
+  });
+  const left = book ? basketOutsiders(scope.members, book).length : 0;
+  if (!scope.members || left === 0) return null;
+  return (
+    <div className="text-[10px] text-yellow-400" data-testid="basket-left-out-note">
+      {left.toLocaleString()} of {scope.members.size.toLocaleString()} basket members left out: this view needs fundamentals, and they aren't in the workbook.
+    </div>
+  );
 }
 
 export function BasketScopeSelect({

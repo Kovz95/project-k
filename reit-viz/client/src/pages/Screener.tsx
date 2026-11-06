@@ -37,9 +37,10 @@ import {
   type TV,
 } from "@/lib/pairMath";
 import { useUniverse } from "@/lib/universeContext";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { useGroupScope } from "@/lib/useGroupScope";
-import type { ScopeRow } from "@/lib/groupScope";
+import { inSelection, type ScopeRow } from "@/lib/groupScope";
 import { toListingRow } from "@/lib/scopeListing";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { SourceToggle } from "@/components/SourceToggle";
@@ -876,17 +877,19 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // Global swaps the universe filters for a group. Rows carry their listing.
   const group = useGroupScope(allTickers as ScopeRow[], "screener-scope");
   const onGlobal = group.source === "global";
+  // A basket's outside names run on price; the group's filters apply to them too.
+  const basketOutside = useBasketOutsiders(basketScope.members, allTickers, group.pool);
   const scopedTickers = useMemo<(TickerMeta & { priceOnly?: boolean })[]>(() => {
     if (onGlobal) {
       const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
-      return group.members.filter(inBasket).map(toListingRow) as any[];
+      return [...group.members.filter(inBasket), ...inSelection(basketOutside, group.selection)].map(toListingRow) as any[];
     }
     let base = universeTickers
       ? allTickers.filter((t) => universeTickers.has(t.ticker))
       : allTickers;
     if (basketScope.members) base = base.filter((t) => basketScope.inScope(t.ticker));
-    return geo.filterByGeo(base);
-  }, [allTickers, universeTickers, basketScope.members, basketScope.inScope, geo.filterByGeo, onGlobal, group.members]);
+    return [...geo.filterByGeo(base), ...geo.filterByGeo(basketOutside as any[]).map(toListingRow)] as any[];
+  }, [allTickers, universeTickers, basketScope.members, basketScope.inScope, geo.filterByGeo, onGlobal, group.members, group.selection, basketOutside]);
 
   // "Pair Combo" mode: explicit leg set → all leg combinations (shared picker,
   // same as the optimizers). The mode previously had no render branch at all.
@@ -1786,6 +1789,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         {/* Basket scope + universe filter toggle: the single / pairs modes' scope controls
             (the Cointegration mode carries its own scope row) */}
         {screenMode !== "coint" && <BasketScopeSelect scope={basketScope} />}
+        {screenMode !== "coint" && <BasketPriceOnlyNote scope={basketScope} count={scopedTickers.filter((t) => t.priceOnly).length} />}
 
         {/* Universe filter toggle */}
         <button

@@ -11,7 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ScatterChart, Scatter, XAxis, YAxis, ZAxis, Tooltip, ResponsiveContainer, CartesianGrid, ReferenceLine, Cell } from "recharts";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import ClassificationFilters, { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { Button } from "@/components/ui/button";
@@ -184,6 +184,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
           <>
             <ClassificationFilters filters={classFilters} onFiltersChange={setClassFilters} search={search} onSearchChange={setSearch} manualTickers={manualTickers} onManualTickersChange={setManualTickers} filteredCount={scopedAll.length} totalCount={universeNarrowed.length} />
             <BasketScopeSelect scope={basketScope} />
+            <BasketLeftOutNote scope={basketScope} />
             <span className="text-muted-foreground" data-testid="drivers-scope-count" title="Only companies with uploaded fundamentals take part">{scopedCovered.length} covered of {scopedAll.length} in scope</span>
           </>
         )}

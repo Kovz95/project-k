@@ -1,7 +1,7 @@
 // Group scope: run an analysis on classification groups, workbook or global
 // (docs/group-scope-plan.md §2.2). Pure, so workers and tests can use it.
 import { ALL_CLASS_KEYS, type ClassKey } from "@/lib/classTaxonomy";
-import { displaySymbolOf } from "@shared/priceSymbol";
+import { displaySymbolOf, priceSymbolOf } from "@shared/priceSymbol";
 
 export type ScopeSource = "workbook" | "global";
 
@@ -103,6 +103,45 @@ export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
   // symbols nobody classified (XLK, a workbook-less ETF) too.
   out = [...typed, ...out];
   for (const m of manual) if (!picked.has(m)) out.push({ ticker: m, name: m });
+  return out;
+}
+
+/** Rows the selection's filters keep. Typed names and Top N don't apply. */
+export function inSelection(rows: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
+  return applyScope(rows, { ...sel, manual: new Set(), limit: null });
+}
+
+/** Basket members neither the workbook nor the pool holds. A plain pool filter would
+ *  lose these, so they run on price. The global file gives them a listing and
+ *  classification; a symbol it doesn't list stays bare. `hidden` holds names the
+ *  user excluded from the Global Universe, which stay out. */
+export function basketOutsiderRows(
+  members: Set<string> | null | undefined,
+  workbook: { ticker: string }[],
+  pool: ScopeRow[],
+  global: ScopeRow[],
+  hidden: ScopeRow[] = [],
+): ScopeRow[] {
+  if (!members || members.size === 0) return [];
+  const keysOf = (r: ScopeRow) => [r.ticker, r.fdsTicker, priceSymbolOf(r)].filter(Boolean).map((k) => String(k).toUpperCase());
+  const known = new Set(workbook.map((t) => String(t.ticker).toUpperCase()));
+  for (const r of pool) for (const k of keysOf(r)) known.add(k);
+  for (const r of hidden) for (const k of keysOf(r)) known.add(k);
+  const byKey = new Map<string, ScopeRow>();
+  for (const g of global) for (const k of keysOf(g)) byKey.set(k, g);
+  const seen = new Set<string>();
+  const out: ScopeRow[] = [];
+  for (const m of members) {
+    const id = m.toUpperCase();
+    if (known.has(id)) continue;
+    const g = byKey.get(id);
+    if (g && keysOf(g).some((k) => known.has(k))) continue;
+    const row: ScopeRow = g ? { ...g, inWorkbook: false } : { ticker: id, name: id, inWorkbook: false };
+    const key = displaySymbolOf(row).toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
   return out;
 }
 

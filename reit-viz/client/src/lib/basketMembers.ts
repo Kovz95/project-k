@@ -1,9 +1,11 @@
 // Basket members drawn from the Global Universe. A member is stored as a symbol
 // the price layer can use (HSBA-GB, not the row id 054052); baskets saved earlier
 // with row ids keep working because the server translates them.
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { displaySymbolOf } from "@shared/priceSymbol";
-import type { ScopeRow } from "@/lib/groupScope";
+import { basketOutsiderRows, type ScopeRow } from "@/lib/groupScope";
+import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { scopeSymbolOf as basketSymbolOf } from "@/lib/scopeResolve";
 
 export { basketSymbolOf };
@@ -14,6 +16,21 @@ export function basketOutsiders(members: Set<string> | null | undefined, workboo
   if (!members) return [];
   const wb = new Set(workbook.map((t) => String(t.ticker).toUpperCase()));
   return [...members].filter((t) => !wb.has(t));
+}
+
+/** Rows for a selected basket's members outside the workbook and the pool. A page
+ *  adds these to its run, price only. `workbook` is the whole workbook, so a name
+ *  the universe filter hides doesn't come back as an outsider. */
+export function useBasketOutsiders(
+  members: Set<string> | null | undefined,
+  workbook: { ticker: string }[],
+  pool: ScopeRow[],
+): ScopeRow[] {
+  const { metas, hidden } = useGlobalUniverse();
+  return useMemo(
+    () => basketOutsiderRows(members, workbook, pool, metas as ScopeRow[], hidden as ScopeRow[] | undefined),
+    [members, workbook, pool, metas, hidden],
+  );
 }
 
 /** Symbols for a list of rows, deduped, with the rows that have none. */

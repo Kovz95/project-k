@@ -45,7 +45,7 @@ import {
 } from "lucide-react";
 import RatingsChart from "@/components/RatingsChart";
 import RatingsBacktestModal from "@/components/RatingsBacktestModal";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import { RATINGS_METRICS, fetchRatingsRaw, fetchRatingsHistory, buildRatingsRows, ratingsFilterColumns, type RatingsRow } from "@/lib/ratingsEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
@@ -530,6 +530,7 @@ export default function Ratings() {
             scope={basketScope}
             className="h-6 text-[11px] w-auto min-w-[130px] bg-muted border-0"
           />
+          <BasketLeftOutNote scope={basketScope} />
         </div>
 
         <ClassificationFilters

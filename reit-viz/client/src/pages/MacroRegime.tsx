@@ -1153,12 +1153,14 @@ export default function MacroRegime() {
     const wb = new Set((workbookMetas as any[]).map((t) => String(t.ticker).toUpperCase()));
     return [...basketScope.members].filter((t) => !wb.has(t));
   }, [groupGlobal, group.members, basketScope.members, workbookMetas]);
-  const [groupLoad, setGroupLoad] = useState<{ loaded: number; missing: string[]; loading: boolean } | null>(null);
+  const [groupLoad, setGroupLoad] = useState<{ loaded: number; missing: string[]; loading: boolean; stopped?: boolean } | null>(null);
+  const groupStop = useRef(false);
 
   // Load per-ticker stats
   useEffect(() => {
     if (!classifications.length || (!tickers.length && !yahooTickers.length)) { setTickerStats([]); return; }
     let cancelled = false;
+    groupStop.current = false;
     setLoadingTickers(true);
     (async () => {
       // One batch request for every name's closes (was a full /api/ticker
@@ -1182,7 +1184,7 @@ export default function MacroRegime() {
         setGroupLoad({ loaded: 0, missing: [], loading: true });
         const report = await loadBars(yahooTickers, {
           fields: ["adjCloses"],
-          isCancelled: () => cancelled,
+          isCancelled: () => cancelled || groupStop.current,
           onChunk: (chunk) => {
             for (const [sym, b] of Object.entries(chunk)) {
               const vals = b.adjCloses ?? [];
@@ -1193,7 +1195,7 @@ export default function MacroRegime() {
           },
         });
         if (cancelled) return;
-        setGroupLoad({ loaded, missing: report.missing, loading: false });
+        setGroupLoad({ loaded, missing: report.missing, loading: false, stopped: groupStop.current });
       } else {
         setGroupLoad(null);
       }
@@ -1503,7 +1505,7 @@ export default function MacroRegime() {
                 </GroupScopeSlot>
                 <div className="text-[11px] text-muted-foreground">Click any column header to sort</div>
               </div>
-              {groupLoad && <GroupRunNote loaded={groupLoad.loaded} total={yahooTickers.length} missing={groupLoad.missing} loading={groupLoad.loading} testId="regime-group-report" />}
+              {groupLoad && <GroupRunNote loaded={groupLoad.loaded} total={yahooTickers.length} missing={groupLoad.missing} loading={groupLoad.loading} stopped={groupLoad.stopped} onCancel={() => { groupStop.current = true; }} testId="regime-group-report" />}
               <ColumnFilterBar cf={perTickerCf} shown={tickerFilteredRows.length} total={tickerBaseRows.length} className="mb-1.5" />
               <PerTickerTable rows={sortedRows} baseRows={tickerBaseRows} cf={perTickerCf} sortColumn={sortColumn} sortDir={sortDir} onSort={handleSort} />
             </div>

@@ -31,6 +31,8 @@ interface GlobalUniverseState {
   metas: GlobalRecord[];
   loading: boolean;
   error: string | null;
+  /** Rows the user excluded, kept so a basket holding one can leave it out. */
+  hidden?: GlobalRecord[];
 }
 
 let _cache: GlobalRecord[] | null = null;
@@ -120,7 +122,8 @@ export function useGlobalUniverse(): GlobalUniverseState {
   return useMemo(() => {
     if (excluded.size === 0) return state;
     const records = state.records.filter((r) => !excluded.has(String(r.ticker).toUpperCase()));
-    return { ...state, records, metas: records };
+    const hidden = state.records.filter((r) => excluded.has(String(r.ticker).toUpperCase()));
+    return { ...state, records, metas: records, hidden };
   }, [state, excluded]);
 }
 

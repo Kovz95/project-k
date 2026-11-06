@@ -3708,7 +3708,8 @@ export default function Correlation() {
   const [groupProgress, setGroupProgress] = useState<{ phase: string; done: number; total: number } | null>(null);
   const groupQuery = useQuery<GroupMatrixData>({
     queryKey: ["correlation-group-matrix", groupRanKey],
-    queryFn: async () => {
+    // Reading the signal lets React Query abort the run when Cancel clears the key.
+    queryFn: async ({ signal }) => {
       setGroupProgress(null);
       const ids: { id: string; label: string }[] = [];
       const given: { label: string; points: DataPoint[] }[] = [];
@@ -3718,13 +3719,13 @@ export default function Correlation() {
       });
       let next = 0;
       await Promise.all(Array.from({ length: 6 }, async () => {
-        while (next < needs.length) {
+        while (next < needs.length && !signal.aborted) {
           const s = needs[next++];
           const points = (await resolveBasketLeg(s)) ?? (await resolveSeriesDataStatic(s).catch(() => [] as DataPoint[]));
           if (points.length) given.push({ label: s, points });
         }
       }));
-      return fetchGroupMatrix(ids, given, universeSpecs, uniMode, Number(uniWindowEff), { transform: uniTransform, lagBars: uniLagNum, freq: uniFreq, onProgress: setGroupProgress });
+      return fetchGroupMatrix(ids, given, universeSpecs, uniMode, Number(uniWindowEff), { transform: uniTransform, lagBars: uniLagNum, freq: uniFreq, onProgress: setGroupProgress, signal });
     },
     enabled: activeTab === "matrix" && groupRun && groupRanKey !== "" && groupRanKey === groupKey,
     staleTime: Infinity,
@@ -4349,10 +4350,17 @@ export default function Correlation() {
                       </button></Hinted>
                     ))}
                   </div>
-                  <Hinted id="uni-corr-run" className="w-full"><Button size="sm" className="w-full h-7 text-xs" disabled={universeSpecs.length < 2 || groupQuery.isFetching}
-                    onClick={() => setGroupRanKey(groupKey)} data-testid="uni-corr-run">
-                    {groupQuery.isFetching ? "Running…" : `Run ${universeSpecs.length.toLocaleString()} names`}
-                  </Button></Hinted>
+                  {groupQuery.isFetching ? (
+                    <Hinted id="uni-corr-cancel" className="w-full"><Button size="sm" variant="destructive" className="w-full h-7 text-xs gap-1"
+                      onClick={() => setGroupRanKey("")} data-testid="uni-corr-cancel">
+                      <X className="w-3 h-3" /> Cancel
+                    </Button></Hinted>
+                  ) : (
+                    <Hinted id="uni-corr-run" className="w-full"><Button size="sm" className="w-full h-7 text-xs" disabled={universeSpecs.length < 2}
+                      onClick={() => setGroupRanKey(groupKey)} data-testid="uni-corr-run">
+                      {`Run ${universeSpecs.length.toLocaleString()} names`}
+                    </Button></Hinted>
+                  )}
                 </div>
               )}
               <div className="text-[10px] text-muted-foreground">

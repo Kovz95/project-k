@@ -10,7 +10,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import ClassificationFilters, {
   emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters,
 } from "@/components/ClassificationFilters";
@@ -114,6 +114,7 @@ export default function ValuationScreener({ initialTab }: { initialTab?: Valuati
           extraFilters={geo.geoFilterUI}
         />
         <BasketScopeSelect scope={basketScope} />
+        <BasketLeftOutNote scope={basketScope} />
         <span className="text-[10px] text-muted-foreground" data-testid="vscr-count">{filteredPool.length} in scope</span>
       </div>
       <div className="flex-1 min-h-0 relative">

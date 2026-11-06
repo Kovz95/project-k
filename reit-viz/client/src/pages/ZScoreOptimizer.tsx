@@ -70,7 +70,7 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/zscoreOptimizer";
 import { Z_COL, Z_PLOT_ROW, Z_EXPORT_CSV, Z_MODE_UNIVERSE } from "@/lib/hints/zscoreOptimizer";
 import { hintText } from "@/lib/hints/types";
-import { evalZScreenTicker, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, createDefaultDateRange, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings } from "@/lib/zscoreEngine";
+import { evalZScreenTicker, priceOnlyZSeries, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, createDefaultDateRange, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings } from "@/lib/zscoreEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { fixedNoNegZero } from "@/lib/dataService";
@@ -420,6 +420,7 @@ export default function ZScoreOptimizer() {
         let metricVals: number[];
         let priceVals: number[];
         let alignedDates: string[];
+        const own = mode === "pair" || mode === "pairCombo" || basketObj ? null : await priceOnlyZSeries(item.ticker, selectedMetric, dateRange).catch(() => null);
 
         if (mode === "pair" || mode === "pairCombo") {
           const legA = mode === "pairCombo" ? item.pairA! : pairTickerA;
@@ -444,6 +445,11 @@ export default function ZScoreOptimizer() {
           metricVals = priceVals.slice();
           alignedDates = allIndices.map((i) => globalDates[i] || "");
           if (allIndices.length < 50) return;
+        } else if (own) {
+          allIndices = own.indices;
+          metricVals = own.metricVals;
+          priceVals = own.priceVals;
+          alignedDates = own.dates;
         } else {
           const raw = await getTickerSlim(item.ticker, [selectedMetric]);
           const mult = metricMultiplier(selectedMetric);
@@ -514,7 +520,7 @@ export default function ZScoreOptimizer() {
           }
         }
 
-        const ctxDates = allIndices.map((i) => globalDates[i] || "");
+        const ctxDates = alignedDates;
         const priceContext: PriceContext = {
           prices: priceVals,
           highs: priceVals.slice(),
@@ -607,6 +613,10 @@ export default function ZScoreOptimizer() {
         } else {
           const t = basketTickers[0];
           if (!t) { setEvaluating(false); return; }
+          const own = await priceOnlyZSeries(t, selectedMetric, dateRange).catch(() => null);
+          if (own) {
+            ({ indices, metricVals, priceVals, dates } = own);
+          } else {
           const raw = await getTickerSlim(t, [selectedMetric]);
           const mult = metricMultiplier(selectedMetric);
           const sign = metricSign(selectedMetric);
@@ -632,10 +642,15 @@ export default function ZScoreOptimizer() {
           }
           if (indices.length < 50) { setEvaluating(false); return; }
           dates = indices.map((i) => globalDates[i] || "");
+          }
         }
       } else {
         const t = mode === "single" ? selectedTicker : tickers[0]?.ticker ?? "";
         if (!t) { setEvaluating(false); return; }
+        const own = await priceOnlyZSeries(t, selectedMetric, dateRange).catch(() => null);
+        if (own) {
+          ({ indices, metricVals, priceVals, dates } = own);
+        } else {
         const raw = await getTickerSlim(t, [selectedMetric]);
         const mult = metricMultiplier(selectedMetric);
         const sign = metricSign(selectedMetric);
@@ -661,6 +676,7 @@ export default function ZScoreOptimizer() {
         }
         if (indices.length < 50) { setEvaluating(false); return; }
         dates = indices.map((i) => globalDates[i] || "");
+        }
       }
 
       // Apply the frequency toggle (grid parity — Evaluate previously ignored

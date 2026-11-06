@@ -5,6 +5,7 @@
 // firing info ("Screen this config"). The alert passes no sweep: it needs only
 // the firing pass, on the same series.
 import { filterByDateRange } from "@/lib/optimizerInputSeries";
+import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
@@ -99,6 +100,7 @@ export async function runRsiRegimeItem(
   let firing: FiringInfo | null = null;
   try {
         let globalIndices: number[], prices: number[];
+        let ownDates: string[] | null = null;
 
         if (runMode === "pair" || runMode === "pairCombo") {
           const legA = runMode === "pairCombo" ? ticker.pairA : pairTickerA;
@@ -137,6 +139,8 @@ export async function runRsiRegimeItem(
           prices = [];
           const dateMap = new Map<string, number>();
           for (let m = 0; m < dates.length; m++) dateMap.set(dates[m], m);
+          // A price-only name keeps every bar on its own dates; the bar's position stands in for the axis index.
+          const priceOnly = await isPriceOnlyName(ticker.ticker);
 
           if (inputSelection.kind === "workbook") {
             const series = await fetchWorkbookSeriesForTicker(ticker.ticker, inputSelection, {
@@ -144,12 +148,13 @@ export async function runRsiRegimeItem(
             });
             if (!series || (series as any).closes.length < 252) return null;
             for (let x = 0; x < (series as any).closes.length; x++) {
-              const idx = dateMap.get((series as any).priceDates[x] ?? "");
+              const idx = priceOnly ? x : dateMap.get((series as any).priceDates[x] ?? "");
               if (idx != null && idx >= 0) {
                 globalIndices.push(idx);
                 prices.push((series as any).closes[x]);
               }
             }
+            if (priceOnly) ownDates = (series as any).priceDates.slice(0, prices.length);
           } else {
             const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker.ticker), priceVariantOf(inputSelection));
             if (!raw || (raw as any).adjCloses.length < 252) return null;
@@ -157,17 +162,18 @@ export async function runRsiRegimeItem(
             if (!filtered || filtered.adjCloses.length < 252) return null;
             const filteredDates = filtered.dates.slice(0, filtered.adjCloses.length);
             for (let j = 0; j < filtered.adjCloses.length; j++) {
-              const idx = dateMap.get(filteredDates[j]);
+              const idx = priceOnly ? j : dateMap.get(filteredDates[j]);
               if (idx != null && idx >= 0) {
                 globalIndices.push(idx);
                 prices.push(filtered.adjCloses[j]);
               }
             }
+            if (priceOnly) ownDates = filteredDates;
           }
           if (globalIndices.length < 252) return null;
         }
 
-        const tickerDates = globalIndices.map((idx) => dates[idx] || "");
+        const tickerDates = ownDates ?? globalIndices.map((idx) => dates[idx] || "");
         const freqForCalc =
           runMode === "pair" || runMode === "pairCombo" ? "daily" : (frequency as string);
         const freqForResample =
@@ -228,7 +234,7 @@ export async function runRsiRegimeItem(
           highs: rawPrices.slice(),
           lows: rawPrices.slice(),
           volumes: null,
-          dates: globalIndices.map((idx) => dates[idx] || ""),
+          dates: tickerDates,
           globalIndices: globalIndices.slice(),
           benchmarkPrices: null,
           mode: runMode === "pair" || runMode === "pairCombo" ? "pair" : "single",

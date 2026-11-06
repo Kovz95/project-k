@@ -898,7 +898,8 @@ export default function SigmaFamily({ onOpenStudy }: {
     }
     return out;
   }, [groupGlobal, group.members, basketScope.members, tickerList]);
-  const [groupLoad, setGroupLoad] = React.useState<{ loaded: number; missing: string[]; loading: boolean } | null>(null);
+  const [groupLoad, setGroupLoad] = React.useState<{ loaded: number; missing: string[]; loading: boolean; stopped?: boolean } | null>(null);
+  const groupStop = React.useRef(false);
 
   // Custom tickers — any Yahoo symbol, not just workbook names. Persisted;
   // history via /api/yahoo-prices (same pipe as the index/ETF rows), quotes
@@ -1272,10 +1273,12 @@ export default function SigmaFamily({ onOpenStudy }: {
         const todo = groupPriceOnly.filter((g) => !have2.has(g.sym));
         const bySym = new Map(todo.map((g) => [g.sym, g]));
         let loaded = 0;
+        groupStop.current = false;
         setGroupLoad({ loaded: 0, missing: [], loading: true });
         const report = await loadBars(todo.map((g) => g.sym), {
           since: sinceForWindow(Math.max(minBars, 2520)),
           fields: ["closes", "adjCloses"],
+          isCancelled: () => groupStop.current,
           onChunk: async (chunk, done) => {
             let k = 0;
             for (const [sym, b] of Object.entries(chunk)) {
@@ -1301,7 +1304,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             setGroupLoad({ loaded, missing: [], loading: done < todo.length });
           },
         });
-        setGroupLoad({ loaded, missing: report.missing, loading: false });
+        setGroupLoad({ loaded, missing: report.missing, loading: false, stopped: groupStop.current });
       } else {
         setGroupLoad(null);
       }
@@ -2930,7 +2933,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           </label>
         </GroupScopeSlot>
         {groupLoad && (
-          <GroupRunNote loaded={groupLoad.loaded} total={groupPriceOnly.length} missing={groupLoad.missing} loading={groupLoad.loading} testId="sigma-group-report" />
+          <GroupRunNote loaded={groupLoad.loaded} total={groupPriceOnly.length} missing={groupLoad.missing} loading={groupLoad.loading} stopped={groupLoad.stopped} onCancel={() => { groupStop.current = true; }} testId="sigma-group-report" />
         )}
       </div>
 

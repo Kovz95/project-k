@@ -48,6 +48,8 @@ export function GroupRunNote({
   total,
   missing,
   loading,
+  stopped,
+  onCancel,
   testId,
   basis,
 }: {
@@ -55,6 +57,9 @@ export function GroupRunNote({
   total: number;
   missing: string[];
   loading?: boolean;
+  /** The user cancelled, so `loaded` is where it stopped. */
+  stopped?: boolean;
+  onCancel?: () => void;
   testId: string;
   /** What the price-only numbers are measured on, when a page mixes them with workbook rows. */
   basis?: string;
@@ -62,7 +67,16 @@ export function GroupRunNote({
   if (!total) return null;
   return (
     <div className="text-[10px] leading-snug text-muted-foreground" data-testid={testId}>
-      {loading ? `Loading ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names…` : `Loaded ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names.`}
+      {loading
+        ? `Loading ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names…`
+        : stopped
+          ? `Cancelled at ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names.`
+          : `Loaded ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names.`}
+      {loading && onCancel && (
+        <Hinted id="shared-run-cancel">
+          <button type="button" onClick={onCancel} className="ml-1.5 underline hover:text-destructive" data-testid={`${testId}-cancel`}>Cancel</button>
+        </Hinted>
+      )}
       {basis ? ` ${basis}` : ""}
       {!loading && missing.length > 0 && (
         <span className="text-yellow-400 font-mono" title={missing.join(", ")}>
