@@ -35,6 +35,14 @@ import { Input } from "@/components/ui/input";
 import { Maximize2, Minimize2, Play, X, HelpCircle } from "lucide-react";
 import { getTickers } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
+import { useQuery } from "@tanstack/react-query";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { scopeLabel } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
+import { RealWorkerPool } from "@/lib/realWorkerPool";
+import { sinceForWindow } from "@/lib/yahooBars";
+import { getMetricSeries } from "@/lib/dataService";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
@@ -50,6 +58,7 @@ import {
   computePCA,
   clusterLoadings,
   factorModelResiduals,
+  GROUP_PCA_BARS,
   buildFundamentalsMatrix,
   type PcaResult,
   type PcaStandardizeMode,
@@ -60,6 +69,8 @@ import { PagePresets } from "@/components/PagePresets";
 // ── Constants ──
 
 type PcaMode = "factors" | "clustering" | "residual" | "fundamentals";
+/** Above this the page's own eigensolve gets slow, so the worker takes over. */
+const GROUP_RUN_NAMES = 150;
 
 const MODES: { value: PcaMode; label: string; hint: string }[] = [
   { value: "factors", label: "Factors", hint: "Latent factors in daily returns (PC1 ≈ market)" },
@@ -132,6 +143,8 @@ interface PcaRun {
   residuals?: ResidualRow[];
   numComponents: number;
   dropped: string[];
+  /** Group runs only: what was left out and why. */
+  report?: { missing: string[]; tooShort: string[]; stale: string[]; bars: number };
 }
 
 // ── Color helpers ──
@@ -397,8 +410,10 @@ function LoadingsHeatmap({
   varianceExplained: number[];
 }) {
   const comps = Math.min(numComponents, varianceExplained.length);
+  const rowsPager = usePagedRows(rowLabels);
   return (
     <div className="absolute inset-0 overflow-auto p-1">
+      <PagedRowsBar pager={rowsPager} testId="pca-heatmap-pager" />
       <table className="text-[10px] font-mono border-collapse">
         <thead>
           <tr>
@@ -414,7 +429,7 @@ function LoadingsHeatmap({
           </tr>
         </thead>
         <tbody>
-          {rowLabels.map((label, i) => (
+          {rowsPager.shown.map((label, shownAt) => { const i = rowsPager.start + shownAt; return (
             <tr key={i}>
               <td
                 className="p-1 border border-border/30 bg-card/50 font-semibold text-muted-foreground whitespace-nowrap sticky left-0 z-10"
@@ -436,7 +451,7 @@ function LoadingsHeatmap({
                 );
               })}
             </tr>
-          ))}
+          ); })}
         </tbody>
       </table>
     </div>
@@ -512,10 +527,12 @@ function ResidualTable({
     });
     return rows;
   }, [filtered, sortKey, sortDir]);
+  const rowsPager = usePagedRows(sorted);
 
   return (
     <div className="absolute inset-0 overflow-auto">
       <ColumnFilterBar cf={cf} shown={filtered.length} total={residuals.length} className="px-1 py-1" />
+      <PagedRowsBar pager={rowsPager} testId="pca-residual-pager" />
       <table className="w-full text-[10px] font-mono">
         <thead className="sticky top-0 bg-card">
           <tr className="text-muted-foreground">
@@ -549,7 +566,7 @@ function ResidualTable({
           </tr>
         </thead>
         <tbody>
-          {sorted.map((r) => (
+          {rowsPager.shown.map((r) => (
             <tr
               key={r.ticker}
               className={`cursor-pointer hover:bg-primary/10 ${r.ticker === selected ? "bg-primary/20" : ""}`}
@@ -683,7 +700,10 @@ export default function PCA() {
   const [error, setError] = useState<string | null>(null);
   // Persisted so the run output survives navigating away and back (same
   // pattern as the other optimizers' "<page>:results" keys).
-  const [result, setResult] = usePersistedState<PcaRun | null>("pca.result", null);
+  const [savedResult, setResult] = usePersistedState<PcaRun | null>("pca.result", null);
+  // A group result is too big to persist.
+  const [groupResult, setGroupResult] = useState<PcaRun | null>(null);
+  const result = groupResult ?? savedResult;
   const [maximized, setMaximized] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [residualTicker, setResidualTicker] = useState<string>("");
@@ -692,12 +712,18 @@ export default function PCA() {
   const [pcX, setPcX] = usePersistedState<number>("pca.pcX", 0);
   const [pcY, setPcY] = usePersistedState<number>("pca.pcY", 1);
   const cancelRef = useRef(false);
+  const cancelPoolRef = useRef<(() => void) | null>(null);
   // Residual table sort + column filters (lifted out of ResidualTable).
   const [residSortKey, setResidSortKey] = useState<string>("z");
   const [residSortDir, setResidSortDir] = useState<"asc" | "desc">("desc");
   const residNumFactors = result?.numComponents ?? 0;
   const residFilterColumns = useMemo(() => residualFilterColumns(residNumFactors), [residNumFactors]);
   const residCf = useColumnFilters(residFilterColumns, { persistKey: "pca-residuals" });
+
+  // Scope: the page's own source and groups, on top of the global universe.
+  const group = useGroupScope(filteredTickersList as any[], "pca");
+  const scopeSerialize = group.serialize;
+  const scopeHydrate = group.hydrate;
 
   // ── Workspace save/restore: settings only — the run output (pca.result) is
   // large and recomputable, so it stays out of the workspace. ──
@@ -706,8 +732,9 @@ export default function PCA() {
     pcX, pcY, residualTicker, maximized,
     residSortKey, residSortDir, residColFilters: residCf.filters,
     basketId: basketScope.basketId,
+    groupScope: scopeSerialize(),
   }), [mode, minObs, numComponents, standardizeMode, kClusters, selectedMetrics, pcX, pcY, residualTicker, maximized,
-    residSortKey, residSortDir, residCf.filters, basketScope.basketId]);
+    residSortKey, residSortDir, residCf.filters, basketScope.basketId, scopeSerialize]);
   const { setBasketId: setPcaBasketId } = basketScope;
   const restorePca = useCallback((s: any) => {
     if (!s) return;
@@ -726,7 +753,8 @@ export default function PCA() {
     if (s.residSortDir === "asc" || s.residSortDir === "desc") setResidSortDir(s.residSortDir);
     if (s.residColFilters !== undefined) residCf.setAll(s.residColFilters);
     if (typeof s.basketId === "string") setPcaBasketId(s.basketId);
-  }, [setMode, setMinObs, setNumComponents, setStandardizeMode, setKClusters, setSelectedMetrics, setPcX, setPcY, residCf.setAll, setPcaBasketId]);
+    scopeHydrate(s.groupScope);
+  }, [setMode, setMinObs, setNumComponents, setStandardizeMode, setKClusters, setSelectedMetrics, setPcX, setPcY, residCf.setAll, setPcaBasketId, scopeHydrate]);
   useWorkspaceTab("pca", serializePca, restorePca);
 
   // Discover which candidate fundamentals the workbook actually carries.
@@ -749,30 +777,92 @@ export default function PCA() {
     });
   }, [setSelectedMetrics]);
 
-  const universeTickers = useMemo(
-    () =>
-      filteredTickersList
-        .filter((t) => basketScope.inScope(t.ticker))
-        .map((t) => t.ticker),
-    [filteredTickersList, basketScope.members],
-  );
+  // Who runs: the scope, narrowed by the basket. Basket members the workbook
+  // doesn't hold still run, on price.
+  const { data: allBook = [] } = useQuery<{ ticker: string }[]>({ queryKey: ["tickers-list"], queryFn: async () => (await import("@/lib/dataService")).getTickers() });
+  const scopeNames = useMemo(() => {
+    const inBasket = (m: { ticker: string; fdsTicker?: string }) =>
+      basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
+    const out = group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), inWorkbook: !!m.inWorkbook, row: m }));
+    if (basketScope.members && group.source === "workbook") {
+      const have = new Set([...allBook.map((b) => b.ticker.toUpperCase()), ...out.map((n) => n.label.toUpperCase())]);
+      for (const t of basketScope.members) if (!have.has(t)) out.push({ label: t, inWorkbook: false, row: { ticker: t } });
+    }
+    return out;
+  }, [group.members, group.source, basketScope.members, basketScope.inScope, allBook]);
+  const universeTickers = useMemo(() => scopeNames.filter((n) => n.inWorkbook).map((n) => n.label), [scopeNames]);
+  const global = group.source === "global";
+  // Anything beyond a workbook-sized run goes to the worker.
+  const groupRun = global || scopeNames.length > GROUP_RUN_NAMES || scopeNames.some((n) => !n.inWorkbook);
   // Point colors: a classification level (all 77 REITs share one Sector, so
   // the default is Sub-Industry); clustering mode colors by cluster instead.
-  const classTax = useClassTaxonomy();
+  const workbookTax = useClassTaxonomy();
+  const classTax = global ? group.taxonomy : workbookTax;
   const [colorLevel, setColorLevel] = usePersistedState<string>("reit-viz:pca:color-level", "subindustry");
   const colorLevelKey = visibleClassKey(colorLevel, classTax);
   const sectorByTicker = useMemo(() => {
     const m: Record<string, string> = {};
     for (const t of filteredTickersList) m[t.ticker] = (t as any)[colorLevelKey] || "—";
+    for (const n of scopeNames) m[n.label] = n.row[colorLevelKey] || "—";
     return m;
-  }, [filteredTickersList, colorLevelKey]);
+  }, [filteredTickersList, scopeNames, colorLevelKey]);
 
   const run = useCallback(async () => {
     setRunning(true);
     setError(null);
     setResult(null);
+    setGroupResult(null);
     cancelRef.current = false;
     try {
+      if (mode === "fundamentals" && global) throw new Error("Fundamentals needs workbook data. Switch Source to Workbook.");
+      if (mode !== "fundamentals" && groupRun) {
+        if (scopeNames.length < 3) throw new Error("Need at least 3 names in scope.");
+        setProgress({ current: 0, total: scopeNames.length });
+        const given: { label: string; dates: string[]; values: number[] }[] = [];
+        const book = scopeNames.filter((n) => n.inWorkbook);
+        let next = 0;
+        await Promise.all(Array.from({ length: 6 }, async () => {
+          while (next < book.length) {
+            const n = book[next++];
+            const pts = await getMetricSeries(n.label, "close", { slim: true }).catch(() => []);
+            given.push({ label: n.label, dates: pts.map((p) => p.time), values: pts.map((p) => p.value) });
+          }
+        }));
+        if (cancelRef.current) return;
+        const pool = new RealWorkerPool(() => new Worker(new URL("../workers/pca.worker.ts", import.meta.url), { type: "module" }), 1);
+        // A terminated worker never answers, so Cancel has to settle the wait itself.
+        const cancelled = new Promise<null>((done) => {
+          cancelPoolRef.current = () => { pool.terminate(); done(null); };
+        });
+        try {
+          const out = await Promise.race([cancelled, pool.run<any>(
+            {
+              type: "groupPca", given,
+              ids: scopeNames.filter((n) => !n.inWorkbook).map((n) => ({ id: n.label, label: n.label })),
+              since: sinceForWindow(GROUP_PCA_BARS), origin: self.location.origin,
+              minObs, numComponents, kClusters, standardizeMode, mode,
+            },
+            (m) => { if (!cancelRef.current) setProgress({ current: m.done, total: m.total || 1 }); },
+          )]);
+          if (!out || cancelRef.current) return;
+          const clusterKey = out.clusters?.map((c: number) => `Cluster ${c + 1}`);
+          if (mode === "residual") {
+            const top = [...(out.residuals as ResidualRow[])].sort((a, b) => Math.abs(b.residualZ) - Math.abs(a.residualZ))[0];
+            if (top) setResidualTicker(top.ticker);
+          }
+          setGroupResult({
+            mode, pca: out.pca, obsDates: out.obsDates, pointLabels: out.tickers, scatterSource: out.pca.loadings,
+            colorKey: clusterKey ?? out.tickers.map((t: string) => sectorByTicker[t] || "—"),
+            clusters: out.clusters, residuals: out.residuals, numComponents, dropped: out.dropped,
+            report: { missing: out.missing, tooShort: out.tooShort, stale: out.stale, bars: out.bars },
+          });
+        } finally {
+          cancelPoolRef.current = null;
+          pool.terminate();
+        }
+        return;
+      }
+
       const tickers = universeTickers;
       if (tickers.length < 3) throw new Error("Need at least 3 tickers in the universe.");
 
@@ -854,6 +944,9 @@ export default function PCA() {
   }, [
     mode,
     universeTickers,
+    scopeNames,
+    groupRun,
+    global,
     minObs,
     numComponents,
     standardizeMode,
@@ -950,7 +1043,9 @@ export default function PCA() {
             <button
               key={m.value}
               data-testid={`pca-mode-${m.value}`}
-              className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
+              disabled={global && m.value === "fundamentals"}
+              title={global && m.value === "fundamentals" ? "Fundamentals needs workbook data. Switch Source to Workbook." : undefined}
+              className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                 mode === m.value
                   ? "bg-primary text-primary-foreground"
                   : "bg-background text-muted-foreground hover:text-foreground border border-border"
@@ -1033,7 +1128,7 @@ export default function PCA() {
             className="h-6 text-[10px] gap-1"
             disabled={running}
             onClick={() => {
-              if (running) cancelRef.current = true;
+              if (running) { cancelRef.current = true; cancelPoolRef.current?.(); }
               else run();
             }}
             data-testid="pca-run"
@@ -1100,6 +1195,14 @@ export default function PCA() {
         </div>
       )}
 
+      {/* Source, classification levels, geography, typed names */}
+      <div className="flex-shrink-0 px-4 py-1.5 border-b border-border bg-card/40" data-testid="pca-scope">
+        <GroupScopeControl scope={group} dailySessions={mode !== "fundamentals"} />
+        {global && mode === "fundamentals" && (
+          <div className="text-[10px] text-yellow-400 mt-1" data-testid="pca-fundamentals-note">Fundamentals needs workbook data, so it doesn't run on Global. Pick another mode or switch Source to Workbook.</div>
+        )}
+      </div>
+
       {/* Body */}
       <div className="flex-1 min-h-0 overflow-auto p-2">
         {error && (
@@ -1110,7 +1213,7 @@ export default function PCA() {
 
         {!result && !error && (
           <div className="h-full flex items-center justify-center text-muted-foreground text-xs font-mono">
-            {running ? "Loading price history…" : `Run PCA over ${universeTickers.length} tickers in the universe.`}
+            {running ? "Loading price history…" : `Run PCA over ${(mode === "fundamentals" ? universeTickers.length : scopeNames.length).toLocaleString()} ${global ? "names" : "tickers"} in scope.`}
           </div>
         )}
 
@@ -1121,6 +1224,14 @@ export default function PCA() {
                 Excluded {result.dropped.length} ticker{result.dropped.length > 1 ? "s" : ""} (insufficient
                 data): {result.dropped.slice(0, 20).join(", ")}
                 {result.dropped.length > 20 ? "…" : ""}
+              </div>
+            )}
+            {result.report && (
+              <div className="text-[10px] font-mono space-y-0.5" data-testid="pca-run-report">
+                <div className="text-muted-foreground">Group run: {result.pointLabels.length.toLocaleString()} names, {result.obsDates.length.toLocaleString()} bars, local-currency returns. Top {result.pca.varianceExplained.length} components.</div>
+                {result.report.missing.length > 0 && <div className="text-yellow-400">No prices for {result.report.missing.length.toLocaleString()}: {result.report.missing.slice(0, 12).join(", ")}{result.report.missing.length > 12 ? "…" : ""}</div>}
+                {result.report.tooShort.length > 0 && <div className="text-yellow-400">Left out {result.report.tooShort.length.toLocaleString()} with a short history, which would shrink everyone's window: {result.report.tooShort.slice(0, 12).join(", ")}{result.report.tooShort.length > 12 ? "…" : ""}</div>}
+                {result.report.stale.length > 0 && <div className="text-yellow-400">Left out {result.report.stale.length.toLocaleString()} that stopped trading: {result.report.stale.slice(0, 12).join(", ")}{result.report.stale.length > 12 ? "…" : ""}</div>}
               </div>
             )}
 

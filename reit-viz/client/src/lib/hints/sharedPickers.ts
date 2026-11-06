@@ -22,6 +22,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/GroupScopeControl.tsx",
     "client/src/components/valuation/PremiumDiscountLens.tsx",
     "client/src/pages/ValuationRerateResidence.tsx",
+    "client/src/components/GroupRunButton.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
     "client/src/lib/useFrequency.ts",
@@ -128,6 +129,10 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-scope-top-n": {
     does: "Optional. Keep only the N largest names by market cap. Blank runs every match.",
     note: "Pages never trim a group on their own; this is the only thing that does.",
+  },
+  "shared-scope-run": {
+    does: "Start the run on the names in scope.",
+    note: "Group runs never start by themselves, so changing a filter is free until you press this.",
   },
   "shared-scope-clear": {
     does: "Clear the group, country, exchange, typed names and Top N in one click.",

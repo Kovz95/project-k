@@ -37,7 +37,18 @@ function keyFor(symbols: string[], window: number): string {
   return window + "|" + [...symbols].sort().join(",");
 }
 
+// The route answers up to 600 symbols a call.
+const ADV_PAGE = 500;
+
 async function fetchAdv(symbols: string[], window: number, refresh: boolean): Promise<AdvMap> {
+  const map: AdvMap = new Map();
+  for (let i = 0; i < symbols.length; i += ADV_PAGE) {
+    for (const [k, v] of await fetchAdvPage(symbols.slice(i, i + ADV_PAGE), window, refresh)) map.set(k, v);
+  }
+  return map;
+}
+
+async function fetchAdvPage(symbols: string[], window: number, refresh: boolean): Promise<AdvMap> {
   const { API_BASE } = await import("@/lib/queryClient");
   const resp = await fetch(`${API_BASE}/api/liquidity/adv`, {
     method: "POST",

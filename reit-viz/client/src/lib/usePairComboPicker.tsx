@@ -66,12 +66,16 @@ function loadStoredLegs(storageKey?: string): string[] {
  * @param tickers     Ticker universe offered in the add-leg picker.
  * @param active      When false, the hook returns empty state and no UI.
  * @param storageKey  Unique key for localStorage persistence of the leg set.
+ * @param unlimited   Lift the 32-leg / 500-pair limits, for pages that can run any size.
  */
 export function usePairComboPicker(
   tickers: Array<{ ticker: string } | string> | null | undefined,
   active: boolean,
-  storageKey?: string
+  storageKey?: string,
+  unlimited = false,
 ): PairComboPickerResult {
+  const maxPairs = unlimited ? Infinity : MAX_PAIRS;
+  const maxLegs = unlimited ? Infinity : MAX_LEGS;
   const [legs, setLegs] = useState<string[]>(() => loadStoredLegs(storageKey));
   // Explicit pairs added via addPair()/hydrate() take precedence over combos.
   const [manualPairs, setManualPairs] = useState<TickerPair[]>([]);
@@ -87,7 +91,7 @@ export function usePairComboPicker(
     const t = (raw || "").trim().toUpperCase();
     if (!t) return;
     setLegs((prev) =>
-      prev.includes(t) || prev.length >= MAX_LEGS ? prev : [...prev, t]
+      prev.includes(t) || prev.length >= maxLegs ? prev : [...prev, t]
     );
   }, []);
 
@@ -143,8 +147,8 @@ export function usePairComboPicker(
     const ts = legKey.split("\0");
     if (ts.length < 2) return EMPTY_PAIRS;
     const combos: TickerPair[] = [];
-    for (let i = 0; i < ts.length && combos.length < MAX_PAIRS; i++) {
-      for (let j = i + 1; j < ts.length && combos.length < MAX_PAIRS; j++) {
+    for (let i = 0; i < ts.length && combos.length < maxPairs; i++) {
+      for (let j = i + 1; j < ts.length && combos.length < maxPairs; j++) {
         combos.push(normalizePair(ts[i], ts[j]));
       }
     }
@@ -157,7 +161,7 @@ export function usePairComboPicker(
       ? manualPairs
       : comboPairs
     : EMPTY_PAIRS;
-  const capped = effectivePairs.length >= MAX_PAIRS;
+  const capped = effectivePairs.length >= maxPairs;
   const cappedPairCount = effectivePairs.length;
 
   // Normalize the offered universe for the picker.
@@ -179,7 +183,7 @@ export function usePairComboPicker(
         legs={legs}
         pairCount={cappedPairCount}
         capped={capped}
-        maxLegs={MAX_LEGS}
+        maxLegs={maxLegs}
         onAddLeg={addLeg}
         onRemoveLeg={removeLeg}
         onClear={clearLegs}

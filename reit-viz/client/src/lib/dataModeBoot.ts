@@ -48,7 +48,7 @@ const SCOPED_KEYS: RegExp[] = [
   // loaded workspace; workspaces are tagged with their mode (Phase 5)
   /^reit-viz:(workspace|page):/, /^reit-viz:active-workspace-id$/,
   // ticker / pair lists a page remembers (names exist in one mode's universe)
-  /^reit-viz:pair-rank:legs-v1$/, /^reit-viz:pair-combo-legs:/, /^maslope:ddTicker$/,
+  /^reit-viz:pair-rank:(legs-v1|group-scope-v1)$/, /^reit-viz:pair-combo-legs:/, /^maslope:ddTicker$/,
   /^sigma-(custom-tickers|custom-pairs|selected-ticker)-v1$/, /^attr-compare-symbols-v1$/,
   /^reit-viz:(dist|rerate|sentiment)-pairs$/, /^reit-viz:mtf-bookmarks$/,
   /^reit-viz:weekly-ranks:lists$/, /^reit-viz:disloc-last-config$/,

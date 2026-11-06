@@ -881,6 +881,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     scopedTickers.map((t) => t.ticker),
     screenMode === "pairCombo",
     "reit-viz:screener:paircombo",
+    true,
   );
 
   // ── Per-column filters (lib/columnFilters) ──

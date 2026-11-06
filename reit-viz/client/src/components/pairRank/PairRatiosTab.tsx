@@ -18,7 +18,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { SlidersHorizontal, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Download, Loader2, ExternalLink, Maximize2 } from "lucide-react";
-import { batchGetMetricSeries } from "@/lib/dataService";
+import { batchGetMetricSeries, getMetricSeries } from "@/lib/dataService";
 import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { isFreshAt } from "@shared/derivedMetrics";
@@ -547,7 +547,23 @@ export function PairRatiosTab({ legs }: { legs: string[] }) {
       const batch = await batchGetMetricSeries([metric]);
       if (batch) {
         const m = new Map<string, any>();
-        for (const t of tickerList) { const pairs = batch[t]?.[metric]; if (pairs?.length) m.set(t, { [metric]: pairs }); }
+        const misses: string[] = [];
+        for (const t of tickerList) { const pairs = batch[t]?.[metric]; if (pairs?.length) m.set(t, { [metric]: pairs }); else misses.push(t); }
+        // Legs the workbook doesn't hold load one by one, onto the same date axis.
+        if (misses.length) {
+          const dates = await fetchGlobalDates();
+          const at = new Map(dates.map((d, i) => [d, i]));
+          let next = 0;
+          await Promise.all(Array.from({ length: 8 }, async () => {
+            while (next < misses.length) {
+              const t = misses[next++];
+              const series = await getMetricSeries(t, metric, { slim: true }).catch(() => []);
+              const pairs: [number, number][] = [];
+              for (const p of series) { const i = at.get(p.time); if (i !== undefined && Number.isFinite(p.value)) pairs.push([i, p.value]); }
+              if (pairs.length) m.set(t, { [metric]: pairs });
+            }
+          }));
+        }
         return addBasketLegs(m);
       }
       const map = new Map<string, any>();

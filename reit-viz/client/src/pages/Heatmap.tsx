@@ -32,6 +32,14 @@ import ClassificationFilters, {
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useUniverse } from "@/lib/universeContext";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { GroupRunButton } from "@/components/GroupRunButton";
+import { CanvasMatrix } from "@/components/CanvasMatrix";
+import { VirtualRows } from "@/components/VirtualRows";
+import { fetchRatioMatrix, type RatioMatrixData, type RatioProgress } from "@/lib/ratioMatrixRun";
+import type { RatioSeries } from "@/lib/ratioMatrix";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import {
   Select,
@@ -56,7 +64,7 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { fixedNoNegZero } from "@/lib/dataService";
 
-import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_CAP, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows } from "@/lib/heatmapEngine";
+import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_TABLE_NAMES, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows } from "@/lib/heatmapEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { REPORTED_KPI_COLUMNS } from "@/lib/reportedTemplates";
 
@@ -138,6 +146,11 @@ export default function Heatmap() {
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const [trailingDays, setTrailingDays] = useState(250);
   const [customDaysInput, setCustomDaysInput] = useState("");
+  // Pair Matrix legs: their own source and groups, on top of the table's filters.
+  const { data: allTickers = [] } = useQuery<ScopeRow[]>({ queryKey: ["tickers-list"], queryFn: async () => (await import("@/lib/dataService")).getTickers() as Promise<any> });
+  const matrixScope = useGroupScope(allTickers, "heatmap-matrix");
+  const matrixScopeSerialize = matrixScope.serialize;
+  const matrixScopeHydrate = matrixScope.hydrate;
   // Pair Matrix in-page detail: selected pair (transient) + its indicator
   // selections (persisted; keys pr-ratio / pr-z, same as Pair Ratios).
   const [matrixPair, setMatrixPair] = useState<{ a: string; b: string } | null>(null);
@@ -174,9 +187,10 @@ export default function Heatmap() {
     manualTickers: [...manualTickers],
     trailingDays, peerScope, minZ, asOfOffset,
     matrixIndicators,
+    matrixScope: matrixScopeSerialize(),
     colFilters: cf.filters,
     extraCols,
-  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters, extraCols]);
+  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters, extraCols, matrixScopeSerialize]);
 
   const restoreHeatmap = useCallback((state: any) => {
     // Whitelist: the render branches are "matrix" and "metrics", so an unknown value
@@ -199,6 +213,7 @@ export default function Heatmap() {
     if (typeof state.minZ === "number") setMinZ(state.minZ);
     if (typeof state.asOfOffset === "number") setAsOfOffset(state.asOfOffset);
     if (state.matrixIndicators !== undefined) setMatrixIndicators(state.matrixIndicators);
+    matrixScopeHydrate(state.matrixScope);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     if (Array.isArray(state.extraCols)) setExtraCols(state.extraCols.filter((c: any) => c && typeof c.metric === "string" && typeof c.key === "string"));
   }, [cf.setAll, setExtraCols]);
@@ -308,13 +323,12 @@ export default function Heatmap() {
     return out;
   }, [sorted]);
 
-  // ── Pair Matrix: scoped tickers (capped) reuse the same scope pipeline as the table ──
-  // Takes them in the order the table RENDERS (group by group when grouping is on), so
-  // "first 40" means the first 40 rows the user is looking at. Sorts on raw values so the
-  // leg set is independent of displayMode: that only changes how values are shown, and
-  // routing it through `sorted` silently swapped which 40 legs the matrix used — and
-  // refetched all 40 series — when the user merely switched Z-Scores ↔ Percentiles.
-  const matrixTickers = useMemo(() => {
+  // ── Pair Matrix: scoped tickers reuse the same scope pipeline as the table ──
+  // Takes them in the order the table RENDERS (group by group when grouping is on). Sorts
+  // on raw values so the leg set is independent of displayMode: that only changes how
+  // values are shown, and routing it through `sorted` silently swapped the legs and
+  // refetched their series when the user merely switched Z-Scores ↔ Percentiles.
+  const tableTickers = useMemo(() => {
     const colDef = COLUMNS.find(c => c.key === sortCol);
     const base = colDef
       ? [...baseRows].sort((a, b) => {
@@ -326,9 +340,55 @@ export default function Heatmap() {
       : baseRows;
     const g = groupByLevel(base, groupBy);
     const rows = g ? [...g.values()].flat() : base;
-    return rows.slice(0, MATRIX_CAP).map(r => r.ticker);
+    return rows.map(r => r.ticker);
   }, [baseRows, sortCol, sortDir, groupBy]);
+
+  // Every leg of the matrix. Workbook source keeps the table's order; Global takes
+  // the group. Price-only names go by their listing, never a row id.
+  const matrixLegs = useMemo(() => {
+    const inScope = new Set(matrixScope.members.filter((m) => m.inWorkbook).map((m) => m.ticker));
+    const priced = matrixScope.members.filter((m) => !m.inWorkbook).map((m) => ({ label: scopeLabel(m), inWorkbook: false }));
+    if (matrixScope.source === "workbook") return [...tableTickers.filter((t) => inScope.has(t)).map((label) => ({ label, inWorkbook: true })), ...priced];
+    return [...[...inScope].map((label) => ({ label, inWorkbook: true })), ...priced];
+  }, [matrixScope.members, matrixScope.source, tableTickers]);
+  // Small workbook sets keep the table and its old path, so their numbers can't move.
+  const matrixGroupRun = matrixLegs.length > MATRIX_TABLE_NAMES || matrixLegs.some((l) => !l.inWorkbook) || matrixScope.source === "global";
+  const matrixTickers = useMemo(() => (matrixGroupRun ? [] : matrixLegs.map((l) => l.label)), [matrixGroupRun, matrixLegs]);
   const matrixTickerKey = matrixTickers.join(",");
+
+  // A group run waits for Run, and any change of legs or window asks for a new one.
+  const matrixRunKey = JSON.stringify([matrixLegs.map((l) => l.label), trailingDays, matrixAsOf]);
+  const [matrixRanKey, setMatrixRanKey] = useState("");
+  const [matrixProgress, setMatrixProgress] = useState<RatioProgress | null>(null);
+  const matrixRun = useQuery<RatioMatrixData>({
+    queryKey: ["heatmap-group-matrix", matrixRanKey],
+    enabled: viewMode === "matrix" && matrixGroupRun && matrixRanKey !== "" && matrixRanKey === matrixRunKey,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    structuralSharing: false,
+    queryFn: async () => {
+      setMatrixProgress(null);
+      const given: RatioSeries[] = [];
+      const book = matrixLegs.filter((l) => l.inWorkbook).map((l) => l.label);
+      let next = 0;
+      await Promise.all(Array.from({ length: 8 }, async () => {
+        while (next < book.length) {
+          const t = book[next++];
+          try {
+            const ohlc = await getOhlcData(t, { slim: true });
+            const pts = ohlc.filter((p) => Number.isFinite(p.close));
+            given.push({ label: t, times: pts.map((p) => p.time), closes: pts.map((p) => p.close), market: marketOf(t) });
+          } catch { /* reported as missing below */ }
+        }
+      }));
+      const ids = matrixLegs.filter((l) => !l.inWorkbook).map((l) => ({ id: l.label, label: l.label, market: marketOf(l.label) }));
+      const out = await fetchRatioMatrix(ids, given, { trailingDays, asOf: matrixAsOf, onProgress: setMatrixProgress });
+      const got = new Set(given.map((g) => g.label));
+      return { ...out, missing: [...out.missing, ...book.filter((t) => !got.has(t))] };
+    },
+  });
+  const matrixGroupData = matrixGroupRun && matrixRanKey === matrixRunKey ? matrixRun.data : undefined;
 
   // Fetch per-ticker close series (bounded concurrency); only in matrix mode
   const { data: closeSeriesMap, isLoading: loadingMatrix } = useQuery({
@@ -365,13 +425,35 @@ export default function Heatmap() {
   // Cell (A,B) = z-score (or percentile) of the CURRENT price ratio closeA/closeB
   // vs that ratio's own trailing history within the trailingDays window.
   const matrixData = useMemo(() => {
-    if (!closeSeriesMap) return null;
-    const tickers = matrixTickers;
     const usePct = displayMode === "percentile";
     // "Raw Values" shows the ratio itself (still tinted by z, as in metrics mode);
     // "No Color" drops the tint. Previously both silently fell through to the z branch.
     const useRaw = displayMode === "raw";
     const noColor = displayMode === "none";
+    // A small group run reads as the same table.
+    if (matrixGroupData && matrixGroupData.labels.length <= MATRIX_TABLE_NAMES) {
+      const g = matrixGroupData;
+      const N = g.labels.length;
+      const rows = g.labels.map((a, i) => ({
+        ticker: a,
+        cells: g.labels.map((b, j) => {
+          const key = `${a}-${b}`, k = i * N + j;
+          if (i === j) return { key, a, b, diag: true, text: "", bg: "transparent", title: "" };
+          const z = g.z[k], pct = g.pct[k], cur = g.ratio[k];
+          if (cur !== cur) return { key, a, b, diag: false, text: "—", bg: "transparent", title: `${a}/${b}  insufficient overlap (n ${g.n[k]})` };
+          const hasZ = z === z;
+          let text = "—", bg = "transparent";
+          if (usePct) { text = pct.toFixed(0) + "%"; bg = pctColor(pct, false); }
+          else if (useRaw) { text = cur.toFixed(3); if (hasZ) bg = zColor(z, false); }
+          else if (hasZ) { const zr = z.toFixed(1); text = Number(zr) === 0 ? "0.0" : (z >= 0 ? "+" : "") + zr; bg = zColor(z, false); }
+          if (noColor) bg = "transparent";
+          return { key, a, b, diag: false, text, bg, title: `${a}/${b}  ratio ${cur.toFixed(3)}  z ${hasZ ? z.toFixed(2) : "n/a"}  pctile ${pct.toFixed(0)}%  n ${g.n[k]}` };
+        }),
+      }));
+      return { tickers: g.labels, rows, top: g.top.slice(0, 40).map((e) => ({ ...e, a: g.labels[e.a], b: g.labels[e.b] })) };
+    }
+    if (!closeSeriesMap || matrixGroupRun) return null;
+    const tickers = matrixTickers;
     // date → close lookup per ticker (for inner-join by date)
     const dmap = new Map<string, Map<string, number>>();
     for (const t of tickers) {
@@ -448,17 +530,61 @@ export default function Heatmap() {
       .filter(e => { const k = [e.a, e.b].sort().join("/"); if (seen.has(k)) return false; seen.add(k); return true; })
       .slice(0, 40);
     return { tickers, rows, top };
-  }, [closeSeriesMap, matrixTickers, trailingDays, displayMode, matrixAsOf]);
+  }, [closeSeriesMap, matrixTickers, trailingDays, displayMode, matrixAsOf, matrixGroupData, matrixGroupRun]);
+
+  // Past table size the matrix is pixels. Colour follows the view's display mode.
+  const matrixColorAt = useCallback((i: number, j: number): [number, number, number] => {
+    const g = matrixGroupData;
+    if (!g) return [38, 38, 44];
+    const k = i * g.labels.length + j;
+    if (i === j || displayMode === "none") return [38, 38, 44];
+    const v = displayMode === "percentile" ? ((g.pct[k] - 50) / 50) * 3 : g.z[k];
+    if (v !== v) return [38, 38, 44];
+    const a = Math.min(1, Math.abs(v) / 3);
+    return v >= 0 ? [24, Math.round(40 + 170 * a), Math.round(44 + 50 * a)] : [Math.round(44 + 190 * a), 36, 44];
+  }, [matrixGroupData, displayMode]);
+  const matrixCellText = useCallback((i: number, j: number) => {
+    const g = matrixGroupData;
+    if (!g) return "";
+    const k = i * g.labels.length + j;
+    const a = g.labels[i], b = g.labels[j];
+    if (i === j) return a;
+    if (g.ratio[k] !== g.ratio[k]) return `${a}/${b}: too little overlap (${g.n[k]} bars)`;
+    return `${a}/${b}: ratio ${g.ratio[k].toFixed(3)}, z ${g.z[k] === g.z[k] ? g.z[k].toFixed(2) : "n/a"}, pctile ${g.pct[k].toFixed(0)}%, ${g.n[k]} bars`;
+  }, [matrixGroupData]);
+  const [matrixFind, setMatrixFind] = useState("");
+  const matrixFocus = useMemo(() => {
+    const q = matrixFind.trim().toUpperCase();
+    if (!matrixGroupData || !q) return null;
+    const i = matrixGroupData.labels.findIndex((l) => l.toUpperCase().startsWith(q));
+    return i >= 0 ? i : null;
+  }, [matrixGroupData, matrixFind]);
+
+  // A group run keeps no series on this thread, so a clicked pair fetches its two.
+  const { data: matrixPairSeries } = useQuery({
+    queryKey: ["heatmap-matrix-pair", matrixPair?.a, matrixPair?.b],
+    enabled: !!matrixPair && matrixGroupRun,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const map = new Map<string, { times: string[]; closes: number[] }>();
+      await Promise.all([matrixPair!.a, matrixPair!.b].map(async (t) => {
+        const pts = (await getOhlcData(t, { slim: true })).filter((p) => Number.isFinite(p.close));
+        map.set(t, { times: pts.map((p) => p.time), closes: pts.map((p) => p.close) });
+      }));
+      return map;
+    },
+  });
 
   // ── Pair Matrix detail: full joined ratio series + rolling z matching the
   // cell methodology EXACTLY (raw ratio, window = trailingDays INCLUDING the
   // current bar, population σ, min 20 obs — see historicalZScore) so the z
   // chart's last value equals the clicked cell. As-of replay truncates first.
   const matrixDetail = useMemo(() => {
-    if (!matrixPair || !closeSeriesMap) return null;
+    const seriesMap = matrixGroupRun ? matrixPairSeries : closeSeriesMap;
+    if (!matrixPair || !seriesMap) return null;
     const { a, b } = matrixPair;
-    const sa = closeSeriesMap.get(a);
-    const sb = closeSeriesMap.get(b);
+    const sa = seriesMap.get(a);
+    const sb = seriesMap.get(b);
     if (!sa || !sb) return null;
     const mb = new Map<string, number>();
     for (let i = 0; i < sb.times.length; i++) mb.set(sb.times[i], sb.closes[i]);
@@ -498,7 +624,7 @@ export default function Heatmap() {
       if (zSeries[i].value != null) { lastZ = zSeries[i].value; break; }
     }
     return { a, b, ratioSeries, zSeries, lastZ, current: r[r.length - 1] };
-  }, [matrixPair, closeSeriesMap, trailingDays, matrixAsOf]);
+  }, [matrixPair, closeSeriesMap, matrixPairSeries, matrixGroupRun, trailingDays, matrixAsOf]);
 
   const toggleSort = useCallback((key: string) => {
     if (sortCol === key) {
@@ -535,6 +661,15 @@ export default function Heatmap() {
       URL.revokeObjectURL(url);
     };
     const today = new Date().toISOString().slice(0, 10);
+    if (viewMode === "matrix" && matrixGroupRun) {
+      const g = matrixGroupData;
+      if (!g) return;
+      const N = g.labels.length;
+      const pick = displayMode === "percentile" ? g.pct : displayMode === "raw" ? g.ratio : g.z;
+      const lines = g.labels.map((a, i) => [a, ...g.labels.map((_, j) => { const v = pick[i * N + j]; return i === j || v !== v ? "" : v.toFixed(3); })].join(","));
+      dl([["A\\B", ...g.labels].join(","), ...lines].join("\n"), `relval_matrix_${displayMode}_${today}.csv`);
+      return;
+    }
     if (viewMode === "matrix" && matrixData) {
       const header = ["A\\B", ...matrixData.tickers].join(",");
       const lines = matrixData.rows.map(row =>
@@ -563,7 +698,7 @@ export default function Heatmap() {
       return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...vals].join(",");
     });
     dl([header, ...lines].join("\n"), `relval_${displayMode}_${reference}${asOfOffset > 0 ? `_asof-${asOfOffset}d` : ""}_${today}.csv`);
-  }, [sorted, displayMode, reference, groupBy, trailingDays, viewMode, matrixData, asOfOffset]);
+  }, [sorted, displayMode, reference, groupBy, trailingDays, viewMode, matrixData, matrixGroupData, matrixGroupRun, asOfOffset]);
 
   // ── Render helpers ──
   const SortIcon = ({ colKey }: { colKey: string }) => {
@@ -922,12 +1057,22 @@ export default function Heatmap() {
           <span className="text-[9px] text-red-400">Ratio low (A cheap / B rich)</span>
           <span className="text-[9px] text-muted-foreground">→</span>
           <span className="text-[9px] text-green-400">Ratio high (A rich / B cheap)</span>
-          {sorted.length > MATRIX_CAP && (
-            <span className="text-[9px] text-yellow-400 ml-2">
-              Showing first {MATRIX_CAP} of {sorted.length} — narrow scope via basket/filters.
-            </span>
-          )}
           {loadingMatrix && <span className="text-[9px] text-yellow-400 ml-2">Loading price series…</span>}
+        </div>
+      )}
+
+      {/* Pair Matrix legs: source, classification levels, geography, typed names */}
+      {viewMode === "matrix" && (
+        <div className="flex items-start gap-3 px-3 py-1.5 border-b border-border/30 bg-card/20 flex-shrink-0" data-testid="heatmap-matrix-scope">
+          <div className="flex-1 min-w-0"><GroupScopeControl scope={matrixScope} pairs dailySessions={false} /></div>
+          {matrixGroupRun && (
+            <GroupRunButton
+              count={matrixLegs.length}
+              running={matrixRun.isFetching}
+              onRun={() => setMatrixRanKey(matrixRunKey)}
+              testId="heatmap-matrix-run"
+            />
+          )}
         </div>
       )}
 
@@ -957,7 +1102,34 @@ export default function Heatmap() {
       {viewMode === "matrix" && (
         <div className="flex-1 flex overflow-hidden">
         <div className="flex-1 overflow-auto" data-testid="heatmap-matrix">
-          {matrixTickers.length === 0 ? (
+          {matrixGroupRun && (matrixRun.isFetching || !matrixGroupData || matrixRun.error) ? (
+            <div className="flex items-center justify-center h-full text-muted-foreground text-sm gap-2 p-6 text-center" data-testid="heatmap-matrix-idle">
+              {matrixRun.error ? (
+                <span className="text-rose-400">This run couldn't finish: {(matrixRun.error as Error).message}. Narrow the group or set a Top N.</span>
+              ) : matrixRun.isFetching ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-muted-foreground border-t-transparent rounded-full animate-spin" />
+                  {matrixProgress?.phase === "compute" ? "Building ratios" : "Loading prices"} for {matrixLegs.length.toLocaleString()} names…{matrixProgress?.total ? ` ${Math.round((matrixProgress.done / matrixProgress.total) * 100)}%` : ""}
+                </>
+              ) : matrixLegs.length < 2 ? "Need at least 2 names in scope." : `Press Run for these ${matrixLegs.length.toLocaleString()} names.`}
+            </div>
+          ) : matrixGroupRun && matrixGroupData && matrixGroupData.labels.length > MATRIX_TABLE_NAMES ? (
+            <div className="p-3 max-w-[720px] space-y-1" data-testid="heatmap-matrix-canvas-wrap">
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="font-semibold text-foreground" data-testid="heatmap-matrix-size">{matrixGroupData.labels.length.toLocaleString()}×{matrixGroupData.labels.length.toLocaleString()} ratios</span>
+                <Input value={matrixFind} onChange={(e) => setMatrixFind(e.target.value)} placeholder="Find a name" className="h-6 w-40 text-[11px] font-mono px-1.5" data-testid="heatmap-matrix-find" />
+                {matrixFind && matrixFocus == null && <span className="text-[10px]">Not in this run</span>}
+              </div>
+              <CanvasMatrix
+                size={matrixGroupData.labels.length}
+                colorAt={matrixColorAt}
+                textAt={matrixCellText}
+                onCell={(i, j) => setMatrixPair({ a: matrixGroupData.labels[i], b: matrixGroupData.labels[j] })}
+                focus={matrixFocus}
+                testId="heatmap-matrix-canvas"
+              />
+            </div>
+          ) : !matrixGroupRun && matrixTickers.length === 0 ? (
             <div className="flex items-center justify-center h-full text-muted-foreground text-sm gap-2">
               {loadingSnapshot ? (
                 <>
@@ -969,7 +1141,7 @@ export default function Heatmap() {
                 "No tickers in scope."
               )}
             </div>
-          ) : loadingMatrix || !matrixData ? (
+          ) : (!matrixGroupRun && loadingMatrix) || !matrixData ? (
             <div className="flex items-center justify-center h-full text-muted-foreground text-sm gap-2">
               <div className="w-4 h-4 border-2 border-muted-foreground border-t-transparent rounded-full animate-spin" />
               Loading price series…
@@ -1012,7 +1184,45 @@ export default function Heatmap() {
             </table>
           )}
         </div>
-        {matrixData && matrixData.top.length > 0 && (
+        {matrixGroupData && (
+          <div className="w-[280px] border-l border-border/40 bg-card/20 flex-shrink-0 flex flex-col p-1 min-h-0" data-testid="heatmap-matrix-top">
+            <div className="px-1 py-0.5 flex items-center justify-between">
+              <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Most dislocated pairs · z / half-life</span>
+              <button
+                onClick={() => setHideXcal(v => !v)}
+                className={`text-[9px] px-1 py-0.5 rounded ${hideXcal ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                data-testid="heatmap-hide-xcal"
+                title="Hide cross-calendar (mixed US/UK/… market) pairs, whose half-life is unreliable"
+              >
+                {hideXcal ? "x-cal hidden" : "hide x-cal"}
+              </button>
+            </div>
+            <VirtualRows
+              items={matrixGroupData.top.filter(e => !hideXcal || !e.cross)}
+              rowHeight={20}
+              height={560}
+              testId="heatmap-matrix-top-list"
+              renderRow={(e) => (
+                <div
+                  onClick={() => setMatrixPair({ a: matrixGroupData.labels[e.a], b: matrixGroupData.labels[e.b] })}
+                  className="flex items-center gap-1.5 px-1 h-full rounded cursor-pointer hover:bg-accent/30 text-[11px] font-mono"
+                  title={`Open detail · ratio z ${e.z.toFixed(2)}${e.cross ? " · cross-calendar pair, half-life unreliable" : ""}`}
+                >
+                  <span className={`truncate flex-1 ${e.cross ? "text-amber-300/80" : "text-foreground/85"}`}>{matrixGroupData.labels[e.a]}/{matrixGroupData.labels[e.b]}{e.cross ? "†" : ""}</span>
+                  <span className={`tabular-nums w-9 text-right ${e.z >= 0 ? "text-emerald-400" : "text-red-400"}`}>{e.z >= 0 ? "+" : ""}{e.z.toFixed(1)}</span>
+                  <span className="tabular-nums w-10 text-right text-[10px] text-foreground/60">{e.cross ? "cal?" : e.hl != null ? `${Math.round(e.hl)}d` : "∞"}</span>
+                </div>
+              )}
+            />
+            <div className="px-1 pt-1 text-[9px] text-muted-foreground space-y-0.5" data-testid="heatmap-matrix-report">
+              <div>† cross-calendar. Top {matrixGroupData.top.length} pairs. Local-currency closes.</div>
+              {matrixGroupData.missing.length > 0 && <div className="text-yellow-400">No prices for {matrixGroupData.missing.length}: {matrixGroupData.missing.slice(0, 8).join(", ")}{matrixGroupData.missing.length > 8 ? "…" : ""}</div>}
+              {matrixGroupData.noOverlap.length > 0 && <div className="text-yellow-400">Too little overlap for {matrixGroupData.noOverlap.length}: {matrixGroupData.noOverlap.slice(0, 8).join(", ")}{matrixGroupData.noOverlap.length > 8 ? "…" : ""}</div>}
+              {matrixGroupData.stale.length > 0 && <div className="text-yellow-400">Stale for {matrixGroupData.stale.length}: {matrixGroupData.stale.slice(0, 8).join(", ")}{matrixGroupData.stale.length > 8 ? "…" : ""}</div>}
+            </div>
+          </div>
+        )}
+        {!matrixGroupData && matrixData && matrixData.top.length > 0 && (
           <div className="w-[260px] border-l border-border/40 bg-card/20 overflow-y-auto p-1 flex-shrink-0" data-testid="heatmap-matrix-top">
             <div className="px-1 py-0.5 flex items-center justify-between">
               <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Most dislocated pairs · z / half-life</span>
