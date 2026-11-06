@@ -29,7 +29,7 @@ export interface BasketWeightsResult {
 export interface BasketWeightSchedule {
   weighting: string;
   rebalance: string;
-  /** Per ticker: "fmp" | "ev-implied" | "average" | "static". */
+  /** Per ticker: "fmp" | "ev-implied" | "snapshot" | "average" | "static". */
   sources: Record<string, string>;
   /** Today's holdings (drifted since the last rebalance). */
   latest: { date: string; weights: Record<string, number> } | null;

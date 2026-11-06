@@ -49,17 +49,21 @@ export function GroupRunNote({
   missing,
   loading,
   testId,
+  basis,
 }: {
   loaded: number;
   total: number;
   missing: string[];
   loading?: boolean;
   testId: string;
+  /** What the price-only numbers are measured on, when a page mixes them with workbook rows. */
+  basis?: string;
 }) {
   if (!total) return null;
   return (
     <div className="text-[10px] leading-snug text-muted-foreground" data-testid={testId}>
       {loading ? `Loading ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names…` : `Loaded ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names.`}
+      {basis ? ` ${basis}` : ""}
       {!loading && missing.length > 0 && (
         <span className="text-yellow-400 font-mono" title={missing.join(", ")}>
           {" "}{missing.length} had no prices: {missing.slice(0, 12).join(", ")}{missing.length > 12 ? "…" : ""}

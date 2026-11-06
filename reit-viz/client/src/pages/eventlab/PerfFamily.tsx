@@ -1632,6 +1632,7 @@ export default function PerfFamily() {
             missing={groupRows?.missing ?? []}
             loading={groupFetching}
             testId="perf-group-report"
+            basis="Price return in local currency, the same basis as workbook rows."
           />
         ) : groupPriceOnly.length > 0 && (
           <div className="text-[10px] text-yellow-400" data-testid="perf-group-events-note">

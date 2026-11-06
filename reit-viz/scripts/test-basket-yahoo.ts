@@ -1,7 +1,7 @@
 // Yahoo basket members (docs/group-scope-plan.md §2.5).
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-basket-yahoo.ts [--bench]
 import { computeBasketIndex, DenseSeries, type MemberSeries } from "../server/basketIndex";
-import { capWeightNote, yahooMemberSeries } from "../server/basketYahoo";
+import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses } from "../server/basketYahoo";
 import { basketSymbolOf, basketSymbolsOf, coverageLine, withBasketSymbols } from "../client/src/lib/basketMembers";
 import type { YahooPriceData } from "../server/yahooPrices";
 
@@ -25,8 +25,8 @@ const y = bar({
   closes: [10, 11, 11, 12], adjCloses: [9, 9.9, 9.9, 12], volumes: [100, 200, 200, 300],
 });
 const m = yahooMemberSeries("HSBA-GB", y, idx, axis.length)!;
-check("close is adjusted", near(m.close.get(0), 9) && near(m.close.get(3), 12));
-check("ohlc scale with the adjustment", near(m.open!.get(0), 9) && near(m.high!.get(0), 9.45) && near(m.low!.get(0), 8.55));
+check("close is price return, not adjClose", near(m.close.get(0), 10) && near(m.close.get(3), 12));
+check("ohlc stay on the same basis", near(m.open!.get(0), 10) && near(m.high!.get(0), 10.5) && near(m.low!.get(0), 9.5));
 check("volume is raw", m.vol!.get(1) === 200);
 check("axis gap stays empty", m.close.get(2) === undefined && m.close.size === 3);
 
@@ -46,6 +46,44 @@ check("yahoo-only basket has bars", only.bars.length === 5 && near(only.bars[0].
 check("equal weight chain", near(only.bars[1].close, 105));
 const mixed = computeBasketIndex({ tickers: ["O", "A-GB"] }, [wb("O", [50, 50, 50, 50, 50]), yo("A-GB", [10, 11, 12, 13, 14])], axis);
 check("mixed basket equals the same data all-workbook", near(mixed.bars[1].close, 105));
+
+// A dividend must read the same in a workbook name and a Yahoo name. Same closes,
+// but the Yahoo row's adjClose carries a dividend the workbook close doesn't.
+const paid = bar({
+  dates: axis, opens: [100, 100, 98, 98, 98], highs: [100, 100, 98, 98, 98], lows: [100, 100, 98, 98, 98],
+  closes: [100, 100, 98, 98, 98], adjCloses: [98, 98, 98, 98, 98], volumes: [1, 1, 1, 1, 1],
+});
+const wbPaid = computeBasketIndex({ tickers: ["W"] }, [wb("W", [100, 100, 98, 98, 98])], axis);
+const yPaid = computeBasketIndex({ tickers: ["Y"] }, [yahooMemberSeries("Y", paid, idx, 5)!], axis);
+check("mixed basket: a dividend drop matches the workbook", near(yPaid.bars[4].close, wbPaid.bars[4].close) && near(yPaid.bars[4].close, 98));
+const own = yahooOwnCloses(paid)!;
+check("group rows use price return closes", own.closeMap.get(0) === 100 && own.closeMap.get(4) === 98);
+// Yahoo closes are already split-adjusted, so a split isn't a fall.
+const split = bar({
+  dates: axis, opens: [5, 5, 5, 5, 5], highs: [5, 5, 5, 5, 5], lows: [5, 5, 5, 5, 5],
+  closes: [5, 5, 5, 5, 5], adjCloses: [4, 4, 5, 5, 5], volumes: [1, 1, 1, 1, 1],
+});
+check("flat split-adjusted close stays flat", near(computeBasketIndex({ tickers: ["S"] }, [yahooMemberSeries("S", split, idx, 5)!], axis).bars[4].close, 100));
+
+// Cap weight for Yahoo members: the universe file's current cap, flagged as such.
+const snap = capSnapshotIndex([
+  { ticker: "054052", fdsTicker: "HSBA-GB", nation: "UNITED KINGDOM", marketCapMM: 300000 },
+  { ticker: "AAPL", fdsTicker: "AAPL-US", nation: "UNITED STATES", marketCapMM: 100000 },
+  { ticker: "BRK.B", fdsTicker: "BRK.B-US", nation: "UNITED STATES", marketCapMM: 0 },
+]);
+check("snapshot found by row id, listing and bare symbol", snap.get("054052") === 3e11 && snap.get("HSBA-GB") === 3e11 && snap.get("AAPL") === 1e11);
+check("no cap, no entry", !snap.has("BRK.B-US") && !snap.has("BRK.B"));
+const big = { ...yo("BIG", [10, 20, 20, 20, 20]), capSnapshot: 3e11 };
+const small = { ...yo("SML", [10, 10, 10, 10, 10]), capSnapshot: 1e11 };
+const capped = computeBasketIndex({ tickers: ["BIG", "SML"], weighting: "market_cap" }, [big, small], axis);
+check("snapshot sets the weights 3:1", near(capped.schedule[0].weights.BIG, 0.75) && near(capped.bars[1].close, 175));
+check("source says snapshot", capped.sources.BIG === "snapshot");
+check("no snapshot use outside cap schemes", near(computeBasketIndex({ tickers: ["BIG", "SML"] }, [big, small], axis).bars[1].close, 150));
+const fmpWins = { ...wb("W", [10, 10, 10, 10, 10]), cap: new Map([[0, 1e9]]), capSnapshot: 9e12 };
+const noSnap = { ...yo("SML", [10, 10, 10, 10, 10]), capSnapshot: 3e9 };
+check("a real cap outranks a snapshot", near(computeBasketIndex({ tickers: ["W", "SML"], weighting: "market_cap" }, [fmpWins, noSnap], axis).schedule[0].weights.W, 0.25));
+check("snapshot note says it is not history", /snapshot.*not their cap history/.test(capWeightNote([big, { ticker: "A", cap: new Map([[0, 1]]) }]) ?? ""));
+check("note counts both kinds", /1 of 3.*snapshot.*1 of 3.*no market-cap/.test(capWeightNote([big, { ticker: "A" }, { ticker: "B", cap: new Map([[0, 1]]) }]) ?? ""));
 
 check("no note when caps exist", capWeightNote([{ ticker: "A", cap: new Map([[0, 1]]) }]) === null);
 check("all equal note", /equal weight/.test(capWeightNote([{ ticker: "A" }, { ticker: "B" }]) ?? ""));

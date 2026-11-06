@@ -43,6 +43,7 @@ const SCHEME_LABEL: Record<string, string> = {
 const SOURCE_LABEL: Record<string, { label: string; tip: string; cls: string }> = {
   fmp: { label: "FMP cap", tip: "FMP daily market cap on the reset date", cls: "text-emerald-400" },
   "ev-implied": { label: "EV-implied", tip: "No FMP cap on that date — Enterprise Value scaled to market-cap units", cls: "text-amber-400" },
+  snapshot: { label: "cap snapshot", tip: "No FMP cap outside the workbook: the universe file's current market cap, used on every date, not history", cls: "text-amber-400" },
   average: { label: "avg fallback", tip: "No data to weight this member on that date — given the average of the others", cls: "text-rose-400" },
   computed: { label: "computed", tip: "Computed from the member's own prices / settings", cls: "text-muted-foreground" },
   static: { label: "fixed", tip: "Fixed weight supplied with the basket", cls: "text-muted-foreground" },

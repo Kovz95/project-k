@@ -86,7 +86,7 @@ export function useBasketCoverage(basket: { tickers: string[]; weighting?: strin
 export function coverageLine(c: BasketCoverage): string | null {
   const priced = c.workbook + c.yahoo.length;
   const parts: string[] = [];
-  if (c.yahoo.length) parts.push(`${c.yahoo.length} price-only from Yahoo, local-currency returns`);
+  if (c.yahoo.length) parts.push(`${c.yahoo.length} price-only from Yahoo, price return in local currency`);
   if (c.pending.length) parts.push(`${c.pending.length} still loading`);
   if (c.unpriced.length) parts.push(`${c.unpriced.length} could not be priced`);
   if (!parts.length) return null;

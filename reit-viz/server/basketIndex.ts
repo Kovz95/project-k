@@ -18,8 +18,9 @@
 //  - Target weights per scheme, as of the date (no look-ahead): equal, custom,
 //    price (close), inverse_vol (σ of log returns over volLookback), cap
 //    schemes (FMP market cap; Enterprise-Value-implied where FMP has none;
-//    "yahoo_cap" = today's caps, the legacy current-snapshot scheme). A member
-//    with no resolvable weight gets the average of the others'.
+//    "yahoo_cap" = today's caps, the legacy current-snapshot scheme; a Yahoo
+//    member takes the universe file's current cap on every date). A member with
+//    no resolvable weight gets the average of the others'.
 //  - Explicit `weights` with no scheme (legacy callers) = static weights, no rebalance.
 //  - Members whose prices stop (delisted) keep their last value until the next
 //    rebalance, which drops them once they've been silent for 10 sessions.
@@ -74,6 +75,9 @@ export interface MemberSeries {
   ev?: SeriesLike;
   /** FMP market cap by date index. */
   cap?: SeriesLike;
+  /** Yahoo members only: today's cap in $ from the universe file, used on every
+   *  date. A snapshot, so it carries no history; the page says so. */
+  capSnapshot?: number;
 }
 
 export interface IndexBar { i: number; open: number; high: number; low: number; close: number; volume: number }
@@ -85,7 +89,7 @@ export interface WeightPoint {
    *  (market cap $, close, 1/σ, custom raw, 1 for equal) and its source. */
   basis?: Record<string, { raw: number; source: WeightSource }>;
 }
-export type WeightSource = "fmp" | "ev-implied" | "average" | "static" | "computed";
+export type WeightSource = "fmp" | "ev-implied" | "snapshot" | "average" | "static" | "computed";
 
 const STALE_SESSIONS = 10;
 const CAP_SCHEMES = new Set(["market_cap", "fmp_cap_daily", "yahoo_cap"]);
@@ -162,6 +166,7 @@ export function computeBasketIndex(
       sources[m.ticker] = "ev-implied";
       return ev * evScale[k];
     }
+    if (m.capSnapshot && m.capSnapshot > 0) { sources[m.ticker] = "snapshot"; return m.capSnapshot; }
     return undefined;
   };
 

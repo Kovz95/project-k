@@ -24,6 +24,7 @@ interface GlobalRecordLite {
   fdsTicker?: string;
   nation?: string;
   dollarVolMM?: number | null;
+  marketCapMM?: number | null;
 }
 
 const _records = new Map<string, GlobalRecordLite[]>();

@@ -25,7 +25,7 @@ import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
-import { capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
+import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -6494,8 +6494,10 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── POST /api/performance/group — the same rows for explicit tickers ──
   // Body: { view: "periods"|"monthly"|"seasonal", tickers, start?, end?, touch?,
   // minDays?, maxDays? } → { rows, missing, pending }. Names outside the workbook
-  // run on adjusted Yahoo closes and their own calendar. Peer-relative monthly
-  // columns stay blank here: the peer set is workbook subindustries.
+  // run on Yahoo closes and their own calendar. Those are price return (split-
+  // adjusted, no dividends), like workbook closes, so a group table compares like
+  // with like. Peer-relative monthly columns stay blank here: the peer set is
+  // workbook subindustries.
   const PERF_GROUP_COLD_BUDGET_MS = 6_000;
   app.post("/api/performance/group", async (req, res) => {
     try {
@@ -6853,6 +6855,18 @@ export async function registerRoutes(server: Server, app: Express) {
   const YAHOO_MEMBER_CACHE_MAX = 400;
   const YAHOO_MEMBER_TTL_MS = 15 * 60 * 1000;
   const BASKET_COLD_BUDGET_MS = 8_000;
+  // Current caps from the active mode's universe file, for Yahoo members of a cap
+  // scheme. Free: no FMP calls.
+  const capSnapshots = new Map<string, Map<string, number>>();
+  async function capSnapshotOf(): Promise<Map<string, number>> {
+    const mode = getActiveMode();
+    let m = capSnapshots.get(mode);
+    if (!m) {
+      const { loadGlobalUniverseRecords } = await import("./advNightly");
+      capSnapshots.set(mode, (m = capSnapshotIndex(loadGlobalUniverseRecords())));
+    }
+    return m;
+  }
   async function loadBasketMembersReport(spec: BasketSpec): Promise<{ members: MemberSeries[]; coverage: BasketCoverage }> {
     const dates = getDates();
     const n = dates.length;
@@ -6863,7 +6877,8 @@ export async function registerRoutes(server: Server, app: Express) {
       try { onDisk.set(tk, fs.statSync(path.join(modeDataDir(), "tickers", `${tk}.json`)).mtimeMs); }
       catch { memberCache.delete(tk); outside.push(tk); }
     }
-    // Caps stay workbook-only: a global basket must not spend FMP calls name by name.
+    // FMP caps stay workbook-only: a global basket must not spend FMP calls name by
+    // name. Its Yahoo members take the universe file's snapshot below.
     const wantCaps = CAP_WEIGHTINGS.has(String(spec.weighting));
     const caps = wantCaps ? await getMarketCaps([...onDisk.keys()]) : new Map<string, Map<string, number>>();
     const dateIdx = caps.size ? new Map(dates.map((d, i) => [d, i])) : null;
@@ -6952,6 +6967,14 @@ export async function registerRoutes(server: Server, app: Express) {
     }
     const stillPending = [...pending];
     pending.clear(); // late finishers land in the cache, not this response
+    if (wantCaps && yahoo.length) {
+      const snap = await capSnapshotOf();
+      for (let i = workbook; i < members.length; i++) {
+        const m = members[i];
+        const cap = snap.get(m.ticker) ?? snap.get(resolvePriceSymbol(m.ticker));
+        if (cap) members[i] = { ...m, capSnapshot: cap };
+      }
+    }
     const coverage: BasketCoverage = {
       requested: tickers.length,
       workbook,
