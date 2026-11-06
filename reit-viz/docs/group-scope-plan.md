@@ -1,6 +1,6 @@
 # Group scope — run any analysis on one classification group, workbook or not — plan
 
-_Drafted 2026-11-06. Status: **PLAN ONLY, nothing built.** Companions: `lib/classTaxonomy.ts`
+_Drafted 2026-11-06. Status: **P0, P1 and Correlation Matrix SHIPPED 2026-11-06, prod-verified (78293c6, e6c8300, 524af1f, bd0b5ed). P2–P6 rollout in progress.** Companions: `lib/classTaxonomy.ts`
 (levels per data mode), `lib/globalUniverse.ts` (9,414-name file per mode),
 `components/ClassificationFiltersWithSource.tsx` (today's Workbook/Global toggle),
 `lib/useOptimizerClassFilter.ts` (the one hook where that toggle already drives a run),
@@ -128,8 +128,9 @@ priceSymbolOf(record):
 Workbook names short-circuit: a name in the active workbook keeps its workbook ticker and loads
 workbook data. Display uses `fdsTicker` or the name, never an id like `054052`.
 
-Check before shipping: `ARM`-style names (non-US nation, US listing, 339 of them) move from cache key
-`ARM-US` to `ARM`, so the nightly job and the client must agree.
+**As built:** the server translates ids at its one Yahoo entry point (`resolvePriceSymbol`), so every
+page got the fix with no client change. 6,084 ids are aliased. Plain US names and `ARM`-style names
+(non-US nation, US listing) keep today's symbol, so no cached file or ADV key moved.
 
 ### 2.2 One scope model
 
@@ -179,8 +180,11 @@ Rules every surface follows:
 
 ### 2.4 Loading many names
 
-- New `POST /api/yahoo-prices/bars`: full OHLCV for up to about 100 symbols a call, cache first, with
-  a **server-side queue** for cold names (fixes D8). Returns `{ results, missing, stale }`.
+- New `POST /api/yahoo-prices/bars`: OHLCV for up to 100 symbols a call, cache first, with a
+  **server-side queue** for cold names (fixes D8). Returns `{ results, missing, stale, pending }`.
+- **Good names never wait on bad ones.** Live fetches time out, recent misses aren't retried, and
+  cold names past a 6 s budget come back `pending` for the client to ask again. Without this, dead
+  symbols held every queue slot and runs hung or lost whole chunks (found on prod).
 - Adjusted closes everywhere for return math (D4). Raw stays for candle display.
 - Client loader in batches with progress, sized cache for the run (D7), cancel supported.
 - Heavy compute stays on Web Workers, and big results stay out of `usePersistedState`.
@@ -231,8 +235,9 @@ for the run, D7).
 
 Download assumes about 100 KB per name, based on three prod responses, for full history. Sending
 only the bars a run needs (for example a 3-year window) cuts this a lot, and §2.4's route should
-support it. Whether the largest rows finish in a browser tab is **unmeasured**. P1 must benchmark
-them. If a size cannot complete, the page reports that clearly and offers narrowing; it must not
+support it. **Measured 2026-11-06:** the kernel does 1,574 names × 252 bars in 0.6 s, 3,000 in 1.9 s, with
+typed arrays under 125 MB. On prod a 1,331-name group took 9 s warm, about 85 s on the first run after
+a restart. Whole-universe runs are still unmeasured. If a size cannot complete, the page reports that clearly and offers narrowing; it must not
 hang or silently trim. A server-side run is the fallback for those sizes, scoped only if the
 benchmark calls for it.
 
