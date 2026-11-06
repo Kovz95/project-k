@@ -34,8 +34,11 @@ import {
 import { ShieldAlert, ShieldCheck, Shield, Download, Play, Square, ExternalLink, ArrowUpDown, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { PAIR_SCREENER_COLUMNS, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, MAX_PAIR_COMBO, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, ROWS_RENDER_CAP, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
+import { PAIR_SCREENER_COLUMNS, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, ALERT_MAX_PAIRS, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { scopeLabel } from "@/lib/groupScope";
+import { SourceToggle } from "@/components/SourceToggle";
+import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import DateInput from "@/components/DateInput";
 
 
@@ -148,17 +151,17 @@ export function PairsCointegrationScreener() {
   const pairComboTickers = useMemo(() => {
     const totalFilters = classFilters.economy.size + classFilters.sector.size + classFilters.subsector.size + classFilters.industryGroup.size + classFilters.industry.size + classFilters.subindustry.size + manualTickers.size + (classSearch.trim().length > 0 ? 1 : 0);
     if (totalFilters === 0 && !geo.hasActiveGeo) return [];
-    return (filterTickersByClassification as any)(source === "global" ? metas : filteredTickersList, classFilters, classSearch, manualTickers)
-      .map((t: any) => t.ticker.toUpperCase())
-      .filter((t: string, i: number, arr: string[]) => arr.indexOf(t) === i)
-      .filter((t: string) => geo.matchesGeo(t));
+    const picked = (filterTickersByClassification as any)(source === "global" ? metas : filteredTickersList, classFilters, classSearch, manualTickers)
+      .filter((t: any) => geo.matchesGeo(t.ticker.toUpperCase()));
+    // Global rows go by their listing, never a row id.
+    return [...new Set<string>(picked.map((t: any) => (source === "global" ? scopeLabel(t) : t.ticker).toUpperCase()))];
   }, [filteredTickersList, metas, source, classFilters, classSearch, manualTickers, geo.matchesGeo, geo.hasActiveGeo]);
 
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-screener");
   const tickerList = useMemo(() => {
-    const base: string[] = scope === "pairCombo" ? pairComboTickers : filteredTickersList.map((t: any) => t.ticker);
+    const base: string[] = scope === "pairCombo" || source === "global" ? pairComboTickers : filteredTickersList.map((t: any) => t.ticker);
     return base.filter((t) => basketScope.inScope(t));
-  }, [scope, pairComboTickers, filteredTickersList, basketScope.members, basketScope.inScope]);
+  }, [scope, source, pairComboTickers, filteredTickersList, basketScope.members, basketScope.inScope]);
 
   const totalPairs = useMemo(() => {
     const n = tickerList.length;
@@ -171,19 +174,24 @@ export function PairsCointegrationScreener() {
     setAllResults([]);
     cancelRef.current = false;
 
-    const pairs: [string, string][] = [];
-    outer: for (let i = 0; i < tickerList.length; i++)
-      for (let j = i + 1; j < tickerList.length; j++) {
-        pairs.push([tickerList[i], tickerList[j]]);
-        if (scope === "pairCombo" && pairs.length >= MAX_PAIR_COMBO) break outer;
+    // Pairs come off a cursor, so a big run never holds them all.
+    const total = totalPairs;
+    let ia = 0, ib = 1, done = 0;
+    const nextBatch = () => {
+      const batch: [string, string][] = [];
+      while (batch.length < BATCH_SIZE && ia < tickerList.length - 1) {
+        batch.push([tickerList[ia], tickerList[ib]]);
+        if (++ib >= tickerList.length) { ia++; ib = ia + 1; }
       }
+      return batch;
+    };
+    const keep = (r: PairResult) => total <= KEEP_ALL_PAIRS || pairPassesFilters(r, { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate });
 
-    setProgress({ current: 0, total: pairs.length });
+    setProgress({ current: 0, total });
     const results: PairResult[] = [];
     let lastPaint = 0;
 
-    for (let i = 0; i < pairs.length && !cancelRef.current; i += BATCH_SIZE) {
-      const batch = pairs.slice(i, i + BATCH_SIZE);
+    for (let batch = nextBatch(); batch.length > 0 && !cancelRef.current; batch = nextBatch()) {
       const batchResults = await Promise.all(batch.map(async ([A, B]) => {
         try {
           return await screenPair(A, B, { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, asOf: /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined });
@@ -191,15 +199,16 @@ export function PairsCointegrationScreener() {
           return null;
         }
       }));
-      for (const r of batchResults) if (r) results.push(r);
-      setProgress({ current: Math.min(i + batch.length, pairs.length), total: pairs.length });
+      for (const r of batchResults) if (r && keep(r)) results.push(r);
+      done += batch.length;
+      setProgress({ current: done, total });
       // Repaint the table at most ~4×/s, not after every batch of 8 pairs.
       if (performance.now() - lastPaint > 250) { lastPaint = performance.now(); setAllResults([...results]); }
       await new Promise(r => setTimeout(r, 0));
     }
     setAllResults([...results]);
     setRunning(false);
-  }, [tickerList, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope, asOf]);
+  }, [tickerList, totalPairs, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope, asOf, pMax, hlMin, hlMax, stableOnly, minWinRate]);
 
   const handleCancel = useCallback(() => { cancelRef.current = true; }, []);
 
@@ -233,6 +242,7 @@ export function PairsCointegrationScreener() {
       }
     });
   }, [baseResults, cf.apply, sortKey, sortDir]);
+  const resultsPager = usePagedRows(filteredResults);
 
   const handleSort = useCallback((key: string) => {
     if (key === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -326,7 +336,7 @@ export function PairsCointegrationScreener() {
           }
           <span className="text-muted-foreground font-mono">
             {tickerList.length} tickers · {totalPairs.toLocaleString()} pairs
-            {scope === "pairCombo" && totalPairs > MAX_PAIR_COMBO && <span className="text-amber-400 ml-1">(capped at {MAX_PAIR_COMBO.toLocaleString()})</span>}
+            {totalPairs > KEEP_ALL_PAIRS && <span className="text-amber-400 ml-1" data-testid="screener-keep-note">(keeps only pairs passing the screen, so changing a filter needs a new run)</span>}
           </span>
           {scope === "universe" && !isFiltered && totalCount > 50 && <span className="text-amber-400 text-[11px]">(tip: filter the Universe to keep this fast)</span>}
           {scope === "pairCombo" && totalPairs >= 50 && <span className="text-amber-400 text-[11px]" title="Each pair is a full cointegration + ADF test. Large scans take a while.">⚠ large scan</span>}
@@ -358,7 +368,7 @@ export function PairsCointegrationScreener() {
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
-                  tickers: tickerList, maxPairs: scope === "pairCombo" ? MAX_PAIR_COMBO : null,
+                  tickers: tickerList, maxPairs: scope === "pairCombo" || source === "global" ? ALERT_MAX_PAIRS : null,
                   settings: { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow },
                   filters: { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate },
                 },
@@ -373,7 +383,12 @@ export function PairsCointegrationScreener() {
       </div>
 
       {/* Pair combo filter */}
-      {scope === "pairCombo" && (
+      {scope === "universe" && source === "workbook" && (
+        <div className="px-3 py-1 border-b border-border bg-card/10 flex-shrink-0">
+          <SourceToggle scope={{ source, setSource, testIdPrefix: "screener-universe" }} />
+        </div>
+      )}
+      {(scope === "pairCombo" || source === "global") && (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border bg-card/10 flex-shrink-0">
           <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider mr-1">Pair legs</label>
           <ClassificationFiltersWithSource
@@ -394,7 +409,7 @@ export function PairsCointegrationScreener() {
           <span className="text-[10px] font-mono text-muted-foreground ml-auto">
             {pairComboTickers.length < 2
               ? "Pick at least two legs to generate pairs."
-              : <>{pairComboTickers.length} legs → <span className="text-cyan-400 font-bold">{Math.min(totalPairs, MAX_PAIR_COMBO).toLocaleString()}</span> unordered pairs (A/B == B/A)</>
+              : <>{pairComboTickers.length} legs → <span className="text-cyan-400 font-bold">{totalPairs.toLocaleString()}</span> unordered pairs (A/B == B/A)</>
             }
           </span>
         </div>
@@ -535,7 +550,7 @@ export function PairsCointegrationScreener() {
                 <tr><td colSpan={9} className="px-3 py-8 text-center text-muted-foreground">
                   {running ? <span>Scanning… filters will populate once results arrive.</span> : baseResults.length > 0 ? <span>No pairs match the column filters.</span> : <span>No pairs pass the current composite filters. Try loosening p, half-life, or |Z| thresholds.</span>}
                 </td></tr>
-              ) : filteredResults.slice(0, ROWS_RENDER_CAP).map(row => {
+              ) : resultsPager.shown.map(row => {
                 const key = `${row.tickerA}-${row.tickerB}`;
                 const stableFullOk = row.pValue <= pMax;
                 const stableRecentOk = Number.isFinite(row.pValueRecent) && row.pValueRecent <= pMax;
@@ -579,11 +594,9 @@ export function PairsCointegrationScreener() {
                   </tr>
                 );
               })}
-              {filteredResults.length > ROWS_RENDER_CAP && (
-                <tr data-testid="pairs-screener-render-cap"><td colSpan={9} className="px-3 py-2 text-center text-[10px] text-muted-foreground">Showing the top {ROWS_RENDER_CAP.toLocaleString()} of {filteredResults.length.toLocaleString()} pairs (current sort) — sort or filter columns to see others.</td></tr>
-              )}
             </tbody>
           </table>
+          <PagedRowsBar pager={resultsPager} testId="pairs-screener-pager" />
           </>
         )}
       </div>

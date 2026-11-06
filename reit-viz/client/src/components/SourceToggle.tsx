@@ -4,7 +4,7 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import type { GroupScope } from "@/lib/useGroupScope";
 import "@/lib/hints/sharedPickers";
 
-export function SourceToggle({ scope }: { scope: GroupScope }) {
+export function SourceToggle({ scope }: { scope: Pick<GroupScope, "source" | "setSource" | "testIdPrefix"> }) {
   const p = scope.testIdPrefix;
   const btn = (s: "workbook" | "global", label: string, hint: string) => (
     <Hinted id={hint}>
