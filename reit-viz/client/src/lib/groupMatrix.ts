@@ -30,7 +30,7 @@ export interface GroupMatrixResult {
   labels: string[];
   /** Row-major, N×N. NaN = too little overlap. */
   flat: Float32Array;
-  /** Row-major, N×N, autocorrelation-adjusted p-values. */
+  /** Row-major, N×N, autocorrelation-adjusted p-values. Empty past P_VALUE_NAMES. */
   pFlat: Float32Array;
   /** Overlapping observations per cell, row-major. */
   nFlat: Uint16Array;
@@ -48,6 +48,8 @@ export interface GroupMatrixResult {
 
 const MIN_OVERLAP = 10;
 const TOP = 200;
+/** Only the table view shows p-values, and it stops here. Past it they'd cost 4 bytes a cell for nothing. */
+export const P_VALUE_NAMES = 80;
 
 function keepTop(list: TopPair[], p: TopPair, better: (x: TopPair, y: TopPair) => boolean): void {
   if (list.length === TOP && !better(p, list[TOP - 1])) return;
@@ -148,7 +150,8 @@ export async function computeGroupMatrix(seriesIn: GroupSeries[], opts: GroupMat
   const rho1 = rows.map(lag1);
 
   const flat = new Float32Array(N * N).fill(NaN);
-  const pFlat = new Float32Array(N * N).fill(1);
+  const keepP = N <= P_VALUE_NAMES;
+  const pFlat = new Float32Array(keepP ? N * N : 0).fill(1);
   const nFlat = new Uint16Array(N * N);
   const positive: TopPair[] = [];
   const negative: TopPair[] = [];
@@ -174,18 +177,20 @@ export async function computeGroupMatrix(seriesIn: GroupSeries[], opts: GroupMat
     for (let j = js; j < N; j++) {
       if (i === j && lag === 0) {
         flat[i * N + i] = 1;
-        pFlat[i * N + i] = 0;
+        if (keepP) pFlat[i * N + i] = 0;
         continue;
       }
       const { rho, n } = cell(rows[i], rows[j]);
-      const p = rho === rho ? pValue(rho, n, rho1[i], rho1[j]) : 1;
       flat[i * N + j] = rho;
-      pFlat[i * N + j] = p;
       nFlat[i * N + j] = Math.min(n, 65535);
       if (lag === 0) {
         flat[j * N + i] = rho;
-        pFlat[j * N + i] = p;
         nFlat[j * N + i] = nFlat[i * N + j];
+      }
+      if (keepP) {
+        const p = rho === rho ? pValue(rho, n, rho1[i], rho1[j]) : 1;
+        pFlat[i * N + j] = p;
+        if (lag === 0) pFlat[j * N + i] = p;
       }
       if (rho === rho && i !== j && (lag !== 0 || i < j)) {
         const pair = { a: i, b: j, rho, n };

@@ -17,41 +17,36 @@ function rhoColor(v: number): [number, number, number] {
   return v >= 0 ? [Math.round(24 + 10 * a), Math.round(30 + 170 * a), Math.round(40 + 40 * a)] : [Math.round(30 + 200 * a), Math.round(30 + 20 * a), Math.round(40 + 20 * a)];
 }
 
+/** Measured: 1,000 names 7 s, 1,500 24 s, 2,000 69 s on a worker. */
+const CLUSTER_NAMES = 2_000;
+
 function Heat({ data, onPair, focus }: { data: GroupMatrixData; onPair: (a: number, b: number) => void; focus: number | null }) {
   const N = data.labels.length;
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sourceRef = useRef<HTMLCanvasElement | null>(null);
   const [view, setView] = useState({ x: 0, y: 0, span: N });
   const [hover, setHover] = useState<{ i: number; j: number } | null>(null);
   const SIZE = 720;
 
-  useEffect(() => {
-    const off = document.createElement("canvas");
-    off.width = N;
-    off.height = N;
-    const ctx = off.getContext("2d");
-    if (!ctx) return;
-    const img = ctx.createImageData(N, N);
-    for (let k = 0; k < N * N; k++) {
-      const [r, g, b] = rhoColor(data.flat[k]);
-      img.data[k * 4] = r;
-      img.data[k * 4 + 1] = g;
-      img.data[k * 4 + 2] = b;
-      img.data[k * 4 + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-    sourceRef.current = off;
-    setView({ x: 0, y: 0, span: N });
-  }, [data, N]);
+  useEffect(() => { setView({ x: 0, y: 0, span: N }); }, [data, N]);
 
+  // Each screen pixel reads its own cell, so the cost doesn't grow with N. A whole
+  // picture of the matrix at 9,414 names would be 354 MB and seconds of main thread.
   useEffect(() => {
     const c = canvasRef.current;
-    const off = sourceRef.current;
     const ctx = c?.getContext("2d");
-    if (!c || !off || !ctx) return;
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    ctx.drawImage(off, view.x, view.y, view.span, view.span, 0, 0, SIZE, SIZE);
+    if (!c || !ctx) return;
+    const img = ctx.createImageData(SIZE, SIZE);
+    const cols = new Int32Array(SIZE);
+    for (let px = 0; px < SIZE; px++) cols[px] = Math.min(N - 1, Math.floor(view.x + ((px + 0.5) / SIZE) * view.span));
+    for (let py = 0; py < SIZE; py++) {
+      const row = Math.min(N - 1, Math.floor(view.y + ((py + 0.5) / SIZE) * view.span)) * N;
+      for (let px = 0; px < SIZE; px++) {
+        const [r, g, b] = rhoColor(data.flat[row + cols[px]]);
+        const o = (py * SIZE + px) * 4;
+        img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
     if (focus != null) {
       const px = ((focus + 0.5 - view.x) / view.span) * SIZE;
       const py = ((focus + 0.5 - view.y) / view.span) * SIZE;
@@ -243,7 +238,11 @@ export function GroupMatrixView({
         <NameList title="Best diversifiers (lowest avg ρ)" rows={[...ranked].reverse()} testId="group-matrix-least" />
       </div>
 
-      {showClusters ? clusters(toRows(data.flat)) : (
+      {N > CLUSTER_NAMES ? (
+        <div className="text-[11px] text-muted-foreground" data-testid="group-matrix-clusters-note">
+          Clusters and HRP weights work up to {CLUSTER_NAMES.toLocaleString()} names, which takes about a minute. The time grows with the cube, so narrow the group to use them. The matrix and lists above cover all {N.toLocaleString()}.
+        </div>
+      ) : showClusters ? clusters(toRows(data.flat)) : (
         <Hinted id="group-matrix-clusters">
           <button onClick={() => setShowClusters(true)} className="text-[11px] px-2 py-1 rounded border border-border/40 text-muted-foreground hover:text-foreground" data-testid="group-matrix-clusters">
             Open clusters and HRP weights
