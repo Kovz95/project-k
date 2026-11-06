@@ -1,6 +1,6 @@
 # Group scope — run any analysis on one classification group, workbook or not — plan
 
-_Drafted 2026-11-06. Status: **P0, P1 and Correlation Matrix SHIPPED 2026-11-06, prod-verified (78293c6, e6c8300, 524af1f, bd0b5ed). P2–P6 rollout in progress.** Companions: `lib/classTaxonomy.ts`
+_Drafted 2026-11-06. Status: **P0–P6 BUILT 2026-11-06. See §8 for what shipped, what changed on purpose, and what's left.** Companions: `lib/classTaxonomy.ts`
 (levels per data mode), `lib/globalUniverse.ts` (9,414-name file per mode),
 `components/ClassificationFiltersWithSource.tsx` (today's Workbook/Global toggle),
 `lib/useOptimizerClassFilter.ts` (the one hook where that toggle already drives a run),
@@ -424,6 +424,41 @@ Each phase ships alone. Pushing to main deploys, so each is prod-verified before
 7. **Refresh the universe files: DECIDED 2026-11-06.** No. Keep the current FactSet file.
 8. **Stock Screener on global names.** With price conditions only, is it useful, or better left as
    a workbook tool?
+
+## 8. As built (2026-11-06)
+
+Everything in §3 marked for work is done except the items below. Limits in §2.6 are gone apart from
+the kept ones listed here.
+
+**Changed on purpose, including in Workbook mode:**
+
+- ROC, Combo and Oscillators now honour the class filter on Run. They ran a stale list before.
+- Heatmap Pair Matrix over 40 workbook names waits for Run and draws a canvas.
+- Liquidity shows more workbook pairs (its 25-name limit is gone).
+- Range runs the whole pool; a saved 40 is read as the old default.
+- Baskets price any member without a workbook file through Yahoo instead of skipping it, so an old
+  basket holding such a name (including a name only the other data mode has) moves.
+- Scanner pair orientation follows input order, so A/B can flip against an older run.
+- Re-Rate class filters are multi-select, and a coarser pick no longer clears finer ones.
+
+**Limits deliberately kept:**
+
+- Nightly Cointegration alert: 2,000 pairs. Dislocations and Screener alerts refuse Global groups.
+- Pair Rank Logic triangle census stops at 400 legs and says so (it is N³).
+- Very large runs keep slim rows or only the rows that pass, and the page says which.
+
+**Known gaps:**
+
+- Whole-universe pair runs aren't practical in a tab: 44M pairs. Pair Rank loaded about 3.5 names a
+  second at that size. The control warns and Cancel works.
+- D3 remains: pages on the global date axis (Z-Score, Momentum) drop bars after the workbook's last
+  date. Workbook closes are raw and Yahoo closes adjusted, so mixed baskets blend the two.
+- Cap-weighted baskets fall back to equal weight for Yahoo members, and say so.
+- Basket members outside the workbook still drop on Heatmap, Pair Optimizer, MA Slope, MTF, Fib, Gap
+  and Pattern when reached through the basket selector rather than the group control.
+- Global alert paths are unit-tested, not run end to end.
+- Bloomberg mode was checked in tests and one browser pass, not across every page.
+- Existing, left alone: Premium/Discount "All REITs" with no peer filter gives PEERS 0.
 
 ## 7. Risks
 
