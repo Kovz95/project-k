@@ -13,7 +13,7 @@ import { Hinted, hintTitle } from "@/components/Hinted";
 import "@/lib/hints/marketHours"; // registers the page's control hints
 import {
   EXCHANGES, LONDON, addDays, buildHolidayMap, dateInZone, dayDelta, dayPlan, liveTradingDate, londonZoneLabel, offsetLabel,
-  statusAt, summarise, timeInZone, tzOffsetMin, upcomingChanges, usUkGaps, zonedToUtc,
+  statusAt, summarise, timeInZone, to12h, to12hText, tzOffsetMin, upcomingChanges, usUkGaps, zonedToUtc,
   type DayPlan, type DaySummary, type ExchangeDef, type HolidayMap, type LiveStatus, type SessionKind, type Span,
 } from "@shared/marketHours";
 
@@ -64,7 +64,7 @@ function LondonClock() {
   const secs = String(new Date(now).getUTCSeconds()).padStart(2, "0");
   return (
     <span className="font-mono text-sm tabular-nums" data-testid="mh-clock">
-      {timeInZone(now, LONDON)}:{secs} <span className="text-muted-foreground">{londonZoneLabel(now)}</span>
+      {to12h(timeInZone(now, LONDON), secs)} <span className="text-muted-foreground">{londonZoneLabel(now)}</span>
     </span>
   );
 }
@@ -149,7 +149,7 @@ export default function MarketHours() {
     const delta = dayDelta(ms, date, tz);
     return (
       <span className="whitespace-nowrap">
-        {timeInZone(ms, tz)}
+        {to12h(timeInZone(ms, tz))}
         {delta !== 0 && <sup className="ml-0.5 text-[9px] text-amber-400" title={`Falls on ${niceDate(dateInZone(ms, tz))}`}>{delta > 0 ? `+${delta}` : `−${-delta}`}d</sup>}
       </span>
     );
@@ -232,7 +232,7 @@ export default function MarketHours() {
                   {r.plan.state === "early" && live && <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-400">Early close</span>}
                   {r.plan.unconfirmed && <span className="ml-1 text-[10px] text-amber-400/80" title="The holiday calendar doesn't reach this date, so a closure can't be ruled out." data-testid={`mh-unconfirmed-${r.ex.id}`}>Not confirmed</span>}
                 </td>
-                <td className="font-sans whitespace-nowrap" title={`${r.ex.note ? `${r.ex.note}\n\n` : ""}Times checked ${r.ex.verifiedOn} against ${r.ex.quality === "primary" ? "the exchange's own information" : "secondary sources"}.`}>
+                <td className="font-sans whitespace-nowrap" title={`${r.ex.note ? `${to12hText(r.ex.note)}\n\n` : ""}Times checked ${r.ex.verifiedOn} against ${r.ex.quality === "primary" ? "the exchange's own information" : "secondary sources"}.`}>
                   {r.ex.name}
                   {r.plan.holidayName && <span className="ml-1.5 text-[10px] text-muted-foreground">{r.plan.holidayName}</span>}
                 </td>
@@ -271,7 +271,7 @@ export default function MarketHours() {
         </div>
         <div className="min-w-[640px]">
           <div className="relative ml-24 h-4 text-[9px] text-muted-foreground">
-            {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 first:translate-x-0" style={{ left: `${pct(t)}%` }}>{timeInZone(t, LONDON)}</span>)}
+            {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 first:translate-x-0" style={{ left: `${pct(t)}%` }}>{to12h(timeInZone(t, LONDON)).replace(":00", "")}</span>)}
           </div>
           {timeline.map(({ ex, blocks }) => (
             <div key={ex.id} className="flex items-center h-5" data-testid={`mh-lane-${ex.id}`}>
@@ -284,7 +284,7 @@ export default function MarketHours() {
                   return (
                     <span
                       key={i} className={`absolute top-0 bottom-0 ${KIND_BAR[b.kind]}`} style={{ left: `${left}%`, width: `${right - left}%` }}
-                      title={`${ex.short}: ${b.start}–${b.end} local, ${timeInZone(b.startUtc, LONDON)}–${timeInZone(b.endUtc, LONDON)} London`}
+                      title={`${ex.short}: ${to12h(b.start)}–${to12h(b.end)} local, ${to12h(timeInZone(b.startUtc, LONDON))}–${to12h(timeInZone(b.endUtc, LONDON))} London`}
                       data-kind={b.kind}
                     />
                   );
@@ -300,7 +300,7 @@ export default function MarketHours() {
         <h2 className="text-xs font-semibold">Clock changes in the next 12 months</h2>
         {gaps.map((g) => (
           <p key={g.from} className="text-xs text-amber-400/90" data-testid="mh-gap">
-            US and UK clocks are out of step from {niceDate(g.from)} to {niceDate(g.to)}, so NYSE and Nasdaq open at {g.usOpenLondon} in London, an hour earlier than usual.
+            US and UK clocks are out of step from {niceDate(g.from)} to {niceDate(g.to)}, so NYSE and Nasdaq open at {to12h(g.usOpenLondon)} in London, an hour earlier than usual.
           </p>
         ))}
         <div className="space-y-1.5">
@@ -310,7 +310,7 @@ export default function MarketHours() {
               <span className="text-muted-foreground"> · {c.zones.map((z) => z.tz.split("/").pop()!.replace(/_/g, " ")).join(", ")} {c.zones[0].toMin > c.zones[0].fromMin ? "clocks go forward" : "clocks go back"}</span>
               {c.effects.length > 0 && (
                 <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground font-mono tabular-nums">
-                  {c.effects.map((e) => <span key={e.exchange.id}>{e.exchange.short} {e.before} → {e.after}</span>)}
+                  {c.effects.map((e) => <span key={e.exchange.id}>{e.exchange.short} {to12hText(e.before)} → {to12hText(e.after)}</span>)}
                 </div>
               )}
             </div>

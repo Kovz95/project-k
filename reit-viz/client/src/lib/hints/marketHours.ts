@@ -10,7 +10,7 @@ export const HINT_PAGE: HintPageSpec = {
 export const MH_HINTS: HintCatalog = {
   "mh-date": {
     does: "Show each market's sessions for this trading date, converted to London time for that date.",
-    read: "Pick a date past a clock change to see what moves: on 16 Mar 2027 NYSE opens 13:30 in London.",
+    read: "Pick a date past a clock change to see what moves: on 16 Mar 2027 NYSE opens 1:30pm in London.",
   },
   "mh-prev": { does: "Go back one day." },
   "mh-next": { does: "Go forward one day." },
@@ -47,7 +47,7 @@ export const MH_HINTS: HintCatalog = {
     read: "\"Trading\" means at least part of it can execute, often at the closing price only. Hover the exchange name for details.",
   },
   "mh-col-overnight": {
-    does: "US overnight session, from 21:00 ET the evening before the trading date.",
+    does: "US overnight session, from 9:00pm ET the evening before the trading date.",
     note: "Target launch 6 Dec 2026, still subject to final regulatory sign-offs.",
   },
   "mh-col-next": { does: "The next session change and the time left until it. Shown in today's view only." },

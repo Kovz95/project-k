@@ -369,10 +369,18 @@ export function dayDelta(utcMs: number, tradingDate: string, tz: string): number
 }
 /** "GMT" or "BST" for an instant. */
 export const londonZoneLabel = (utcMs: number): string => (tzOffsetMin(LONDON, utcMs) === 0 ? "GMT" : "BST");
-/** "+05:30" style offset. */
+/** "14:30" → "2:30pm" for display. The engine stays on 24-hour strings. */
+export function to12h(hhmm: string, seconds?: string): string {
+  const h = Number(hhmm.slice(0, 2));
+  return `${h % 12 || 12}:${hhmm.slice(3, 5)}${seconds ? `:${seconds}` : ""}${h < 12 ? "am" : "pm"}`;
+}
+/** Every 24-hour time inside a sentence or range, in 12-hour form. */
+export const to12hText = (text: string): string => text.replace(/\b\d\d:\d\d\b/g, (m) => to12h(m));
+/** Hours ahead of or behind, e.g. "+9h", "−5h", "+5h 30m". */
 export function offsetLabel(min: number): string {
+  if (min === 0) return "0h";
   const a = Math.abs(min);
-  return `${min < 0 ? "−" : "+"}${fromMin(a)}`;
+  return `${min < 0 ? "−" : "+"}${Math.floor(a / 60)}h${a % 60 ? ` ${a % 60}m` : ""}`;
 }
 
 /** US clocks on daylight time on this date (checked at noon UTC; changes land at 07:00 UTC or earlier). */
