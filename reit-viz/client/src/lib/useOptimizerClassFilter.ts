@@ -3,10 +3,13 @@
 // "Universe Source" picker (REIT Workbook / Global) and the classification
 // filter bar, replacing the earlier inferred placeholder.
 
-import { useState, useMemo, useCallback, createElement } from "react";
+import { useState, useMemo, useCallback, useEffect, createElement } from "react";
+import { usePersistedState } from "@/lib/persistedState";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
+  serializeClassFilters,
+  deserializeClassFilters,
 } from "@/components/ClassificationFilters";
 import type { ClassFilters } from "@/components/ClassificationFilters";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
@@ -20,6 +23,14 @@ import { RunSkipNote } from "@/components/RunSkipNote";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 type UniverseSource = "workbook" | "global";
+
+interface SavedScope {
+  source: UniverseSource;
+  filters: unknown;
+  search: string;
+  manual: string[];
+  topN: number | null;
+}
 
 export interface OptimizerClassFilterResult {
   /** Filtered tickers list (respects active source + classification filters).
@@ -77,13 +88,18 @@ export function useOptimizerClassFilter(
   active: boolean,
   testIdPrefix = "opt-clf"
 ): OptimizerClassFilterResult {
+  // Saved per page, so a reload or workspace keeps the group.
+  const [saved, setSaved] = usePersistedState<SavedScope | null>(`reit-viz:class-filters:opt:${testIdPrefix}`, null);
   const [classFilters, setClassFilters] = useState<ClassFilters>(() =>
-    emptyClassFilters()
+    saved?.filters ? deserializeClassFilters(saved.filters) : emptyClassFilters()
   );
-  const [search, setSearch] = useState("");
-  const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
-  const [source, setSourceState] = useState<UniverseSource>("workbook");
-  const [topN, setTopN] = useState<number | null>(null);
+  const [search, setSearch] = useState(saved?.search ?? "");
+  const [manualTickers, setManualTickers] = useState<Set<string>>(() => new Set(saved?.manual ?? []));
+  const [source, setSourceState] = useState<UniverseSource>(saved?.source === "global" ? "global" : "workbook");
+  const [topN, setTopN] = useState<number | null>(saved?.topN ?? null);
+  useEffect(() => {
+    setSaved({ source, filters: serializeClassFilters(classFilters), search, manual: [...manualTickers], topN });
+  }, [source, classFilters, search, manualTickers, topN, setSaved]);
 
   const globalActive = active && source === "global";
   const { metas, loading, error } = useGlobalUniverse();

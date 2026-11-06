@@ -297,6 +297,8 @@ export default function UniversalScreener() {
 
   // ── Settings ───────────────────────────────────────────────────────────────
   const [settings, setSettings] = useState<SweepSettings>(loadSettings);
+  // Workbook keeps its Max pairs. Global runs every pair unless the user sets one.
+  const pairLimit = universeMode === "global" ? settings.maxPairsGlobal ?? Infinity : settings.maxPairs;
   useEffect(() => {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
   }, [settings]);
@@ -362,12 +364,12 @@ export default function UniversalScreener() {
       // Global cohorts are whole; the visible Max pairs setting bounds the run.
       const capped = universeMode === "global" ? members : members.slice(0, dim === "none" ? 30 : 12);
       total += (capped.length * (capped.length - 1)) / 2;
-      for (let i = 0; i < capped.length && pairs.length < settings.maxPairs; i++) {
-        for (let j = i + 1; j < capped.length && pairs.length < settings.maxPairs; j++) pairs.push([capped[i], capped[j]]);
+      for (let i = 0; i < capped.length && pairs.length < pairLimit; i++) {
+        for (let j = i + 1; j < capped.length && pairs.length < pairLimit; j++) pairs.push([capped[i], capped[j]]);
       }
     }
     return { pairList: pairs, pairTotal: total };
-  }, [settings.mode, settings.families, settings.pairCohortDim, settings.pairSource, settings.maxPairs, universeTickers, workbookTickers, globalMetas, globalPool, universeMode]);
+  }, [settings.mode, settings.families, settings.pairCohortDim, settings.pairSource, pairLimit, universeTickers, workbookTickers, globalMetas, globalPool, universeMode]);
 
   /** Resolve the pair list from the server cointegration screen (Run time). */
   const resolveCointegratedPairs = useCallback(async (): Promise<[string, string][]> => {
@@ -381,9 +383,9 @@ export default function UniversalScreener() {
     return ((data.results ?? []) as any[])
       .filter((r) => r.isCointegrated)
       .sort((a, b) => (a.adfPValue ?? 1) - (b.adfPValue ?? 1))
-      .slice(0, settings.maxPairs)
+      .slice(0, pairLimit)
       .map((r) => [r.tickerA, r.tickerB] as [string, string]);
-  }, [universeTickers, settings.maxPairs]);
+  }, [universeTickers, pairLimit]);
 
   // ── Saved screens (named full-config snapshots) ────────────────────────────
   const [savedScreens, setSavedScreens] = useState<SavedScreen[]>(() => loadSavedScreens());
@@ -925,7 +927,7 @@ export default function UniversalScreener() {
             </div>
             {settings.mode !== "single" && settings.families.includes("pair") && settings.pairSource === "cointegration" && (
               <div className="text-[10px] text-yellow-400" data-testid="uhs-coint-note">
-                Cointegrated pairs have no name limit: the server tests all {((universeTickers.length * (universeTickers.length - 1)) / 2).toLocaleString()} pairs in scope, then the best {settings.maxPairs.toLocaleString()} (Max pairs) are swept.
+                Cointegrated pairs have no name limit: the server tests all {((universeTickers.length * (universeTickers.length - 1)) / 2).toLocaleString()} pairs in scope, then {pairLimit === Infinity ? "every cointegrated pair is" : `the best ${pairLimit.toLocaleString()} (Max pairs) are`} swept.
               </div>
             )}
           </div>
@@ -1108,10 +1110,12 @@ export default function UniversalScreener() {
               <HintExplainer id="uhs-pair-source" />
               <Hinted id="uhs-max-pairs"><label className="flex items-center gap-1 text-muted-foreground">
                 Max pairs
-                <input type="number" min={1} value={settings.maxPairs}
+                <input type="number" min={1} value={universeMode === "global" ? settings.maxPairsGlobal ?? "" : settings.maxPairs}
+                  placeholder={universeMode === "global" ? "All" : undefined}
                   onChange={(e) => {
                     const v = parseInt(e.target.value, 10);
-                    if (Number.isFinite(v) && v > 0) set("maxPairs", v);
+                    if (universeMode === "global") set("maxPairsGlobal", Number.isFinite(v) && v > 0 ? v : null);
+                    else if (Number.isFinite(v) && v > 0) set("maxPairs", v);
                   }}
                   className="w-16 bg-background border border-border rounded px-1 py-0.5 text-[11px] font-mono" data-testid="uhs-max-pairs" />
               </label></Hinted>

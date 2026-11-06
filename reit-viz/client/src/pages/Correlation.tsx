@@ -3325,6 +3325,13 @@ export default function Correlation() {
   const uniFilteredList = uniGroup.members;
   const uniLocalFiltersActive = hasScopeFilters(uniGroup.selection);
   const [uniFreq, setUniFreq] = useState<"daily" | "weekly">("daily");
+  // "Run on this group" lands on the tab that holds the control.
+  useEffect(() => {
+    if (uniGroup.handedOff) {
+      setActiveTab("matrix");
+      setUniScope("universe");
+    }
+  }, [uniGroup.handedOff]);
 
   // Effective lookback (supports the "custom" option)
   const uniWindowEff = uniWindow === "custom"

@@ -76,6 +76,8 @@ export interface SweepSettings {
    */
   pairSource: "cohort" | "cointegration";
   maxPairs: number;
+  /** Global scope only. Null runs every pair, because pages never trim a group. */
+  maxPairsGlobal?: number | null;
   minYearsData: number;
 }
 

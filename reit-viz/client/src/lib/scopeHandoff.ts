@@ -9,6 +9,10 @@ const MAX_AGE_MS = 60_000;
 
 export const SCOPE_TARGETS: { label: string; route: string }[] = [
   { label: "Correlation Matrix", route: "/correlation" },
+  { label: "Heatmap", route: "/heatmap" },
+  { label: "PCA", route: "/pca" },
+  { label: "Pair Rank", route: "/pair-rank" },
+  { label: "Macro Sensitivity", route: "/macro-sensitivity" },
   { label: "Macro Regime", route: "/regime" },
   { label: "Event Lab: Performance", route: "/performance" },
   { label: "Event Lab: Event Study", route: "/price-action" },

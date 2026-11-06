@@ -18,6 +18,8 @@ export interface GroupScopeState {
 }
 
 export interface GroupScope extends GroupScopeState {
+  /** This page opened from a "Run on this group" hand-off. */
+  handedOff: boolean;
   testIdPrefix: string;
   /** Everything the chosen source offers. */
   pool: ScopeRow[];
@@ -117,15 +119,17 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
     if (s.limit !== undefined) setLimit(s.limit);
   }, []);
 
+  const [handedOff, setHandedOff] = useState(false);
   useEffect(() => {
     const handed = takeScopeHandoff();
     if (!handed) return;
     hydrate(handed);
     pinnedUntil.current = Date.now() + 2_000;
+    setHandedOff(true);
   }, [hydrate]);
 
   return {
-    testIdPrefix, source, filters, nations, exchanges, manual, limit,
+    handedOff, testIdPrefix, source, filters, nations, exchanges, manual, limit,
     pool, members, taxonomy, loading: source === "global" && loading, error: source === "global" ? error : null,
     priceOnlyCount, setSource, setLevel, setNations, setExchanges, addManual, removeManual, setLimit, clear,
     selection, serialize, hydrate,
