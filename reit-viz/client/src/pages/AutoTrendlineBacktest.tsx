@@ -160,7 +160,8 @@ export default function AutoTrendlineBacktest() {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   // Not usePersistedState: a group run can hold tens of thousands of rows.
-  const { results: rows, setResults: setRows, persistResults: persistRows } = useRunResultsState<BacktestRow>("auto-trendline-bt:rows", (r) => r);
+  // A run too large for localStorage just isn't restored, as before.
+  const { results: rows, setResults: setRows, persistResults: persistRows } = useRunResultsState<BacktestRow>("auto-trendline-bt:rows", (r) => (r.length > 2000 ? [] : r));
   const [skipped, setSkipped] = usePersistedState<SkippedEntry[]>("auto-trendline-bt:skipped", []);
   const [lastRunAt, setLastRunAt] = usePersistedState<number | null>("auto-trendline-bt:lastRunAt", null);
   const [lastRunTimeframe, setLastRunTimeframe] = usePersistedState(

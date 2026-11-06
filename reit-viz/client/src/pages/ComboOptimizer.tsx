@@ -627,7 +627,7 @@ export default function ComboOptimizer() {
     flush();
     persistResults(slots.filter(Boolean) as any);
     setRunning(false);
-  }, [filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, runMode, direction, horizon,
+  }, [visibleTickers, filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, runMode, direction, horizon,
       targetReturn, pairCombo.pairs, minSignals, minLift, minHold, maxFilters, topN, allTriggers,
       allFilters, frequency, scoreWeights, dateRange, basketTickers, basketMode, baskets]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out

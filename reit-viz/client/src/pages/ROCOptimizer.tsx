@@ -814,6 +814,7 @@ export default function ROCOptimizer() {
     persistResults(slots.filter(Boolean) as any);
     setRunning(false);
   }, [
+    classFilteredTickers,
     filteredByUniverse,
     selectedTicker,
     pairTickerA,

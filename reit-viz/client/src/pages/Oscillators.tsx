@@ -876,6 +876,7 @@ export default function Oscillators() {
     if (screen) setScreenFiring(new Map(firingMap));
     setIsRunning(false);
   }, [
+    classFilter.filteredTickers,
     filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, mode, subMode, stochSignalMode,
     targetReturn, returnMode, bandMin, bandMax, minHold, frequency, dateRange, basketTickers,
     basketRunMode, basketsDef,
