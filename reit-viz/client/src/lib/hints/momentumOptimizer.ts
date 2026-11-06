@@ -58,7 +58,7 @@ export const MOM_HINTS: HintCatalog = {
   "mom-eval-signal-mode-revision": {
     does: "Signal = the estimate-revision momentum (Rev Metric over Rev Lookback) crossing the Threshold %: up for Long, down for Short.",
     read: REV_DEF,
-    note: "Needs a name with the chosen estimate series in the workbook; pairs and off-universe names have none.",
+    note: "Needs a name with the chosen estimate series in the workbook; pairs and off-universe names have none, so it is off for Global scope.",
   },
   "mom-eval-signal-mode-percentile": {
     does: "Signal = the momentum's trailing-year percentile crossing the Pctile Thresh (0–1): up through it for Long, down through it for Short — the same percentile the Optimize sweep classifies on.",

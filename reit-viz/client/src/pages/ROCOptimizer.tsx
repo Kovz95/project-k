@@ -494,6 +494,7 @@ export default function ROCOptimizer() {
   const [expandedGridTicker, setExpandedGridTicker] = useState<string | null>(null);
   const [gridSize, setGridSize] = useState("standard");
   const cancelRef = useRef(false);
+  const gridRunRef = useRef(false);
   const tickerSetRef = useRef(false);
   const [expandedSignalsSet, setExpandedSignalsSet] = useState<Set<string>>(() => new Set());
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
@@ -559,6 +560,7 @@ export default function ROCOptimizer() {
   // ── Optimize run ────────────────────────────────────────────────────────────
 
   const runOptimize = useCallback(async () => {
+    gridRunRef.current = false;
     setRunning(true);
     setResults([]);
     cancelRef.current = false;
@@ -812,6 +814,7 @@ export default function ROCOptimizer() {
     persistResults(slots.filter(Boolean) as any);
     setRunning(false);
   }, [
+    classFilteredTickers,
     filteredByUniverse,
     selectedTicker,
     pairTickerA,
@@ -1077,6 +1080,7 @@ export default function ROCOptimizer() {
         return;
     }
 
+    gridRunRef.current = true;
     setRunning(true);
     setGridResults([]);
     cancelRef.current = false;
@@ -2290,6 +2294,7 @@ export default function ROCOptimizer() {
                   </label>
                   {classFilterState.universeSourceUI}
                   {classFilterState.classFilterUI}
+                  {classFilterState.runNote({ running, results: gridRunRef.current ? gridResults : results, stopped: cancelRef.current, input: inputSelection })}
                 </div>
               )}
 

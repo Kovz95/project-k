@@ -6,6 +6,10 @@ import DateInput from "@/components/DateInput";
 import { useAppContext } from "@/lib/appContext";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { usePersistedState } from "@/lib/persistedState";
+import { useRunResultsState } from "@/lib/runResultsState";
+import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
+import { useTableWindow } from "@/lib/useTableWindow";
+import { PriceOnlyBadge } from "@/components/ScopeSummary";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
@@ -155,7 +159,9 @@ export default function AutoTrendlineBacktest() {
   // ── Run state ──
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
-  const [rows, setRows] = usePersistedState<BacktestRow[]>("auto-trendline-bt:rows", []);
+  // Not usePersistedState: a group run can hold tens of thousands of rows.
+  // A run too large for localStorage just isn't restored, as before.
+  const { results: rows, setResults: setRows, persistResults: persistRows } = useRunResultsState<BacktestRow>("auto-trendline-bt:rows", (r) => (r.length > 2000 ? [] : r));
   const [skipped, setSkipped] = usePersistedState<SkippedEntry[]>("auto-trendline-bt:skipped", []);
   const [lastRunAt, setLastRunAt] = usePersistedState<number | null>("auto-trendline-bt:lastRunAt", null);
   const [lastRunTimeframe, setLastRunTimeframe] = usePersistedState(
@@ -233,6 +239,18 @@ export default function AutoTrendlineBacktest() {
   useWorkspaceTab("auto-trendline-backtest", serializeState, hydrateState);
   useAlertApply("page:auto-trendline", hydrateState);
 
+  // ── Universe scope: Workbook or Global, any classification level ──
+  const universeBase = useMemo<TickerMeta[]>(
+    () => (universeTickers && universeTickers.size > 0 ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers),
+    [universeTickers, allTickers],
+  );
+  const classFilter = useOptimizerClassFilter(universeBase, scopeMode === "universe", "atl-clf");
+  const priceOnly = useMemo(() => {
+    const s = new Set<string>();
+    for (const t of classFilter.filteredTickers) if (t.priceOnly) s.add(t.ticker);
+    return s;
+  }, [classFilter.filteredTickers]);
+
   // ── Derived ticker list ──
   const tickerList = useMemo<TickerMeta[]>(() => {
     if (scopeMode === "single") {
@@ -267,11 +285,8 @@ export default function AutoTrendlineBacktest() {
         .filter(Boolean)
         .map((t) => allTickers.find((u) => u.ticker === t) || { ticker: t, name: t });
     }
-    if (universeTickers && universeTickers.size > 0) {
-      return allTickers.filter((t) => universeTickers.has(t.ticker));
-    }
-    return allTickers;
-  }, [scopeMode, singleTicker, pairTickerA, pairTickerB, pairCombo.pairs, basketTickers, universeTickers, allTickers, baskets]);
+    return classFilter.filteredTickers;
+  }, [scopeMode, singleTicker, pairTickerA, pairTickerB, pairCombo.pairs, basketTickers, classFilter.filteredTickers, allTickers, baskets]);
 
   const nValues = useMemo(
     () => (sweepMode ? parseNList(nList) : [n]),
@@ -334,6 +349,7 @@ export default function AutoTrendlineBacktest() {
     }
 
     setRows(resultRows);
+    persistRows(resultRows);
     setSkipped(resultSkipped);
     setRunning(false);
     setLastRunAt(Date.now());
@@ -501,6 +517,8 @@ export default function AutoTrendlineBacktest() {
     URL.revokeObjectURL(url);
   }, [displayRows, n, sweepMode, lastRunTimeframe]);
 
+  const win = useTableWindow(displayRows.length, 25);
+
   const sortIndicator = (key: string) =>
     sortKey !== key ? "" : sortDir === "asc" ? " ↑" : " ↓";
 
@@ -513,6 +531,10 @@ export default function AutoTrendlineBacktest() {
       ? `Pair combo (${tickerList.length})`
       : scopeMode === "basket"
       ? `Basket (${tickerList.length})`
+      : classFilter.isGlobal
+      ? `Global ${tickerList.length}`
+      : classFilter.hasActiveFilters
+      ? `Universe ${tickerList.length} / ${universeBase.length}`
       : `Universe ${filteredCount} / ${totalCount}`;
 
   return (
@@ -566,7 +588,7 @@ export default function AutoTrendlineBacktest() {
                   const usedBaskets = (baskets as any[]).filter((b) => tickerList.some((t) => t.ticker === `BASKET:${b.id}` || t.ticker === `BASKET:${b.name}`));
                   return {
                     spec: {
-                      tickers: tickerList, baskets: usedBaskets,
+                      tickers: tickerList.map((t: any) => (t.priceOnly ? { ticker: t.ticker, name: t.name } : t)), baskets: usedBaskets,
                       settings: { minBars, nValues, minSignals, enabledKinds: [...enabledKinds], timeframe, scopeMode, inputSelection },
                       colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars,
                     },
@@ -926,6 +948,13 @@ export default function AutoTrendlineBacktest() {
           <div className="mt-2">{pairCombo.ui}</div>
         )}
 
+        {scopeMode === "universe" && classFilter.classFilterUI && (
+          <div className="mt-2 flex flex-col gap-1">
+            {classFilter.universeSourceUI}
+            {classFilter.classFilterUI}
+          </div>
+        )}
+
         {scopeMode === "basket" && (
           <div className="mt-2">
             <BasketPicker
@@ -980,7 +1009,7 @@ export default function AutoTrendlineBacktest() {
       </div>
 
       {/* ── Results table ── */}
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 overflow-auto" ref={win.scrollRef}>
         {baseRows.length === 0 ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
             {running
@@ -1082,11 +1111,14 @@ export default function AutoTrendlineBacktest() {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={win.bodyRef}>
+              {win.padTop > 0 && <tr data-spacer aria-hidden="true" style={{ height: win.padTop }}><td colSpan={11 + HORIZONS.length} /></tr>}
               {displayRows.length === 0 && (
                 <tr><td colSpan={11 + HORIZONS.length} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
               )}
-              {displayRows.map((row: BacktestRow, idx: number) => (
+              {displayRows.slice(win.first, win.last).map((row: BacktestRow, i: number) => {
+                const idx = win.first + i;
+                return (
                 <tr
                   key={`${row.ticker}-${row.n}-${row.kind}-${idx}`}
                   className="border-b border-border/30 hover:bg-muted/20"
@@ -1110,6 +1142,7 @@ export default function AutoTrendlineBacktest() {
                     >
                       {row.ticker}
                     </button>
+                    {priceOnly.has(row.ticker) && <> <PriceOnlyBadge /></>}
                   </td>
                   <td
                     className="px-2 py-1 text-muted-foreground truncate max-w-[180px]"
@@ -1167,7 +1200,9 @@ export default function AutoTrendlineBacktest() {
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
+              {win.padBottom > 0 && <tr data-spacer aria-hidden="true" style={{ height: win.padBottom }}><td colSpan={11 + HORIZONS.length} /></tr>}
             </tbody>
           </table>
           </>

@@ -16,6 +16,8 @@ import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
+import { topByMarketCap } from "@/lib/scopeListing";
+import { RunSkipNote } from "@/components/RunSkipNote";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
@@ -1436,7 +1438,13 @@ export default function RangeOptimizer() {
   const [horizonDays, setHorizonDays] = useState(21);
   const [minHits, setMinHits] = useState(30);
   const [minLiftPct, setMinLiftPct] = useState(1.5);
-  const [maxPoolTickers, setMaxPoolTickers] = useState(40);
+  // Optional user setting; empty means every name in the pool.
+  const [maxPoolTickers, setMaxPoolTickers] = useState<number | null>(null);
+  const runPoolTickers = useMemo(() => {
+    if (maxPoolTickers == null) return poolTickers;
+    return classFilter.isGlobal ? topByMarketCap(poolTickers, maxPoolTickers) : poolTickers.slice(0, maxPoolTickers);
+  }, [poolTickers, maxPoolTickers, classFilter.isGlobal]);
+  const [poolDone, setPoolDone] = useState<{ ticker: string }[]>([]);
   const [walkForwardEnabled, setWalkForwardEnabled] = useState(false);
   const [trainPct, setTrainPct] = useState(70);
 
@@ -1620,7 +1628,9 @@ export default function RangeOptimizer() {
       if (typeof saved.horizonDays === "number") setHorizonDays(saved.horizonDays);
       if (typeof saved.minHits === "number") setMinHits(saved.minHits);
       if (typeof saved.minLiftPct === "number") setMinLiftPct(saved.minLiftPct);
-      if (typeof saved.maxPoolTickers === "number") setMaxPoolTickers(saved.maxPoolTickers);
+      // 40 was the old page limit, not a choice, so old saves run the whole pool.
+      if (typeof saved.maxPoolTickers === "number") setMaxPoolTickers(saved.maxPoolTickers === 40 ? null : saved.maxPoolTickers);
+      else if (saved.maxPoolTickers === null) setMaxPoolTickers(null);
       if (typeof saved.walkForwardEnabled === "boolean") setWalkForwardEnabled(saved.walkForwardEnabled);
       if (typeof saved.trainPct === "number") setTrainPct(saved.trainPct);
       if (
@@ -1930,7 +1940,8 @@ export default function RangeOptimizer() {
     if (poolTickers.length === 0) {
       throw new Error("No tickers available — adjust your universe/classification filter.");
     }
-    const tickersToRun = poolTickers.slice(0, maxPoolTickers);
+    const tickersToRun = runPoolTickers;
+    setPoolDone([]);
     setProgress({ current: 0, total: 0, stage: "fetch", fetched: 0, fetchTotal: tickersToRun.length });
 
     const CONCURRENCY = 5;
@@ -1958,6 +1969,7 @@ export default function RangeOptimizer() {
     });
     await Promise.all(workers);
 
+    setPoolDone(poolItems.map((p) => ({ ticker: p.ticker })));
     if (poolItems.length === 0) throw new Error("No tickers had sufficient Yahoo history.");
 
     setProgress({ current: 0, total: 0, stage: "search", fetched: poolItems.length, fetchTotal: poolItems.length });
@@ -2161,7 +2173,7 @@ export default function RangeOptimizer() {
             ? `Bands learned across ${pairCombo.pairs.length} pair${pairCombo.pairs.length !== 1 ? "s" : ""} (daily only)`
             : mode === "basket"
             ? `Basket of ${basketTickers.length} ticker${basketTickers.length !== 1 ? "s" : ""}`
-            : `Bands learned across ${Math.min(maxPoolTickers, poolTickers.length)} tickers${
+            : `Bands learned across ${runPoolTickers.length} tickers${
                 classFilter.hasActiveFilters ? " (filtered)" : ""
               }`}
         </span>
@@ -2175,6 +2187,7 @@ export default function RangeOptimizer() {
           </label>
           {classFilter.universeSourceUI}
           {classFilter.classFilterUI}
+          <RunSkipNote running={isRunning} attempted={runPoolTickers} results={poolDone} testId="range-clf-skipped" />
         </div>
       )}
 
@@ -2280,15 +2293,18 @@ export default function RangeOptimizer() {
             <Hinted id="range-pool-size"><input
               data-testid="range-pool-size"
               type="number"
-              min={5}
-              max={Math.max(5, poolTickers.length)}
-              value={maxPoolTickers}
-              onChange={(e) => setMaxPoolTickers(Math.max(5, parseInt(e.target.value, 10) || 40))}
+              min={2}
+              value={maxPoolTickers ?? ""}
+              placeholder="All"
+              onChange={(e) => {
+                const v = parseInt(e.target.value, 10);
+                setMaxPoolTickers(Number.isFinite(v) && v > 0 ? v : null);
+              }}
               disabled={isRunning}
               className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-20"
             /></Hinted>
             <span className="text-[9px] font-mono text-muted-foreground">
-              of {poolTickers.length}
+              {runPoolTickers.length < poolTickers.length ? `using ${runPoolTickers.length} of ${poolTickers.length}` : `all ${poolTickers.length}`}
               {classFilter.hasActiveFilters ? ` filtered (${filteredByUniverse.length} total)` : " in universe"}
             </span>
           </div>
@@ -2462,7 +2478,7 @@ export default function RangeOptimizer() {
               defaultName={`Range · ${activeIndicators.map((i: any) => getIndicatorLabel(i)).join(" + ").slice(0, 60)} · ${horizonDays}d`}
               getSpec={() => {
                 if (activeIndicators.length < comboSize) return { error: `Select at least ${comboSize} indicators.` };
-                const tickers = mode === "pool" ? poolTickers.slice(0, maxPoolTickers).map((t: any) => t.ticker) : basketTickers;
+                const tickers = mode === "pool" ? runPoolTickers.map((t: any) => t.ticker) : basketTickers;
                 if (tickers.length === 0) return { error: "No tickers in scope." };
                 return {
                   spec: {
