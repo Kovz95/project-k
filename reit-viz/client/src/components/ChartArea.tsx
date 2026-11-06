@@ -1,4 +1,5 @@
 import { useClassTaxonomy } from "@/lib/classLevels";
+import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
@@ -1712,6 +1713,11 @@ export default function ChartArea({
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-auto min-w-[280px] max-w-[520px] p-0" align="start">
+            <GlobalPickerSwitch
+              workbook={tickerList as any[]}
+              onPick={(sym) => { onSelectTicker(sym); setTickerPopoverOpen(false); }}
+              testIdPrefix="carousel"
+            >
             {/* Classification filters — narrow the carousel to selected sectors/industries */}
             {(() => {
               const shownFields = CAROUSEL_CLASS_FIELDS.filter(
@@ -1904,6 +1910,7 @@ export default function ChartArea({
                 {!tickerQuery.trim() && basketsGroup}
               </CommandList>
             </Command>
+            </GlobalPickerSwitch>
           </PopoverContent>
         </Popover>
 

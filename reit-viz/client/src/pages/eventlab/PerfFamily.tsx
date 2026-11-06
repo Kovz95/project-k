@@ -53,6 +53,7 @@ import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { loadPerfGroupRows, type PerfGroupView } from "@/lib/perfGroupRows";
+import { basketOutsiders } from "@/lib/basketMembers";
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -871,8 +872,10 @@ export default function PerfFamily() {
   const groupView: PerfGroupView | null =
     viewMode === "periods" || viewMode === "seasonality" ? "periods" : viewMode === "monthly" ? "monthly" : viewMode === "seasonal-patterns" ? "seasonal" : null;
   const groupPriceOnly = useMemo(
-    () => (group.source === "global" ? group.members.filter((m) => !m.inWorkbook) : []),
-    [group.source, group.members],
+    () => (group.source === "global"
+      ? group.members.filter((m) => !m.inWorkbook)
+      : basketOutsiders(basketScope.members, perfData ?? []).map((t) => ({ ticker: t, name: t }))),
+    [group.source, group.members, basketScope.members, perfData],
   );
   const { data: groupRows, isFetching: groupFetching } = useQuery({
     queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalMinDays, seasonalMaxDays],
@@ -1066,6 +1069,8 @@ export default function PerfFamily() {
 
     if (basketScope.members) {
       rows = rows.filter((r: any) => basketScope.inScope(r.ticker));
+      // A basket's names outside the workbook still get price rows.
+      if (groupView && groupRows) rows = [...rows, ...groupRows.rows];
     }
 
     // Basket composite rows: bypass universe/classification/geo filters
@@ -1620,7 +1625,7 @@ export default function PerfFamily() {
             />
           </GroupScopeSlot>
         </div>
-        {group.source === "global" && (groupView ? (
+        {(group.source === "global" || groupPriceOnly.length > 0) && (groupView ? (
           <GroupRunNote
             loaded={groupRows?.rows.length ?? groupProgress[0]}
             total={groupPriceOnly.length}
@@ -1628,9 +1633,9 @@ export default function PerfFamily() {
             loading={groupFetching}
             testId="perf-group-report"
           />
-        ) : group.priceOnlyCount > 0 && (
+        ) : groupPriceOnly.length > 0 && (
           <div className="text-[10px] text-yellow-400" data-testid="perf-group-events-note">
-            Event returns need workbook event dates, so the {group.priceOnlyCount.toLocaleString()} price-only names aren't shown in this view.
+            Event returns need workbook event dates, so the {groupPriceOnly.length.toLocaleString()} price-only names aren't shown in this view.
           </div>
         ))}
       </div>

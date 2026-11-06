@@ -8,6 +8,14 @@ import { scopeSymbolOf as basketSymbolOf } from "@/lib/scopeResolve";
 
 export { basketSymbolOf };
 
+/** Basket members with no workbook row. Pages that filter the workbook by a basket
+ *  would drop these without a word. */
+export function basketOutsiders(members: Set<string> | null | undefined, workbook: { ticker: string }[]): string[] {
+  if (!members) return [];
+  const wb = new Set(workbook.map((t) => String(t.ticker).toUpperCase()));
+  return [...members].filter((t) => !wb.has(t));
+}
+
 /** Symbols for a list of rows, deduped, with the rows that have none. */
 export function basketSymbolsOf(rows: ScopeRow[]): { symbols: string[]; skipped: ScopeRow[] } {
   const symbols = new Set<string>();

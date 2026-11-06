@@ -22,6 +22,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/GroupScopeControl.tsx",
     "client/src/components/GroupScopeSlot.tsx",
     "client/src/components/SaveGroupAsBasket.tsx",
+    "client/src/components/GlobalTickerPicker.tsx",
     "client/src/pages/GlobalUniverseExplorer.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
@@ -115,6 +116,10 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-scope-top-n": {
     does: "Optional. Keep only the N largest names by market cap. Blank runs every match.",
     note: "Pages never trim a group on their own; this is the only thing that does.",
+  },
+  "shared-picker-global-switch": {
+    does: "Swap this list for the whole Global Universe, with classification filters and search. Names outside the workbook plot from Yahoo.",
+    note: "Price-only names have close, open, high, low and volume. Their prices are in local currency.",
   },
   "shared-scope-go-global": {
     does: "Swap the workbook filters for the group control, so the page can run on any group in the Global Universe.",

@@ -11,6 +11,13 @@ import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from "rea
 import { useQuery } from "@tanstack/react-query";
 import { GripVertical, ChevronUp, ChevronDown, X, Flag, AlertTriangle, Check, Trophy, Download, Save, Swords, ListOrdered, TrendingUp, SkipForward, Undo2, Plus, Pencil, Trash2 } from "lucide-react";
 import { getTickers } from "@/lib/dataService";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
+import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { basketSymbolsOf } from "@/lib/basketMembers";
+import { scopeSymbolOf } from "@/lib/scopeResolve";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useUniverse } from "@/lib/universeContext";
 import { BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -66,11 +73,19 @@ export default function WeeklyRanks() {
   const { baskets, getBasket } = useBaskets();
 
   const { data: tickerMeta = [] } = useQuery({ queryKey: ["/api/tickers"], queryFn: () => getTickers() });
+  const group = useGroupScope(tickerMeta as ScopeRow[], "wr");
+  const { metas: globalMetas } = useGlobalUniverse();
+  // Global rows first, keyed by the symbol a seeded name is stored under, so names
+  // outside the workbook still group by classification. Workbook rows win.
   const metaMap = useMemo(() => {
     const m = new Map<string, any>();
+    for (const g of globalMetas) {
+      const sym = scopeSymbolOf(g as ScopeRow);
+      if (sym) m.set(sym, g);
+    }
     for (const t of tickerMeta as any[]) m.set(t.ticker, t);
     return m;
-  }, [tickerMeta]);
+  }, [tickerMeta, globalMetas]);
   const classOf = (t: string, level: GroupLevel): string =>
     level === "none" ? "" : (metaMap.get(t)?.[level] || "— unclassified —");
   // Narrowest level: under Bloomberg BICS subsector only repeats the industry group.
@@ -83,6 +98,7 @@ export default function WeeklyRanks() {
   const [extras, setExtras] = useState<string[]>([]);   // manually-added names
   const [removed, setRemoved] = useState<string[]>([]); // manually-excluded names
   const [addText, setAddText] = useState("");
+  const [seedOpen, setSeedOpen] = useState(false);
   const [pinFrom, setPinFrom] = useState<string | null>(null); // "pin X over…" armed
   const [tieFrom, setTieFrom] = useState<string | null>(null); // "tie X with…" armed
   const [view, setView] = useState<"rank" | "duel" | "changes">("rank");
@@ -437,6 +453,13 @@ export default function WeeklyRanks() {
     setExtras((e) => (e.includes(sym) ? e : [...e, sym]));
     setAddText("");
   };
+  const seedFromGroup = () => {
+    const { symbols } = basketSymbolsOf(group.members);
+    const add = symbols.map((s) => s.toUpperCase());
+    setRemoved((r) => r.filter((x) => !add.includes(x)));
+    setExtras((e) => [...new Set([...e, ...add])]);
+    setSeedOpen(false);
+  };
   const removeTicker = (ticker: string) => {
     setExtras((e) => e.filter((x) => x !== ticker));
     setRemoved((r) => (r.includes(ticker) ? r : [...r, ticker]));
@@ -666,6 +689,27 @@ export default function WeeklyRanks() {
             onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
             placeholder="Add ticker…" className="h-7 w-28 text-xs" data-testid="wr-add-input" /></Hinted>
           <Hinted id="wr-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="wr-add-btn">Add</Button></Hinted>
+          <Popover open={seedOpen} onOpenChange={setSeedOpen}>
+            <Hinted id="wr-seed-group">
+              <PopoverTrigger asChild>
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" data-testid="wr-seed-group">Seed from group</Button>
+              </PopoverTrigger>
+            </Hinted>
+            <PopoverContent className="w-[420px] p-2 space-y-2" align="start">
+              <GroupScopeControl scope={group} dailySessions={false} saveBasket={false} />
+              <Hinted id="wr-seed-apply">
+                <Button
+                  size="sm"
+                  className="h-7 w-full text-xs"
+                  disabled={!hasScopeFilters(group.selection) && group.manual.size === 0}
+                  onClick={seedFromGroup}
+                  data-testid="wr-seed-apply"
+                >
+                  Add {group.members.length.toLocaleString()} names to this list
+                </Button>
+              </Hinted>
+            </PopoverContent>
+          </Popover>
         </div>
         <div className="h-5 w-px bg-border mx-0.5" />
         {/* Coverage meters */}

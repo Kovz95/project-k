@@ -31,7 +31,7 @@ import { splitPairKey } from "@/lib/wallPairs";
 import { mapPool } from "@/lib/pairLegSeries";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
-import { basketSymbolOf } from "@/lib/basketMembers";
+import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 import { loadBars } from "@/lib/yahooBars";
 import { pairToCharts } from "@/lib/pairToCharts";
 import { yieldMain } from "@/lib/yieldMain";
@@ -722,14 +722,17 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const group = useGroupScope(filteredTickers as any[], "study");
   const { hydrate: hydrateGroup } = group;
   const crossTickers = useMemo<RunConfig["tickers"]>(() => {
-    if (group.source !== "global") return filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name }));
+    if (group.source !== "global") {
+      const wb = filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name }));
+      return [...wb, ...basketOutsiders(basketScope.members, allTickers as any[]).map((t) => ({ ticker: t, name: t, priceOnly: true }))];
+    }
     const out: RunConfig["tickers"] = [];
     for (const m of group.members) {
       const sym = basketSymbolOf(m);
       if (sym) out.push({ ticker: sym, name: m.name ?? "", priceOnly: !m.inWorkbook });
     }
     return out;
-  }, [group.source, group.members, filteredTickers]);
+  }, [group.source, group.members, filteredTickers, basketScope.members, allTickers]);
   const [groupLoad, setGroupLoad] = useState<{ total: number; loaded: number; missing: string[]; skippedWhy: string | null } | null>(null);
 
   const getBasketName = useCallback((ticker: string) => {

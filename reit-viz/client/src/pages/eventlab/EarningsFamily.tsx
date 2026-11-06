@@ -16,7 +16,7 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import ClassificationFilters, { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupScopeSlot } from "@/components/GroupScopeSlot";
-import { basketSymbolOf } from "@/lib/basketMembers";
+import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -177,14 +177,17 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   const group = useGroupScope(universeNarrowed as any[], "earnings");
   const { hydrate: hydrateGroup } = group;
   const scoped = useMemo(() => {
-    if (group.source !== "global") return scopedWorkbook;
+    if (group.source !== "global") {
+      const extra = basketOutsiders(basketScope.members, allTickers as any[]).map((t) => ({ ticker: t, name: t, priceOnly: true }));
+      return extra.length ? ([...scopedWorkbook, ...extra] as unknown as TickerMeta[]) : scopedWorkbook;
+    }
     const out: any[] = [];
     for (const m of group.members) {
       const sym = basketSymbolOf(m);
       if (sym) out.push({ ...m, ticker: sym, priceOnly: !m.inWorkbook });
     }
     return out as TickerMeta[];
-  }, [group.source, group.members, scopedWorkbook]);
+  }, [group.source, group.members, scopedWorkbook, basketScope.members, allTickers]);
 
   // ── Pairs: the Screen's pair set, the Playbook's "relative to" name ──
   const pairSet = usePairSet("event-lab:earnings");

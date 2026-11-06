@@ -10,6 +10,7 @@ import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
 import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 
 import { getMetricSeries, getSeriesCoverage, getDates } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
@@ -1093,6 +1094,12 @@ export default function Sidebar({
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto min-w-[260px] max-w-[520px] p-0" align="start">
+                  <GlobalPickerSwitch
+                    workbook={tickers as any[]}
+                    onPick={(sym) => { setSeriesTicker(sym); setSeriesTickerOpen(false); }}
+                    testIdPrefix="series-ticker"
+                    height={250}
+                  >
                   <ClassFilterRow
                     filters={seriesClf.classFilters}
                     onChange={seriesClf.setClassFilters}
@@ -1122,6 +1129,7 @@ export default function Sidebar({
                       </CommandGroup>
                     </CommandList>
                   </Command>
+                  </GlobalPickerSwitch>
                 </PopoverContent>
               </Popover>
 

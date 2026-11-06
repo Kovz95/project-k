@@ -45,7 +45,7 @@ import ClassificationFilters, {
 } from "@/components/ClassificationFilters";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
-import { basketSymbolOf } from "@/lib/basketMembers";
+import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 import { loadBars, sinceForWindow } from "@/lib/yahooBars";
 import { yieldMain } from "@/lib/yieldMain";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -887,7 +887,9 @@ export default function SigmaFamily({ onOpenStudy }: {
   const { hydrate: hydrateGroup } = group;
   const groupGlobal = group.source === "global";
   const groupPriceOnly = React.useMemo(() => {
-    if (!groupGlobal) return [] as { sym: string; name: string; sector: string; subindustry: string }[];
+    if (!groupGlobal) {
+      return basketOutsiders(basketScope.members, tickerList as any[]).map((t) => ({ sym: t, name: t, sector: "", subindustry: "" }));
+    }
     const out: { sym: string; name: string; sector: string; subindustry: string }[] = [];
     for (const m of group.members) {
       if (m.inWorkbook) continue;
@@ -895,7 +897,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       if (sym) out.push({ sym: sym.toUpperCase(), name: m.name ?? sym, sector: m.sector ?? "", subindustry: m.subindustry ?? "" });
     }
     return out;
-  }, [groupGlobal, group.members]);
+  }, [groupGlobal, group.members, basketScope.members, tickerList]);
   const [groupLoad, setGroupLoad] = React.useState<{ loaded: number; missing: string[]; loading: boolean } | null>(null);
 
   // Custom tickers — any Yahoo symbol, not just workbook names. Persisted;
@@ -1853,7 +1855,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     r = (r as any[]).filter((t) => basketScope.inScope(t.ticker));
     const set = groupGlobal
       ? new Set<string>([...group.members.filter((m) => m.inWorkbook).map((m) => String(m.ticker)), ...groupPriceOnly.map((g) => g.sym)])
-      : new Set((r as any[]).map((t) => t.ticker));
+      : new Set([...(r as any[]).map((t) => t.ticker), ...groupPriceOnly.map((g) => g.sym)]);
     // User-added custom tickers always show — they were pinned explicitly and
     // have no workbook classification for the filters to act on.
     for (const t of customTickers) set.add(t.toUpperCase());

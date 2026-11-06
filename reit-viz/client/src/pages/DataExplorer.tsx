@@ -14,6 +14,8 @@ import MetricFamilyTabs from "@/components/MetricFamilyTabs";
 import MetricPicker from "@/components/MetricPicker";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
+import { basketOutsiders } from "@/lib/basketMembers";
 import FundamentalsTable from "@/components/FundamentalsTable";
 import { takeDataExplorerTicker, markHandoffApplied, recentHandoff, DATA_EXPLORER_TICKER_EVENT } from "@/lib/dataExplorerHandoff";
 import FundamentalsTearSheet from "@/components/FundamentalsTearSheet";
@@ -344,6 +346,7 @@ export default function DataExplorer() {
   // the last-used selection (lastGroupFilter) rather than snapping to a default.
   const [groupFilterByTicker, setGroupFilterByTicker] = useState<Record<string, string | null>>({});
   const [lastGroupFilter, setLastGroupFilter] = useState<string | null>(null);
+  const [tickerOpen, setTickerOpen] = useState(false);
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const [columnPickerOpen, setColumnPickerOpen] = useState(false);
   const [sortAsc, setSortAsc] = useState(false);
@@ -541,7 +544,9 @@ export default function DataExplorer() {
   // Basket scope applied upstream of the picker list and prev/next navigation
   // (no-op when no basket is selected).
   const scopedTickers = useMemo(
-    () => (basketScope.members ? tickers.filter((t) => basketScope.inScope(t.ticker)) : tickers),
+    () => (basketScope.members
+      ? [...tickers.filter((t) => basketScope.inScope(t.ticker)), ...basketOutsiders(basketScope.members, tickers).map((t) => ({ ticker: t, name: "Price only" } as TickerEntry))]
+      : tickers),
     [tickers, basketScope.members]
   );
 
@@ -1301,7 +1306,7 @@ export default function DataExplorer() {
       {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border flex-shrink-0 flex-wrap">
         {/* Ticker Popover */}
-        <Popover>
+        <Popover open={tickerOpen} onOpenChange={setTickerOpen}>
           <PopoverTrigger asChild>
             <Button
               variant="outline"
@@ -1314,6 +1319,12 @@ export default function DataExplorer() {
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-[440px] p-0" align="start">
+            <GlobalPickerSwitch
+              workbook={tickers as any[]}
+              onPick={(sym) => { setActiveTicker(sym); setTickerOpen(false); }}
+              testIdPrefix="data-ticker"
+              height={300}
+            >
             <div className="p-2 border-b border-border">
               <div className="relative">
                 <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
@@ -1350,6 +1361,7 @@ export default function DataExplorer() {
                 </button>
               ))}
             </div>
+            </GlobalPickerSwitch>
           </PopoverContent>
         </Popover>
 
