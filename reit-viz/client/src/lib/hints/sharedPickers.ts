@@ -23,6 +23,8 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/valuation/PremiumDiscountLens.tsx",
     "client/src/pages/ValuationRerateResidence.tsx",
     "client/src/components/GroupRunButton.tsx",
+    "client/src/components/GlobalNamePicker.tsx",
+    "client/src/components/CanvasMatrix.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
     "client/src/lib/useFrequency.ts",
@@ -129,6 +131,18 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-scope-top-n": {
     does: "Optional. Keep only the N largest names by market cap. Blank runs every match.",
     note: "Pages never trim a group on their own; this is the only thing that does.",
+  },
+  "shared-matrix-find": {
+    does: "Find a name in this run. A row and column mark it on the matrix.",
+    note: "Matches the start of the listing. Says so if the name isn't in the run.",
+  },
+  "shared-global-search": {
+    does: "Search the Global Universe by listing or company name.",
+    note: "Names outside the workbook carry Yahoo price and volume only.",
+  },
+  "shared-pair-combo-add-group": {
+    does: "Add every name in the current group to the leg set, so all their pairs run.",
+    note: "Pairs grow with the square of the names.",
   },
   "shared-scope-run": {
     does: "Start the run on the names in scope.",

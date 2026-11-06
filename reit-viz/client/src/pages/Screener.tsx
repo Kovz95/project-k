@@ -38,6 +38,12 @@ import {
 } from "@/lib/pairMath";
 import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useGroupScope } from "@/lib/useGroupScope";
+import type { ScopeRow } from "@/lib/groupScope";
+import { toListingRow } from "@/lib/scopeListing";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { SourceToggle } from "@/components/SourceToggle";
+import { AddGroupButton } from "@/components/GroupRunButton";
 import { PagePresets } from "@/components/PagePresets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
@@ -100,7 +106,7 @@ import type { ScreenerPreset } from "@shared/schema";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
-import { DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
+import { conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
@@ -867,13 +873,20 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // Country/Exchange geo filter, additive to the classification universe filter.
   const geo = useGeoFilter(allTickers, "screener-universe-geo");
 
-  const scopedTickers = useMemo(() => {
+  // Global swaps the universe filters for a group. Rows carry their listing.
+  const group = useGroupScope(allTickers as ScopeRow[], "screener-scope");
+  const onGlobal = group.source === "global";
+  const scopedTickers = useMemo<(TickerMeta & { priceOnly?: boolean })[]>(() => {
+    if (onGlobal) {
+      const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
+      return group.members.filter(inBasket).map(toListingRow) as any[];
+    }
     let base = universeTickers
       ? allTickers.filter((t) => universeTickers.has(t.ticker))
       : allTickers;
     if (basketScope.members) base = base.filter((t) => basketScope.inScope(t.ticker));
     return geo.filterByGeo(base);
-  }, [allTickers, universeTickers, basketScope.members, geo.filterByGeo]);
+  }, [allTickers, universeTickers, basketScope.members, basketScope.inScope, geo.filterByGeo, onGlobal, group.members]);
 
   // "Pair Combo" mode: explicit leg set → all leg combinations (shared picker,
   // same as the optimizers). The mode previously had no render branch at all.
@@ -954,6 +967,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // ── Workspace persistence ──
   const serialize = useCallback(() => ({
     conditions,
+    groupScope: group.serialize(),
     results,
     hasRun,
     sort,
@@ -1019,6 +1033,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
 
     if (typeof saved.hasRun === "boolean") setHasRun(saved.hasRun);
     if (saved.sort) setSort(saved.sort);
+    group.hydrate(saved.groupScope);
     if (saved.screenMode) setScreenMode(saved.screenMode);
     if (saved.pairsMetricA) setPairsMetricA(saved.pairsMetricA);
     if (saved.pairsMetricB) setPairsMetricB(saved.pairsMetricB);
@@ -1042,7 +1057,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
     if (saved.pairsColFilters !== undefined) cfPairs.setAll(saved.pairsColFilters);
     if (typeof saved.asOf === "string") { setAsOf(saved.asOf); setLastRunAsOf(saved.asOf); }
-  }, [cf.setAll, cfPairs.setAll]);
+  }, [cf.setAll, cfPairs.setAll, group.hydrate]);
 
   useWorkspaceTab("screener", serialize, restore);
   // Alias entrance (/pair-screener): declared after the restore so it wins; re-runs per
@@ -1077,7 +1092,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     setWarnSource(null);
     abortRef.current = false;
 
-    const tickers = scopedTickers;
+    // A price-only name can't satisfy a condition on data it doesn't have.
+    const tickers = conditions.some(conditionNeedsWorkbook) ? scopedTickers.filter((t) => !t.priceOnly) : scopedTickers;
     const total = tickers.length;
     setScanProgress({ done: 0, total });
 
@@ -1113,6 +1129,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
               name: r.ticker.name,
               sector: r.ticker.sector,
               subsector: r.ticker.subsector,
+              priceOnly: r.ticker.priceOnly,
               values: r.values,
               matchDates: r.matchDates,
             });
@@ -1132,7 +1149,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
           // (`/api/rv-verdict-batch` is a server stub that returns []).
           const metaByTicker = new Map(scopedTickers.map((t) => [t.ticker, t]));
           const rvRows = await computeRvVerdictBatch(
-            matchedResults.map((r) => ({ ticker: r.ticker, peerClass: String((metaByTicker.get(r.ticker) as any)?.[rvDimension] ?? "") })),
+            matchedResults.filter((r) => !r.priceOnly).map((r) => ({ ticker: r.ticker, peerClass: String((metaByTicker.get(r.ticker) as any)?.[rvDimension] ?? "") })),
             rvDimension,
             rvValMetric,
             rvGrowthMetric,
@@ -1150,7 +1167,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             rvFilter === "attractive" ? "Attractive" : rvFilter === "expensive" ? "Expensive" : "Neutral";
           finalResults = matchedResults
             .map((r) => ({ ...r, rv: rvMap.get(r.ticker) }))
-            .filter((r) => r.rv && r.rv.label === wantedLabel);
+            // No verdict exists for a price-only name, so it stays, blank.
+            .filter((r) => r.priceOnly || (r.rv && r.rv.label === wantedLabel));
           setWarnSource(prevWarn);
         } catch (err: any) {
           setWarnSource(prevWarn);
@@ -1816,6 +1834,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             defaultName={`Screener · ${conditions.map(conditionLabel).join(" ∧ ").slice(0, 80)}`}
             getSpec={() => {
               if (conditions.length === 0) return { error: "Add at least one condition." };
+              if (onGlobal) return { error: "Nightly alerts cover workbook scans only, so a Global group can't have one yet." };
               if (scopedTickers.length === 0) return { error: "Nothing in scope to screen." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
@@ -1846,8 +1865,19 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
 
       {/* ═══════════════ UNIVERSE FILTER BAR ═══════════════ */}
       {showUniverseFilter && screenMode !== "coint" && (
-        <div className="px-3 py-1.5 border-b border-border shrink-0 bg-muted/10">
-          <ClassificationFilters
+        <div className="px-3 py-1.5 border-b border-border shrink-0 bg-muted/10 space-y-1">
+          {onGlobal ? <GroupScopeControl scope={group} pairs={screenMode !== "single"} dailySessions={false} /> : <SourceToggle scope={group} />}
+          {onGlobal && screenMode === "single" && (conditions.some(conditionNeedsWorkbook) || rvFilter !== "all") && (
+            <div className="text-[10px] text-yellow-400" data-testid="screener-price-note">
+              {conditions.some(conditionNeedsWorkbook)
+                ? `${conditions.filter(conditionNeedsWorkbook).map(conditionLabel).join("; ")} needs workbook data, so only workbook names in this group can match. Use price conditions to screen the whole group.`
+                : "Price-only names have no relative-value verdict, so they stay in the results with it blank."}
+            </div>
+          )}
+          {onGlobal && screenMode !== "single" && !(isPriceField(pairsMetricA) && isPriceField(pairsMetricB)) && (
+            <div className="text-[10px] text-yellow-400" data-testid="screener-pairs-price-note">Price-only names have no {pairsMetricA}, so they drop out of this screen. Use close to screen the whole group.</div>
+          )}
+          {!onGlobal && <ClassificationFilters
             filters={universeFilters}
             onFiltersChange={setUniverseFilters}
             search={universeSearch}
@@ -1858,7 +1888,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             totalCount={totalCount}
             testIdPrefix="screener-universe"
             extraFilters={geo.geoFilterUI}
-          />
+          />}
         </div>
       )}
 
@@ -2234,6 +2264,9 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                 Pair legs · {pairCombo.pairs.length} pair{pairCombo.pairs.length === 1 ? "" : "s"}{pairCombo.capped ? " (capped)" : ""}
               </div>
               {pairCombo.ui}
+              {onGlobal && scopedTickers.length > 0 && (
+                <AddGroupButton count={scopedTickers.length} onAdd={() => pairCombo.addLegs(scopedTickers.map((t) => t.ticker))} testId="screener-combo-add-group" />
+              )}
             </div>
           )}
           {/* ── Pairs Controls ── */}

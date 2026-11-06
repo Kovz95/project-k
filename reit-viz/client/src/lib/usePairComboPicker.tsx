@@ -31,6 +31,8 @@ export interface PairComboPickerResult {
   serialize: () => any;
   /** Restore state from serialized form. */
   hydrate: (s: any) => void;
+  /** Add many legs at once, such as a whole group. */
+  addLegs: (list: string[]) => void;
   addPair: (a: string, b: string) => void;
   removePair: (idx: number) => void;
   clearPairs: () => void;
@@ -94,6 +96,10 @@ export function usePairComboPicker(
       prev.includes(t) || prev.length >= maxLegs ? prev : [...prev, t]
     );
   }, []);
+
+  const addLegs = useCallback((list: string[]) => {
+    setLegs((prev) => [...new Set([...prev, ...list.map((t) => t.toUpperCase())])].slice(0, maxLegs));
+  }, [maxLegs]);
 
   const removeLeg = useCallback((t: string) => {
     setLegs((prev) => prev.filter((x) => x !== t));
@@ -201,6 +207,7 @@ export function usePairComboPicker(
       ui,
       serialize,
       hydrate,
+      addLegs,
       addPair,
       removePair,
       clearPairs,
