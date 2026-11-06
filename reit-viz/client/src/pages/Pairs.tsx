@@ -32,6 +32,9 @@ import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import { useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle, priceLinesModeLabel, priceLinesModeTitle, chromeModeName } from "@/lib/gridPref";
 
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { GlobalNamePicker } from "@/components/GlobalNamePicker";
+import { SourceToggle } from "@/components/SourceToggle";
+import type { ScopeSource } from "@/lib/groupScope";
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
@@ -1308,6 +1311,14 @@ export default function Pairs() {
     queryFn: getTickers,
   });
 
+  // A leg the workbook doesn't hold has Yahoo price and volume only, so the pair
+  // compares close, and the valuation panels have nothing to read.
+  const isPriceOnly = useCallback((t: string) => !!tickers && !!t && !isBasketTicker(t) && !tickers.some((m) => m.ticker === t.toUpperCase()), [tickers]);
+  const priceOnlyLegs = [tickerA, tickerB].filter(isPriceOnly);
+  const hasPriceOnly = priceOnlyLegs.length > 0;
+  const effMetricA = hasPriceOnly ? "close" : metricA;
+  const effMetricB = hasPriceOnly ? "close" : metricB;
+
   // Basket legs resolve to the basket's series for THAT leg's metric — the
   // weighted price index for close, a weighted member average for P/FFO etc.
   // (lib/basketMetricSeries, same numbers as the Charts tab); the basket
@@ -1320,7 +1331,7 @@ export default function Pairs() {
 
   // Pairs data
   const { data: pairsData, isLoading, error: pairsError } = useQuery<PairsData>({
-    queryKey: ["pairs", basketLegSig(tickerA), basketLegSig(tickerB), metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow],
+    queryKey: ["pairs", basketLegSig(tickerA), basketLegSig(tickerB), effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow],
     queryFn: async () => {
       const resolveLeg = async (tk: string, metric: string) => {
         if (!isBasketTicker(tk)) return null;
@@ -1332,8 +1343,8 @@ export default function Pairs() {
         if (series.length === 0) throw new Error(`No ${metric} data for basket "${b.name}".`);
         return { dates: series.map((p) => p.time), values: series.map((p) => p.value) };
       };
-      const [ovA, ovB] = await Promise.all([resolveLeg(tickerA, metricA), resolveLeg(tickerB, metricB)]);
-      return getPairsData(tickerA, tickerB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, { a: ovA, b: ovB });
+      const [ovA, ovB] = await Promise.all([resolveLeg(tickerA, effMetricA), resolveLeg(tickerB, effMetricB)]);
+      return getPairsData(tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, { a: ovA, b: ovB });
     },
     enabled: !!tickerA && !!tickerB,
   });
@@ -1458,8 +1469,8 @@ export default function Pairs() {
   // (%) and growth differential (pp, right scale) on the universe's default
   // valuation / growth metrics (lib/premiumDiscount). Loaded only while shown.
   const { valuationMetric: pgValMetric, growthMetric: pgGrowthMetric } = useUniverseDefaults();
-  const wantAttribution = visibleChartIds.has("attribution");
-  const wantPremiumGrowth = visibleChartIds.has("premiumGrowth");
+  const wantAttribution = visibleChartIds.has("attribution") && !hasPriceOnly;
+  const wantPremiumGrowth = visibleChartIds.has("premiumGrowth") && !hasPriceOnly;
   const legsOk = !!tickerA && !!tickerB && tickerA !== tickerB;
   const { data: attrData } = useQuery({
     queryKey: ["pairs-attribution", tickerA, tickerB],
@@ -1956,7 +1967,7 @@ export default function Pairs() {
               </div>
             </div>
             <div className="py-1">
-              {["Core", "Z-Scores", "Stats", "Valuation"].map(group => (
+              {["Core", "Z-Scores", "Stats", ...(hasPriceOnly ? [] : ["Valuation"])].map(group => (
                 <div key={group}>
                   <div className="px-3 pt-1.5 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">{group}</div>
                   {CHART_DEFS.filter(d => d.group === group).map(def => (
@@ -2461,6 +2472,7 @@ function TickerPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [pool, setPool] = useState<ScopeSource>("workbook");
   // Same six-level classification chips as the Charts-tab ticker carousel.
   const { classFilters, setClassFilters, classOptions, filtered: filteredTickers, anyActive } =
     useTickerClassFilter(tickers);
@@ -2600,6 +2612,10 @@ function TickerPicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto min-w-[440px] max-w-[560px] p-0" align="start">
+        <div className="p-1.5 border-b border-border">
+          <SourceToggle scope={{ source: pool, setSource: setPool, testIdPrefix: `${testId}-pool` }} />
+        </div>
+        {pool === "global" ? <GlobalNamePicker onPick={pick} testId={testId} /> : <>
         <ClassFilterRow
           filters={classFilters}
           onChange={setClassFilters}
@@ -2670,6 +2686,7 @@ function TickerPicker({
             )}
           </CommandList>
         </Command>
+        </>}
       </PopoverContent>
     </Popover>
   );
