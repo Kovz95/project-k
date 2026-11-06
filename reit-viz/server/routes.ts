@@ -1710,6 +1710,16 @@ export async function registerRoutes(server: Server, app: Express) {
       const tickerDataB: Map<string, Map<number, number>> = new Map();
       const relData: Map<string, Map<number, number>> = new Map();
       const sameMetric = metricA === metricB;
+      // Off-universe legs fetch from Yahoo, a few at a time, ahead of the file loop.
+      const yahooLegs = new Map<string, Awaited<ReturnType<typeof yahooPriceMaps>>>();
+      const offUniverse = (tickers as string[]).map((t) => t.toUpperCase()).filter((t) => !fs.existsSync(path.join(modeDataDir(), "tickers", `${t}.json`)));
+      let nextOff = 0;
+      await Promise.all(Array.from({ length: Math.min(6, offUniverse.length) }, async () => {
+        while (nextOff < offUniverse.length) {
+          const sym = offUniverse[nextOff++];
+          yahooLegs.set(sym, await yahooPriceMaps(sym, dates).catch(() => null));
+        }
+      }));
       let loadedCount = 0;
       for (const ticker of tickers) {
         // The synchronous file reads + decodes for a large universe take
@@ -1722,7 +1732,7 @@ export async function registerRoutes(server: Server, app: Express) {
         if (!fs.existsSync(filePath)) {
           // Off-universe leg (e.g. AAPL typed into a pair combo): Yahoo prices,
           // mapped onto the workbook date axis like the client fallback.
-          const y = await yahooPriceMaps(ticker.toUpperCase(), dates);
+          const y = yahooLegs.get(ticker.toUpperCase());
           if (!y || !y.has(metricA) || !y.has(metricB)) continue;
           tickerDataA.set(ticker.toUpperCase(), y.get(metricA)!);
           tickerDataB.set(ticker.toUpperCase(), y.get(metricB)!);
