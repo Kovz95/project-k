@@ -26,6 +26,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/GridProminenceToggle.tsx",
     "client/src/components/ExportMenu.tsx",
     "client/src/components/AddPairControl.tsx",
+    "client/src/components/PagedRows.tsx",
   ],
 };
 
@@ -241,6 +242,8 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
   "shared-pairset-flip": { does: "Swap this pair's legs, so its ratio reads B ÷ A.", read: "Flipping turns the numbers over: a move up in A/B is a move down in B/A." },
   "shared-pairset-show-all": { does: "Show every active pair; the list stops at 60 until asked." },
   "shared-pairset-clear-all": { does: "Remove every leg and pair from this page." },
+  "shared-rows-prev": { does: "Show the previous page of results. Every row stays reachable; only one page is drawn at a time." },
+  "shared-rows-next": { does: "Show the next page of results. Every row stays reachable; only one page is drawn at a time." },
 };
 
 export const SHARED_WIDGET_EXPLAINERS: ExplainerCatalog = {

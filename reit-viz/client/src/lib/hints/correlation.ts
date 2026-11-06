@@ -321,7 +321,6 @@ export const CORR_HINTS: HintCatalog = {
     note: "Needs at least 2 tickers in scope.",
   },
   "disloc-export-csv": { does: "Download the result rows as CSV (column filters applied)." },
-  "disloc-filter-clear": { does: "Clear every classification, country and exchange chip on the scan scope." },
   "disloc-show-all": { does: "Toggle between the top 50 rows and every row that passed the thresholds." },
   "disloc-pin": {
     does: "Open this pair on the Pair tab (A:close vs B:close) with the Levels, Rolling Corr and TF Divergence panes on.",

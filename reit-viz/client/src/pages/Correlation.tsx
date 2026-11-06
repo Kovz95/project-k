@@ -30,6 +30,8 @@ import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
 import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislocationScan";
+import { groupHistoryLabel, runGroupDislocationScan, type GroupScanReport } from "@/lib/dislocGroupScan";
+import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 const DISLOC_ALERT_KEY = "page:disloc";
@@ -102,7 +104,8 @@ import type { DataPoint } from "@/lib/macroStatic";
 import { GroupMatrixView } from "@/components/GroupMatrixView";
 import { VirtualRows } from "@/components/VirtualRows";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { hasScopeFilters, scopeLabel } from "@/lib/groupScope";
+import { hasScopeFilters, scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { CORR_PARTS, corrHint } from "@/lib/hints/correlation";
 import { getHint, type Hint } from "@/lib/hints/types";
 
@@ -839,10 +842,17 @@ interface DislocPreset {
   clsFilters: Record<string, string[]>;
   nations: string[];
   exchanges: string[];
+  /** Group scope. Older presets have none: workbook, no typed names. */
+  source?: "workbook" | "global";
+  manual?: string[];
+  limit?: number | null;
   /** Column-header filters on the results tables (named presets only). */
   colFilters?: ColumnFilterState;
   idioColFilters?: ColumnFilterState;
 }
+/** Scans up to this many pairs may run on the page. It's where the scan used to stop. */
+const MAIN_THREAD_SCAN_PAIRS = 8000;
+type ScanName = { ticker: string; subindustry?: string; inWorkbook: boolean };
 const DISLOC_PRESETS_KEY = "reit-viz:disloc-scan-presets";
 const DISLOC_LAST_KEY = "reit-viz:disloc-last-config";
 function loadDislocPresets(): DislocPreset[] {
@@ -918,15 +928,11 @@ function DislocationScanPanel({
   universeMeta,
   allMeta,
   baskets,
-  nationOf,
-  exchangeOf,
   onPin,
 }: {
-  universeMeta: { ticker: string; subindustry?: string }[];
+  universeMeta: ScopeRow[];
   allMeta: { ticker: string; subindustry?: string }[];
   baskets: Basket[];
-  nationOf: (t: string) => string | null;
-  exchangeOf: (t: string) => string | null;
   onPin: (a: string, b: string) => void;
 }) {
   // Restore the last-used configuration — scan setups shouldn't evaporate on navigation.
@@ -942,7 +948,7 @@ function DislocationScanPanel({
   const [minBase, setMinBase] = useState(typeof last?.minBase === "string" ? last.minBase : "0.3");
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; phase: string } | null>(null);
-  const [result, setResult] = useState<DislocationScanResult | null>(null);
+  const [result, setResult] = useState<(DislocationScanResult & { report?: GroupScanReport }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const idioCf = useColumnFilters(DISLOC_IDIO_FILTER_COLUMNS, { persistKey: "corr-disloc-names" });
@@ -1018,20 +1024,31 @@ function DislocationScanPanel({
     },
   });
 
-  // ── Scope filters (same 8 dropdowns as everywhere else) ──
-  const [clsFilters, setClsFilters] = useState<ClassFilters>(() =>
-    last?.clsFilters ? deserializeClassFilters(last.clsFilters) : emptyClassFilters()
-  );
-  const [fltNations, setFltNations] = useState<Set<string>>(new Set(Array.isArray(last?.nations) ? last!.nations : []));
-  const [fltExchanges, setFltExchanges] = useState<Set<string>>(new Set(Array.isArray(last?.exchanges) ? last!.exchanges : []));
+  // ── Scope: source, classification levels, geography, typed names ──
+  const group = useGroupScope(universeMeta, "disloc");
+  const restoreScope = group.hydrate;
+  const applyScopeConfig = useCallback((c: Partial<DislocPreset>) => {
+    restoreScope({
+      source: c.source ?? "workbook",
+      filters: c.clsFilters,
+      nations: Array.isArray(c.nations) ? c.nations : [],
+      exchanges: Array.isArray(c.exchanges) ? c.exchanges : [],
+      manual: Array.isArray(c.manual) ? c.manual : [],
+      limit: c.limit ?? null,
+    });
+  }, [restoreScope]);
+  useEffect(() => { if (last) applyScopeConfig(last); }, [last, applyScopeConfig]);
 
   // Persist the live configuration (and feed the named presets)
   const currentConfig = useCallback((): Omit<DislocPreset, "id" | "name"> => ({
     mode, scope, basketId, window_, zTh, anchorTh, minBase,
-    clsFilters: serializeClassFilters(clsFilters),
-    nations: Array.from(fltNations),
-    exchanges: Array.from(fltExchanges),
-  }), [mode, scope, basketId, window_, zTh, anchorTh, minBase, clsFilters, fltNations, fltExchanges]);
+    clsFilters: serializeClassFilters(group.filters),
+    nations: Array.from(group.nations),
+    exchanges: Array.from(group.exchanges),
+    source: group.source,
+    manual: Array.from(group.manual),
+    limit: group.limit,
+  }), [mode, scope, basketId, window_, zTh, anchorTh, minBase, group.filters, group.nations, group.exchanges, group.source, group.manual, group.limit]);
   // ── Named presets ──
   const [presets, setPresets] = useState<DislocPreset[]>(() => loadDislocPresets());
   const [presetName, setPresetName] = useState("");
@@ -1057,14 +1074,12 @@ function DislocationScanPanel({
         if (typeof srvLast.zTh === "string") setZTh(srvLast.zTh);
         if (typeof srvLast.anchorTh === "string") setAnchorTh(srvLast.anchorTh);
         if (typeof srvLast.minBase === "string") setMinBase(srvLast.minBase);
-        if (srvLast.clsFilters) setClsFilters(deserializeClassFilters(srvLast.clsFilters));
-        setFltNations(new Set(Array.isArray(srvLast.nations) ? srvLast.nations : []));
-        setFltExchanges(new Set(Array.isArray(srvLast.exchanges) ? srvLast.exchanges : []));
+        applyScopeConfig(srvLast);
       }
       dislocHydratedRef.current = true;
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [applyScopeConfig]);
   useEffect(() => {
     if (!dislocHydratedRef.current) return;
     saveServerPref(DISLOC_LAST_KEY, currentConfig(), 800);
@@ -1085,13 +1100,11 @@ function DislocationScanPanel({
     if (typeof p.zTh === "string") setZTh(p.zTh);
     if (typeof p.anchorTh === "string") setAnchorTh(p.anchorTh);
     if (typeof p.minBase === "string") setMinBase(p.minBase);
-    setClsFilters(deserializeClassFilters(p.clsFilters));
-    setFltNations(new Set(Array.isArray(p.nations) ? p.nations : []));
-    setFltExchanges(new Set(Array.isArray(p.exchanges) ? p.exchanges : []));
+    applyScopeConfig(p);
     if (p.colFilters !== undefined) pairCf.setAll(p.colFilters);
     if (p.idioColFilters !== undefined) idioCf.setAll(p.idioColFilters);
     setPresetsOpen(false);
-  }, [pairCf.setAll, idioCf.setAll]);
+  }, [pairCf.setAll, idioCf.setAll, applyScopeConfig]);
   useAlertApply(DISLOC_ALERT_KEY, applyPreset);
   const deletePreset = useCallback((id: string) => {
     setPresets((prev) => {
@@ -1114,77 +1127,36 @@ function DislocationScanPanel({
     }
   }, [presets, applyPreset]);
 
-  const classOptions = useMemo(() => {
-    const opts: Record<string, Set<string>> = {};
-    for (const f of CLASS_FIELDS) opts[f.key] = new Set();
-    for (const m of universeMeta) {
-      for (const f of CLASS_FIELDS) {
-        const v = (m as any)[f.key];
-        if (v) opts[f.key].add(v);
-      }
-    }
-    const out: Record<string, string[]> = {};
-    for (const f of CLASS_FIELDS) out[f.key] = [...opts[f.key]].sort();
-    return out;
-  }, [universeMeta]);
-
-  const geoOptions = useMemo(() => {
-    const nations = new Set<string>();
-    const exchanges = new Set<string>();
-    for (const m of universeMeta) {
-      const n = nationOf(m.ticker);
-      if (n) nations.add(n);
-      const x = exchangeOf(m.ticker);
-      if (x) exchanges.add(x);
-    }
-    return {
-      nations: [...nations].sort((a, b) => a.localeCompare(b)),
-      exchanges: [...exchanges].sort((a, b) => a.localeCompare(b)),
-    };
-  }, [universeMeta, nationOf, exchangeOf]);
-
-  const filteredUniverse = useMemo(() => {
-    let out = universeMeta;
-    for (const f of CLASS_FIELDS) {
-      const sel2 = clsFilters[f.key];
-      if (sel2 && sel2.size > 0) out = out.filter((m) => sel2.has((m as any)[f.key]));
-    }
-    if (fltNations.size > 0) {
-      out = out.filter((m) => {
-        const n = nationOf(m.ticker);
-        return n != null && fltNations.has(n);
-      });
-    }
-    if (fltExchanges.size > 0) {
-      out = out.filter((m) => {
-        const x = exchangeOf(m.ticker);
-        return x != null && fltExchanges.has(x);
-      });
-    }
-    return out;
-  }, [universeMeta, clsFilters, fltNations, fltExchanges, nationOf, exchangeOf]);
-
-  const anyFilterActive =
-    Object.values(clsFilters).some((s) => s.size > 0) || fltNations.size > 0 || fltExchanges.size > 0;
-  const clearFilters = useCallback(() => {
-    setClsFilters(emptyClassFilters());
-    setFltNations(new Set());
-    setFltExchanges(new Set());
-  }, []);
-
-  const scopeMeta = useMemo(() => {
+  const wbSet = useMemo(() => new Set(allMeta.map((m) => m.ticker.toUpperCase())), [allMeta]);
+  const { metas: globalMetas } = useGlobalUniverse();
+  const scopeMeta = useMemo<ScanName[]>(() => {
     if (scope === "basket") {
       const b = baskets.find((x) => x.id === basketId);
       if (!b) return [];
-      return b.tickers.map((t) => ({
-        ticker: t,
-        subindustry: allMeta.find((m) => m.ticker === t)?.subindustry,
-      }));
+      const book = new Map(allMeta.map((m) => [m.ticker.toUpperCase(), m]));
+      const global = new Map<string, ScopeRow>();
+      for (const g of globalMetas as ScopeRow[]) {
+        global.set(String(g.ticker).toUpperCase(), g);
+        if (g.fdsTicker) global.set(String(g.fdsTicker).toUpperCase(), g);
+      }
+      return b.tickers.map((t) => {
+        const hit = book.get(t.toUpperCase());
+        if (hit) return { ticker: t, subindustry: hit.subindustry, inWorkbook: true };
+        const g = global.get(t.toUpperCase());
+        return { ticker: g ? scopeLabel(g) : t, subindustry: g?.subindustry, inWorkbook: false };
+      });
     }
-    return filteredUniverse;
-  }, [scope, basketId, baskets, filteredUniverse, allMeta]);
+    return group.members.map((m) => ({
+      ticker: m.inWorkbook ? m.ticker : scopeLabel(m),
+      subindustry: m.subindustry,
+      inWorkbook: !!m.inWorkbook,
+    }));
+  }, [scope, basketId, baskets, group.members, allMeta, globalMetas]);
   const scopeTickers = useMemo(() => scopeMeta.map((m) => m.ticker), [scopeMeta]);
   const pairCount = (scopeTickers.length * (scopeTickers.length - 1)) / 2;
+  // Workers take any name outside the workbook and anything big. The rest stays
+  // on the original path, hourly bars included, so those scans can't change.
+  const groupRun = pairCount > MAIN_THREAD_SCAN_PAIRS || scopeMeta.some((m) => !m.inWorkbook);
 
   const runScan = useCallback(async () => {
     if (scanning) {
@@ -1201,17 +1173,18 @@ function DislocationScanPanel({
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const res = await runDislocationScan({
-        tickers: scopeTickers,
-        tickerMeta: scopeMeta,
+      const params = {
         window: Math.max(20, Math.min(500, parseInt(window_) || 60)),
         zThreshold: Math.max(0.5, parseFloat(zTh) || 1.5),
         anchorThreshold: Math.max(0.1, parseFloat(anchorTh) || 0.75),
         minBaselineCorr: Math.max(0, Math.min(0.9, parseFloat(minBase) || 0.3)),
         mode,
         signal: controller.signal,
-        onProgress: (done, total, phase) => setProgress({ done, total, phase }),
-      });
+        onProgress: (done: number, total: number, phase: "load" | "scan") => setProgress({ done, total, phase }),
+      };
+      const res = groupRun
+        ? await runGroupDislocationScan({ ...params, names: scopeMeta.map((m) => ({ label: m.ticker, inWorkbook: m.inWorkbook, subindustry: m.subindustry })) })
+        : await runDislocationScan({ ...params, tickers: scopeTickers, tickerMeta: scopeMeta });
       setResult(res);
     } catch (e: any) {
       if (e?.name !== "AbortError") setError(e?.message || "Scan failed");
@@ -1220,7 +1193,7 @@ function DislocationScanPanel({
       setProgress(null);
       abortRef.current = null;
     }
-  }, [scanning, scopeTickers, scopeMeta, window_, zTh, anchorTh, minBase, mode]);
+  }, [scanning, scopeTickers, scopeMeta, groupRun, window_, zTh, anchorTh, minBase, mode]);
 
   const exportCSV = useCallback(() => {
     if (!result) return;
@@ -1241,7 +1214,7 @@ function DislocationScanPanel({
   const filteredIdio = useMemo(() => idioCf.apply(baseIdio), [idioCf.apply, baseIdio]);
 
   const sort = useTableSort<DislocationRow>("", "desc", "desc", "correlation-dislocations");
-  const sortedRows = result
+  const sortedRows = useMemo(() => result
     ? sort.apply(filteredRows, (r, key) => {
         switch (key) {
           case "pair": return `${r.a}/${r.b}`;
@@ -1261,11 +1234,12 @@ function DislocationScanPanel({
           default: return null;
         }
       })
-    : [];
-  const display = showAll ? sortedRows : sortedRows.slice(0, 50);
+    : [], [result, filteredRows, sort.apply]);
+  const rowPager = usePagedRows(sortedRows);
+  const display = useMemo(() => (showAll ? rowPager.shown : sortedRows.slice(0, 50)), [showAll, rowPager.shown, sortedRows]);
 
   const idioSort = useTableSort<IdioRow>("", "desc", "desc", "correlation-idio");
-  const sortedIdio = result
+  const sortedIdio = useMemo(() => result
     ? idioSort.apply(filteredIdio, (r, key) => {
         switch (key) {
           case "ticker": return r.ticker;
@@ -1280,8 +1254,9 @@ function DislocationScanPanel({
           default: return null;
         }
       })
-    : [];
-  const displayIdio = showAll ? sortedIdio : sortedIdio.slice(0, 50);
+    : [], [result, filteredIdio, idioSort.apply]);
+  const idioPager = usePagedRows(sortedIdio);
+  const displayIdio = useMemo(() => (showAll ? idioPager.shown : sortedIdio.slice(0, 50)), [showAll, idioPager.shown, sortedIdio]);
   const resultCount = result ? (result.mode === "idio" ? result.idioRows.length : result.rows.length) : 0;
 
   // Seasonal / valuation / crowding chips on result rows (lazy: only fetched
@@ -1291,8 +1266,9 @@ function DislocationScanPanel({
     const s = new Set<string>();
     for (const r of display) { s.add(r.a); s.add(r.b); }
     for (const r of displayIdio) s.add(r.ticker);
-    return [...s];
-  }, [display, displayIdio]);
+    // Valuation and crowding exist for workbook names only.
+    return [...s].filter((t) => wbSet.has(t.toUpperCase()));
+  }, [display, displayIdio, wbSet]);
   const valuation = useValuationNow(resultCount > 0, chipTickers);
   const crowding = useCrowdingNow(resultCount > 0, chipTickers);
   const earnings = useEarningsNow(resultCount > 0);
@@ -1350,7 +1326,7 @@ function DislocationScanPanel({
               className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${scope === "universe" ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}
               data-testid="disloc-scope-universe"
             >
-              Universe ({filteredUniverse.length})
+              Universe ({group.members.length.toLocaleString()})
             </button></Hinted>
             <Hinted id="disloc-scope-basket"><button
               onClick={() => setScope("basket")}
@@ -1459,6 +1435,7 @@ function DislocationScanPanel({
             defaultName={`Dislocations · ${mode} · ${scope === "basket" ? "basket" : "universe"} (${scopeTickers.length})`}
             getSpec={() => {
               if (scopeTickers.length < 2) return { error: "Need at least 2 tickers in scope." };
+              if (groupRun) return { error: "Nightly alerts cover workbook scans only, so this group can't have one yet." };
               return {
                 spec: {
                   tickers: scopeTickers,
@@ -1495,46 +1472,10 @@ function DislocationScanPanel({
         </div>
       </div>
 
-      {/* Scope filters — the same 8 dropdowns used across the app */}
+      {/* Source, classification levels, geography, typed names */}
       {scope === "universe" && (
-        <div className="flex-shrink-0 border-b border-border/40 px-3 py-1.5 bg-card/20 flex flex-wrap items-center gap-1" data-testid="disloc-filters">
-          {visibleLevelsOf(CLASS_FIELDS).map((f) => (
-            <FilterDropdown
-              key={f.key}
-              label={f.label}
-              options={classOptions[f.key] || []}
-              selected={clsFilters[f.key] || new Set()}
-              onChange={(next) => setClsFilters({ ...clsFilters, [f.key]: next })}
-              testId={`disloc-filter-${f.key}`}
-            />
-          ))}
-          <FilterDropdown
-            label="Country"
-            options={geoOptions.nations}
-            selected={fltNations}
-            onChange={setFltNations}
-            testId="disloc-filter-nation"
-          />
-          <FilterDropdown
-            label="Exchange"
-            options={geoOptions.exchanges}
-            selected={fltExchanges}
-            onChange={setFltExchanges}
-            testId="disloc-filter-exchange"
-          />
-          <div className="h-4 w-px bg-border mx-0.5" />
-          <span className="text-[10px] text-muted-foreground font-mono whitespace-nowrap" data-testid="disloc-filter-count">
-            {filteredUniverse.length} / {universeMeta.length}
-          </span>
-          {anyFilterActive && (
-            <Hinted id="disloc-filter-clear"><button
-              onClick={clearFilters}
-              className="flex items-center gap-0.5 px-1.5 text-[10px] text-muted-foreground hover:text-destructive"
-              data-testid="disloc-filter-clear"
-            >
-              <X className="w-2.5 h-2.5" /> Clear
-            </button></Hinted>
-          )}
+        <div className="flex-shrink-0 border-b border-border/40 px-3 py-1.5 bg-card/20" data-testid="disloc-filters">
+          <GroupScopeControl scope={group} pairs={mode !== "idio"} />
         </div>
       )}
 
@@ -1552,6 +1493,16 @@ function DislocationScanPanel({
         )}
         {error && (
           <div className="border border-red-500/40 bg-red-500/10 rounded px-3 py-2 text-[11px] text-red-400">{error}</div>
+        )}
+        {result?.report && !scanning && (
+          <div className="text-[10px] leading-snug space-y-0.5" data-testid="disloc-run-report">
+            <div className="text-muted-foreground">
+              Group run: daily closes over the {groupHistoryLabel}, local-currency returns.{result.mode === "crossTF" ? " No hourly bars here, so Cross-TF compares daily with weekly." : ""}
+            </div>
+            {result.report.missing.length > 0 && <div className="text-yellow-400">No prices for {result.report.missing.length.toLocaleString()}: {result.report.missing.slice(0, 12).join(", ")}{result.report.missing.length > 12 ? "…" : ""}</div>}
+            {result.report.tooShort.length > 0 && <div className="text-yellow-400">Too little history for {result.report.tooShort.length.toLocaleString()}: {result.report.tooShort.slice(0, 12).join(", ")}{result.report.tooShort.length > 12 ? "…" : ""}</div>}
+            {result.report.stale.length > 0 && <div className="text-yellow-400">Stopped trading or stale for {result.report.stale.length.toLocaleString()}: {result.report.stale.slice(0, 12).join(", ")}{result.report.stale.length > 12 ? "…" : ""}</div>}
+          </div>
         )}
         {!scanning && !result && !error && (
           <div className="flex flex-col items-center justify-center h-48 gap-2 text-center text-muted-foreground">
@@ -1624,6 +1575,7 @@ function DislocationScanPanel({
                   ))}
                 </tbody>
               </table>
+              {showAll && <PagedRowsBar pager={idioPager} testId="disloc-idio-pager" />}
               {sortedIdio.length > 50 && (
                 <div className="py-2 text-center">
                   <Hinted id="disloc-show-all"><button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={() => setShowAll(v => !v)} data-testid="disloc-show-all">
@@ -1740,6 +1692,7 @@ function DislocationScanPanel({
                   ))}
                 </tbody>
               </table>
+              {showAll && <PagedRowsBar pager={rowPager} testId="disloc-pager" />}
               {sortedRows.length > 50 && (
                 <div className="py-2 text-center">
                   <Hinted id="disloc-show-all"><button className="text-[10px] text-muted-foreground hover:text-foreground underline" onClick={() => setShowAll(v => !v)} data-testid="disloc-show-all">
@@ -4510,11 +4463,9 @@ export default function Correlation() {
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
         {activeTab === "dislocations" ? (
           <DislocationScanPanel
-            universeMeta={uniGroup.pool as any}
+            universeMeta={uniBaseList}
             allMeta={tickers as any}
             baskets={baskets}
-            nationOf={nationOf}
-            exchangeOf={exchangeOf}
             onPin={pinFromDisloc}
           />
         ) : activeTab === "drivers" ? (
