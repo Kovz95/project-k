@@ -40,6 +40,7 @@ import {
   BarChart2,
   ChevronDown,
   Trophy,
+  Clock,
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
 import AlertsNavButton from "@/components/AlertsNavButton";
@@ -65,6 +66,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const UniverseHub = lazy(() => import("@/pages/UniverseHub"));
 const Ranking = lazy(() => import("@/pages/Ranking"));
 const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
+const MarketHours = lazy(() => import("@/pages/MarketHours"));
 const PairRank = lazy(() => import("@/pages/PairRank"));
 const Scatter = lazy(() => import("@/pages/Scatter"));
 const Pairs = lazy(() => import("@/pages/Pairs"));
@@ -383,6 +385,7 @@ function NavBar() {
       ],
     },
     { path: "/event-lab", label: "Event Lab", icon: Activity, universeControlled: true },
+    { path: "/market-hours", label: "Market Hours", icon: Clock },
     { path: "/sentiment", label: "Sentiment", icon: Target, universeControlled: true },
     // Screeners + Optimizers merged into one hub (aliases /screeners, /optimizers, /pd-screener stay routable).
     { path: "/research", label: "Research", icon: FlaskConical, universeControlled: true },
@@ -690,6 +693,7 @@ const PAGES = [
   { path: "/performance", label: "Performance" },
   { path: "/event-lab", label: "Event Lab" },
   { path: "/earnings-calendar", label: "Earnings Calendar (Event Lab tab)" },
+  { path: "/market-hours", label: "Market Hours (London time)" },
   { path: "/sentiment", label: "Sentiment" },
   { path: "/short-interest", label: "Short Interest" },
   { path: "/pair-ratios", label: "Pair Ratios (Pair Rank tab)" },
@@ -818,6 +822,7 @@ function AppShell() {
               <Route path="/relative-strength">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/ranker">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/weekly-ranks" component={WeeklyRanks} />
+              <Route path="/market-hours" component={MarketHours} />
               <Route path="/pair-rank">{() => <PairRank />}</Route>
               <Route path="/walls" component={Walls} />
               <Route path="/alerts" component={Alerts} />

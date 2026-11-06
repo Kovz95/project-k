@@ -36,6 +36,18 @@ export default defineConfig({
         });
       },
     },
+    // Market holidays route, also newer than the baked container.
+    {
+      name: "verify-market-holidays-route",
+      configureServer(server) {
+        server.middlewares.use(async (req, res, next) => {
+          if (!/^\/api\/market-holidays(\?|$)/.test(req.url ?? "")) return next();
+          const { getMarketHolidays } = await import("./server/marketHolidays");
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(await getMarketHolidays()));
+        });
+      },
+    },
     // The baked 5001 container's /api/liquidity/adv predates the median/p25
     // fields — answer it here via the edited server/adv.ts so the Liquidity
     // Capacity page can be verified against real computed medians.
