@@ -13,12 +13,19 @@ import type { AlertHit } from "@shared/alerts";
 // Safe to load before the stand-ins: adapters import the client engines
 // lazily, inside each adapter (queryClient reads window.location at load).
 import { ADAPTERS } from "./adapters";
+import { beginAlertRun, endAlertRun, fairBudgetMs } from "./runBudget";
 
-interface Job { id: number; screenId: string; spec: unknown }
-interface Input { baseUrl: string; jobs: Job[]; recycleMb?: number }
-export interface JobResult { id: number; ok: boolean; hits?: AlertHit[]; error?: string; ms: number; heapMb?: number }
+interface Job { id: number; screenId: string; spec: unknown; resumeFrom?: number | null }
+interface Input { baseUrl: string; jobs: Job[]; recycleMb?: number; budgetMs: number; runDeadline: number }
+export interface JobResult {
+  id: number; ok: boolean; hits?: AlertHit[]; error?: string; ms: number; heapMb?: number;
+  /** Plain words on how far the run got. */
+  note?: string | null;
+  /** Set when the budget ran out: the next run starts here. */
+  resumeAt?: number | null;
+}
 
-const { baseUrl, jobs, recycleMb } = workerData as Input;
+const { baseUrl, jobs, recycleMb, budgetMs, runDeadline } = workerData as Input;
 
 function installBrowserStandIns(base: string): void {
   const mem = new Map<string, string>();
@@ -51,16 +58,19 @@ function installBrowserStandIns(base: string): void {
 // out on its own), then "done" when the list is finished.
 async function main(): Promise<void> {
   installBrowserStandIns(baseUrl);
-  for (const job of jobs) {
+  for (const [i, job] of jobs.entries()) {
     parentPort?.postMessage({ type: "start", id: job.id });
     const t0 = Date.now();
     const run = ADAPTERS[job.screenId];
     let result: JobResult;
     if (!run) result = { id: job.id, ok: false, error: `no adapter for "${job.screenId}"`, ms: 0 };
     else {
+      beginAlertRun({ budgetMs: fairBudgetMs(budgetMs, runDeadline - t0, jobs.length - i), resumeFrom: job.resumeFrom });
       try {
-        result = { id: job.id, ok: true, hits: await run(job.spec as any), ms: Date.now() - t0 };
+        const hits = await run(job.spec as any);
+        result = { id: job.id, ok: true, hits, ms: Date.now() - t0, ...endAlertRun() };
       } catch (e: any) {
+        endAlertRun();
         result = { id: job.id, ok: false, error: e?.message ?? String(e), ms: Date.now() - t0 };
       }
     }

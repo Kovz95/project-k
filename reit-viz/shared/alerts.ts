@@ -68,7 +68,7 @@ export interface AlertInboxHit extends AlertHit {
 export type AlertUniverse =
   | { kind: "list" }
   | { kind: "basket"; id: string }
-  | { kind: "class"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; basketId?: string | null; source?: "workbook" | "global" }
+  | { kind: "class"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; basketId?: string | null; source?: "workbook" | "global"; nations?: string[]; exchanges?: string[]; limit?: number | null }
   | { kind: "pairCombo"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; source?: "workbook" | "global"; maxPairs?: number };
 
 export const ALERT_RETENTION_DAYS = 90;

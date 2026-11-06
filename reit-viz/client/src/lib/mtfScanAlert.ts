@@ -12,22 +12,16 @@ export type MtfScanTarget = { kind: "ticker"; ticker: string } | { kind: "pair";
 
 /** Qualified rows, plus each symbol's base-series length (a row with
  *  lastFiredIdx === baseBars − 1 fired on the latest bar). */
-export async function runMtfScanTargets(targets: MtfScanTarget[], settings: MtfSettings): Promise<{ rows: MtfSetupRow[]; baseBars: Map<string, number> }> {
-  const multi = targets.length > 1;
-  const rows: MtfSetupRow[] = [];
+export async function runMtfScanTarget(t: MtfScanTarget, settings: MtfSettings, multi: boolean): Promise<{ rows: MtfSetupRow[]; baseBars: Map<string, number> }> {
   const baseBars = new Map<string, number>();
-  const cancelRef = { current: false };
-  for (const t of targets) {
-    let b;
-    try {
-      b = t.kind === "ticker" ? await buildMtfBundle(t.ticker) : await buildPairMtfBundle(t.a, t.b);
-    } catch {
-      continue;
-    }
-    const res = await runMtfScan({ bundle: b, settings, onProgress: () => {}, cancelRef });
-    const kept = multi ? [...res.qualified].sort((x, y) => y.hitRate - x.hitRate).slice(0, MTF_PER_SYMBOL_KEEP) : res.qualified;
-    for (const r of kept) baseBars.set(r.symbol, res.baseBars);
-    rows.push(...kept);
+  let b;
+  try {
+    b = t.kind === "ticker" ? await buildMtfBundle(t.ticker) : await buildPairMtfBundle(t.a, t.b);
+  } catch {
+    return { rows: [], baseBars };
   }
-  return { rows, baseBars };
+  const res = await runMtfScan({ bundle: b, settings, onProgress: () => {}, cancelRef: { current: false } });
+  const kept = multi ? [...res.qualified].sort((x, y) => y.hitRate - x.hitRate).slice(0, MTF_PER_SYMBOL_KEEP) : res.qualified;
+  for (const r of kept) baseBars.set(r.symbol, res.baseBars);
+  return { rows: kept, baseBars };
 }

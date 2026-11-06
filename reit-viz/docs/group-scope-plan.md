@@ -443,7 +443,6 @@ the kept ones listed here.
 
 **Limits deliberately kept:**
 
-- Nightly Cointegration alert: 2,000 pairs. Dislocations and Screener alerts refuse Global groups.
 - Pair Rank Logic triangle census stops at 400 legs and says so (it is N³).
 - Very large runs keep slim rows or only the rows that pass, and the page says which.
 
@@ -452,13 +451,50 @@ the kept ones listed here.
 - Whole-universe pair runs aren't practical in a tab: 44M pairs. Pair Rank loaded about 3.5 names a
   second at that size. The control warns and Cancel works.
 - D3 remains: pages on the global date axis (Z-Score, Momentum) drop bars after the workbook's last
-  date. Workbook closes are raw and Yahoo closes adjusted, so mixed baskets blend the two.
-- Cap-weighted baskets fall back to equal weight for Yahoo members, and say so.
+  date.
 - Basket members outside the workbook still drop on Heatmap, Pair Optimizer, MA Slope, MTF, Fib, Gap
   and Pattern when reached through the basket selector rather than the group control.
-- Global alert paths are unit-tested, not run end to end.
 - Bloomberg mode was checked in tests and one browser pass, not across every page.
 - Existing, left alone: Premium/Discount "All REITs" with no peer filter gives PEERS 0.
+
+### Baskets and alerts follow-up (2026-11-06)
+
+**Price basis.** Baskets and `POST /api/performance/group` rows use Yahoo closes as they come:
+split-adjusted, no dividends. That is price return, the same as workbook closes, so a mixed basket
+and a group table compare like with like. Correlation group runs and the Scanner stay on adjusted
+closes. A basket with a Yahoo member moved once when this landed.
+
+**Cap weights.** A Yahoo member of a cap scheme takes `marketCapMM` from the active mode's universe
+file on every date. `weightNote` says it's a current snapshot, and the weights panel shows the source
+as "cap snapshot". No FMP calls. Real caps and EV outrank it, and workbook members don't use it.
+
+**Alerts on Global groups** (`server/alerts/runBudget.ts`, `scripts/test-alert-adapters.ts`):
+
+- `boundedMap` runs an alert's list a few at a time, in order, until its budget runs out. It keeps the
+  hits so far and states how far it got in the alert's status. `screen_alerts.resume_at` holds the
+  stop point, and the next run carries on from it.
+- The budget is 85% of `ALERT_TIMEOUT_MS` (`ALERT_BUDGET_MS` to change it), or an even split of the
+  night when many alerts are queued. The hard timeout still backs it up.
+- A "new" alert stays in its silent baseline until one whole pass has finished, so names the first
+  night didn't reach don't all post as new on the second.
+- Cointegration has no pair limit now, including older alerts with a stored `maxPairs`.
+- Dislocations and Screener alerts take Global groups. Group dislocations run in the alert thread
+  (`lib/dislocAlertScan`) on the same legs and kernel as the page.
+- Scanner names outside the workbook read dated bulk Yahoo bars, so foreign sessions stay.
+- Levels and Scanner keep a Global group live (`alertUniverseOfScope`), with geography and Top N. Typed
+  names, or page-level geo and liquidity filters, still freeze the list.
+- Scanner pair alerts never fired before, for any source: they tested for `long`, and pair rows say
+  `long_ratio`. They fire now, so a pair Scanner alert on a workbook list gains hits. On a large group
+  that is a lot of rows: 22,759 on 22,898 pairs.
+
+**Measured** on a scratch server with warm caches: Cointegration about 380 pairs a second, Scanner
+pairs about 190. So the default 8.5-minute budget covers about 190,000 and 97,000 pairs a night, and
+BICS's largest sector (1.2M pairs) takes 7 to 13 nights to go round. Largest group actually run: 412
+names, 56,616 pairs, 333 MB heap.
+
+**Left:** Pair Rank, Range and Ranking-style alerts need every name at once, so they can't stop part
+way. Pair Rank fails on the hard timeout with that reason if its legs and tournament don't fit. An
+older Global pair-combo alert's hits re-post once, because its keys held row ids.
 
 ## 7. Risks
 

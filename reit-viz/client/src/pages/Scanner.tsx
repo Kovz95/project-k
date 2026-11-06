@@ -32,6 +32,7 @@ import {
 
 import { analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertUniverseOfScope } from "@/lib/scopeResolve";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
@@ -776,7 +777,8 @@ export default function Scanner() {
               if (activeTickers.length === 0 || (scanMode === "pairs" && activeTickers.length < 2)) return { error: "Universe is empty — pick a basket / classification with tickers." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
-                spec: { tickers: activeTickers, mode: scanMode, minN },
+                // A Global group stays live: the alert follows it. Otherwise the names are frozen.
+                spec: { tickers: activeTickers, mode: scanMode, minN, universe: universeMode === "classification" ? alertUniverseOfScope(group.serialize()) : { kind: "list" } },
                 summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).`,
               };
             }}

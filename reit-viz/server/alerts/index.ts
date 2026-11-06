@@ -73,6 +73,12 @@ sqlite.exec(`
 // it screens that mode's data, so it only runs while that mode is active.
 // Alerts from before data modes stay NULL = Bloomberg.
 try { sqlite.exec("ALTER TABLE screen_alerts ADD COLUMN data_mode TEXT"); } catch { /* exists */ }
+// An alert too big for one night stops on its budget and carries on the next run.
+// resume_at = where; a run that stopped there is partial, so an alert stays in its
+// silent baseline until one whole pass has finished.
+try { sqlite.exec("ALTER TABLE screen_alerts ADD COLUMN resume_at INTEGER"); } catch { /* exists */ }
+try { sqlite.exec("ALTER TABLE screen_alert_runs ADD COLUMN partial INTEGER NOT NULL DEFAULT 0"); } catch { /* exists */ }
+try { sqlite.exec("ALTER TABLE screen_alert_runs ADD COLUMN note TEXT"); } catch { /* exists */ }
 
 const rowToAlert = (r: any): AlertDefinition => ({
   id: r.id, name: r.name, screenId: r.screen_id, route: r.route, presetKey: r.preset_key,
@@ -100,6 +106,9 @@ function workerSpec(): { file: string; execArgv: string[] } {
 
 /** One alert may take this long before it is failed and the run moves on. */
 const ALERT_TIMEOUT_MS = Number(process.env.ALERT_TIMEOUT_MS) || 10 * 60_000;
+/** An alert stops starting new work here and keeps what it has, so a big group ends
+ *  with partial hits and a stated reach rather than the hard timeout above. */
+const ALERT_BUDGET_MS = Math.min(Number(process.env.ALERT_BUDGET_MS) || ALERT_TIMEOUT_MS * 0.85, ALERT_TIMEOUT_MS * 0.85);
 /** Whole-run ceiling (the nightly slot must not run into the next day). */
 const RUN_TIMEOUT_MS = 3 * 60 * 60_000;
 /** Heap cap per worker: a runaway alert kills its worker, not the server. */
@@ -119,7 +128,8 @@ async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => vo
   const { file, execArgv } = workerSpec();
   const baseUrl = `http://127.0.0.1:${process.env.PORT || "5000"}`;
   const deadline = Date.now() + RUN_TIMEOUT_MS;
-  let queue = alerts.map((a) => ({ id: a.id, screenId: a.screenId, spec: a.spec }));
+  const resumeOf = sqlite.prepare("SELECT resume_at FROM screen_alerts WHERE id = ?");
+  let queue = alerts.map((a) => ({ id: a.id, screenId: a.screenId, spec: a.spec, resumeFrom: (resumeOf.get(a.id) as { resume_at: number | null } | undefined)?.resume_at ?? null }));
   while (queue.length) {
     if (Date.now() > deadline) {
       for (const j of queue) onResult({ id: j.id, ok: false, error: "skipped: the run hit its 3-hour limit", ms: 0 });
@@ -128,7 +138,7 @@ async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => vo
     const finished = new Set<number>();
     let failedMs = 0, recycled = false;
     const failure = await new Promise<{ id: number | null; error: string } | null>((resolve) => {
-      const w = new Worker(file, { execArgv, resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB }, workerData: { baseUrl, jobs: queue, recycleMb: WORKER_RECYCLE_MB } });
+      const w = new Worker(file, { execArgv, resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB }, workerData: { baseUrl, jobs: queue, recycleMb: WORKER_RECYCLE_MB, budgetMs: ALERT_BUDGET_MS, runDeadline: deadline } });
       let running: number | null = null, startedAt = 0, timer: ReturnType<typeof setTimeout> | null = null, settled = false;
       const settle = (v: { id: number | null; error: string } | null) => {
         if (settled) return; settled = true;
@@ -208,21 +218,22 @@ function storeResult(a: AlertDefinition, r: JobResult, ranAt: string, dd: string
     // First successful run of a "new"-mode alert is a silent baseline: it
     // records what already matches and posts nothing — only later changes
     // reach the inbox (a fresh alert would otherwise dump every current hit).
+    const partial = r.resumeAt != null;
     const baseline = a.mode === "new"
-      && !sqlite.prepare("SELECT 1 FROM screen_alert_runs WHERE alert_id = ? AND error IS NULL LIMIT 1").get(a.id);
+      && !sqlite.prepare("SELECT 1 FROM screen_alert_runs WHERE alert_id = ? AND error IS NULL AND partial = 0 LIMIT 1").get(a.id);
     const fresh = baseline ? [] : hits.filter((h) => {
       if (a.mode === "every") return true;
       const s = seen.get(a.id, h.key) as { last_seen_at: string } | undefined;
       return !s || s.last_seen_at < cutoff;
     });
-    const run = sqlite.prepare("INSERT INTO screen_alert_runs (alert_id, ran_at, data_date, hit_count, new_count, ms) VALUES (?,?,?,?,?,?)")
-      .run(a.id, ranAt, dd, hits.length, fresh.length, r.ms);
+    const run = sqlite.prepare("INSERT INTO screen_alert_runs (alert_id, ran_at, data_date, hit_count, new_count, ms, partial, note) VALUES (?,?,?,?,?,?,?,?)")
+      .run(a.id, ranAt, dd, hits.length, fresh.length, r.ms, partial ? 1 : 0, r.note ?? null);
     const ins = sqlite.prepare("INSERT INTO screen_alert_hits (alert_id, run_id, key, subject, label, direction, date, detail, run_at) VALUES (?,?,?,?,?,?,?,?,?)");
     for (const h of fresh) ins.run(a.id, run.lastInsertRowid, h.key, h.subject, h.label, h.direction ?? null, h.date ?? null, h.detail ?? null, ranAt);
     const up = sqlite.prepare("INSERT INTO screen_alert_seen (alert_id, key, last_seen_at) VALUES (?,?,?) ON CONFLICT(alert_id, key) DO UPDATE SET last_seen_at = excluded.last_seen_at");
     for (const h of hits) up.run(a.id, h.key, ranAt);
-    const status = (baseline ? `ok · baseline: ${hits.length} current hit${hits.length === 1 ? "" : "s"} recorded — only new ones from now on` : `ok · ${hits.length} hits, ${fresh.length} new`) + ` · ${secs(r.ms)}`;
-    sqlite.prepare("UPDATE screen_alerts SET last_run_at = ?, last_status = ?, last_hit_count = ? WHERE id = ?").run(ranAt, status, hits.length, a.id);
+    const status = (baseline ? `ok · baseline: ${hits.length} current hit${hits.length === 1 ? "" : "s"} recorded — only new ones ${partial ? "once the first pass ends" : "from now on"}` : `ok · ${hits.length} hits, ${fresh.length} new`) + `${r.note ? ` · ${r.note}` : ""} · ${secs(r.ms)}`;
+    sqlite.prepare("UPDATE screen_alerts SET last_run_at = ?, last_status = ?, last_hit_count = ?, resume_at = ? WHERE id = ?").run(ranAt, status, hits.length, r.resumeAt ?? null, a.id);
     return fresh.length;
   })();
 }

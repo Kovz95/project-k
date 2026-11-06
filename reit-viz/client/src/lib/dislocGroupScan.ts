@@ -6,7 +6,7 @@ import { RealWorkerPool } from "./realWorkerPool";
 import type { DislocationRow, DislocationScanResult, IdioRow, PackedLeg, ScanMode, ScanParams, ScanSkipped } from "./dislocKernel";
 
 /** Bars a group run looks back on. The z-scores need history, not all of it. */
-const HISTORY_YEARS = 10;
+export const HISTORY_YEARS = 10;
 /** Each scan worker holds its own copy of the packed legs. */
 const COPY_BUDGET_BYTES = 800e6;
 const MAX_STRIPES = 6;

@@ -48,8 +48,17 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
   const needH = rungs.includes("hourly"), needD = rungs.some((f) => f !== "hourly");
   if (needH && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
   const load = async (freq: Frequency) => {
+    // A few at a time; the Map keeps leg order so the ranking can't move.
+    const got: (TimeValue[] | null)[] = new Array(legs.length).fill(null);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(6, legs.length) }, async () => {
+      while (next < legs.length) {
+        const i = next++;
+        try { got[i] = await loadPairSeries(legs[i], cfg.basis, spread ? "spread" : "ratio", freq); } catch { /* skip leg */ }
+      }
+    }));
     const m = new Map<string, TimeValue[]>();
-    for (const leg of legs) { try { m.set(leg, await loadPairSeries(leg, cfg.basis, spread ? "spread" : "ratio", freq)); } catch { /* skip leg */ } }
+    legs.forEach((leg, i) => { if (got[i]) m.set(leg, got[i]!); });
     return m;
   };
   // D / W / M rungs read the daily feed (W / M collapse in the kernel); the H rung reads 60m bars.

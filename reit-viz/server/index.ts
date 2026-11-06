@@ -124,7 +124,9 @@ app.use((req, res, next) => {
   // setting up all the other routes so the catch-all route
   // doesn't interfere with the other routes
   if (process.env.SKIP_CLIENT === "1") {
-    // API only (verify runs serve the client from vite.verify.config.mts).
+    // API only (verify runs serve the client from vite.verify.config.mts). The alert
+    // worker reads the global universe file straight from this server, so serve that.
+    app.use("/data", express.static(path.join(process.cwd(), "client", "public", "data")));
   } else if (process.env.NODE_ENV === "production") {
     serveStatic(app);
   } else {

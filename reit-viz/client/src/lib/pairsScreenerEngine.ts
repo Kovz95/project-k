@@ -56,8 +56,6 @@ export const MIN_WEEKLY = 52;
 export const BATCH_SIZE = 8;
 // Rolling window for getPairsData's spread-z (was accidentally passed BATCH_SIZE).
 export const SPREAD_Z_WINDOW = 8;
-/** Pairs a nightly alert tests. The page itself has no limit. */
-export const ALERT_MAX_PAIRS = 2000;
 /** Past this a run keeps only the rows that pass the screen, to bound memory. */
 export const KEEP_ALL_PAIRS = 2000;
 

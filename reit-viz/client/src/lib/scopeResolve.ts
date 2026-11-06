@@ -3,6 +3,7 @@
 import { deserializeClassFilters } from "@/lib/classFilterCore";
 import { applyScope, hasScopeFilters, mergeScopePool, type ScopeRow, type ScopeSelection, type ScopeSource } from "@/lib/groupScope";
 import { priceSymbolOf } from "@shared/priceSymbol";
+import type { AlertUniverse } from "@shared/alerts";
 
 export interface SavedScope {
   source: ScopeSource;
@@ -39,4 +40,11 @@ export function resolveSavedScope(s: SavedScope, workbook: ScopeRow[], global: S
     if (symbol) out.push({ ...r, symbol: symbol.toUpperCase() });
   }
   return out;
+}
+
+/** A Global group as a live alert universe, so the alert follows the group. Typed
+ *  names can't be replayed that way, so a scope with some stays a frozen list. */
+export function alertUniverseOfScope(s: { source: ScopeSource; filters: unknown; nations: string[]; exchanges: string[]; manual: string[]; limit: number | null }): AlertUniverse {
+  if (s.source !== "global" || s.manual.length) return { kind: "list" };
+  return { kind: "class", source: "global", filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit };
 }

@@ -34,7 +34,7 @@ import {
 import { ShieldAlert, ShieldCheck, Shield, Download, Play, Square, ExternalLink, ArrowUpDown, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { PAIR_SCREENER_COLUMNS, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, ALERT_MAX_PAIRS, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
+import { PAIR_SCREENER_COLUMNS, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { scopeLabel } from "@/lib/groupScope";
 import { SourceToggle } from "@/components/SourceToggle";
@@ -369,11 +369,11 @@ export function PairsCointegrationScreener() {
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
-                  tickers: tickerList, maxPairs: scope === "pairCombo" || source === "global" ? ALERT_MAX_PAIRS : null,
+                  tickers: tickerList,
                   settings: { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow },
                   filters: { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate },
                 },
-                summary: `Every night: test the ${(tickerList.length * (tickerList.length - 1)) / 2} pairs and report pairs that newly pass the screen (p ≤ ${pMax}, half-life ${hlMin}–${hlMax}, |z| ≥ ${absZMin}).`,
+                summary: `Every night: test the ${(tickerList.length * (tickerList.length - 1)) / 2} pairs and report pairs that newly pass the screen (p ≤ ${pMax}, half-life ${hlMin}–${hlMax}, |z| ≥ ${absZMin}). A large group stops on its time budget, says how far it got, and carries on the next night.`,
               };
             }}
             getConfig={() => { const { allResults: _r, ...cfg } = getWorkspaceState() as any; return cfg; }}

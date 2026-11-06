@@ -13,6 +13,7 @@ import { useAppContext } from "@/lib/appContext";
 import { useUniverse } from "@/lib/universeContext";
 import { serializeClassFilters } from "@/lib/classFilterCore";
 import type { AlertUniverse } from "@shared/alerts";
+import { alertUniverseOfScope } from "@/lib/scopeResolve";
 import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { getDateRangeFromPreset } from "@/lib/datePresets";
@@ -737,11 +738,15 @@ export default function LevelsAndTrendlines() {
       if (!pageLevels) return { kind: "class", filters: serializeClassFilters(filters), search, manualTickers: Array.from(manualTickers), basketId: universeBasketId || null };
       if (!appLevels) return { kind: "class", filters: serializeClassFilters(group.filters), search: "", manualTickers: [], basketId: universeBasketId || null };
     }
+    if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter && hasScopeFilters(group.selection)) {
+      const live = alertUniverseOfScope(group.serialize());
+      if (live.kind === "class") return live;
+    }
     if (source === "pairCombo" && !pcGeo.hasActiveGeo && pcLegs.length >= 2) {
       return { kind: "pairCombo", filters: serializeClassFilters(pcFilters), search: pcClassSearch, manualTickers: Array.from(pcManualTickers), source: pcSource === "global" ? "global" : "workbook", maxPairs: Number.MAX_SAFE_INTEGER };
     }
     return { kind: "list" };
-  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId, pcGeo.hasActiveGeo, pcLegs.length, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.source, group.nations, group.exchanges, group.manual, group.limit, group.selection, group.filters]);
+  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId, pcGeo.hasActiveGeo, pcLegs.length, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.source, group.nations, group.exchanges, group.manual, group.limit, group.selection, group.filters, group.serialize]);
   const scopeLabel = useMemo(() => {
     if (source === "basket") return getBasket(basketId)?.name ?? "basket";
     if (source === "single") return tickerList[0]?.ticker ?? "name";

@@ -1834,16 +1834,17 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             defaultName={`Screener · ${conditions.map(conditionLabel).join(" ∧ ").slice(0, 80)}`}
             getSpec={() => {
               if (conditions.length === 0) return { error: "Add at least one condition." };
-              if (onGlobal) return { error: "Nightly alerts cover workbook scans only, so a Global group can't have one yet." };
-              if (scopedTickers.length === 0) return { error: "Nothing in scope to screen." };
+              // Same names the run takes: a workbook-only condition leaves price-only names out.
+              const alertNames = conditions.some(conditionNeedsWorkbook) ? scopedTickers.filter((t) => !t.priceOnly) : scopedTickers;
+              if (alertNames.length === 0) return { error: "Nothing in scope to screen." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
-                  tickers: scopedTickers.map((t: any) => ({ ticker: t.ticker, [rvDimension]: t[rvDimension] })),
+                  tickers: alertNames.map((t: any) => ({ ticker: t.ticker, [rvDimension]: t[rvDimension], ...(t.priceOnly ? { priceOnly: true } : {}) })),
                   conditions, labels: conditions.map(conditionLabel),
                   rv: rvFilter === "all" ? null : { filter: rvFilter, dimension: rvDimension, valMetric: rvValMetric, growthMetric: rvGrowthMetric, band: rvBand },
                 },
-                summary: `Every night: screen ${scopedTickers.length} names and report names that newly match all ${conditions.length} condition${conditions.length === 1 ? "" : "s"}${rvFilter === "all" ? "" : ` and are RV-${rvFilter}`}.`,
+                summary: `Every night: screen ${alertNames.length} names and report names that newly match all ${conditions.length} condition${conditions.length === 1 ? "" : "s"}${rvFilter === "all" ? "" : ` and are RV-${rvFilter}`}.`,
               };
             }}
             getConfig={() => { const { results: _r, hasRun: _h, ...cfg } = serialize() as any; return cfg; }}

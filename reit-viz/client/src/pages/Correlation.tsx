@@ -1437,18 +1437,20 @@ function DislocationScanPanel({
             defaultName={`Dislocations · ${mode} · ${scope === "basket" ? "basket" : "universe"} (${scopeTickers.length})`}
             getSpec={() => {
               if (scopeTickers.length < 2) return { error: "Need at least 2 tickers in scope." };
-              if (groupRun) return { error: "Nightly alerts cover workbook scans only, so this group can't have one yet." };
               return {
                 spec: {
-                  tickers: scopeTickers,
-                  tickerMeta: scopeMeta.map((m: any) => ({ ticker: m.ticker, subindustry: m.subindustry })),
+                  // A group run has no Web Workers at night: the alert walks the same
+                  // legs and kernel, within its time budget.
+                  ...(groupRun
+                    ? { names: scopeMeta.map((m: any) => ({ label: m.ticker, inWorkbook: m.inWorkbook, subindustry: m.subindustry })) }
+                    : { tickers: scopeTickers, tickerMeta: scopeMeta.map((m: any) => ({ ticker: m.ticker, subindustry: m.subindustry })) }),
                   window: Math.max(20, Math.min(500, parseInt(window_) || 60)),
                   zThreshold: Math.max(0.5, parseFloat(zTh) || 1.5),
                   anchorThreshold: Math.max(0.1, parseFloat(anchorTh) || 0.75),
                   minBaselineCorr: Math.max(0, Math.min(0.9, parseFloat(minBase) || 0.3)),
                   mode, top: 50,
                 },
-                summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.`,
+                summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.${groupRun ? ` Daily closes over the ${groupHistoryLabel}. A very large group stops on its time budget, says how far it got, and carries on the next night.` : ""}`,
               };
             }}
             presetKey={DISLOC_ALERT_KEY}

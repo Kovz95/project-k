@@ -3,11 +3,19 @@
 // "@/lib/…"), fed by the client's own loaders (see worker.ts). Runs only
 // inside the alert worker thread.
 import type { AlertHit, AlertUniverse } from "@shared/alerts";
+import { allPairs, boundedMap, noteRun, noteSkipped, pairTotal, pool } from "./runBudget";
 
 export type Adapter = (spec: any) => Promise<AlertHit[]>;
 
-/** The spec's frozen name list, or a basket's live membership. */
+/** Sweeps are CPU work per name, so more lanes only add memory. */
+const SWEEP_LANES = 3;
+
+/** The spec's frozen name list, or a basket's or group's live membership. */
 async function resolveTargets(targets: string[] | undefined, universe: AlertUniverse | undefined): Promise<string[]> {
+  if (universe?.kind === "class") {
+    const baskets = (await fetch("/api/baskets").then((r) => r.json()).catch(() => null))?.baskets ?? [];
+    return (await resolveClassRows(universe, baskets)).map((r) => r.ticker);
+  }
   if (universe?.kind === "basket") {
     const res = await fetch("/api/baskets");
     const body = await res.json().catch(() => null);
@@ -59,15 +67,15 @@ const fmt = (v: number | null | undefined, digits = 2) => (v == null || !Number.
 const maSlope: Adapter = async (spec) => {
   const { runUniverseScan } = await import("@/lib/maSlopeSweep");
   const tickers = await resolveTargets(spec.targets, spec.universe);
-  const rows = await runUniverseScan({
-    tickers,
+  const rows = (await boundedMap(tickers, (t) => runUniverseScan({
+    tickers: [t],
     freq: spec.freq,
     mode: spec.mode,
     freshBars: spec.freshBars,
     primaryHorizonBars: spec.primaryHorizonBars,
     minEvents: spec.minEvents,
     holdoutFrac: spec.holdoutFrac,
-  });
+  }), { concurrency: SWEEP_LANES })).flat();
   const hits: AlertHit[] = [];
   for (const r of rows) {
     const b = r.status === "ok" ? r.best : null;
@@ -106,11 +114,11 @@ const wallScan: Adapter = async (spec) => {
   const pairOpt = walls.wallPairOpt(wall, baskets);
   const kinds: Record<string, boolean> = spec.kinds ?? {};
   const dir: "all" | "bull" | "bear" = spec.dir ?? "all";
-  const hits: AlertHit[] = [];
-  for (const tk of tickers) {
+  const perTile = await boundedMap(tickers as string[], async (tk) => {
+    const hits: AlertHit[] = [];
     const metric = spec.seriesMode === "close" ? "close" : walls.effectiveTileTemplate(wall, tk).metrics[0];
     let pts: { time: string; value: number }[];
-    try { pts = await loadWallSeries(tk, metric, pairOpt); } catch { continue; }
+    try { pts = await loadWallSeries(tk, metric, pairOpt); } catch { return hits; }
     for (const h of scanSeries(tk, pts, spec.opts)) {
       if (h.kind === "tl-intact" || h.kind === "sr-intact") continue;
       if (kinds[h.kind] === false) continue;
@@ -125,8 +133,9 @@ const wallScan: Adapter = async (spec) => {
         detail: `${metric === "close" ? "price" : metric} · ${h.detail}`,
       });
     }
-  }
-  return hits;
+    return hits;
+  }, { unit: "tiles" });
+  return perTile.flat();
 };
 
 // ── Pattern Screener (/pattern-screener) — lib/patternScreenEngine (the page's
@@ -140,17 +149,17 @@ const patternScreener: Adapter = async (spec) => {
   const baskets = (await fetch("/api/baskets").then((r) => r.json()).catch(() => null))?.baskets ?? [];
   const patternOpts = eng.buildPatternOptions(config), channelOpts = eng.buildChannelOptions(config);
   const tf = config.timeframe ?? "daily";
-  const hits: AlertHit[] = [];
-  for (const item of spec.items as { key: string; label: string; source: any }[]) {
+  const perItem = await boundedMap(spec.items as { key: string; label: string; source: any }[], async (item) => {
+    const hits: AlertHit[] = [];
     let source = item.source;
     if (source?.kind === "basket" && source.basket?.id) {
       const live = baskets.find((b: any) => b.id === source.basket.id);
       if (live) source = { kind: "basket", basket: { ...source.basket, tickers: live.tickers ?? [], weighting: live.weighting, rebalance: live.rebalance } };
     }
     let loaded;
-    try { loaded = await eng.loadPatternItem(source); } catch { continue; }
+    try { loaded = await eng.loadPatternItem(source); } catch { return hits; }
     const res = eng.scanPatternItem(item.key, item.label, loaded, config, patternOpts, channelOpts);
-    if (res.status !== "ok") continue;
+    if (res.status !== "ok") return hits;
     const candidates = spec.displayMode === "all" ? res.hits : res.hits.slice(0, 1);
     for (const h of candidates) {
       if (!eng.passesHitFilters(h, config)) continue;
@@ -164,8 +173,9 @@ const patternScreener: Adapter = async (spec) => {
         detail: `conf ${Math.round(h.confidence * 100)}% · R² ${h.r2.toFixed(2)}${h.touches ? ` · ${h.touches} touches` : ""} · since ${h.startTime}`,
       });
     }
-  }
-  return hits;
+    return hits;
+  });
+  return perItem.flat();
 };
 
 // ── Attribution Screener (/attribution-screener) — the page's own loader
@@ -235,9 +245,9 @@ const levelsBreakouts: Adapter = async (spec) => {
   const baskets = (await fetch("/api/baskets").then((r) => r.json()).catch(() => null))?.baskets ?? [];
   let globalDates: string[] = [];
   if (p.source === "pair" || p.source === "pairCombo") { try { globalDates = await fetchGlobalDates(); } catch { /* as the page */ } }
-  const items = await resolveLevelsItems(spec, baskets);
-  const hits: AlertHit[] = [];
-  for (const item of items) {
+  const { items, total } = await resolveLevelsItems(spec, baskets);
+  const perItem = await boundedMap(items, async (item) => {
+    const hits: AlertHit[] = [];
     const r = await scanLevelsItem(item, { ...p, includeCurrent: false, dateRange }, { globalDates, baskets });
     for (const x of r.crossRows) {
       if (x.status !== "broke" && x.status !== "failed") continue;
@@ -254,8 +264,9 @@ const levelsBreakouts: Adapter = async (spec) => {
         detail: `${x.kind === "trendline" ? "line" : "level"} ${Number.isFinite(x.levelValueAtCross) ? x.levelValueAtCross.toFixed(2) : "–"} · close ${Number.isFinite(x.closeAtCross) ? x.closeAtCross.toFixed(2) : "–"}${lineBits} · now ${(x.distancePct * 100).toFixed(1)}% away · score ${x.score.toFixed(2)}${x.volRatio != null ? ` · vol ${x.volRatio.toFixed(1)}×` : ""}`,
       });
     }
-  }
-  return hits;
+    return hits;
+  }, { total, unit: p.source === "pairCombo" ? "pairs" : "names" });
+  return perItem.flat();
 };
 
 /** Hidden names of an exclusions namespace ("workbook" | "global"), upper-cased. */
@@ -283,46 +294,17 @@ async function globalUniverseMetas(): Promise<any[]> {
   return hidden.size ? recs.filter((r: any) => !hidden.has(String(r?.ticker ?? "").toUpperCase())) : recs;
 }
 
-/** The Levels alert's names: a basket's or a classification universe's LIVE
- *  membership (spec.universe), the Pair-combo legs re-filtered and re-paired,
- *  else the list frozen when the alert was made. */
-async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ ticker: string; name?: string; pairA?: string; pairB?: string }[]> {
-  const u = spec.universe as AlertUniverse | undefined;
-  const frozen = (spec.items ?? []) as { ticker: string; name?: string; pairA?: string; pairB?: string }[];
-  if (!u || u.kind === "list") return frozen;
-  if (u.kind === "pairCombo") {
-    // Exactly the page's pcLegs → tickerList: filterTickersByClassification over
-    // the workbook tickers (minus hidden) or the global universe, unordered A/B
-    // pairs in leg order, capped like the page.
-    const [{ filterTickersByClassification }, { deserializeClassFilters }] = await Promise.all([import("@/lib/filterTickersByClassification"), import("@/lib/classFilterCore")]);
-    const pool: any[] = u.source === "global" ? await globalUniverseMetas() : await (await import("@/lib/fetchWorkbookTickers")).fetchWorkbookTickers();
-    const legs: string[] = filterTickersByClassification(pool, deserializeClassFilters(u.filters), u.search ?? "", new Set(u.manualTickers ?? []))
-      .map((t: any) => String(t.ticker).toUpperCase())
-      .filter((t: string, i: number, arr: string[]) => arr.indexOf(t) === i);
-    if (legs.length < 2) throw new Error(`the alert's pair-combo legs resolve to ${legs.length} name${legs.length === 1 ? "" : "s"} (need 2+)`);
-    const cap = Math.max(1, Math.floor(u.maxPairs ?? 500));
-    const pairs: { ticker: string; name?: string; pairA?: string; pairB?: string }[] = [];
-    for (let i = 0; i < legs.length && pairs.length < cap; i++) {
-      for (let j = i + 1; j < legs.length && pairs.length < cap; j++) {
-        const label = `${legs[i]}/${legs[j]}`;
-        pairs.push({ ticker: label, name: label, pairA: legs[i], pairB: legs[j] });
-      }
-    }
-    return pairs;
-  }
-  const ds = await import("@/lib/dataService");
-  const metas: any[] = await ds.getTickers();
-  const nameOf = new Map(metas.map((m) => [String(m.ticker).toUpperCase(), m.name as string]));
-  if (u.kind === "basket") {
-    const tickers = await resolveTargets(undefined, u);
-    return tickers.map((t) => ({ ticker: t, name: nameOf.get(t) ?? t }));
-  }
-  // "class": the Universe tab's own filter over the workbook tickers (minus hidden
-  // names), or over the global pool when the page ran on Global. Global names go out
-  // as price symbols; the nightly loaders reach Yahoo through the server.
+type LevelsItem = { ticker: string; name?: string; pairA?: string; pairB?: string };
+
+/** A "class" universe's live rows: the Universe tab's own filter over the workbook
+ *  tickers (minus hidden names), or over the global pool when the page ran on Global.
+ *  Global names go out as price symbols; the nightly loaders reach Yahoo through the
+ *  server. Saved geography and Top N apply on top, as they do on the page. */
+async function resolveClassRows(u: Extract<AlertUniverse, { kind: "class" }>, baskets: any[]): Promise<{ ticker: string; name?: string }[]> {
+  const metas: any[] = await (await import("@/lib/dataService")).getTickers();
   const { applyClassFilters, deserializeClassFilters } = await import("@/lib/classFilterCore");
   const global = u.source === "global";
-  const { mergeScopePool } = await import("@/lib/groupScope");
+  const { applyScope, mergeScopePool } = await import("@/lib/groupScope");
   const { scopeSymbolOf } = await import("@/lib/scopeResolve");
   const symbolOf = (m: any): string => (global ? scopeSymbolOf(m) ?? m.ticker : m.ticker);
   let pool: any[] = global ? mergeScopePool("global", metas, await globalUniverseMetas()) : metas;
@@ -332,11 +314,56 @@ async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ ticker: 
     const set = new Set((b.tickers as string[]).map((t) => String(t).toUpperCase()));
     pool = pool.filter((m) => set.has(String(symbolOf(m)).toUpperCase()) || set.has(String(m.ticker).toUpperCase()));
   }
-  let rows = applyClassFilters(pool, deserializeClassFilters(u.filters), u.search ?? "", new Set(u.manualTickers ?? []));
+  const filters = deserializeClassFilters(u.filters);
+  // An unfinished Global scope must not become all 9,414 names.
+  const narrowed = Object.values(filters as Record<string, Set<string>>).some((v) => v.size > 0) || !!u.search || !!u.manualTickers?.length || !!u.nations?.length || !!u.exchanges?.length || !!u.basketId;
+  if (global && !narrowed) throw new Error("the alert's universe resolves to no names");
+  let rows = applyClassFilters(pool, filters, u.search ?? "", new Set(u.manualTickers ?? []));
+  if (u.nations?.length || u.exchanges?.length || u.limit) {
+    rows = applyScope(rows, { filters: {}, nations: new Set(u.nations ?? []), exchanges: new Set(u.exchanges ?? []), manual: new Set(), limit: u.limit ?? null }) as typeof rows;
+  }
   const hidden = await hiddenTickers("workbook");
   if (hidden.size) rows = rows.filter((m) => !hidden.has(String(m.ticker).toUpperCase()));
   if (!rows.length) throw new Error("the alert's universe resolves to no names");
   return rows.map((m) => ({ ticker: symbolOf(m), name: m.name }));
+}
+
+/** The Levels alert's names: a basket's or a classification universe's LIVE
+ *  membership (spec.universe), the Pair-combo legs re-filtered and re-paired,
+ *  else the list frozen when the alert was made. Pairs stay a generator: a large
+ *  group's list would not fit in memory. */
+export async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ items: Iterable<LevelsItem>; total: number }> {
+  const u = spec.universe as AlertUniverse | undefined;
+  const whole = (items: LevelsItem[]) => ({ items, total: items.length });
+  const frozen = (spec.items ?? []) as LevelsItem[];
+  if (!u || u.kind === "list") return whole(frozen);
+  if (u.kind === "pairCombo") {
+    // Exactly the page's pcLegs → tickerList: filterTickersByClassification over
+    // the workbook tickers (minus hidden) or the global universe, unordered A/B
+    // pairs in leg order, capped like the page. Global legs read as listings, never
+    // row ids like 054052.
+    const [{ filterTickersByClassification }, { deserializeClassFilters }, { displaySymbolOf }] = await Promise.all([import("@/lib/filterTickersByClassification"), import("@/lib/classFilterCore"), import("@shared/priceSymbol")]);
+    const global = u.source === "global";
+    const pool: any[] = global ? await globalUniverseMetas() : await (await import("@/lib/fetchWorkbookTickers")).fetchWorkbookTickers();
+    const legs: string[] = filterTickersByClassification(pool, deserializeClassFilters(u.filters), u.search ?? "", new Set(u.manualTickers ?? []))
+      .map((t: any) => String(global ? displaySymbolOf(t) : t.ticker).toUpperCase())
+      .filter((t: string, i: number, arr: string[]) => arr.indexOf(t) === i);
+    if (legs.length < 2) throw new Error(`the alert's pair-combo legs resolve to ${legs.length} name${legs.length === 1 ? "" : "s"} (need 2+)`);
+    const cap = Math.max(1, Math.floor(u.maxPairs ?? 500));
+    const pairs = function* () {
+      for (const [a, b] of allPairs(legs, cap)) {
+        const label = `${a}/${b}`;
+        yield { ticker: label, name: label, pairA: a, pairB: b };
+      }
+    };
+    return { items: pairs(), total: pairTotal(legs.length, cap) };
+  }
+  if (u.kind === "class") return whole(await resolveClassRows(u, baskets));
+  const ds = await import("@/lib/dataService");
+  const metas: any[] = await ds.getTickers();
+  const nameOf = new Map(metas.map((m) => [String(m.ticker).toUpperCase(), m.name as string]));
+  const tickers = await resolveTargets(undefined, u);
+  return whole(tickers.map((t) => ({ ticker: t, name: nameOf.get(t) ?? t })));
 }
 
 // ── MA Crossover optimizer "Screen this config" (/ma-crossover) —
@@ -354,24 +381,22 @@ const maCrossSignal: Adapter = async (spec) => {
   const wantDir = side === "long" ? "buy" : "short";
   const freshKnown = eng.hasFreshInfo(signalType);
   const firing: "all" | "fresh" | "state" = spec.firingFilter ?? "fresh";
-  const hits: AlertHit[] = [];
-  for (const meta of spec.list as any[]) {
+  return boundedMap(spec.list as any[], async (meta) => {
     const slot = await eng.runMaCrossItem(meta, settings, { dates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => runMaSweep(p) });
     const sig: string | null = slot?.currentSignalByConfig?.[label] ?? null;
-    if (!sig) continue;
+    if (!sig) return undefined;
     const dir = eng.maSignalDirection(sig);
     const fresh = freshKnown ? eng.isFreshSignal(sig) : true;
-    if (firing !== "all" && !(dir === wantDir && (firing === "state" || fresh))) continue;
-    if (firing === "all" && dir === "neutral") continue;
-    hits.push({
+    if (firing !== "all" && !(dir === wantDir && (firing === "state" || fresh))) return undefined;
+    if (firing === "all" && dir === "neutral") return undefined;
+    return {
       key: `${meta.ticker}|${label}|${dir}`,
       subject: meta.pairA && meta.pairB ? `${meta.pairA}/${meta.pairB}` : meta.ticker,
       label: `${dir === "buy" ? "▲" : "▼"} ${sig}`,
       direction: dir === "buy" ? 1 : -1,
       detail: `${label}${slot?.currentDetailByConfig?.[label] ? ` · ${slot.currentDetailByConfig[label]}` : ""}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  }, { concurrency: SWEEP_LANES });
 };
 
 // ── RSI Regime optimizer "Screen this config" (/rsi-regime) — lib/rsiRegimeEngine
@@ -382,22 +407,20 @@ const rsiRegimeSignal: Adapter = async (spec) => {
   const [eng, ds, fr] = await Promise.all([import("@/lib/rsiRegimeEngine"), import("@/lib/dataService"), import("@/lib/forwardReturns")]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
-  const hits: AlertHit[] = [];
-  for (const t of spec.tickers as any[]) {
+  return boundedMap(spec.tickers as any[], async (t) => {
     const r = await eng.runRsiRegimeItem(t, settings, spec.screen, { dates, combinedBasket: spec.combinedBasket ?? null });
     const info = r?.firing ?? undefined;
-    if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const last = info.signals[info.signals.length - 1];
-    hits.push({
+    return {
       key: `${t.ticker}|${spec.screen.label}|${info.lastDate}`,
       subject: t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker,
       label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
       detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  }, { concurrency: SWEEP_LANES });
 };
 
 // ── Oscillators optimizer (Stoch / EWO) "Screen this config" (/oscillators) —
@@ -410,26 +433,24 @@ const oscillatorsSignal: Adapter = async (spec) => {
   ]);
   const allDates = await ds.getDates();
   const dateRange = rangeOf(spec, spec.dateRange, fr.createDateRangeFromPreset);
-  const hits: AlertHit[] = [];
-  for (const t of spec.tickerList as any[]) {
+  return boundedMap(spec.tickerList as any[], async (t) => {
     const priceData = spec.combinedBasket
       ? await (getBasketOhlc as any)(spec.combinedBasket, dateRange).then((d: any) => (d ? { closes: d.closes, highs: d.highs, lows: d.lows, volumes: d.volumes, priceDates: d.priceDates, globalIndices: [] } : null))
       : await eng.fetchOscTickerData(t.ticker, allDates, { pairTickerA: spec.pairTickerA, pairTickerB: spec.pairTickerB, dateRange });
-    if (!priceData) continue;
+    if (!priceData) return undefined;
     const info = eng.oscScreenFiring(spec.screen, priceData, { frequency: spec.frequency, stochSignalMode: spec.stochSignalMode });
-    if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = t.ticker === "__PAIR__" ? `${spec.pairTickerA}/${spec.pairTickerB}` : t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
     const last = info.signals[info.signals.length - 1];
-    hits.push({
+    return {
       key: `${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
       label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
       detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  }, { concurrency: SWEEP_LANES });
 };
 
 // ── Slow Stoch optimizer "Screen this config" (/slow-stoch-optimizer) —
@@ -442,26 +463,24 @@ const slowStochSignal: Adapter = async (spec) => {
   ]);
   const globalDates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
-  const hits: AlertHit[] = [];
-  for (const item of spec.tickerList as any[]) {
+  return boundedMap(spec.tickerList as any[], async (item) => {
     const s = await eng.loadSlowStochSeries(item, settings, { globalDates, basketObj: spec.basketObj ?? null });
-    if (!s) continue;
+    if (!s) return undefined;
     const res = await sw.runStochOptimizer(item.ticker, item.name ?? item.ticker, s.closes, s.highs, s.lows, spec.opts, () => {});
-    if (!res) continue;
+    if (!res) return undefined;
     const info = eng.slowStochFiring(s, spec.screen);
-    if (!sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    if (!sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = item.pairA && item.pairB ? `${item.pairA}/${item.pairB}` : item.ticker;
     const last = info.signals[info.signals.length - 1];
-    hits.push({
+    return {
       key: `${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
       label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
       detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  }, { concurrency: SWEEP_LANES });
 };
 
 // ── HARSI optimizer "Screen this config" (/harsi-optimizer) — lib/harsiEngine:
@@ -473,25 +492,23 @@ const harsiSignal: Adapter = async (spec) => {
   ]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
-  const hits: AlertHit[] = [];
-  for (const t of spec.tickerList as any[]) {
+  return boundedMap(spec.tickerList as any[], async (t) => {
     const data = await eng.loadHarsiItemData(t, settings, { dates, combinedBasket: spec.combinedBasket ?? null });
-    if (!data) continue;
+    if (!data) return undefined;
     let info = null;
     try { info = await eng.harsiScreenFiring(spec.screen, data, spec.firing); } catch { /* as the page */ }
-    if (!info || !sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    if (!info || !sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
     const last = info.signals[info.signals.length - 1];
-    hits.push({
+    return {
       key: `${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
       label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
       detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  }, { concurrency: SWEEP_LANES });
 };
 
 // ── TVA optimizer "Screen this config" (/tva-optimizer) — lib/tvaEngine: the
@@ -504,29 +521,27 @@ const tvaSignal: Adapter = async (spec) => {
   ]);
   const st = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
   const globalDates: string[] = st.runMode === "pair" || st.runMode === "pairCombo" ? await ds.getDates() : [];
-  const hits: AlertHit[] = [];
-  for (const entry of spec.tickerEntries as any[]) {
+  return boundedMap(spec.tickerEntries as any[], async (entry) => {
     const w = await eng.loadTvaWork(entry, st, { globalDates, combinedBasketDef: spec.combinedBasketDef ?? null });
-    if ("skip" in w) continue;
+    if ("skip" in w) return undefined;
     const sweep = await sw.runTvaSweep({
       workPrices: w.workPrices, workVolumes: w.workVolumes, dailyPrices: w.dailyPrices, weeklyResult: w.weeklyResult, weeklyResampled: w.weeklyResampled,
       frequency: st.frequency, freq: w.freq, enabledSignalTypes: [spec.screen.params.signalType], targetReturn: spec.targetReturn,
     } as any);
-    if (!sweep) continue;
+    if (!sweep) return undefined;
     const info = eng.tvaScreenFiring(w, spec.screen.params);
-    if (!sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    if (!sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = entry.pairA && entry.pairB ? `${entry.pairA}/${entry.pairB}` : entry.ticker;
     const last = info.signals[info.signals.length - 1];
-    hits.push({
+    return {
       key: `${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
       label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
       detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  }, { concurrency: SWEEP_LANES });
 };
 
 // ── ROC optimizer "Screen this config" (/roc-optimizer) — lib/rocEngine: the
@@ -538,27 +553,25 @@ const rocSignal: Adapter = async (spec) => {
   ]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
-  const hits: AlertHit[] = [];
-  for (const t of spec.tickersToRun as any[]) {
+  return boundedMap(spec.tickersToRun as any[], async (t) => {
     const w = await eng.loadRocWork(t, settings, { dates, combinedBasket: spec.combinedBasket ?? null });
-    if (!w) continue;
+    if (!w) return undefined;
     const top = (await (sw as any).runRocGridSweep({
       ...w, frequency: settings.frequency, gridConfigs: [spec.screen.config], ...spec.sweep,
     }, () => {})) ?? [];
     const info = eng.rocScreenFiring(top, w.workingDates);
-    if (!eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    if (!eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
     const last = info.signals[info.signals.length - 1];
-    hits.push({
+    return {
       key: `${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
       label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
       detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  }, { concurrency: SWEEP_LANES });
 };
 
 // ── Evaluate-tab "Screen" (Momentum /momentum, Combo /combo-optimizer,
@@ -576,25 +589,23 @@ const evalScreenAdapter = (load: () => Promise<EvalScreenEngine>): Adapter => as
   const st = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, eng.rangeFor) };
   const side: string = spec.cfg.side ?? spec.cfg.direction;
   const dir = side === "short" ? -1 : 1;
-  const hits: AlertHit[] = [];
-  for (const t of spec.tickers as string[]) {
+  return boundedMap(spec.tickers as string[], async (t) => {
     let r = null;
     try { r = await eng.evalTicker(t, globalDates, spec.cfg, st); } catch { /* as the page */ }
-    if (!r || r.signalIndices.length === 0) continue;
+    if (!r || r.signalIndices.length === 0) return undefined;
     const lastIdx = r.signalIndices[r.signalIndices.length - 1];
     const barsSince = r.dates.length - 1 - lastIdx;
-    if (!eng.firingPass(barsSince, spec.firingMode, spec.firingN)) continue;
+    if (!eng.firingPass(barsSince, spec.firingMode, spec.firingN)) return undefined;
     const date = r.dates[lastIdx] ?? "";
-    hits.push({
+    return {
       key: `${t}|${spec.label}|${date}`,
       subject: t,
       label: `${arrow(dir > 0 ? "up" : "down")} ${spec.label}`,
       direction: dir,
       date: date || undefined,
       detail: `fired ${barsSince === 0 ? "on the latest bar" : `${barsSince} bar${barsSince === 1 ? "" : "s"} ago`}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  });
 };
 const momentumSignal = evalScreenAdapter(async () => {
   const [e, fr] = await Promise.all([import("@/lib/momentumEngine"), import("@/lib/forwardReturns")]);
@@ -617,26 +628,24 @@ const dualMaSignal: Adapter = async (spec) => {
   const [eng, sw, ois] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries")]);
   const st = { ...spec.settings, dateRange: (ois as any).createDateRange() };
   const bpy = sw.barsPerYearFor(st.frequency);
-  const hits: AlertHit[] = [];
-  for (const item of spec.list as { ticker: string; name: string }[]) {
+  return boundedMap(spec.list as { ticker: string; name: string }[], async (item) => {
     let row = null;
     try {
       const s = await eng.loadDualMaSeries(item.ticker, st);
       if (s) row = eng.dualMaScreenRow(s, spec.params, bpy);
     } catch { /* as the page */ }
     const e = row?.lastEntry;
-    if (!e) continue;
-    if (spec.firingFilter === "today" ? e.barsAgo !== 0 : e.barsAgo > spec.firingBars) continue;
-    hits.push({
+    if (!e) return undefined;
+    if (spec.firingFilter === "today" ? e.barsAgo !== 0 : e.barsAgo > spec.firingBars) return undefined;
+    return {
       key: `${item.ticker}|${spec.label}|${e.date}`,
       subject: item.ticker,
       label: `${arrow(e.side === "short" ? "down" : "up")} ${e.side} entry · ${spec.label}`,
       direction: e.side === "short" ? -1 : 1,
       date: e.date || undefined,
       detail: `${e.barsAgo === 0 ? "on the latest bar" : `${e.barsAgo} bar${e.barsAgo === 1 ? "" : "s"} ago`}${row!.inPosition ? ` · in ${row!.inPosition}` : " · already exited"}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  });
 };
 
 // ── Macro Sensitivity (/macro-sensitivity) — lib/macroSensEngine: the page's
@@ -648,23 +657,21 @@ const macroSensitivity: Adapter = async (spec) => {
   const eng = await import("@/lib/macroSensEngine");
   const inp = await eng.loadMacroSensInputs(spec.settings);
   if ("error" in inp) throw new Error(inp.error);
-  const hits: AlertHit[] = [];
-  for (const t of spec.targets as string[]) {
+  return boundedMap(spec.targets as string[], async (t) => {
     let r: any = null;
     try { r = await eng.macroSensRow(t, inp); } catch { /* as the page: skipped */ }
-    if (!r || "skip" in r || r.rollPctile == null) continue;
+    if (!r || "skip" in r || r.rollPctile == null) return undefined;
     const band = r.rollPctile >= spec.hiPctile ? "hi" : r.rollPctile <= spec.loPctile ? "lo" : null;
-    if (!band) continue;
-    hits.push({
+    if (!band) return undefined;
+    return {
       key: `${t}|${band}`,
       subject: t,
       label: `${arrow(band === "hi" ? "up" : "down")} rolling β to ${spec.factorName} at ${band === "hi" ? "a high" : "a low"} (${fmt(r.rollPctile, 0)}th pctile)`,
       direction: band === "hi" ? 1 : -1,
       date: r.end,
       detail: `rolling β ${fmt(r.rollNow)} (range ${fmt(r.rollMin)} … ${fmt(r.rollMax)}, median ${fmt(r.rollMed)})${inp.meta.market ? ` · ctrl ${inp.meta.market}` : ""}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  });
 };
 
 // ── Fibonacci (/fib-analysis) — lib/fibScreenEngine: the page's per-name scan
@@ -676,25 +683,23 @@ const fibLevels: Adapter = async (spec) => {
   const dateRange = dp.getDateRangeFromPreset(spec.datePreset);
   const pairs = (spec.targets as any[]).some((t) => t.pairA && t.pairB);
   const globalDates: string[] = pairs ? await gd.fetchGlobalDates().catch(() => []) : [];
-  const hits: AlertHit[] = [];
-  for (const item of spec.targets as any[]) {
+  return boundedMap(spec.targets as any[], async (item) => {
     let r: any;
-    try { r = await eng.fibScanItem(item, { dateRange, freq: spec.freq, fibCfg: spec.fibCfg }, { globalDates }); } catch { continue; }
-    if ("skip" in r) continue;
+    try { r = await eng.fibScanItem(item, { dateRange, freq: spec.freq, fibCfg: spec.fibCfg }, { globalDates }); } catch { return undefined; }
+    if ("skip" in r) return undefined;
     const d = eng.fibDisplayRow(r.row, spec.filters);
-    if (!d) continue;
+    if (!d) return undefined;
     const l = d.nearest;
     const pct = `${(l.ratio * 100).toFixed(1)}%`;
-    hits.push({
+    return {
       key: `${item.key}|${l.kind}|${l.ratio}`,
       subject: item.key,
       label: `${l.distancePct >= 0 ? "above" : "below"} ${pct} ${l.kind} (${fmt(Math.abs(l.distancePct))}% away)`,
       direction: l.distancePct >= 0 ? 1 : -1,
       date: l.recentBounceDate ?? l.lastTouchDate ?? undefined,
       detail: `level ${fmt(l.price)} · ${l.touchCount} touch${l.touchCount === 1 ? "" : "es"}${l.recentBounce ? ` · bounced ${l.recentBounceDate}` : ""} · swing ${d.swingDirection} ${fmt(d.swingLow)}–${fmt(d.swingHigh)}`,
-    });
-  }
-  return hits;
+    } as AlertHit;
+  });
 };
 
 // ── Pair Rank (/pair-rank) — lib/pairRankAlert: the page's run (closes → panel
@@ -735,9 +740,9 @@ const pairRank: Adapter = async (spec) => {
 const corrDislocation: Adapter = async (spec) => {
   const eng = await import("@/lib/correlationDislocationScan");
   const { top = 50, ...opts } = spec;
-  const res = await eng.runDislocationScan(opts as any);
-  res.rows = [...res.rows].sort((x, y) => x.rank - y.rank).slice(0, top);
-  res.idioRows = [...(res.idioRows ?? [])].sort((x, y) => x.rank - y.rank).slice(0, top);
+  const res: any = spec.names ? await groupDislocationScan(spec) : await eng.runDislocationScan(opts as any);
+  res.rows = [...res.rows].sort((x: any, y: any) => x.rank - y.rank).slice(0, top);
+  res.idioRows = [...(res.idioRows ?? [])].sort((x: any, y: any) => x.rank - y.rank).slice(0, top);
   const hits: AlertHit[] = [];
   if (spec.mode === "idio") {
     for (const r of res.idioRows ?? []) {
@@ -764,15 +769,45 @@ const corrDislocation: Adapter = async (spec) => {
   return hits;
 };
 
+/** The page's group run (lib/dislocGroupScan) without Web Workers, walked a row of
+ *  pairs at a time so it stops on the alert's budget. Past the budget it ranks what
+ *  it scanned, and the next run covers the rest. */
+async function groupDislocationScan(spec: any): Promise<{ rows: any[]; idioRows: any[] }> {
+  const eng = await import("@/lib/dislocAlertScan");
+  const { legs, missing, tooShort } = await eng.loadDislocLegs(spec.names, spec.window);
+  for (const m of [...missing, ...tooShort]) noteSkipped(m);
+  if (legs.length < 2) throw new Error(`only ${legs.length} of ${spec.names.length} names have enough history to scan`);
+  const params = { mode: spec.mode, window: spec.window, zThreshold: spec.zThreshold, anchorThreshold: spec.anchorThreshold, minBaselineCorr: spec.minBaselineCorr, slopeBars: spec.slopeBars ?? 20 };
+  noteRun(`scanned the ${eng.groupHistoryLabel}`);
+  const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score;
+  const ranked = <T extends { score: number; rank: number }>(rows: T[]) => { rows.sort(byScore).forEach((r, i) => { r.rank = i + 1; }); return rows; };
+  if (spec.mode === "idio") {
+    const groups = eng.idioWork(legs, spec.names);
+    const idioRows = await boundedMap(groups, async (g) => eng.scanIdioGroup(g, legs, params), { concurrency: 1, unit: "groups" });
+    return { rows: [], idioRows: ranked(idioRows.flat()) };
+  }
+  const skipped = { noHourly: 0, shortHistory: 0 };
+  const rows = await boundedMap(legs.map((_, i) => i), async (i) => eng.scanLegRow(legs, i, params, skipped), { concurrency: 1, unit: "legs" });
+  return { rows: ranked(rows.flat()), idioRows: [] };
+}
+
 // ── Seasonality "Upcoming Windows" (/performance, Seasonal Patterns view) —
 // lib/seasonalWindows: the panel's window pool over the same pattern feed.
 // Fires for windows that are live or start within the lookahead (the panel's
 // "ended in the last week" rows are left out); key = name + dir + window, so
 // each window posts once a year.
 const seasonalUpcoming: Adapter = async (spec) => {
-  const [eng, pf] = await Promise.all([import("@/lib/seasonalWindows"), import("@/lib/fetchPerfData")]);
+  const [eng, pf, pg] = await Promise.all([import("@/lib/seasonalWindows"), import("@/lib/fetchPerfData"), import("@/lib/perfGroupRows")]);
   const want = new Set(spec.tickers as string[]);
-  const data = (await pf.fetchSeasonalPatterns(spec.minYears, spec.minDays, spec.maxDays)).filter((r: any) => want.has(r.ticker));
+  const data: any[] = (await pf.fetchSeasonalPatterns(spec.minYears, spec.minDays, spec.maxDays)).filter((r: any) => want.has(r.ticker));
+  // Names outside the workbook aren't in that scan: their rows come as on the page.
+  const have = new Set(data.map((r) => r.ticker));
+  const outside = (spec.tickers as string[]).filter((t) => !have.has(t));
+  if (outside.length) {
+    const g = await pg.loadPerfGroupRows("seasonal", outside.map((ticker) => ({ ticker })), { minDays: spec.minDays, maxDays: spec.maxDays });
+    data.push(...g.rows);
+    g.missing.forEach(noteSkipped);
+  }
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const hits: AlertHit[] = [];
@@ -797,7 +832,10 @@ const seasonalUpcoming: Adapter = async (spec) => {
 // best setup by hit rate.
 const mtfSetups: Adapter = async (spec) => {
   const eng = await import("@/lib/mtfScanAlert");
-  const { rows, baseBars } = await eng.runMtfScanTargets(spec.targets, spec.settings);
+  const multi = spec.targets.length > 1;
+  const parts = await boundedMap(spec.targets as any[], (t) => eng.runMtfScanTarget(t, spec.settings, multi), { concurrency: SWEEP_LANES });
+  const rows = parts.flatMap((p) => p.rows);
+  const baseBars = new Map(parts.flatMap((p) => [...p.baseBars]));
   const groups = new Map<string, any[]>();
   for (const r of rows) {
     if (r.lastFiredIdx !== (baseBars.get(r.symbol) ?? 0) - 1) continue;
@@ -826,22 +864,22 @@ const mtfSetups: Adapter = async (spec) => {
 // verdict filter via lib/rvVerdict. Key = name: posts when it newly matches.
 const stockScreener: Adapter = async (spec) => {
   const eng = await import("@/lib/stockScreenerEngine");
-  const matched: { ticker: string; meta: any; values: Record<string, number | null>; matchDates: Record<string, string | null> }[] = [];
-  const list = spec.tickers as any[];
-  for (let b = 0; b < list.length; b += 20) {
-    const batch = await Promise.all(list.slice(b, b + 20).map(async (t) => ({ t, r: await eng.screenTicker(t.ticker, spec.conditions) })));
-    for (const { t, r } of batch) if (r.allPass) matched.push({ ticker: t.ticker, meta: t, values: r.values, matchDates: r.matchDates });
-  }
-  let rows: (typeof matched[number] & { rv?: any })[] = matched;
+  type Match = { ticker: string; meta: any; values: Record<string, number | null>; matchDates: Record<string, string | null> };
+  const matched = await boundedMap(spec.tickers as any[], async (t): Promise<Match | undefined> => {
+    const r = await eng.screenTicker(t.ticker, spec.conditions);
+    return r.allPass ? { ticker: t.ticker, meta: t, values: r.values, matchDates: r.matchDates } : undefined;
+  }, { concurrency: 20 });
+  let rows: (Match & { rv?: any })[] = matched;
   if (spec.rv && matched.length) {
     const rvm = await import("@/lib/rvVerdict");
+    // The verdict is a workbook read. Price-only names pass through unjudged.
     const rvRows = await rvm.computeRvVerdictBatch(
-      matched.map((m) => ({ ticker: m.ticker, peerClass: String(m.meta?.[spec.rv.dimension] ?? "") })),
+      matched.filter((m) => !m.meta?.priceOnly).map((m) => ({ ticker: m.ticker, peerClass: String(m.meta?.[spec.rv.dimension] ?? "") })),
       spec.rv.dimension, spec.rv.valMetric, spec.rv.growthMetric, spec.rv.band, { concurrency: 4 } as any,
     );
     const byT = new Map(rvRows.map((v: any) => [v.ticker, v]));
     const want = spec.rv.filter === "attractive" ? "Attractive" : spec.rv.filter === "expensive" ? "Expensive" : "Neutral";
-    rows = matched.map((m) => ({ ...m, rv: byT.get(m.ticker) })).filter((m) => m.rv && m.rv.label === want);
+    rows = matched.map((m) => ({ ...m, rv: byT.get(m.ticker) })).filter((m) => m.meta?.priceOnly || (m.rv && m.rv.label === want));
   }
   return rows.map((m) => {
     const dates = Object.values(m.matchDates).filter(Boolean).sort() as string[];
@@ -865,11 +903,10 @@ const earningsReaction: Adapter = async (spec) => {
   const er = await import("@/lib/earningsReaction");
   const tickers = (spec.tickers as string[]).map((t) => String(t).toUpperCase());
   const groups: Record<string, string> = spec.groups ?? {};
-  const loaded = new Map<string, any>();
-  for (let i = 0; i < tickers.length; i += 6) {
-    const batch = await Promise.all(tickers.slice(i, i + 6).map(async (t) => [t, await er.loadPrintEvents(spec.pairs ? t.slice(0, t.indexOf("/")) : t, { surprise: spec.surpriseCfg ?? null, relativeTo: spec.pairs ? t.slice(t.indexOf("/") + 1) : null }).catch(() => null)] as const));
-    for (const [t, L] of batch) if (L && L.events.length) loaded.set(t, L);
-  }
+  const loaded = new Map<string, any>(await boundedMap(tickers, async (t) => {
+    const L = await er.loadPrintEvents(spec.pairs ? t.slice(0, t.indexOf("/")) : t, { surprise: spec.surpriseCfg ?? null, relativeTo: spec.pairs ? t.slice(t.indexOf("/") + 1) : null }).catch(() => null);
+    return L && L.events.length ? ([t, L] as [string, any]) : undefined;
+  }));
   const sLabel = er.surpriseLabel(spec.surpriseCfg ?? null);
   const pool = spec.pool ?? "off";
   const byGroup = new Map<string, any[]>();
@@ -904,56 +941,86 @@ const earningsReaction: Adapter = async (spec) => {
 // subject + signal + bucket + direction.
 const signalScanner: Adapter = async (spec) => {
   const eng = await import("@/lib/scannerEngine");
-  const prices = new Map<string, Array<{ time: string; value: number }>>();
-  for (const t of spec.tickers as string[]) {
-    try { const p = await eng.loadScannerPrices(t); if (p) prices.set(t, p); } catch { /* as the page */ }
-  }
-  const hits: AlertHit[] = [];
-  const push = (subject: string, r: any) => {
-    if (!eng.scannerRowShown(r, true, spec.minN) || (r.direction !== "long" && r.direction !== "short")) return;
-    hits.push({
+  const names = await resolveTargets(spec.tickers, spec.universe);
+  const inBook = new Set((await (await import("@/lib/dataService")).getTickers()).map((m: any) => String(m.ticker).toUpperCase()));
+  const hit = (subject: string, r: any): AlertHit | undefined => {
+    // Single rows say long / short; pair rows say long_ratio / short_ratio (A over B).
+    const long = r.direction === "long" || r.direction === "long_ratio";
+    const short = r.direction === "short" || r.direction === "short_ratio";
+    if (!eng.scannerRowShown(r, true, spec.minN) || (!long && !short)) return undefined;
+    const side = String(r.direction).endsWith("_ratio") ? (long ? "LONG A / SHORT B" : "SHORT A / LONG B") : long ? "LONG" : "SHORT";
+    return {
       key: `${subject}|${r.bestSignal}|${r.bestBucketLabel}|${r.direction}`,
       subject,
-      label: `${arrow(r.direction === "long" ? "up" : "down")} ${String(r.direction).toUpperCase()} · ${r.bestSignal} in ${r.bestBucketLabel}`,
-      direction: r.direction === "long" ? 1 : -1,
+      label: `${arrow(long ? "up" : "down")} ${side} · ${r.bestSignal} in ${r.bestBucketLabel}`,
+      direction: long ? 1 : -1,
       detail: `exp 20d ${fmt(r.expectedMove20dPct)}% · hit ${fmt(r.hit20d, 0)}% · n ${r.n} · quality ${fmt(r.quality)}`,
-    });
+    };
   };
-  const ts = [...prices.keys()];
+  type Points = Array<{ time: string; value: number }>;
+  /** Workbook names read the workbook; the rest read bulk Yahoo bars on their own
+   *  dates (adjusted, as on the page), so foreign sessions aren't dropped. */
+  const loadChunk = async (chunk: string[]): Promise<Map<string, Points>> => {
+    const got = new Map<string, Points>();
+    const book = chunk.filter((t) => inBook.has(t.toUpperCase()));
+    const outside = chunk.filter((t) => !inBook.has(t.toUpperCase()));
+    await pool(book, 6, async (t) => {
+      try { const p = await eng.loadScannerPrices(t); if (p) got.set(t, p); } catch { /* as the page */ }
+    });
+    if (outside.length) {
+      const { loadBars } = await import("@/lib/yahooBars");
+      const byId = new Map(outside.map((t) => [t.toUpperCase(), t]));
+      await loadBars(outside, {
+        fields: ["adjCloses"], origin: self.location.origin,
+        onChunk: (rows) => {
+          for (const [sym, row] of Object.entries(rows)) {
+            const name = byId.get(sym.toUpperCase());
+            if (!name || !row.adjCloses) continue;
+            const pts = row.dates.map((time, k) => ({ time, value: row.adjCloses![k] })).filter((p) => p.value > 0 && isFinite(p.value));
+            if (pts.length >= 250) got.set(name, pts);
+          }
+        },
+      });
+    }
+    for (const t of chunk) if (!got.has(t)) noteSkipped(t);
+    return got;
+  };
+  const size = 50;
+  const chunks: string[][] = [];
+  for (let i = 0; i < names.length; i += size) chunks.push(names.slice(i, i + size));
   if (spec.mode === "pairs") {
-    for (let a = 0; a < ts.length; a++) for (let b = a + 1; b < ts.length; b++) push(`${ts[a]}/${ts[b]}`, eng.scannerPairRow(ts[a], ts[b], "—", "—", prices.get(ts[a])!, prices.get(ts[b])!));
-  } else {
-    for (const t of ts) push(t, eng.scannerSingleRow(t, "—", prices.get(t)!));
+    const prices = new Map<string, Points>();
+    await boundedMap(chunks, async (c) => { for (const [t, p] of await loadChunk(c)) prices.set(t, p); return undefined; }, { concurrency: 2, resumable: false, size, units: names.length });
+    const legs = names.filter((t) => prices.has(t));
+    return boundedMap(allPairs(legs), async ([a, b]) => hit(`${a}/${b}`, eng.scannerPairRow(a, b, "—", "—", prices.get(a)!, prices.get(b)!)), { concurrency: 1, total: pairTotal(legs.length), unit: "pairs" });
   }
-  return hits;
+  const perChunk = await boundedMap(chunks, async (c) => {
+    const got = await loadChunk(c);
+    return c.flatMap((t) => { const p = got.get(t); const h = p ? hit(t, eng.scannerSingleRow(t, "—", p)) : undefined; return h ? [h] : []; });
+  }, { concurrency: 2, size, units: names.length });
+  return perChunk.flat();
 };
 
 // ── Pair Screener (/pair-screener) — lib/pairsScreenerEngine: the page's per-
 // pair cointegration row + its composite filters. Key = pair + spread side.
 const pairScreener: Adapter = async (spec) => {
   const eng = await import("@/lib/pairsScreenerEngine");
+  // Every pair, bounded by time rather than a pair count. An older alert's stored
+  // maxPairs is ignored: the budget and the resume point do that job now.
   const t = spec.tickers as string[];
-  const pairs: [string, string][] = [];
-  outer: for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) {
-    pairs.push([t[i], t[j]]);
-    if (spec.maxPairs && pairs.length >= spec.maxPairs) break outer;
-  }
-  const hits: AlertHit[] = [];
-  for (let i = 0; i < pairs.length; i += 8) {
-    const rows = await Promise.all(pairs.slice(i, i + 8).map(async ([A, B]) => { try { return await eng.screenPair(A, B, spec.settings); } catch { return null; } }));
-    for (const r of rows) {
-      if (!r || !eng.pairPassesFilters(r, spec.filters)) continue;
-      const rich = r.currentZ > 0; // spread above its mean → short A / long B
-      hits.push({
-        key: `${r.tickerA}/${r.tickerB}|${rich ? "rich" : "cheap"}`,
-        subject: `${r.tickerA}/${r.tickerB}`,
-        label: `${rich ? "short A / long B" : "long A / short B"} · z ${fmt(r.currentZ)}`,
-        direction: rich ? -1 : 1,
-        detail: `p ${fmt(r.pValue, 3)} · half-life ${fmt(r.halfLife, 0)}d · β ${fmt(r.hedgeRatio)} · backtest ${r.backtestN} trades, win ${fmt(r.backtestWinRate * 100, 0)}%`,
-      });
-    }
-  }
-  return hits;
+  return boundedMap(allPairs(t), async ([A, B]) => {
+    let r = null;
+    try { r = await eng.screenPair(A, B, spec.settings); } catch { /* as the page */ }
+    if (!r || !eng.pairPassesFilters(r, spec.filters)) return undefined;
+    const rich = r.currentZ > 0; // spread above its mean → short A / long B
+    return {
+      key: `${r.tickerA}/${r.tickerB}|${rich ? "rich" : "cheap"}`,
+      subject: `${r.tickerA}/${r.tickerB}`,
+      label: `${rich ? "short A / long B" : "long A / short B"} · z ${fmt(r.currentZ)}`,
+      direction: rich ? -1 : 1,
+      detail: `p ${fmt(r.pValue, 3)} · half-life ${fmt(r.halfLife, 0)}d · β ${fmt(r.hedgeRatio)} · backtest ${r.backtestN} trades, win ${fmt(r.backtestWinRate * 100, 0)}%`,
+    } as AlertHit;
+  }, { concurrency: 8, total: pairTotal(t.length), unit: "pairs" });
 };
 
 // ── Gap Fill (/gap-fill) — lib/gapFillEngine: the page's per-name gap scan,
@@ -961,11 +1028,11 @@ const pairScreener: Adapter = async (spec) => {
 const gapFill: Adapter = async (spec) => {
   const [eng, dp] = await Promise.all([import("@/lib/gapFillEngine"), import("@/lib/datePresets")]);
   const dateRange = dp.getDateRangeFromPreset(spec.datePreset);
-  const hits: AlertHit[] = [];
-  for (const item of spec.items as any[]) {
+  const perItem = await boundedMap(spec.items as any[], async (item) => {
+    const hits: AlertHit[] = [];
     let r: any;
-    try { r = await eng.scanGapsItem(item, { dateRange, minGapPct: spec.minGapPct, dirFilter: spec.dirFilter, includeFilled: false }); } catch { continue; }
-    if ("skip" in r) continue;
+    try { r = await eng.scanGapsItem(item, { dateRange, minGapPct: spec.minGapPct, dirFilter: spec.dirFilter, includeFilled: false }); } catch { return hits; }
+    if ("skip" in r) return hits;
     for (const g of r.rows) {
       hits.push({
         key: `${g.ticker}|${g.direction}|${g.gapDate}`,
@@ -976,8 +1043,9 @@ const gapFill: Adapter = async (spec) => {
         detail: `fill level ${fmt(g.fillLevel)} · current ${fmt(g.currentPrice)} · open ${g.daysOpen} bars`,
       });
     }
-  }
-  return hits;
+    return hits;
+  });
+  return perItem.flat();
 };
 
 /** The workbook exclusion list (upper-cased) — hidden names aren't peers. */
@@ -1051,15 +1119,9 @@ const setupsScreener: Adapter = async (spec) => {
   const [eng, fo, cfm] = await Promise.all([import("@/lib/setupsScreenEngine"), import("@/lib/fetchOhlcSeries"), import("@/lib/columnFilters")]);
   let benchDates: string[] = [], benchCloses: number[] = [];
   try { const spy = await fo.fetchOhlcSeries("SPY"); benchDates = spy.dates; benchCloses = spy.closes; } catch { /* as the page */ }
-  const rows: any[] = [];
-  const list = spec.tickers as string[];
-  const B = spec.consensusMode ? 4 : 6;
-  for (let i = 0; i < list.length; i += B) {
-    const batch = await Promise.all(list.slice(i, i + B).map((ticker) => spec.consensusMode
-      ? eng.analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion, presets: spec.presets } as any)
-      : eng.analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: new Set(spec.enabled), algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion } as any)));
-    rows.push(...batch);
-  }
+  const rows: any[] = await boundedMap(spec.tickers as string[], (ticker) => (spec.consensusMode
+    ? eng.analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion, presets: spec.presets } as any)
+    : eng.analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: new Set(spec.enabled), algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion } as any)) as Promise<any>, { concurrency: spec.consensusMode ? 4 : 6 });
   const ok = rows.filter((r) => r.status === "ok").map((r) => ({ ...r, composite: eng.compositeScore(r, spec.horizon, spec.consensusMode) }));
   let picked: any[]; let band: string;
   if (spec.colFilters) {
@@ -1091,8 +1153,11 @@ const universalScreener: Adapter = async (spec) => {
   // Reported-print signals read "Reported · …" names that resolve per company
   // through the catalog's concept map — the worker must hold the catalog.
   await mc.loadMetricCatalog().catch(() => null);
+  const bySubject = new Map<string, any[]>();
+  for (const r of spec.rows as any[]) bySubject.set(r.subject, [...(bySubject.get(r.subject) ?? []), r]);
+  const refreshed = (await boundedMap([...bySubject.values()], (rows) => eng.refreshFiringStatus(rows, spec.settings), { concurrency: SWEEP_LANES })).flat();
   const hits: AlertHit[] = [];
-  for (const r of (await eng.refreshFiringStatus(spec.rows, spec.settings)).filter((x) => x.firingNow)) {
+  for (const r of refreshed.filter((x) => x.firingNow)) {
     let detail = `${r.horizon} hit ${fmt(r.hitRate * 100, 0)}% · avg ${fmt(r.avgReturn)}% · t ${fmt(r.tStat, 1)} · ${r.occurrences} times · ${r.lastSignalBarsAgo ?? "?"} bars ago`;
     if (fs.isFundSignalId(r.signalId)) {
       // "printed 2Q26 · NOI margin YoY Δbps −120" ahead of the hit-rate stats
@@ -1187,12 +1252,12 @@ const fundamentalsPrint: Adapter = async (spec) => {
 // top `topBands` long / short bands; key = name + side + band.
 const rangeBands: Adapter = async (spec) => {
   const [eng, ks] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch")]);
-  const pool: any[] = [];
-  for (const t of spec.tickers as string[]) {
-    try { const it = await eng.rangePoolItem(t, { inputSelection: spec.inputSelection, freqMode: spec.freqMode, activeIndicators: spec.activeIndicators }); if (it) pool.push(it); } catch { /* skip, as the page */ }
-  }
-  if (pool.length === 0) throw new Error("No tickers had sufficient history.");
-  const res = ks.runRangeSearch({ mode: "pool", ...spec.payload, warmupBars: eng.rangeWarmup(spec.freqMode), pool });
+  // The search reads the whole pool at once, so a cut load searches what arrived.
+  const items: any[] = await boundedMap(spec.tickers as string[], async (t) => {
+    try { return (await eng.rangePoolItem(t, { inputSelection: spec.inputSelection, freqMode: spec.freqMode, activeIndicators: spec.activeIndicators })) ?? undefined; } catch { return undefined; /* skip, as the page */ }
+  }, { resumable: false });
+  if (items.length === 0) throw new Error("No tickers had sufficient history.");
+  const res = ks.runRangeSearch({ mode: "pool", ...spec.payload, warmupBars: eng.rangeWarmup(spec.freqMode), pool: items });
   const hits: AlertHit[] = [];
   const side = (bands: any[], byTicker: [number, string[]][] | undefined, long: boolean) => {
     const now = new Map(byTicker ?? []);
@@ -1221,11 +1286,10 @@ const autoTrendline: Adapter = async (spec) => {
   const [eng, gd, cfm] = await Promise.all([import("@/lib/autoTrendlineEngine"), import("@/lib/fetchGlobalDates"), import("@/lib/columnFilters")]);
   const items = spec.tickers as any[];
   const globalDates: string[] = items.some((t) => t.pairA && t.pairB) ? await gd.fetchGlobalDates().catch(() => []) : [];
-  let rows: any[] = [];
-  for (let i = 0; i < items.length; i += 6) {
-    const res = await Promise.all(items.slice(i, i + 6).map((t) => eng.atlScanItem(t, spec.settings, { globalDates, baskets: spec.baskets ?? [] }).catch(() => null)));
-    for (const r of res) if (r && "rows" in r) rows.push(...r.rows);
-  }
+  let rows: any[] = (await boundedMap(items, async (t) => {
+    const r = await eng.atlScanItem(t, spec.settings, { globalDates, baskets: spec.baskets ?? [] }).catch(() => null);
+    return r && "rows" in r ? (r.rows as any[]) : undefined;
+  })).flat();
   if (spec.colFilters) rows = cfm.applyColumnFilterState(rows, eng.atlColumns(spec.primaryHorizon), spec.colFilters);
   const h = spec.primaryHorizon as string;
   return rows.filter((r) => r.barsSinceLast <= spec.firingBars).map((r) => {
