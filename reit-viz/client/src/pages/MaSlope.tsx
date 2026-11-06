@@ -461,7 +461,7 @@ export default function MaSlope() {
 
   const universe = useMemo(
     () => scopeTargets(group.members, { inScope: scope.inScope, manual: group.manual }).map((t) => t.ticker.toUpperCase()),
-    [group.members, group.manual, scope],
+    [group.members, group.manual, scope.inScope, scope.members],
   );
 
   const targets = useMemo<string[]>(() => {
@@ -1282,7 +1282,7 @@ export default function MaSlope() {
             </span>
           </div>
           <ColumnFilterBar cf={cfScan} shown={visibleScanRows.length} total={baseScanRows.length} className="px-3 py-1 border-b border-border" />
-          <TableWindow count={visibleScanRows.length} className="overflow-x-auto" testId="ma-slope-scan-window">{(w) => (
+          <TableWindow count={visibleScanRows.length} rowHeight={27} className="overflow-x-auto" testId="ma-slope-scan-window">{(w) => (
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="ma-slope-scan-table">
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">

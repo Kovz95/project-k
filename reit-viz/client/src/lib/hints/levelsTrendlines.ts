@@ -39,7 +39,7 @@ export const LEVELS_HINTS: HintCatalog = {
     read: "n legs give n·(n−1)/2 pairs, with no cap. Each pair fetches two series and runs the full detection, so 50+ pairs is a long run.",
   },
   "cs-source-basket": { does: "Scan every member of a saved basket; names outside the workbook are fetched through the Yahoo fallback." },
-  "cs-source-universe": { does: "Scan the whole universe, narrowed by the classification filters below and the app-wide universe (geo / liquidity) filter." },
+  "cs-source-universe": { does: "Scan the group chosen below. On Workbook that is the app-wide universe (geo / liquidity filter) narrowed by the levels below; on Global it is any listed name in the chosen levels, with price and volume only." },
   "cs-single-ticker": { does: "Ticker to scan in Single mode; any Yahoo symbol works, upper-cased as you type.", note: "A basket picked beside it writes BASKET:<id> here." },
   "cs-single-basket": {
     does: "Scan a basket's weighted aggregate price as if it were one ticker.",
@@ -286,7 +286,7 @@ export const LEVELS_EXPLAINERS: ExplainerCatalog = {
       { label: "Pair (A/B)", does: "Levels and lines on the ratio A ÷ B.", reads: "A break = relative move; no volume, no Vol×." },
       { label: "Pair combo", does: "All unordered pairs from a class-filter selection.", reads: "n legs → n·(n−1)/2 ratios; slow past ~50." },
       { label: "Basket", does: "Every member of a saved basket.", reads: "Membership re-resolved nightly by alerts." },
-      { label: "Universe", does: "Every name passing the classification filters and the app-wide universe filter.", reads: "Class filters re-resolved nightly; geo / liquidity narrowing freezes the list." },
+      { label: "Universe", does: "Every name in the chosen source and levels, plus the app-wide universe filter on Workbook.", reads: "Workbook class filters re-resolved nightly; Global, geo or liquidity narrowing freezes the list." },
     ],
     more: "lib/levelsScreenEngine.ts · server resolveLevelsItems",
   },

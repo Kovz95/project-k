@@ -2,7 +2,7 @@
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-bounded-run.ts
 import { forEachBounded, pairCountOf, pairsOf, scopeSymbol, scopeTargets, sessionRows } from "../client/src/lib/boundedRun";
 import { scannerPairRow } from "../client/src/lib/scannerPairRow";
-import { scannerPairRowsInline } from "../client/src/lib/scannerPairsRun";
+import { runScannerPairs, scannerPairRowsInline } from "../client/src/lib/scannerPairsRun";
 import { unorderedPairs } from "../client/src/lib/pairValuation";
 
 let fails = 0;
@@ -100,6 +100,11 @@ async function main() {
     const got = out.flat();
     check("scanner pairs inline parity", JSON.stringify(got) === JSON.stringify(want), `${got.length} rows`);
     check("scanner rows are real", got.some((r) => r.n > 0));
+  }
+  // No usable names must end the run, not hang it (found by driving the page).
+  for (const n of [0, 1]) {
+    const rows = await runScannerPairs({ tickers: legsOf(n), classes: legsOf(n), prices: legsOf(n).map(() => []) });
+    check(`scanner pairs n=${n} returns`, rows.length === 0);
   }
   check("session copy keeps small runs", sessionRows([1, 2], 2).length === 2);
   check("session copy drops big runs", sessionRows([1, 2, 3], 2).length === 0);

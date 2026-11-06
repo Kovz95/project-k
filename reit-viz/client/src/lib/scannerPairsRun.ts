@@ -37,6 +37,7 @@ export async function scannerPairRowsInline(input: ScannerPairsInput, rowsToDo: 
 export async function runScannerPairs(input: ScannerPairsInput): Promise<PairResult[]> {
   const { tickers, classes, prices, onProgress, isCancelled } = input;
   const n = tickers.length;
+  if (n < 2) return [];
   const total = (n * (n - 1)) / 2;
   const out: PairResult[][] = new Array(n);
   const lanes = Math.min(4, Math.max(1, ((typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 4) - 1), n);
