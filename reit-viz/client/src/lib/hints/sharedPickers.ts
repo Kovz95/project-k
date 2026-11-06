@@ -113,6 +113,10 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     does: "Optional. Keep only the N largest names by market cap. Blank runs every match.",
     note: "Pages never trim a group on their own; this is the only thing that does.",
   },
+  "shared-scope-save-basket": {
+    does: "Save the names in this group as a basket, equal weight. The basket then works on every page that takes baskets, in Charts and as a ratio leg.",
+    note: "It stores today's names, so it won't follow later universe changes. Names outside the workbook price from Yahoo, in local currency.",
+  },
   "shared-scope-clear": {
     does: "Clear the group, country, exchange, typed names and Top N in one click.",
     note: "The source stays as it is.",

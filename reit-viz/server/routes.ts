@@ -16,7 +16,7 @@ import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioRepor
 import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
-import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, yahooFetchStats } from "./yahooPrices";
+import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol, yahooFetchStats, type YahooPriceData } from "./yahooPrices";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
@@ -25,6 +25,7 @@ import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
+import { capWeightNote, yahooMemberSeries, type BasketCoverage } from "./basketYahoo";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -6745,22 +6746,35 @@ export async function registerRoutes(server: Server, app: Express) {
   // blocked the event loop for all of it. A cache miss yields between files.
   const CAP_WEIGHTINGS = new Set(["market_cap", "fmp_cap_daily", "yahoo_cap"]);
   const memberCache = new Map<string, { sig: string; m: Omit<MemberSeries, "cap"> }>();
-  async function loadBasketMembers(spec: BasketSpec): Promise<MemberSeries[]> {
+  // Yahoo members live beside workbook ones but are bounded: a saved group can run
+  // to thousands of names, and a miss is only a small disk read.
+  const yahooMemberCache = new Map<string, { sig: string; at: number; m: Omit<MemberSeries, "cap"> }>();
+  const YAHOO_MEMBER_CACHE_MAX = 400;
+  const YAHOO_MEMBER_TTL_MS = 15 * 60 * 1000;
+  const BASKET_COLD_BUDGET_MS = 8_000;
+  async function loadBasketMembersReport(spec: BasketSpec): Promise<{ members: MemberSeries[]; coverage: BasketCoverage }> {
     const dates = getDates();
     const n = dates.length;
     const tickers = [...new Set((spec.tickers || []).map((t) => String(t).toUpperCase()))];
-    const caps = CAP_WEIGHTINGS.has(String(spec.weighting)) ? await getMarketCaps(tickers) : new Map<string, Map<string, number>>();
+    const onDisk = new Map<string, number>();
+    const outside: string[] = [];
+    for (const tk of tickers) {
+      try { onDisk.set(tk, fs.statSync(path.join(modeDataDir(), "tickers", `${tk}.json`)).mtimeMs); }
+      catch { memberCache.delete(tk); outside.push(tk); }
+    }
+    // Caps stay workbook-only: a global basket must not spend FMP calls name by name.
+    const wantCaps = CAP_WEIGHTINGS.has(String(spec.weighting));
+    const caps = wantCaps ? await getMarketCaps([...onDisk.keys()]) : new Map<string, Map<string, number>>();
     const dateIdx = caps.size ? new Map(dates.map((d, i) => [d, i])) : null;
     const members: MemberSeries[] = [];
-    for (const tk of tickers) {
-      const fp = path.join(modeDataDir(), "tickers", `${tk}.json`);
-      let sig: string;
-      try { sig = `${getActiveMode()}:${fs.statSync(fp).mtimeMs}:${n}`; } catch { memberCache.delete(tk); continue; }
+    const unpriced: string[] = [];
+    for (const [tk, mtime] of onDisk) {
+      const sig = `${getActiveMode()}:${mtime}:${n}`;
       let hit = memberCache.get(tk);
       if (!hit || hit.sig !== sig) {
         await yieldToLoop();
         const raw = readTickerRaw(tk);
-        if (!raw || !raw.close) { memberCache.delete(tk); continue; }
+        if (!raw || !raw.close) { memberCache.delete(tk); unpriced.push(tk); continue; }
         hit = {
           sig,
           m: {
@@ -6783,7 +6797,75 @@ export async function registerRoutes(server: Server, app: Express) {
       }
       members.push({ ...hit.m, cap });
     }
-    return members;
+    const workbook = members.length;
+
+    // Names with no workbook file: warm ones read the disk cache at once; cold ones
+    // get a short budget, and any still going come back `pending` (they land in
+    // the cache for the next ask).
+    const yahoo: string[] = [];
+    const pending = new Set<string>();
+    if (outside.length) {
+      const sig = `${getActiveMode()}:${n}`;
+      const axis = new Map(dates.map((d, i) => [d, i]));
+      const { readCachedPrices } = await import("./yahooPrices");
+      const add = (tk: string, y: YahooPriceData | null) => {
+        const m = y ? yahooMemberSeries(tk, y, axis, n) : null;
+        if (!m) { unpriced.push(tk); return; }
+        yahooMemberCache.delete(tk);
+        yahooMemberCache.set(tk, { sig, at: Date.now(), m });
+        if (yahooMemberCache.size > YAHOO_MEMBER_CACHE_MAX) yahooMemberCache.delete(yahooMemberCache.keys().next().value as string);
+        members.push(m);
+        yahoo.push(tk);
+      };
+      const cold: Promise<void>[] = [];
+      let reads = 0;
+      // A basket saved with a row id and its listing is one name, not two.
+      const seen = new Set<string>();
+      for (const tk of outside) {
+        const sym = resolvePriceSymbol(tk);
+        if (seen.has(sym)) continue;
+        seen.add(sym);
+        const hit = yahooMemberCache.get(tk);
+        if (hit && hit.sig === sig && Date.now() - hit.at < YAHOO_MEMBER_TTL_MS) {
+          members.push(hit.m);
+          yahoo.push(tk);
+          continue;
+        }
+        if (++reads % 10 === 0) await yieldToLoop();
+        const cached = readCachedPrices(tk);
+        if (cached?.dates?.length) { add(tk, cached); continue; }
+        pending.add(tk);
+        cold.push(fetchYahooPricesPaced(tk).then(
+          (y) => { if (pending.delete(tk)) add(tk, y); },
+          () => { if (pending.delete(tk)) unpriced.push(tk); },
+        ));
+      }
+      if (cold.length) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          Promise.all(cold),
+          new Promise<void>((res) => { timer = setTimeout(res, BASKET_COLD_BUDGET_MS); }),
+        ]);
+        clearTimeout(timer);
+      }
+    }
+    const stillPending = [...pending];
+    pending.clear(); // late finishers land in the cache, not this response
+    const coverage: BasketCoverage = {
+      requested: tickers.length,
+      workbook,
+      yahoo,
+      unpriced,
+      pending: stillPending,
+      weightNote: wantCaps && members.length ? capWeightNote(members) : null,
+    };
+    if (unpriced.length || stillPending.length) {
+      console.warn(`[basket] ${unpriced.length} unpriced, ${stillPending.length} pending of ${tickers.length}`);
+    }
+    return { members, coverage };
+  }
+  async function loadBasketMembers(spec: BasketSpec): Promise<MemberSeries[]> {
+    return (await loadBasketMembersReport(spec)).members;
   }
   function basketSpecOf(body: any): BasketSpec {
     const b = body?.basket || {};
@@ -6821,6 +6903,19 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  // ── POST /api/basket/coverage — which members really priced, and from where ──
+  // Body: { basket } → BasketCoverage. /ohlc returns a bare array, so this is how a
+  // page learns about members the index had to leave out.
+  app.post("/api/basket/coverage", async (req, res) => {
+    try {
+      const spec = basketSpecOf(req.body);
+      if (!spec.tickers.length) return res.json({ requested: 0, workbook: 0, yahoo: [], unpriced: [], pending: [], weightNote: null });
+      res.json((await loadBasketMembersReport(spec)).coverage);
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "basket/coverage failed" });
+    }
+  });
+
   // ── POST /api/basket/weights — the index's weight schedule ──
   // Body: { basket, asOf? } → { weighting, rebalance, sources,
   //   latest: {date, weights}            today's (drifted) holdings,
@@ -6833,8 +6928,10 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const spec = basketSpecOf(req.body);
       const dates = getDates();
-      const members = spec.tickers.length ? await loadBasketMembers(spec) : [];
-      if (!members.length) return res.json({ schedule: [], latest: null, asOf: null, point: null, holdings: null, sources: {} });
+      const { members, coverage } = spec.tickers.length
+        ? await loadBasketMembersReport(spec)
+        : { members: [] as MemberSeries[], coverage: null };
+      if (!members.length) return res.json({ schedule: [], latest: null, asOf: null, point: null, holdings: null, sources: {}, coverage });
       const asOfStr = typeof (req.body as any)?.asOf === "string" ? (req.body as any).asOf : null;
       let asOfIndex: number | undefined;
       if (asOfStr) {
@@ -6862,7 +6959,7 @@ export async function registerRoutes(server: Server, app: Express) {
       for (let k = out.schedule.length - 1; k >= 0; k--) if (out.schedule[k].i <= limit) { pointRaw = out.schedule[k]; break; }
       const point = pointRaw ? { date: dates[pointRaw.i], reason: pointRaw.reason, weights: pointRaw.weights, basis: pointRaw.basis ?? {} } : null;
       const holdings = out.asOfHoldings ? { date: dates[out.asOfHoldings.i], weights: out.asOfHoldings.weights } : latest;
-      res.json({ weighting: out.weighting, rebalance: out.rebalance, sources: out.sources, latest, asOf, point, holdings, schedule });
+      res.json({ weighting: out.weighting, rebalance: out.rebalance, sources: out.sources, latest, asOf, point, holdings, schedule, coverage });
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "basket/weights failed" });
     }
@@ -6927,10 +7024,11 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       // Default: the basket OHLC index (basketIndex.ts), as parallel arrays.
-      const members = await loadBasketMembers(basketSpecOf(req.body));
-      if (!members.length) return res.json(empty);
+      const { members, coverage } = await loadBasketMembersReport(basketSpecOf(req.body));
+      if (!members.length) return res.json({ ...empty, coverage });
       const { bars } = computeBasketIndex(basketSpecOf(req.body), members, dates);
       res.json({
+        coverage,
         closes: bars.map((b) => b.close),
         highs: bars.map((b) => b.high),
         lows: bars.map((b) => b.low),

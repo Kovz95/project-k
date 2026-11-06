@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { FilterDropdown } from "@/components/ClassificationFilters";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { Input } from "@/components/ui/input";
+import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
 import { hasScopeFilters, LARGE_RUN_NAMES, levelOptions, regionsIn, scopeSize } from "@/lib/groupScope";
 import type { GroupScope } from "@/lib/useGroupScope";
 import "@/lib/hints/sharedPickers";
@@ -23,12 +24,15 @@ export function GroupScopeControl({
   scope,
   pairs = false,
   dailySessions = true,
+  saveBasket = true,
 }: {
   scope: GroupScope;
   /** The analysis works on every pair, so size grows with the square. */
   pairs?: boolean;
   /** Bars are daily, so sessions that don't overlap understate co-movement. */
   dailySessions?: boolean;
+  /** Offer "Save as basket" once a group is chosen. */
+  saveBasket?: boolean;
 }) {
   const p = scope.testIdPrefix;
   const [typed, setTyped] = useState("");
@@ -43,6 +47,11 @@ export function GroupScopeControl({
   const size = scopeSize(n);
   const regions = useMemo(() => regionsIn(scope.members), [scope.members]);
   const noMatch = active && n === 0;
+  const groupName = useMemo(() => {
+    const picked = scope.taxonomy.keys.flatMap((k) => [...(scope.filters[k] ?? [])]);
+    if (picked.length) return picked.length > 1 ? `${picked[0]} +${picked.length - 1}` : picked[0];
+    return [...scope.nations, ...scope.exchanges][0] ?? "Group";
+  }, [scope.taxonomy, scope.filters, scope.nations, scope.exchanges]);
 
   const srcBtn = (s: "workbook" | "global", label: string, hint: string) => (
     <Hinted id={hint}>
@@ -164,6 +173,7 @@ export function GroupScopeControl({
           </div>
         )}
       </div>
+      {saveBasket && active && <SaveGroupAsBasket rows={scope.members} suggestedName={groupName} testIdPrefix={p} />}
     </div>
   );
 }

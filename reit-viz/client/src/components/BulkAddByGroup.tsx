@@ -7,7 +7,8 @@
 // tickers (uppercased, already excluding `selectedSet`) — the caller decides
 // how to merge them (updateBasket vs editor selection).
 
-import { visibleLevelsOf } from "@/lib/classTaxonomy";
+import { computeClassTaxonomy } from "@/lib/classTaxonomy";
+import { basketSymbolOf } from "@/lib/basketMembers";
 import { useState, useMemo, useCallback } from "react";
 import { ChevronDown, ChevronRight, Layers, Plus, X } from "lucide-react";
 import {
@@ -120,14 +121,18 @@ export default function BulkAddByGroup({
         }
       }
       if (!hit) continue;
-      const up = String(t.ticker).toUpperCase();
-      if (!selectedSet.has(up) && !seen.has(up)) {
+      // A price-ready symbol, so a global name prices once it's in the basket.
+      const up = (basketSymbolOf(t) ?? "").toUpperCase();
+      if (up && !selectedSet.has(up) && !seen.has(up)) {
         seen.add(up);
         out.push(up);
       }
     }
     return out;
   }, [anyClassSelected, tickers, classFilters, selectedSet, geo.filterByGeo, geo.hasActiveGeo]);
+
+  // Levels come from the pool: a global pool can differ from the workbook's.
+  const taxonomy = useMemo(() => computeClassTaxonomy(tickers as any[]), [tickers]);
 
   const addGroup = useCallback(() => {
     if (groupMatches.length === 0) return;
@@ -149,12 +154,12 @@ export default function BulkAddByGroup({
       {groupOpen && (
         <div className="mt-1.5 flex flex-col gap-2 rounded border border-border/60 bg-background/40 p-2">
           <div className="flex flex-wrap items-center gap-1">
-            {visibleLevelsOf(CLASS_LEVELS, "key", (k) => ((classFilters as any)[k]?.size ?? 0) > 0).filter(
-              ({ key }) => classOptions[key].length > 0 || classFilters[key].size > 0,
-            ).map(({ key, label }) => (
+            {CLASS_LEVELS.filter(
+              ({ key }) => classFilters[key].size > 0 || (taxonomy.isVisible(key) && classOptions[key].length > 0),
+            ).map(({ key }) => (
               <FilterDropdown
                 key={key}
-                label={label}
+                label={taxonomy.label(key)}
                 options={classOptions[key]}
                 counts={classCounts[key]}
                 selected={classFilters[key]}
