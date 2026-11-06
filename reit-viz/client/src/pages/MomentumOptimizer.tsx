@@ -24,6 +24,7 @@ import { pct } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import { filterByDateRange, isBasketTicker } from "@/lib/optimizerInputSeries";
 import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dataService";
+import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
@@ -317,6 +318,9 @@ export default function MomentumOptimizer() {
 
     let globalIndices: number[] = [];
     let closes: number[] = [];
+    // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
+    const priceOnly = await isPriceOnlyName(ticker);
+    let ownDates: string[] | null = null;
 
     if (inputSelection.kind === "workbook") {
       const wb = await fetchWorkbookSeriesForTicker(ticker, inputSelection);
@@ -324,9 +328,10 @@ export default function MomentumOptimizer() {
       const dateMap = new Map<string, number>();
       for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
       for (let i = 0; i < wb.closes.length; i++) {
-        const idx = dateMap.get(wb.priceDates[i] ?? "");
+        const idx = priceOnly ? i : dateMap.get(wb.priceDates[i] ?? "");
         if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(wb.closes[i]); }
       }
+      if (priceOnly) ownDates = wb.priceDates.slice(0, closes.length) as string[];
       if (globalIndices.length < 252) return null;
     } else {
       const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
@@ -336,15 +341,16 @@ export default function MomentumOptimizer() {
       const dateMap = new Map<string, number>();
       for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
       for (let i = 0; i < filtered.adjCloses.length; i++) {
-        const idx = dateMap.get(dates[i]);
+        const idx = priceOnly ? i : dateMap.get(dates[i]);
         if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(filtered.adjCloses[i]); }
       }
+      if (priceOnly) ownDates = dates;
       if (globalIndices.length < 252) return null;
     }
 
     let revValues = new Array(closes.length).fill(NaN);
     let hasRevisions = false;
-    if (signalMode === "revision") {
+    if (signalMode === "revision" && !priceOnly) {
       try {
         const revData = await (getTickerRaw as any)(ticker);
         const metricData = revData?.[selectedRevMetric];
@@ -357,7 +363,7 @@ export default function MomentumOptimizer() {
       } catch {}
     }
 
-    const priceDates = globalIndices.map(idx => globalDates[idx] || "");
+    const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
     return { closes, priceDates, globalIndices, revValues, hasRevisions };
   }, [pairTickerA, pairTickerB, selectedRevMetric, signalMode, dateRange, inputSelection]);
 
@@ -774,6 +780,7 @@ export default function MomentumOptimizer() {
     const runItem = async (s: number) => {
       const entry = tickersToRun[s];
       try {
+        let ownDates: string[] | null = null;
         let globalIndices: number[], closes: number[],
           revValues: number[], hasRevisions: boolean;
 
@@ -803,15 +810,18 @@ export default function MomentumOptimizer() {
         } else {
           globalIndices = [];
           closes = [];
+          // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
+          const priceOnly = await isPriceOnlyName(entry.ticker);
           if (inputSelection.kind === "workbook") {
             const wb = await fetchWorkbookSeriesForTicker(entry.ticker, inputSelection);
             if (!wb || wb.closes.length < 252) return;
             const dateMap = new Map<string, number>();
             for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
             for (let i = 0; i < wb.closes.length; i++) {
-              const idx = dateMap.get(wb.priceDates[i] ?? "");
+              const idx = priceOnly ? i : dateMap.get(wb.priceDates[i] ?? "");
               if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(wb.closes[i]); }
             }
+            if (priceOnly) ownDates = wb.priceDates.slice(0, closes.length) as string[];
           } else {
             const raw = withPriceVariant(await (fetchTickerOHLCV as any)(entry.ticker), priceVariantOf(inputSelection));
             if (!raw || (raw as any).adjCloses.length < 252) return;
@@ -820,16 +830,17 @@ export default function MomentumOptimizer() {
             const dateMap = new Map<string, number>();
             for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
             for (let i = 0; i < filtered.adjCloses.length; i++) {
-              const idx = dateMap.get(dates[i]);
+              const idx = priceOnly ? i : dateMap.get(dates[i]);
               if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(filtered.adjCloses[i]); }
             }
+            if (priceOnly) ownDates = dates;
           }
           if (globalIndices.length < 252) return;
           revValues = new Array(closes.length).fill(NaN);
           hasRevisions = false;
           try {
             // Price-only names have no estimates to load.
-            const revRaw = (entry as any).priceOnly ? null : await (getTickerRaw as any)(entry.ticker);
+            const revRaw = priceOnly || (entry as any).priceOnly ? null : await (getTickerRaw as any)(entry.ticker);
             const metricData = revRaw?.[selectedRevMetric];
             if (metricData?.length) {
               const revMap = new Map<number, number>();
@@ -840,7 +851,7 @@ export default function MomentumOptimizer() {
           } catch {}
         }
 
-        const priceDates = globalIndices.map(idx => globalDates[idx] || "");
+        const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
         const actualFreq = (runMode === "pair" || runMode === "pairCombo" ? "daily" : frequency) as string;
         const fKey = runMode === "pair" || runMode === "pairCombo" ? "daily" : freqKey;
 

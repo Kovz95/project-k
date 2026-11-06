@@ -19,14 +19,15 @@ import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope } from "@/lib/useGroupScope";
-import type { ScopeRow } from "@/lib/groupScope";
+import { inSelection, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { Hinted } from "@/components/Hinted";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { SkippedNames } from "@/components/SkippedNames";
 import { forEachBounded, scopeTargets, sessionRows } from "@/lib/boundedRun";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { PagePresets } from "@/components/PagePresets";
 import { scanGapsItem, MIN_BARS, type GapRow } from "@/lib/gapFillEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -85,9 +86,11 @@ export default function GapFillScreener() {
   const group = useGroupScope(universeNarrowed as ScopeRow[], "gapfill");
   // Optional basket scope on top of the group filters (no-op when unset).
   const basketScope = useBasketScope("reit-viz:basket-scope:gap-fill");
+  const basketOutside = useBasketOutsiders(basketScope.members, allTickers, group.pool);
+  const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
   const scanPool = useMemo(
-    () => scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual, search }),
-    [group.members, group.manual, search, basketScope.members],
+    () => scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual, search, extras: basketExtras }),
+    [group.members, group.manual, search, basketScope.members, basketExtras],
   );
 
   // ── Scan config
@@ -322,6 +325,7 @@ export default function GapFillScreener() {
         <div className="flex items-center gap-1.5 flex-wrap">
           <Hinted id="shared-clf-search"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search ticker or name" className={`${inputCls} w-44`} data-testid="gapfill-search" /></Hinted>
           <BasketScopeSelect scope={basketScope} />
+          <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
           {(search || basketScope.basketId) && (<span className="text-[10px] text-muted-foreground" data-testid="gapfill-pool-count">{scanPool.length} of {group.members.length} after search and basket</span>)}
         </div>
 

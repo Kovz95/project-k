@@ -56,21 +56,36 @@ export const pairCountOf = (legs: number): number => (legs >= 2 ? (legs * (legs 
 export const sessionRows = <T,>(rows: T[], max: number): T[] => (rows.length <= max ? rows : []);
 
 /** A page's run list from group members: basket scope and the text search on
- *  top. Names typed by hand always stay. */
+ *  top. Names typed by hand always stay. `extras` are basket members the pool
+ *  doesn't hold, already narrowed to the group's filters. */
 export function scopeTargets(
   members: ScopeRow[],
-  opts: { inScope: (ticker: string) => boolean; manual: Set<string>; search?: string },
+  opts: { inScope: (ticker: string) => boolean; manual: Set<string>; search?: string; extras?: ScopeRow[] },
 ): { ticker: string; name: string }[] {
   const q = (opts.search ?? "").toLowerCase();
   const out: { ticker: string; name: string }[] = [];
+  const seen = new Set<string>();
+  const add = (m: ScopeRow, label: string) => {
+    const ticker = scopeSymbol(m);
+    if (seen.has(ticker.toUpperCase())) return;
+    seen.add(ticker.toUpperCase());
+    out.push({ ticker, name: m.name || label });
+  };
+  const matches = (m: ScopeRow, label: string) =>
+    !q || label.toLowerCase().includes(q) || String(m.ticker).toLowerCase().includes(q) || String(m.name ?? "").toLowerCase().includes(q);
   for (const m of members) {
     const label = scopeLabel(m);
     const typed = opts.manual.has(String(m.ticker).toUpperCase()) || (!!m.fdsTicker && opts.manual.has(String(m.fdsTicker).toUpperCase()));
     if (!typed) {
-      if (!opts.inScope(m.ticker)) continue;
-      if (q && !label.toLowerCase().includes(q) && !String(m.ticker).toLowerCase().includes(q) && !String(m.name ?? "").toLowerCase().includes(q)) continue;
+      // Baskets store listings for global names, so an id alone can miss.
+      if (!opts.inScope(m.ticker) && !(m.fdsTicker && opts.inScope(m.fdsTicker))) continue;
+      if (!matches(m, label)) continue;
     }
-    out.push({ ticker: scopeSymbol(m), name: m.name || label });
+    add(m, label);
+  }
+  for (const m of opts.extras ?? []) {
+    const label = scopeLabel(m);
+    if (matches(m, label)) add(m, label);
   }
   return out;
 }

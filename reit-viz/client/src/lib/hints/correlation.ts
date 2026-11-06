@@ -44,6 +44,7 @@ export const CORR_HINTS: HintCatalog = {
     does: "Start the group run. Prices load in the background and the page stays usable.",
     note: "Group runs wait for this button so changing filters doesn't restart a large job.",
   },
+  "uni-corr-cancel": { does: "Stop this run. Nothing from it is kept, so you can change the group and run again." },
   "group-matrix-find": { does: "Type a symbol to mark its row and column on the heatmap and show its average correlation." },
   "group-matrix-clusters": { does: "Compute hierarchical clusters and HRP weights for this matrix. Large groups can take a while, so it runs on request." },
   "tab-pairwise": {

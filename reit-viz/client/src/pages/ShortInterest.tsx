@@ -15,7 +15,7 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { getTickers, getDates, getMetricSeries, getMetricSeriesForTickers } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import { SI_METRIC, SI_COLUMNS, siNum, fetchSiMetrics, fetchSiHistory, buildSiRows, type SIRow } from "@/lib/shortInterestEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
@@ -368,6 +368,7 @@ export default function ShortInterest() {
           ))}
         </div>
         <BasketScopeSelect scope={basketScope} className="h-6 text-[11px] w-auto min-w-[130px]" />
+        <BasketLeftOutNote scope={basketScope} />
         <ClassificationFilters
           filters={classFilters}
           onFiltersChange={setClassFilters}

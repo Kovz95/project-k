@@ -877,6 +877,7 @@ export default function PerfFamily() {
       : basketOutsiders(basketScope.members, perfData ?? []).map((t) => ({ ticker: t, name: t }))),
     [group.source, group.members, basketScope.members, perfData],
   );
+  const groupAbort = useRef<AbortController | null>(null);
   const { data: groupRows, isFetching: groupFetching } = useQuery({
     queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalMinDays, seasonalMaxDays],
     enabled: !!groupView && groupPriceOnly.length > 0,
@@ -884,11 +885,13 @@ export default function PerfFamily() {
     gcTime: 60 * 1000,
     queryFn: () => {
       setGroupProgress([0, groupPriceOnly.length]);
+      groupAbort.current = new AbortController();
       return loadPerfGroupRows(
         groupView!,
         groupPriceOnly,
         { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, minDays: seasonalMinDays, maxDays: seasonalMaxDays },
         (d, t) => setGroupProgress([d, t]),
+        groupAbort.current.signal,
       );
     },
   });
@@ -1631,6 +1634,8 @@ export default function PerfFamily() {
             total={groupPriceOnly.length}
             missing={groupRows?.missing ?? []}
             loading={groupFetching}
+            stopped={groupRows?.stopped}
+            onCancel={() => groupAbort.current?.abort()}
             testId="perf-group-report"
           />
         ) : groupPriceOnly.length > 0 && (

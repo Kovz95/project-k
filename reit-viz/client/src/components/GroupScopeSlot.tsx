@@ -48,18 +48,32 @@ export function GroupRunNote({
   total,
   missing,
   loading,
+  stopped,
+  onCancel,
   testId,
 }: {
   loaded: number;
   total: number;
   missing: string[];
   loading?: boolean;
+  /** The user cancelled, so `loaded` is where it stopped. */
+  stopped?: boolean;
+  onCancel?: () => void;
   testId: string;
 }) {
   if (!total) return null;
   return (
     <div className="text-[10px] leading-snug text-muted-foreground" data-testid={testId}>
-      {loading ? `Loading ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names…` : `Loaded ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names.`}
+      {loading
+        ? `Loading ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names…`
+        : stopped
+          ? `Cancelled at ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names.`
+          : `Loaded ${loaded.toLocaleString()} of ${total.toLocaleString()} price-only names.`}
+      {loading && onCancel && (
+        <Hinted id="shared-run-cancel">
+          <button type="button" onClick={onCancel} className="ml-1.5 underline hover:text-destructive" data-testid={`${testId}-cancel`}>Cancel</button>
+        </Hinted>
+      )}
       {!loading && missing.length > 0 && (
         <span className="text-yellow-400 font-mono" title={missing.join(", ")}>
           {" "}{missing.length} had no prices: {missing.slice(0, 12).join(", ")}{missing.length > 12 ? "…" : ""}

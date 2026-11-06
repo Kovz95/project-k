@@ -34,7 +34,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { resolveDir, computeZScores, crossSectionalZ, compositeZAt } from "@/lib/rankingEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import {
   Select,
   SelectContent,
@@ -1770,6 +1770,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       {/* Controls Row 2: Classification Filters */}
       <div className="flex items-center gap-1.5 px-3 py-1 border-b border-border/50 flex-wrap">
         <BasketScopeSelect scope={basketScope} />
+        <BasketLeftOutNote scope={basketScope} />
         <ClassificationFilters
           filters={classFilters}
           onFiltersChange={setClassFilters}

@@ -451,13 +451,21 @@ the kept ones listed here.
 
 - Whole-universe pair runs aren't practical in a tab: 44M pairs. Pair Rank loaded about 3.5 names a
   second at that size. The control warns and Cancel works.
-- D3 remains: pages on the global date axis (Z-Score, Momentum) drop bars after the workbook's last
-  date. Workbook closes are raw and Yahoo closes adjusted, so mixed baskets blend the two.
+- D3 is fixed for single names on Z-Score, Momentum and RSI Regime: a price-only name keeps its own
+  dates (`lib/priceOnlyAxis`). Their pair and combined-basket modes still sit on the global axis.
+  Workbook closes are raw and Yahoo closes adjusted, so mixed baskets blend the two.
 - Cap-weighted baskets fall back to equal weight for Yahoo members, and say so.
-- Basket members outside the workbook still drop on Heatmap, Pair Optimizer, MA Slope, MTF, Fib, Gap
-  and Pattern when reached through the basket selector rather than the group control.
+- A selected basket now runs its outside names, price-only, on Heatmap Pair Matrix, Pair Optimizer,
+  MA Slope, MTF, Fib, Gap, Pattern, PCA, Screener, Sensitivity and Liquidity (`useBasketOutsiders`).
+  Group filters narrow them. Pair Rank and Cointegration still drop them. Ranking, Ratings, Short
+  Interest, Scatter, Valuation Screener, Re-Rate, Drivers and Heatmap Metrics say how many were left out.
+- Every group run has a Cancel. To end a single worker task, wait through `untilAborted` in
+  `lib/sweepPool` and terminate in the `finally`.
+- Range reads OHLCV only, so its input picker's workbook metrics have no effect on a run.
 - Global alert paths are unit-tested, not run end to end.
-- Bloomberg mode was checked in tests and one browser pass, not across every page.
+- Bloomberg mode was checked in tests and browser passes on Correlation, Fib and Z-Score with
+  `/api/data-mode` faked. Prod's workbook rows are FactSet, so those passes relabelled them from the BICS
+  file; without that the pool shows six levels. A real Bloomberg workbook has never been driven here.
 - Existing, left alone: Premium/Discount "All REITs" with no peer filter gives PEERS 0.
 
 ## 7. Risks

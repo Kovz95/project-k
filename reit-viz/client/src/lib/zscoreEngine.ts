@@ -3,6 +3,7 @@
 // own date presets) so the page and its nightly alert
 // (server/alerts/adapters.ts) run the same code.
 import { getTickerSlim, metricMultiplier } from "@/lib/dataService";
+import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/datePresets";
 import { resampleWeekly } from "@/lib/optimizerInputSeries";
@@ -69,34 +70,68 @@ export interface ScreenCfg {
 /** The page state the screen reads (the Evaluate inputs pass in as the config). */
 export interface ZScreenSettings { selectedMetric: string; dateRange: any; freqKey: string; frequency: string }
 
+// Yahoo's columns, by the metric names a price-only name answers to.
+const PRICE_ONLY_FIELDS: Record<string, "adjCloses" | "opens" | "highs" | "lows" | "volumes"> = {
+  close: "adjCloses", open: "opens", high: "highs", low: "lows", volume: "volumes", "Volume (shares)": "volumes",
+};
+
+/** A name outside the workbook, on its own dates. The global axis would lose every
+ *  session it doesn't share (foreign holidays, bars past the workbook's end). Null
+ *  for a workbook name or another metric: those take the global-axis path. */
+export async function priceOnlyZSeries(
+  t: string,
+  metric: string,
+  dateRange: any,
+): Promise<{ indices: number[]; metricVals: number[]; priceVals: number[]; dates: string[] } | null> {
+  const field = PRICE_ONLY_FIELDS[metric];
+  if (!field || !(await isPriceOnlyName(t))) return null;
+  const ohlc = sliceDateRange(await fetchTickerOHLCV(t), dateRange);
+  if (!ohlc || ohlc.adjCloses.length < 252) return null;
+  const scale = metricMultiplier(metric) * metricSign(metric);
+  const col = ohlc[field] as number[];
+  const dates = ohlc.dates.slice(0, ohlc.adjCloses.length);
+  return {
+    indices: dates.map((_, i) => i),
+    metricVals: dates.map((_, i) => col[i] * scale),
+    priceVals: ohlc.adjCloses.slice(),
+    dates,
+  };
+}
+
 /** Same series/aligning/frequency/crossing path as handleEvaluate, for ONE ticker + explicit config. */
 export async function evalZScreenTicker(t: string, globalDates: string[], cfg: ScreenCfg, st: ZScreenSettings): Promise<{ prices: number[]; dates: string[]; signalIndices: number[] } | null> {
   const { selectedMetric, dateRange, freqKey, frequency } = st;
-  const raw = await getTickerSlim(t, [selectedMetric]);
-  const mult = metricMultiplier(selectedMetric);
-  const sign = metricSign(selectedMetric);
-  const metricPairs = raw[selectedMetric];
-  if (!metricPairs || metricPairs.length === 0) return null;
-  const metricMap = new Map<number, number>();
-  for (const [idx, val] of metricPairs as [number, number][]) metricMap.set(idx, val * mult * sign);
-  let ohlcRaw;
-  try { ohlcRaw = await fetchTickerOHLCV(t); } catch { return null; }
-  const ohlc = sliceDateRange(ohlcRaw, dateRange);
-  if (!ohlc || ohlc.adjCloses.length < 252) return null;
-  const ohlcDates = ohlc.dates.slice(0, ohlc.adjCloses.length);
-  const dmap = new Map<string, number>();
-  for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
   let indices: number[] = [];
   let metricVals: number[] = [];
   let priceVals: number[] = [];
-  for (let i = 0; i < ohlc.adjCloses.length; i++) {
-    const gi = dmap.get(ohlcDates[i]);
-    if (gi != null && gi >= 0 && metricMap.has(gi)) {
-      indices.push(gi); metricVals.push(metricMap.get(gi)!); priceVals.push(ohlc.adjCloses[i]);
+  let dates: string[];
+  const own = await priceOnlyZSeries(t, selectedMetric, dateRange).catch(() => null);
+  if (own) {
+    ({ indices, metricVals, priceVals, dates } = own);
+  } else {
+    const raw = await getTickerSlim(t, [selectedMetric]);
+    const mult = metricMultiplier(selectedMetric);
+    const sign = metricSign(selectedMetric);
+    const metricPairs = raw[selectedMetric];
+    if (!metricPairs || metricPairs.length === 0) return null;
+    const metricMap = new Map<number, number>();
+    for (const [idx, val] of metricPairs as [number, number][]) metricMap.set(idx, val * mult * sign);
+    let ohlcRaw;
+    try { ohlcRaw = await fetchTickerOHLCV(t); } catch { return null; }
+    const ohlc = sliceDateRange(ohlcRaw, dateRange);
+    if (!ohlc || ohlc.adjCloses.length < 252) return null;
+    const ohlcDates = ohlc.dates.slice(0, ohlc.adjCloses.length);
+    const dmap = new Map<string, number>();
+    for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
+    for (let i = 0; i < ohlc.adjCloses.length; i++) {
+      const gi = dmap.get(ohlcDates[i]);
+      if (gi != null && gi >= 0 && metricMap.has(gi)) {
+        indices.push(gi); metricVals.push(metricMap.get(gi)!); priceVals.push(ohlc.adjCloses[i]);
+      }
     }
+    if (indices.length < 50) return null;
+    dates = indices.map((i) => globalDates[i] || "");
   }
-  if (indices.length < 50) return null;
-  let dates = indices.map((i) => globalDates[i] || "");
   if (freqKey === "weekly" || freqKey === "monthly") {
     const ds = resampleWeekly({ dates, closes: priceVals, adjCloses: priceVals }, freqKey);
     if ((ds.closes as number[]).length < (freqKey === "monthly" ? 24 : 52)) return null;

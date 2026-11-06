@@ -40,7 +40,7 @@ import {
   PAIR_RATIO_METRIC, ratioSeries, unorderedPairs, type PairBasis,
 } from "@/lib/pairValuation";
 import RerateMetricPicker from "@/components/RerateMetricPicker";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import {
   ClassFilterRow, classFilterChoices, deserializeClassFilters, hasClassFilters, matchesClassFilters, serializeClassFilters, type ClassFilters,
 } from "@/components/ClassificationFilters";
@@ -1280,6 +1280,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         <div>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Basket</div>
           <BasketScopeSelect scope={basketScope} />
+          <BasketLeftOutNote scope={basketScope} />
         </div>
         <div className="flex-1 min-w-[120px]">
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Search</div>

@@ -19,7 +19,8 @@ import { SourceToggle } from "@/components/SourceToggle";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -166,17 +167,25 @@ export default function MacroSensitivity() {
     const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
     return group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m }));
   }, [global, group.members, basketScope.members, basketScope.inScope]);
+  // Basket members outside the workbook run on price, like the typed extras.
+  const basketOutside = useBasketOutsiders(basketScope.members, allTickers, group.pool);
+  const basketExtras = useMemo(
+    () => geo.filterByGeo(applyClassFilters(basketOutside as any[], classFilters, search, new Set())).map((r) => ({ label: scopeLabel(r), row: r })),
+    [basketOutside, classFilters, search, geo.filterByGeo],
+  );
   const metaByTicker = useMemo(() => {
     const m = new Map<string, any>(allTickers.map((t) => [t.ticker, t]));
     for (const n of groupNames) if (!m.has(n.label)) m.set(n.label, n.row);
+    for (const n of basketExtras) if (!m.has(n.label)) m.set(n.label, n.row);
     return m;
-  }, [allTickers, groupNames]);
+  }, [allTickers, groupNames, basketExtras]);
   const targets = useMemo(() => {
     const out: string[] = global ? groupNames.map((n) => n.label) : filteredPool.map((t: TickerMeta) => t.ticker);
     const have = new Set(out);
+    for (const n of basketExtras) if (!have.has(n.label)) { out.push(n.label); have.add(n.label); }
     for (const s of extraList) if (!have.has(s)) { out.push(s); have.add(s); }
     return out;
-  }, [filteredPool, extraList, global, groupNames]);
+  }, [filteredPool, extraList, global, groupNames, basketExtras]);
 
   // ── Config
   const [factorSource, setFactorSource] = useState<FactorSource>("macro");
@@ -480,6 +489,7 @@ export default function MacroSensitivity() {
             extraFilters={geo.geoFilterUI}
           />}
           <BasketScopeSelect scope={basketScope} />
+          <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
           <input value={extraSymbols} onChange={(e) => setExtraSymbols(e.target.value)}
             placeholder="+ any symbols (AAPL, XLU, …)"
             title="Extra symbols outside the workbook universe (Yahoo prices), comma- or space-separated"

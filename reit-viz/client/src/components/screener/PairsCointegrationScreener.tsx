@@ -105,7 +105,7 @@ export function PairsCointegrationScreener() {
     colFilters: cf.filters,
     asOf,
     allResults: resultsForSave,
-  }), [model, scope, asOf, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
+  }), [model, scope, source, asOf, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state) return;

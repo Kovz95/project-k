@@ -33,6 +33,8 @@ import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 import { loadBars } from "@/lib/yahooBars";
+import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/sharedPickers";
 import { pairToCharts } from "@/lib/pairToCharts";
 import { yieldMain } from "@/lib/yieldMain";
 import { getBasketOhlc } from "@/lib/basketOhlc";
@@ -733,7 +735,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     }
     return out;
   }, [group.source, group.members, filteredTickers, basketScope.members, allTickers]);
-  const [groupLoad, setGroupLoad] = useState<{ total: number; loaded: number; missing: string[]; skippedWhy: string | null } | null>(null);
+  const [groupLoad, setGroupLoad] = useState<{ total: number; loaded: number; missing: string[]; skippedWhy: string | null; stopped?: boolean } | null>(null);
   // Groups belong to the cross-section, so a hand-off must land there.
   useEffect(() => { if (group.source === "global") setMode("cross"); }, [group.source]);
 
@@ -867,7 +869,12 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     return computeStudy(bundle, runConfig.conditions, runConfig.combinator, pairsData.calendar, runConfig.barMode, pairsData.fundPts);
   }, [runConfig, pairsData, dates]);
 
+  const crossStopRef = useRef(false);
+  const [crossStopped, setCrossStopped] = useState(false);
+  const cancelCross = useCallback(() => { crossStopRef.current = true; setCrossStopped(true); }, []);
   const runCrossStudy = useCallback(async (cfg: { tickers: RunConfig["tickers"]; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode }) => {
+    crossStopRef.current = false;
+    setCrossStopped(false);
     setIsCrossRunning(true);
     setCrossResults(null);
     setCrossProgress({ done: 0, total: cfg.tickers.length });
@@ -878,7 +885,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     const priceOnly = cfg.tickers.filter((t) => t.priceOnly);
     let i = 0;
     async function worker() {
-      while (i < workbookNames.length) {
+      while (i < workbookNames.length && !crossStopRef.current) {
         const idx = i++;
         const t = workbookNames[idx];
         try {
@@ -905,7 +912,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     // Names outside the workbook: bulk Yahoo bars, studied on their own calendar.
     // Conditions built on workbook data can't fire for them, and that's said out loud.
     setGroupLoad(null);
-    if (priceOnly.length) {
+    if (priceOnly.length && !crossStopRef.current) {
       const blocked = cfg.conditions.find((c) => WORKBOOK_ONLY_CONDITIONS.has(c.type));
       if (blocked) {
         setGroupLoad({ total: priceOnly.length, loaded: 0, missing: [], skippedWhy: `"${blocked.type}" conditions need workbook data` });
@@ -914,6 +921,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         let loaded = 0;
         const { missing } = await loadBars([...names.keys()], {
           fields: ["opens", "closes", "adjCloses"],
+          isCancelled: () => crossStopRef.current,
           onChunk: async (rows) => {
             let k = 0;
             for (const [sym, r] of Object.entries(rows)) {
@@ -932,7 +940,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
             setCrossProgress({ done: workbookNames.length + loaded, total: cfg.tickers.length });
           },
         });
-        setGroupLoad({ total: priceOnly.length, loaded, missing, skippedWhy: null });
+        setGroupLoad({ total: priceOnly.length, loaded, missing, skippedWhy: null, stopped: crossStopRef.current });
       }
     }
     setCrossResults(results);
@@ -942,6 +950,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   // Same loop and results as a cross run, with each leg loaded once. Calendar and
   // guidance conditions read leg A, the single-pair convention.
   const runPairSetStudy = useCallback(async (cfg: { pairs: string[]; legs: string[]; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode }) => {
+    crossStopRef.current = false;
+    setCrossStopped(false);
     setIsCrossRunning(true);
     setCrossResults(null);
     setCrossSkipped([]);
@@ -949,7 +959,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     const legSet = new Set(cfg.legs);
     const needsCal = needsCalendar(cfg.conditions);
     const series = new Map<string, StudySeries | null>();
-    await mapPool(legsOf(cfg.pairs, legSet), 8, async (sym) => { series.set(sym, await loadAnySeries(sym).catch(() => null)); });
+    await mapPool(legsOf(cfg.pairs, legSet), 8, async (sym) => {
+      if (!crossStopRef.current) series.set(sym, await loadAnySeries(sym).catch(() => null));
+    });
     const legAInputs = new Map<string, Promise<[Awaited<ReturnType<typeof fetchCalendarDates>> | null, FundPts | null]>>();
     const inputsFor = (sym: string) => {
       let p = legAInputs.get(sym);
@@ -961,7 +973,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     };
     const results: CrossTickerResult[] = [];
     const skipped: string[] = [];
-    for (let i = 0; i < cfg.pairs.length; i++) {
+    for (let i = 0; i < cfg.pairs.length && !crossStopRef.current; i++) {
       const pair = cfg.pairs[i];
       try {
         const ab = splitPairKey(pair, legSet);
@@ -1494,7 +1506,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         <div className="px-3 py-1 flex items-start gap-2 flex-wrap border-b border-border/50" data-testid="study-group-scope">
           <GroupScopeSlot scope={group} />
           {groupLoad && !groupLoad.skippedWhy && !isCrossRunning && (
-            <GroupRunNote loaded={groupLoad.loaded} total={groupLoad.total} missing={groupLoad.missing} testId="study-group-report" />
+            <GroupRunNote loaded={groupLoad.loaded} total={groupLoad.total} missing={groupLoad.missing} stopped={groupLoad.stopped} testId="study-group-report" />
           )}
           {groupLoad?.skippedWhy && (
             <span className="text-[10px] text-yellow-400" data-testid="study-group-skipped">
@@ -1562,9 +1574,16 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         <Card>
           <CardContent className="py-3 text-sm flex items-center gap-3">
             <div className="flex-1">
-              {isCrossRunning ? (isPairSetRun ? "Running event study across the pair set…" : "Running event study across universe…") : "Complete"}
+              {isCrossRunning ? (isPairSetRun ? "Running event study across the pair set…" : "Running event study across universe…") : crossStopped ? "Cancelled" : "Complete"}
               {crossProgress && <span className="ml-2 text-muted-foreground">{crossProgress.done} / {crossProgress.total}</span>}
             </div>
+            {isCrossRunning && (
+              <Hinted id="shared-run-cancel">
+                <Button size="sm" variant="destructive" className="h-7 text-[11px]" disabled={crossStopped} onClick={cancelCross} data-testid="study-cross-cancel">
+                  {crossStopped ? "Stopping…" : "Cancel"}
+                </Button>
+              </Hinted>
+            )}
             <div className="w-48 h-1.5 rounded bg-muted overflow-hidden">
               <div className="h-full bg-primary transition-all"
                 style={{ width: crossProgress ? `${crossProgress.done / Math.max(1, crossProgress.total) * 100}%` : "0%" }} />

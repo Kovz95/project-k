@@ -3,7 +3,8 @@ import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { yieldMain } from "@/lib/yieldMain";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { displaySymbolOf } from "@shared/priceSymbol";
@@ -180,10 +181,18 @@ export default function PatternScreener() {
   const clfPool = useMemo(() => (clfSource === "global" ? globalMetas : (allTickers as any[])), [clfSource, globalMetas, allTickers]);
   const geo = useGeoFilter(clfPool, "ps-clf-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:pattern-screener");
+  const basketOutside = useBasketOutsiders(basketScope.members, allTickers, clfPool);
+  const basketExtras = useMemo(
+    () => geo.filterByGeo(applyClassFilters(basketOutside as any[], clfFilters, clfSearch, new Set())),
+    [basketOutside, clfFilters, clfSearch, geo.filterByGeo]
+  );
   const universeFilteredTickers = useMemo(
-    () => geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
-      .filter((t: any) => basketScope.inScope(t.ticker)),
-    [clfPool, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope]
+    () => [
+      ...geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
+        .filter((t: any) => basketScope.inScope(t.ticker) || (!!t.fdsTicker && basketScope.inScope(t.fdsTicker))),
+      ...basketExtras,
+    ],
+    [clfPool, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope, basketExtras]
   );
 
   // Restored from localStorage on mount; persisted whole (every ScreenerHit
@@ -604,6 +613,7 @@ export default function PatternScreener() {
                     <>
                       {geo.geoFilterUI}
                       <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
+                      <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
                     </>
                   }
                 />

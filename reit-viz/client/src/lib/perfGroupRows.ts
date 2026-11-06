@@ -14,6 +14,8 @@ const RETRY_WAIT_MS = 4_000;
 export interface PerfGroupResult {
   rows: any[];
   missing: string[];
+  /** Cancelled part way, so `rows` is partial. */
+  stopped?: boolean;
 }
 
 export async function loadPerfGroupRows(
@@ -21,6 +23,8 @@ export async function loadPerfGroupRows(
   members: ScopeRow[],
   params: { start?: string; end?: string; touch?: number; minDays?: number; maxDays?: number },
   onProgress?: (done: number, total: number) => void,
+  /** Aborting keeps the rows so far and sets `stopped`. */
+  signal?: AbortSignal,
 ): Promise<PerfGroupResult> {
   const bySymbol = new Map<string, ScopeRow>();
   for (const m of members) {
@@ -36,7 +40,7 @@ export async function loadPerfGroupRows(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ view, tickers: chunk, ...params }),
-      signal: AbortSignal.timeout(60_000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
     });
     if (!res.ok) throw new Error(`performance group ${res.status}`);
     const body = await res.json();
@@ -58,12 +62,12 @@ export async function loadPerfGroupRows(
   for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(LANES, chunks.length) }, async () => {
-    while (next < chunks.length) {
+    while (next < chunks.length && !signal?.aborted) {
       const c = chunks[next++];
       try { await ask(c); } catch { pending.push(...c); }
     }
   }));
-  for (let round = 0; round < RETRY_ROUNDS && pending.length; round++) {
+  for (let round = 0; round < RETRY_ROUNDS && pending.length && !signal?.aborted; round++) {
     const todo = pending;
     pending = [];
     await new Promise((r) => setTimeout(r, RETRY_WAIT_MS));
@@ -72,6 +76,7 @@ export async function loadPerfGroupRows(
       try { await ask(part); } catch { pending.push(...part); }
     }
   }
+  if (signal?.aborted) return { rows, missing, stopped: true };
   missing.push(...pending);
   return { rows, missing };
 }

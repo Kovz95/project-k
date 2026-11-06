@@ -19,12 +19,13 @@ import { formatHitRate, hitRateColorClass } from "@/lib/signalUtils";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { emitChartSignals } from "@/lib/chartBridge";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { LARGE_RUN_NAMES, type ScopeRow } from "@/lib/groupScope";
+import { inSelection, LARGE_RUN_NAMES, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { SkippedNames, type SkippedName } from "@/components/SkippedNames";
 import { RUN_LANES, scopeTargets } from "@/lib/boundedRun";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { buildMtfBundle, buildPairMtfBundle, type MtfBundle, type Timeframe } from "@/lib/mtfData";
 import {
@@ -174,10 +175,12 @@ export default function MTFSetups() {
   const combo = usePairComboPicker(workbookTickers, scope === "combos", "mtf-setups");
 
   const basketScope = useBasketScope("reit-viz:basket-scope:mtf-setups");
+  const basketOutside = useBasketOutsiders(basketScope.members, workbookTickers, group.pool);
+  const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
   const universeTickers = useMemo(() => {
     if (scope !== "universe") return [];
-    return scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual }).map((t) => t.ticker.toUpperCase());
-  }, [scope, group.members, group.manual, basketScope.members, basketScope.inScope]);
+    return scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase());
+  }, [scope, group.members, group.manual, basketScope.members, basketScope.inScope, basketExtras]);
 
   const scanTargets = useMemo<ScanTarget[]>(() => {
     switch (scope) {
@@ -735,6 +738,7 @@ export default function MTFSetups() {
             <GroupScopeControl scope={group} dailySessions={false} />
             <div className="flex items-center gap-2 flex-wrap">
               <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
+              <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
               <span className="text-[10px] text-muted-foreground font-mono">{universeTickers.length} tickers match</span>
             </div>
           </div>

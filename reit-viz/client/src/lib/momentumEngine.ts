@@ -5,6 +5,7 @@ import { filterByDateRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { getTickerRaw } from "@/lib/dataService";
+import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { weeklyDownsample, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";
 import { computeMomentumReturn, computeRevisionMomentum, computePercentileRank } from "@/lib/momentumSweep";
@@ -43,15 +44,19 @@ export async function loadMomScreenSeries(ticker: string, globalDates: string[],
   const { dateRange, inputSelection } = st;
   let globalIndices: number[] = [];
   let closes: number[] = [];
+  // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
+  const priceOnly = await isPriceOnlyName(ticker);
+  let ownDates: string[] | null = null;
   if (inputSelection.kind === "workbook") {
     const wb = await fetchWorkbookSeriesForTicker(ticker, inputSelection);
     if (!wb || wb.closes.length < 252) return null;
     const dateMap = new Map<string, number>();
     for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
     for (let i = 0; i < wb.closes.length; i++) {
-      const idx = dateMap.get(wb.priceDates[i] ?? "");
+      const idx = priceOnly ? i : dateMap.get(wb.priceDates[i] ?? "");
       if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(wb.closes[i]); }
     }
+    if (priceOnly) ownDates = wb.priceDates.slice(0, closes.length) as string[];
     if (globalIndices.length < 252) return null;
   } else {
     const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
@@ -61,14 +66,15 @@ export async function loadMomScreenSeries(ticker: string, globalDates: string[],
     const dateMap = new Map<string, number>();
     for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
     for (let i = 0; i < filtered.adjCloses.length; i++) {
-      const idx = dateMap.get(dates[i]);
+      const idx = priceOnly ? i : dateMap.get(dates[i]);
       if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(filtered.adjCloses[i]); }
     }
+    if (priceOnly) ownDates = dates;
     if (globalIndices.length < 252) return null;
   }
   let revValues = new Array(closes.length).fill(NaN);
   let hasRevisions = false;
-  if (cfg.signalMode === "revision") {
+  if (cfg.signalMode === "revision" && !priceOnly) {
     try {
       const revData = await (getTickerRaw as any)(ticker);
       const metricData = revData?.[cfg.revMetric];
@@ -80,7 +86,7 @@ export async function loadMomScreenSeries(ticker: string, globalDates: string[],
       }
     } catch {}
   }
-  const priceDates = globalIndices.map(idx => globalDates[idx] || "");
+  const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
   return { closes, priceDates, globalIndices, revValues, hasRevisions };
 }
 

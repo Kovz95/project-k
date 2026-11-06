@@ -22,9 +22,10 @@ import { MACROSS_EVAL_HANDOFF, MASLOPE_DEEP_HANDOFF, crossFreqOf, type MaCrossEv
 import { useLocation } from "wouter";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { BasketScopeSelect, useBasketScope } from "@/components/BasketScopeSelect";
+import { BasketPriceOnlyNote, BasketScopeSelect, useBasketScope } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { hasScopeFilters, LARGE_RUN_NAMES, type ScopeRow } from "@/lib/groupScope";
+import { hasScopeFilters, inSelection, LARGE_RUN_NAMES, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { SkippedNames } from "@/components/SkippedNames";
@@ -459,9 +460,11 @@ export default function MaSlope() {
   const group = useGroupScope(workbook as ScopeRow[], "ma-slope");
   const combo = usePairComboPicker(workbook, scanScope === "combos", "ma-slope");
 
+  const basketOutside = useBasketOutsiders(scope.members, workbook, group.pool);
+  const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
   const universe = useMemo(
-    () => scopeTargets(group.members, { inScope: scope.inScope, manual: group.manual }).map((t) => t.ticker.toUpperCase()),
-    [group.members, group.manual, scope.inScope, scope.members],
+    () => scopeTargets(group.members, { inScope: scope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase()),
+    [group.members, group.manual, scope.inScope, scope.members, basketExtras],
   );
 
   const targets = useMemo<string[]>(() => {
@@ -1030,6 +1033,7 @@ export default function MaSlope() {
             testIdPrefix="ma-slope-alert"
           />
           <BasketScopeSelect scope={scope} />
+          {scanScope === "universe" && <BasketPriceOnlyNote scope={scope} count={basketExtras.length} />}
           <div className="flex rounded border border-border overflow-hidden">
             {FREQS.map((f) => (
               <button key={f.key} type="button"

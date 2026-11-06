@@ -3,7 +3,7 @@
 import fs from "fs";
 import { computeMatrixFromSeries } from "../client/src/lib/corrMatrixMath";
 import { computeGroupMatrix, toWeekly, weekEnding } from "../client/src/lib/groupMatrix";
-import { applyScope, levelOptions, mergeScopePool, regionsIn, type ScopeRow, type ScopeSelection } from "../client/src/lib/groupScope";
+import { applyScope, basketOutsiderRows, inSelection, levelOptions, mergeScopePool, regionsIn, type ScopeRow, type ScopeSelection } from "../client/src/lib/groupScope";
 import { computeClassTaxonomy } from "../client/src/lib/classTaxonomy";
 
 let fails = 0;
@@ -124,6 +124,28 @@ async function main() {
       const heap = Math.round(process.memoryUsage().heapUsed / 1e6), ext = Math.round(process.memoryUsage().arrayBuffers / 1e6);
       console.log(`bench ${n} names x ${tt} bars: ${((Date.now() - t0) / 1000).toFixed(1)}s, heap ${heap} MB, typed ${ext} MB, avg ρ ${r.avgAll.toFixed(3)}`);
     }
+  }
+  // Basket members outside the pool (docs/group-scope-plan.md §2.5).
+  {
+    const book = [{ ticker: "WELL" }, { ticker: "O" }];
+    const hsbc: ScopeRow = { ticker: "054052", fdsTicker: "HSBA-GB", name: "HSBC", nation: "UNITED KINGDOM", sector: "Banks" };
+    const toyota: ScopeRow = { ticker: "7203", fdsTicker: "7203-JP", name: "Toyota", nation: "JAPAN", sector: "Autos" };
+    const realty: ScopeRow = { ticker: "O", fdsTicker: "O-US", name: "Realty Income", nation: "UNITED STATES" };
+    const global = [hsbc, toyota, realty];
+    const members = new Set(["WELL", "O-US", "HSBA-GB", "054052", "7203", "XLK"]);
+    const wbPool: ScopeRow[] = [{ ticker: "WELL", inWorkbook: true }];
+    const rows = basketOutsiderRows(members, book, wbPool, global);
+    const shown = rows.map((r) => r.fdsTicker ?? r.ticker).sort().join();
+    check("outsiders: workbook names stay out, id and listing fold into one row", shown === "7203-JP,HSBA-GB,XLK", shown);
+    check("outsiders are price-only", rows.every((r) => r.inWorkbook === false));
+    check("a name the universe filter hides stays hidden", basketOutsiderRows(new Set(["O"]), book, wbPool, global).length === 0);
+    check("no basket means no outsiders", basketOutsiderRows(null, book, wbPool, global).length === 0);
+    check("Global pool already holds the row", basketOutsiderRows(new Set(["HSBA-GB"]), book, global, global).length === 0);
+    check("Global pool still adds a symbol it doesn't list", basketOutsiderRows(new Set(["XLK"]), book, global, global).length === 1);
+    check("an excluded global name stays out", basketOutsiderRows(new Set(["HSBA-GB"]), book, wbPool, [toyota], [hsbc]).length === 0);
+    const sel: ScopeSelection = { filters: { sector: new Set(["Banks"]) } as any, nations: new Set(), exchanges: new Set(), manual: new Set(["XLK"]), limit: 1 };
+    const kept = inSelection(rows, sel).map((r) => r.ticker);
+    check("group filters narrow outsiders; typed names and Top N don't apply", kept.join() === "054052", kept);
   }
   console.log(fails ? `\n${fails} FAILED` : "\nall passed");
   process.exit(fails ? 1 : 0);

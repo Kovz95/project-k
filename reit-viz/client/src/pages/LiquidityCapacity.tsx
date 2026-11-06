@@ -23,13 +23,16 @@ import {
 } from "@/lib/liquidityPairs";
 import type { PairGenResult } from "@/lib/liquidityPairs";
 import { RealWorkerPool } from "@/lib/realWorkerPool";
+import { untilAborted } from "@/lib/sweepPool";
+import { useBasketOutsiders } from "@/lib/basketMembers";
+import { toListingRow } from "@/lib/scopeListing";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { GroupRunButton } from "@/components/GroupRunButton";
 import { useWorkbookAdv, useBulkAdv, type AdvEntry } from "@/lib/workbookAdv";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
 import { usePersistedState } from "@/lib/persistedState";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
@@ -207,8 +210,14 @@ export default function LiquidityCapacity() {
 
   // Manual adds may be off-universe Yahoo symbols — include them even when the
   // pool has no row for them (the server ADV pipeline covers any symbol).
+  // Basket members outside the pool stay in the run too, by their listing.
+  const basketOutside = useBasketOutsiders(basketScope.members, allTickers, basePool);
+  const basketExtras = useMemo(
+    () => geo.filterByGeo(applyClassFilters(basketOutside as any[], classFilters, search, new Set())).map(toListingRow),
+    [basketOutside, classFilters, search, geo.filterByGeo],
+  );
   const poolMeta = useMemo(() => {
-    const byTicker = new Map(filteredPool.map((t: any) => [String(t.ticker).toUpperCase(), t]));
+    const byTicker = new Map([...filteredPool, ...basketExtras].map((t: any) => [String(t.ticker).toUpperCase(), t]));
     for (const m of manualTickers) {
       const up = m.toUpperCase();
       if (!byTicker.has(up)) {
@@ -216,7 +225,7 @@ export default function LiquidityCapacity() {
       }
     }
     return Array.from(byTicker.values());
-  }, [filteredPool, manualTickers]);
+  }, [filteredPool, basketExtras, manualTickers]);
 
   // ── Config (sticky across visits)
   const [storedCfg, setStoredCfg] = usePersistedState<CapacityConfig>(
@@ -483,17 +492,23 @@ export default function LiquidityCapacity() {
   const [globalPairs, setGlobalPairs] = useState<{ key: string; result: PairGenResult } | null>(null);
   const [pairsRunning, setPairsRunning] = useState(false);
   const [pairsError, setPairsError] = useState<string | null>(null);
+  const pairsAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => pairsAbort.current?.abort(), []);
+  const cancelGlobalPairs = useCallback(() => pairsAbort.current?.abort(), []);
   const runGlobalPairs = useCallback(async () => {
     setPairsRunning(true);
     setPairsError(null);
+    const abort = new AbortController();
+    pairsAbort.current = abort;
     const pool = new RealWorkerPool(() => new Worker(new URL("../workers/liquidityPairs.worker.ts", import.meta.url), { type: "module" }), 1);
     try {
-      const result = await pool.run<PairGenResult>({ legs: pairLegs, opts: pairOpts });
+      const result = await untilAborted(pool.run<PairGenResult>({ legs: pairLegs, opts: pairOpts }), abort.signal);
       if (result) setGlobalPairs({ key: pairKey, result });
     } catch (e: any) {
-      setPairsError(`This run couldn't finish: ${e?.message ?? "unknown error"}. Raise the ADV ratio floor or narrow the group.`);
+      if (e?.name !== "AbortError") setPairsError(`This run couldn't finish: ${e?.message ?? "unknown error"}. Raise the ADV ratio floor or narrow the group.`);
     } finally {
       pool.terminate();
+      pairsAbort.current = null;
       setPairsRunning(false);
     }
   }, [pairLegs, pairOpts, pairKey]);
@@ -747,6 +762,7 @@ export default function LiquidityCapacity() {
             allowUnknownTickers
           >
             <BasketScopeSelect scope={basketScope} />
+            <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
           </ClassificationFiltersWithSource>
         </div>
 
@@ -923,7 +939,7 @@ export default function LiquidityCapacity() {
             </div>
             {isGlobal && (
               <div className="pb-0.5">
-                <GroupRunButton count={rows.length} running={pairsRunning} onRun={runGlobalPairs} testId="liqcap-pairs-run" />
+                <GroupRunButton count={rows.length} running={pairsRunning} onRun={runGlobalPairs} onCancel={cancelGlobalPairs} testId="liqcap-pairs-run" />
               </div>
             )}
           </div>

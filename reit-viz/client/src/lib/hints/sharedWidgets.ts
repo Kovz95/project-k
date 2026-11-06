@@ -155,7 +155,7 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
 
   // ── BasketScopeSelect ──────────────────────────────────────────────────────
   "shared-basketscope-select": {
-    does: "Restrict this page to the members of one basket: names outside it drop out of every table, chart and scan on the page.",
+    does: "Restrict this page to the members of one basket: names outside it drop out of every table, chart and scan on the page. Members outside the workbook run on Yahoo price where the page can use it; pages that need fundamentals say how many were left out.",
     read: "All tickers = no restriction (the app-wide universe filter still applies). Then your saved baskets and the automatic classification baskets, each with its member count; a basket saved in the other data source carries that mode's label.",
     note: "Most pages remember the choice in this browser. Baskets themselves are server-stored (Baskets page); auto baskets are rebuilt from the universe and cannot be edited.",
   },

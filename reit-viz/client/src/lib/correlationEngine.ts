@@ -20,7 +20,7 @@ import {
   computeMatrixFromSeries,
 } from "./corrMatrixMath";
 import type { LegTransform } from "./corrMatrixMath";
-import { createSweepPool } from "./sweepPool";
+import { abortError, createSweepPool, untilAborted } from "./sweepPool";
 import { computeGroupMatrix, type GroupMatrixResult, type GroupSeries } from "./groupMatrix";
 import { loadBars, sinceForWindow } from "./yahooBars";
 import { yieldMain } from "./yieldMain";
@@ -794,14 +794,15 @@ export async function fetchGroupMatrix(
   labels: string[],
   mode: string,
   window: number,
-  opts: MatrixOpts & { freq?: "daily" | "weekly"; onProgress?: (m: { phase: string; done: number; total: number }) => void } = {},
+  opts: MatrixOpts & { freq?: "daily" | "weekly"; onProgress?: (m: { phase: string; done: number; total: number }) => void; signal?: AbortSignal } = {},
 ): Promise<GroupMatrixData> {
-  const { transform = null, lagBars = 0, onProgress, freq = "daily" } = opts;
+  const { transform = null, lagBars = 0, onProgress, freq = "daily", signal } = opts;
+  if (signal?.aborted) throw abortError();
   const pool = createSweepPool(() =>
     new Worker(new URL("../workers/corrMath.worker.ts", import.meta.url), { type: "module" }), 1);
   const since = sinceForWindow(freq === "weekly" ? window * 5 : window, freq === "weekly" ? lagBars * 5 : lagBars);
   try {
-    const out = await pool.run<GroupMatrixData>(
+    const out = await untilAborted(pool.run<GroupMatrixData>(
       { type: "groupMatrix", ids, given, labels, mode, window, transform, lagBars, origin: self.location.origin, since, freq },
       async () => {
         // No worker: same kernel here, slower but correct.
@@ -812,6 +813,7 @@ export async function fetchGroupMatrix(
         }
         const report = await loadBars(ids.map((x) => x.id), {
           since, fields: ["adjCloses"],
+          isCancelled: () => !!signal?.aborted,
           onChunk: (rows) => {
             for (const x of ids) {
               const r = rows[x.id.toUpperCase()];
@@ -823,11 +825,14 @@ export async function fetchGroupMatrix(
           },
         });
         const series = labels.map((l) => byLabel.get(l)).filter(Boolean) as GroupSeries[];
-        const r = await computeGroupMatrix(series, { mode, window, lagBars, freq, onRow: () => yieldMain() });
+        const r = await computeGroupMatrix(series, {
+          mode, window, lagBars, freq,
+          onRow: () => { if (signal?.aborted) throw abortError(); return yieldMain(); },
+        });
         return { ...r, missing: report.missing, stale: report.stale };
       },
       (m) => onProgress?.(m),
-    );
+    ), signal);
     if (!out) throw new Error("Group correlation returned nothing");
     return out;
   } finally {

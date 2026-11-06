@@ -33,14 +33,15 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { inSelection, scopeLabel, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { GroupRunButton } from "@/components/GroupRunButton";
 import { CanvasMatrix, MatrixFind } from "@/components/CanvasMatrix";
 import { VirtualRows } from "@/components/VirtualRows";
 import { fetchRatioMatrix, type RatioMatrixData, type RatioProgress } from "@/lib/ratioMatrixRun";
 import type { RatioSeries } from "@/lib/ratioMatrix";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useBasketScope, BasketScopeSelect, BasketLeftOutNote, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import {
   Select,
   SelectContent,
@@ -345,12 +346,22 @@ export default function Heatmap() {
 
   // Every leg of the matrix. Workbook source keeps the table's order; Global takes
   // the group. Price-only names go by their listing, never a row id.
+  const basketOutside = useBasketOutsiders(basketScope.members, allTickers, matrixScope.pool);
+  // Basket members the workbook doesn't hold still join, narrowed like the table.
+  const basketExtras = useMemo(() => {
+    const kept = inSelection(basketOutside, matrixScope.selection);
+    return matrixScope.source === "workbook" ? geo.filterByGeo(applyClassFilters(kept as any[], classFilters, search, new Set())) : kept;
+  }, [basketOutside, matrixScope.selection, matrixScope.source, geo.filterByGeo, classFilters, search]);
   const matrixLegs = useMemo(() => {
-    const inScope = new Set(matrixScope.members.filter((m) => m.inWorkbook).map((m) => m.ticker));
-    const priced = matrixScope.members.filter((m) => !m.inWorkbook).map((m) => ({ label: scopeLabel(m), inWorkbook: false }));
+    const keep = (m: ScopeRow) =>
+      basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker))
+      || matrixScope.manual.has(String(m.ticker).toUpperCase()) || (!!m.fdsTicker && matrixScope.manual.has(String(m.fdsTicker).toUpperCase()));
+    const kept = matrixScope.members.filter(keep);
+    const inScope = new Set(kept.filter((m) => m.inWorkbook).map((m) => m.ticker));
+    const priced = [...kept.filter((m) => !m.inWorkbook), ...basketExtras].map((m) => ({ label: scopeLabel(m), inWorkbook: false }));
     if (matrixScope.source === "workbook") return [...tableTickers.filter((t) => inScope.has(t)).map((label) => ({ label, inWorkbook: true })), ...priced];
     return [...[...inScope].map((label) => ({ label, inWorkbook: true })), ...priced];
-  }, [matrixScope.members, matrixScope.source, tableTickers]);
+  }, [matrixScope.members, matrixScope.manual, matrixScope.source, tableTickers, basketExtras, basketScope.members, basketScope.inScope]);
   // Small workbook sets keep the table and its old path, so their numbers can't move.
   const matrixGroupRun = matrixLegs.length > MATRIX_TABLE_NAMES || matrixLegs.some((l) => !l.inWorkbook) || matrixScope.source === "global";
   const matrixTickers = useMemo(() => (matrixGroupRun ? [] : matrixLegs.map((l) => l.label)), [matrixGroupRun, matrixLegs]);
@@ -367,13 +378,14 @@ export default function Heatmap() {
     gcTime: 0,
     retry: false,
     structuralSharing: false,
-    queryFn: async () => {
+    // Reading the signal lets React Query abort the run when Cancel clears the key.
+    queryFn: async ({ signal }) => {
       setMatrixProgress(null);
       const given: RatioSeries[] = [];
       const book = matrixLegs.filter((l) => l.inWorkbook).map((l) => l.label);
       let next = 0;
       await Promise.all(Array.from({ length: 8 }, async () => {
-        while (next < book.length) {
+        while (next < book.length && !signal.aborted) {
           const t = book[next++];
           try {
             const ohlc = await getOhlcData(t, { slim: true });
@@ -383,7 +395,7 @@ export default function Heatmap() {
         }
       }));
       const ids = matrixLegs.filter((l) => !l.inWorkbook).map((l) => ({ id: l.label, label: l.label, market: marketOf(l.label) }));
-      const out = await fetchRatioMatrix(ids, given, { trailingDays, asOf: matrixAsOf, onProgress: setMatrixProgress });
+      const out = await fetchRatioMatrix(ids, given, { trailingDays, asOf: matrixAsOf, onProgress: setMatrixProgress, signal });
       const got = new Set(given.map((g) => g.label));
       return { ...out, missing: [...out.missing, ...book.filter((t) => !got.has(t))] };
     },
@@ -868,6 +880,7 @@ export default function Heatmap() {
         />
 
         <BasketScopeSelect scope={basketScope} className="h-6 text-[11px] w-auto min-w-[130px]" />
+        {viewMode === "matrix" ? <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} /> : <BasketLeftOutNote scope={basketScope} />}
 
         <div className="mx-1 w-px h-4 bg-border" />
 
@@ -1070,6 +1083,7 @@ export default function Heatmap() {
               count={matrixLegs.length}
               running={matrixRun.isFetching}
               onRun={() => setMatrixRanKey(matrixRunKey)}
+              onCancel={() => setMatrixRanKey("")}
               testId="heatmap-matrix-run"
             />
           )}
