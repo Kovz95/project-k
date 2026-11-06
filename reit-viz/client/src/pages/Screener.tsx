@@ -44,6 +44,7 @@ import { toListingRow } from "@/lib/scopeListing";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { SourceToggle } from "@/components/SourceToggle";
 import { AddGroupButton } from "@/components/GroupRunButton";
+import { fetchPairsScreen } from "@/lib/pairsScreenFetch";
 import { PagePresets } from "@/components/PagePresets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
@@ -1224,7 +1225,17 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
       setPairsScanProgress(`Analyzing ${totalPairs} pairs across ${tickerList.length} tickers...`);
 
       const extras = pairsExtrasRequest(pairsRel, pairsMa);
-      const resp = await apiRequest("POST", "/api/pairs-screen", {
+      // Past a few thousand pairs this goes as tiles, keeping only rows that pass.
+      const want = comboMode ? new Set(comboPairs.flatMap((p) => [`${p.tickerA.toUpperCase()}/${p.tickerB.toUpperCase()}`, `${p.tickerB.toUpperCase()}/${p.tickerA.toUpperCase()}`])) : null;
+      const passes = (r: any) => {
+        if (want && !want.has(`${String(r.tickerA).toUpperCase()}/${String(r.tickerB).toUpperCase()}`)) return false;
+        if (pairsMinCorr > 0 && !(Math.abs(r.correlation) >= pairsMinCorr)) return false;
+        if (pairsMaxHalfLife < 9999 && !(r.halfLife !== null && r.halfLife <= pairsMaxHalfLife)) return false;
+        if (pairsZFilter === "extreme" && !(Math.abs(r.rawZ) >= 1.5)) return false;
+        if (pairsZFilter === "mean_revert" && !(Math.abs(r.rawZ) >= 1.5 && r.halfLife !== null && r.halfLife <= 300)) return false;
+        return true;
+      };
+      const data = await fetchPairsScreen({
         tickers: tickerList,
         metricA: pairsMetricA,
         metricB: pairsMetricB,
@@ -1234,26 +1245,14 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         olsResidWindow: pairsOlsResidWindow,
         ...extras,
         ...(asOf ? { asOf } : {}),
+      }, {
+        keep: passes,
+        onProgress: (done, total) => setPairsScanProgress(`Analyzed ${done.toLocaleString()} of ${total.toLocaleString()} pairs across ${tickerList.length} tickers...`),
       });
-      const data = await resp.json();
+      if (data.failedPairs > 0) setScanError(`${data.failedPairs.toLocaleString()} of ${totalPairs.toLocaleString()} pairs couldn't be screened: the server didn't answer. The rest are shown.`);
 
       // Apply filters
-      let filtered = data.results || [];
-      if (comboMode) {
-        const want = new Set(comboPairs.map((p) => `${p.tickerA.toUpperCase()}/${p.tickerB.toUpperCase()}`));
-        filtered = filtered.filter((r: any) => want.has(`${String(r.tickerA).toUpperCase()}/${String(r.tickerB).toUpperCase()}`) || want.has(`${String(r.tickerB).toUpperCase()}/${String(r.tickerA).toUpperCase()}`));
-      }
-      if (pairsMinCorr > 0) {
-        filtered = filtered.filter((r: any) => Math.abs(r.correlation) >= pairsMinCorr);
-      }
-      if (pairsMaxHalfLife < 9999) {
-        filtered = filtered.filter((r: any) => r.halfLife !== null && r.halfLife <= pairsMaxHalfLife);
-      }
-      if (pairsZFilter === "extreme") {
-        filtered = filtered.filter((r: any) => Math.abs(r.rawZ) >= 1.5);
-      } else if (pairsZFilter === "mean_revert") {
-        filtered = filtered.filter((r: any) => Math.abs(r.rawZ) >= 1.5 && r.halfLife !== null && r.halfLife <= 300);
-      }
+      const filtered = data.results.filter(passes);
 
       setPairsResults(filtered);
       setPairsRunExtras(extras);
