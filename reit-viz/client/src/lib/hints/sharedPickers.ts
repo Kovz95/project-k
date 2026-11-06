@@ -150,7 +150,7 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   },
   "shared-scope-run": {
     does: "Start the run on the names in scope.",
-    note: "Group runs never start by themselves, so changing a filter is free until you press this. While a run is going this button cancels it.",
+    note: "Group runs never start by themselves, so changing a filter is free until you press this. It goes away once the results match the scope, and comes back when you change it. While a run is going this button cancels it.",
   },
   "shared-run-cancel": { does: "Stop this run. Names already loaded stay on the page, and the note says how far it got." },
   "shared-picker-global-switch": {

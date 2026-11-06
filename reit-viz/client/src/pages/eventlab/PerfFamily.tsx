@@ -10,6 +10,7 @@ import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getDefaultFilters, serializeFilters, deserializeFilters } from "@/lib/filterHelpers";
 import { filterPerformanceData } from "@/lib/filterPerformanceData";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { fetchPerfData } from "@/lib/fetchPerfData";
 import { getMetricSeries } from "@/lib/dataService";
 import { fetchMonthlySeasonality } from "@/lib/fetchMonthlySeasonality";
@@ -1754,6 +1755,8 @@ export default function PerfFamily() {
         ) : (
           <>
           <ColumnFilterBar cf={cfMain} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
+          {/* Windowed past 200 rows; short tables render as before. */}
+          <TableWindow count={renderItems.length} threshold={200} testId="performance-table-window">{(w) => (
           <table className="w-full text-xs" data-testid="performance-table">
             <thead className="sticky top-0 bg-card border-b border-border z-10">
               <tr>
@@ -1795,7 +1798,9 @@ export default function PerfFamily() {
               </tr>
             </thead>
             <tbody>
-              {renderItems.map((item: any, idx: number) => {
+              <SpacerRow height={w.padTop} colSpan={99} />
+              {renderItems.slice(w.start, w.end).map((item: any, k: number) => {
+                const idx = w.start + k;
                 if (item.type === "group") return (
                   <tr
                     key={`grp-${item.label}`}
@@ -1892,6 +1897,7 @@ export default function PerfFamily() {
                 </tr>
                 );
               })}
+              <SpacerRow height={w.padBottom} colSpan={99} />
               {displayRows.length === 0 && !isLoading && (
                 <tr>
                   <td colSpan={20} className="text-center py-8 text-muted-foreground">
@@ -1901,6 +1907,7 @@ export default function PerfFamily() {
               )}
             </tbody>
           </table>
+          )}</TableWindow>
           </>
         )}
       </div>

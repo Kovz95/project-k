@@ -20,7 +20,8 @@ import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
-import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
+import { parseRelMultOpts, parseMaStateOpts } from "./pairsScreenExtras";
+import { screenPairMaps } from "./pairsScreen";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
@@ -1681,7 +1682,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Pairs screening: compute quick pair stats for many pairs at once ──
   // POST /api/pairs-screen { tickers, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow,
-  //   relMult?: { metric, lookback, orient }, maState?: { source, maType, period, slopeLookback }, asOf?: "YYYY-MM-DD" }
+  //   relMult?: { metric, lookback, orient }, maState?: { source, maType, period, slopeLookback }, asOf?: "YYYY-MM-DD", splitAt? }
+  // A large group goes through client/src/lib/pairsScreenFetch.ts, one tile per call (splitAt).
   // asOf = as-of replay: every stat is computed on the date axis cut after that day.
   // relMult / maState are optional extras (server/pairsScreenExtras.ts).
   app.post("/api/pairs-screen", async (req, res) => {
@@ -1755,254 +1757,14 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       const validTickers = Array.from(tickerDataA.keys()).filter(t => tickerDataB.has(t));
-      const results: any[] = [];
-
-      // The full O(n²) screen with per-pair Engle-Granger runs for many
-      // seconds on large universes — yield to the event loop periodically so
-      // the server keeps serving other requests while it computes.
-      let processedPairs = 0;
-
-      for (let i = 0; i < validTickers.length; i++) {
-        for (let j = i + 1; j < validTickers.length; j++) {
-          if (++processedPairs % 25 === 0) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-          }
-          let tA = validTickers[i];
-          let tB = validTickers[j];
-          // Relative multiple first: with orient "cheapFirst" the pair is
-          // flipped so A is the relatively cheap leg, and every stat below is
-          // computed in that displayed orientation.
-          let rel = relMult && relData.has(tA) && relData.has(tB)
-            ? relMultipleZ(relData.get(tA)!, relData.get(tB)!, nDates, relMult.lookback)
-            : null;
-          if (rel && relMult!.orient === "cheapFirst" && rel.z > 0) {
-            [tA, tB] = [tB, tA];
-            rel = { ...rel, z: -rel.z, ratio: 1 / rel.ratio, pctile: 100 - rel.pctile, series: rel.series.map((v) => 1 / v) };
-          }
-          const mapA = tickerDataA.get(tA)!;
-          const mapB = tickerDataB.get(tB)!;
-
-          // Align on dates where both have values
-          const valsA: number[] = [];
-          const valsB: number[] = [];
-          for (let k = 0; k < nDates; k++) {
-            const a = mapA.get(k);
-            const b = mapB.get(k);
-            if (a !== undefined && b !== undefined && a > 0 && b > 0) {
-              valsA.push(a);
-              valsB.push(b);
-            }
-          }
-          const nPts = valsA.length;
-          if (nPts < Math.max(zWindow, 10)) continue;
-
-          // ── Ratio & Log Ratio ──
-          const lastRatio = valsA[nPts - 1] / valsB[nPts - 1];
-          const logA: number[] = valsA.map(v => Math.log(v));
-          const logB: number[] = valsB.map(v => Math.log(v));
-          const logRatioArr: number[] = [];
-          for (let k = 0; k < nPts; k++) logRatioArr.push(logA[k] - logB[k]);
-          const lastLogRatio = logRatioArr[nPts - 1];
-
-          // ── Raw Z-Score (rolling z of log ratio) ──
-          let rawZ = 0;
-          if (nPts >= zWindow) {
-            let sum = 0, sumSq = 0;
-            for (let k = nPts - zWindow; k < nPts; k++) {
-              sum += logRatioArr[k];
-              sumSq += logRatioArr[k] ** 2;
-            }
-            const mean = sum / zWindow;
-            const variance = sumSq / zWindow - mean ** 2;
-            const std = Math.sqrt(Math.max(0, variance));
-            rawZ = std === 0 ? 0 : (lastLogRatio - mean) / std;
-          }
-
-          // ── Spread Z (dual-window: rolling beta on log prices + z-score) ──
-          let lastSpreadZ: number | null = null;
-          if (nPts >= betaLookback + spreadZWindow) {
-            const rollingSpread: number[] = [];
-            for (let k = betaLookback - 1; k < nPts; k++) {
-              let sX = 0, sY = 0, sXY = 0, sXX = 0;
-              for (let m = k - betaLookback + 1; m <= k; m++) {
-                sX += logB[m]; sY += logA[m];
-                sXY += logB[m] * logA[m]; sXX += logB[m] * logB[m];
-              }
-              const mX = sX / betaLookback;
-              const mY = sY / betaLookback;
-              const dXX = sXX - betaLookback * mX * mX;
-              const dXY = sXY - betaLookback * mX * mY;
-              const b = dXX === 0 ? 1 : dXY / dXX;
-              rollingSpread.push(logA[k] - b * logB[k]);
-            }
-            if (rollingSpread.length >= spreadZWindow) {
-              const end = rollingSpread.length;
-              let sum = 0, sumSq = 0;
-              for (let k = end - spreadZWindow; k < end; k++) {
-                sum += rollingSpread[k];
-                sumSq += rollingSpread[k] ** 2;
-              }
-              const mean = sum / spreadZWindow;
-              const variance = sumSq / spreadZWindow - mean ** 2;
-              const std = Math.sqrt(Math.max(0, variance));
-              lastSpreadZ = std === 0 ? 0 : (rollingSpread[end - 1] - mean) / std;
-            }
-          }
-
-          // ── OLS Residual Z (rolling OLS with intercept) ──
-          let lastOlsResidZ: number | null = null;
-          if (nPts >= olsResidWindow) {
-            const k = nPts - 1; // compute for last point
-            let sX = 0, sY = 0, sXY = 0, sXX = 0;
-            for (let m = k - olsResidWindow + 1; m <= k; m++) {
-              sX += logB[m]; sY += logA[m];
-              sXY += logB[m] * logA[m]; sXX += logB[m] * logB[m];
-            }
-            const n = olsResidWindow;
-            const mX = sX / n;
-            const mY = sY / n;
-            const dXX = sXX - n * mX * mX;
-            const dXY = sXY - n * mX * mY;
-            const beta = dXX === 0 ? 1 : dXY / dXX;
-            const alpha = mY - beta * mX;
-            // Compute residual std within window
-            let sumResidSq = 0;
-            for (let m = k - olsResidWindow + 1; m <= k; m++) {
-              const resid = logA[m] - (alpha + beta * logB[m]);
-              sumResidSq += resid * resid;
-            }
-            const residStd = Math.sqrt(sumResidSq / n);
-            const currentResid = logA[k] - (alpha + beta * logB[k]);
-            lastOlsResidZ = residStd === 0 ? 0 : currentResid / residStd;
-          }
-
-          // ── Correlation, Rolling Beta, Rolling R² (of log returns) ──
-          const retA: number[] = [];
-          const retB: number[] = [];
-          for (let k = 1; k < nPts; k++) {
-            retA.push(Math.log(valsA[k] / valsA[k - 1]));
-            retB.push(Math.log(valsB[k] / valsB[k - 1]));
-          }
-          let corr = 0, lastBeta: number | null = null, lastR2: number | null = null;
-          if (retA.length >= zWindow) {
-            const rA = retA.slice(-zWindow);
-            const rB = retB.slice(-zWindow);
-            const mA = rA.reduce((s, v) => s + v, 0) / rA.length;
-            const mB = rB.reduce((s, v) => s + v, 0) / rB.length;
-            let covAB = 0, varAA = 0, varBB = 0;
-            for (let k = 0; k < rA.length; k++) {
-              const da = rA[k] - mA;
-              const db = rB[k] - mB;
-              covAB += da * db;
-              varAA += da * da;
-              varBB += db * db;
-            }
-            const denom = Math.sqrt(varAA * varBB);
-            corr = denom === 0 ? 0 : covAB / denom;
-            // Beta & R² from same window
-            const ssXX = varBB; // sum of (rB - mean)^2
-            const ssXY = covAB;
-            const ssYY = varAA;
-            lastBeta = ssXX === 0 ? 0 : ssXY / ssXX;
-            lastR2 = (ssXX === 0 || ssYY === 0) ? 0 : (ssXY * ssXY) / (ssXX * ssYY);
-          }
-
-          // ── Beta-Adjusted Spread (full-sample OLS: log(A) = alpha + hedgeRatio * log(B)) ──
-          let lastBetaAdjSpread: number | null = null;
-          if (nPts >= 10) {
-            let sX = 0, sY = 0, sXY = 0, sXX = 0;
-            for (let k = 0; k < nPts; k++) {
-              sX += logB[k]; sY += logA[k];
-              sXY += logB[k] * logA[k]; sXX += logB[k] * logB[k];
-            }
-            const mX = sX / nPts;
-            const mY = sY / nPts;
-            const dXX = sXX - nPts * mX * mX;
-            const dXY = sXY - nPts * mX * mY;
-            const hedgeRatio = dXX === 0 ? 1 : dXY / dXX;
-            const alpha = mY - hedgeRatio * mX;
-            lastBetaAdjSpread = logA[nPts - 1] - hedgeRatio * logB[nPts - 1] - alpha;
-          }
-
-          // ── Half-life (from log ratio mean-reversion) ──
-          let halfLife = NaN;
-          if (nPts >= zWindow) {
-            const windowLR = logRatioArr.slice(-zWindow);
-            const meanLR = windowLR.reduce((s, v) => s + v, 0) / windowLR.length;
-            const spreadArr = logRatioArr.map(v => v - meanLR);
-            let sumX = 0, sumY = 0, sumXX = 0, sumXY = 0, n2 = 0;
-            for (let k = 1; k < spreadArr.length; k++) {
-              const x = spreadArr[k - 1];
-              const y = spreadArr[k] - spreadArr[k - 1];
-              sumX += x; sumY += y; sumXX += x * x; sumXY += x * y; n2++;
-            }
-            const b = (n2 * sumXY - sumX * sumY) / (n2 * sumXX - sumX * sumX);
-            if (b < 0) halfLife = -Math.log(2) / b;
-          }
-
-          const r4 = (v: number) => Math.round(v * 10000) / 10000;
-
-          // ── MA slope state on the screen ratio or the relative multiple ratio ──
-          let ma = null as ReturnType<typeof maSlopeState>;
-          if (maState) {
-            const src = maState.source === "rel"
-              ? rel?.series ?? null
-              : valsA.map((v, k) => v / valsB[k]);
-            if (src) ma = maSlopeState(src, maState);
-          }
-
-          // ── Engle-Granger cointegration test on full sample ──
-          // Adds: adfPValue (lower = more cointegrated), ouHalfLife (days, on residuals),
-          // hurstH (<0.5 mean-reverting), isCointegrated (adfPValue < 0.05).
-          let adfPValue: number | null = null;
-          let ouHalfLifeDays: number | null = null;
-          let hurstH: number | null = null;
-          let isCointegrated = false;
-          if (nPts >= 60) {
-            const eg = engleGranger(logA, logB);
-            adfPValue = Math.round(eg.adfPValue * 10000) / 10000;
-            ouHalfLifeDays = isNaN(eg.ouHalfLife) || eg.ouHalfLife <= 0 || eg.ouHalfLife > 9999
-              ? null
-              : Math.round(eg.ouHalfLife * 10) / 10;
-            hurstH = Math.round(eg.hurstH * 1000) / 1000;
-            isCointegrated = eg.isCointegrated;
-          }
-
-          results.push({
-            tickerA: tA,
-            tickerB: tB,
-            ratio: r4(lastRatio),
-            logRatio: r4(lastLogRatio),
-            rawZ: r4(rawZ),
-            spreadZ: lastSpreadZ !== null ? r4(lastSpreadZ) : null,
-            olsResidZ: lastOlsResidZ !== null ? r4(lastOlsResidZ) : null,
-            correlation: r4(corr),
-            rollingBeta: lastBeta !== null ? r4(lastBeta) : null,
-            rollingR2: lastR2 !== null ? r4(lastR2) : null,
-            betaAdjSpread: lastBetaAdjSpread !== null ? r4(lastBetaAdjSpread) : null,
-            halfLife: isNaN(halfLife) || halfLife < 0 || halfLife > 9999 ? null : Math.round(halfLife * 10) / 10,
-            adfPValue,
-            ouHalfLife: ouHalfLifeDays,
-            hurstH,
-            isCointegrated,
-            dataPoints: nPts,
-            ...(relMult ? {
-              relZ: rel ? r4(rel.z) : null,
-              relRatio: rel ? r4(rel.ratio) : null,
-              relPctile: rel ? Math.round(rel.pctile * 10) / 10 : null,
-              relN: rel ? rel.n : null,
-            } : {}),
-            ...(maState ? {
-              maSlope: ma?.maSlope ?? null,
-              maCurv: ma?.maCurv ?? null,
-              maSlopeDir: ma?.maSlopeDir ?? null,
-              maSlopeBarsAgo: ma?.maSlopeBarsAgo ?? null,
-              maCurvDir: ma?.maCurvDir ?? null,
-              maCurvBarsAgo: ma?.maCurvBarsAgo ?? null,
-            } : {}),
-          });
-        }
-      }
+      // A tile of a large group: `splitAt` marks where the first block of `tickers`
+      // ends, and only pairs across the two blocks are scored.
+      const splitAt = Number.isInteger(req.body.splitAt) ? req.body.splitAt as number : 0;
+      const blockA = splitAt > 0 ? new Set((tickers as string[]).slice(0, splitAt).map((t) => t.toUpperCase())) : null;
+      const results = await screenPairMaps({
+        validTickers, tickerDataA, tickerDataB, relData, nDates, blockA,
+        zWindow, betaLookback, spreadZWindow, olsResidWindow, relMult, maState,
+      });
 
       res.json({ results, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, relMult, maState, asOf, asOfDate: asOf ? dates[nDates - 1] ?? null : null });
     } catch (e: any) {
@@ -2647,92 +2409,19 @@ export async function registerRoutes(server: Server, app: Express) {
   }
 
   // ── Live quotes (Yahoo Finance proxy) ──
-  // Uses Yahoo's free chart endpoint (no auth/key needed). Returns last price
-  // and previous close for a batch of symbols. ~15-min delayed during market hours.
+  // Yahoo's free spark and chart endpoints (no auth/key needed), see
+  // server/liveQuotes.ts. Returns last price and previous close for a batch of
+  // symbols. ~15-min delayed during market hours.
   app.post("/api/quotes/live", express.json(), async (req, res) => {
     const symbols: string[] = Array.isArray(req.body?.symbols) ? req.body.symbols : [];
     if (!symbols.length) return res.status(400).json({ error: "symbols array required" });
 
-    interface Quote {
-      symbol: string;
-      last: number | null;
-      previousClose: number | null;
-      regularMarketTime: number | null; // unix seconds
-      currency: string | null;
-      marketState: string | null;
-      error?: string;
-    }
-
-    // Yahoo allows comma-separated symbols on the v7 quote endpoint, but it now
-    // requires a crumb. The chart endpoint (1 symbol per call) is auth-free and
-    // reliable. We parallelise with limited concurrency.
-    async function fetchQuote(sym: string, yahooSym: string): Promise<Quote> {
-      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1d&range=5d`;
-      try {
-        const r = await fetch(url, {
-          headers: {
-            // Yahoo sometimes 401s without a UA
-            "User-Agent": "Mozilla/5.0 (compatible; reit-viz/1.0)",
-            "Accept": "application/json",
-          },
-        });
-        if (!r.ok) {
-          return { symbol: sym, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: `HTTP ${r.status}` };
-        }
-        const j: any = await r.json();
-        const result = j?.chart?.result?.[0];
-        if (!result) {
-          return { symbol: sym, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: "no result" };
-        }
-        const meta = result.meta || {};
-        const last = typeof meta.regularMarketPrice === "number" ? meta.regularMarketPrice : null;
-        // Derive previous close from the daily closes array. The last entry is
-        // today (or the most-recent trading day); the entry before it is the
-        // true previous close. Falls back to meta if the array is unavailable.
-        const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close || [];
-        const validCloses = closes.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-        let previousClose: number | null = null;
-        if (validCloses.length >= 2) {
-          previousClose = validCloses[validCloses.length - 2];
-        } else if (typeof meta.chartPreviousClose === "number") {
-          previousClose = meta.chartPreviousClose;
-        } else if (typeof meta.previousClose === "number") {
-          previousClose = meta.previousClose;
-        }
-        return {
-          symbol: sym,
-          last,
-          previousClose,
-          regularMarketTime: typeof meta.regularMarketTime === "number" ? meta.regularMarketTime : null,
-          currency: meta.currency || null,
-          marketState: meta.marketState || null,
-        };
-      } catch (e: any) {
-        return { symbol: sym, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: e?.message || "fetch failed" };
-      }
-    }
-    async function fetchOne(sym: string): Promise<Quote> {
-      // A regional listing (HSBA-GB) needs Yahoo's venue suffix, and some countries
-      // have two venues. Anything else: dots to dashes (BRK.B = BRK-B on Yahoo).
-      const listing = /-[A-Z]{2}$/.test(resolvePriceSymbol(sym));
-      const tries = listing ? yahooSymbolCandidates(sym) : [sym.replace(/\./g, "-")];
-      let q = await fetchQuote(sym, tries[0] ?? sym);
-      for (let k = 1; k < tries.length && q.error; k++) q = await fetchQuote(sym, tries[k]);
-      return q;
-    }
-
-    // Limit concurrency to avoid Yahoo throttling
-    const CONCURRENCY = 8;
-    const out: Quote[] = new Array(symbols.length);
-    let cursor = 0;
-    async function worker() {
-      while (true) {
-        const i = cursor++;
-        if (i >= symbols.length) return;
-        out[i] = await fetchOne(symbols[i]);
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, symbols.length) }, () => worker()));
+    // A regional listing (HSBA-GB) needs Yahoo's venue suffix, and some countries
+    // have two venues. Anything else: dots to dashes (BRK.B = BRK-B on Yahoo).
+    const candidates = (sym: string) =>
+      /-[A-Z]{2}$/.test(resolvePriceSymbol(sym)) ? yahooSymbolCandidates(sym) : [sym.replace(/\./g, "-")];
+    const { fetchLiveQuotes } = await import("./liveQuotes");
+    const out = await fetchLiveQuotes(symbols, candidates);
 
     res.json({ quotes: out, fetchedAt: new Date().toISOString() });
   });

@@ -15,7 +15,8 @@ import { useQuery } from "@tanstack/react-query";
 import { getTickers, isPercentMetric, type TickerMeta, type TimeValue } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope, type SerializedGroupScope } from "@/lib/useGroupScope";
-import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { inSelection, scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { useBasketOutsiders } from "@/lib/basketMembers";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { SourceToggle } from "@/components/SourceToggle";
 import { CanvasMatrix } from "@/components/CanvasMatrix";
@@ -47,7 +48,7 @@ import {
   rebalanceIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval, FREQUENCIES, FREQ_LABEL, freqCal, horizonLabel,
   RUNG_ORDER, LADDER_RULES, DEFAULT_LADDER, sortRungs, ladderLabel, combineRungs, type LadderCfg, type LadderRule,
   combineValidateRungs, hourlyEndIdxFor, alignmentBuckets, ALIGN_BUCKETS, type AlignBucketResult,
-  rungSpecs, ladderPresetLabel, classicPresets, PRESET_SHORT,
+  rungSpecs, ladderPresetLabel, classicPresets, PRESET_SHORT, deriveResult, triangleCensusBits, stitchTile, LARGE_RUN_LEGS, type DerivedCore, type Panel,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
   COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
@@ -57,6 +58,9 @@ import {
 import { useClassTaxonomy, visibleClassKey, type ClassKey } from "@/lib/classLevels";
 import { PairLevelValidation } from "@/components/pairRank/PairLevelValidation";
 import { loadPairSeries, sessionCloses, fmtAxisKey, hourlyBasisOk, HOURLY_BASIS_NOTE } from "@/lib/pairRankSeries";
+import { startBulkLoad, legSeries, RunCancelled, type BulkLoad } from "@/lib/pairRankBulk";
+import { loadBars } from "@/lib/yahooBars";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairRankTriangle";
 import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
@@ -69,10 +73,11 @@ import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, 
 
 // ─── Constants / types ──────────────────────────────────────────────────────
 
-/** Past this many legs a run skips the per-pair text, which would dwarf the scores. */
-const LEAN_RUN_LEGS = 300;
-/** Past this the triangle census (N³) would stall the page, so Logic says so instead. */
-const TRIANGLE_LEGS = 400;
+/** Past this many legs a run skips the per-pair text, which would dwarf the scores,
+ *  scores in tiles, and works its results out on a worker. */
+const LEAN_RUN_LEGS = LARGE_RUN_LEGS;
+/** Legs per block. A tile job carries two blocks, so it stays a few MB at any run size. */
+const TILE_LEGS = 64;
 /** Past this the matrix draws on a canvas. */
 const MATRIX_TABLE_LEGS = 120;
 const NO_CENSUS: TriangleCensus = { triples: 0, decided: 0, cyclic: 0, consistency: 1, top: [] };
@@ -145,6 +150,9 @@ const DEFAULT_CFG: PairRankConfig = {
 };
 const PAIRING_LEVELS = GROUP_LEVELS.filter((g) => g.value !== "none") as Array<{ value: ClassKey; label: string }>;
 
+type NumList = number[] | Float32Array;
+const asF32 = (a: NumList): Float32Array => (a instanceof Float32Array ? a : Float32Array.from(a));
+
 interface RunResult {
   legs: string[];
   n: number;
@@ -152,11 +160,12 @@ interface RunResult {
   pairing?: Pairing;
   groups?: PairGroup[];
   skipped?: { small: string[]; unclassified: string[] };
-  s: number[];
-  conf: number[];
-  parts?: number[];
+  /** Typed on a large run, which is never persisted. */
+  s: NumList;
+  conf: NumList;
+  parts?: NumList;
   whys?: string[];
-  bars: number[];
+  bars: number[] | Uint16Array;
   specs: JudgeSpec[];
   presetId: string;
   presetLabel: string;
@@ -165,9 +174,9 @@ interface RunResult {
   /** Top-down ladder run (plan L1): the rungs (top first) and how they combined; `freq` is then the top rung. */
   ladder?: LadderCfg;
   /** Per-rung verdict matrices (n×n, row-major like `s`/`conf`), top rung first. Dropped on slimmed (n > 90) results. */
-  rungs?: Array<{ freq: Frequency; s: number[]; conf: number[]; /** Per-pair judge text for this rung (plan L2 detail stack). */ whys?: string[] }>;
+  rungs?: Array<{ freq: Frequency; s: NumList; conf: NumList; /** Per-pair judge text for this rung (plan L2 detail stack). */ whys?: string[] }>;
   /** n×n: rungs agreeing with the top rung per pair (0 = top undecided). */
-  align?: number[];
+  align?: ArrayLike<number>;
   /** Forming W/M bar was included. */
   partial?: boolean;
   /** Absent on older results = ratio. */
@@ -293,11 +302,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (!scopeRestored.current) { scopeRestored.current = true; group.hydrate(savedScope); return; }
     setSavedScope(group.serialize());
   }, [group.serialize]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A selected basket's names outside the workbook run price-only on either source.
+  const basketOutside = useBasketOutsiders(basketScope.members, (tickersMetaAll ?? []) as ScopeRow[], group.pool);
   const groupRows = useMemo(() => {
-    if (!global) return [];
+    const outside = inSelection(basketOutside, group.selection).map((m) => ({ label: scopeLabel(m), row: m }));
+    if (!global) return outside;
     const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
-    return group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m }));
-  }, [global, group.members, basketScope.members, basketScope.inScope]);
+    return [...group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m })), ...outside];
+  }, [global, group.members, group.selection, basketOutside, basketScope.members, basketScope.inScope]);
   const metaMap = useMemo(() => {
     const m = new Map<string, any>((tickersMetaAll ?? []).map((x) => [x.ticker, x]));
     for (const g of groupRows) if (!m.has(g.label)) m.set(g.label, g.row);
@@ -308,7 +320,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [addText, setAddText] = useState("");
   const legsAll = useMemo(() => {
     const removed = new Set(legEdits.removed);
-    const picked = global ? groupRows.map((g) => g.label) : filtered.map((t) => t.ticker);
+    const picked = global ? groupRows.map((g) => g.label) : [...filtered.map((t) => t.ticker), ...groupRows.map((g) => g.label)];
     return uniq([...picked, ...legEdits.extras]).filter((t) => !removed.has(t)).sort();
   }, [filtered, legEdits, global, groupRows]);
 
@@ -434,41 +446,40 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // ── Derived: matrix → order → stats → residual ───────────────────────────
   const matrix: VerdictMatrix | null = useMemo(() => {
     if (!result) return null;
-    const raw: VerdictMatrix = { n: result.n, s: Float32Array.from(result.s), conf: Float32Array.from(result.conf) };
+    const raw: VerdictMatrix = { n: result.n, s: asF32(result.s), conf: asF32(result.conf) };
     return applyOverrides(raw, result.legs, overrides);
   }, [result, overrides]);
-  const derived = useMemo(() => {
-    if (!result || !matrix) return null;
-    // Within-group run: aggregate per group (Copeland's n−1 and the Bradley–Terry
-    // fit are per tournament); the display order is groups in label order with
-    // names ranked inside each. Cross-group cells carry conf 0 so the census,
-    // conflicts and calls below only ever see intra-group pairs.
-    const grouped = result.groups ? aggregateGrouped(matrix, result.groups, result.legs, cfg.aggregation, cfg.tau, effConfMin) : null;
-    const scores = grouped ? grouped.scores : aggregate(matrix, cfg.aggregation, cfg.tau, effConfMin);
-    const order = grouped ? grouped.order : orderByScore(scores, result.legs);
-    const stats = nameStats(matrix, order, cfg.tau, effConfMin, scores);
-    const census = matrix.n <= TRIANGLE_LEGS ? triangleCensus(matrix, cfg.tau, effConfMin, 300) : NO_CENSUS;
-    const conflicts = orderConflicts(matrix, order, cfg.tau, effConfMin, 500);
-    const calls = strongestCalls(matrix, cfg.tau, effConfMin, 400);
-    const rank = new Array<number>(result.n); order.forEach((idx, r) => { rank[idx] = r + 1; });
-    /** Rank shown in the table: within the name's group in within mode, else the global rank. */
-    const groupRank = grouped ? grouped.groupRank : rank;
-    const groupOfIdx = new Array<string>(result.n).fill("");
-    const groupInfo = result.groups?.map((g) => {
-      g.idx.forEach((i) => { groupOfIdx[i] = g.label; });
-      const c = g.idx.length <= TRIANGLE_LEGS ? triangleCensus(subMatrix(matrix, g.idx), cfg.tau, effConfMin, 1) : NO_CENSUS;
-      return { label: g.label, size: g.idx.length, pairs: pairCount(g.idx.length), consistency: c.consistency, cyclic: c.cyclic, decided: c.decided };
-    }) ?? null;
-    let neutralPairs = 0, decidedPairs = 0;
-    for (let i = 0; i < result.n; i++) for (let j = i + 1; j < result.n; j++) {
-      if (groupOfIdx[i] !== groupOfIdx[j]) continue; // not a scored pair
-      if (matrix.conf[i * result.n + j] >= effConfMin && Math.abs(matrix.s[i * result.n + j]) >= cfg.tau) decidedPairs++; else neutralPairs++;
-    }
-    return {
-      scores, order, stats, census, conflicts, calls, rank, groupRank, groupOfIdx, groupInfo, neutralPairs, decidedPairs,
-      pct: grouped ? grouped.pct : null, pooledOrder: grouped ? grouped.pooledOrder : order, pooledRank: grouped ? grouped.pooledRank : rank,
+  const largeResult = !!result && result.n > LEAN_RUN_LEGS;
+  const smallDerived = useMemo(() => {
+    if (!result || !matrix || largeResult) return null;
+    const core = deriveResult(matrix, result.groups, result.legs, cfg.aggregation, cfg.tau, effConfMin, (m) => triangleCensus(m, cfg.tau, effConfMin, 1));
+    return { ...core, census: triangleCensus(matrix, cfg.tau, effConfMin, 300) };
+  }, [result, matrix, largeResult, cfg.aggregation, cfg.tau, effConfMin]);
+  // A large run works this out on a worker: ranks first, then the census.
+  const [largeDerived, setLargeDerived] = useState<(DerivedCore & { census: TriangleCensus }) | null>(null);
+  /** Census share done, 0 to 1; null when not running. */
+  const [censusProgress, setCensusProgress] = useState<number | null>(null);
+  const [censusError, setCensusError] = useState<string | null>(null);
+  const pendingSnapshot = useRef<((core: DerivedCore) => void) | null>(null);
+  useEffect(() => {
+    setLargeDerived(null); setCensusProgress(null); setCensusError(null);
+    if (!result || !matrix || !largeResult) return;
+    const worker = new Worker(new URL("../workers/pairRankDerive.worker.ts", import.meta.url), { type: "module" });
+    worker.onerror = (e) => { setCensusProgress(null); setCensusError(e.message || "Worker failed."); };
+    worker.onmessage = (e: MessageEvent) => {
+      const msg = e.data;
+      if (msg.type === "derived") {
+        setLargeDerived({ ...msg.core, census: NO_CENSUS });
+        setCensusProgress(0);
+        pendingSnapshot.current?.(msg.core); pendingSnapshot.current = null;
+      } else if (msg.type === "censusProgress") setCensusProgress(msg.fraction);
+      else if (msg.type === "census") { setLargeDerived((d) => (d ? { ...d, census: msg.census } : d)); setCensusProgress(null); worker.terminate(); }
+      else if (msg.type === "error") { setCensusProgress(null); setCensusError(msg.error); worker.terminate(); }
     };
-  }, [result, matrix, cfg.aggregation, cfg.tau, effConfMin]);
+    worker.postMessage({ type: "derive", n: matrix.n, s: matrix.s, conf: matrix.conf, groups: result.groups, legs: result.legs, aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin });
+    return () => worker.terminate();
+  }, [result, matrix, largeResult, cfg.aggregation, cfg.tau, effConfMin]);
+  const derived = largeResult ? largeDerived : smallDerived;
   /** Within-group result shown as the pooled individual ranking (by within-group percentile). */
   const pooled = !!result?.groups && cfg.rankView === "pooled";
   // All-pairs result + "rank columns by <level>": in-scope rank 1..N PLUS each
@@ -485,7 +496,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const sizeOf = new Map<string, number>();
     const info = part.groups.map((g) => {
       g.idx.forEach((i) => { labelOf[i] = g.label; }); sizeOf.set(g.label, g.idx.length);
-      const c = g.idx.length <= TRIANGLE_LEGS ? triangleCensus(subMatrix(matrix, g.idx), cfg.tau, floor, 1) : NO_CENSUS;
+      const sub = subMatrix(matrix, g.idx);
+      const c = g.idx.length <= LEAN_RUN_LEGS ? triangleCensus(sub, cfg.tau, floor, 1) : triangleCensusBits(sub, cfg.tau, floor, 1);
       return { label: g.label, size: g.idx.length, pairs: pairCount(g.idx.length), consistency: c.consistency, cyclic: c.cyclic, decided: c.decided };
     });
     return { ...ga, labelOf, sizeOf, info, groups: part.groups, skipped: part.skipped };
@@ -524,7 +536,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (!result || !result.rungs || !result.align) return null;
     const n = result.n;
     const rank = result.rungs.map((rg) => {
-      const m: VerdictMatrix = { n, s: Float32Array.from(rg.s), conf: Float32Array.from(rg.conf) };
+      const m: VerdictMatrix = { n, s: asF32(rg.s), conf: asF32(rg.conf) };
       if (result.groups) {
         const ga = aggregateGrouped(m, result.groups, result.legs, cfg.aggregation, cfg.tau, effConfMin);
         return pooled ? ga.pooledRank : ga.groupRank;
@@ -573,11 +585,37 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // ── Run ──────────────────────────────────────────────────────────────────
   // Judges with their own series: one closes map per distinct (metric, mode), cached across runs.
   const extraClosesRef = useRef<Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>>(new Map());
+  // Read inside loadCloses, which must stay stable for the callbacks that hold it.
+  const globalRef = useRef(global); globalRef.current = global;
+  const workbookLegsRef = useRef(workbookLegs); workbookLegsRef.current = workbookLegs;
+  /** A bulk run's panels: legs stay typed here and reach the charts one at a time. */
+  const bulkPanelsRef = useRef<{ panels: Panel[]; at: Map<string, [number, number]>; log: boolean } | null>(null);
   const judgeSeries = useMemo(() => distinctJudgeSeries(effLadder ? effLadder.rungs.flatMap((f) => rungSpecs(effLadder, f, activeSpecs)) : activeSpecs), [activeSpecs, effLadder]);
   const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void, mode: BasisMode = "ratio", cache: Map<string, TimeValue[]> = closesRef.current, freq: Frequency = "daily") => {
     const map = new Map<string, TimeValue[]>();
     const cacheKey = `${basis}|${mode}|${freq}`;
     let idx = 0, done = 0;
+    // A Global group's price-only legs come in bulk, not one request each.
+    const sameCache = cacheKey === (cache as any).__basis;
+    const bulk = globalRef.current && basis === "close" && freq === "daily"
+      ? syms.filter((s) => !workbookLegsRef.current.has(s) && !(sameCache && cache.has(s))) : [];
+    if (bulk.length) {
+      const byId = new Map(bulk.map((s) => [s.toUpperCase(), s]));
+      await loadBars(bulk, {
+        fields: ["adjCloses"], isCancelled: () => cancelRef.current,
+        onChunk: (rows) => {
+          for (const [sym, row] of Object.entries(rows)) {
+            const leg = byId.get(sym.toUpperCase());
+            if (!leg || !row.adjCloses) continue;
+            const pts: TimeValue[] = [];
+            for (let i = 0; i < row.dates.length; i++) { const v = row.adjCloses[i]; if (Number.isFinite(v) && (mode === "spread" || v > 0)) pts.push({ time: row.dates[i], value: v }); }
+            map.set(leg, pts);
+          }
+        },
+      });
+      done = bulk.length; onProgress(done);
+      syms = syms.filter((s) => !byId.has(s.toUpperCase()));
+    }
     const worker = async () => {
       for (;;) {
         const i = idx++;
@@ -616,6 +654,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (priceOnlyLegs > 0 && priceGate) { setNote(priceGate); return; }
     setBusy(true); cancelRef.current = false; setNote(null);
     const t0 = performance.now();
+    let bulk: BulkLoad | null = null;
+    let pool: ReturnType<typeof createSweepPool> | null = null;
     try {
       // Rungs to score (top first). Single mode = one rung. The daily feed serves D / W / M
       // (W / M collapse inside the kernel); the H rung reads 60m bars.
@@ -625,9 +665,19 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       setProgress({ phase: "load", done: 0, total: loadTotal });
       if (needHourly && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
       let loaded = 0;
-      const closesD = needsDaily ? await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }), effBasisMode, closesRef.current, "daily") : null;
-      if (needsDaily) loaded += legs.length;
+      // A big Global group loads on a worker and stays in typed arrays.
+      const bulkLegs = global && needsDaily && cfg.basis === "close" && legs.length > LEAN_RUN_LEGS ? legs.filter((l) => !workbookLegs.has(l)) : [];
+      const dailyLegs = bulkLegs.length ? legs.filter((l) => workbookLegs.has(l)) : legs;
+      const closesD = needsDaily ? await loadCloses(dailyLegs, cfg.basis, (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }), effBasisMode, closesRef.current, "daily") : null;
+      if (needsDaily) loaded += dailyLegs.length;
       if (cancelRef.current) { setNote("Cancelled."); return; }
+      if (bulkLegs.length) {
+        bulk = await startBulkLoad({
+          ids: bulkLegs, given: closesD!, log: effBasisMode !== "spread", isCancelled: () => cancelRef.current,
+          onProgress: (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }),
+        });
+        loaded += bulkLegs.length;
+      }
       // Single hourly mode keeps the 60m closes in closesRef (the charts show session closes); a ladder keeps them aside.
       const closesH = needHourly ? await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }), effBasisMode, needsDaily ? hourlyClosesRef.current : closesRef.current, "hourly") : null;
       if (needHourly) loaded += legs.length;
@@ -635,9 +685,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const closes = closesD ?? closesH!;
       const extraCloses = await loadJudgeSeries(legs, (done) => setProgress({ phase: "load", done: loaded + done, total: loadTotal }), 0);
       if (cancelRef.current) { setNote("Cancelled."); return; }
-      const hasBars = (l: string) => (!closesD || (closesD.get(l)?.length ?? 0) >= cfg.minBars) && (!closesH || (closesH.get(l)?.length ?? 0) >= cfg.minBars);
+      const dailyBars = (l: string) => (bulk ? bulk.counts.get(l) ?? 0 : closesD?.get(l)?.length ?? 0);
+      const hasBars = (l: string) => (!closesD || dailyBars(l) >= cfg.minBars) && (!closesH || (closesH.get(l)?.length ?? 0) >= cfg.minBars);
       const withHistory = legs.filter(hasBars);
-      const dropped = legs.filter((l) => !withHistory.includes(l));
+      const historyOk = new Set(withHistory);
+      const dropped = legs.filter((l) => !historyOk.has(l));
       // Groups: one tournament per group. All-pairs mode is the single group
       // covering every leg — same code path, identical result to the old one.
       // Within mode re-partitions AFTER the history filter (a dropped name must
@@ -661,9 +713,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const specsFor = (f: Frequency) => rungSpecs(effLadder, f, activeSpecs);
       const specs = specsFor(rungs[0]);
       const extra = rungs.flatMap(specsFor).some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
-      const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      const scorers = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      pool = scorers;
       // One sub-panel per group PER FEED; jobs are per-group × per-rung pair ranges sized so the pool stays busy.
-      const panelsD = closesD ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesD, effBasisMode !== "spread")) : null;
+      const panelsD = bulk
+        ? await bulk.panels(groups.map((g) => g.idx.map((i) => usable[i])))
+        : closesD ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesD, effBasisMode !== "spread")) : null;
+      if (bulk && panelsD) {
+        const at = new Map<string, [number, number]>();
+        panelsD.forEach((pn, gi) => pn.legs.forEach((l, row) => at.set(l, [gi, row])));
+        bulkPanelsRef.current = { panels: panelsD, at, log: effBasisMode !== "spread" };
+      } else bulkPanelsRef.current = null;
       const panelsH = closesH ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesH, effBasisMode !== "spread")) : null;
       const panelFor = (f: Frequency, gi: number) => (f === "hourly" ? panelsH! : panelsD!)[gi];
       // Judges with their own series: extra panels per group, aligned to that feed's dates (carried forward on the hourly axis).
@@ -671,14 +731,34 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const extraH = panelsH && extraCloses.size ? groups.map((g, gi) => extraPanelsFor(g.idx.map((i) => usable[i]), panelsH[gi].dates, extraCloses)) : null;
       const extraFor = (f: Frequency, gi: number) => (f === "hourly" ? extraH : extraD)?.[gi];
       const R = rungs.length;
+      const rangeOf = (block: number, size: number) => Array.from({ length: Math.min(TILE_LEGS, size - block * TILE_LEGS) }, (_, k) => block * TILE_LEGS + k);
       // A big run keeps scores only. rankMean still needs the per-judge parts.
       const lean = n > LEAN_RUN_LEGS;
       const leanFlags = lean ? { lite: true, keepParts: combineCfg.rule === "rankMean" } : {};
-      const chunkCount = Math.max(1, Math.min(P, Math.ceil((pool.size * 3) / R)));
+      const chunkCount = Math.max(1, Math.min(P, Math.ceil((scorers.size * 3) / R)));
       const per = Math.max(1, Math.ceil(P / chunkCount));
-      const jobs: Array<{ r: number; g: number; start: number; end: number }> = [];
-      rungs.forEach((_, r) => groups.forEach((g, gi) => { const Pg = pairCount(g.idx.length); for (let s = 0; s < Pg; s += per) jobs.push({ r, g: gi, start: s, end: Math.min(Pg, s + per) }); }));
+      const jobs: Array<{ r: number; g: number; start: number; end: number; a?: number; b?: number }> = [];
+      rungs.forEach((_, r) => groups.forEach((g, gi) => {
+        if (lean) {
+          // Tiles of two blocks: a job carries those legs, not the whole panel.
+          const blocks = Math.ceil(g.idx.length / TILE_LEGS);
+          for (let a = 0; a < blocks; a++) for (let b = a; b < blocks; b++) {
+            const nA = Math.min(TILE_LEGS, g.idx.length - a * TILE_LEGS), nB = Math.min(TILE_LEGS, g.idx.length - b * TILE_LEGS);
+            const pairs = a === b ? pairCount(nA) : nA * nB;
+            if (pairs > 0) jobs.push({ r, g: gi, start: 0, end: pairs, a, b });
+          }
+          return;
+        }
+        const Pg = pairCount(g.idx.length); for (let s = 0; s < Pg; s += per) jobs.push({ r, g: gi, start: s, end: Math.min(Pg, s + per) });
+      }));
       const chunksBy: ChunkResult[][][] = rungs.map(() => groups.map(() => []));
+      // A large run writes each tile straight into its N×N as it lands.
+      const leanOut = lean ? rungs.map((f) => ({
+        m: { n, s: new Float32Array(n * n), conf: new Float32Array(n * n) } as VerdictMatrix,
+        bars: new Uint16Array(pairCount(n)),
+        parts: (leanFlags as { keepParts?: boolean }).keepParts ? new Float32Array(pairCount(n) * specsFor(f).length) : new Float32Array(0),
+        whys: [] as string[],
+      })) : null;
       const today = todayStr();
       let next = 0, done = 0;
       setProgress({ phase: "score", done: 0, total: P * R });
@@ -687,18 +767,38 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           const job = jobs[next++];
           if (!job) return;
           const f = rungs[job.r]; const panel = panelFor(f, job.g);
-          const payload: ChunkPayload = { ...leanFlags, dates: panel.dates, series: panel.series, panels: extraFor(f, job.g), specs: specsFor(f), start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg };
-          const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
-          if (r) chunksBy[job.r][job.g].push(r);
+          const tiled = job.a !== undefined && job.b !== undefined;
+          const rowsA = tiled ? rangeOf(job.a!, groups[job.g].idx.length) : [];
+          const rowsB = tiled && job.a !== job.b ? rangeOf(job.b!, groups[job.g].idx.length) : [];
+          const rows = [...rowsA, ...rowsB];
+          const pick = (arrs: Float64Array[]) => (tiled ? rows.map((i) => arrs[i]) : arrs);
+          const extras = extraFor(f, job.g);
+          const payload: ChunkPayload = {
+            ...leanFlags, dates: panel.dates, series: pick(panel.series),
+            panels: extras && tiled ? Object.fromEntries(Object.entries(extras).map(([k, v]) => [k, pick(v)])) : extras,
+            specs: specsFor(f), start: job.start, end: job.end, n: tiled ? rows.length : groups[job.g].idx.length,
+            crossAt: rowsB.length ? rowsA.length : undefined,
+            minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg,
+          };
+          // A large run never falls back to the page: that would freeze the tab, so it stops and says so.
+          const r = await scorers.run<ChunkResult>({ type: "run", payload }, async () => {
+            if (lean) throw new RangeError("scoring worker stopped");
+            return scorePairChunk(payload, extra);
+          });
+          if (r && leanOut) {
+            const o = leanOut[job.r];
+            stitchTile(n, o.m, o.bars, r, rows.map((i) => groups[job.g].idx[i]), rowsB.length ? rowsA.length : 0, o.parts.length ? o.parts : null, specsFor(f).length);
+          } else if (r) chunksBy[job.r][job.g].push(r);
           done += job.end - job.start;
           setProgress({ phase: "score", done, total: P * R });
         }
       };
-      await Promise.all(Array.from({ length: pool.size }, lane));
-      pool.terminate();
+      await Promise.all(Array.from({ length: scorers.size }, lane));
+      scorers.terminate();
       if (cancelRef.current) { setNote("Cancelled."); return; }
       // Stitch each rung into its own N×N; rank-average rule is a per-rung post-pass.
-      const sts = rungs.map((f, r) => stitchGroupChunks(n, specsFor(f).length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[r][gi] }))));
+      const sts: Array<{ m: VerdictMatrix; parts: Float32Array; whys: string[]; bars: Int32Array | Uint16Array }> = leanOut
+        ?? rungs.map((f, r) => stitchGroupChunks(n, specsFor(f).length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[r][gi] }))));
       if (combineCfg.rule === "rankMean") sts.forEach((st, r) => setMatrixFromPairs(st.m, rankMeanFromParts(st.parts, P, specsFor(rungs[r]), extra)));
       const st = sts[0];
       // Ladder: combine top-down; parts / whys / bars reported are the TOP rung's (judge ranks read the top rung).
@@ -710,48 +810,63 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const allPanels = [...(panelsD ?? []), ...(panelsH ?? [])];
       const lastDate = allPanels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
       const res: RunResult = {
-        legs: usable, n, s: Array.from(m.s), conf: Array.from(m.conf), parts: Array.from(st.parts), whys, bars: Array.from(st.bars),
+        legs: usable, n, s: lean ? m.s : Array.from(m.s), conf: lean ? m.conf : Array.from(m.conf),
+        parts: lean ? (st.parts.length ? st.parts : undefined) : Array.from(st.parts), whys: lean ? undefined : whys,
+        bars: lean ? st.bars as Uint16Array : Array.from(st.bars),
         specs, presetId: cfg.presetId, presetLabel, freq: effFreq, basis: cfg.basis, basisMode: effBasisMode, combine: combineCfg, minBars: cfg.minBars,
         ladder: effLadder ?? undefined, partial: cfg.partial || undefined,
-        rungs: lad ? rungs.map((f, r) => ({ freq: f, s: Array.from(sts[r].m.s), conf: Array.from(sts[r].m.conf), whys: sts[r].whys })) : undefined,
-        align: lad ? Array.from(lad.align) : undefined,
+        rungs: lad ? rungs.map((f, r) => ({ freq: f, s: lean ? sts[r].m.s : Array.from(sts[r].m.s), conf: lean ? sts[r].m.conf : Array.from(sts[r].m.conf), whys: lean ? undefined : sts[r].whys })) : undefined,
+        align: lad ? (lean ? lad.align : Array.from(lad.align)) : undefined,
         judgeHash: judgeHash(specs, effFreq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg, effLadder, cfg.partial), scopeHash: scopeHash(legs, pairingKey(pairing)),
         pairing: within ? pairing : undefined, groups: within ? groups : undefined, skipped,
         ranAt: new Date().toISOString(), lastDate, dateCount: Math.max(0, ...(panelsD ?? panelsH ?? []).map((p) => p.dates.length)),
         ms: Math.round(performance.now() - t0), dropped,
       };
       closesRef.current = closes; if (closesH && needsDaily) hourlyClosesRef.current = closesH; setClosesVersion((v) => v + 1);
-      setResults([res]);
-      if (!lean) persistResults([res]);
       // Daily snapshot (replace same-day entry for this scope+judge). Within
       // mode also stores each name's rank inside its group — the Δ column
       // compares those, never positions in the concatenated display order.
       const key = `${res.scopeHash}:${res.judgeHash}`;
-      const ga = within ? aggregateGrouped(m, groups, usable, cfg.aggregation, cfg.tau, effConfMin) : null;
-      const scores0 = ga ? ga.scores : aggregate(m, cfg.aggregation, cfg.tau, effConfMin);
-      const order0 = (ga ? ga.order : orderByScore(scores0, usable)).map((i) => usable[i]);
-      const snap: Snapshot = {
-        id: `ps-${Date.now().toString(36)}`, date: todayStr(), key, presetLabel, order: order0, scores: order0.map((t) => scores0[usable.indexOf(t)]),
-        ranks: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.groupRank[i]])) : undefined,
-        pooled: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.pooledRank[i]])) : undefined,
+      const saveSnapshot = (order: number[], scores: number[], ga: { groupRank: number[]; pooledRank: number[] } | null) => {
+        const snap: Snapshot = {
+          id: `ps-${Date.now().toString(36)}`, date: todayStr(), key, presetLabel, order: order.map((i) => usable[i]), scores: order.map((i) => scores[i]),
+          ranks: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.groupRank[i]])) : undefined,
+          pooled: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.pooledRank[i]])) : undefined,
+        };
+        setSnapshots((prev) => {
+          const others = prev.filter((s) => !(s.key === key && s.date === snap.date));
+          const mine = [...others.filter((s) => s.key === key), snap].sort((a, b) => a.date.localeCompare(b.date)).slice(-90);
+          return [...others.filter((s) => s.key !== key), ...mine];
+        });
       };
-      setSnapshots((prev) => {
-        const others = prev.filter((s) => !(s.key === key && s.date === snap.date));
-        const mine = [...others.filter((s) => s.key === key), snap].sort((a, b) => a.date.localeCompare(b.date)).slice(-90);
-        return [...others.filter((s) => s.key !== key), ...mine];
-      });
+      // A large run's order comes back from the results worker.
+      if (lean) pendingSnapshot.current = (core) => saveSnapshot(core.order, core.scores, within ? core : null);
+      setResults([res]);
+      if (!lean) {
+        persistResults([res]);
+        const ga = within ? aggregateGrouped(m, groups, usable, cfg.aggregation, cfg.tau, effConfMin) : null;
+        const scores0 = ga ? ga.scores : aggregate(m, cfg.aggregation, cfg.tau, effConfMin);
+        saveSnapshot(ga ? ga.order : orderByScore(scores0, usable), scores0, ga);
+      }
       setCompareId("");
       const notes: string[] = [];
       if (dropped.length) notes.push(`${dropped.length} leg(s) dropped for insufficient "${cfg.basis}" history: ${dropped.slice(0, 8).join(", ")}${dropped.length > 8 ? "…" : ""}`);
       if (skipped?.small.length) notes.push(`${skipped.small.length} name(s) in ${pairingLevelLabel} groups under the minimum: ${skipped.small.slice(0, 8).join(", ")}${skipped.small.length > 8 ? "…" : ""}`);
       if (skipped?.unclassified.length) notes.push(`${skipped.unclassified.length} name(s) without a ${pairingLevelLabel}: ${skipped.unclassified.slice(0, 8).join(", ")}${skipped.unclassified.length > 8 ? "…" : ""}`);
+      if (bulk?.missing.length) notes.push(`${bulk.missing.length} name(s) had no prices: ${bulk.missing.slice(0, 8).join(", ")}${bulk.missing.length > 8 ? "…" : ""}`);
       if (notes.length) setNote(notes.join(" · "));
     } catch (e: any) {
-      setNote(e?.message ?? String(e));
+      cancelRef.current = true; // stops any lane still going
+      const tooBig = e instanceof RangeError || /allocation failed|out of memory/i.test(String(e?.message));
+      setNote(e instanceof RunCancelled ? "Cancelled."
+        : tooBig ? `This run stopped before finishing, most likely out of memory: ${legs.length.toLocaleString()} names, ${pairCount(legs.length).toLocaleString()} pairs. Nothing was trimmed. Narrow the group or set a Top N.`
+        : e?.message ?? String(e));
     } finally {
+      bulk?.close();
+      pool?.terminate();
       setBusy(false); setProgress(null);
     }
-  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly, priceOnlyLegs, priceGate]);
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly, priceOnlyLegs, priceGate, global, workbookLegs]);
 
   const cancel = () => { cancelRef.current = true; };
   const matrixColorAt = useCallback((i: number, j: number): [number, number, number] => {
@@ -1024,8 +1139,13 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
   const [detailIndicators, setDetailIndicators] = usePersistedState<Record<string, ActiveIndicators>>("reit-viz:pair-rank:detail-indicators", {});
   const ensureCloses = useCallback(async (syms: string[]) => {
+    const bulkAt = bulkPanelsRef.current;
+    if (bulkAt) for (const s of syms) {
+      const at = bulkAt.at.get(s);
+      if (at && !closesRef.current.has(s)) closesRef.current.set(s, legSeries(bulkAt.panels[at[0]], at[1], bulkAt.log));
+    }
     const missing = syms.filter((s) => !closesRef.current.has(s));
-    if (!missing.length) return;
+    if (!missing.length) { if (bulkAt) setClosesVersion((v) => v + 1); return; }
     const basis = result?.basis ?? cfg.basis;
     const spread = (result ? result.basisMode ?? "ratio" : effBasisMode) === "spread";
     const freq0 = result?.freq ?? effFreq;
@@ -1174,6 +1294,18 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const out = [...m.entries()].map(([label, members]) => ({ label, members, best: Math.min(...members.map((x) => x.rank)), avg: members.reduce((s, x) => s + x.rank, 0) / members.length, info: info.get(label) ?? null }));
     return grouped ? out.sort((a, b) => a.label.localeCompare(b.label)) : out.sort((a, b) => a.avg - b.avg);
   }, [sortedRows, cfg.groupBy, result?.groups, derived?.groupInfo, pooled, altRanks, rankColsLevel]);
+
+  // Lines the table would draw, for row windowing on a large run.
+  const rankLines = useMemo(() => {
+    const start = new Map<string, number>();
+    let count = 0;
+    for (const g of groups ?? [{ label: "", members: sortedRows }]) {
+      start.set(g.label, count);
+      if (groups) count++;
+      if (!groups || !grpCollapse.isCollapsed(g.label)) count += g.members.length;
+    }
+    return { start, count };
+  }, [groups, sortedRows, grpCollapse.isCollapsed]);
 
   // ── Calls / hand-off ─────────────────────────────────────────────────────
   const [callMin, setCallMin] = useState(0.3);
@@ -1787,7 +1919,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       {/* Body */}
       <div className="flex-1 min-h-0 overflow-y-auto" data-testid="prk-body">
         {/* Ratios: the former /pair-ratios page on this scope — needs no run */}
-        {tab === "ratios" && <PairRatiosTab legs={legsAll} />}
+        {tab === "ratios" && <PairRatiosTab legs={legsAll} priceOnly={legsAll.filter((l) => !workbookLegs.has(l)).length} />}
         {!result && !busy && tab !== "validate" && (
           <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="prk-empty">
             <div className="text-base font-semibold">What makes a pair “good” for you?</div>
@@ -1817,6 +1949,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         {result && derived && matrix && tab === "rank" && (
           <>
           <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="px-2 py-1 border-b border-border bg-card/30" />
+          <TableWindow count={rankLines.count} threshold={400} testId="prk-rank-window">{(w) => (
           <table className="w-full text-xs border-collapse" data-testid="prk-rank-table">
             <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
               <tr className="border-b border-border">
@@ -1862,9 +1995,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               </tr>
             </thead>
             <tbody>
-              {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0, info: null }]).map((grp, gi) => (
+              <SpacerRow height={w.padTop} colSpan={14 + extraCols} />
+              {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0, info: null }]).map((grp, gi) => {
+                const line = rankLines.start.get(grp.label) ?? 0; // its header, or first row if none
+                const first = line + (groups ? 1 : 0);
+                if (line >= w.end || first + grp.members.length <= w.start) return null;
+                return (
                 <Fragment key={grp.label}>
-                  {groups && (
+                  {groups && line >= w.start && (
                     <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card" onClick={() => grpCollapse.toggle(grp.label)} data-testid="prk-group-header">
                       <td colSpan={14 + extraCols} className="px-2 py-1 text-[10px]">
                         <span className="inline-block w-3">{grpCollapse.isCollapsed(grp.label) ? "▸" : "▾"}</span>
@@ -1886,7 +2024,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       </td>
                     </tr>
                   )}
-                  {(!groups || !grpCollapse.isCollapsed(grp.label)) && grp.members.map((r) => {
+                  {(!groups || !grpCollapse.isCollapsed(grp.label)) && grp.members.slice(Math.max(0, w.start - first), Math.max(0, w.end - first)).map((r) => {
                     const isOpen = expanded === r.ticker;
                     const st = derived.stats[r.idx];
                     return (
@@ -1951,9 +2089,12 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                     );
                   })}
                 </Fragment>
-              ))}
+                );
+              })}
+              <SpacerRow height={w.padBottom} colSpan={14 + extraCols} />
             </tbody>
           </table>
+          )}</TableWindow>
           </>
         )}
 
@@ -1983,9 +2124,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
         {result && derived && matrix && tab === "logic" && (
           <div className="flex flex-col min-h-full">
-            {matrix.n > TRIANGLE_LEGS && (
-              <div className="mx-3 mt-3 px-2 py-1 border border-amber-500/40 rounded text-[11px] text-amber-400" data-testid="prk-logic-size-note">
-                Cyclic triangles aren't counted above {TRIANGLE_LEGS} legs: this run has {matrix.n.toLocaleString()}, and the count grows with the cube.
+            {censusProgress !== null && (
+              <div className="mx-3 mt-3 px-2 py-1 border border-border/60 rounded text-[11px] text-muted-foreground" data-testid="prk-census-progress">
+                Counting cyclic triangles across {matrix.n.toLocaleString()} legs: {Math.round(censusProgress * 100)}%. The counts below fill in when it's done.
+              </div>
+            )}
+            {censusError && (
+              <div className="mx-3 mt-3 px-2 py-1 border border-amber-500/40 rounded text-[11px] text-amber-400" data-testid="prk-census-error">
+                The triangle count couldn't finish: {censusError}. Ranks and conflicts are still right. Narrow the group to get the count.
               </div>
             )}
             {result.ladder && (

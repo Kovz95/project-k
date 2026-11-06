@@ -591,16 +591,16 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     () => {
       if (!peerLabel || tickers.length === 0) return [];
       const base = universeTickers ? tickers.filter((t: any) => universeTickers.has(t.ticker)) : tickers;
-      return peerLabel === ALL_REITS_KEY ? base : filterTickersByDimension(base, dimension, peerLabel);
+      return filterTickersByDimension(base, dimension, peerLabel);
     },
     [tickers, dimension, peerLabel, universeTickers]
   );
   const peerTickers = useMemo(
     () => {
       if (peerFilterOn) return peerGroupPool.filter((t: any) => matchesClassFilters(t, peerFilters));
-      return peerLabel === ALL_REITS_KEY ? [] : peerGroupPool;
+      return peerGroupPool;
     },
-    [peerGroupPool, peerFilters, peerFilterOn, peerLabel]
+    [peerGroupPool, peerFilters, peerFilterOn]
   );
   const peerChoices = useMemo(() => classFilterChoices(peerGroupPool, peerFilters), [peerGroupPool, peerFilters]);
   // Undefined with no filter, so the unfiltered run takes the same path as before.

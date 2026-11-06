@@ -15,6 +15,8 @@ import {
   type VerdictMatrix as VM, type LadderRule,
 } from "../client/src/lib/pairRank";
 
+import { triangleCensusBits, stitchTile, deriveResult, LARGE_RUN_LEGS } from "../client/src/lib/pairRank";
+
 let failures = 0;
 function check(cond: boolean, msg: string) {
   if (cond) console.log("  ok   " + msg);
@@ -919,6 +921,55 @@ console.log("26. per-rung presets (L4): resolution, labels, hash, classic setup"
   const c = classicPresets(["daily", "hourly", "monthly"]);
   check(c.monthly === "trend" && c.hourly === "reversion" && c.daily === undefined && Object.keys(classicPresets(["daily"])).length === 0, "classic = top trend + lowest fade; nothing for a single rung");
   check(PRESET_SHORT.reversion === "fade" && JUDGE_PRESETS.every((p) => PRESET_SHORT[p.id]), "every preset has a short tag");
+}
+
+// ── Large runs: bitset census and tiles agree with the plain paths ──
+{
+  let seed = 12345;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  for (const n of [5, 33, 64, 97, 130]) {
+    const s = new Float32Array(n * n), conf = new Float32Array(n * n);
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const v = Math.round((rnd() * 2 - 1) * 50) / 50; const c = rnd();
+      s[i * n + j] = v; s[j * n + i] = -v; conf[i * n + j] = c; conf[j * n + i] = c;
+    }
+    const m = { n, s, conf };
+    const a = triangleCensus(m, 0.1, 0.3, 300), b = triangleCensusBits(m, 0.1, 0.3, 300);
+    check(a.triples === b.triples && a.decided === b.decided && a.cyclic === b.cyclic, `bitset census counts match at n=${n} (${b.cyclic} cyclic of ${b.decided})`);
+    check(a.top.length === b.top.length && a.top.every((t, k) => t.strength === b.top[k].strength), `bitset census top strengths match at n=${n}`);
+    const ok = b.top.every((t) => s[t.a * n + t.b] > 0 && s[t.b * n + t.c] > 0 && s[t.c * n + t.a] > 0 && t.sab === s[t.a * n + t.b]);
+    check(ok, `bitset cycles are real cycles at n=${n}`);
+  }
+  // Tiles stitch to the same matrix as canonical chunks.
+  const legs = Array.from({ length: 23 }, (_, i) => `L${i}`);
+  const dates = Array.from({ length: 260 }, (_, t) => new Date(Date.UTC(2024, 0, 1 + t)).toISOString().slice(0, 10));
+  const series = legs.map(() => { let v = 3; return Float64Array.from(dates, () => (v += (rnd() - 0.5) * 0.05)); });
+  const specs = JUDGE_PRESETS[0].specs;
+  const base = { dates, specs, minBars: 126, freq: "daily" as const, lite: true };
+  const n = legs.length, P = pairCount(n);
+  const whole = assembleMatrix(n, [scorePairChunk({ ...base, series, start: 0, end: P, n })]);
+  const m = { n, s: new Float32Array(n * n), conf: new Float32Array(n * n) };
+  const bars = new Uint16Array(P);
+  const B = 8, blocks = Math.ceil(n / B);
+  const range = (b: number) => Array.from({ length: Math.min(B, n - b * B) }, (_, k) => b * B + k);
+  for (let a = 0; a < blocks; a++) for (let b = a; b < blocks; b++) {
+    const A = range(a), C = a === b ? [] : range(b), rows = [...A, ...C];
+    const end = a === b ? pairCount(A.length) : A.length * C.length;
+    const r = scorePairChunk({ ...base, series: rows.map((i) => series[i]), start: 0, end, n: rows.length, crossAt: C.length ? A.length : undefined });
+    stitchTile(n, m, bars, r, rows, C.length ? A.length : 0);
+  }
+  check(m.s.every((v, k) => v === whole.s[k]) && m.conf.every((v, k) => v === whole.conf[k]), "tiles stitch to the same N×N as one chunk");
+  check(bars.every((v) => v === 260), "tiles carry the bar count");
+  // Results a worker works out match the page's small path.
+  const order = orderByScore(aggregate(whole, "mean", 0.1, 0.3), legs);
+  const core = deriveResult(whole, undefined, legs, "mean", 0.1, 0.3, (x) => triangleCensus(x, 0.1, 0.3, 1));
+  check(JSON.stringify(core.order) === JSON.stringify(order), "deriveResult order matches");
+  check(core.conflicts.length === orderConflicts(whole, order, 0.1, 0.3, 500).length, "deriveResult conflicts match");
+  check(LARGE_RUN_LEGS === 300, "large-run threshold unchanged");
+  // Capped conflicts equal a full sort.
+  const all = orderConflicts(whole, order, 0.1, 0.3, 1e9);
+  const capped = orderConflicts(whole, order, 0.1, 0.3, 7);
+  check(JSON.stringify(capped) === JSON.stringify(all.slice(0, 7)), "bounded conflicts equal the head of a full sort");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

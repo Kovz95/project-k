@@ -11,6 +11,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { API_BASE } from "@/lib/queryClient";
+import { fetchPairsScreen } from "@/lib/pairsScreenFetch";
 import { useLocation } from "wouter";
 import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
@@ -373,14 +374,8 @@ export default function UniversalScreener() {
 
   /** Resolve the pair list from the server cointegration screen (Run time). */
   const resolveCointegratedPairs = useCallback(async (): Promise<[string, string][]> => {
-    const resp = await fetch(`${API_BASE}/api/pairs-screen`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tickers: universeTickers }),
-    });
-    if (!resp.ok) throw new Error(`pairs-screen failed: ${resp.status}`);
-    const data = await resp.json();
-    return ((data.results ?? []) as any[])
+    const data = await fetchPairsScreen({ tickers: universeTickers }, { keep: (r) => r.isCointegrated });
+    return (data.results as any[])
       .filter((r) => r.isCointegrated)
       .sort((a, b) => (a.adfPValue ?? 1) - (b.adfPValue ?? 1))
       .slice(0, pairLimit)

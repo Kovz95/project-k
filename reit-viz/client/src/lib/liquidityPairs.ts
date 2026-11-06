@@ -216,3 +216,35 @@ export function pairReturnCorrelation(a: CloseSeries, b: CloseSeries, window: nu
   if (denom < 1e-12) return null;
   return Math.max(-1, Math.min(1, cov / denom));
 }
+
+export interface PairStat { corr: number | null; z: number | null; asOf: string | null; stale: boolean }
+
+/** Corr and spread z for every pair, off the closes. On a worker for a Global run. */
+export function computePairStats(
+  pairs: { key: string; a: string; b: string }[], closes: Record<string, CloseSeries>, window: number,
+): [string, PairStat][] {
+  // The server trims phantom zero-volume tails, so a series ending early
+  // means the ticker stopped trading (delisting / merger close — e.g.
+  // EQR/AVB→VMRK 2026-08-17) or lost its feed. Staleness is measured in
+  // TRADING sessions against the freshest series' calendar, so a long
+  // weekend never false-positives but a dead leg flags within ~3 sessions.
+  let freshSeries: CloseSeries | null = null;
+  for (const s of Object.values(closes)) {
+    const last = s.dates[s.dates.length - 1];
+    if (last && (!freshSeries || last > freshSeries.dates[freshSeries.dates.length - 1])) freshSeries = s;
+  }
+  const sessionsBehind = (asOf: string): number => {
+    if (!freshSeries) return 0;
+    let k = 0;
+    for (let i = freshSeries.dates.length - 1; i >= 0 && freshSeries.dates[i] > asOf; i--) k++;
+    return k;
+  };
+  return pairs.map((p): [string, PairStat] => {
+    const sa = closes[p.a], sb = closes[p.b];
+    if (!sa || !sb) return [p.key, { corr: null, z: null, asOf: null, stale: false }];
+    const lastA = sa.dates[sa.dates.length - 1] ?? "";
+    const lastB = sb.dates[sb.dates.length - 1] ?? "";
+    const asOf = lastA < lastB ? lastA : lastB;
+    return [p.key, { corr: pairReturnCorrelation(sa, sb, window), z: pairSpreadZ(sa, sb, window), asOf, stale: !!asOf && sessionsBehind(asOf) >= 3 }];
+  });
+}

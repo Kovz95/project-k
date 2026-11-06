@@ -443,26 +443,48 @@ the kept ones listed here.
 
 **Limits deliberately kept:**
 
-- Pair Rank Logic triangle census stops at 400 legs and says so (it is N³).
-- Very large runs keep slim rows or only the rows that pass, and the page says which.
+- Very large runs keep slim rows or only the rows that pass, and the page says which. Cointegration
+  keeps every row up to 1.5M pairs. Stock Screener pairs keeps only rows that pass past 3,000 pairs.
+- Correlation clusters and HRP weights stop at 2,000 names with a note (69 s there; it grows with the cube).
+- Workspaces skip Cointegration and Stock Screener pair lists past 20,000 rows; a re-run brings them back.
 
 **Known gaps:**
 
-- Whole-universe pair runs aren't practical in a tab: 44M pairs. Pair Rank loaded about 3.5 names a
-  second at that size. The control warns and Cancel works.
+- Whole-universe runs finish in a tab on the test machine (16 cores) but need room: see the table
+  below. A machine with less memory could lose the tab, and a crash can't be caught. A stopped
+  scoring worker ends a Pair Rank run with a plain message; it never falls back to the main thread.
 - D3 is fixed for single names on Z-Score, Momentum and RSI Regime: a price-only name keeps its own
   dates (`lib/priceOnlyAxis`). Their pair and combined-basket modes still sit on the global axis.
-- A selected basket now runs its outside names, price-only, on Heatmap Pair Matrix, Pair Optimizer,
-  MA Slope, MTF, Fib, Gap, Pattern, PCA, Screener, Sensitivity and Liquidity (`useBasketOutsiders`).
-  Group filters narrow them. Pair Rank and Cointegration still drop them. Ranking, Ratings, Short
-  Interest, Scatter, Valuation Screener, Re-Rate, Drivers and Heatmap Metrics say how many were left out.
+- A selected basket runs its outside names, price-only, on Heatmap Pair Matrix, Pair Optimizer, MA
+  Slope, MTF, Fib, Gap, Pattern, PCA, Screener, Sensitivity, Liquidity, Pair Rank and Cointegration
+  (`useBasketOutsiders`). Workbook-only pages say how many were left out.
 - Every group run has a Cancel. To end a single worker task, wait through `untilAborted` in
   `lib/sweepPool` and terminate in the `finally`.
 - Range reads OHLCV only, so its input picker's workbook metrics have no effect on a run.
 - Bloomberg mode was checked in tests and browser passes on Correlation, Fib and Z-Score with
   `/api/data-mode` faked. Prod's workbook rows are FactSet, so those passes relabelled them from the BICS
   file; without that the pool shows six levels. A real Bloomberg workbook has never been driven here.
-- Existing, left alone: Premium/Discount "All REITs" with no peer filter gives PEERS 0.
+- Premium/Discount "All REITs" peers read `PEERS: 72 · 75 with data`: the page counts the universe
+  list, the premium uses every workbook ticker. Numbers left alone on purpose.
+- Pair Rank hourly and judge series still load one name at a time; only the daily close feed is bulk.
+**Measured 2026-11-06, real prod bars, headless Chrome, 16 cores, one run at a time:**
+
+| Run | Asked | Scored | Time | Renderer memory | Worst main-thread gap |
+|---|---|---|---|---|---|
+| Pair Rank | 1,500 | 1,409 names, 991,936 pairs | 38 s | 1.6 GB | under 0.1 s after load |
+| Pair Rank | 3,000 | 2,807 names, 3.9M pairs | 98 s (load 58 s) | 2.3 GB | 0.1 s |
+| Pair Rank | 5,000 | 4,707 names, about 11M pairs | 202 s | 2.4 GB | 0.2 s |
+| Pair Rank | 9,414 | 8,939 names, 39.9M pairs | 580 s | 3.8 GB | 0.7 s |
+| Correlation Matrix, 1Y | 3,000 | | 28 s | 0.7 GB | 0.05 s |
+| Correlation Matrix, 1Y | 5,000 | | 48 s | 0.8 GB | 0.04 s |
+| Correlation Matrix, 1Y | 9,414 | 9,083×9,083 | 98 s | 1.2 GB | 0.05 s |
+| Cointegration | 1,602 | 1,282,401 pairs, all rows kept | 86 s | heap 833 MB | 0.7 s |
+| Ratios | 1,500 | 1,001,820 pairs | 25 s | heap 209 MB | 1.7 s, once |
+
+Triangle census, bitset, one worker: 1,409 legs 1.6 s in a browser; offline on synthetic verdicts 5,000
+legs 10 s and 9,000 legs 44 s. `/api/pairs-screen` runs about 1.4 ms a pair on this machine, full history,
+so 1,500 names is about 25 minutes of server time in tiles, longer on prod. It was tested through a
+local copy of the route; the tile path has not run on prod.
 
 ### Baskets and alerts follow-up (2026-11-06)
 
