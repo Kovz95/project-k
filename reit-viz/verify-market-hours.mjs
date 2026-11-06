@@ -29,7 +29,21 @@ const setDate = async (d) => {
   await wait(150);
 };
 
-await page.goto(`${BASE}/#/market-hours`, { waitUntil: "domcontentloaded" });
+// Never touch shared state: a fresh profile can otherwise autosave defaults over the user's
+// workspace. Kiosk skips AutoSaveManager; writes are blocked and workspace reads stubbed
+// (which also avoids the restore reload). After a prod run, diff /api/workspaces anyway.
+const STORES = /\/api\/(prefs|workspaces|custom-charts|classification-overrides)/;
+const blocked = [];
+await page.setRequestInterception(true);
+page.on("request", (req) => {
+  const url = req.url();
+  if (!STORES.test(url)) return req.continue();
+  if (req.method() !== "GET") { blocked.push(`${req.method()} ${url}`); return req.abort(); }
+  if (/\/api\/(workspaces|custom-charts)/.test(url)) return req.respond({ status: 200, contentType: "application/json", body: "[]" });
+  return req.continue();
+});
+
+await page.goto(`${BASE}/?kiosk=1#/market-hours`, { waitUntil: "domcontentloaded" });
 await page.waitForSelector('[data-testid="mh-table"]', { timeout: 60000 });
 await wait(1500);
 eq((await page.$$('[data-testid^="mh-row-"]')).length, 13, "13 markets listed");
@@ -109,6 +123,7 @@ if (/json/.test(api[1] ?? "")) {
     check(body.exchanges.lse.rows.some((r) => r.date === "2026-12-24" && r.adjClose === "12:30"), "LSE half day comes through the feed");
   }
 }
+if (blocked.length) console.log("  blocked writes:", blocked.join(" | "));
 eq(errors, [], "no console or page errors");
 await browser.close();
 console.log(fail ? `\n${fail} FAILED` : "\nAll page checks passed");

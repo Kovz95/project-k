@@ -175,7 +175,7 @@ Checking every value against exchange sources on 2026-11-06 corrected the plan:
 - **Early-close times mean different things.** FMP quotes Euronext's auction end (14:05) and ASX's auction start (14:10).
   Handled by `earlyCloseShiftMin`.
 - **Holiday coverage is thinner than §1 says.** Only the US reaches through 2027. Most others stop at the end of 2026,
-  JPX stops at 1 Jan 2027, and Shanghai returns nothing, so it always reads "Not confirmed".
+  JPX and HKEX stop at 1 Jan 2027, and Shanghai ends at 7 Oct 2026, so it reads "Not confirmed" from then on.
 - **Live view** shows a market's next session while it is on its weekend, or Asian rows go blank on a London Friday night.
 
 Not modelled: special sessions such as NSE Muhurat trading, and B3's option-expiry after-market.

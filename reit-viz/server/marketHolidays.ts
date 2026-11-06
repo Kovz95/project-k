@@ -1,7 +1,7 @@
 // Exchange closures and early closes for the Market Hours tab (docs/market-hours-plan.md).
 // FMP is the feed; shared/marketHours.ts MANUAL_HOLIDAYS fills its gaps. FMP_API_KEY exists
 // only on prod, so local dev answers with the manual list alone. Coverage is uneven: only
-// the US reaches a year out, and Shanghai returns nothing, so the client shows dates past
+// the US reaches a year out, and Shanghai ends in Oct 2026, so the client shows dates past
 // `coveredThrough` as "not confirmed".
 import fs from "fs";
 import path from "path";

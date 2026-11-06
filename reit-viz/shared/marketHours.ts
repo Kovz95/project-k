@@ -194,7 +194,7 @@ export const EXCHANGES: ExchangeDef[] = [
     ] }],
     source: "https://www.hkex.com.hk/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2018/20180817_CT_099_18?sc_lang=en",
     quality: "primary", verifiedOn: VERIFIED,
-    note: "FMP has no holiday data for this market, so closures never show here.",
+    note: "FMP's holiday data ends with the October 2026 closures, so later dates read Not confirmed.",
   },
   {
     id: "nse", name: "Mumbai (NSE)", short: "NSE", region: "Asia-Pacific", tz: "Asia/Kolkata", fmpCode: "NSE", weekdays: WEEK,
