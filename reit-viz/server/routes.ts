@@ -5491,6 +5491,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // keeps most of the universe there); cold names go through the paced queue.
   // Names Yahoo has nothing for come back in `missing`, never silently dropped.
   // A series whose last real bar is well behind the group's newest is `stale`.
+  const BARS_COLD_BUDGET_MS = 6_000;
   app.post("/api/yahoo-prices/bars", async (req, res) => {
     try {
       const { tickers, since, fields } = req.body as { tickers?: unknown; since?: unknown; fields?: unknown };
@@ -5504,12 +5505,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const results: Record<string, Record<string, unknown>> = {};
       const lastBar: Record<string, string> = {};
       const missing: string[] = [];
-      await Promise.all((tickers as unknown[]).slice(0, 100).map(async (raw) => {
-        const sym = String(raw).toUpperCase();
-        let data = readCachedPrices(sym);
-        if (!data?.dates?.length) {
-          try { data = await fetchYahooPricesPaced(sym); } catch { data = null; }
-        }
+      const fill = (sym: string, data: Awaited<ReturnType<typeof fetchYahooPricesPaced>> | null) => {
         if (!data?.dates?.length) { missing.push(sym); return; }
         // Yahoo pads dead names with zero-volume repeats of the last close.
         let end = data.dates.length;
@@ -5527,11 +5523,36 @@ export async function registerRoutes(server: Server, app: Express) {
         }
         results[sym] = row;
         lastBar[sym] = data.dates[end - 1];
-      }));
+      };
+      // Good names never wait on bad ones: warm names answer now, cold names get
+      // a short budget, and any still going come back `pending` while their
+      // fetch finishes into the cache for the client's next ask.
+      const waiting = new Set<string>();
+      const cold: Promise<void>[] = [];
+      for (const raw of (tickers as unknown[]).slice(0, 100)) {
+        const sym = String(raw).toUpperCase();
+        const cached = readCachedPrices(sym);
+        if (cached?.dates?.length) { fill(sym, cached); continue; }
+        waiting.add(sym);
+        cold.push(fetchYahooPricesPaced(sym).then(
+          (d) => { if (waiting.delete(sym)) fill(sym, d); },
+          () => { if (waiting.delete(sym)) missing.push(sym); },
+        ));
+      }
+      if (cold.length) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          Promise.all(cold),
+          new Promise<void>((res) => { timer = setTimeout(res, BARS_COLD_BUDGET_MS); }),
+        ]);
+        clearTimeout(timer);
+      }
+      const pending = [...waiting];
+      waiting.clear(); // late finishers land in the cache, not this response
       const newest = Object.values(lastBar).sort().at(-1) ?? "";
       const cutoff = newest ? new Date(Date.parse(newest) - 14 * 86400000).toISOString().slice(0, 10) : "";
       const stale = Object.entries(lastBar).filter(([, d]) => d < cutoff).map(([s]) => s);
-      res.json({ results, missing, stale });
+      res.json({ results, missing, stale, pending });
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "failed to read bars" });
     }

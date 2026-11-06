@@ -21,7 +21,9 @@ export interface BarsReport {
 const CHUNK = 100;
 const LANES = 3;
 // A chunk that can't answer counts as missing, so one bad chunk can't stall a run.
-const CHUNK_TIMEOUT_MS = 120_000;
+const CHUNK_TIMEOUT_MS = 60_000;
+const RETRY_ROUNDS = 4;
+const RETRY_WAIT_MS = 4_000;
 
 /** Streams rows to `onChunk` so a caller never has to hold every name at once. */
 export async function loadBars(ids: string[], opts: BarsOptions = {}): Promise<BarsReport> {
@@ -31,29 +33,46 @@ export async function loadBars(ids: string[], opts: BarsOptions = {}): Promise<B
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
   let next = 0, done = 0;
+  let pending: string[] = [];
+  const ask = async (chunk: string[], counts: boolean) => {
+    const res = await fetch(`${origin}/api/yahoo-prices/bars`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tickers: chunk, since, fields }),
+      signal: AbortSignal.timeout(CHUNK_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`bars ${res.status}`);
+    const body = await res.json();
+    missing.push(...(body.missing ?? []));
+    stale.push(...(body.stale ?? []));
+    pending.push(...(body.pending ?? []));
+    if (counts) done += chunk.length - (body.pending?.length ?? 0);
+    else done += Object.keys(body.results ?? {}).length + (body.missing?.length ?? 0);
+    await onChunk?.(body.results ?? {}, Math.min(done, ids.length), ids.length);
+  };
   const lane = async () => {
     while (next < chunks.length && !isCancelled?.()) {
       const chunk = chunks[next++];
       try {
-        const res = await fetch(`${origin}/api/yahoo-prices/bars`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ tickers: chunk, since, fields }),
-          signal: AbortSignal.timeout(CHUNK_TIMEOUT_MS),
-        });
-        if (!res.ok) throw new Error(`bars ${res.status}`);
-        const body = await res.json();
-        missing.push(...(body.missing ?? []));
-        stale.push(...(body.stale ?? []));
-        done += chunk.length;
-        await onChunk?.(body.results ?? {}, done, ids.length);
+        await ask(chunk, true);
       } catch {
-        missing.push(...chunk);
-        done += chunk.length;
+        // One failed chunk gets the retry rounds below, not a loss of 100 names.
+        pending.push(...chunk);
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(LANES, chunks.length) }, lane));
+  // Names the server was still fetching: ask again while they land in its cache.
+  for (let round = 0; round < RETRY_ROUNDS && pending.length && !isCancelled?.(); round++) {
+    const todo = pending;
+    pending = [];
+    await new Promise((r) => setTimeout(r, RETRY_WAIT_MS));
+    for (let i = 0; i < todo.length; i += CHUNK) {
+      const part = todo.slice(i, i + CHUNK);
+      try { await ask(part, false); } catch { pending.push(...part); }
+    }
+  }
+  missing.push(...pending);
   return { missing, stale };
 }
 
