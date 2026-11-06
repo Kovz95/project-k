@@ -104,7 +104,9 @@ import type { DataPoint } from "@/lib/macroStatic";
 import { GroupMatrixView } from "@/components/GroupMatrixView";
 import { VirtualRows } from "@/components/VirtualRows";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { hasScopeFilters, scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { hasScopeFilters, scopeLabel, type ScopeRow, type ScopeSource } from "@/lib/groupScope";
+import { SourceToggle } from "@/components/SourceToggle";
+import { computeClassTaxonomy } from "@/lib/classTaxonomy";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { CORR_PARTS, corrHint } from "@/lib/hints/correlation";
 import { getHint, type Hint } from "@/lib/hints/types";
@@ -2634,11 +2636,23 @@ function TickerClassSelect({
   const [open, setOpen] = useState(false);
   const [classFilters, setClassFilters] = useState<ClassFilters>(() => emptyClassFilters());
   const [customTicker, setCustomTicker] = useState("");
+  // Global offers all ~9.4k names, so its list is windowed with its own search.
+  const [pool, setPool] = useState<ScopeSource>("workbook");
+  const [find, setFind] = useState("");
+  const { metas: globalRows } = useGlobalUniverse();
+  const onGlobal = pool === "global";
+  const rows = (onGlobal ? globalRows : tickers) as TickerMeta[];
+  const poolTax = useMemo(() => (onGlobal ? computeClassTaxonomy(globalRows as any[]) : undefined), [onGlobal, globalRows]);
+  const choosePool = useCallback((s: ScopeSource) => {
+    setPool(s);
+    setClassFilters(emptyClassFilters());
+    setFind("");
+  }, []);
 
   const classOptions = useMemo(() => {
     const opts: Record<string, Set<string>> = {};
     for (const f of CLASS_FIELDS) opts[f.key] = new Set();
-    for (const t of tickers) {
+    for (const t of rows) {
       for (const f of CLASS_FIELDS) {
         const v = (t as any)[f.key];
         if (v) opts[f.key].add(v);
@@ -2647,16 +2661,22 @@ function TickerClassSelect({
     const out: Record<string, string[]> = {};
     for (const f of CLASS_FIELDS) out[f.key] = [...opts[f.key]].sort();
     return out;
-  }, [tickers]);
+  }, [rows]);
 
   const filteredTickers = useMemo(() => {
-    let out = tickers;
+    let out = rows;
     for (const f of CLASS_FIELDS) {
       const sel = classFilters[f.key];
       if (sel && sel.size > 0) out = out.filter((t) => sel.has((t as any)[f.key]));
     }
     return out;
-  }, [tickers, classFilters]);
+  }, [rows, classFilters]);
+  const globalMatches = useMemo(() => {
+    if (!onGlobal) return [];
+    const q = find.trim().toUpperCase();
+    if (!q) return filteredTickers as ScopeRow[];
+    return (filteredTickers as ScopeRow[]).filter((t) => scopeLabel(t).toUpperCase().includes(q) || String(t.name ?? "").toUpperCase().includes(q));
+  }, [onGlobal, filteredTickers, find]);
 
   const anyActive = Object.values(classFilters).some((s) => s.size > 0);
 
@@ -2672,9 +2692,12 @@ function TickerClassSelect({
         </Button>
       </PopoverTrigger></Hinted>
       <PopoverContent className="w-auto min-w-[340px] max-w-[560px] p-0" align="start">
+        <div className="p-1.5 border-b border-border">
+          <SourceToggle scope={{ source: pool, setSource: choosePool, testIdPrefix: `${testId}-pool` }} />
+        </div>
         {/* Classification chips — same carousel filters as the Charts-tab ticker selector */}
         {(() => {
-          const shownFields = visibleLevelsOf(CLASS_FIELDS).filter((f) => (classOptions[f.key]?.length ?? 0) > 0);
+          const shownFields = visibleLevelsOf(CLASS_FIELDS, "key", undefined, poolTax).filter((f) => (classOptions[f.key]?.length ?? 0) > 0);
           if (shownFields.length === 0) return null;
           return (
             <div className="flex flex-wrap items-center gap-1 p-1.5 border-b border-border">
@@ -2701,6 +2724,24 @@ function TickerClassSelect({
             </div>
           );
         })()}
+        {onGlobal ? (
+          <div className="p-1.5 space-y-1">
+            <Input className="h-7 text-xs" placeholder="Search listing or name..." value={find} onChange={(e) => setFind(e.target.value)} data-testid={`${testId}-global-search`} />
+            <VirtualRows
+              items={globalMatches}
+              rowHeight={24}
+              height={300}
+              testId={`${testId}-global-list`}
+              renderRow={(t) => (
+                <button className="flex items-center w-full h-full px-1 text-xs hover:bg-accent rounded" onClick={() => { onChange(scopeLabel(t)); setOpen(false); }}>
+                  <span className="font-mono font-semibold mr-2">{scopeLabel(t)}</span>
+                  <span className="text-muted-foreground truncate">{t.name}</span>
+                  <span className="ml-auto pl-3 text-[10px] text-sky-300 whitespace-nowrap">price only</span>
+                </button>
+              )}
+            />
+          </div>
+        ) : (
         <Command>
           <CommandInput placeholder="Search ticker or name..." className="h-8 text-xs" />
           <CommandList className="max-h-[300px]">
@@ -2724,6 +2765,7 @@ function TickerClassSelect({
             </CommandGroup>
           </CommandList>
         </Command>
+        )}
         <div className="border-t border-border/30 p-1.5">
           <Hinted id={`${testId}-custom`} hint={CORR_PARTS["leg-ticker-custom"]}><Input
             className="h-6 text-[11px] font-mono"
