@@ -14,6 +14,11 @@ import { useState, useMemo, useEffect, useRef, useCallback, Fragment } from "rea
 import { useQuery } from "@tanstack/react-query";
 import { getTickers, isPercentMetric, type TickerMeta, type TimeValue } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
+import { useGroupScope, type SerializedGroupScope } from "@/lib/useGroupScope";
+import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { SourceToggle } from "@/components/SourceToggle";
+import { CanvasMatrix } from "@/components/CanvasMatrix";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useTickerClassFilter, ClassFilterRow, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -46,7 +51,7 @@ import {
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
   COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
-  type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
+  type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle, type TriangleCensus,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
 import { useClassTaxonomy, visibleClassKey, type ClassKey } from "@/lib/classLevels";
@@ -64,7 +69,16 @@ import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, 
 
 // ─── Constants / types ──────────────────────────────────────────────────────
 
-const LEG_CAP = 120;
+/** Past this many legs a run skips the per-pair text, which would dwarf the scores. */
+const LEAN_RUN_LEGS = 300;
+/** Past this the triangle census (N³) would stall the page, so Logic says so instead. */
+const TRIANGLE_LEGS = 400;
+/** Past this the matrix draws on a canvas. */
+const MATRIX_TABLE_LEGS = 120;
+const NO_CENSUS: TriangleCensus = { triples: 0, decided: 0, cyclic: 0, consistency: 1, top: [] };
+const GROUP_SCOPE_KEY = "reit-viz:pair-rank:group-scope-v1";
+/** Judge families that read workbook metrics; price-only legs have none. */
+const NON_PRICE_FAMILIES = new Set<string>(["value", "estimates", "event"]);
 const CFG_KEY = "reit-viz:pair-rank:config-v1";
 const LEGS_KEY = "reit-viz:pair-rank:legs-v1";
 const RESULTS_KEY = "reit-viz:pair-rank:results-v1";
@@ -264,18 +278,39 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-rank");
   const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
-  const metaMap = useMemo(() => new Map((tickersMetaAll ?? []).map((m) => [m.ticker, m])), [tickersMetaAll]);
   const scopedMeta = useMemo(
     () => (tickersMetaAll ?? []).filter((m) => (!universeTickers || universeTickers.has(m.ticker)) && basketScope.inScope(m.ticker)),
     [tickersMetaAll, universeTickers, basketScope.members],
   );
   const { classFilters, setClassFilters, classOptions, filtered } = useTickerClassFilter(scopedMeta);
+  // Global swaps the workbook chips for a group. Names go by their listing, and
+  // their class fields feed within-group pairing.
+  const group = useGroupScope(scopedMeta as ScopeRow[], "prk-scope");
+  const global = group.source === "global";
+  const [savedScope, setSavedScope] = usePersistedState<Partial<SerializedGroupScope> | null>(GROUP_SCOPE_KEY, null);
+  const scopeRestored = useRef(false);
+  useEffect(() => {
+    if (!scopeRestored.current) { scopeRestored.current = true; group.hydrate(savedScope); return; }
+    setSavedScope(group.serialize());
+  }, [group.serialize]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groupRows = useMemo(() => {
+    if (!global) return [];
+    const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
+    return group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m }));
+  }, [global, group.members, basketScope.members, basketScope.inScope]);
+  const metaMap = useMemo(() => {
+    const m = new Map<string, any>((tickersMetaAll ?? []).map((x) => [x.ticker, x]));
+    for (const g of groupRows) if (!m.has(g.label)) m.set(g.label, g.row);
+    return m;
+  }, [tickersMetaAll, groupRows]);
+  const workbookLegs = useMemo(() => new Set((tickersMetaAll ?? []).map((x) => x.ticker)), [tickersMetaAll]);
   const [legEdits, setLegEdits] = usePersistedState<{ extras: string[]; removed: string[] }>(LEGS_KEY, { extras: [], removed: [] });
   const [addText, setAddText] = useState("");
   const legsAll = useMemo(() => {
     const removed = new Set(legEdits.removed);
-    return uniq([...filtered.map((t) => t.ticker), ...legEdits.extras]).filter((t) => !removed.has(t)).sort();
-  }, [filtered, legEdits]);
+    const picked = global ? groupRows.map((g) => g.label) : filtered.map((t) => t.ticker);
+    return uniq([...picked, ...legEdits.extras]).filter((t) => !removed.has(t)).sort();
+  }, [filtered, legEdits, global, groupRows]);
 
   // ── Config ───────────────────────────────────────────────────────────────
   const [cfgRaw, setCfg] = usePersistedState<PairRankConfig>(CFG_KEY, DEFAULT_CFG);
@@ -287,7 +322,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // The config key is shared across data modes, so a level saved under FactSet
   // (6 RBICS levels) is mapped onto the loaded vendor's visible levels here
   // (BICS: subsector → industryGroup, old "supersector" → broadest).
-  const tax = useClassTaxonomy();
+  const workbookTax = useClassTaxonomy();
+  const tax = global ? group.taxonomy : workbookTax;
   const pairing: Pairing = useMemo(() => {
     const p = cfg.pairing ?? DEFAULT_PAIRING;
     if (p.mode !== "within") return DEFAULT_PAIRING;
@@ -296,18 +332,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const within = pairing.mode === "within";
   const pairingLevel: ClassKey | null = within ? (pairing as { level: string }).level as ClassKey : null;
   const groupOf = useCallback((t: string) => (pairingLevel ? String((metaMap.get(t) as any)?.[pairingLevel] ?? "") : ""), [metaMap, pairingLevel]);
-  // In within mode the leg cap applies per group (cost is Σ C(n_g,2), not C(N,2));
-  // names in groups below the minimum or without a value at the level are left out.
+  // In within mode cost is Σ C(n_g,2), not C(N,2); names in groups below the
+  // minimum or without a value at the level are left out.
   const scope = useMemo(() => {
-    if (!within) { const legs = legsAll.slice(0, LEG_CAP); return { legs, truncated: legsAll.length - legs.length, partition: null as ReturnType<typeof partitionLegs> | null }; }
+    if (!within) return { legs: legsAll, partition: null as ReturnType<typeof partitionLegs> | null };
     const minGroup = (pairing as { minGroup: number }).minGroup;
     const pre = partitionLegs(legsAll, groupOf, minGroup);
-    let truncated = 0;
-    const kept = pre.groups.flatMap((g) => { truncated += Math.max(0, g.idx.length - LEG_CAP); return g.idx.slice(0, LEG_CAP).map((i) => legsAll[i]); }).sort();
-    return { legs: kept, truncated, partition: partitionLegs(kept, groupOf, minGroup) };
+    const kept = pre.groups.flatMap((g) => g.idx.map((i) => legsAll[i])).sort();
+    return { legs: kept, partition: partitionLegs(kept, groupOf, minGroup) };
   }, [legsAll, within, pairing, groupOf]);
   const legs = scope.legs;
-  const truncated = scope.truncated;
+  const priceOnlyLegs = useMemo(() => legs.filter((l) => !workbookLegs.has(l)).length, [legs, workbookLegs]);
   const scopeSkipped = useMemo(() => {
     if (!within) return { small: [] as string[], unclassified: [] as string[] };
     const inLegs = new Set(legs);
@@ -341,6 +376,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const effFreq: Frequency = effLadder ? effLadder.rungs[0] : cfg.freq;
   const needHourly = effLadder ? effLadder.rungs.includes("hourly") : cfg.freq === "hourly";
   const usesPeriods = effLadder ? effLadder.rungs.some((f) => f === "weekly" || f === "monthly") : cfg.freq === "weekly" || cfg.freq === "monthly";
+  // Price-only legs have no multiples, estimates or event data, so a run that
+  // needs them would rank those names on nothing. Say so rather than run.
+  const priceGate = useMemo(() => {
+    const cat = catalogJudges();
+    const needs = activeSpecs.map((s) => getJudge(s.id, cat)).filter((j) => j && NON_PRICE_FAMILIES.has(j.family)).map((j) => j!.label);
+    if (cfg.basis !== "close") return `Price-only names have no "${cfg.basis}". Set the basis to close or use Workbook.`;
+    return needs.length ? `Price-only names can't be judged on ${[...new Set(needs)].join(", ")}. Pick a price judge or use Workbook.` : null;
+  }, [activeSpecs, cfg.basis]);
   const currentJudgeHash = judgeHash(activeSpecs, effFreq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg, effLadder, cfg.partial);
   const currentScopeHash = scopeHash(legs, pairingKey(pairing));
 
@@ -404,7 +447,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const scores = grouped ? grouped.scores : aggregate(matrix, cfg.aggregation, cfg.tau, effConfMin);
     const order = grouped ? grouped.order : orderByScore(scores, result.legs);
     const stats = nameStats(matrix, order, cfg.tau, effConfMin, scores);
-    const census = triangleCensus(matrix, cfg.tau, effConfMin, 300);
+    const census = matrix.n <= TRIANGLE_LEGS ? triangleCensus(matrix, cfg.tau, effConfMin, 300) : NO_CENSUS;
     const conflicts = orderConflicts(matrix, order, cfg.tau, effConfMin, 500);
     const calls = strongestCalls(matrix, cfg.tau, effConfMin, 400);
     const rank = new Array<number>(result.n); order.forEach((idx, r) => { rank[idx] = r + 1; });
@@ -413,7 +456,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const groupOfIdx = new Array<string>(result.n).fill("");
     const groupInfo = result.groups?.map((g) => {
       g.idx.forEach((i) => { groupOfIdx[i] = g.label; });
-      const c = triangleCensus(subMatrix(matrix, g.idx), cfg.tau, effConfMin, 1);
+      const c = g.idx.length <= TRIANGLE_LEGS ? triangleCensus(subMatrix(matrix, g.idx), cfg.tau, effConfMin, 1) : NO_CENSUS;
       return { label: g.label, size: g.idx.length, pairs: pairCount(g.idx.length), consistency: c.consistency, cyclic: c.cyclic, decided: c.decided };
     }) ?? null;
     let neutralPairs = 0, decidedPairs = 0;
@@ -442,7 +485,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const sizeOf = new Map<string, number>();
     const info = part.groups.map((g) => {
       g.idx.forEach((i) => { labelOf[i] = g.label; }); sizeOf.set(g.label, g.idx.length);
-      const c = triangleCensus(subMatrix(matrix, g.idx), cfg.tau, floor, 1);
+      const c = g.idx.length <= TRIANGLE_LEGS ? triangleCensus(subMatrix(matrix, g.idx), cfg.tau, floor, 1) : NO_CENSUS;
       return { label: g.label, size: g.idx.length, pairs: pairCount(g.idx.length), consistency: c.consistency, cyclic: c.cyclic, decided: c.decided };
     });
     return { ...ga, labelOf, sizeOf, info, groups: part.groups, skipped: part.skipped };
@@ -570,6 +613,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
   const run = useCallback(async () => {
     if (!canRun) { setNote(cfg.mode === "ladder" && !effLadder ? "Pick at least two rungs for a ladder." : within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope."); return; }
+    if (priceOnlyLegs > 0 && priceGate) { setNote(priceGate); return; }
     setBusy(true); cancelRef.current = false; setNote(null);
     const t0 = performance.now();
     try {
@@ -627,6 +671,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const extraH = panelsH && extraCloses.size ? groups.map((g, gi) => extraPanelsFor(g.idx.map((i) => usable[i]), panelsH[gi].dates, extraCloses)) : null;
       const extraFor = (f: Frequency, gi: number) => (f === "hourly" ? extraH : extraD)?.[gi];
       const R = rungs.length;
+      // A big run keeps scores only. rankMean still needs the per-judge parts.
+      const lean = n > LEAN_RUN_LEGS;
+      const leanFlags = lean ? { lite: true, keepParts: combineCfg.rule === "rankMean" } : {};
       const chunkCount = Math.max(1, Math.min(P, Math.ceil((pool.size * 3) / R)));
       const per = Math.max(1, Math.ceil(P / chunkCount));
       const jobs: Array<{ r: number; g: number; start: number; end: number }> = [];
@@ -640,7 +687,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           const job = jobs[next++];
           if (!job) return;
           const f = rungs[job.r]; const panel = panelFor(f, job.g);
-          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraFor(f, job.g), specs: specsFor(f), start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg };
+          const payload: ChunkPayload = { ...leanFlags, dates: panel.dates, series: panel.series, panels: extraFor(f, job.g), specs: specsFor(f), start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: f, partial: cfg.partial, today, combine: combineCfg };
           const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
           if (r) chunksBy[job.r][job.g].push(r);
           done += job.end - job.start;
@@ -674,7 +721,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         ms: Math.round(performance.now() - t0), dropped,
       };
       closesRef.current = closes; if (closesH && needsDaily) hourlyClosesRef.current = closesH; setClosesVersion((v) => v + 1);
-      setResults([res]); persistResults([res]);
+      setResults([res]);
+      if (!lean) persistResults([res]);
       // Daily snapshot (replace same-day entry for this scope+judge). Within
       // mode also stores each name's rank inside its group — the Δ column
       // compares those, never positions in the concatenated display order.
@@ -703,9 +751,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     } finally {
       setBusy(false); setProgress(null);
     }
-  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly]);
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly, priceOnlyLegs, priceGate]);
 
   const cancel = () => { cancelRef.current = true; };
+  const matrixColorAt = useCallback((i: number, j: number): [number, number, number] => {
+    if (!matrix || !derived || i === j) return [38, 38, 44];
+    const a = derived.order[i], b = derived.order[j];
+    const v = matrix.s[a * matrix.n + b];
+    if (v !== v) return [38, 38, 44];
+    const t = Math.min(1, Math.abs(v));
+    return v >= 0 ? [24, Math.round(40 + 170 * t), Math.round(44 + 50 * t)] : [Math.round(44 + 190 * t), 36, 44];
+  }, [matrix, derived]);
 
   // ── Walk-forward validation ──────────────────────────────────────────────
   const [valBusy, setValBusy] = useState(false);
@@ -1369,7 +1425,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             onChange={(e) => { const v = e.target.value; patch({ pairing: v === "all" ? DEFAULT_PAIRING : { mode: "within", level: v.slice("within:".length), minGroup: within ? (pairing as { minGroup: number }).minGroup : 2 } }); }}
             className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-pairing">
             <option value="all">All pairs in scope</option>
-            {visibleLevelsOf(PAIRING_LEVELS, "value").map((g) => <option key={g.value} value={`within:${g.value}`}>Within {g.label}</option>)}
+            {visibleLevelsOf(PAIRING_LEVELS, "value", undefined, tax).map((g) => <option key={g.value} value={`within:${g.value}`}>Within {g.label}</option>)}
           </select>
         </label></Hinted>
         {within && (
@@ -1381,7 +1437,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         )}
         <Hinted id="prk-scope-count"><span className="text-[11px] text-muted-foreground" data-testid="prk-scope-count">
           <b className="text-foreground">{legs.length}</b> legs{within && <> · <b className="text-foreground">{groupCount}</b> {groupCount === 1 ? "group" : "groups"}</>} → <b className="text-foreground">{P.toLocaleString()}</b> pairs
-          {truncated > 0 && <span className="text-amber-400"> · {truncated} over the {LEG_CAP}-leg{within ? " per-group" : ""} cap dropped</span>}
+          {priceOnlyLegs > 0 && <span className="text-sky-300" data-testid="prk-price-only"> · {priceOnlyLegs.toLocaleString()} price-only</span>}
+          {priceOnlyLegs > 0 && priceGate && <span className="text-amber-400" data-testid="prk-price-gate"> · {priceGate}</span>}
           {judgeSeries.length > 0 && <span title={judgeSeries.map(judgeSeriesKey).join(", ")} data-testid="prk-judge-series-count"> · +{judgeSeries.length} judge series ({(legs.length * (1 + judgeSeries.length)).toLocaleString()} fetches)</span>}
           {within && scopeSkipped.small.length > 0 && <span className="text-amber-400" title={scopeSkipped.small.join(", ")}> · {scopeSkipped.small.length} in groups under the minimum</span>}
           {within && scopeSkipped.unclassified.length > 0 && <span className="text-amber-400" title={scopeSkipped.unclassified.join(", ")}> · {scopeSkipped.unclassified.length} without a {pairingLevelLabel}</span>}
@@ -1533,7 +1590,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       </div>
 
       {/* Class filter chips */}
-      <ClassFilterRow filters={classFilters} onChange={setClassFilters} options={classOptions} testIdPrefix="prk" />
+      <div className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/30" data-testid="prk-scope">
+        {global ? <GroupScopeControl scope={group} pairs={!within} dailySessions={cfg.mode === "single" && cfg.freq === "daily"} /> : <SourceToggle scope={group} />}
+      </div>
+      {!global && <ClassFilterRow filters={classFilters} onChange={setClassFilters} options={classOptions} testIdPrefix="prk" />}
 
       {/* Judge editor */}
       {showJudgeEditor && (
@@ -1900,15 +1960,34 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         {result && derived && matrix && tab === "matrix" && (
           <div className="p-3 space-y-2">
             <div className="text-[11px] text-muted-foreground">Rows and columns in rank order{result.groups ? ` — one block per ${tax.label((result.pairing as { level: string }).level)} group; cells outside the blocks were not scored` : ""}. Green = row beats column, red = column beats row, grey = neutral, amber outline = override. A perfectly transitive judge is a clean green upper triangle; every red cell above the diagonal is a pair the order overrules. Click a cell for the pair chart.</div>
+            {result.n > MATRIX_TABLE_LEGS ? (
+              <CanvasMatrix
+                size={result.n}
+                colorAt={matrixColorAt}
+                textAt={(i, j) => {
+                  const a = derived.order[i], b = derived.order[j], k = a * matrix.n + b;
+                  return i === j ? result.legs[a] : `${result.legs[a]} vs ${result.legs[b]}: verdict ${fmtS(matrix.s[k])}, confidence ${(matrix.conf[k] * 100).toFixed(0)}%`;
+                }}
+                onCell={(i, j) => setDetail({ a: result.legs[derived.order[i]], b: result.legs[derived.order[j]] })}
+                focus={null}
+                testId="prk-matrix-canvas"
+              />
+            ) : (
             <PairRankMatrix m={matrix} order={derived.order} legs={result.legs} tau={cfg.tau} confMin={effConfMin}
               blocks={result.groups ? result.groups.map((g) => g.idx.length) : undefined}
               overrideKeys={new Set(overrides.flatMap((o) => { const i = result.legs.indexOf(o.a), j = result.legs.indexOf(o.b); return [`${i}:${j}`, `${j}:${i}`]; }))}
               onCell={(i, j) => setDetail({ a: result.legs[i], b: result.legs[j] })} />
+            )}
           </div>
         )}
 
         {result && derived && matrix && tab === "logic" && (
           <div className="flex flex-col min-h-full">
+            {matrix.n > TRIANGLE_LEGS && (
+              <div className="mx-3 mt-3 px-2 py-1 border border-amber-500/40 rounded text-[11px] text-amber-400" data-testid="prk-logic-size-note">
+                Cyclic triangles aren't counted above {TRIANGLE_LEGS} legs: this run has {matrix.n.toLocaleString()}, and the count grows with the cube.
+              </div>
+            )}
             {result.ladder && (
               <div className="mx-3 mt-3 px-2 py-1 border border-border/60 rounded text-[11px] text-muted-foreground" data-testid="prk-logic-ladder-note">
                 Ladder verdicts ({ladderLabel(result.ladder)} {result.ladder.rule}) are non-linear even for linear judges: a lower rung can flip or mute a pair while leaving its neighbours alone, so cycles may appear here where a single-frequency run was fully transitive. That is the rule at work, not a scoring bug.
