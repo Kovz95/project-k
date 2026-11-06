@@ -31,6 +31,17 @@ const CACHE_DIR = path.join(process.cwd(), "data", "yahoo-cache");
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour — refresh endpoints bypass this via forceRefresh
 const HISTORY_START = "2010-01-01"; // generous lookback for vol / return-distribution math
 
+// Global Universe row id → price symbol (advNightly installs it at boot; this
+// module can't import that one back).
+let symbolAlias: (sym: string) => string = (sym) => sym;
+export function setYahooSymbolAlias(fn: (sym: string) => string): void {
+  symbolAlias = fn;
+}
+/** The symbol a request really means: 054052 → HSBA-GB, anything else unchanged. */
+export function resolvePriceSymbol(ticker: string): string {
+  return symbolAlias((ticker ?? "").toUpperCase());
+}
+
 function cacheFile(ticker: string): string {
   return path.join(CACHE_DIR, `${ticker.toUpperCase()}.json`);
 }
@@ -51,7 +62,7 @@ function readCache(ticker: string): YahooPriceData | null {
  *  kicking off a live Yahoo fetch storm. Returns null when absent/too old. */
 export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000): YahooPriceData | null {
   try {
-    const fp = cacheFile(ticker);
+    const fp = cacheFile(resolvePriceSymbol(ticker));
     const stat = fs.statSync(fp);
     if (Date.now() - stat.mtimeMs > maxAgeMs) return null;
     return JSON.parse(fs.readFileSync(fp, "utf-8")) as YahooPriceData;
@@ -94,7 +105,8 @@ const YAHOO_EXCHANGE_SUFFIXES: Record<string, string[]> = {
 };
 
 /** All candidate Yahoo symbols for an internal symbol, best guess first. */
-export function yahooSymbolCandidates(sym: string): string[] {
+export function yahooSymbolCandidates(input: string): string[] {
+  const sym = resolvePriceSymbol(input);
   const m = sym.match(/^(.+)-([A-Z]{2})$/);
   if (!m) return [sym];
   let base = m[1];
@@ -297,7 +309,7 @@ export async function fetchYahooPrices(
   forceRefresh = false,
   opts: { full?: boolean } = {},
 ): Promise<YahooPriceData> {
-  const sym = (ticker ?? "").toUpperCase();
+  const sym = resolvePriceSymbol(ticker);
   if (!sym) throw new Error("ticker is required");
 
   if (!forceRefresh && !opts.full) {

@@ -26,9 +26,9 @@ import { Button } from "@/components/ui/button";
 import { Download, LineChart } from "lucide-react";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { hitRateClass, formatPct, pfClass, pfTextColor, scoreTextColor, scoreBackgroundColor } from "@/lib/formattingHelpers";
-import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
+import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { PresetBar } from "@/components/PresetBar";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/dataService";
@@ -118,19 +118,21 @@ export default function PairOptimizer() {
     () => (universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers),
     [allTickers, universeTickers]
   );
-  const classFilter = useOptimizerClassFilter(filteredTickers, mode === "scan", "pair-opt-clf");
 
   // Classification-filter + manual-ticker state for scan mode
   const [clfFilters, setClfFilters] = useState<ClassFilters>(() => emptyClassFilters());
   const [clfSearch, setClfSearch] = useState("");
   const [clfManualTickers, setClfManualTickers] = useState<Set<string>>(new Set());
-  const geo = useGeoFilter(filteredTickers as any[], "pair-opt-clf-geo");
+  const [clfSource, setClfSource] = useState("workbook");
+  const { metas: globalMetas } = useGlobalUniverse();
+  const clfPool = useMemo(() => (clfSource === "global" ? globalMetas : (filteredTickers as any[])), [clfSource, globalMetas, filteredTickers]);
+  const geo = useGeoFilter(clfPool, "pair-opt-clf-geo");
   const { baskets } = useBaskets();
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-optimizer");
   const scanFilteredTickers = useMemo(
-    () => geo.filterByGeo(applyClassFilters(filteredTickers as any[], clfFilters, clfSearch, clfManualTickers))
+    () => geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
       .filter((t: any) => basketScope.inScope(t.ticker)),
-    [filteredTickers, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope]
+    [clfPool, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope]
   );
   // Display label for pair legs: basket legs show the basket's name.
   const dispTicker = useCallback((tk: string) => basketDisplayName(tk, baskets as any[]), [baskets]);
@@ -540,6 +542,8 @@ export default function PairOptimizer() {
                 filteredCount={scanFilteredTickers.length}
                 totalCount={filteredTickers.length}
                 testIdPrefix="pair-opt-clf"
+                source={clfSource}
+                onSourceChange={setClfSource}
                 extraFilters={
                   <>
                     {geo.geoFilterUI}

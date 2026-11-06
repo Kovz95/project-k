@@ -11,7 +11,8 @@
 import fs from "fs";
 import path from "path";
 import { getAdvBatch, type AdvEntry, getCachedAdvEntries } from "./adv";
-import { isYahooMappable } from "./yahooPrices";
+import { isYahooMappable, setYahooSymbolAlias } from "./yahooPrices";
+import { priceSymbolOf, needsPriceAlias } from "@shared/priceSymbol";
 import { getActiveMode, type DataMode } from "./dataMode";
 
 export const GLOBAL_ADV_WINDOW = 63; // trading days ≈ 3 months
@@ -61,16 +62,38 @@ export function loadGlobalUniverseRecords(): GlobalRecordLite[] {
 }
 
 /**
- * Internal fetch symbol per global record: US names use the plain ticker
- * (share-class dots handled downstream), non-US use the FactSet regional form.
- * Returns null for names Yahoo can't be asked about (unmapped market, or a
- * SEDOL-only row with no regional symbol).
+ * Internal fetch symbol per global record (shared/priceSymbol.ts). Returns null
+ * for names Yahoo can't be asked about (unmapped market, or a SEDOL-only row
+ * with no regional symbol).
  */
 export function fetchSymbolFor(rec: GlobalRecordLite): string | null {
-  const isUs = !rec.nation || rec.nation === "UNITED STATES";
-  const sym = isUs ? rec.ticker : rec.fdsTicker ?? null;
+  const sym = priceSymbolOf(rec);
   if (!sym) return null;
-  return isYahooMappable(sym) ? String(sym).toUpperCase() : null;
+  return isYahooMappable(sym) ? sym : null;
+}
+
+// Row id → price symbol for rows whose id isn't a symbol. Every page that
+// prices a global row sends its id, so the translation lives at the one Yahoo
+// entry point (yahooPrices) instead of in each page.
+const _aliases = new Map<string, Map<string, string>>();
+function priceAliases(): Map<string, string> {
+  const name = globalUniverseFileName();
+  let m = _aliases.get(name);
+  if (m) return m;
+  m = new Map();
+  const records = loadGlobalUniverseRecords();
+  for (const rec of records) {
+    if (!needsPriceAlias(rec)) continue;
+    const sym = fetchSymbolFor(rec);
+    if (sym) m.set(String(rec.ticker).toUpperCase(), sym);
+  }
+  if (records.length) _aliases.set(name, m);
+  return m;
+}
+
+/** Route global row ids through their price symbol from now on. */
+export function installYahooSymbolAliases(): void {
+  setYahooSymbolAlias((sym) => priceAliases().get(sym) ?? sym);
 }
 
 /** primary ticker (client row key) → internal fetch symbol, for the whole universe. */

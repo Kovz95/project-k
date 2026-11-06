@@ -230,6 +230,8 @@ async function yahooTickerRaw(ticker: string): Promise<RawTicker | null> {
     low: y.lows,
   };
   if (y.volumes.length === y.dates.length) metrics.volume = y.volumes;
+  // Dividend-adjusted closes for return math; `close` stays raw for candles.
+  if (y.adjCloses.length === y.dates.length) metrics.adjClose = y.adjCloses;
   return { dates: y.dates, metrics };
 }
 
@@ -365,6 +367,8 @@ export interface DenseOHLCV {
   lows: number[];
   closes: number[];
   volumes: number[];
+  /** Adjusted closes where the source has them (Yahoo names), else the closes. */
+  adjCloses: number[];
 }
 
 /** Build dense parallel OHLCV arrays from raw, keeping only days with a valid close. */
@@ -379,7 +383,9 @@ export function toDenseOHLCV(raw: RawTicker): DenseOHLCV {
   // "no daily volume", volume signals were gated off), forcing Yahoo fallbacks.
   const vol = expandRLE(raw.metrics.volume ?? raw.metrics.Volume ?? raw.metrics["Volume (shares)"] ?? []);
 
-  const out: DenseOHLCV = { dates: [], opens: [], highs: [], lows: [], closes: [], volumes: [] };
+  const adj = raw.metrics.adjClose ? expandRLE(raw.metrics.adjClose) : null;
+
+  const out: DenseOHLCV = { dates: [], opens: [], highs: [], lows: [], closes: [], volumes: [], adjCloses: [] };
   const n = Math.min(dates.length, close.length);
   const num = (v: any, fallback: number): number =>
     typeof v === "number" && !Number.isNaN(v) ? v : fallback;
@@ -392,6 +398,7 @@ export function toDenseOHLCV(raw: RawTicker): DenseOHLCV {
     out.highs.push(num(high[i], c));
     out.lows.push(num(low[i], c));
     out.volumes.push(num(vol[i], 0));
+    out.adjCloses.push(adj ? num(adj[i], c) : c);
   }
   return out;
 }

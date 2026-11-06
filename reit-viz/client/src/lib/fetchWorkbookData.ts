@@ -8,6 +8,7 @@
 // GET /api/ticker/<sym> via toSparseMetrics (gL). See lib/tickerData.ts.
 
 import { fetchTickerRaw, toSparseMetrics, type SparsePair } from "@/lib/tickerData";
+import { getDates } from "@/lib/dataService";
 import { derivedPairs, DERIVED_SERIES_NAMES } from "@shared/derivedMetrics";
 import { isDefaultMetricName } from "@/lib/defaultEarningsMetric";
 import { isReportedMetric } from "@/lib/metricCatalog";
@@ -54,6 +55,22 @@ export async function fetchWorkbookData(
   if (!raw) return null;
   // Consumers (computePairRatios) read this as a sparse-pair map: data[metric] pairs.
   const sparse = toSparseMetrics(raw.metrics) as Record<string, SparsePair[]> & WorkbookDataResult;
+  // Readers treat the indices as global-axis positions. A Yahoo-only record is
+  // indexed on its own dates, so move it onto the axis (off-axis bars drop).
+  const axis = await getDates();
+  if (raw.dates.length !== axis.length || raw.dates[0] !== axis[0]) {
+    const at = new Map(axis.map((d, i) => [d, i] as const));
+    for (const key of Object.keys(sparse)) {
+      const pairs = sparse[key];
+      if (!Array.isArray(pairs)) continue;
+      const moved: SparsePair[] = [];
+      for (const [idx, val] of pairs) {
+        const gi = at.get(raw.dates[idx]);
+        if (gi !== undefined) moved.push([gi, val] as SparsePair);
+      }
+      sparse[key] = moved;
+    }
+  }
   sparse.ticker = ticker;
   sparse.dates = raw.dates;
   // Derived picker metrics (earnings yields, "Implied Cap Rate" alias, HV nD…,

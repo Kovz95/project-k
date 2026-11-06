@@ -60,7 +60,7 @@ export async function fetchTickerOHLCV(
     highs: d.highs,
     lows: d.lows,
     closes: d.closes,
-    adjCloses: d.closes,
+    adjCloses: d.adjCloses,
     volumes: d.volumes,
     bars,
     dailyIndexMap,

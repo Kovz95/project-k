@@ -712,7 +712,11 @@ async function yahooRawForKey(key: string): Promise<RawTickerData> {
   }
   if (!close.length) return {};
   const out: RawTickerData = { close, open, high, low };
-  if (volume.length) out.volume = volume;
+  // Both names: fetchOhlcSeries and the volume metric read the workbook's.
+  if (volume.length) {
+    out.volume = volume;
+    out["Volume (shares)"] = volume;
+  }
   return out;
 }
 

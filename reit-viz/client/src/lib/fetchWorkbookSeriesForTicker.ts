@@ -29,10 +29,11 @@ export async function fetchWorkbookSeriesForTicker(
   const raw = await fetchTickerRawSlim(ticker, [...OHLCV_INPUTS, ...(metric && !PRICE_KINDS.has(metric) ? denseSeriesInputs(metric) : [])]);
   if (!raw) return null;
 
-  const wantMetric =
-    metric && !PRICE_KINDS.has(metric) && Array.isArray(raw.metrics[metric]);
+  const wantMetric = !!metric && !PRICE_KINDS.has(metric.toLowerCase());
 
   if (wantMetric) {
+    // A name without this metric has no data for it. Falling back to price here
+    // made sweeps mix metric rows with price rows under one heading.
     const series = getDenseSeries(raw, metric!);
     if (series.length === 0) return null;
     const closes = series.map((p) => p.value);

@@ -6,6 +6,8 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
+import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { displaySymbolOf } from "@shared/priceSymbol";
 import { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/dataService";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -175,12 +177,15 @@ export default function PatternScreener() {
   const [clfFilters, setClfFilters] = useState<ClassFilters>(() => emptyClassFilters());
   const [clfSearch, setClfSearch] = useState("");
   const [clfManualTickers, setClfManualTickers] = useState<Set<string>>(new Set());
-  const geo = useGeoFilter(allTickers as any[], "ps-clf-geo");
+  const [clfSource, setClfSource] = useState("workbook");
+  const { metas: globalMetas } = useGlobalUniverse();
+  const clfPool = useMemo(() => (clfSource === "global" ? globalMetas : (allTickers as any[])), [clfSource, globalMetas, allTickers]);
+  const geo = useGeoFilter(clfPool, "ps-clf-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:pattern-screener");
   const universeFilteredTickers = useMemo(
-    () => geo.filterByGeo(applyClassFilters(allTickers as any[], clfFilters, clfSearch, clfManualTickers))
+    () => geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
       .filter((t: any) => basketScope.inScope(t.ticker)),
-    [allTickers, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope]
+    [clfPool, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope]
   );
 
   // Restored from localStorage on mount; persisted whole (every ScreenerHit
@@ -227,11 +232,7 @@ export default function PatternScreener() {
       ];
     }
     if (scope === "universe") {
-      const tickers =
-        universeFilteredTickers.length > 0
-          ? universeFilteredTickers
-          : (allTickers as any[]).filter((t: any) => basketScope.inScope(t.ticker));
-      return tickers.map((t: { ticker: string }) => ({ key: t.ticker, label: t.ticker, source: { kind: "ticker", ticker: t.ticker } as PatternItemSource }));
+      return universeFilteredTickers.map((t: any) => ({ key: t.ticker, label: displaySymbolOf(t), source: { kind: "ticker", ticker: t.ticker } as PatternItemSource }));
     }
     if (scope === "pair") {
       if (!pairTickerA || !pairTickerB) return [];
@@ -599,6 +600,8 @@ export default function PatternScreener() {
                   filteredCount={universeFilteredTickers.length}
                   totalCount={allTickers.length}
                   testIdPrefix="ps-clf"
+                  source={clfSource}
+                  onSourceChange={setClfSource}
                   extraFilters={
                     <>
                       {geo.geoFilterUI}

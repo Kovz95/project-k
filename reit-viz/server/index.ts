@@ -151,7 +151,8 @@ app.use((req, res, next) => {
 
   // Nightly global-universe $ ADV refresh (production-gated; ADV_NIGHTLY=1 to
   // opt in elsewhere). Catch-up pass shortly after boot, then daily pre-open.
-  const { scheduleNightlyAdv } = await import("./advNightly");
+  const { scheduleNightlyAdv, installYahooSymbolAliases } = await import("./advNightly");
+  installYahooSymbolAliases();
   scheduleNightlyAdv();
 
   // One-time stored-data migrations (server/dataMigrations.ts), shortly after boot.

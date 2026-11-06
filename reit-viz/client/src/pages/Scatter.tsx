@@ -46,7 +46,7 @@ import { REPORTED_SCATTER_PRESETS } from "@/lib/reportedTemplates";
 import MetricPicker from "@/components/MetricPicker";
 import { filterScatterPoints } from "@/lib/filterHelpers";
 import { defaultClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/filterHelpers";
-import { ClassificationFiltersWithSource } from "@/lib/filterHelpers";
+import { ClassificationFilters } from "@/lib/classificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { CanvasDownloadButton } from "@/lib/exportMenu";
@@ -2229,7 +2229,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       {/* Toolbar row 3: filters */}
       <div className="flex items-center gap-1.5 px-3 py-1 border-b border-border/50 flex-wrap">
         <BasketScopeSelect scope={basketScope} />
-        <ClassificationFiltersWithSource
+        <ClassificationFilters
           filters={classFilters}
           onFiltersChange={setClassFilters}
           search={searchText}
@@ -2271,7 +2271,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
             <Download className="w-3 h-3" />
             CSV
           </Button>
-        </ClassificationFiltersWithSource>
+        </ClassificationFilters>
       </div>
 
       {/* Legend row */}
