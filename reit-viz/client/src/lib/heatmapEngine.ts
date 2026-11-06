@@ -78,8 +78,9 @@ export const TRAILING_METRICS = [...new Set(
 // ── View mode: current metrics table vs pairwise ratio-dislocation matrix ──
 export type ViewMode = "metrics" | "matrix";
 
-// Max tickers rendered in the N×N pair matrix (keeps compute + DOM bounded)
-export const MATRIX_CAP = 40;
+// Past this many names the pair matrix runs on a worker and draws on a canvas.
+// It isn't a limit: every name still runs.
+export const MATRIX_TABLE_NAMES = 40;
 
 // ── Two orthogonal controls ──
 // Reference: what are we comparing against?
@@ -136,40 +137,8 @@ export function pctColor(pct: number | null, lowerIsGreen: boolean): string {
   return zColor(normalized, lowerIsGreen);
 }
 
-// ── Historical percentile for a value against trailing values ──
-export function historicalPercentile(current: number, trailing: number[]): number | null {
-  if (trailing.length < 5) return null;
-  const below = trailing.filter(v => v < current).length;
-  return (below / trailing.length) * 100;
-}
-
-// ── Mean-reversion half-life of a (positive) ratio series ──
-// AR(1) on log(ratio): logr_t = a + φ·logr_{t-1}. Half-life = -ln2/ln(φ) when
-// 0 < φ < 1 (mean-reverting). Returns null when φ ≥ 1 (trending / random-walk /
-// structurally broken — the pairs you do NOT want to fade). Units = bars (days).
-export function meanReversionHalfLife(series: number[]): number | null {
-  if (series.length < 30) return null;
-  const l: number[] = [];
-  for (const v of series) { if (v > 0 && Number.isFinite(v)) l.push(Math.log(v)); }
-  if (l.length < 30) return null;
-  const x = l.slice(0, -1), y = l.slice(1), m = x.length;
-  let sx = 0, sy = 0, sxx = 0, sxy = 0;
-  for (let i = 0; i < m; i++) { sx += x[i]; sy += y[i]; sxx += x[i] * x[i]; sxy += x[i] * y[i]; }
-  const denom = m * sxx - sx * sx;
-  if (Math.abs(denom) < 1e-12) return null;
-  const phi = (m * sxy - sx * sy) / denom;
-  if (!(phi > 0 && phi < 1)) return null;
-  return -Math.LN2 / Math.log(phi);
-}
-
-// ── Historical z-score ──
-export function historicalZScore(current: number, trailing: number[]): number | null {
-  if (trailing.length < 20) return null;
-  const mean = trailing.reduce((a, b) => a + b, 0) / trailing.length;
-  const std = Math.sqrt(trailing.reduce((a, b) => a + (b - mean) ** 2, 0) / trailing.length);
-  if (std < 1e-9) return null;
-  return (current - mean) / std;
-}
+import { historicalPercentile, historicalZScore, meanReversionHalfLife } from "@/lib/ratioMatrix";
+export { historicalPercentile, historicalZScore, meanReversionHalfLife };
 
 // ── Format value ── (row values come from getMultiMetricForAllTickers,
 // already in display units → shared display-unit formatter)
