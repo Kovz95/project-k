@@ -26,6 +26,7 @@ import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
+import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseTransformName } from "@shared/fundamentalTransforms";
 import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
@@ -2741,6 +2742,15 @@ export async function registerRoutes(server: Server, app: Express) {
   // helpers (resolveSeriesData, adjustedCorrelation, …): the Correlation page
   // computes in the browser (lib/macroStatic isStaticMode()
   // is always true) and the server copy reported Spearman as a placeholder 0.
+
+  // ── GET /api/market-holidays — exchange closures for the Market Hours tab ──
+  app.get("/api/market-holidays", async (_req, res) => {
+    try {
+      res.json(await getMarketHolidays());
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? String(e) });
+    }
+  });
 
   // ── GET /api/earnings-calendar — FUTURE earnings dates via FMP ─────────
   // Returns [{ symbol, date (YYYY-MM-DD), time ("bmo"/"amc"/""), epsEstimated }]
