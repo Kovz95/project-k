@@ -6,6 +6,10 @@
 // (Body reconstructed from recovered-bundle/PremiumDiscount-CTjk2iA0.js on 2026-06-12.)
 import { syncChartsByTime } from "@/lib/chartView";
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
+import {
+  ClassFilterRow, classFilterChoices, deserializeClassFilters, emptyClassFilters, hasClassFilters, matchesClassFilters, serializeClassFilters, type ClassFilters,
+} from "@/components/ClassificationFilters";
+import { Hinted } from "@/components/Hinted";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
@@ -275,6 +279,8 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
   // One chart takes over the whole chart grid (session-only, not persisted).
   const [maximizedChart, setMaximizedChart] = useState<string | null>(null);
   const [peerValueOverride, setPeerValueOverride] = useState("");
+  // Narrows the peer group; empty leaves it whole. Lives in the workspace state.
+  const [peerFilters, setPeerFilters] = useState<ClassFilters>(emptyClassFilters);
   const [groupADim, setGroupADim] = useState("subindustry");
   const [groupAValue, setGroupAValue] = useState("");
   const [groupBDim, setGroupBDim] = useState("subindustry");
@@ -333,6 +339,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     compareMode,
     peerTicker,
     peerValueOverride,
+    peerFilters: serializeClassFilters(peerFilters),
     groupADim,
     groupAValue,
     groupBDim,
@@ -354,7 +361,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     showIndicators,
   }), [
     target, dimension, valMetric, growthMetric, pinDate, periodFilter, rollWindow, rollLag,
-    showEarnings, compareMode, peerTicker, peerValueOverride, groupADim, groupAValue, groupBDim,
+    showEarnings, compareMode, peerTicker, peerValueOverride, peerFilters, groupADim, groupAValue, groupBDim,
     groupBValue, groupAKind, groupBKind, groupABasketId, groupBBasketId, basketId,
     basketAggregation, visibleCharts, similarN, similarExclusion, similarMinGap, scatterView, rvBand,
     pdDetailIndicators, inlineIndicators, showIndicators, cfAnalog.filters,
@@ -381,6 +388,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     if (data.compareMode === "peer" || data.compareMode === "ticker" || data.compareMode === "group" || data.compareMode === "basket") setCompareMode(data.compareMode);
     if (typeof data.peerTicker === "string") setPeerTicker(data.peerTicker);
     if (typeof data.peerValueOverride === "string") setPeerValueOverride(data.peerValueOverride);
+    if (data.peerFilters) setPeerFilters(deserializeClassFilters(data.peerFilters));
     if (typeof data.groupADim === "string") setGroupADim(data.groupADim);
     if (typeof data.groupAValue === "string") setGroupAValue(data.groupAValue);
     if (typeof data.groupBDim === "string") setGroupBDim(data.groupBDim);
@@ -577,14 +585,30 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
   // Peer tickers (filtered by dimension+label). Drop trash-excluded tickers so
   // the peer group / median band don't include hidden names.
   const { universeTickers } = useUniverse();
-  const peerTickers = useMemo(
+  const peerFilterOn = hasClassFilters(peerFilters);
+  // The whole peer group, before the peer filter; its options come from here.
+  const peerGroupPool = useMemo(
     () => {
       if (!peerLabel || tickers.length === 0) return [];
       const base = universeTickers ? tickers.filter((t: any) => universeTickers.has(t.ticker)) : tickers;
-      return filterTickersByDimension(base, dimension, peerLabel);
+      return peerLabel === ALL_REITS_KEY ? base : filterTickersByDimension(base, dimension, peerLabel);
     },
     [tickers, dimension, peerLabel, universeTickers]
   );
+  const peerTickers = useMemo(
+    () => {
+      if (peerFilterOn) return peerGroupPool.filter((t: any) => matchesClassFilters(t, peerFilters));
+      return peerLabel === ALL_REITS_KEY ? [] : peerGroupPool;
+    },
+    [peerGroupPool, peerFilters, peerFilterOn, peerLabel]
+  );
+  const peerChoices = useMemo(() => classFilterChoices(peerGroupPool, peerFilters), [peerGroupPool, peerFilters]);
+  // Undefined with no filter, so the unfiltered run takes the same path as before.
+  const peerOpts = useMemo(
+    () => (peerFilterOn ? { only: new Set<string>(peerTickers.map((t: any) => t.ticker)) } : undefined),
+    [peerFilterOn, peerTickers]
+  );
+  const peerFilterEmpty = peerFilterOn && peerGroupPool.length > 0 && !peerTickers.some((t: any) => t.ticker !== target);
 
   // Unique dimension values map
   const dimensionValues = useMemo(() => {
@@ -631,6 +655,13 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
       (compareMode === "ticker" && (!peerTicker || peerTicker === target)) ||
       (compareMode === "basket" && (!target || !basketSelected || basketSelected.tickers.length < 2))
     ) return;
+    if (compareMode === "peer" && peerFilterEmpty) {
+      setError(null);
+      setPremiumSeries([]);
+      setGrowthSeries([]);
+      setPeerCount(0);
+      return;
+    }
     if (compareMode === "group") {
       const validA = groupAKind === "basket" ? basketGroupA && basketGroupA.tickers.length >= 2 : !!groupAValue;
       const validB = groupBKind === "basket" ? basketGroupB && basketGroupB.tickers.length >= 2 : !!groupBValue;
@@ -644,9 +675,9 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     (async () => {
       try {
         if (compareMode === "peer") {
-          const resVal = await computePremiumSeries(target, dimension, peerLabel, valMetric, "median", undefined, slimMetricSeries);
+          const resVal = await computePremiumSeries(target, dimension, peerLabel, valMetric, "median", peerOpts, slimMetricSeries);
           const premDiff = computePremiumDiff(resVal.targetSeries, resVal.groupSeries, "pct");
-          const resGrowth = await computePremiumSeries(target, dimension, peerLabel, growthMetric, "median", undefined, slimMetricSeries);
+          const resGrowth = await computePremiumSeries(target, dimension, peerLabel, growthMetric, "median", peerOpts, slimMetricSeries);
           const growthDiff = computePremiumDiff(resGrowth.targetSeries, resGrowth.groupSeries, "abs");
           if (!alive) return;
           setPremiumSeries(premDiff);
@@ -703,7 +734,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
       }
     })();
     return () => { alive = false; };
-  }, [target, dimension, peerLabel, valMetric, growthMetric, compareMode, peerTicker,
+  }, [target, dimension, peerLabel, peerOpts, peerFilterEmpty, valMetric, growthMetric, compareMode, peerTicker,
     groupADim, groupAValue, groupBDim, groupBValue, groupAKind, groupBKind,
     basketGroupA, basketGroupB, basketSelected, basketId, basketAggregation, fetchBasketMetric]);
 
@@ -718,7 +749,11 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
         !(groupAKind === "basket" ? !!basketGroupA : !!groupAValue) ||
         !(groupBKind === "basket" ? !!basketGroupB : !!groupBValue)
       ))
-    ) return;
+    ) {
+      // A filter that leaves no peers must not keep the last run's charts.
+      if (compareMode === "peer" && peerFilterEmpty) { setClosesA([]); setClosesB([]); }
+      return;
+    }
     let alive = true;
     setLoadingCloses(true);
 
@@ -817,7 +852,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
       }
     })();
     return () => { alive = false; };
-  }, [target, compareMode, peerTicker, peerLabel, peerTickers, tickers,
+  }, [target, compareMode, peerTicker, peerLabel, peerTickers, peerFilterEmpty, tickers,
     groupADim, groupAValue, groupBDim, groupBValue, groupAKind, groupBKind,
     basketGroupA, basketGroupB, basketSelected, basketId, basketAggregation]);
 
@@ -2264,6 +2299,20 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                   <option value={ALL_REITS_KEY}>All REITs</option>
                   {(dimensionValues[dimension] || []).filter((v) => v !== peerLabel).map((v) => <option key={v} value={v}>{v}</option>)}
                 </select>
+              </div>
+              <div className="flex items-center gap-1 flex-wrap" data-testid="pd-peer-filter">
+                <Hinted id="shared-pd-peer-levels">
+                  <span className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Peers in</span>
+                </Hinted>
+                <ClassFilterRow
+                  filters={peerFilters}
+                  onChange={setPeerFilters}
+                  options={peerChoices.options}
+                  counts={peerChoices.counts}
+                  testIdPrefix="pd-peer"
+                  className=""
+                />
+                {peerFilterEmpty && <span className="text-[10px] font-mono text-amber-400" data-testid="pd-peer-no-match">No peers match these filters</span>}
               </div>
             </div>
           ) : compareMode === "ticker" ? (

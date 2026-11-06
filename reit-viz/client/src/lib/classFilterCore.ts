@@ -50,10 +50,21 @@ export function deserializeClassFilters(raw: any): ClassFilters {
     } else if (v && typeof v === "object" && typeof v.has === "function") {
       // Already a Set (in-memory restore)
       base[key] = v;
+    } else if (typeof v === "string" && v && v !== "all") {
+      // Old single-select state: one value per level, "all" = no filter
+      base[key] = new Set([v]);
     }
     // else: corrupted or empty {} from old JSON serialization — leave as empty Set
   }
   return base;
+}
+
+export const hasClassFilters = (filters: ClassFilters): boolean =>
+  CLASSIFICATION_FIELDS.some(({ key }) => filters[key].size > 0);
+
+/** OR within a level, AND across levels. */
+export function matchesClassFilters(row: Partial<Record<ClassKey, string>>, filters: ClassFilters): boolean {
+  return CLASSIFICATION_FIELDS.every(({ key }) => filters[key].size === 0 || filters[key].has(row[key] as string));
 }
 
 /** Apply classification filters + search + manual tickers to any array with ClassifiedBase fields */

@@ -344,7 +344,7 @@ export default function Ratings() {
     const header = [
       "Ticker",
       "Name",
-      "Subsector",
+      getClassTaxonomy().label(visibleClassKey("subsector")),
       "Industry",
       "Buy",
       "Hold",

@@ -16,7 +16,7 @@
 // Returns distribution basis, the "Tails" column family (ann σ / skew / exKurt /
 // VaR5 / CVaR5 of each series' daily log-returns) and the breadth strip
 // (`/distributions` opens the Small-multiples view).
-import { visibleLevelsOf } from "@/lib/classTaxonomy";
+import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useMemo, useCallback, useEffect, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
@@ -37,10 +37,15 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
-  PAIR_RATIO_METRIC, ratioSeries, unorderedPairs, MAX_PAIR_LEGS, type PairBasis,
+  PAIR_RATIO_METRIC, ratioSeries, unorderedPairs, type PairBasis,
 } from "@/lib/pairValuation";
 import RerateMetricPicker from "@/components/RerateMetricPicker";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import {
+  ClassFilterRow, classFilterChoices, deserializeClassFilters, hasClassFilters, matchesClassFilters, serializeClassFilters, type ClassFilters,
+} from "@/components/ClassificationFilters";
+import { CLASSIFICATION_FIELDS } from "@/lib/classFilterCore";
+import { Hinted } from "@/components/Hinted";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -71,26 +76,23 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 
 
-const GROUP_LEVELS = [
+const GROUP_LEVELS: { value: string; label: string }[] = [
   { value: "none", label: "No grouping" },
-  { value: "economy", label: "Economy" },
-  { value: "sector", label: "Sector" },
-  { value: "subsector", label: "Subsector" },
-  { value: "industryGroup", label: "Industry Group" },
-  { value: "industry", label: "Industry" },
-  { value: "subindustry", label: "Subindustry" },
-] as const;
-type GroupLevel = typeof GROUP_LEVELS[number]["value"];
+  ...CLASSIFICATION_FIELDS.map((f) => ({ value: f.key as string, label: f.label })),
+];
+type GroupLevel = string;
 
-const CLASS_FILTER_DEFS = [
-  { key: "economy", label: "Economy" },
-  { key: "sector", label: "Sector" },
-  { key: "subsector", label: "Subsector" },
-  { key: "industryGroup", label: "Ind. Group" },
-  { key: "industry", label: "Industry" },
-  { key: "subindustry", label: "Subindustry" },
-] as const;
-const DEFAULT_CLASS_FILTERS: Record<string, string> = Object.fromEntries(CLASS_FILTER_DEFS.map((d) => [d.key, "all"]));
+// Filters saved before multi-select lived under this unscoped key.
+const LEGACY_CLASS_FILTERS_KEY = "reit-viz:vrr:classFilters";
+function initialClassFilters(): Record<string, string[]> {
+  let old: unknown = null;
+  try { old = JSON.parse(localStorage.getItem(LEGACY_CLASS_FILTERS_KEY) ?? "null"); } catch {}
+  return serializeClassFilters(deserializeClassFilters(old));
+}
+
+// Pair runs above this wait for a click. It is the most the old 90-leg cap
+// allowed; nothing is dropped past it.
+const PAIR_CONFIRM_ABOVE = 4005;
 
 // One table row per ticker; per metric it carries BOTH stat families computed
 // from the same series (either may be null on thin history).
@@ -243,15 +245,10 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     const key = `${m[1]}/${m[2]}`;
     setCustomPairs((prev) => (prev.includes(key) ? prev : [...prev, key]));
   };
-  const [classFilters, setClassFilters] = usePersistedState<Record<string, string>>("reit-viz:vrr:classFilters", DEFAULT_CLASS_FILTERS);
-  const setClassFilter = (key: string, value: string) => {
-    const idx = CLASS_FILTER_DEFS.findIndex((d) => d.key === key);
-    setClassFilters((prev) => {
-      const next = { ...prev, [key]: value };
-      for (let i = idx + 1; i < CLASS_FILTER_DEFS.length; i++) next[CLASS_FILTER_DEFS[i].key] = "all";
-      return next;
-    });
-  };
+  // Stored as arrays; "class-filters" in the key makes it mode-scoped (SCOPED_KEYS).
+  const [classFiltersRaw, setClassFiltersRaw] = usePersistedState<Record<string, string[]>>("reit-viz:vrr:class-filters-v2", initialClassFilters());
+  const classFilters = useMemo(() => deserializeClassFilters(classFiltersRaw), [classFiltersRaw]);
+  const setClassFilters = useCallback((f: ClassFilters) => setClassFiltersRaw(serializeClassFilters(f)), [setClassFiltersRaw]);
   const [sortCol, setSortCol] = useState<SortCol>("rich");
   const [sortMetric, setSortMetric] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -370,16 +367,11 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const geo = useGeoFilter(tickers, "vrr-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:val-rerate-residence");
 
-  const classOptions = useMemo(() => {
-    const out: Record<string, string[]> = {};
-    CLASS_FILTER_DEFS.forEach((d, i) => {
-      const coarser = CLASS_FILTER_DEFS.slice(0, i);
-      const pool = tickers.filter((t) =>
-        coarser.every((c) => classFilters[c.key] === "all" || (t as any)[c.key] === classFilters[c.key]));
-      out[d.key] = ["all", ...Array.from(new Set(pool.map((t) => (t as any)[d.key]).filter(Boolean))).sort()];
-    });
-    return out;
-  }, [tickers, classFilters]);
+  const classChoices = useMemo(() => classFilterChoices(tickers, classFilters), [tickers, classFilters]);
+  const classNoMatch = useMemo(
+    () => hasClassFilters(classFilters) && tickers.length > 0 && !tickers.some((t) => matchesClassFilters(t, classFilters)),
+    [tickers, classFilters],
+  );
 
   // Both stat families from ONE series fetch per ticker × metric.
   const rerateSettings: RerateCellSettings = { basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis };
@@ -420,26 +412,25 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     enabled: !pairMode && tickers.length > 0 && metricKeys.length > 0,
   });
 
-  // Pairs: the filtered universe forms the legs, capped (n²).
+  // Pairs: every name in scope forms the legs (pairs grow as n²).
   const pairLegs = useMemo(() => {
     const q = search.trim().toUpperCase();
     return tickers
-      .filter((t) => CLASS_FILTER_DEFS.every((d) => classFilters[d.key] === "all" || (t as any)[d.key] === classFilters[d.key]))
+      .filter((t) => matchesClassFilters(t, classFilters))
       .filter((t) => geo.matchesGeo(t.ticker))
       .filter((t) => basketScope.inScope(t.ticker))
       .filter((t) => !q || t.ticker.includes(q) || t.name.toUpperCase().includes(q))
-      .sort((a, b) => a.ticker.localeCompare(b.ticker))
-      .slice(0, MAX_PAIR_LEGS);
+      .sort((a, b) => a.ticker.localeCompare(b.ticker));
   }, [tickers, classFilters, geo.matchesGeo, basketScope.members, search]);
-  const pairLegOverflow = pairMode
-    ? tickers.filter((t) => CLASS_FILTER_DEFS.every((d) => classFilters[d.key] === "all" || (t as any)[d.key] === classFilters[d.key]) && geo.matchesGeo(t.ticker) && basketScope.inScope(t.ticker)).length - pairLegs.length
-    : 0;
   const pairMetricKey = metricKeys[0];
   const pairLegKey = useMemo(() => pairLegs.map((t) => t.ticker).join(","), [pairLegs]);
+  const pairCount = (pairLegs.length * (pairLegs.length - 1)) / 2;
+  const [confirmedLegKey, setConfirmedLegKey] = useState<string | null>(null);
+  const pairRunWaiting = pairMode && pairCount > PAIR_CONFIRM_ABOVE && confirmedLegKey !== pairLegKey;
 
   const { data: pairRows = [], isLoading: pairLoading } = useQuery({
     queryKey: ["vrr-pairs", pairBasis, pairMetricKey, basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis, pairLegKey],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const seriesKey = pairBasis === "price" ? "close" : pairMetricKey;
       const seriesByTicker = new Map<string, { time: string; value: number }[]>();
       const batchSize = 12;
@@ -465,11 +456,15 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         // Forward returns are the ratio's own (pass ratio as the "close").
         const cell = computeCell(meta, ratio, ratio, PAIR_RATIO_METRIC, axis, seriesKey);
         if (cell) out.push({ meta, byMetric: { [PAIR_RATIO_METRIC.key]: cell } });
-        if (i % 200 === 199) await new Promise((r) => setTimeout(r));
+        if (i % 200 === 199) {
+          await new Promise((r) => setTimeout(r));
+          // A long run stops when its filters change or the page closes.
+          if (signal.aborted) throw new DOMException("Pair run replaced", "AbortError");
+        }
       }
       return out;
     },
-    enabled: pairMode && pairLegs.length >= 2 && (pairBasis === "price" || !!pairMetricKey),
+    enabled: pairMode && !pairRunWaiting && pairLegs.length >= 2 && (pairBasis === "price" || !!pairMetricKey),
   });
 
   // User-pinned pair rows (single mode): multiple-ratio series judged against
@@ -643,7 +638,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const serializeVrr = useCallback(() => ({
     metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
     showLevel, showTails, showRerate, showResidence, view, bins, distBasis, peerGroup,
-    groupBy, search, pairMode, pairBasis, customPairs, classFilters,
+    groupBy, search, pairMode, pairBasis, customPairs, classFilters: classFiltersRaw,
     sortCol, sortMetric, sortDir, detailIndicators,
     basketId: basketScope.basketId,
     geoNations: [...geo.state.nations],
@@ -651,7 +646,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     colFilters: cf.filters,
   }), [metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
     showLevel, showTails, showRerate, showResidence, view, bins, distBasis, peerGroup,
-    groupBy, search, pairMode, pairBasis, customPairs, classFilters,
+    groupBy, search, pairMode, pairBasis, customPairs, classFiltersRaw,
     sortCol, sortMetric, sortDir, detailIndicators, basketScope.basketId, geo.state.nations, geo.state.exchanges, cf.filters]);
   const restoreVrr = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
@@ -678,7 +673,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     if (typeof s.pairMode === "boolean") setPairMode(s.pairMode);
     if (typeof s.pairBasis === "string") setPairBasis(s.pairBasis);
     if (Array.isArray(s.customPairs)) setCustomPairs(s.customPairs.filter((p: any) => typeof p === "string"));
-    if (s.classFilters && typeof s.classFilters === "object") setClassFilters({ ...DEFAULT_CLASS_FILTERS, ...s.classFilters });
+    if (s.classFilters && typeof s.classFilters === "object") setClassFilters(deserializeClassFilters(s.classFilters));
     if (typeof s.sortCol === "string") setSortCol(s.sortCol);
     if (s.sortMetric === null || typeof s.sortMetric === "string") setSortMetric(s.sortMetric);
     if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
@@ -708,7 +703,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
       ? rows.slice()
       // Pinned pair rows bypass the universe filters (they're explicit picks).
       : [...customPairRows, ...rows.filter((x) =>
-          CLASS_FILTER_DEFS.every((d) => classFilters[d.key] === "all" || (x.meta as any)[d.key] === classFilters[d.key])
+          matchesClassFilters(x.meta, classFilters)
           && geo.matchesGeo(x.meta.ticker)
           && basketScope.inScope(x.meta.ticker))];
     if (q) r = r.filter((x) => x.meta.ticker.includes(q) || x.meta.name.toUpperCase().includes(q));
@@ -1258,24 +1253,26 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         </div>
         <div>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Group by</div>
-          <Select value={groupBy} onValueChange={(v) => setGroupBy(v as GroupLevel)}>
+          <Select value={groupBy === "none" ? groupBy : visibleClassKey(groupBy)} onValueChange={(v) => setGroupBy(v as GroupLevel)}>
             <SelectTrigger className="h-7 w-36 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <SelectItem key={g.value} value={g.value} className="text-xs">{g.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
-        {visibleLevelsOf(CLASS_FILTER_DEFS, "key", (k) => (classFilters as any)[k] !== "all").map((d) => (
-          <div key={d.key}>
-            <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">{d.label}</div>
-            <Select value={classFilters[d.key]} onValueChange={(v) => setClassFilter(d.key, v)}>
-              <SelectTrigger className={`h-7 w-32 text-xs ${classFilters[d.key] !== "all" ? "border-primary/60 text-primary" : ""}`}><SelectValue /></SelectTrigger>
-              <SelectContent className="max-h-72">
-                {classOptions[d.key].map((s) => <SelectItem key={s} value={s} className="text-xs">{s === "all" ? "All" : s}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-        ))}
+        <div>
+          <Hinted id="shared-vrr-levels">
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Classification</div>
+          </Hinted>
+          <ClassFilterRow
+            filters={classFilters}
+            onChange={setClassFilters}
+            options={classChoices.options}
+            counts={classChoices.counts}
+            testIdPrefix="vrr"
+            className="min-h-7"
+          />
+        </div>
         <div>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Geography</div>
           <div className="flex items-center gap-1.5 h-7">{geo.geoFilterUI}</div>
@@ -1300,8 +1297,14 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         )}
         <div className="text-[11px] text-muted-foreground ml-auto self-center">
           {visible.length} {pairMode ? "pairs" : "names"}
-          {pairMode && pairLegOverflow > 0 && (
-            <span className="text-amber-400/80" title={`Capped at ${MAX_PAIR_LEGS} legs — narrow the universe with the filters to include the other ${pairLegOverflow}.`}> · {pairLegOverflow} legs over cap</span>
+          {classNoMatch && <span className="text-amber-400/80" data-testid="vrr-class-no-match"> · no workbook name matches these filters</span>}
+          {pairRunWaiting && (
+            <span className="text-amber-400/80" data-testid="vrr-pairs-size-note">
+              {" "}· {pairLegs.length} legs, {pairCount.toLocaleString()} pairs, may be slow{" "}
+              <Hinted id="shared-vrr-pairs-run-anyway">
+                <button type="button" onClick={() => setConfirmedLegKey(pairLegKey)} className="underline hover:text-amber-300" data-testid="vrr-pairs-run-anyway">Run anyway</button>
+              </Hinted>
+            </span>
           )}
         </div>
       </div>

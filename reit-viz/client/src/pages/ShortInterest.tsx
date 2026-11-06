@@ -308,7 +308,7 @@ export default function ShortInterest() {
     );
 
   const handleExportCsv = useCallback(() => {
-    const headers = ["Ticker", "Name", "SI%", "%ile 3Y", "z 3Y", "vs Subsector (pp)", "Δ Last Report (pp)", "Δ 2 Reports ~1M (pp)", "Δ 6 Reports ~3M (pp)", "Δ 12 Reports ~6M (pp)"];
+    const headers = ["Ticker", "Name", "SI%", "%ile 3Y", "z 3Y", "vs Sub-industry (pp)", "Δ Last Report (pp)", "Δ 2 Reports ~1M (pp)", "Δ 6 Reports ~3M (pp)", "Δ 12 Reports ~6M (pp)"];
     const rows = filteredRows.map((r) => [
       r.ticker,
       `"${r.name}"`,
