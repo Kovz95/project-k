@@ -955,6 +955,7 @@ export default function TVAOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Classification Filter</label>
                 {classFilter.universeSourceUI}
                 {classFilter.classFilterUI}
+                {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
               </div>
             )}
 

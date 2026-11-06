@@ -521,6 +521,8 @@ export async function runUniversalSweep(opts: {
   onProgress: (p: SweepProgress) => void;
   onRows: (rows: QualifiedSetup[]) => void;
   cancelRef: { current: boolean };
+  /** Names with no stored series, so nothing is fetched for valuation signals. */
+  priceOnly?: Set<string>;
 }): Promise<QualifiedSetup[]> {
   const { settings, onProgress, onRows, cancelRef } = opts;
   const minBars = Math.round(settings.minYearsData * 252);
@@ -550,7 +552,7 @@ export async function runUniversalSweep(opts: {
   const queue = [...subjects];
   const evalOne = async (s: (typeof subjects)[number]) => {
     const bundle0 = s.kind === "single"
-      ? await buildSingleBundle(s.ticker, minBars, valMetrics)
+      ? await buildSingleBundle(s.ticker, minBars, opts.priceOnly?.has(s.ticker) ? [] : valMetrics)
       : await buildPairBundle(s.a, s.b, minBars);
     if (cancelRef.current) return;
     const bundleA = bundle0 && settings.asOf ? truncateBundle(bundle0, settings.asOf, minBars) : bundle0;

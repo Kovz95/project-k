@@ -10,6 +10,10 @@ import { filterTickersByClassification } from "@/lib/filterTickersByClassificati
 import { parseBasketSymbol, isBasketSymbol } from "@/lib/basketSymbol";
 import { fetchTradingDates } from "@/lib/fetchTradingDates";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { useExcludedTickers } from "@/lib/excludedTickers";
+import { listingPool, manualToListing, type ListingRow } from "@/lib/scopeListing";
+import { compositeBuilder } from "@/lib/chainLinkComposite";
+import { ScopeSummary } from "@/components/ScopeSummary";
 import { getYahooPairsRatio as yahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { usePairComboPicker } from "@/hooks/usePairComboPicker";
 import { PagePresets } from "@/components/PagePresets";
@@ -51,7 +55,12 @@ interface PriceSeries {
   hasVolume: boolean;
   hasOHLC: boolean;
   benchCloses?: number[];
+  /** Composite only: members that had prices, of those asked for. */
+  coverage?: { used: number; total: number };
 }
+
+// Names in flight at once while a composite loads.
+const COMPOSITE_LANES = 8;
 
 interface MatchedBar {
   date: string;
@@ -440,53 +449,22 @@ async function loadTargetSeries(params: {
 
   if (mode === "industry") {
     if (industryTickers.length === 0) return null;
-    const allSeries = (
-      await Promise.all(
-        industryTickers.map(async (tkr) => {
+    // Chain-linked equal-weight composite of every member, a few loading at a
+    // time (lib/chainLinkComposite). No member is dropped for size.
+    const composite = compositeBuilder();
+    let nextMember = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(COMPOSITE_LANES, industryTickers.length) }, async () => {
+        while (nextMember < industryTickers.length) {
+          const slot = nextMember++;
           try {
-            const pts = await fetchCloseSeries(tkr);
-            return pts.length ? pts : null;
-          } catch {
-            return null;
-          }
-        })
-      )
-    ).filter((s: any): s is { time: string; close: number }[] => !!s && s.length > 0);
-    if (allSeries.length === 0) return null;
-
-    // Chain-linked equal-weight composite: average the daily returns of the
-    // members that have data on both ends of each day, then compound. Robust
-    // to staggered listing dates (a short-history member no longer truncates
-    // the whole composite the way a strict date intersection does).
-    const maps = allSeries.map((pts: { time: string; close: number }[]) => {
-      const m = new Map<string, number>();
-      for (const p of pts) if (p.close > 0) m.set(p.time, p.close);
-      return m;
-    }).filter((m: Map<string, number>) => m.size > 0);
-    if (maps.length === 0) return null;
-
-    const dateSet = new Set<string>();
-    for (const m of maps) for (const t of m.keys()) dateSet.add(t);
-    const times = Array.from(dateSet).sort();
-
-    const compositeCloses: number[] = [];
-    let level = 100;
-    for (let k = 0; k < times.length; k++) {
-      if (k > 0) {
-        let sum = 0;
-        let n = 0;
-        for (const m of maps) {
-          const prev = m.get(times[k - 1]);
-          const cur = m.get(times[k]);
-          if (prev !== undefined && cur !== undefined) {
-            sum += cur / prev - 1;
-            n++;
-          }
+            composite.add(await fetchCloseSeries(industryTickers[slot]), slot);
+          } catch { /* counted as missing in coverage */ }
         }
-        if (n > 0) level *= 1 + sum / n;
-      }
-      compositeCloses.push(level);
-    }
+      })
+    );
+    if (composite.count() === 0) return null;
+    const { times, closes: compositeCloses } = composite.build();
     return {
       times,
       closes: compositeCloses,
@@ -497,6 +475,7 @@ async function loadTargetSeries(params: {
       label: industryLabel,
       hasVolume: false,
       hasOHLC: false,
+      coverage: { used: composite.count(), total: industryTickers.length },
     };
   }
 
@@ -1486,11 +1465,17 @@ export default function SimilarSetups() {
   const [perTickerMode, setPerTickerMode] = React.useState(false);
 
   // Country/Exchange geo filter for the industry classification bar.
-  const geoPool = classSource === "global" ? globalMetas : workbookTickers;
+  const excludedWb = useExcludedTickers("workbook");
+  // Global rows carry their listing, so loaders and results never see a row id.
+  const globalPool = React.useMemo<ListingRow[]>(
+    () => (classSource === "global" ? listingPool(workbookTickers as any[], globalMetas as any[], excludedWb) : []),
+    [classSource, workbookTickers, globalMetas, excludedWb]
+  );
+  const geoPool = classSource === "global" ? globalPool : workbookTickers;
   const geo = useGeoFilter(geoPool as any[], "ss-class-geo");
 
   // Industry ticker list
-  const industryTickers = React.useMemo(() => {
+  const industryRows = React.useMemo<ListingRow[]>(() => {
     if (mode !== "industry") return [];
     const hasFilters =
       classFilters.economy.size +
@@ -1505,13 +1490,14 @@ export default function SimilarSetups() {
     if (hasFilters && !geo.hasActiveGeo) return [];
     return geo.filterByGeo(
       filterTickersByClassification(
-        classSource === "global" ? globalMetas : workbookTickers,
+        classSource === "global" ? globalPool : workbookTickers,
         classFilters,
         industrySearch,
-        manualTickers
+        classSource === "global" ? manualToListing(manualTickers, globalPool) : manualTickers
       )
-    ).map((r: { ticker: string }) => r.ticker);
-  }, [mode, workbookTickers, globalMetas, classSource, classFilters, industrySearch, manualTickers, geo.filterByGeo]);
+    );
+  }, [mode, workbookTickers, globalPool, classSource, classFilters, industrySearch, manualTickers, geo.filterByGeo]);
+  const industryTickers = React.useMemo(() => industryRows.map((r) => r.ticker), [industryRows]);
 
   const industryLabel = React.useMemo(() => {
     if (mode !== "industry") return "";
@@ -2273,7 +2259,13 @@ export default function SimilarSetups() {
                   {industryTickers.length > 24 ? "…" : ""}]
                 </span>
               )}
+              {priceSeries?.coverage && priceSeries.coverage.used < priceSeries.coverage.total && (
+                <span className="text-[10px] font-mono text-yellow-400" data-testid="ss-composite-coverage">
+                  Composite uses {priceSeries.coverage.used.toLocaleString()} of {priceSeries.coverage.total.toLocaleString()} names. The rest had no prices.
+                </span>
+              )}
             </div>
+            {classSource === "global" && industryRows.length > 0 && <ScopeSummary rows={industryRows} testIdPrefix="ss-scope" />}
           </div>
         )}
 

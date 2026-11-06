@@ -1501,6 +1501,7 @@ export default function RSIRegimeOptimizer() {
                   </label>
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
+                  {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
                 </div>
               )}
 

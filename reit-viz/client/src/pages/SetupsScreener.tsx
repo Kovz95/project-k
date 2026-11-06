@@ -18,6 +18,11 @@ import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
+import { computeClassTaxonomy } from "@/lib/classTaxonomy";
+import { useExcludedTickers } from "@/lib/excludedTickers";
+import { listingPool, manualToListing, priceOnlySet, type ListingRow } from "@/lib/scopeListing";
+import { useTableWindow } from "@/lib/useTableWindow";
+import { PriceOnlyBadge, ScopeSummary } from "@/components/ScopeSummary";
 import {
   defaultFeatures,
   featurePresets,
@@ -84,10 +89,6 @@ function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; 
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-// Table rows rendered at once. A Global-universe run has ~9.4k rows × ~20 cells,
-// re-rendered after every batch — uncapped that froze the tab for the whole run.
-const RESULTS_RENDER_CAP = 500;
-
 export default function SetupsScreener() {
   const { baskets } = useBaskets();
   const [, navigate] = useLocation();
@@ -108,6 +109,14 @@ export default function SetupsScreener() {
   const [globalDim, setGlobalDim] = useState("sector");
   const [globalDimVal, setGlobalDimVal] = useState("");
   const classTax = useClassTaxonomy();
+  const excludedWb = useExcludedTickers("workbook");
+  // Global rows carry their listing, so results never show a row id.
+  const globalPool = useMemo(
+    () => (universeMode === "global" ? listingPool(workbookTickers as any[], globalMetas as any[], excludedWb) : []),
+    [universeMode, workbookTickers, globalMetas, excludedWb],
+  );
+  const globalTax = useMemo(() => computeClassTaxonomy(globalPool as any[]), [globalPool]);
+  const priceOnly = useMemo(() => priceOnlySet(globalPool), [globalPool]);
 
   // Algo controls
   const [algo, setAlgo] = useState<AlgoKey>("knn");
@@ -173,9 +182,9 @@ export default function SetupsScreener() {
 
   const globalDimValues = useMemo(() => {
     const vals = new Set<string>();
-    for (const m of globalMetas) { const v = (m as Record<string, unknown>)[globalDim]; if (v) vals.add(String(v)); }
+    for (const m of globalPool) { const v = m[globalDim]; if (v) vals.add(String(v)); }
     return Array.from(vals).sort();
-  }, [globalMetas, globalDim]);
+  }, [globalPool, globalDim]);
 
   useEffect(() => {
     if (universeMode === "classification" && classifyValues.length && !classifyValues.includes(classifyVal)) setClassifyVal(classifyValues[0]);
@@ -183,16 +192,15 @@ export default function SetupsScreener() {
 
   const baseUniverseTickers = useMemo(() => {
     if (universeMode === "global") {
-      if (globalMetas.length === 0) return [];
-      if (globalDimVal) return globalMetas.filter(m => String((m as Record<string, unknown>)[globalDim] ?? "") === globalDimVal).map(m => (m as { ticker: string }).ticker);
-      return globalMetas.map(m => (m as { ticker: string }).ticker);
+      if (globalDimVal) return globalPool.filter(m => String(m[globalDim] ?? "") === globalDimVal).map(m => m.ticker);
+      return globalPool.map(m => m.ticker);
     }
     if (workbookTickers.length === 0) return [];
     if (universeMode === "all") return workbookTickers.map(t => t.ticker);
     if (universeMode === "classification" && classifyVal) return workbookTickers.filter(t => String(t[classifyDim] ?? "") === classifyVal).map(t => t.ticker);
     if (universeMode === "basket" && basketId) { const b = baskets.find(b => b.id === basketId); return b ? b.tickers : []; }
     return [];
-  }, [workbookTickers, universeMode, classifyDim, classifyVal, basketId, baskets, globalMetas, globalDim, globalDimVal]);
+  }, [workbookTickers, universeMode, classifyDim, classifyVal, basketId, baskets, globalPool, globalDim, globalDimVal]);
 
   // ── 6-level classification + Country/Exchange filters, applied to whatever
   // pool the universe mode resolves (same pattern as Ranking). classFilters
@@ -209,7 +217,7 @@ export default function SetupsScreener() {
   }, [classFilters]);
   const [classSearch, setClassSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
-  const geoPool = universeMode === "global" ? (globalMetas as any[]) : (workbookTickers as any[]);
+  const geoPool = universeMode === "global" ? (globalPool as any[]) : (workbookTickers as any[]);
   const geo = useGeoFilter(geoPool, "setups-geo");
 
   const clfActive = useMemo(
@@ -226,10 +234,16 @@ export default function SetupsScreener() {
     const metaBy = new Map<string, any>();
     for (const m of workbookTickers) metaBy.set(String(m.ticker).toUpperCase(), m);
     for (const m of globalMetas as any[]) { const k = String(m.ticker).toUpperCase(); if (!metaBy.has(k)) metaBy.set(k, m); }
+    for (const m of globalPool) metaBy.set(String(m.ticker).toUpperCase(), m);
     const metas = baseUniverseTickers.map(t => metaBy.get(String(t).toUpperCase()) ?? { ticker: t });
-    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualTickers));
+    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool)));
     return filtered.map((m: any) => m.ticker);
-  }, [baseUniverseTickers, clfActive, workbookTickers, globalMetas, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  }, [baseUniverseTickers, clfActive, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  const scopeRows = useMemo<ListingRow[]>(() => {
+    if (universeMode !== "global") return [];
+    const by = new Map(globalPool.map((m) => [m.ticker, m] as const));
+    return universeTickers.map((t) => by.get(t) ?? { ticker: t });
+  }, [universeMode, universeTickers, globalPool]);
 
   const handleRun = async () => {
     if (universeTickers.length === 0) { setErrorMsg("Universe is empty"); return; }
@@ -379,6 +393,8 @@ export default function SetupsScreener() {
     return [...ok, ...other];
   }, [filteredResults, sortCol, sortDir, selectedHorizon]);
 
+  const win = useTableWindow(sortedResults.length, 20);
+
   const topLong = useMemo(() => [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity)).slice(0, 10), [resultsWithComposite]);
   const topShort = useMemo(() => [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (a.composite ?? Infinity) - (b.composite ?? Infinity)).slice(0, 10), [resultsWithComposite]);
 
@@ -491,10 +507,10 @@ export default function SetupsScreener() {
         {universeMode === "global" && (
           <>
             <select value={globalDim} onChange={e => { setGlobalDim(e.target.value); setGlobalDimVal(""); }} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground" disabled={globalLoading}>
-              {classTax.keys.map(d => <option key={d} value={d}>{classTax.label(d)}</option>)}
+              {globalTax.keys.map(d => <option key={d} value={d}>{globalTax.label(d)}</option>)}
             </select>
             <select value={globalDimVal} onChange={e => setGlobalDimVal(e.target.value)} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground max-w-[220px]" disabled={globalLoading}>
-              <option value="">(all {globalLoading ? "" : globalMetas.length.toLocaleString()})</option>
+              <option value="">(all {globalLoading ? "" : globalPool.length.toLocaleString()})</option>
               {globalDimValues.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
             {globalError && <span className="text-[10px] text-rose-400" title={globalError}>load error</span>}
@@ -620,8 +636,10 @@ export default function SetupsScreener() {
           filteredCount={universeTickers.length}
           totalCount={baseUniverseTickers.length}
           testIdPrefix="setups"
+          tickerPoolOverride={universeMode === "global" ? globalPool : undefined}
           extraFilters={geo.geoFilterUI}
         />
+        {universeMode === "global" && !globalLoading && <div className="w-full"><ScopeSummary rows={scopeRows} testIdPrefix="setups-scope" /></div>}
       </div>
 
       {/* Consensus preset row */}
@@ -668,7 +686,7 @@ export default function SetupsScreener() {
       )}
 
       {/* Main table */}
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className="flex-1 min-h-0 overflow-auto" ref={win.scrollRef}>
         {results.length === 0 && !isRunning && (
           <div className="px-3 py-8 text-center text-[11px] font-mono text-muted-foreground">
             Set up the universe and parameters above, then click <span className="text-amber-300">Run</span> to screen.<br />
@@ -700,11 +718,12 @@ export default function SetupsScreener() {
                 {sortHeader("status", "status", "left")}
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={win.bodyRef}>
+              {win.padTop > 0 && <tr data-spacer aria-hidden="true" style={{ height: win.padTop }}><td colSpan={20} /></tr>}
               {sortedResults.length === 0 && (
                 <tr><td colSpan={20} className="py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
               )}
-              {sortedResults.slice(0, RESULTS_RENDER_CAP).map(row => {
+              {sortedResults.slice(win.first, win.last).map(row => {
                 const h = getHorizonStats(row, selectedHorizon);
                 const longEdge = (h.hL ?? NaN) - (h.bL ?? NaN);
                 const shortEdge = (h.hS ?? NaN) - (h.bS ?? NaN);
@@ -712,7 +731,7 @@ export default function SetupsScreener() {
                 return (
                   <tr key={row.ticker} onClick={() => row.status === "ok" && handleOpenTicker(row.ticker)} data-testid={`setups-row-${row.ticker}`} data-status={row.status}
                     className={`border-t border-border/40 ${row.status === "ok" ? "hover:bg-accent/30 cursor-pointer" : "opacity-60"}`}>
-                    <td className="text-foreground py-0.5 px-2 font-semibold">{row.ticker}</td>
+                    <td className="text-foreground py-0.5 px-2 font-semibold whitespace-nowrap">{row.ticker}{priceOnly.has(row.ticker) && <> <PriceOnlyBadge /></>}</td>
                     <td className={`text-right py-0.5 px-2 ${retColor(row.composite)}`}>{fmtNum(row.composite)}</td>
                     <td className={`text-right py-0.5 px-2 ${retColor(h.med)}`}>{fmtRet(h.med)}</td>
                     {!consensusMode && <td className={`text-right py-0.5 px-2 ${retColor(h.mean)}`}>{fmtRet(h.mean)}</td>}
@@ -758,9 +777,7 @@ export default function SetupsScreener() {
                   </tr>
                 );
               })}
-              {sortedResults.length > RESULTS_RENDER_CAP && (
-                <tr data-testid="setups-render-cap"><td colSpan={20} className="py-2 text-center text-[10px] text-muted-foreground">Showing the top {RESULTS_RENDER_CAP.toLocaleString()} of {sortedResults.length.toLocaleString()} rows (current sort) — sort or filter columns to see others.</td></tr>
-              )}
+              {win.padBottom > 0 && <tr data-spacer aria-hidden="true" style={{ height: win.padBottom }}><td colSpan={20} /></tr>}
             </tbody>
           </table>
           </>

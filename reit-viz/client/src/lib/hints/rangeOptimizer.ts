@@ -52,8 +52,8 @@ export const RANGE_HINTS: HintCatalog = {
 
   // ── Controls bar ──────────────────────────────────────────────────────────
   "range-pool-size": {
-    does: "How many tickers of the filtered pool are fetched and searched (the first N in universe order).",
-    note: "Minimum 5; default 40. Each adds a price fetch and a feature pass, so bigger pools run slower.",
+    does: "Optional: search only this many tickers of the filtered pool (the first N in universe order; the N largest by market cap in Global).",
+    note: "Empty runs every name, and the label below says what will run. Each name adds a price fetch and a feature pass, so bigger pools run slower.",
   },
   "range-combo-size": {
     does: "How many indicators each band combines: 2 → pairs of indicators, 3 → triples.",

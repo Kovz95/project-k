@@ -29,6 +29,11 @@ import { useValuationNow, useCrowdingNow, ValuationChip, CrowdingChip } from "@/
 import { useEarningsNow, EarningsChip } from "@/lib/earningsNow";
 import { PENDING_SCREEN_KEY } from "@/components/CommandPalette";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { computeClassTaxonomy } from "@/lib/classTaxonomy";
+import { useExcludedTickers } from "@/lib/excludedTickers";
+import { listingPool, manualToListing, priceOnlySet, type ListingRow } from "@/lib/scopeListing";
+import { useTableWindow } from "@/lib/useTableWindow";
+import { PriceOnlyBadge, ScopeSummary } from "@/components/ScopeSummary";
 import { useClassTaxonomy, visibleClassKey, PEER_GROUP_KEYS } from "@/lib/classLevels";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
@@ -181,10 +186,6 @@ function retColor(v: number | null | undefined): string {
   return v >= 0 ? "text-green-400" : "text-red-400";
 }
 
-// Rows rendered at once. Global-scope runs can qualify many thousands of
-// setups and the table re-rendered all of them after every subject.
-const ROWS_RENDER_CAP = 500;
-
 export default function UniversalScreener() {
   const { baskets } = useBaskets();
   const [, navigate] = useLocation();
@@ -207,6 +208,14 @@ export default function UniversalScreener() {
   const [globalDim, setGlobalDim] = useState("sector");
   const [globalDimVal, setGlobalDimVal] = useState("");
   const classTax = useClassTaxonomy();
+  const excludedWb = useExcludedTickers("workbook");
+  // Global rows carry their listing, so results never show a row id.
+  const globalPool = useMemo(
+    () => (universeMode === "global" ? listingPool(workbookTickers as any[], globalMetas as any[], excludedWb) : []),
+    [universeMode, workbookTickers, globalMetas, excludedWb],
+  );
+  const globalTax = useMemo(() => computeClassTaxonomy(globalPool as any[]), [globalPool]);
+  const priceOnly = useMemo(() => priceOnlySet(globalPool), [globalPool]);
 
   const classifyValues = useMemo(() => {
     const vals = new Set<string>();
@@ -216,9 +225,9 @@ export default function UniversalScreener() {
 
   const globalDimValues = useMemo(() => {
     const vals = new Set<string>();
-    for (const m of globalMetas) { const v = (m as Record<string, unknown>)[globalDim]; if (v) vals.add(String(v)); }
+    for (const m of globalPool) { const v = m[globalDim]; if (v) vals.add(String(v)); }
     return Array.from(vals).sort();
-  }, [globalMetas, globalDim]);
+  }, [globalPool, globalDim]);
 
   useEffect(() => {
     if (universeMode === "classification" && classifyValues.length && !classifyValues.includes(classifyVal)) {
@@ -228,13 +237,8 @@ export default function UniversalScreener() {
 
   const baseUniverseTickers = useMemo(() => {
     if (universeMode === "global") {
-      if (globalMetas.length === 0) return [];
-      if (globalDimVal) {
-        return globalMetas
-          .filter((m) => String((m as Record<string, unknown>)[globalDim] ?? "") === globalDimVal)
-          .map((m) => (m as { ticker: string }).ticker);
-      }
-      return globalMetas.map((m) => (m as { ticker: string }).ticker);
+      if (globalDimVal) return globalPool.filter((m) => String(m[globalDim] ?? "") === globalDimVal).map((m) => m.ticker);
+      return globalPool.map((m) => m.ticker);
     }
     if (workbookTickers.length === 0) return [];
     if (universeMode === "all") return workbookTickers.map((t) => t.ticker);
@@ -246,7 +250,7 @@ export default function UniversalScreener() {
       return b ? b.tickers : [];
     }
     return [];
-  }, [workbookTickers, universeMode, classifyDim, classifyVal, basketId, baskets, globalMetas, globalDim, globalDimVal]);
+  }, [workbookTickers, universeMode, classifyDim, classifyVal, basketId, baskets, globalPool, globalDim, globalDimVal]);
 
   const [classFilters, setClassFilters] = useState<ClassFilters>(() => {
     try {
@@ -260,7 +264,7 @@ export default function UniversalScreener() {
   }, [classFilters]);
   const [classSearch, setClassSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
-  const geoPool = universeMode === "global" ? (globalMetas as any[]) : (workbookTickers as any[]);
+  const geoPool = universeMode === "global" ? (globalPool as any[]) : (workbookTickers as any[]);
   const geo = useGeoFilter(geoPool, "universal-geo");
 
   const clfActive = useMemo(
@@ -280,10 +284,16 @@ export default function UniversalScreener() {
       const k = String(m.ticker).toUpperCase();
       if (!metaBy.has(k)) metaBy.set(k, m);
     }
+    for (const m of globalPool) metaBy.set(String(m.ticker).toUpperCase(), m);
     const metas = baseUniverseTickers.map((t) => metaBy.get(String(t).toUpperCase()) ?? { ticker: t });
-    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualTickers));
+    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool)));
     return filtered.map((m: any) => m.ticker);
-  }, [baseUniverseTickers, clfActive, workbookTickers, globalMetas, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  }, [baseUniverseTickers, clfActive, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  const scopeRows = useMemo<ListingRow[]>(() => {
+    if (universeMode !== "global") return [];
+    const by = new Map(globalPool.map((m) => [m.ticker, m] as const));
+    return universeTickers.map((t) => by.get(t) ?? { ticker: t });
+  }, [universeMode, universeTickers, globalPool]);
 
   // ── Settings ───────────────────────────────────────────────────────────────
   const [settings, setSettings] = useState<SweepSettings>(loadSettings);
@@ -323,15 +333,16 @@ export default function UniversalScreener() {
 
   // ── Pair enumeration (within-cohort, capped) ───────────────────────────────
   // Cointegration source resolves at Run time instead (server pairs-screen).
-  const pairList = useMemo((): [string, string][] => {
-    if (settings.mode === "single" || !settings.families.includes("pair")) return [];
-    if (settings.pairSource === "cointegration") return [];
+  const { pairList, pairTotal } = useMemo((): { pairList: [string, string][]; pairTotal: number } => {
+    if (settings.mode === "single" || !settings.families.includes("pair")) return { pairList: [], pairTotal: 0 };
+    if (settings.pairSource === "cointegration") return { pairList: [], pairTotal: 0 };
     const metaBy = new Map<string, any>();
     for (const m of workbookTickers) metaBy.set(String(m.ticker).toUpperCase(), m);
     for (const m of globalMetas as any[]) {
       const k = String(m.ticker).toUpperCase();
       if (!metaBy.has(k)) metaBy.set(k, m);
     }
+    for (const m of globalPool) metaBy.set(String(m.ticker).toUpperCase(), m);
     // A hand-picked basket IS the peer group: pair every member (a 3-name
     // basket used to yield 1 pair when one name sat in another subindustry).
     const dim = universeMode === "basket" ? "none" : settings.pairCohortDim;
@@ -345,15 +356,18 @@ export default function UniversalScreener() {
       byCohort.set(cohort, list);
     }
     const pairs: [string, string][] = [];
+    let total = 0;
     for (const members of byCohort.values()) {
-      // cap per cohort — C(12,2)=66 pairs; no-cohort mode C(30,2)=435 (then maxPairs)
-      const capped = members.slice(0, dim === "none" ? 30 : 12);
-      for (let i = 0; i < capped.length; i++) {
-        for (let j = i + 1; j < capped.length; j++) pairs.push([capped[i], capped[j]]);
+      // Workbook cohorts keep their cap: C(12,2)=66 pairs; no-cohort C(30,2)=435.
+      // Global cohorts are whole; the visible Max pairs setting bounds the run.
+      const capped = universeMode === "global" ? members : members.slice(0, dim === "none" ? 30 : 12);
+      total += (capped.length * (capped.length - 1)) / 2;
+      for (let i = 0; i < capped.length && pairs.length < settings.maxPairs; i++) {
+        for (let j = i + 1; j < capped.length && pairs.length < settings.maxPairs; j++) pairs.push([capped[i], capped[j]]);
       }
     }
-    return pairs.slice(0, settings.maxPairs);
-  }, [settings.mode, settings.families, settings.pairCohortDim, settings.pairSource, settings.maxPairs, universeTickers, workbookTickers, globalMetas, universeMode]);
+    return { pairList: pairs, pairTotal: total };
+  }, [settings.mode, settings.families, settings.pairCohortDim, settings.pairSource, settings.maxPairs, universeTickers, workbookTickers, globalMetas, globalPool, universeMode]);
 
   /** Resolve the pair list from the server cointegration screen (Run time). */
   const resolveCointegratedPairs = useCallback(async (): Promise<[string, string][]> => {
@@ -627,14 +641,28 @@ export default function UniversalScreener() {
           return;
         }
       }
+      // Rows land in bursts, so a run of thousands doesn't re-sort per name.
+      let pending: QualifiedSetup[] = [];
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
       const finalRows = await runUniversalSweep({
         tickers: universeTickers,
         pairList: runPairList,
         settings: resolvedSettings,
         onProgress: setProgress,
-        onRows: (r) => setRows((prev) => [...prev, ...r]),
+        onRows: (r) => {
+          pending.push(...r);
+          if (flushTimer) return;
+          flushTimer = setTimeout(() => {
+            flushTimer = null;
+            const batch = pending;
+            pending = [];
+            setRows((prev) => [...prev, ...batch]);
+          }, 300);
+        },
         cancelRef,
+        priceOnly,
       });
+      if (flushTimer) clearTimeout(flushTimer);
       setRows(finalRows);
       setRefreshedAt(null);
       if (!cancelRef.current) {
@@ -769,9 +797,12 @@ export default function UniversalScreener() {
   // Valuation + crowding chips for displayed subjects (pair subjects split into legs).
   const chipTickers = useMemo(() => {
     const s = new Set<string>();
-    for (const r of visibleRows) for (const leg of r.subject.split("/")) if (leg) s.add(leg);
+    // Price-only names have no valuation or crowding data to ask for.
+    for (const r of visibleRows) for (const leg of r.subject.split("/")) if (leg && !priceOnly.has(leg)) s.add(leg);
     return [...s];
-  }, [visibleRows]);
+  }, [visibleRows, priceOnly]);
+  const expandedIdx = useMemo(() => (expandedKey == null ? -1 : visibleRows.findIndex((r) => r.key === expandedKey)), [visibleRows, expandedKey]);
+  const win = useTableWindow(visibleRows.length, 22, expandedIdx >= 0 ? { index: expandedIdx, height: 84 } : null);
   const valuation = useValuationNow(rows.length > 0, chipTickers);
   const crowding = useCrowdingNow(rows.length > 0, chipTickers);
   const earnings = useEarningsNow(rows.length > 0);
@@ -852,8 +883,8 @@ export default function UniversalScreener() {
             <>
               <Hinted id="uhs-global-dim"><select value={globalDim} onChange={(e) => setGlobalDim(e.target.value)}
                 className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]" data-testid="uhs-global-dim">
-                {[...classTax.keys, ...GEO_DIMS].map((d) => (
-                  <option key={d} value={d}>{GEO_DIMS.includes(d) ? d : classTax.label(d)}</option>
+                {[...globalTax.keys, ...GEO_DIMS].map((d) => (
+                  <option key={d} value={d}>{GEO_DIMS.includes(d) ? d : globalTax.label(d)}</option>
                 ))}
               </select></Hinted>
               <Hinted id="uhs-global-val"><select value={globalDimVal} onChange={(e) => setGlobalDimVal(e.target.value)}
@@ -868,7 +899,7 @@ export default function UniversalScreener() {
             {settings.mode !== "single" && settings.families.includes("pair") &&
               (settings.pairSource === "cointegration"
                 ? ` → cointegrated pairs${resolvedPairCount !== null ? ` (${resolvedPairCount})` : " (resolved at Run)"}`
-                : ` → ${pairList.length} pairs`)}
+                : ` → ${pairList.length.toLocaleString()}${pairTotal > pairList.length ? ` of ${pairTotal.toLocaleString()}` : ""} pairs`)}
           </span></Hinted>
           {geo.geoFilterUI}
         </div>
@@ -883,7 +914,22 @@ export default function UniversalScreener() {
           filteredCount={universeTickers.length}
           totalCount={baseUniverseTickers.length}
           testIdPrefix="uhs-clf"
+          tickerPoolOverride={universeMode === "global" ? globalPool : undefined}
         />
+
+        {universeMode === "global" && (
+          <div className="space-y-0.5" data-testid="uhs-global-notes">
+            <ScopeSummary rows={scopeRows} testIdPrefix="uhs-scope" />
+            <div className="text-[10px] text-muted-foreground" data-testid="uhs-price-only-note">
+              Valuation and fundamental signals need workbook data, so price-only names run price-based signals only.
+            </div>
+            {settings.mode !== "single" && settings.families.includes("pair") && settings.pairSource === "cointegration" && (
+              <div className="text-[10px] text-yellow-400" data-testid="uhs-coint-note">
+                Cointegrated pairs have no name limit: the server tests all {((universeTickers.length * (universeTickers.length - 1)) / 2).toLocaleString()} pairs in scope, then the best {settings.maxPairs.toLocaleString()} (Max pairs) are swept.
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Settings row */}
         <div className="flex items-center gap-2 flex-wrap text-[11px]">
@@ -1060,6 +1106,15 @@ export default function UniversalScreener() {
                 </select>
               </label></Hinted>
               <HintExplainer id="uhs-pair-source" />
+              <Hinted id="uhs-max-pairs"><label className="flex items-center gap-1 text-muted-foreground">
+                Max pairs
+                <input type="number" min={1} value={settings.maxPairs}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    if (Number.isFinite(v) && v > 0) set("maxPairs", v);
+                  }}
+                  className="w-16 bg-background border border-border rounded px-1 py-0.5 text-[11px] font-mono" data-testid="uhs-max-pairs" />
+              </label></Hinted>
               {settings.pairSource === "cohort" && (universeMode === "basket" ? (
                 <Hinted id="uhs-pair-cohort-basket"><span className="text-muted-foreground" data-testid="uhs-pair-cohort-basket">
                   Pair cohort: all basket pairs
@@ -1229,7 +1284,7 @@ export default function UniversalScreener() {
       </div>
 
       <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 overflow-auto" ref={win.scrollRef}>
         {baseRows.length === 0 ? (
           <div className="flex items-center justify-center h-full text-sm text-muted-foreground px-6 text-center">
             {rows.length === 0
@@ -1257,8 +1312,9 @@ export default function UniversalScreener() {
                 <th className="text-right py-1 pr-2">Actions</th>
               </tr>
             </thead>
-            <tbody>
-              {visibleRows.slice(0, ROWS_RENDER_CAP).map((r) => {
+            <tbody ref={win.bodyRef}>
+              {win.padTop > 0 && <tr data-spacer aria-hidden="true" style={{ height: win.padTop }}><td colSpan={13} /></tr>}
+              {visibleRows.slice(win.first, win.last).map((r) => {
                 const expanded = expandedKey === r.key;
                 return (
                   <Fragment key={r.key}>
@@ -1271,6 +1327,7 @@ export default function UniversalScreener() {
                         <span className="inline-flex items-center gap-1">
                           {expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                           {r.subject}
+                          {r.subject.split("/").some((leg) => priceOnly.has(leg)) && <PriceOnlyBadge />}
                           {r.subject.split("/").map((leg) => (
                             <Fragment key={leg}>
                               <SeasonalChip ticker={leg} status={seasonal.statusFor(leg)} />
@@ -1358,9 +1415,7 @@ export default function UniversalScreener() {
                   </Fragment>
                 );
               })}
-              {visibleRows.length > ROWS_RENDER_CAP && (
-                <tr data-testid="universal-render-cap"><td colSpan={20} className="py-2 text-center text-[10px] text-muted-foreground">Showing the top {ROWS_RENDER_CAP.toLocaleString()} of {visibleRows.length.toLocaleString()} rows (current sort) — sort or filter columns to see others.</td></tr>
-              )}
+              {win.padBottom > 0 && <tr data-spacer aria-hidden="true" style={{ height: win.padBottom }}><td colSpan={13} /></tr>}
             </tbody>
           </table>
         )}

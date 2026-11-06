@@ -471,6 +471,7 @@ export default function MACrossoverOptimizer() {
   const [screenCfg, setScreenCfg] = usePersistedState<{ label: string; config: any; side: "long" | "short"; signalType: string } | null>("ma:screenConfig", null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("fresh");
   const abortRef = useRef(false);
+  const gridRunRef = useRef(false);
   const restoredTickerRef = useRef(false);
   const { universeTickers: universeSet, isFiltered } = useUniverse();
 
@@ -536,6 +537,7 @@ export default function MACrossoverOptimizer() {
   };
 
   const runOptimizer = useCallback(async () => {
+    gridRunRef.current = false;
     setRunning(true);
     setResults([]);
     abortRef.current = false;
@@ -977,6 +979,7 @@ export default function MACrossoverOptimizer() {
   );
 
   const runGridSearch = useCallback(async () => {
+    gridRunRef.current = true;
     setRunning(true);
     setGridResults([]);
     abortRef.current = false;
@@ -2241,6 +2244,7 @@ export default function MACrossoverOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Classification Filter</label>
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
+                  {classFilter.runNote({ running, results: gridRunRef.current ? gridResults : results, stopped: abortRef.current, input: inputSelection })}
                 </div>
               )}
               {mode === "single" && (

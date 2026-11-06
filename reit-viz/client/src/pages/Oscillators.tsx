@@ -1729,6 +1729,7 @@ export default function Oscillators() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Classification Filter</label>
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
+                  {classFilter.runNote({ running: isRunning, results, stopped: cancelRef.current })}
                 </div>
               )}
               {mode === "single" && (

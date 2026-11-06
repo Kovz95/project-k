@@ -244,6 +244,11 @@ export default function MomentumOptimizer() {
   const classFilter = useOptimizerClassFilter(filteredByUniverse, runMode === "universe", "mom-clf");
   const pairComboPicker = usePairComboPicker(filteredByUniverse, runMode === "pairCombo", "mom-pc");
   const filteredTickers = classFilter.filteredTickers;
+  // Revision signals read estimates, which price-only names don't have.
+  const revisionBlocked = classFilter.isGlobal;
+  useEffect(() => {
+    if (revisionBlocked && signalMode === "revision") setSignalMode("momentum");
+  }, [revisionBlocked, signalMode]);
   const { frequency, setFrequency, frequencyUI } = useFrequency("mom", "daily", running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
     runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
@@ -823,7 +828,8 @@ export default function MomentumOptimizer() {
           revValues = new Array(closes.length).fill(NaN);
           hasRevisions = false;
           try {
-            const revRaw = await (getTickerRaw as any)(entry.ticker);
+            // Price-only names have no estimates to load.
+            const revRaw = (entry as any).priceOnly ? null : await (getTickerRaw as any)(entry.ticker);
             const metricData = revRaw?.[selectedRevMetric];
             if (metricData?.length) {
               const revMap = new Map<number, number>();
@@ -1202,8 +1208,9 @@ export default function MomentumOptimizer() {
                   {(["momentum", "revision", "percentile"] as const).map(m => (
                     <Hinted key={m} id={`mom-eval-signal-mode-${m}`}><button
                      
-                      className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
+                      className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${signalMode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setSignalMode(m)}
+                      disabled={m === "revision" && revisionBlocked}
                       data-testid={`mom-eval-signal-mode-${m}`}
                     >{m === "momentum" ? "Momentum" : m === "revision" ? "Revision" : "Percentile"}</button></Hinted>
                   ))}
@@ -1504,6 +1511,12 @@ export default function MomentumOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Classification Filter</label>
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
+                  {revisionBlocked && (
+                    <div className="text-[10px] text-yellow-400" data-testid="mom-global-revision-note">
+                      Revision signals are off for Global: price-only names have no estimates, so they run on price momentum alone.
+                    </div>
+                  )}
+                  {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
                 </div>
               )}
               {runMode === "single" && (

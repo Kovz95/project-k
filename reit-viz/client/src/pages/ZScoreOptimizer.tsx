@@ -330,6 +330,21 @@ export default function ZScoreOptimizer() {
   );
   const classFilter = useOptimizerClassFilter(tickers, mode === "universe", "zs-clf");
   const filteredTickers = classFilter.filteredTickers;
+  // Price-only names have no multiples, so Global starts on close. Back in
+  // Workbook the metric this replaced returns.
+  const autoMetricRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (classFilter.isGlobal) {
+      if (selectedMetric === "P/FFO LTM") {
+        autoMetricRef.current = selectedMetric;
+        setSelectedMetric("close");
+      }
+    } else if (autoMetricRef.current) {
+      if (selectedMetric === "close") setSelectedMetric(autoMetricRef.current);
+      autoMetricRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classFilter.isGlobal]);
   const pairComboPicker = usePairComboPicker(allTickers, mode === "pairCombo", "zs-pc");
   const { frequency, setFrequency, frequencyUI } = useFrequency("zs", "daily", running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
@@ -1395,6 +1410,12 @@ export default function ZScoreOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Classification Filter</label>
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
+                  {classFilter.isGlobal && selectedMetric !== "close" && (
+                    <div className="text-[10px] text-yellow-400" data-testid="zs-global-metric-note">
+                      Price-only names have no {selectedMetric}, so they will be skipped. Pick close to include them.
+                    </div>
+                  )}
+                  {classFilter.runNote({ running, results, stopped: abortRef.current, metric: selectedMetric === "close" ? undefined : selectedMetric })}
                 </div>
               )}
               {mode === "single" && (

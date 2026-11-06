@@ -11,13 +11,20 @@ import ClassificationFilters, {
 import type { ClassFilters } from "@/components/ClassificationFilters";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useExcludedTickers } from "@/lib/excludedTickers";
+import { computeClassTaxonomy, type ClassTaxonomy } from "@/lib/classTaxonomy";
+import { listingPool, topByMarketCap, type ListingRow } from "@/lib/scopeListing";
 import { Hinted, HintExplainer } from "@/components/Hinted";
+import { ScopeSummary } from "@/components/ScopeSummary";
+import { RunSkipNote } from "@/components/RunSkipNote";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 type UniverseSource = "workbook" | "global";
 
 export interface OptimizerClassFilterResult {
-  /** Filtered tickers list (respects active source + classification filters). */
+  /** Filtered tickers list (respects active source + classification filters).
+   *  In Global, `.ticker` is the listing (HSBA-GB) and price-only rows carry
+   *  `priceOnly`, so loaders and result tables need nothing extra. */
   filteredTickers: any[];
   /** JSX element for the classification filter bar (null when not active). */
   classFilterUI: React.ReactNode | null;
@@ -40,6 +47,21 @@ export interface OptimizerClassFilterResult {
   };
   /** Reset all filters (keeps current source). */
   reset: () => void;
+  /** Levels the active pool distinguishes: six on FactSet, four on BICS. */
+  taxonomy: ClassTaxonomy;
+  /** True when the run may include names without workbook data. */
+  isGlobal: boolean;
+  /** Which names produced nothing in the last run. Null when not active. */
+  runNote: (run: RunNoteArgs) => React.ReactNode;
+}
+
+export interface RunNoteArgs {
+  running: boolean;
+  results: { ticker: string }[];
+  stopped?: boolean;
+  /** The page's input selection, to name a non-price metric in the note. */
+  input?: { kind?: string; metric?: string } | null;
+  metric?: string;
 }
 
 /**
@@ -61,25 +83,26 @@ export function useOptimizerClassFilter(
   const [search, setSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const [source, setSourceState] = useState<UniverseSource>("workbook");
+  const [topN, setTopN] = useState<number | null>(null);
 
   const globalActive = active && source === "global";
   const { metas, loading, error } = useGlobalUniverse();
+  const excluded = useExcludedTickers("workbook");
 
   const pool = useMemo(
-    () => (source === "global" ? (globalActive ? metas : []) : tickers),
-    [source, globalActive, metas, tickers]
+    () => (source === "global" ? (globalActive ? listingPool(tickers, metas as any[], excluded) : []) : tickers),
+    [source, globalActive, metas, tickers, excluded]
   );
+  const taxonomy = useMemo(() => computeClassTaxonomy(pool as any[]), [pool]);
 
   // Country/exchange geo filter, derived from the active universe pool.
   const geo = useGeoFilter(pool, `${testIdPrefix}-geo`);
 
-  const filteredTickers = useMemo(
-    () =>
-      active
-        ? geo.filterByGeo(applyClassFilters(pool, classFilters, search, manualTickers))
-        : tickers,
-    [pool, tickers, active, classFilters, search, manualTickers, geo.filterByGeo]
-  );
+  const filteredTickers = useMemo(() => {
+    if (!active) return tickers;
+    const hit = geo.filterByGeo(applyClassFilters(pool, classFilters, search, manualTickers));
+    return source === "global" ? topByMarketCap(hit, topN) : hit;
+  }, [pool, tickers, active, source, topN, classFilters, search, manualTickers, geo.filterByGeo]);
 
   const hasActiveFilters =
     Object.values(classFilters).some((s: any) => s.size > 0) ||
@@ -91,6 +114,7 @@ export function useOptimizerClassFilter(
     setClassFilters(emptyClassFilters());
     setSearch("");
     setManualTickers(new Set());
+    setTopN(null);
     geo.reset();
   }, [geo.reset]);
 
@@ -99,16 +123,17 @@ export function useOptimizerClassFilter(
     setClassFilters(emptyClassFilters());
     setSearch("");
     setManualTickers(new Set());
+    setTopN(null);
     geo.reset();
   }, [geo.reset]);
 
   const workbookCount = tickers.length;
 
-  const universeSourceUI = active
+  const sourceRow = active
     ? createElement(
         "div",
         {
-          className: "flex items-center gap-2 text-xs",
+          className: "flex items-center gap-2 text-xs flex-wrap",
           "data-testid": `${testIdPrefix}-universe-source`,
         },
         createElement(
@@ -167,9 +192,42 @@ export function useOptimizerClassFilter(
               { className: "text-rose-400", title: error },
               "load error"
             )
+          : null,
+        source === "global"
+          ? createElement(Hinted, {
+              id: "shared-scope-top-n",
+              children: createElement("input", {
+                type: "number",
+                min: 2,
+                value: topN ?? "",
+                onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                  const v = parseInt(e.target.value, 10);
+                  setTopN(Number.isFinite(v) && v > 0 ? v : null);
+                },
+                placeholder: "Top N",
+                className: "h-6 w-16 px-1.5 text-[11px] font-mono bg-background border border-border rounded",
+                "data-testid": `${testIdPrefix}-top-n`,
+              }),
+            })
           : null
     )
     : null;
+
+  const universeSourceUI =
+    active && source === "global" && !loading && !error
+      ? createElement(
+          "div",
+          { className: "flex flex-col gap-1" },
+          sourceRow,
+          filteredTickers.length === 0 && hasActiveFilters
+            ? createElement(
+                "div",
+                { className: "text-[10px] text-yellow-400", "data-testid": `${testIdPrefix}-no-match` },
+                "Nothing in the Global Universe matches these filters."
+              )
+            : createElement(ScopeSummary, { rows: filteredTickers as ListingRow[], testIdPrefix })
+        )
+      : sourceRow;
 
   const classFilterUI = active
     ? createElement(ClassificationFilters, {
@@ -187,6 +245,18 @@ export function useOptimizerClassFilter(
       })
     : null;
 
+  const runNote = ({ running, results, stopped, input, metric }: RunNoteArgs) =>
+    active
+      ? createElement(RunSkipNote, {
+          running,
+          attempted: filteredTickers,
+          results,
+          stopped,
+          metric: metric ?? (input?.kind === "workbook" ? input.metric : undefined),
+          testId: `${testIdPrefix}-skipped`,
+        })
+      : null;
+
   return {
     filteredTickers,
     classFilterUI,
@@ -197,5 +267,8 @@ export function useOptimizerClassFilter(
     hasActiveFilters,
     state: { classFilters, search, manualTickers, source },
     reset,
+    taxonomy,
+    isGlobal: active && source === "global",
+    runNote,
   };
 }

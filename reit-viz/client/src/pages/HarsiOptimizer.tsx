@@ -51,6 +51,7 @@ import { weeklyDownsample as weeklyDownsampleFn, weeklyDownsamplePrices } from "
 const weeklyDownsampleD = weeklyDownsamplePrices as any;
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
+const LOAD_LANES = 8;
 import { P as PresetBar } from "@/components/PresetBar";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
@@ -818,7 +819,7 @@ export default function HarsiOptimizer() {
     let completedCount = 0;
     const dates = await getDates();
 
-    const tickerPromises = tickerList.map(async (ticker: any) => {
+    const runItem = async (ticker: any) => {
       if (cancelRef.current) return;
       try {
         const data: any = await loadHarsiItemData(ticker, {
@@ -914,9 +915,15 @@ export default function HarsiOptimizer() {
           if (screen) setScreenFiring(new Map(firingMap));
         }
       }
-    });
+    };
 
-    await Promise.all(tickerPromises);
+    // A few names in flight at once: a group of thousands must not load together.
+    let nextItem = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(LOAD_LANES, tickerList.length) }, async () => {
+        while (nextItem < tickerList.length && !cancelRef.current) await runItem(tickerList[nextItem++]);
+      }),
+    );
     setResults([...accumulated]);
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
     if (!screen) persistResults(accumulated);
@@ -2136,6 +2143,7 @@ export default function HarsiOptimizer() {
                     <span className="text-muted-foreground whitespace-nowrap">Class Filter:</span>
                     <div className="flex-1">{classFilter.classFilterUI}</div>
                   </div>
+                  {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
                 </div>
               )}
 

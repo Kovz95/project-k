@@ -1,5 +1,5 @@
 // Universal Hit-Rate Screener control hints — docs/control-hints-plan.md §1, §3.
-// Keyed by data-testid (`uhs-*`; `universal-*` is the page root / render-cap row).
+// Keyed by data-testid (`uhs-*`; `universal-*` is the page root).
 // Definitions come from lib/universalSweep.ts (qualification, bar modes, firing)
 // and lib/universalSignalCatalog.ts (detectors). Text only, three parts stack.
 import { BAR_MODE_DEFAULTS, DEFAULT_SWEEP_SETTINGS } from "@/lib/universalSweep";
@@ -39,7 +39,11 @@ export const UHS_HINTS: HintCatalog = {
   "uhs-global-val": { does: "Keep only global names with this value; All = the whole global list (thousands of names — expect a long sweep)." },
   "uhs-universe-count": {
     does: "Names left after every filter, and (Pairs / Both) how many pairs will be swept.",
-    read: "Cohort pairs are counted now; cointegrated pairs are resolved by the server at Run, so the count appears afterwards.",
+    read: "Cohort pairs are counted now, as \"400 of 8,385\" when Max pairs bounds them; cointegrated pairs are resolved by the server at Run, so the count appears afterwards.",
+  },
+  "uhs-max-pairs": {
+    does: "The most pairs one sweep runs. Cohort pairs keep the first N; cointegrated pairs keep the N with the lowest ADF p-value.",
+    read: "The count beside Universe shows how many pairs exist, so nothing is dropped unseen.",
   },
 
   // ── Settings row ──────────────────────────────────────────────────────────

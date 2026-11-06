@@ -948,6 +948,7 @@ export default function SlowStochOptimizer() {
                   <span className="text-muted-foreground whitespace-nowrap">Class Filter:</span>
                   <div className="flex-1">{classFilter.classFilterUI}</div>
                 </div>
+                {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
               </div>
             )}
 
