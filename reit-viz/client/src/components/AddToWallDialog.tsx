@@ -80,7 +80,8 @@ export default function AddToWallDialog() {
       ) : (
         <div className="p-2 space-y-1 max-h-72 overflow-y-auto">
           {walls.length === 0 && <div className="px-1 py-1 text-muted-foreground">No walls yet.</div>}
-          {walls.map((w) => {
+          {/* A group wall's names come from its rule, so a name can't be added by hand. */}
+          {walls.filter((w) => w.source.kind !== "class").map((w) => {
             const has = membership.get(w.id);
             return (
               <button

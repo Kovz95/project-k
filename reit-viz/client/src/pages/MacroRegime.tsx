@@ -25,6 +25,13 @@ import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import { useColumnFilters, type ColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
+import { basketSymbolOf } from "@/lib/basketMembers";
+import { loadBars } from "@/lib/yahooBars";
+import { mapPool } from "@/lib/pairLegSeries";
+import { getTickers } from "@/lib/dataService";
+import { useQuery } from "@tanstack/react-query";
 
 // ── Regime Constants ──────────────────────────────────────────────────────────
 
@@ -1130,35 +1137,71 @@ export default function MacroRegime() {
 
   // Determine ticker universe
   const basketScope = useBasketScope("reit-viz:basket-scope:regime");
+  const group = useGroupScope(filteredTickersList as any[], "regime");
+  const { hydrate: hydrateGroup } = group;
+  const groupGlobal = group.source === "global";
+  const { data: workbookMetas } = useQuery({ queryKey: ["/api/tickers"], queryFn: () => getTickers() });
   const tickers = useMemo(() => {
+    if (groupGlobal) return group.members.filter((m) => m.inWorkbook).map((m) => String(m.ticker));
     const base = universeTickers && universeTickers.size > 0 ? [...universeTickers] : filteredTickersList.map(t => t.ticker);
     return base.filter((t) => basketScope.inScope(t));
-  }, [universeTickers, filteredTickersList, basketScope.members, basketScope.inScope]);
+  }, [universeTickers, filteredTickersList, basketScope.members, basketScope.inScope, groupGlobal, group.members]);
+  // Closes only, so names outside the workbook work here: a group's, or a basket's.
+  const yahooTickers = useMemo(() => {
+    if (groupGlobal) return group.members.filter((m) => !m.inWorkbook).map((m) => basketSymbolOf(m)).filter((s): s is string => !!s);
+    if (!basketScope.members || !workbookMetas) return [];
+    const wb = new Set((workbookMetas as any[]).map((t) => String(t.ticker).toUpperCase()));
+    return [...basketScope.members].filter((t) => !wb.has(t));
+  }, [groupGlobal, group.members, basketScope.members, workbookMetas]);
+  const [groupLoad, setGroupLoad] = useState<{ loaded: number; missing: string[]; loading: boolean } | null>(null);
 
   // Load per-ticker stats
   useEffect(() => {
-    if (!classifications.length || !tickers.length) { setTickerStats([]); return; }
+    if (!classifications.length || (!tickers.length && !yahooTickers.length)) { setTickerStats([]); return; }
     let cancelled = false;
     setLoadingTickers(true);
     (async () => {
       // One batch request for every name's closes (was a full /api/ticker
       // download per name: ~75 requests, 3–5 s each, for one column).
-      const results: TickerRegimeStat[] = [];
       let closes: Record<string, Record<string, { time: string; value: number }[]>> = {};
-      try { closes = await getMetricSeriesForTickers(tickers, ["close"]); } catch { /* per-name fallback below */ }
+      try { if (tickers.length) closes = await getMetricSeriesForTickers(tickers, ["close"]); } catch { /* per-name fallback below */ }
       if (cancelled) return;
-      for (const ticker of tickers) {
-        try {
-          const series = closes[ticker]?.close ?? await fetchMetricSeries(ticker, "close");
-          results.push(...computeTickerRegimeStats(ticker, series, classifications));
-        } catch { /* skip the name */ }
+      // Misses load in parallel; rows keep the ticker order either way.
+      const perName: TickerRegimeStat[][] = new Array(tickers.length);
+      await mapPool(tickers.map((_, i) => i), 8, async (i) => {
         if (cancelled) return;
+        try {
+          const series = closes[tickers[i]]?.close ?? await fetchMetricSeries(tickers[i], "close");
+          perName[i] = computeTickerRegimeStats(tickers[i], series, classifications);
+        } catch { /* skip the name */ }
+      });
+      if (cancelled) return;
+      const results: TickerRegimeStat[] = perName.flatMap((r) => r ?? []);
+      if (yahooTickers.length) {
+        let loaded = 0;
+        setGroupLoad({ loaded: 0, missing: [], loading: true });
+        const report = await loadBars(yahooTickers, {
+          fields: ["adjCloses"],
+          isCancelled: () => cancelled,
+          onChunk: (chunk) => {
+            for (const [sym, b] of Object.entries(chunk)) {
+              const vals = b.adjCloses ?? [];
+              results.push(...computeTickerRegimeStats(sym, b.dates.map((d, k) => ({ time: d, value: vals[k] })), classifications));
+              loaded++;
+            }
+            if (!cancelled) setGroupLoad({ loaded, missing: [], loading: true });
+          },
+        });
+        if (cancelled) return;
+        setGroupLoad({ loaded, missing: report.missing, loading: false });
+      } else {
+        setGroupLoad(null);
       }
       setTickerStats(results);
       setLoadingTickers(false);
     })();
     return () => { cancelled = true; };
-  }, [tickers, classifications]);
+  }, [tickers, yahooTickers, classifications]);
 
   const aggregated = useMemo(() => aggregateByRegime(tickerStats), [tickerStats]);
 
@@ -1200,8 +1243,9 @@ export default function MacroRegime() {
     timelineIndicators,
     showIndicators,
     basketId: basketScope.basketId,
+    groupScope: group.serialize(),
     colFilters: perTickerCf.filters,
-  }), [confirmMonths, shading, sortColumn, sortDir, timelineIndicators, showIndicators, basketScope.basketId, perTickerCf.filters]);
+  }), [confirmMonths, shading, sortColumn, sortDir, timelineIndicators, showIndicators, basketScope.basketId, perTickerCf.filters, group.serialize]);
 
   const restoreMacroRegime = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -1212,8 +1256,9 @@ export default function MacroRegime() {
     if (state.timelineIndicators && typeof state.timelineIndicators === "object") setTimelineIndicators(state.timelineIndicators);
     if (typeof state.showIndicators === "boolean") setShowIndicators(state.showIndicators);
     if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    hydrateGroup(state.groupScope);
     if (state.colFilters !== undefined) perTickerCf.setAll(state.colFilters);
-  }, [basketScope.setBasketId, perTickerCf.setAll]);
+  }, [basketScope.setBasketId, perTickerCf.setAll, hydrateGroup]);
 
   useWorkspaceTab("macro-regime", serializeMacroRegime, restoreMacroRegime);
 
@@ -1420,7 +1465,7 @@ export default function MacroRegime() {
             {/* Aggregate performance */}
             <div className="px-3 pb-3">
               <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1.5">
-                Average performance — {isFiltered ? `${tickers.length} tickers from Universe` : `${tickers.length} of ${totalCount} tickers (no filter active)`}
+                Average performance — {isFiltered ? `${tickers.length + yahooTickers.length} tickers from Universe` : `${tickers.length + yahooTickers.length} of ${totalCount} tickers (no filter active)`}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
                 {COARSE_ORDER.map(r => {
@@ -1446,16 +1491,19 @@ export default function MacroRegime() {
                 <div className="text-xs uppercase tracking-wider text-muted-foreground">Per-ticker performance</div>
                 {loadingTickers && (
                   <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                    <RefreshCw className="w-3 h-3 animate-spin" />Loading {tickerStats.length > 0 ? `(${tickerBaseRows.length}/${tickers.length})` : ""}
+                    <RefreshCw className="w-3 h-3 animate-spin" />Loading {tickerStats.length > 0 ? `(${tickerBaseRows.length}/${tickers.length + yahooTickers.length})` : ""}
                   </span>
                 )}
                 <div className="flex-1" />
-                <label className="flex items-center gap-1 text-[10px] text-muted-foreground uppercase tracking-wider">
-                  Basket
-                  <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
-                </label>
+                <GroupScopeSlot scope={group}>
+                  <label className="flex items-center gap-1 text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Basket
+                    <BasketScopeSelect scope={basketScope} className="h-6 w-[140px] text-[10px] font-mono" />
+                  </label>
+                </GroupScopeSlot>
                 <div className="text-[11px] text-muted-foreground">Click any column header to sort</div>
               </div>
+              {groupLoad && <GroupRunNote loaded={groupLoad.loaded} total={yahooTickers.length} missing={groupLoad.missing} loading={groupLoad.loading} testId="regime-group-report" />}
               <ColumnFilterBar cf={perTickerCf} shown={tickerFilteredRows.length} total={tickerBaseRows.length} className="mb-1.5" />
               <PerTickerTable rows={sortedRows} baseRows={tickerBaseRows} cf={perTickerCf} sortColumn={sortColumn} sortDir={sortDir} onSort={handleSort} />
             </div>

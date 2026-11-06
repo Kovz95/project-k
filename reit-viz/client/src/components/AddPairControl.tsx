@@ -12,7 +12,7 @@ import { PairLegSetEditor } from "@/components/PairLegSetEditor";
 import { ArrowLeftRight, Plus, X } from "lucide-react";
 import { Hinted } from "@/components/Hinted";
 import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
-import { MAX_PAIR_LEGS, MAX_PAIRS, isValidLeg, parsePairList } from "@/lib/pairSet";
+import { isValidLeg, parsePairList } from "@/lib/pairSet";
 import type { PairSet } from "@/lib/usePairSet";
 import type { BasketScope } from "@/components/BasketScopeSelect";
 
@@ -77,23 +77,19 @@ export function AddPairControl({ tickers, set, basketScope, scopeTickers, runCap
     tryAdd(m[1], m[2]);
   };
 
-  const addBulkLegs = (list: readonly string[], source: string) => {
+  const addBulkLegs = (list: readonly string[]) => {
     setError(null);
-    const dropped = set.addLegs(list);
-    setNotice(dropped ? `${source}: ${dropped} name${dropped === 1 ? "" : "s"} left out (max ${MAX_PAIR_LEGS} legs).` : null);
+    set.addLegs(list);
+    setNotice(null);
   };
 
   const applyPaste = () => {
     const { pairs: parsed, legs, bad } = parsePairList(pasteText);
     if (!parsed.length && !legs.length) { setError(bad.length ? `Nothing usable in the list (${bad.slice(0, 5).join(", ")}).` : "Paste pairs as A/B, or plain symbols to use as legs."); return; }
     for (const [a, b] of parsed) set.addPair(a, b);
-    const dropped = legs.length ? set.addLegs(legs) : 0;
-    const notes = [
-      bad.length ? `Skipped ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.` : "",
-      dropped ? `${dropped} leg${dropped === 1 ? "" : "s"} left out (max ${MAX_PAIR_LEGS}).` : "",
-    ].filter(Boolean);
+    if (legs.length) set.addLegs(legs);
     setError(null);
-    setNotice(notes.length ? notes.join(" ") : null);
+    setNotice(bad.length ? `Skipped ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.` : null);
     setPasteText("");
     setPasteOpen(false);
   };
@@ -128,8 +124,8 @@ export function AddPairControl({ tickers, set, basketScope, scopeTickers, runCap
           tickers={pickerTickers}
           legs={set.legs}
           pairCount={pairs.length}
-          capped={pairs.length >= MAX_PAIRS}
-          maxLegs={MAX_PAIR_LEGS}
+          capped={false}
+          maxLegs={Infinity}
           onAddLeg={(t) => { setError(null); setNotice(null); set.addLeg(t); }}
           onRemoveLeg={set.removeLeg}
           onClear={set.clearLegs}
@@ -143,7 +139,7 @@ export function AddPairControl({ tickers, set, basketScope, scopeTickers, runCap
               value=""
               onChange={(e) => {
                 const b = basketScope.baskets.find((x) => x.id === e.target.value);
-                if (b) addBulkLegs(b.tickers, b.name);
+                if (b) addBulkLegs(b.tickers);
               }}
               className="h-6 px-1 text-[10px] bg-background border border-border rounded max-w-[150px]"
               data-testid={`${testIdPrefix}-from-basket`}
@@ -156,7 +152,7 @@ export function AddPairControl({ tickers, set, basketScope, scopeTickers, runCap
             <Hinted id="shared-pairset-from-scope"><button
               type="button"
               disabled={!scopeTickers.length}
-              onClick={() => addBulkLegs(scopeTickers, "Scope")}
+              onClick={() => addBulkLegs(scopeTickers)}
               className="h-6 px-2 text-[10px] border border-border rounded text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-50"
               data-testid={`${testIdPrefix}-from-scope`}
             >

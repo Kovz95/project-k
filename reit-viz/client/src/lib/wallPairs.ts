@@ -5,9 +5,6 @@
 // BRK/A still splits right ("BRK/A/O" → BRK/A ÷ O).
 // Kept dependency-free so walls.ts and wallData.ts can both import it.
 
-/** Leg cap for a pairs wall: 32·31/2 = 496 pairs (same cap as usePairComboPicker). */
-export const MAX_PAIR_LEGS = 32;
-
 export function pairKey(a: string, b: string): string {
   return `${a.toUpperCase()}/${b.toUpperCase()}`;
 }
@@ -26,10 +23,10 @@ export function splitPairKey(key: string, legs?: ReadonlySet<string>): [string, 
   return first;
 }
 
-/** Deduped, upper-cased, capped legs. */
+/** Deduped, upper-cased legs. */
 export function normalizeLegs(legs: string[]): string[] {
   const seen = new Set<string>();
-  return legs.map((t) => t.trim().toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t)).slice(0, MAX_PAIR_LEGS);
+  return legs.map((t) => t.trim().toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
 }
 
 /** Every unordered pair of the legs, in leg order: AB, AC, …, BC, … */

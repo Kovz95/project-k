@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "wouter";
 import { LayoutGrid, Maximize2, Settings2, X, ExternalLink } from "lucide-react";
-import { useWalls, useWallTickers, wallPageTickers, wallPageUrl, effectiveTileTemplate, wallPairOpt, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
+import { useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageUrl, effectiveTileTemplate, wallPairOpt, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
 import { useBaskets } from "@/lib/useBaskets";
 import { splitPairKey } from "@/lib/wallPairs";
 import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
@@ -235,6 +235,7 @@ export default function WallOverview() {
             page={pageOf.get(tk)}
             metricBadge={(() => { const e = effectiveTileTemplate(wall, tk); return e.overridden ? e.metrics[0] : null; })()}
             tileMetric={effectiveTileTemplate(wall, tk).metrics[0] ?? metric}
+            priceOnlyNote={priceOnlyTileNote(tk, effectiveTileTemplate(wall, tk).metrics[0] ?? metric, metas)}
             isRatio={!!pairOpt}
             onOpen={openThumb}
             axis={axis}
@@ -248,8 +249,8 @@ export default function WallOverview() {
   );
 }
 
-function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, isRatio, onOpen, axis, hl, onHover, onFocusPage }: {
-  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; isRatio: boolean; onOpen: (tk: string) => void; axis: string[]; hl: boolean;
+function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, priceOnlyNote, isRatio, onOpen, axis, hl, onHover, onFocusPage }: {
+  priceOnlyNote: string | null; tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; isRatio: boolean; onOpen: (tk: string) => void; axis: string[]; hl: boolean;
   onHover: (tk: string | null) => void; onFocusPage: (p: number) => void;
 }) {
   const spark = useMemo(() => (series ? buildSpark(series, bars) : null), [series, bars]);
@@ -298,7 +299,7 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
             <path d={spark.path} fill="none" stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
           </svg>
         ) : (
-          <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground/60">{loading ? "…" : series === null ? "no data" : "no data"}</div>
+          <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground/60" title={priceOnlyNote ?? undefined}>{loading ? "…" : priceOnlyNote ? "price only" : "no data"}</div>
         )}
         {spark && (
           <>

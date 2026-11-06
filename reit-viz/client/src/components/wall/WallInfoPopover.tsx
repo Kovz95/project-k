@@ -9,6 +9,7 @@ export function wallSourceLabel(wall: Wall, basketName?: string): string {
   if (wall.source.kind === "universe") return "Universe";
   if (wall.source.kind === "basket") return `Basket · ${basketName ?? wall.source.id}`;
   if (wall.source.kind === "pairs") return wall.source.basketId ? `Pairs · basket ${basketName ?? wall.source.basketId}` : "Pairs · hand-picked names";
+  if (wall.source.kind === "class") return wall.source.scope.source === "global" ? "Group · Global Universe" : "Group · workbook";
   return "Frozen list";
 }
 

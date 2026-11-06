@@ -16,6 +16,8 @@ import { fetchLatestValues } from "@/lib/wallData";
 import { postWall, onWall } from "@/lib/wallChannel";
 import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
+import { resolveSavedScope, type SavedScope } from "@/lib/scopeResolve";
+import type { ScopeRow } from "@/lib/groupScope";
 import type { ActiveIndicators } from "@/components/ChartPane";
 
 export type WallSource =
@@ -25,7 +27,9 @@ export type WallSource =
   // Every A/B pair of a leg set — hand-picked `legs`, or (with `basketId`)
   // the basket's live membership. Tiles plot A ÷ B of the tile metric.
   // `excluded` = pair keys removed from the wall (the legs stay).
-  | { kind: "pairs"; legs: string[]; basketId?: string; excluded?: string[] };
+  | { kind: "pairs"; legs: string[]; basketId?: string; excluded?: string[] }
+  // A classification group, live: a rule, so it follows the universe.
+  | { kind: "class"; scope: SavedScope };
 
 export interface WallTileTemplate {
   /** Series plotted in each tile (one pane, overlaid). Default ["P/FFO FY2"]. */
@@ -167,10 +171,15 @@ export function wallPageSize(wall: Wall): number {
  *  (the FULL list) — so a "universe" source must drop the workbook exclusions
  *  (`excluded`), as every other universe view does. Hand-picked lists and
  *  baskets are the user's own choice and are kept as they are. */
-export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerMeta[], excluded?: Set<string>): string[] {
+export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerMeta[], excluded?: Set<string>, globalRows: ScopeRow[] = []): string[] {
   const src = wall.source;
   let out: string[];
   if (src.kind === "list") out = src.tickers;
+  else if (src.kind === "class") {
+    out = resolveSavedScope(src.scope, metas as ScopeRow[], globalRows)
+      .filter((r) => !excluded?.has(String(r.ticker).toUpperCase()))
+      .map((r) => r.symbol);
+  }
   else if (src.kind === "pairs") {
     const drop = new Set((src.excluded ?? []).map((k) => k.toUpperCase()));
     out = pairKeysFromLegs(wallPairLegs(wall, baskets)).filter((k) => !drop.has(k));
@@ -181,6 +190,17 @@ export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerM
   }
   const seen = new Set<string>();
   return out.map((t) => t.toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
+}
+
+/** Price metrics exist for any name; everything else needs a workbook. */
+const PRICE_TILE_METRICS = new Set(["close", "open", "high", "low", "volume", "Volume"]);
+
+/** Why a tile is blank, when the cause is a name outside the workbook. */
+export function priceOnlyTileNote(ticker: string, metric: string, metas: (TickerMeta & { priceOnly?: boolean })[]): string | null {
+  const t = ticker.toUpperCase();
+  const m = metas.find((x) => x.ticker.toUpperCase() === t);
+  if ((m && !m.priceOnly) || PRICE_TILE_METRICS.has(metric)) return null;
+  return `Price-only name: no ${metric} outside the workbook. Set this tile to close.`;
 }
 
 /** The leg set of a pairs wall (basket members when it follows a basket;
@@ -417,6 +437,19 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, []);
   const sortMetric = wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
   const [latest, setLatest] = useState<{ metric: string; map: Map<string, number | null> } | null>(null);
+  // Only a global group wall pays for the 9,414-name file.
+  const needsGlobal = wall?.source.kind === "class" && wall.source.scope.source === "global";
+  const excludedGlobal = useExcludedTickers("global");
+  const [globalRows, setGlobalRows] = useState<ScopeRow[]>([]);
+  useEffect(() => {
+    if (!needsGlobal) return;
+    let alive = true;
+    import("@/lib/globalUniverse")
+      .then((g) => g.loadGlobalRecords())
+      .then((recs) => { if (alive) setGlobalRows(recs as ScopeRow[]); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [needsGlobal]);
   useEffect(() => {
     if (!sortMetric) return;
     let alive = true;
@@ -425,11 +458,19 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, [sortMetric]);
   const tickers = useMemo(() => {
     if (!wall) return [];
-    const raw = resolveWallTickers(wall, baskets, metas, excluded);
+    const raw = resolveWallTickers(wall, baskets, metas, needsGlobal ? new Set([...excluded, ...excludedGlobal]) : excluded, globalRows);
     let map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
     if (map && wall.source.kind === "pairs") map = withPairLatest(raw, new Set(wallPairLegs(wall, baskets)), map);
     return orderWallTickers(wall, raw, map);
-  }, [wall, baskets, metas, sortMetric, latest, excluded]);
+  }, [wall, baskets, metas, sortMetric, latest, excluded, excludedGlobal, needsGlobal, globalRows]);
   const pages = wall ? wallPageCount(wall, tickers) : 1;
-  return { tickers, pages, metas };
+  // Names and the price-only flag for tiles outside the workbook.
+  const allMetas = useMemo(() => {
+    if (wall?.source.kind !== "class") return metas;
+    const extra = resolveSavedScope(wall.source.scope, metas as ScopeRow[], globalRows)
+      .filter((r) => !r.inWorkbook)
+      .map((r) => ({ ticker: r.symbol, name: r.name ?? r.symbol, priceOnly: true }) as unknown as TickerMeta);
+    return [...metas, ...extra];
+  }, [wall, metas, globalRows]);
+  return { tickers, pages, metas: allMetas };
 }

@@ -2,14 +2,11 @@
 // the price layer can use (HSBA-GB, not the row id 054052); baskets saved earlier
 // with row ids keep working because the server translates them.
 import { useQuery } from "@tanstack/react-query";
-import { priceSymbolOf, displaySymbolOf } from "@shared/priceSymbol";
+import { displaySymbolOf } from "@shared/priceSymbol";
 import type { ScopeRow } from "@/lib/groupScope";
+import { scopeSymbolOf as basketSymbolOf } from "@/lib/scopeResolve";
 
-/** What to store for a row. A workbook name keeps its workbook ticker. */
-export function basketSymbolOf(row: ScopeRow): string | null {
-  if (row.inWorkbook) return String(row.ticker).toUpperCase();
-  return priceSymbolOf(row);
-}
+export { basketSymbolOf };
 
 /** Symbols for a list of rows, deduped, with the rows that have none. */
 export function basketSymbolsOf(rows: ScopeRow[]): { symbols: string[]; skipped: ScopeRow[] } {

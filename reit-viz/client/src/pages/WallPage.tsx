@@ -34,7 +34,7 @@ import { wallScanHitKey, type WallScanHit } from "@/lib/wallScan";
 import { usePatternSettings, setPatternSettings, notifyPatternsSettingsChanged } from "@/lib/patternSettings";
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
-  useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
+  useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   effectiveTileTemplate, setTileOverride, wallPairOpt,
   type Wall, type TileOverride as TileOverrideT,
 } from "@/lib/walls";
@@ -135,7 +135,7 @@ export default function WallPage() {
       updateBasket(b.id, { tickers: b.tickers.filter((t) => t.toUpperCase() !== tk) });
       return;
     }
-    const note = wall.source.kind === "universe" ? " (the wall becomes a frozen list)" : wall.source.kind === "pairs" ? " (its legs stay; Walls page → restore)" : "";
+    const note = wall.source.kind === "universe" || wall.source.kind === "class" ? " (the wall becomes a frozen list)" : wall.source.kind === "pairs" ? " (its legs stay; Walls page → restore)" : "";
     if (!window.confirm(`Remove ${tk} from "${wall.name}"?${note}`)) return;
     upsertWall(removeTickerFromWall(wall, tk, allTickers));
   };
@@ -220,6 +220,8 @@ export default function WallPage() {
         try {
           const pts: TimeValue[] = dbg.get("full") && !pairOpt ? await getMetricSeries(tk, metric) : await loadWallSeries(tk, metric, pairOpt);
           const isClose = metric === "close" && eff.overlayClose;
+          // A blank tile says why, rather than reading as a broken chart.
+          if (mi === 0 && !pts.length) error = priceOnlyTileNote(tk, metric, metas) ?? undefined;
           // Header value: only a CURRENT print (shared freshness rule) — a
           // series that stopped years ago still charts but shows no "last".
           if (mi === 0) {
