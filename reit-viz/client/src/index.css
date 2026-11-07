@@ -145,3 +145,48 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .tv-lightweight-charts {
   font-family: var(--font-mono) !important;
 }
+
+/* ── Fit to window (docs/fit-to-window-plan.md §4) ──────────────────────────
+   Every Radix pop-up (popover, dropdown menu, select list, metric/ticker
+   pickers) is capped to the space Radix measured between its trigger and the
+   screen edge, so a fixed `w-[520px]` panel can never run off a small window.
+   It scrolls inside itself if its content is taller than the window.
+   Two attribute selectors beat a single width utility class. */
+[data-radix-popper-content-wrapper] > [data-state],
+[data-radix-popper-content-wrapper] > [data-side] {
+  max-width: min(var(--radix-popper-available-width, 100vw), calc(100vw - 16px));
+  max-height: min(var(--radix-popper-available-height, 100vh), calc(100dvh - 16px));
+  overflow-y: auto;
+}
+
+/* Dialogs: never wider or taller than the window, whatever the call site set. */
+[role="dialog"][data-fit-dialog],
+[role="alertdialog"][data-fit-dialog] {
+  max-width: calc(100vw - 2rem) !important;
+  max-height: calc(100dvh - 2rem) !important;
+}
+
+/* A search-list pop-up (cmdk: metric / ticker / group pickers) keeps its search
+   box and tabs pinned and shrinks only its result list to the room left in the
+   window, instead of the list hanging off the bottom of the capped pop-up. */
+[data-radix-popper-content-wrapper] > [data-state]:has(> [cmdk-root]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+[data-radix-popper-content-wrapper] > [data-state] > [cmdk-root] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+[data-radix-popper-content-wrapper] [cmdk-root] > [cmdk-list] {
+  flex: 0 1 auto;
+  min-height: 3rem;
+  overflow-y: auto;
+}
+
+/* Date boxes: wide enough for the whole date plus the picker icon, so a
+   `w-24` call site no longer hides the last digits. */
+input[type="date"],
+input[type="month"] {
+  min-width: 7.5rem;
+}

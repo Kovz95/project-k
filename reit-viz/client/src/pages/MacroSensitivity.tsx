@@ -567,7 +567,7 @@ export default function MacroSensitivity() {
           </div>
           <details className="self-end">
             <summary className="text-[10px] text-muted-foreground cursor-pointer select-none pb-1">Advanced</summary>
-            <div className="flex gap-3 mt-1">
+            <div className="flex flex-wrap gap-3 mt-1">
               <div className="flex flex-col">
                 <label className={lblCls} title="Periods per rolling-β window (blank = auto)">Rolling window</label>
                 <input type="number" min={10} step={1} value={rollWindow ?? ""} placeholder={String(ROLL_DEFAULT[effFreq])}

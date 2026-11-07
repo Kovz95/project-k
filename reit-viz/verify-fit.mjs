@@ -34,6 +34,8 @@ const BASE = opt("base", process.env.FIT_BASE || "http://localhost:5210").replac
 const ONLY = opt("only", "").split(",").filter(Boolean);
 const VPS = opt("vp", "1920x1080,1440x900,1280x800,1024x640").split(",").map((s) => s.split("x").map(Number));
 const STATES = !args.includes("--no-states");
+const POPUPS = args.includes("--popups");
+const POPUP_MAX = Number(opt("popup-max", "150"));
 const SETTLE_MAX_MS = args.includes("--quick") ? 20_000 : 45_000;
 
 const READ_POST = "/api/(batch-[a-z-]+|basket/(ohlc|series)|cohort-backtest|formula|liquidity/adv$|pairs-screen|quotes/live|rv-verdict-batch|yahoo-prices/closes)(\\?|$)";
@@ -83,8 +85,11 @@ function installGuard(readPost) {
 }
 
 // ── The sweep, runs in the page ──
-function fitSweep() {
+const POPUP_SEL = "[data-radix-popper-content-wrapper] > *, [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-nav-dropdown-portal]";
+function fitSweep(popupsOnly = false, popupSel = "") {
   const out = { hscroll: null, xover: [], cut: [], yclip: [], popup: [], trunc: [] };
+  const roots = popupsOnly ? [...document.querySelectorAll(popupSel)] : [document.body];
+  const within = (sel) => { const set = new Set(); for (const r of roots) { if (r.matches?.(sel)) set.add(r); for (const e of r.querySelectorAll(sel)) set.add(e); } return [...set]; };
   const MAX = 25;
   const W = window.innerWidth, H = window.innerHeight;
   const visible = (el) => {
@@ -106,7 +111,7 @@ function fitSweep() {
     return `${parts.reverse().join(" › ")} ${el.tagName.toLowerCase()}${cls ? "." + cls : ""}${txt ? ` "${txt}"` : ""}`;
   };
   const se = document.scrollingElement;
-  if (se.scrollWidth > W + 1) out.hscroll = { scrollWidth: se.scrollWidth, width: W };
+  if (!popupsOnly && se.scrollWidth > W + 1) out.hscroll = { scrollWidth: se.scrollWidth, width: W };
 
   const tableInside = (el) => {
     for (const t of el.querySelectorAll("table")) {
@@ -114,19 +119,19 @@ function fitSweep() {
     }
     return false;
   };
-  const all = [...document.body.querySelectorAll("*")];
+  const all = within("*");
   for (const el of all) {
     if (out.xover.length >= MAX && out.yclip.length >= MAX) break;
     if (!(el instanceof HTMLElement) || ignored(el) || !visible(el)) continue;
     const cs = getComputedStyle(el);
-    if (out.xover.length < MAX && cs.overflowX !== "visible" && el.clientWidth > 40 && el.scrollWidth > el.clientWidth + 2) {
+    if (out.xover.length < MAX && !el.matches("input:not([type=date]):not([type=month]):not([type=datetime-local]), textarea, select") && cs.overflowX !== "visible" && el.clientWidth > 40 && el.scrollWidth > el.clientWidth + 2) {
       const ellipsis = cs.textOverflow === "ellipsis" || (cs.webkitLineClamp && cs.webkitLineClamp !== "none");
       // A Radix ScrollArea viewport's inner table-wrapper overflows only if the content won't shrink.
       if (!ellipsis && !tableInside(el) && !el.querySelector(":scope > canvas, .tv-lightweight-charts")) {
         out.xover.push({ at: where(el), client: el.clientWidth, scroll: el.scrollWidth, overflowX: cs.overflowX });
       }
     }
-    if (out.yclip.length < MAX && (cs.overflowY === "hidden" || cs.overflowY === "clip") && el.clientHeight >= 120 && el.scrollHeight > el.clientHeight + 24) {
+    if (!popupsOnly && out.yclip.length < MAX && (cs.overflowY === "hidden" || cs.overflowY === "clip") && el.clientHeight >= 120 && el.scrollHeight > el.clientHeight + 24) {
       if (!(el.querySelector("canvas") && el.querySelectorAll("*").length < 60)) {
         out.yclip.push({ at: where(el), client: el.clientHeight, scroll: el.scrollHeight });
       }
@@ -135,7 +140,7 @@ function fitSweep() {
 
   // Cut-off controls: clip rect = intersection of ancestors that clip.
   const CTRL = "button, input:not([type=hidden]), select, textarea, [role=combobox], [role=tab], [role=switch], [role=checkbox], label, a[href]";
-  for (const el of document.querySelectorAll(CTRL)) {
+  for (const el of within(CTRL)) {
     if (out.cut.length >= MAX) break;
     if (ignored(el) || !visible(el)) continue;
     const r0 = el.getBoundingClientRect();
@@ -182,7 +187,7 @@ function fitSweep() {
   // Cut-off labels: "…"-truncated text on a tab, button, menu item or option
   // (the user reads "FUNDA…" as cut off). A select/combobox showing its chosen
   // value is exempt: the full value is one click away in its list.
-  for (const el of document.querySelectorAll("*")) {
+  for (const el of within("*")) {
     if (out.trunc.length >= MAX) break;
     if (!(el instanceof HTMLElement) || ignored(el) || el.children.length > 2) continue;
     const cs = getComputedStyle(el);
@@ -194,7 +199,7 @@ function fitSweep() {
   }
 
   // Open pop-ups must sit inside the window and not overflow sideways.
-  for (const p of document.querySelectorAll("[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-radix-popper-content-wrapper] > *")) {
+  for (const p of document.querySelectorAll(popupSel || "[role=dialog]")) {
     if (!visible(p)) continue;
     const r = p.getBoundingClientRect();
     const bad = r.left < -1 || r.top < -1 || r.right > W + 1 || r.bottom > H + 1 || p.scrollWidth > p.clientWidth + 2;
@@ -251,17 +256,78 @@ async function dragBy(page, testid, dx) {
 
 const results = [];
 const slug = (s) => (s.replace(/\W+/g, "_").replace(/^_|_$/g, "") || "root");
-async function record(page, route, vp, state) {
+async function record(page, route, vp, state, popupsOnly = false) {
   let d;
-  try { d = await page.evaluate(fitSweep); } catch (e) { d = { error: e.message }; }
+  try { d = await page.evaluate(fitSweep, popupsOnly, POPUP_SEL); } catch (e) { d = { error: e.message }; }
   const blocked = await page.evaluate(() => window.__fitBlocked || []).catch(() => []);
-  const shot = `shots/${slug(route)}_${vp.join("x")}_${slug(state)}.png`;
-  try { await page.screenshot({ path: path.join(OUT, shot) }); } catch {}
   const n = (d.hscroll ? 1 : 0) + (d.xover?.length || 0) + (d.cut?.length || 0) + (d.yclip?.length || 0) + (d.popup?.length || 0) + (d.trunc?.length || 0);
+  // Pop-up states: keep only the ones with findings (there are hundreds).
+  if (popupsOnly && n === 0) { popupsClean++; return; }
+  const shot = `shots/${slug(route)}_${vp.join("x")}_${slug(state).slice(0, 80)}.png`;
+  try { await page.screenshot({ path: path.join(OUT, shot) }); } catch {}
   const rec = { route, vp: vp.join("x"), state, findings: n, ...d, blocked, errors: page.__errors.slice(0, 5), shot };
   results.push(rec);
   console.log(`${route.padEnd(24)} ${rec.vp.padEnd(9)} ${state.padEnd(22)} total=${n} hscroll=${d.hscroll ? 1 : 0} xover=${d.xover?.length ?? "?"} cut=${d.cut?.length ?? "?"} yclip=${d.yclip?.length ?? "?"} popup=${d.popup?.length ?? "?"} trunc=${d.trunc?.length ?? "?"}${blocked.length ? ` blockedWrites=${blocked.length}` : ""}`);
   fs.writeFileSync(path.join(OUT, "fit.json"), JSON.stringify(results, null, 1));
+}
+
+// ── Pop-up pass: open every pop-up trigger on the page, check it, close it ──
+let popupsClean = 0;
+async function anyPopupOpen(page) {
+  return page.evaluate((sel) => [...document.querySelectorAll(sel)].some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }), POPUP_SEL).catch(() => false);
+}
+async function closePopups(page) {
+  for (let i = 0; i < 3 && (await anyPopupOpen(page)); i++) { await page.keyboard.press("Escape"); await sleep(250); }
+}
+async function probePopups(page, route, vp, tag = "") {
+  // Triggers are re-found before every click (pages re-render and drop
+  // markers); the k-th visible trigger is opened. Picking an item is never simulated.
+  const findTriggers = (sel, max, tagIdx) => {
+    const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
+    const els = [...document.querySelectorAll('[aria-haspopup]:not([aria-haspopup="false"]), [role=combobox], [data-nav-dropdown] > button')]
+      .filter((e) => !e.matches("input, [disabled], [aria-disabled=true]") && !e.closest(sel) && vis(e))
+      // Repeated triggers (one per list row, e.g. metric-transform-<name>) are
+      // sampled 3 per kind so they don't use up the cap.
+      .filter(((n) => (e) => { const id = e.getAttribute("data-testid") || ""; const kind = id.split("-").slice(0, 2).join("-") || id; n[kind] = (n[kind] || 0) + 1; return !id || n[kind] <= 3; })({}))
+      .slice(0, max);
+    document.querySelectorAll("[data-fit-cur]").forEach((e) => e.removeAttribute("data-fit-cur"));
+    if (tagIdx >= 0 && els[tagIdx]) els[tagIdx].setAttribute("data-fit-cur", "1");
+    return els.map((e) => e.getAttribute("data-testid") || e.getAttribute("aria-label") || (e.textContent || "").replace(/\s+/g, " ").trim().slice(0, 30) || e.tagName);
+  };
+  const triggers = await page.evaluate(findTriggers, POPUP_SEL, POPUP_MAX, -1);
+  if (process.env.FIT_DEBUG) console.log("   triggers:", JSON.stringify(triggers));
+  let opened = 0;
+  const seen = new Set();
+  for (let k = 0; k < triggers.length; k++) {
+    await closePopups(page);
+    const now = await page.evaluate(findTriggers, POPUP_SEL, POPUP_MAX, k).catch(() => []);
+    const lbl = now[k];
+    if (!lbl) continue;
+    const key = `${lbl}#${now.slice(0, k).filter((x) => x === lbl).length}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const t = { lbl };
+    const h = await page.$('[data-fit-cur="1"]');
+    if (!h) continue;
+    try { await h.evaluate((e) => e.scrollIntoView({ block: "center", inline: "nearest" })); await h.click(); }
+    catch (e) { if (process.env.FIT_DEBUG) console.log(`   (click failed) ${lbl}: ${e.message.slice(0, 80)}`); continue; }
+    await sleep(450);
+    if (!(await anyPopupOpen(page))) { if (process.env.FIT_DEBUG) console.log(`   (no pop-up) ${t.lbl}`); continue; }
+    if (process.env.FIT_DEBUG) console.log(`   opened ${t.lbl}`);
+    opened++;
+    const state = `${tag}pop:${t.lbl}`;
+    await record(page, route, vp, state, true);
+    // Metric pickers: re-check under each family tab (All / Market / Fundamental / Other …).
+    const tabs = await page.$$(`:is(${POPUP_SEL}) [data-testid$="-tabs"] > button`);
+    for (const tb of tabs) {
+      const name = await tb.evaluate((e) => (e.textContent || "").replace(/[\d\s]+$/, "").trim()).catch(() => "");
+      try { await tb.click(); } catch { continue; }
+      await sleep(250);
+      await record(page, route, vp, `${state}:${name}`, true);
+    }
+    await closePopups(page);
+  }
+  console.log(`${route.padEnd(24)} ${vp.join("x").padEnd(9)} ${tag}pop-ups: ${triggers.length} triggers, ${opened} opened, ${popupsClean} clean so far`);
 }
 
 const browser = await puppeteer.launch({
@@ -278,6 +344,7 @@ for (const route of routes) {
     } catch (e) { page.__errors.push("goto: " + e.message); }
     await settle(page);
     await record(page, route, vp, "base");
+    if (POPUPS) await probePopups(page, route, vp);
 
     if (route === "/" && STATES) {
       // Left sidebar at its min and its max.

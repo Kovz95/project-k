@@ -10,12 +10,13 @@ const PopoverTrigger = PopoverPrimitive.Trigger
 const PopoverContent = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
->(({ className, align = "center", sideOffset = 4, onOpenAutoFocus, ...props }, ref) => (
+>(({ className, align = "center", sideOffset = 4, collisionPadding = 8, onOpenAutoFocus, ...props }, ref) => (
   <PopoverPrimitive.Portal>
     <PopoverPrimitive.Content
       ref={ref}
       align={align}
       sideOffset={sideOffset}
+      collisionPadding={collisionPadding}
       // A popover with a search box (ticker / metric pickers) focuses the search
       // box on open, so typing filters straight away. Radix otherwise focuses the
       // first focusable element — in pickers with the classification chip row on

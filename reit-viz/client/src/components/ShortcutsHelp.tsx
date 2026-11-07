@@ -34,7 +34,7 @@ export function ShortcutsHelp({ open, onClose }: ShortcutsHelpProps) {
       data-testid="shortcuts-help"
     >
       <div
-        className="w-[min(480px,92vw)] bg-card border border-border rounded-md shadow-2xl overflow-hidden"
+        className="w-[min(480px,92vw)] max-h-[calc(100dvh-2rem)] overflow-y-auto bg-card border border-border rounded-md shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-border flex items-center justify-between">

@@ -1459,7 +1459,7 @@ export default function DataExplorer() {
                   }}
                   data-testid={`data-group-${category}`}
                 >
-                  <span className="truncate text-left">{category}</span>
+                  <span className="text-left min-w-0 [overflow-wrap:anywhere]">{category}</span>
                   <span className="flex items-center gap-1 flex-shrink-0">
                     <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
                       {metrics.length}

@@ -2443,9 +2443,9 @@ function BasketQuickPresets({
               data-testid={`pair-spec-a-basket-${a.id}`}
             >
               <Star className="w-3.5 h-3.5 flex-shrink-0 text-amber-400" />
-              <span className="font-mono text-foreground truncate">{a.name}</span>
+              <span className="font-mono text-foreground text-left min-w-0 [overflow-wrap:anywhere]">{a.name}</span>
               <span className="text-muted-foreground flex-shrink-0">/</span>
-              <span className="font-mono text-foreground truncate">{b.name}</span>
+              <span className="font-mono text-foreground text-left min-w-0 [overflow-wrap:anywhere]">{b.name}</span>
             </button>
           ))}
         </div>

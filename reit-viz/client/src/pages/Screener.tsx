@@ -1474,12 +1474,13 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   return (
     <div className="flex flex-col h-full min-h-0 bg-background text-foreground">
       {/* ── Header bar ── */}
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-border shrink-0">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border shrink-0">
         <Filter size={14} className="text-muted-foreground" />
         <span className="text-sm font-semibold">Screener</span>
 
-        {/* Mode toggle: Single / Pairs */}
-        <div className="flex rounded overflow-hidden border border-border/60 h-7 ml-2">
+        {/* Mode toggle: Single / Pairs. Never shrinks (it clipped "Pair Combo" /
+            "Cointegration"); the header row wraps instead. */}
+        <div className="flex flex-shrink-0 rounded overflow-hidden border border-border/60 h-7 ml-2">
           <button
             onClick={() => setScreenMode("single")}
             className={`px-2.5 text-[10px] font-medium transition-colors flex items-center gap-1 ${

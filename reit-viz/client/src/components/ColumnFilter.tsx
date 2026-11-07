@@ -140,7 +140,7 @@ function CatBody<T>({ cf, columnKey, rows, tid }: { cf: ColumnFilters<T>; column
         {shown.map((f) => (
           <Hinted key={f.value} id="shared-colfilter-opt" hint={{ ...SHARED_WIDGET_HINTS["shared-colfilter-opt"], read: `${f.value} · ${f.count} ${f.count === 1 ? "row" : "rows"}. ${SHARED_WIDGET_HINTS["shared-colfilter-opt"].read ?? ""}` }} side="right"><label className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-muted/50 cursor-pointer" data-testid={`${tid}-opt`}>
             <input type="checkbox" className="accent-[hsl(var(--primary))]" checked={selected.has(f.value)} onChange={() => toggle(f.value)} />
-            <span className={cn("flex-1 truncate", f.value === BLANK && "italic text-muted-foreground")}>{f.value}</span>
+            <span className={cn("flex-1 min-w-0 [overflow-wrap:anywhere]", f.value === BLANK && "italic text-muted-foreground")}>{f.value}</span>
             <span className="text-[10px] text-muted-foreground tabular-nums">{f.count}</span>
           </label></Hinted>
         ))}

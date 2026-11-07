@@ -1403,14 +1403,14 @@ export default function PerfFamily() {
               <DateInput
                 value={customStart}
                 onChange={setCustomStart}
-                className="h-6 w-28 text-[11px]"
+                className="h-6 w-32 text-[11px]"
                 data-testid="custom-start"
               />
               <span className="text-[11px] text-muted-foreground">to</span>
               <DateInput
                 value={customEnd}
                 onChange={setCustomEnd}
-                className="h-6 w-28 text-[11px]"
+                className="h-6 w-32 text-[11px]"
                 data-testid="custom-end"
               />
             </div>

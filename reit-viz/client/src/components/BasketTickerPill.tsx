@@ -119,7 +119,7 @@ function BasketTickerPill({
                   />
                   <Package className="w-3 h-3 mr-1.5 text-amber-400 flex-shrink-0" />
                   <span
-                    className="font-mono font-semibold mr-2 truncate"
+                    className="font-mono font-semibold mr-2 min-w-0 [overflow-wrap:anywhere]"
                     title={basket.name}
                   >
                     {basket.name}

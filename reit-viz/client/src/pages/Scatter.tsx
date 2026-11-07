@@ -2276,7 +2276,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       </div>
 
       {/* Legend row */}
-      <div className="flex items-center gap-2 px-3 py-0.5 border-b border-border/30 overflow-x-auto flex-shrink-0">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-0.5 border-b border-border/30 flex-shrink-0">
         {fwdColorScale ? null : colorMode === "metric" && colorMetricRange ? (
           <div className="flex items-center gap-2">
             <Palette className="w-3 h-3 text-muted-foreground" />
