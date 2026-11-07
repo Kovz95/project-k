@@ -468,7 +468,11 @@ the kept ones listed here.
   opposite signs for singles and pairs, so it can't say whether a trade worked. The edge label on Scanner and Pairs
   (`lib/tradeEdge`) asks instead whether the trade beat the name's own 20-day rate: 5 points better with 100+
   samples reads "beat normal in the past". The labels describe history only: an as-of replay from 2013 on today's
-  names (20-day horizon) found no edge in the labels, the quality ranking or the pair alert rule, so the page says so. The results tables' Worked column reads `tradeHit20d` (its key is still `hit20d`, so saved sorts and filters
+  names (20-day horizon) found no edge in the labels, the quality ranking or the pair alert rule, so the page says so.
+  Scanner now has that replay built in (`lib/scannerReplay`, one worker task per date; rows are kept, so a rule change
+  re-reads them). A pass needs 20+ dates, 5% split across rules tried on the group, and both halves positive.
+  The 30-name test above was thin: on all 76 names the pair alert rule scores +1.09%, t 1.8, a narrow pass, but
+  its defaults were picked on this same history. The results tables' Worked column reads `tradeHit20d` (its key is still `hit20d`, so saved sorts and filters
   find it). The quality score, which picks the best signal, and the detail bucket tables still use `hit_20d`.
 - Premium/Discount "All REITs" peers read `PEERS: 72 · 75 with data`: the page counts the universe
   list, the premium uses every workbook ticker. Numbers left alone on purpose.

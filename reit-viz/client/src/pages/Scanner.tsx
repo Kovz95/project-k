@@ -40,6 +40,9 @@ import { TableWindow, SpacerRow, type RowWindow } from "@/components/TableWindow
 import { SkippedNames, type SkippedName } from "@/components/SkippedNames";
 import { forEachBounded, scopeSymbol, sessionRows } from "@/lib/boundedRun";
 import { runScannerPairs } from "@/lib/scannerPairsRun";
+import { runScannerReplay } from "@/lib/scannerReplayRun";
+import { REPLAY_MIN_SINGLES, REPLAY_STEPS } from "@/lib/scannerReplay";
+import { ScannerReplay, type ReplayRun } from "@/components/ScannerReplay";
 import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 
 /** Rows kept in the session copy; past this they stay in memory only. */
@@ -168,12 +171,12 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
           <div className="text-[10px] text-muted-foreground/80 pt-1 border-t border-amber-500/10">
             {best.direction === "short" ? `Setup: SHORT ${result.ticker} — price expected to fall toward $${best.expectedPrice20d.toFixed(2)}`
               : best.direction === "long" ? `Setup: LONG ${result.ticker} — price expected to rise toward $${best.expectedPrice20d.toFixed(2)}`
-              : "No actionable bias — bucket is statistically flat."}
+              : "No clear bias — bucket is statistically flat."}
           </div>
         </div>
       ) : (
         <div className="rounded-md border border-border/40 bg-card/30 p-3 text-[11px] text-muted-foreground">
-          All four current signals sit in low-edge / neutral buckets. Wait for a stronger setup.
+          All four current signals sit in low-edge / neutral buckets.
         </div>
       )}
       {/* Signal tabs */}
@@ -284,7 +287,7 @@ function PairSignalAnalyzer({ tickerA, tickerB, onClose, asOf, priceOnlyA = fals
             <div className="text-[10px] text-muted-foreground/80 pt-1">
               {(result.bestNow.direction as string) === "short_ratio" ? `Setup: short ${tickerA} / long ${tickerB} (sell the ratio)`
                 : (result.bestNow.direction as string) === "long_ratio" ? `Setup: long ${tickerA} / short ${tickerB} (buy the ratio)`
-                : "No actionable bias."}
+                : "No clear bias."}
             </div>
           </div>
         )}
@@ -497,6 +500,16 @@ export default function Scanner() {
   const [minN, setMinN] = useState(20);
   // What a pair alert needs to fire. Only alerts use it; the table isn't filtered.
   const [pairRule, setPairRule] = useState(SCANNER_PAIR_ALERT);
+  // Replay: singles have no alert rule, so they get their own. Rows stay in
+  // memory only (see lib/runResultsState: never big results in persisted state).
+  const [singleRule, setSingleRule] = useState(SCANNER_PAIR_ALERT);
+  const [replayStepSingles, setReplayStepSingles] = useState(REPLAY_STEPS[0].bars);
+  const [replayStepPairs, setReplayStepPairs] = useState(REPLAY_STEPS[1].bars);
+  const [replay, setReplay] = useState<ReplayRun | null>(null);
+  const [replayRunning, setReplayRunning] = useState(false);
+  const [replayProgress, setReplayProgress] = useState({ done: 0, total: 0, label: "" });
+  const [replayError, setReplayError] = useState<string | null>(null);
+  const replayCancelRef = useRef(false);
   const [filterQuery, setFilterQuery] = useState("");
   const [hideSmall, setHideSmall] = useState(false);
   // "As of": scan the closes up to this date (what the scan ranked that day);
@@ -549,9 +562,9 @@ export default function Scanner() {
   // Saved-workspace snapshot: settings only (scan results can be large).
   const serializeWorkspace = useCallback(() => ({
     universeMode, selectedBasket, classField, groupScope: group.serialize(), scanMode, singleSort, pairSort,
-    minN, pairRule, filterQuery, hideSmall, asOf,
+    minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf,
     colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
-  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
+  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
   /** Saved scope, or the single level + value saved before the group scope. */
   const restoreGroup = useCallback((c: any) => {
     if (c?.groupScope) group.hydrate(c.groupScope);
@@ -573,6 +586,9 @@ export default function Scanner() {
     if (typeof c.filterQuery === "string") setFilterQuery(c.filterQuery);
     if (typeof c.hideSmall === "boolean") setHideSmall(c.hideSmall);
     if (typeof c.asOf === "string") setAsOf(c.asOf);
+    if (c.singleRule && typeof c.singleRule === "object") setSingleRule({ ...SCANNER_PAIR_ALERT, ...c.singleRule });
+    if (REPLAY_STEPS.some((x) => x.bars === c.replayStepSingles)) setReplayStepSingles(c.replayStepSingles);
+    if (REPLAY_STEPS.some((x) => x.bars === c.replayStepPairs)) setReplayStepPairs(c.replayStepPairs);
     if (c.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
     if (c.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
   }, [singlesCf.setAll, pairsCf.setAll, restoreGroup]);
@@ -664,6 +680,47 @@ export default function Scanner() {
   }
 
   function cancelScan() { cancelRef.current = true; }
+
+  const replayStep = scanMode === "singles" ? replayStepSingles : replayStepPairs;
+  const replayKey = useMemo(() => [scanMode, asOf, replayStep, activeTickers.join(",")].join("|"), [scanMode, asOf, replayStep, activeTickers]);
+  /** About 15 years of dates after warmup; the real count depends on the group. */
+  const replayChecks = Math.round((3700 / replayStep) * pairCount);
+
+  async function runReplay() {
+    const singles = scanMode === "singles";
+    const need = singles ? REPLAY_MIN_SINGLES : 2;
+    if (activeTickers.length < need) { setReplayError(`Replay needs at least ${need} names.`); return; }
+    const key = replayKey, mode = scanMode, step = replayStep;
+    replayCancelRef.current = false;
+    setReplayRunning(true); setReplayError(null); setReplay(null);
+    setReplayProgress({ done: 0, total: activeTickers.length, label: "Loading prices…" });
+    try {
+      const slots: Array<Array<{ time: string; value: number }> | null> = new Array(activeTickers.length).fill(null);
+      let loaded = 0;
+      await forEachBounded(activeTickers, async (ticker, i) => {
+        try {
+          slots[i] = priceOnly.has(ticker) ? await loadYahooScannerPrices(ticker, asOf || undefined) : await loadScannerPrices(ticker, asOf || undefined);
+        } catch (e) {
+          console.warn(`[Scanner replay] fetch failed for ${ticker}:`, e);
+        }
+        setReplayProgress({ done: ++loaded, total: activeTickers.length, label: "Loading prices…" });
+      }, { lanes: 8, isCancelled: () => replayCancelRef.current });
+      if (replayCancelRef.current) return;
+      const names: string[] = [];
+      const series: Array<Array<{ time: string; value: number }>> = [];
+      activeTickers.forEach((t, i) => { const p = slots[i]; if (p) { names.push(t); series.push(p); } });
+      const days = await runScannerReplay({
+        mode, names, series, step,
+        onProgress: (done, total, date) => setReplayProgress({ done, total, label: `dates, last ${date}` }),
+        isCancelled: () => replayCancelRef.current,
+      });
+      if (days) setReplay({ key, mode, days, names: names.length, missed: activeTickers.length - names.length });
+    } catch (e: any) {
+      setReplayError(e?.message ?? "Replay failed.");
+    } finally {
+      setReplayRunning(false);
+    }
+  }
 
   // Sorted results
   const baseSingles = useMemo(() => {
@@ -820,6 +877,21 @@ export default function Scanner() {
             ))}
           </div>
         )}
+        <ScannerReplay
+          mode={scanMode}
+          rule={scanMode === "singles" ? singleRule : pairRule}
+          setRule={scanMode === "singles" ? setSingleRule : undefined}
+          run={replay}
+          runKey={replayKey}
+          step={replayStep}
+          setStep={scanMode === "singles" ? setReplayStepSingles : setReplayStepPairs}
+          checks={replayChecks}
+          running={replayRunning}
+          progress={replayProgress}
+          error={replayError}
+          onRun={runReplay}
+          onCancel={() => { replayCancelRef.current = true; }}
+        />
         {/* Progress bar */}
         {(scanning || progress.done > 0) && (
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">

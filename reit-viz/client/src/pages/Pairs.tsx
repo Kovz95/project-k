@@ -325,7 +325,7 @@ function SignalAnalyzerChart({
                 ? `Setup: short ${tickerA} / long ${tickerB} (sell the ratio)`
                 : best.direction === "long_ratio"
                 ? `Setup: long ${tickerA} / short ${tickerB} (buy the ratio)`
-                : "No actionable bias — the bucket is statistically flat."}
+                : "No clear bias — the bucket is statistically flat."}
             </div>
           </div>
         ) : (
