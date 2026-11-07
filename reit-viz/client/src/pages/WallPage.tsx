@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { LineSeries, LineStyle, createSeriesMarkers, type IChartApi, type ISeriesApi } from "lightweight-charts";
-import { Anchor, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
+import { Anchor, Link2, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
@@ -35,8 +35,8 @@ import { usePatternSettings, setPatternSettings, notifyPatternsSettingsChanged }
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
   useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
-  effectiveTileTemplate, setTileOverride, wallPairOpt,
-  type Wall, type TileOverride as TileOverrideT,
+  effectiveTileTemplate, setTileOverride, wallPairOpt, applyTileEdit, clearTileEdits, wallTilesDiffer,
+  type Wall, type TileOverride as TileOverrideT, type TileView,
 } from "@/lib/walls";
 
 const EMPTY_INDICATORS: ActiveIndicators = {};
@@ -276,12 +276,41 @@ export default function WallPage() {
     return m;
   }, [wall, pageTickers]);
   const tickerOfPane = (paneId: number) => pageTickers[paneId - 1] ?? null;
+  // Every tile edit goes through applyTileEdit: Sync on -> the wall template
+  // (every tile on every page), Sync off -> that ticker only.
   const setTileIndicators = useCallback((paneId: number, ind: ActiveIndicators) => {
     const tk = pageTickers[paneId - 1];
     if (!wall || !tk) return;
-    const cur = wall.tileOverrides?.[tk] ?? {};
-    upsertWall(setTileOverride(wall, tk, { ...cur, indicators: ind }));
+    upsertWall(applyTileEdit(wall, tk, { indicators: ind }));
   }, [wall, pageTickers]);
+  // Tile view toggles (LOG, Raw / Z / % / SymLog, C / W / M) are wall
+  // settings now, so they survive reloads and can sync.
+  const viewMap: Record<number, TileView> = useMemo(() => {
+    const m: Record<number, TileView> = {};
+    if (!wall) return m;
+    pageTickers.forEach((tk, i) => { if (tk) m[i + 1] = effectiveTileTemplate(wall, tk).view; });
+    return m;
+  }, [wall, pageTickers]);
+  const setTileView = useCallback((paneId: number, patch: Partial<TileView>) => {
+    const tk = pageTickers[paneId - 1];
+    if (!wall || !tk) return;
+    upsertWall(applyTileEdit(wall, tk, { view: patch }));
+  }, [wall, pageTickers]);
+  const syncOn = !!wall?.template.syncEdits;
+  // Turning Sync on while tiles differ asks first: match the wall default, or cancel.
+  const [syncConfirm, setSyncConfirm] = useState(false);
+  const setSync = useCallback((on: boolean, matchDefault = false) => {
+    if (!wall) return;
+    const base = matchDefault ? clearTileEdits(wall) : wall;
+    upsertWall({ ...base, template: { ...base.template, syncEdits: on || undefined } });
+    setSyncConfirm(false);
+  }, [wall]);
+  const toggleSync = useCallback(() => {
+    if (!wall) return;
+    if (syncOn) setSync(false);
+    else if (wallTilesDiffer(wall)) setSyncConfirm(true);
+    else setSync(true);
+  }, [wall, syncOn, setSync]);
   // "As-of anchor" pick mode (Charts-tab parity): the next bar click on a tile
   // anchors that tile's Fractal Trendlines (auto-enabled, n 10 daily) and, when
   // on, its Trendlines v2 at that date. "All tiles" writes the wall template
@@ -295,7 +324,7 @@ export default function WallPage() {
   };
   const handleAnchorPick = useCallback((paneId: number, date: string) => {
     if (!wall) return;
-    if (anchorPick === "all") {
+    if (anchorPick === "all" || wall.template.syncEdits) {
       const tileOverrides = wall.tileOverrides
         ? Object.fromEntries(Object.entries(wall.tileOverrides).map(([tk, o]) => [tk, o.indicators ? { ...o, indicators: anchorIndicators(o.indicators, date) } : o]))
         : undefined;
@@ -313,7 +342,7 @@ export default function WallPage() {
     const overrides: Record<string, TileOverrideT> = {};
     for (const [tk, o] of Object.entries(wall.tileOverrides ?? {})) {
       const { indicators: _drop, ...rest } = o;
-      if (rest.metrics?.length || rest.overlayClose != null) overrides[tk] = rest;
+      if (rest.metrics?.length || rest.overlayClose != null || rest.view) overrides[tk] = rest;
     }
     upsertWall({ ...wall, template: { ...wall.template, indicators: cloneIndicators(ind) }, tileOverrides: Object.keys(overrides).length ? overrides : undefined });
   }, [wall]);
@@ -321,17 +350,19 @@ export default function WallPage() {
     if (!wall) return;
     const src = getInstances(indicatorsMap[srcPaneId] || {}, defId);
     if (!src.length) return;
-    const ids = target === "all" ? panelPanes.filter((p) => p.id !== srcPaneId).map((p) => p.id) : [target];
+    // "All" = every tile on the WALL (all pages), not just this page.
+    const srcTk = pageTickers[srcPaneId - 1];
+    const targets = target === "all"
+      ? allTickers.filter((tk) => tk !== srcTk)
+      : [pageTickers[target - 1]].filter((tk): tk is string => !!tk);
     let next = wall;
-    for (const id of ids) {
-      const tk = pageTickers[id - 1];
-      if (!tk) continue;
+    for (const tk of targets) {
       const cur = next.tileOverrides?.[tk] ?? {};
       const base = effectiveTileTemplate(next, tk).indicators;
       next = setTileOverride(next, tk, { ...cur, indicators: setInstances(base, defId, JSON.parse(JSON.stringify(src))) });
     }
     upsertWall(next);
-  }, [wall, indicatorsMap, panelPanes, pageTickers]);
+  }, [wall, indicatorsMap, allTickers, pageTickers]);
 
   // ── per-tile metric picker (from the tile menu) ──
   const [metricPicker, setMetricPicker] = useState<{ ticker: string; x: number; y: number } | null>(null);
@@ -789,6 +820,30 @@ export default function WallPage() {
         <button className={`px-1 hover:text-foreground ${showInfo ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowInfo((s) => !s)} title="About this wall: source + what each box means" data-testid="wall-info-btn">
           <Info className="w-3 h-3" />
         </button>
+        {/* Sync (docs/wall-sync-plan.md W1): edits on any tile go to every tile on every page. */}
+        <span className="relative inline-flex">
+          <button
+            className={`px-1 flex items-center gap-1 hover:text-foreground ${syncOn ? "text-primary" : "text-muted-foreground"}`}
+            onClick={toggleSync}
+            title={syncOn
+              ? `Sync is ON: indicators, LOG, Raw / Z / % / SymLog and C / W / M changes on any tile apply to all ${allTickers.length} tiles on every page. Click to turn off.`
+              : "Sync is off: changes stay on the tile you make them on. Click to sync every tile on every page."}
+            data-testid="wall-sync"
+            data-on={syncOn ? "1" : "0"}
+          >
+            <Link2 className="w-3 h-3" />
+            <span className="text-[10px]">{syncOn ? `Sync · ${allTickers.length} tiles` : "Sync"}</span>
+          </button>
+          {syncConfirm && (
+            <div className="absolute left-0 top-full mt-1 z-[80] w-64 rounded border border-border bg-popover p-2 shadow-lg text-[11px] space-y-2" data-testid="wall-sync-confirm">
+              <div>Some tiles have their own indicators or LOG / Z / % / W / M settings. Make every tile match the wall default and sync from now on?</div>
+              <div className="flex flex-wrap gap-1 justify-end">
+                <button className="px-2 py-0.5 rounded border border-border hover:bg-accent" onClick={() => setSyncConfirm(false)} data-testid="wall-sync-cancel">Cancel</button>
+                <button className="px-2 py-0.5 rounded bg-primary text-primary-foreground" onClick={() => setSync(true, true)} data-testid="wall-sync-match">Match all and sync</button>
+              </div>
+            </div>
+          )}
+        </span>
         <button className={`px-1 hover:text-foreground ${showIndicators ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowIndicators((s) => !s)} title="Indicators (wall default or per tile)" data-testid="wall-indicators-btn">
           <TrendingUp className="w-3 h-3" />
         </button>
@@ -917,6 +972,12 @@ export default function WallPage() {
                   }}
                   onReorderSubChart={(order) => setTileIndicators(paneId, { ...(indicatorsMap[paneId] ?? {}), subPaneOrder: order })}
                   onSubTransformChange={(type, s) => setTileIndicators(paneId, withSubTransform(indicatorsMap[paneId] ?? {}, type, s))}
+                  logScaleProp={!!viewMap[paneId]?.log}
+                  onLogScaleChange={(on) => setTileView(paneId, { log: on })}
+                  paneTransformProp={viewMap[paneId]?.transform ?? { t: "raw", w: 0 }}
+                  onPaneTransformChange={(t) => setTileView(paneId, { transform: t })}
+                  paneFreqProp={viewMap[paneId]?.freq ?? "chart"}
+                  onPaneFreqChange={(f) => setTileView(paneId, { freq: f })}
                   timeRange={sync ? "host" : rangeView}
                   minBarSpacing={TILE_MIN_BAR_SPACING}
                   activeTool={anchorPick !== "off" ? "fractal-anchor" : "none"}
@@ -963,6 +1024,12 @@ export default function WallPage() {
           onClose={() => setShowIndicators(false)}
           frequency="daily"
           patternsScope="wall"
+          applyAllMode={{
+            on: syncOn,
+            onChange: (on) => (on ? toggleSync() : setSync(false)),
+            label: "Sync every tile on every page",
+            onLabel: `Syncing all ${allTickers.length} tiles on every page`,
+          }}
         />
       )}
       </div>

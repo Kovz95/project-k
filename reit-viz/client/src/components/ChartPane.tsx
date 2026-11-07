@@ -775,6 +775,9 @@ interface ChartPaneProps {
    *  local uncontrolled state (Correlation, walls). */
   paneTransformProp?: SubTransformSetting;
   onPaneTransformChange?: (s: SubTransformSetting) => void;
+  /** Controlled LOG price scale (with onLogScaleChange). Absent -> local state. */
+  logScaleProp?: boolean;
+  onLogScaleChange?: (on: boolean) => void;
   series: PlottedSeries[];
   ohlcData: any;
   activeTicker: string | null;
@@ -2183,6 +2186,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onPaneFreqChange,
   paneTransformProp,
   onPaneTransformChange,
+  logScaleProp,
+  onLogScaleChange,
   series: paneSeries,
   ohlcData,
   activeTicker,
@@ -2344,7 +2349,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     scheduleReadout({ time, items });
   }, [scheduleReadout]);
   const [chartReady, setChartReady] = useState(false);
-  const [logScale, setLogScale] = useState(false);
+  const [logScaleLocal, setLogScaleLocal] = useState(false);
+  const logScale = onLogScaleChange ? !!logScaleProp : logScaleLocal;
+  const setLogScale = (on: boolean) => {
+    if (onLogScaleChange) onLogScaleChange(on);
+    else setLogScaleLocal(on);
+  };
   const [transformLocal, setTransformLocal] = useState<SubTransformSetting>({ t: "raw", w: 0 });
   const paneTransform = onPaneTransformChange ? (paneTransformProp ?? { t: "raw" as DataTransform, w: 0 }) : transformLocal;
   const dataTransform = paneTransform.t;
@@ -6010,7 +6020,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       onPointerLeave={onPaneLeave}
     >
       {/* Pane label */}
-      <div className="absolute top-1 left-2 z-10 flex items-center gap-1.5">
+      {/* Bounded on the right (pane icons live there) so the row wraps in a narrow pane instead of running past its edge. */}
+      <div className="absolute top-1 left-2 right-[4.5rem] z-10 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pointer-events-none [&>*]:pointer-events-auto">
         <span className="text-[10px] font-mono text-muted-foreground/60 bg-background/80 px-1.5 py-0.5 rounded">
           {paneLabel}
         </span>

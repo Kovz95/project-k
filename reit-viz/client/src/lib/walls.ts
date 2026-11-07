@@ -18,7 +18,7 @@ import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { resolveSavedScope, type SavedScope } from "@/lib/scopeResolve";
 import type { ScopeRow } from "@/lib/groupScope";
-import type { ActiveIndicators } from "@/components/ChartPane";
+import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -47,6 +47,19 @@ export interface WallTileTemplate {
    *  MAs, Bollinger, RSI sub-panes, …). Set from the wall page's Indicators
    *  panel ("apply to all") or a saved Indicator Set on the wall card. */
   indicators?: ActiveIndicators;
+  /** Tile view toggles every tile renders: LOG scale, Raw / Z / % / SymLog,
+   *  and the C / W / M display frequency (docs/wall-sync-plan.md W1). */
+  view?: TileView;
+  /** Sync mode: an edit made on ANY tile (indicators or view toggles) is
+   *  written to this template and cleared from every tile override, so every
+   *  tile on every page follows it. Off = edits stay on that tile. */
+  syncEdits?: boolean;
+}
+
+export interface TileView {
+  log?: boolean;
+  transform?: SubTransformSetting;
+  freq?: "chart" | "weekly" | "monthly";
 }
 
 export interface WallSort {
@@ -85,20 +98,23 @@ export interface TileOverride {
   overlayClose?: boolean;
   /** This tile's own indicators (replaces the wall's, not merged). */
   indicators?: ActiveIndicators;
+  /** This tile's own view toggles (each field wins over the wall's). */
+  view?: TileView;
 }
 
 const EMPTY_IND: ActiveIndicators = {};
 
 /** The template a given ticker's tile actually renders with. */
 export function effectiveTileTemplate(wall: Wall, ticker: string): {
-  metrics: string[]; overlayClose: boolean; indicators: ActiveIndicators; overridden: boolean; indicatorsOverridden: boolean;
+  metrics: string[]; overlayClose: boolean; indicators: ActiveIndicators; view: TileView; overridden: boolean; indicatorsOverridden: boolean;
 } {
   const o = wall.tileOverrides?.[ticker.toUpperCase()];
   const metrics = o?.metrics?.length ? o.metrics : (wall.template.metrics?.length ? wall.template.metrics : [DEFAULT_WALL_METRIC]);
   const overlayClose = o?.overlayClose ?? !!wall.template.overlayClose;
   const indicators = o?.indicators ?? wall.template.indicators ?? EMPTY_IND;
+  const view: TileView = { ...(wall.template.view ?? {}), ...(o?.view ?? {}) };
   return {
-    metrics, overlayClose, indicators,
+    metrics, overlayClose, indicators, view,
     overridden: !!o && ((o.metrics?.length ?? 0) > 0 || o.overlayClose != null),
     indicatorsOverridden: !!o?.indicators,
   };
@@ -114,8 +130,50 @@ export function setTileOverride(wall: Wall, ticker: string, override: TileOverri
   if (clean && clean.metrics && clean.metrics.length === 0) delete clean.metrics;
   if (clean && clean.overlayClose == null) delete clean.overlayClose;
   if (clean && !clean.indicators) delete clean.indicators;
-  if (!clean || (!clean.metrics && clean.overlayClose == null && !clean.indicators)) delete next[tk]; else next[tk] = clean;
+  if (clean && (!clean.view || Object.keys(clean.view).length === 0)) delete clean.view;
+  if (!clean || (!clean.metrics && clean.overlayClose == null && !clean.indicators && !clean.view)) delete next[tk]; else next[tk] = clean;
   return { ...wall, tileOverrides: Object.keys(next).length ? next : undefined };
+}
+
+/** Do any tiles carry their own indicators or view toggles (i.e. differ
+ *  from the wall default)? Used before switching Sync on. */
+export function wallTilesDiffer(wall: Wall): boolean {
+  return Object.values(wall.tileOverrides ?? {}).some((o) => !!o.indicators || (o.view && Object.keys(o.view).length > 0));
+}
+
+/** Drop every tile's own indicators and view toggles, keeping metric
+ *  overrides. `fields` narrows it to just those fields. */
+export function clearTileEdits(wall: Wall, fields: { indicators?: boolean; view?: (keyof TileView)[] } = { indicators: true, view: ["log", "transform", "freq"] }): Wall {
+  if (!wall.tileOverrides) return wall;
+  let next = wall;
+  for (const [tk, o] of Object.entries(wall.tileOverrides)) {
+    const nv = { ...(o.view ?? {}) };
+    for (const k of fields.view ?? []) delete nv[k];
+    next = setTileOverride(next, tk, { ...o, indicators: fields.indicators ? undefined : o.indicators, view: nv });
+  }
+  return next;
+}
+
+/** Write one tile edit. Sync on -> the wall template takes it and every tile
+ *  override loses that field, so all tiles on all pages follow. Sync off ->
+ *  it becomes that ticker's override only. */
+export function applyTileEdit(wall: Wall, ticker: string, edit: { indicators?: ActiveIndicators; view?: Partial<TileView> }): Wall {
+  if (wall.template.syncEdits) {
+    const template = { ...wall.template };
+    if (edit.indicators) template.indicators = edit.indicators;
+    if (edit.view) template.view = { ...(template.view ?? {}), ...edit.view };
+    return clearTileEdits({ ...wall, template }, {
+      indicators: !!edit.indicators,
+      view: edit.view ? (Object.keys(edit.view) as (keyof TileView)[]) : [],
+    });
+  }
+  const tk = ticker.toUpperCase();
+  const cur = wall.tileOverrides?.[tk] ?? {};
+  return setTileOverride(wall, tk, {
+    ...cur,
+    ...(edit.indicators ? { indicators: edit.indicators } : {}),
+    ...(edit.view ? { view: { ...(cur.view ?? {}), ...edit.view } } : {}),
+  });
 }
 
 /** Human list of what an indicator config contains ("SMA×2, RSI, BOLLINGER"). */

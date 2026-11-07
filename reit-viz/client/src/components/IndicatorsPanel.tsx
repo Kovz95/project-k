@@ -243,6 +243,9 @@ interface IndicatorsPanelProps<Id extends number | string> {
    *  patternsScope the host renders with (e.g. Correlation passes "corr" so
    *  its numeric pane ids don't clobber the Charts tab's saved settings). */
   patternsScope?: string;
+  /** Host-owned "apply to all" mode (walls bind it to the wall's saved Sync
+   *  setting). Absent -> the panel's own unsaved switch. */
+  applyAllMode?: { on: boolean; onChange: (on: boolean) => void; label: string; onLabel: string };
 }
 
 /** Ordered list of collapsible section titles in the indicators sidebar. */
@@ -1247,6 +1250,7 @@ export default function IndicatorsPanel<Id extends number | string>({
   extraSections,
   supportsPatterns = true,
   patternsScope,
+  applyAllMode,
 }: IndicatorsPanelProps<Id>) {
   // Per-section collapse state — empty set means every section is expanded (default).
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set());
@@ -1264,7 +1268,9 @@ export default function IndicatorsPanel<Id extends number | string>({
 
   // When on, every indicator toggle mirrors to ALL panes (a live "select all"),
   // not just the one shown in the pane selector. Auto-disabled with a single pane.
-  const [applyToAll, setApplyToAll] = useState(false);
+  const [applyToAllLocal, setApplyToAllLocal] = useState(false);
+  const applyToAll = applyAllMode ? applyAllMode.on : applyToAllLocal;
+  const setApplyToAll = (on: boolean) => (applyAllMode ? applyAllMode.onChange(on) : setApplyToAllLocal(on));
 
   const selectedPaneId = activePaneId ?? (panes.length > 0 ? panes[0].id : null);
   const activeIndicators = selectedPaneId !== null ? (indicatorsMap[selectedPaneId] || {}) : {};
@@ -1471,7 +1477,9 @@ export default function IndicatorsPanel<Id extends number | string>({
                 data-testid="apply-indicators-to-all-toggle"
               /></Hinted>
               <span className={`text-[10px] ${applyToAll ? "text-primary font-medium" : "text-muted-foreground"}`}>
-                {applyToAll ? `Applying to all ${panes.length} panes` : "Apply to all panes"}
+                {applyAllMode
+                  ? (applyToAll ? applyAllMode.onLabel : applyAllMode.label)
+                  : (applyToAll ? `Applying to all ${panes.length} panes` : "Apply to all panes")}
               </span>
             </label>
           )}
