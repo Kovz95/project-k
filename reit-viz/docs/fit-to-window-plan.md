@@ -165,6 +165,48 @@ For **every** route in a phase:
 
 ---
 
+## 5b. Pop-up by pop-up pass (added 2026-11-07 at the user's request)
+
+The user asked for a second sweep, window by window. Every pop-up must fit and
+re-fit when the window, a pane or a side menu is resized. They called out
+**metric dropdowns: Market / Fundamental / Other items cut off** on many pages.
+
+**Inventory (static count, 2026-11-07):**
+
+| Kind | Uses | Files |
+|---|---|---|
+| `SelectContent` (dropdown lists) | 98 | 29 |
+| `MetricPicker` (the metric dropdown with Market / Fundamental / Other tabs) | 55 | 29 |
+| `PopoverContent` | 48 | 25 |
+| `DropdownMenuContent` | 11 | 6 |
+| `DialogContent` | 8 | 6 |
+| Hand-rolled `fixed inset-0` modals | ~20 | ~20 |
+| Nav group menus (portal in App.tsx) | 8 | 1 |
+
+**Already done (commit after 6100971):** the Market / Fundamental / Other tabs wrap
+with full labels, and metric names and categories wrap instead of ending in "…".
+These are shared, so all 55 metric pickers get the fix. The checker now flags any
+tab, button or menu-item label cut to "…" (`trunc`).
+
+**Checker extension: `--popups` mode.** For each route, open every pop-up trigger
+the page renders, check it, close it, and move on:
+- Triggers are found generically: `[aria-haspopup]`, `[role=combobox]`,
+  `[data-state=closed][aria-expanded=false]`, MetricPicker triggers
+  (`[data-testid$="-trigger"]`), plus a per-page `openers` list for modal buttons
+  (Data Management, Workspaces, backtest modals, chart expand…).
+- Per opened pop-up: inside the window, no sideways overflow, no label cut to "…",
+  and for MetricPicker it clicks **each family tab** (All / Market / Fundamental /
+  Other …) and re-checks the list. Those tabs are where the user saw the cut-off
+  items.
+- Run at the 4 viewports, then again with the page's side panel at its min width
+  (a pop-up anchored inside a narrow panel is the usual failure).
+- Read-only: picking an item is never simulated. Only open, check, Esc.
+
+**Fix order:** the Phase 1 shared fixes first (global Radix popper cap at the
+screen edge, dialog max-height, ModalShell). They should clear most findings
+across all 98 + 55 + 48 + 11 uses at once. Then per page, in the same nav order
+as §5, folded into each page's phase: one pass for panels, one for pop-ups.
+
 ## 6. Verify and ship
 
 - Each phase: `tsc` from `reit-viz/` (not the repo root), detector at zero for the
