@@ -36,6 +36,7 @@ import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
   useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   effectiveTileTemplate, setTileOverride, wallPairOpt, applyTileEdit, clearTileEdits, wallTilesDiffer,
+  wallReplayState, goLive, replayDateOf, withoutReplay,
   type Wall, type TileOverride as TileOverrideT, type TileView,
 } from "@/lib/walls";
 
@@ -316,6 +317,13 @@ export default function WallPage() {
   // on, its Trendlines v2 at that date. "All tiles" writes the wall template
   // (and every tile override that carries its own indicators) instead.
   const [anchorPick, setAnchorPick] = useState<"off" | "tile" | "all">("off");
+  const [replayMenu, setReplayMenu] = useState(false);
+  // Which tiles replay right now (whole wall, not just this page).
+  const replay = useMemo(
+    () => (wall ? wallReplayState(wall, allTickers) : { wallDefault: null, tiles: [], dates: [] as string[] }),
+    [wall, allTickers],
+  );
+  const goLiveAll = useCallback(() => { if (wall) upsertWall(goLive(wall)); }, [wall]);
   const anchorIndicators = (ind: ActiveIndicators, date: string): ActiveIndicators => {
     const fl = ind.fractalLines ?? { n: 10, timeframe: "daily" as const };
     const next: ActiveIndicators = { ...ind, fractalLines: { ...fl, anchorDate: date } };
@@ -572,11 +580,12 @@ export default function WallPage() {
       if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); goto(page + 1); }
       else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); goto(page - 1); }
       else if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFullscreen(); }
+      else if (e.key === "Escape" && (anchorPick !== "off" || replayMenu)) { e.preventDefault(); setAnchorPick("off"); setReplayMenu(false); }
       else if (e.key === "Escape" && expandedPane !== null) { e.preventDefault(); setExpandedPane(null); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [goto, page, expandedPane]);
+  }, [goto, page, expandedPane, anchorPick, replayMenu]);
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen?.();
@@ -847,16 +856,48 @@ export default function WallPage() {
         <button className={`px-1 hover:text-foreground ${showIndicators ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowIndicators((s) => !s)} title="Indicators (wall default or per tile)" data-testid="wall-indicators-btn">
           <TrendingUp className="w-3 h-3" />
         </button>
-        {/* As-of anchor (Charts-tab parity): off → this tile → all tiles → off */}
-        <button
-          className={`px-1 flex items-center gap-1 hover:text-foreground ${anchorPick !== "off" ? "text-primary" : "text-muted-foreground"}`}
-          onClick={() => setAnchorPick((m) => (m === "off" ? "tile" : m === "tile" ? "all" : "off"))}
-          title="As-of anchor: click a bar on a tile to replay its Fractal Trendlines and Trendlines v2 as of that date. Click again for 'all tiles' (writes the wall default), again to cancel. Clear the date in the Indicators panel or press Latest to go live."
-          data-testid="wall-asof-anchor"
-        >
-          <Anchor className="w-3 h-3" />
-          {anchorPick !== "off" && <span className="text-[10px]">{anchorPick === "all" ? "click a bar · all tiles" : "click a bar · this tile"}</span>}
-        </button>
+        {/* As-of replay (docs/wall-sync-plan.md W3): an explicit menu, a picking
+            banner with Cancel, and a "Replaying as of … · Go live" bar below. */}
+        <span className="relative inline-flex">
+          <button
+            className={`px-1 flex items-center gap-1 hover:text-foreground ${anchorPick !== "off" || replay.tiles.length ? "text-primary" : "text-muted-foreground"}`}
+            onClick={() => (anchorPick !== "off" ? setAnchorPick("off") : setReplayMenu((o) => !o))}
+            title="Replay: show a tile's Fractal Trendlines and Trendlines v2 as they were on a past date. Pick a bar on one tile or for all tiles; 'Go live' returns to the latest bar."
+            data-testid="wall-asof-anchor"
+          >
+            <Anchor className="w-3 h-3" />
+            <span className="text-[10px]">Replay</span>
+          </button>
+          {replayMenu && (
+            <div className="absolute left-0 top-full mt-1 z-[80] w-56 rounded border border-border bg-popover py-1 shadow-lg text-[11px]" data-testid="wall-replay-menu">
+              <button
+                className="block w-full text-left px-3 py-1.5 hover:bg-accent disabled:opacity-40"
+                disabled={syncOn}
+                title={syncOn ? "Sync is on, so a replay always applies to every tile" : undefined}
+                onClick={() => { setAnchorPick("tile"); setReplayMenu(false); }}
+                data-testid="wall-replay-pick-tile"
+              >
+                Pick a bar on one tile
+              </button>
+              <button
+                className="block w-full text-left px-3 py-1.5 hover:bg-accent"
+                onClick={() => { setAnchorPick("all"); setReplayMenu(false); }}
+                data-testid="wall-replay-pick-all"
+              >
+                Pick a bar for all tiles
+              </button>
+              {replay.tiles.length > 0 && (
+                <button
+                  className="block w-full text-left px-3 py-1.5 hover:bg-accent border-t border-border/60 mt-1 text-primary"
+                  onClick={() => { goLiveAll(); setReplayMenu(false); }}
+                  data-testid="wall-replay-menu-live"
+                >
+                  Go live (clear every replay)
+                </button>
+              )}
+            </div>
+          )}
+        </span>
         <a href={wallOverviewUrl(wallId, isKiosk)} target={`reit-viz-wall-${wallId}-overview`} className="px-1 text-muted-foreground hover:text-foreground" title="Overview: every name of this wall as thumbnails" data-testid="wall-overview-link">
           <Grid2x2 className="w-3 h-3" />
         </a>
@@ -872,6 +913,24 @@ export default function WallPage() {
           </button>
         )}
       </div>
+      {anchorPick !== "off" && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2 px-2 py-1 text-[11px] bg-primary/10 border-b border-primary/30 text-primary" data-testid="wall-replay-picking">
+          <Anchor className="w-3 h-3" />
+          <span>Click a bar on any tile to replay its trend lines as of that date{anchorPick === "all" || syncOn ? " on every tile" : " on that tile only"}.</span>
+          <button className="ml-auto px-2 py-0.5 rounded border border-primary/40 hover:bg-primary/20" onClick={() => setAnchorPick("off")} data-testid="wall-replay-cancel">Cancel (Esc)</button>
+        </div>
+      )}
+      {anchorPick === "off" && replay.tiles.length > 0 && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2 px-2 py-1 text-[11px] bg-amber-500/10 border-b border-amber-500/30 text-amber-200" data-testid="wall-replay-bar">
+          <Anchor className="w-3 h-3" />
+          <span data-testid="wall-replay-summary">
+            Replaying as of {replay.dates.length === 1 ? <b className="font-mono">{replay.dates[0]}</b> : `${replay.dates.length} dates (${replay.dates[0]} … ${replay.dates[replay.dates.length - 1]})`}
+            {" · "}
+            {replay.tiles.length === allTickers.length ? "all tiles" : `${replay.tiles.length} of ${allTickers.length} tiles`}
+          </span>
+          <button className="ml-auto px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-medium" onClick={goLiveAll} data-testid="wall-go-live">Go live</button>
+        </div>
+      )}
       <div className="flex-1 min-h-0 flex">
       <div
         className="flex-1 min-w-0 min-h-0"
@@ -938,6 +997,18 @@ export default function WallPage() {
                     </span>
                   )}
                 </button>
+                {replayDateOf(indicatorsMap[paneId]) && (
+                  <button
+                    className="shrink-0 flex items-center gap-0.5 px-1 my-[2px] rounded bg-amber-500/15 text-amber-300 text-[10px] leading-none hover:bg-amber-500/25"
+                    onClick={(e) => { e.stopPropagation(); setTileIndicators(paneId, withoutReplay(indicatorsMap[paneId] ?? {})); }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    title={syncOn ? "Replaying as of this date. Click to go live on every tile (Sync is on)." : "Replaying as of this date. Click to go live on this tile."}
+                    data-testid={`wall-tile-replay-${paneId}`}
+                  >
+                    <span className="font-mono">{replayDateOf(indicatorsMap[paneId])}</span>
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
                 <button
                   className="px-1 text-muted-foreground/60 hover:text-foreground"
                   onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setTileMenu({ paneId, ticker: tk, x: r.left, y: r.bottom }); }}

@@ -532,3 +532,45 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, [wall, metas, globalRows]);
   return { tickers, pages, metas: allMetas };
 }
+
+// ── As-of replay (docs/wall-sync-plan.md W3) ──────────────────────────────
+// A replay is an `anchorDate` on Fractal Trendlines and/or Trendlines v2.
+
+/** The as-of date an indicator set replays at, or null when live. */
+export function replayDateOf(ind?: ActiveIndicators | null): string | null {
+  return ind?.fractalLines?.anchorDate || ind?.autoTrendlineCfg?.anchorDate || null;
+}
+
+/** The same indicators, back on the latest bar (lines stay on). */
+export function withoutReplay(ind: ActiveIndicators): ActiveIndicators {
+  const next: ActiveIndicators = { ...ind };
+  if (next.fractalLines?.anchorDate) {
+    const { anchorDate: _a, ...fl } = next.fractalLines;
+    next.fractalLines = fl;
+  }
+  if (next.autoTrendlineCfg?.anchorDate) {
+    const { anchorDate: _b, ...cfg } = next.autoTrendlineCfg;
+    next.autoTrendlineCfg = cfg;
+  }
+  return next;
+}
+
+/** Which tiles replay, and at which dates. `wallDefault` = the template's date
+ *  (every tile without its own indicators follows it). */
+export function wallReplayState(wall: Wall, tickers: string[]): { wallDefault: string | null; tiles: { ticker: string; date: string }[]; dates: string[] } {
+  const tiles: { ticker: string; date: string }[] = [];
+  for (const tk of tickers) {
+    const d = replayDateOf(effectiveTileTemplate(wall, tk).indicators);
+    if (d) tiles.push({ ticker: tk, date: d });
+  }
+  return { wallDefault: replayDateOf(wall.template.indicators), tiles, dates: [...new Set(tiles.map((t) => t.date))].sort() };
+}
+
+/** Go live: clear every replay date on the wall (template and every tile). */
+export function goLive(wall: Wall): Wall {
+  const template = wall.template.indicators ? { ...wall.template, indicators: withoutReplay(wall.template.indicators) } : wall.template;
+  const tileOverrides = wall.tileOverrides
+    ? Object.fromEntries(Object.entries(wall.tileOverrides).map(([tk, o]) => [tk, o.indicators ? { ...o, indicators: withoutReplay(o.indicators) } : o]))
+    : undefined;
+  return { ...wall, template, tileOverrides };
+}
