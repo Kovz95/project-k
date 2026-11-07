@@ -11,6 +11,7 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 import { wilderRSI } from "@/lib/rsi";
+import { tradeEdge, edgeEvidence, upShare } from "@/lib/tradeEdge";
 import { scannerPairRow, tradeHitOf, scannerPairAlertScore, SCANNER_PAIR_ALERT, type PairResult } from "@/lib/scannerPairRow";
 import { fetchDailyAnySymbol } from "@/lib/mtfData";
 
@@ -257,6 +258,7 @@ export function analyzeTicker(prices: Array<{ time: string; value: number }>, ti
   // Find best signal
   let bestNow: SingleSignalResult["bestNow"] = null;
   let bestQ = -Infinity;
+  const normalUp = upShare(vals);
   for (const sig of currentSignals) {
     if (sig.value == null) continue;
     const allBuckets = buckets[sig.signal];
@@ -267,14 +269,13 @@ export function analyzeTicker(prices: Array<{ time: string; value: number }>, ti
       const expectedMove = b.avg_20d;
       const expectedPrice = vals[lastIdx] * (1 + expectedMove / 100);
       const dir: "long" | "short" | "neutral" = expectedMove > 0.3 ? "long" : expectedMove < -0.3 ? "short" : "neutral";
-      const hr = b.hit_20d ?? 50;
-      const edgeLabel = hr >= 55 ? "actionable edge" : hr >= 50 ? "marginal edge" : "NO edge (coin-flip or worse — do not trade)";
+      const edge = tradeEdge(b, normalUp);
       bestNow = {
         signal: sig.signal, bucket: b, currentSignalValue: sig.value,
         direction: dir,
         expectedMove20dPct: expectedMove,
         expectedPrice20d: expectedPrice,
-        rationale: `${signalLabel(sig.signal)} = ${signalValueFormat(sig.signal, sig.value)} sits in the "${b.label}" bucket. Historically, ${ticker} moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, hit ${hr.toFixed(0)}% reverting${reversionDir(sig.signal)}). ${edgeLabel}.`,
+        rationale: `${signalLabel(sig.signal)} = ${signalValueFormat(sig.signal, sig.value)} sits in the "${b.label}" bucket. Historically, ${ticker} moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, ${edgeEvidence(edge)}). ${edge.label}.`,
       };
     }
   }

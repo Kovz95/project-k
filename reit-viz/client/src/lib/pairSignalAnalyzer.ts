@@ -1,4 +1,5 @@
 import { wilderRSI } from "@/lib/rsi";
+import { tradeEdge, edgeEvidence, upShare } from "@/lib/tradeEdge";
 /**
  * pairSignalAnalyzer — Single-ticker and pair signal analysis
  *
@@ -642,6 +643,7 @@ export function analyzePairRaw(
   // Find best signal
   let bestNow: PairSignalRawResult["bestNow"] = null;
   let bestQ = -Infinity;
+  const normalUp = upShare(ratio);
 
   for (const sig of currentSignals) {
     if (sig.value == null) continue;
@@ -658,11 +660,7 @@ export function analyzePairRaw(
       // Implied individual prices (if the other leg stays flat)
       const expectedAPrice20dIfBHolds = expectedRatio20d * currentB;
       const expectedBPrice20dIfAHolds = currentA / expectedRatio20d;
-      const hr = b.hit_20d ?? 50;
-      const edgeLabel =
-        hr >= 55 ? "actionable edge" :
-        hr >= 50 ? "marginal edge" :
-        "NO edge (coin-flip or worse — do not trade)";
+      const edge = tradeEdge(b, normalUp);
       bestNow = {
         signal: sig.signal,
         bucket: b,
@@ -672,7 +670,7 @@ export function analyzePairRaw(
         expectedRatio20d,
         expectedAPrice20dIfBHolds,
         expectedBPrice20dIfAHolds,
-        rationale: `${signalLabel(sig.signal)} = ${signalValueFormat(sig.signal, sig.value)} sits in the "${b.label}" bucket. Historically, ${tickerA}/${tickerB} ratio moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, hit ${hr.toFixed(0)}% reverting${reversionDir(sig.signal)}). ${edgeLabel}.`,
+        rationale: `${signalLabel(sig.signal)} = ${signalValueFormat(sig.signal, sig.value)} sits in the "${b.label}" bucket. Historically, ${tickerA}/${tickerB} ratio moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, ${edgeEvidence(edge)}). ${edge.label}.`,
       };
     }
   }

@@ -14,7 +14,7 @@ import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Anchor, Download, ArrowRightLeft, Maximize2, Minimize2, TrendingUp, X, Layers, ChevronsUpDown, Check, ChevronDown, ChevronRight, LayoutGrid, ListFilter, Filter, AlertTriangle, Info, Star, Plus } from "lucide-react";
-import { analyzePairSignals, signalLabel, signalValueFormat, reversionDir } from "@/lib/pairSignalAnalyzer";
+import { analyzePairSignals, signalLabel, signalValueFormat } from "@/lib/pairSignalAnalyzer";
 import GridLayoutPicker, { gridContainerStyle, parseGrid } from "@/components/GridLayoutPicker";
 import type { GridLayout } from "@/components/GridLayoutPicker";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
@@ -433,8 +433,8 @@ function SignalAnalyzerChart({
         </div>
         <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1">
           <span className="font-semibold">avg</span> = mean forward % change in {tickerA}/{tickerB} ratio.{" "}
-          <span className="font-semibold">hit</span> = % of observations that reverted in the expected direction (
-          {reversionDir(activeSignal).trim()}). <span className="font-semibold">Q</span> = quality score on the 20-day
+          <span className="font-semibold">hit</span> = % of observations where the ratio kept moving away from center, not
+          back toward it. <span className="font-semibold">Q</span> = quality score on the 20-day
           horizon (size × edge × sample reliability).  Highlighted row = bucket the pair is currently sitting in.  Sample:{" "}
           {analysis.firstDate} → {analysis.lastDate} ({analysis.n.toLocaleString()} days).
         </div>

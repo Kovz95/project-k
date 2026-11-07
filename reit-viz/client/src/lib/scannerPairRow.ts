@@ -1,16 +1,11 @@
 // One Scanner pair row. Its own file so the pairs worker can import it without
 // scannerEngine's app imports.
 import { analyzePairSignals } from "@/lib/pairSignalAnalyzer";
+import { tradeHitOf } from "@/lib/tradeEdge";
+
+export { tradeHitOf };
 
 export type ScannerPoint = { time: string; value: number };
-
-/** How often a bucket's trade worked: the share of its 20-day moves that went
- *  the way its average went. Not `hit_20d`, which counts reversals by bucket
- *  side, and with opposite signs for singles and pairs. */
-export function tradeHitOf(b: { avg_20d?: number | null; up_20d?: number | null } | null | undefined): number | null {
-  if (!b || b.avg_20d == null || b.up_20d == null) return null;
-  return b.avg_20d >= 0 ? b.up_20d : 100 - b.up_20d;
-}
 
 /** What a Scanner pair alert needs before it fires. Picked on real groups: a
  *  bucket with a direction and enough samples passes about 97% of pairs. 20-day

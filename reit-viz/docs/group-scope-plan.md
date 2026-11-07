@@ -465,8 +465,9 @@ the kept ones listed here.
   FactSet): four BICS levels, workbook and Global groups, 78 routes with 0 errors. A flip like this needs
   the user's OK.
 - Scanner pair alerts fire on `tradeHit20d`, not `hit20d`. `hit_20d` counts reversals by bucket side, with
-  opposite signs for singles and pairs, so it can't say whether a trade worked. The page's edge label in
-  `analyzeTicker` still uses `hit_20d`, so it can call a losing momentum bucket an edge. Not changed.
+  opposite signs for singles and pairs, so it can't say whether a trade worked. The edge label on Scanner and Pairs
+  (`lib/tradeEdge`) asks instead whether the trade beat the name's own 20-day rate: 5 points better with 100+
+  samples is actionable. The Hit column and the quality score still use `hit_20d`.
 - Premium/Discount "All REITs" peers read `PEERS: 72 · 75 with data`: the page counts the universe
   list, the premium uses every workbook ticker. Numbers left alone on purpose.
 - Pair Rank hourly and judge series still load one name at a time; only the daily close feed is bulk.
