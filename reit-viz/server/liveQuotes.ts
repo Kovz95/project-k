@@ -29,13 +29,27 @@ const emptyQuote = (symbol: string, error: string): LiveQuote =>
 export function quoteFromBlock(symbol: string, block: any): LiveQuote {
   const meta = block?.meta || {};
   const last = typeof meta.regularMarketPrice === "number" ? meta.regularMarketPrice : null;
-  // Derive previous close from the daily closes array. The last entry is
-  // today (or the most-recent trading day); the entry before it is the
-  // true previous close. Falls back to meta if the array is unavailable.
+  // Previous close: the last daily close before the quote's own trading day,
+  // by date. Counting back from the end isn't safe, because Yahoo can leave the
+  // latest day's close null (HSBA.L: [… 1318.2, 1307.4, null]), which lands a
+  // day early. Falls back to position, then meta, when dates are unavailable.
   const closes: (number | null)[] = block?.indicators?.quote?.[0]?.close || [];
-  const validCloses = closes.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const times: number[] = Array.isArray(block?.timestamp) ? block.timestamp : [];
+  const offset = typeof meta.gmtoffset === "number" ? meta.gmtoffset : 0;
+  const dayOf = (t: number) => Math.floor((t + offset) / 86400);
+  const isClose = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  const validCloses = closes.filter(isClose);
   let previousClose: number | null = null;
-  if (validCloses.length >= 2) {
+  if (times.length === closes.length && typeof meta.regularMarketTime === "number") {
+    const today = dayOf(meta.regularMarketTime);
+    for (let i = closes.length - 1; i >= 0 && previousClose === null; i--) {
+      const c = closes[i];
+      if (isClose(c) && dayOf(times[i]) < today) previousClose = c;
+    }
+  }
+  if (previousClose !== null) {
+    // found by date
+  } else if (validCloses.length >= 2) {
     previousClose = validCloses[validCloses.length - 2];
   } else if (typeof meta.chartPreviousClose === "number") {
     previousClose = meta.chartPreviousClose;
