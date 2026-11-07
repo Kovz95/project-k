@@ -11,7 +11,7 @@ export const HINT_PAGE: HintPageSpec = {
 
 export const ANALOGS_HINTS: HintCatalog = {
   "analogs-regime-series": {
-    does: "Pick a macro series to split the results into two regimes, or Off. Each regime is judged against ordinary days in that same regime.",
+    does: "Pick a macro series to split the results, and any peer run, into two regimes, or Off. Each regime is judged against ordinary days in that same regime.",
   },
   "analogs-regime-mode": {
     does: "How to divide the dates: the series rising or falling, high or low against its own past, or above or below a level you set.",

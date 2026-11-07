@@ -9,6 +9,10 @@
 import type { OhlcBar } from "@/lib/indicators";
 import { MEASURE_BY_ID, carryOnto, type ParamValue } from "@/lib/analogMeasures";
 import {
+  addNameToRegime, calendarPositions, regimeCalendar, regimeLabels, regimePoolAcc, summarizeRegimePool,
+  type PoolRegimeResult, type RegimePoolAcc, type RegimeSpec,
+} from "@/lib/analogRegime";
+import {
   adjustForManyTests, alignSeries, causalPercentile, spaced, toEpisodes, type AnalogCondition, type Reading,
 } from "@/lib/analogEngine";
 
@@ -64,6 +68,7 @@ export interface PoolResult {
   skipped: string[];
   rows: PoolRow[];
   byName: Omit<NameResult, "pooled">[];
+  regime?: PoolRegimeResult | null;
 }
 
 const SLOPE_BARS = 5;
@@ -115,7 +120,7 @@ function medianOf(a: number[]): number | null {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[], gap: number, shifts: number[]): NameResult | null {
+export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[], gap: number, shifts: number[], regime?: RegimePoolAcc | null): NameResult | null {
   const { bars, prices, label } = name;
   const n = bars.length;
   if (n < MIN_BARS) return null;
@@ -129,9 +134,10 @@ export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[
   const eps = toEpisodes(mask, gap);
   const starts = eps.map((e) => e.start);
 
+  const onCalendar = regime ? calendarPositions(regime.cal, times) : null;
   const out: NameResult["pooled"] = [];
   const rows: NameResult["horizons"] = [];
-  for (const h of horizons) {
+  for (const [k, h] of horizons.entries()) {
     // Every usable bar's return, in order. The shifted test walks this list.
     const flat: number[] = [];
     const posOf = new Int32Array(n).fill(-1);
@@ -160,7 +166,13 @@ export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[
       }
       sims[t] = sum;
     }
-    out.push({ rets, excess, months: picks.map((i) => times[i].slice(0, 7)), sims });
+    const months = picks.map((i) => times[i].slice(0, 7));
+    if (regime && onCalendar) {
+      const pos = new Int32Array(L);
+      for (let i = 0; i < n; i++) if (posOf[i] >= 0) pos[posOf[i]] = onCalendar[i];
+      addNameToRegime(regime, k, pos, flat, picks.map((i) => posOf[i]), months);
+    }
+    out.push({ rets, excess, months, sims });
     rows.push({ n: rets.length, median: medianOf(rets), vsNormal: avg(excess) });
   }
   return { label, inNow, episodes: eps.length, horizons: rows, pooled: out };
@@ -193,7 +205,16 @@ export function makeShifts(trials: number, minShift: number, maxShift: number, s
   return Array.from({ length: trials }, () => minShift + Math.floor(rand() * Math.max(1, maxShift - minShift)));
 }
 
-export function summarizePool(results: NameResult[], skipped: string[], horizons: number[]): PoolResult {
+/** The regime calendar for a peer run, from the anchor stock's bars. */
+export function poolRegime(times: string[], points: { time: string; value: number }[], spec: RegimeSpec, horizons: number[], trials: number): RegimePoolAcc {
+  const values = alignSeries(times, points);
+  const labels = regimeLabels(values, spec, spec.mode === "history" ? causalPercentile(values) : undefined);
+  const maxH = Math.max(...horizons);
+  const cal = regimeCalendar(spec, times, values, labels, (span) => (span >= 4 * maxH ? makeShifts(trials, maxH, span - maxH, 40503) : []));
+  return regimePoolAcc(cal, horizons);
+}
+
+export function summarizePool(results: NameResult[], skipped: string[], horizons: number[], regime?: RegimePoolAcc | null): PoolResult {
   const rows: PoolRow[] = horizons.map((h, k) => {
     const rets: number[] = [], excess: number[] = [], months: string[] = [];
     let names = 0;
@@ -221,5 +242,5 @@ export function summarizePool(results: NameResult[], skipped: string[], horizons
   const adjusted = adjustForManyTests(tested.map((r) => r.luck!));
   tested.forEach((r, i) => { r.q = adjusted[i]; });
   const byName = results.map(({ pooled: _p, ...rest }) => rest).sort((a, b) => Number(b.inNow) - Number(a.inNow) || b.episodes - a.episodes);
-  return { horizons, tested: results.length, skipped, rows, byName };
+  return { horizons, tested: results.length, skipped, rows, byName, regime: regime ? summarizeRegimePool(regime, horizons, adjustForManyTests) : null };
 }

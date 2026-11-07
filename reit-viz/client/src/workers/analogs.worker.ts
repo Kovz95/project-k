@@ -3,17 +3,18 @@
 //
 // Protocol:
 //   in:  { type: "run", payload: AnalogRequest } | { type: "read", bars, conditions }
-//        { type: "pool", ids, bands, horizons, gap, trials, freq, asOf, origin }
+//        { type: "pool", ids, bands, horizons, gap, trials, freq, asOf, origin, regime? }
 //   out: { type: "progress", done, total } | { type: "result", result } | { type: "error", error }
 import { readToday, runAnalogs } from "@/lib/analogEngine";
-import { analyzeName, makeShifts, summarizePool, type NameResult } from "@/lib/analogPool";
+import { analyzeName, makeShifts, poolRegime, summarizePool, type NameResult } from "@/lib/analogPool";
 import { loadBars } from "@/lib/yahooBars";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import type { OhlcBar } from "@/lib/indicators";
 
 async function runPool(msg: any) {
-  const { ids, bands, horizons, gap, trials, freq, asOf, origin } = msg;
+  const { ids, bands, horizons, gap, trials, freq, asOf, origin, regime } = msg;
   const shifts = makeShifts(trials, Math.max(...horizons), 3000);
+  const split = regime ? poolRegime(regime.times, regime.points, regime.spec, horizons, trials) : null;
   const labels = new Map<string, string>((ids as { id: string; label: string }[]).map((x) => [x.id.toUpperCase(), x.label]));
   const results: NameResult[] = [];
   const short: string[] = [];
@@ -28,13 +29,13 @@ async function runPool(msg: any) {
         const bars = freq === "daily" ? daily : downsampleOhlc(daily, freq);
         const prices = (freq === "daily" ? adj : downsampleSeries(adj, freq)).map((p) => p.value);
         const label = labels.get(sym) ?? sym;
-        const out = analyzeName({ label, bars, prices }, bands, horizons, gap, shifts);
+        const out = analyzeName({ label, bars, prices }, bands, horizons, gap, shifts, split);
         if (out) results.push(out); else short.push(label);
       }
       (self as any).postMessage({ type: "progress", done, total });
     },
   });
-  return summarizePool(results, [...report.missing.map((m) => labels.get(m) ?? m), ...short], horizons);
+  return summarizePool(results, [...report.missing.map((m) => labels.get(m) ?? m), ...short], horizons, split);
 }
 
 self.onmessage = async (e: MessageEvent) => {

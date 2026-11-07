@@ -4,7 +4,7 @@ import {
   adjustForManyTests, alignSeries, causalPercentile, matchCondition, runAnalogs, spaced, toEpisodes, type AnalogCondition,
 } from "../client/src/lib/analogEngine";
 import { MEASURES, carryOnto, changeOver, defaultParams, publicationLagDays } from "../client/src/lib/analogMeasures";
-import { analyzeName, makeShifts, setupToday, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
+import { analyzeName, makeShifts, poolRegime, setupToday, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
 import { regimeLabels } from "../client/src/lib/analogRegime";
 import type { OhlcBar } from "../client/src/lib/indicators";
 
@@ -247,6 +247,66 @@ const splitRun = (b: OhlcBar[], r: number[], c: AnalogCondition, trials = 300) =
   const b = makeBars(3000, (i) => steps[i]);
   const h = splitRun(b, r, cond({ measure: "rsi", mode: "range", lo: 0, hi: 35 }), 500).regime!.rows[0].horizons[0];
   check("a one-regime setup shows", (h.gap ?? 0) > 3 && (h.luck ?? 1) < 0.05, `gap ${h.gap?.toFixed(2)}, luck ${h.luck}, ${h.a.n} and ${h.b.n}`);
+}
+
+// Regime split across peers.
+const onBars = (b: OhlcBar[], r: number[]) => b.map((x, i) => ({ time: String(x.time), value: r[i] }));
+const peerRun = (names: { label: string; bars: OhlcBar[]; prices: number[] }[], r: number[], b: PoolBand, trials = 300) => {
+  const ts = names[0].bars.map((x) => String(x.time));
+  const acc = poolRegime(ts, onBars(names[0].bars, r), spec, [21], trials);
+  const sh = makeShifts(50, 21, 1500);
+  return summarizePool(names.map((p) => analyzeName(p, [b], [21], 3, sh, acc)!), [], [21], acc).regime!;
+};
+const rsiBand = (lo: number, hi: number): PoolBand => ({ measure: "rsi", params: { period: 14 }, kind: "value", lo, hi, direction: "any" });
+
+// One name through the pool must agree with the single-stock split.
+{
+  const b = makeBars(2600, () => gauss() * 0.012);
+  const r = cycles(2600);
+  const one = splitRun(b, r, cond({ measure: "rsi", mode: "range", lo: 30, hi: 45 }), 1000).regime!;
+  const x = one.rows[0].horizons[0];
+  const p = peerRun([{ label: "X", bars: b, prices: b.map((v) => v.close) }], r, rsiBand(30, 45), 1000);
+  const y = p.rows[0];
+  check("pool matches the single stock's counts", x.a.n === y.a.n && x.b.n === y.b.n, `${x.a.n}/${y.a.n} ${x.b.n}/${y.b.n}`);
+  check("pool matches the single stock's gap", Math.abs((x.gap ?? 9) - (y.gap ?? 0)) < 1e-9, `${x.gap} vs ${y.gap}`);
+  check("pool matches its ordinary days", Math.abs((one.normalA[0] ?? 9) - (y.a.normal ?? 0)) < 0.5, `${one.normalA[0]?.toFixed(3)} vs ${y.a.normal?.toFixed(3)}`);
+  check("the two luck tests agree", Math.abs((x.luck ?? 0) - (y.luck ?? 1)) < 0.08, `${x.luck?.toFixed(3)} vs ${y.luck?.toFixed(3)}`);
+  check("today's regime carries over", one.today === p.today);
+}
+
+const group = (n: number, step: (i: number) => number) => Array.from({ length: 8 }, (_, k) => { const b = makeBars(n, (i) => step(i) + gauss() * 0.003); return { label: `G${k}`, bars: b, prices: b.map((x) => x.close) }; });
+
+// False alarms: names that move together, sticky regimes, no real effect.
+{
+  let tried = 0, alarms = 0;
+  for (let k = 0; k < 100; k++) {
+    const common2 = Array.from({ length: 2000 }, () => gauss() * 0.011);
+    const x = peerRun(group(2000, (i) => common2[i]), cycles(2000), rsiBand(30, 45), 200).rows[0];
+    if (x.luck == null) continue;
+    tried++;
+    if (x.luck < 0.05) alarms++;
+  }
+  check("few false alarms across peers at 5%", tried > 80 && alarms / tried <= 0.1, `${alarms} of ${tried}`);
+}
+
+// A regime that lifts the whole group isn't credited to the setup.
+{
+  const r = cycles(2600);
+  const common2 = Array.from({ length: 2600 }, (_, i) => gauss() * 0.01 + (i >= 63 && r[i] > r[i - 63] ? 0.002 : -0.002));
+  const x = peerRun(group(2600, (i) => common2[i]), r, rsiBand(25, 45)).rows[0];
+  check("a group tailwind isn't the setup's", (x.a.normal ?? 0) - (x.b.normal ?? 0) > 3 && (x.luck ?? 0) > 0.01, `ordinary ${x.a.normal?.toFixed(2)} vs ${x.b.normal?.toFixed(2)}, gap ${x.gap?.toFixed(2)}, luck ${x.luck}`);
+}
+
+// A setup that works across the group in one regime only.
+{
+  const r = cycles(3000);
+  const steps = Array.from({ length: 3000 }, () => gauss() * 0.008);
+  for (let i = 300; i < 2950; i += 40 + Math.floor(rnd() * 60)) {
+    for (let k = 0; k < 4; k++) steps[i + k] = -0.03;
+    if (r[i + 3] > r[i + 3 - 63]) for (let k = 4; k < 25; k++) steps[i + k] = 0.008;
+  }
+  const x = peerRun(group(3000, (i) => steps[i]), r, rsiBand(0, 35), 500).rows[0];
+  check("a one-regime group setup shows", (x.gap ?? 0) > 3 && (x.luck ?? 1) < 0.05, `gap ${x.gap?.toFixed(2)}, luck ${x.luck}, months ${x.a.months} and ${x.b.months}`);
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

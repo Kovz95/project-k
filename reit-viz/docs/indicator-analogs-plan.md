@@ -235,7 +235,8 @@ Part C items built the same day:
   and each regime is judged against ordinary days in that regime. The regimes share the main run's spaced
   episodes, so the counts reconcile. The luck test slides the regime dates along history, because shuffling
   labels would ignore long regimes and bunched episodes. On no-effect data it alarmed in 6 of 120 runs at 5%.
-  Single stock only; peers aren't split.
+  Peer runs use the same split: one calendar from the anchor stock's bars, so peer dates before its history
+  aren't counted, and one shared slide for every name (3 false alarms in 100 runs on no-effect data).
 
 Not built: market breadth, decay view, "best indicator" search, near-match ranking, point-in-time
 fundamentals.

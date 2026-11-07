@@ -11,6 +11,7 @@ import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import { THIN_N, type AnalogCondition, type Reading } from "@/lib/analogEngine";
 import { bandsFrom, type PoolResult } from "@/lib/analogPool";
+import { AnalogPeerRegimeTable, loadRegime, type RegimeConfig } from "@/components/AnalogRegime";
 import type { TickerMeta } from "@/lib/fetchWorkbookTickers";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
@@ -26,7 +27,7 @@ function peerRead(r: PoolResult["rows"][number], label: string): string {
 }
 
 export function AnalogPeers({
-  ticker, tickers, conditions, readings, extra, freq, asOf, horizons, hPick, savedScope, onScopeChange,
+  ticker, tickers, conditions, readings, extra, freq, asOf, horizons, hPick, savedScope, onScopeChange, regime, regimeName, barTimes,
 }: {
   ticker: string;
   tickers: TickerMeta[];
@@ -39,6 +40,10 @@ export function AnalogPeers({
   hPick: number;
   savedScope?: any;
   onScopeChange: (s: any) => void;
+  regime: RegimeConfig;
+  regimeName: string;
+  /** The anchor stock's bar dates; regime dates come from these. */
+  barTimes: string[];
 }) {
   const group = useGroupScope(tickers as ScopeRow[], "analogs-peers");
   const [result, setResult] = useState<PoolResult | null>(null);
@@ -46,6 +51,7 @@ export function AnalogPeers({
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState("");
+  const [regimeMissing, setRegimeMissing] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const restored = useRef(false);
 
@@ -59,7 +65,7 @@ export function AnalogPeers({
   const filtered = Object.values(group.filters).some((s) => s && s.size > 0) || group.manual.size > 0;
   const bands = useMemo(() => bandsFrom(conditions, readings, extra), [conditions, readings, extra]);
   const left = conditions.length - bands.length;
-  const key = JSON.stringify([bands.map(({ extra: _e, ...b }) => b), freq, asOf, peers.map((p) => p.ticker)]);
+  const key = JSON.stringify([bands.map(({ extra: _e, ...b }) => b), freq, asOf, peers.map((p) => p.ticker), regime]);
   const ready = readings.length === conditions.length && conditions.length > 0 && readings.every((r) => r.today != null);
 
   const useOwnGroup = () => {
@@ -74,7 +80,9 @@ export function AnalogPeers({
     const pool = createSweepPool(() => new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }), 1);
     try {
       const ids = peers.map((m) => ({ id: m.inWorkbook ? m.ticker : scopeLabel(m), label: scopeLabel(m) }));
-      const task = { type: "pool", ids, bands, horizons: horizons.map((h) => h.bars), gap: 3, trials: 500, freq, asOf, origin: self.location.origin };
+      const split = await loadRegime(regime, ticker, barTimes, freq);
+      setRegimeMissing(regime.series && !split ? regime.series : "");
+      const task = { type: "pool", ids, bands, horizons: horizons.map((h) => h.bars), gap: 3, trials: 500, freq, asOf, origin: self.location.origin, regime: split ? { ...split, times: barTimes } : null };
       const out = await untilAborted(pool.run<PoolResult>(task, async () => { throw new Error("Workers are unavailable here."); }, (m) => setProgress(m)) as Promise<PoolResult>, ctl.signal);
       setResult(out);
       setRanKey(key);
@@ -85,7 +93,7 @@ export function AnalogPeers({
       setRunning(false);
       abortRef.current = null;
     }
-  }, [peers, bands, horizons, freq, asOf, key]);
+  }, [peers, bands, horizons, freq, asOf, key, regime, ticker, barTimes]);
 
   const current = result && ranKey === key ? result : null;
   const inNow = current?.byName.filter((n) => n.inNow) ?? [];
@@ -146,6 +154,8 @@ export function AnalogPeers({
               Peers move together, so these count months, not just episodes. "Shifted did this well" slides every name's dates by the same amount, which keeps that clustering, and asks how often the result was this strong. Peer prices come from Yahoo, in local currency, with dividends.
             </div>
           </div>
+          {current.regime && <AnalogPeerRegimeTable regime={current.regime} seriesName={regimeName} horizons={horizons} hPick={hPick} />}
+          {regimeMissing && <div className="text-[11px] text-yellow-400" data-testid="analogs-peers-regime-missing">Couldn't load {regimeMissing}, so the peers aren't split.</div>}
           {inNow.length > 0 && (
             <div className="text-[11px]" data-testid="analogs-peers-now"><span className="font-medium">In this setup today:</span> {inNow.map((n) => n.label).join(", ")}</div>
           )}
