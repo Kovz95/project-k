@@ -5,6 +5,7 @@ import {
 } from "../client/src/lib/analogEngine";
 import { MEASURES, carryOnto, changeOver, defaultParams, publicationLagDays } from "../client/src/lib/analogMeasures";
 import { analyzeName, makeShifts, setupToday, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
+import { regimeLabels } from "../client/src/lib/analogRegime";
 import type { OhlcBar } from "../client/src/lib/indicators";
 
 let fails = 0;
@@ -174,6 +175,79 @@ check("a real shared pattern still shows", (rp.luck ?? 1) < 0.05 && (rp.vsNormal
 const shortName = analyzeName({ label: "S", bars: bars.slice(0, 100), prices: bars.slice(0, 100).map((b) => b.close) }, [band], [21], 3, shifts);
 check("too little history is left out", shortName === null);
 check("band today flag", typeof analyzeName(peerNames[0], [band], [21], 3, shifts)!.inNow === "boolean");
+
+// Regime split.
+const lab = regimeLabels(Float64Array.from([1, 2, 2, 1, NaN, 3]), { mode: "direction", bars: 1, level: 0 });
+check("rising, falling, flat and missing", [...lab].join() === "0,1,0,-1,0,0", [...lab].join());
+const lvl = regimeLabels(Float64Array.from([19, 20, 21]), { mode: "level", bars: 1, level: 20 });
+check("a level splits, and on the line is neither", [...lvl].join() === "-1,0,1", [...lvl].join());
+const future = Float64Array.from({ length: 300 }, (_, i) => Math.sin(i / 9) + i / 100);
+const partial = regimeLabels(future.slice(0, 200), { mode: "direction", bars: 21, level: 0 });
+const whole = regimeLabels(future, { mode: "direction", bars: 21, level: 0 });
+check("a bar's regime ignores later data", [...partial].every((v, i) => v === whole[i]));
+
+// Long regimes, like rate cycles, with lengths that don't repeat.
+const cycles = (n: number) => {
+  const v = new Array<number>(n);
+  let level = 0, dir = 1, left = 0;
+  for (let i = 0; i < n; i++) {
+    if (left-- <= 0) { dir = -dir; left = 120 + Math.floor(rnd() * 380); }
+    level += dir * 0.01;
+    v[i] = level;
+  }
+  return v;
+};
+const spec = { mode: "direction" as const, bars: 63, level: 0 };
+const splitRun = (b: OhlcBar[], r: number[], c: AnalogCondition, trials = 300) => runAnalogs({
+  bars: b, prices: b.map((x) => x.close), conditions: [c], horizons: [21], trials,
+  regime: { points: b.map((x, i) => ({ time: String(x.time), value: r[i] })), spec },
+});
+
+// The two regimes' counts add up to the main table's.
+{
+  const b = makeBars(2600, () => gauss() * 0.012);
+  const out = splitRun(b, cycles(2600), cond({ measure: "rsi", mode: "range", lo: 25, hi: 40 }));
+  const x = out.regime!.rows[0].horizons[0];
+  const main = out.sets[0].rows[0].n;
+  check("regime counts stay within the main table's", x.a.n + x.b.n <= main && x.a.n + x.b.n >= main * 0.9, `${x.a.n} + ${x.b.n} of ${main}`);
+  check("every past bar has a place", out.regime!.daysA + out.regime!.daysB + out.regime!.daysNone === 2599);
+}
+
+// A regime that lifts every day isn't credited to the setup.
+{
+  const r = cycles(2600);
+  const b = makeBars(2600, (i) => gauss() * 0.01 + (i >= 63 && r[i] > r[i - 63] ? 0.002 : -0.002));
+  const x = splitRun(b, r, cond({ measure: "rsi", mode: "range", lo: 25, hi: 45 })).regime!;
+  const h = x.rows[0].horizons[0];
+  check("ordinary days differ by regime", (x.normalA[0] ?? 0) - (x.normalB[0] ?? 0) > 3, `${x.normalA[0]?.toFixed(2)} vs ${x.normalB[0]?.toFixed(2)}`);
+  check("that gap isn't called the setup's", (h.luck ?? 0) > 0.01, `raw ${((h.a.mean ?? 0) - (h.b.mean ?? 0)).toFixed(2)}, gap ${h.gap?.toFixed(2)}, luck ${h.luck}`);
+}
+
+// False alarms: no real effect, sticky regimes, bunched episodes.
+{
+  let tried = 0, alarms = 0;
+  for (let k = 0; k < 120; k++) {
+    const b = makeBars(2000, () => gauss() * 0.012);
+    const x = splitRun(b, cycles(2000), cond({ measure: "rsi", mode: "range", lo: 30, hi: 45 }), 200).regime!.rows[0].horizons[0];
+    if (x.luck == null) continue;
+    tried++;
+    if (x.luck < 0.05) alarms++;
+  }
+  check("few false alarms at 5%", tried > 80 && alarms / tried <= 0.1, `${alarms} of ${tried}`);
+}
+
+// A setup that really works in one regime only.
+{
+  const r = cycles(3000);
+  const steps = Array.from({ length: 3000 }, () => gauss() * 0.008);
+  for (let i = 300; i < 2950; i += 40 + Math.floor(rnd() * 60)) {
+    for (let k = 0; k < 4; k++) steps[i + k] = -0.03;
+    if (r[i + 3] > r[i + 3 - 63]) for (let k = 4; k < 25; k++) steps[i + k] = 0.008;
+  }
+  const b = makeBars(3000, (i) => steps[i]);
+  const h = splitRun(b, r, cond({ measure: "rsi", mode: "range", lo: 0, hi: 35 }), 500).regime!.rows[0].horizons[0];
+  check("a one-regime setup shows", (h.gap ?? 0) > 3 && (h.luck ?? 1) < 0.05, `gap ${h.gap?.toFixed(2)}, luck ${h.luck}, ${h.a.n} and ${h.b.n}`);
+}
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

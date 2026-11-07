@@ -12,6 +12,7 @@ import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { AnalogPeers } from "@/components/AnalogPeers";
+import { AnalogRegimeControls, AnalogRegimeTable, DEFAULT_REGIME, type RegimeConfig } from "@/components/AnalogRegime";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchMacroCatalog, type MacroSeriesMeta } from "@/lib/macroStatic";
@@ -58,6 +59,7 @@ interface Config {
   pairB?: string;
   conditions: AnalogCondition[];
   peerScope?: unknown;
+  regime?: RegimeConfig;
 }
 
 let nextId = 1;
@@ -87,6 +89,8 @@ function benchOn(bars: OhlcBar[], dates: string[], adj: number[]): (number | nul
     return k >= 0 ? adj[k] : null;
   });
 }
+
+const BARS_PER_MONTH: Record<Freq, number> = { daily: 21, weekly: 13 / 3, monthly: 1 };
 
 function withWorker<T>(task: object, inline: () => T, signal?: AbortSignal): Promise<T> {
   const pool = createSweepPool(() => new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }), 1);
@@ -250,6 +254,7 @@ export default function Analogs() {
   const [ranKey, setRanKey] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  const [regimeMissing, setRegimeMissing] = useState("");
   const [hIdx, setHIdx] = useState(3);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -257,7 +262,8 @@ export default function Analogs() {
   const hPick = Math.min(hIdx, horizons.length - 1);
   const pairB = (cfg.pairB ?? "").trim();
   const dataKey = `${cfg.ticker}|${pairB}|${cfg.freq}|${cfg.asOf}`;
-  const runKey = JSON.stringify([dataKey, cfg.bench, cfg.conditions]);
+  const regime = cfg.regime ?? DEFAULT_REGIME;
+  const runKey = JSON.stringify([dataKey, cfg.bench, cfg.conditions, regime]);
 
   // Bars for this stock, cut at the as-of date so nothing later is visible.
   useEffect(() => {
@@ -333,7 +339,13 @@ export default function Analogs() {
         if (!b.dates.length) throw new Error(`No prices for benchmark ${cfg.bench}.`);
         bench = benchOn(series.bars, b.dates, b.adjCloses);
       }
-      const payload: AnalogRequest = { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, extra, horizons: horizons.map((h) => h.bars), trials: 1000 };
+      let split: AnalogRequest["regime"] = null;
+      if (regime.series) {
+        const points = await loadExternal("macro", { series: regime.series, change: 0 }, cfg.ticker, series.bars.map((b) => String(b.time))).catch(() => undefined);
+        if (points?.length) split = { points, spec: { mode: regime.mode, bars: Math.max(1, Math.round(regime.months * BARS_PER_MONTH[cfg.freq])), level: regime.level } };
+      }
+      setRegimeMissing(regime.series && !split ? regime.series : "");
+      const payload: AnalogRequest = { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, extra, regime: split, horizons: horizons.map((h) => h.bars), trials: 1000 };
       const out = await withWorker<AnalogResult>({ type: "run", payload }, () => runAnalogs(payload), ctl.signal);
       setResult(out);
       setRanKey(runKey);
@@ -343,7 +355,7 @@ export default function Analogs() {
       setRunning(false);
       abortRef.current = null;
     }
-  }, [series, cfg.conditions, cfg.bench, horizons, runKey, extra]);
+  }, [series, cfg.conditions, cfg.bench, cfg.freq, cfg.ticker, regime, horizons, runKey, extra]);
 
   const addMeasure = (id: string) => {
     const m = MEASURE_BY_ID.get(id);
@@ -465,6 +477,8 @@ export default function Analogs() {
         )}
       </div>
 
+      <AnalogRegimeControls value={regime} macro={macro} onChange={(r) => patch({ regime: r })} />
+
       {pairB ? <div className="text-[11px] text-muted-foreground" data-testid="analogs-pair-note">Running on the {cfg.ticker} / {pairB} ratio. A ratio has one value a day, so range-based indicators such as ATR read on closes only. Workbook metrics and peers don't apply.</div> : <AnalogPeers
         ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} readings={readings} freq={cfg.freq} asOf={cfg.asOf}
         extra={extra} horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
@@ -555,6 +569,9 @@ export default function Analogs() {
               "Random did this well": how often the same number of random dates matched this result. Lower is better. "After all tests" allows for the {current.tests} things checked in this run. Walk-forward: how often the episodes before each one called its direction against normal, using only what was known then. Earlier and later halves are relative to normal.
             </div>
           </div>
+
+          {current.regime && <AnalogRegimeTable regime={current.regime} seriesName={macro.find((s) => s.id === regime.series)?.label ?? regime.series} hPick={hPick} hLabel={hLabel} />}
+          {regimeMissing && <div className="text-[11px] text-yellow-400" data-testid="analogs-regime-missing">Couldn't load {regimeMissing}, so the results aren't split.</div>}
 
           <div className="grid gap-3 lg:grid-cols-2">
             <div className="border border-border/30 rounded p-2">

@@ -4,12 +4,24 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["analogs", "setups"],
-  name: "Analogs", prefix: "analogs", files: ["client/src/pages/Analogs.tsx", "client/src/components/AnalogPeers.tsx"],
+  name: "Analogs", prefix: "analogs", files: ["client/src/pages/Analogs.tsx", "client/src/components/AnalogPeers.tsx", "client/src/components/AnalogRegime.tsx"],
   // The stock picker and saved setups carry their own shared hints.
   exempt: ["analogs-ticker"],
 };
 
 export const ANALOGS_HINTS: HintCatalog = {
+  "analogs-regime-series": {
+    does: "Pick a macro series to split the results into two regimes, or Off. Each regime is judged against ordinary days in that same regime.",
+  },
+  "analogs-regime-mode": {
+    does: "How to divide the dates: the series rising or falling, high or low against its own past, or above or below a level you set.",
+  },
+  "analogs-regime-months": {
+    does: "The window for rising or falling. Dates where the series didn't change count in neither regime.",
+  },
+  "analogs-regime-level": {
+    does: "The line between the two regimes, in the series' own units. For example 20 on the VIX, or 0 on the yield curve.",
+  },
   "analogs-pair": {
     does: "Enter a second stock to run everything on the ratio, so returns are the first stock against the second.",
   },
@@ -65,6 +77,7 @@ export const ANALOGS_EXPLAINERS: ExplainerCatalog = {
       { label: "Normal", does: "The stock on every day over the same years.", reads: "A result only matters if it beats this." },
       { label: "Random did this well", does: "How often the same number of random dates did as well.", reads: "Lower is better. Around 50% means no edge." },
       { label: "After all tests", does: "The same figure, allowing for everything checked in the run.", reads: "Testing many things always finds something by luck." },
+      { label: "Regime split", does: "The same episodes divided by a macro regime known on each one's first bar.", reads: "Compare each regime's 'vs ordinary', not its raw return." },
       { label: "Walk-forward", does: "At each episode, did the earlier ones call its direction?", reads: "Uses only what was known then." },
     ],
     more: "docs/indicator-analogs-plan.md",

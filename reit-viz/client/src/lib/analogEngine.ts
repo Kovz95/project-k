@@ -11,6 +11,7 @@
 //  - Percentile matching ranks each date against earlier dates only.
 import type { OhlcBar } from "@/lib/indicators";
 import { MEASURE_BY_ID, measureName, type MatchMode, type ParamValue } from "@/lib/analogMeasures";
+import { regimeLabels, splitByRegime, type RegimeResult, type RegimeSpec } from "@/lib/analogRegime";
 
 export interface AnalogCondition {
   id: string;
@@ -33,6 +34,8 @@ export interface AnalogRequest {
   bench?: (number | null)[] | null;
   /** Readings for macro and metric conditions, by condition id, on these bars. */
   extra?: Record<string, { time: string; value: number }[]>;
+  /** Splits the results by a macro regime; the points are already on these bars. */
+  regime?: { points: { time: string; value: number }[]; spec: RegimeSpec } | null;
   conditions: AnalogCondition[];
   horizons: number[];
   /** Matching bars this close together are one episode. */
@@ -123,6 +126,7 @@ export interface AnalogResult {
   /** Distribution at each horizon for the headline set. */
   returnsByHorizon: number[][];
   tests: number;
+  regime?: RegimeResult | null;
 }
 
 export const THIN_N = 10;
@@ -528,7 +532,20 @@ export function runAnalogs(req: AnalogRequest): AnalogResult {
     }
   }
 
-  return { asOf: times[today] ?? "", bars: n, from: times[0] ?? "", horizons, readings, sets, episodes, funnel, nearMisses, returnsByHorizon, tests: cells.length };
+  let regime: RegimeResult | null = null;
+  if (req.regime) {
+    const values = alignSeries(times, req.regime.points);
+    const { spec } = req.regime;
+    regime = splitByRegime({
+      spec, values, labels: regimeLabels(values, spec, spec.mode === "history" ? causalPercentile(values) : undefined), horizons, rets, valid, trials, rand: mulberry32(40503), adjust: adjustForManyTests,
+      sets: inputs.map((s) => {
+        const starts = toEpisodes(s.mask, gap).map((e) => e.start);
+        return { key: s.key, label: s.label, picks: horizons.map((h, k) => spaced(starts.filter((i) => Number.isFinite(rets[k][i])), h)) };
+      }),
+    });
+  }
+
+  return { asOf: times[today] ?? "", bars: n, from: times[0] ?? "", horizons, readings, sets, episodes, funnel, nearMisses, returnsByHorizon, tests: cells.length, regime };
 }
 
 /** Today's readings only, for showing the match range before a run. */

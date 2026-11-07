@@ -230,7 +230,14 @@ Part C items built the same day:
 - **Alerts:** screen `analogs` keeps the ranges fixed and fires when the stock is back inside them. One
   stock only, not pairs.
 
-Not built: regime split, market breadth, decay view, "best indicator" search, near-match ranking, point-in-time
+- **Regime split** (`lib/analogRegime.ts`, `components/AnalogRegime.tsx`): any macro series, as rising or falling,
+  high or low for its history, or above or below a level. Each episode takes the regime known on its first bar,
+  and each regime is judged against ordinary days in that regime. The regimes share the main run's spaced
+  episodes, so the counts reconcile. The luck test slides the regime dates along history, because shuffling
+  labels would ignore long regimes and bunched episodes. On no-effect data it alarmed in 6 of 120 runs at 5%.
+  Single stock only; peers aren't split.
+
+Not built: market breadth, decay view, "best indicator" search, near-match ranking, point-in-time
 fundamentals.
 
 ## Part B — Indicators in both apps
