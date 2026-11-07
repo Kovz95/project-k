@@ -5,23 +5,26 @@
 //              this exact component also remains inside the Screeners hub)
 //   mtf      → MTFSetups (cross-timeframe confluence miner; separate engine,
 //              grouped here for nav coherence)
+//   analogs  → Analogs (today's indicator readings → what followed past matches)
 // Old routes alias here with the matching family pinned.
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
-import { Sparkles, Filter, Layers } from "lucide-react";
+import { Sparkles, Filter, Layers, History } from "lucide-react";
 import { Hinted } from "@/components/Hinted";
 import "@/lib/hints/sharedPickers"; // family-tab hints (shared-family-setups-*)
 
 const SimilarSetups = lazy(() => import("@/pages/SimilarSetups"));
 const SetupsScreener = lazy(() => import("@/pages/SetupsScreener"));
 const MTFSetups = lazy(() => import("@/pages/MTFSetups"));
+const Analogs = lazy(() => import("@/pages/Analogs"));
 
-export type SetupsFamily = "similar" | "screener" | "mtf";
+export type SetupsFamily = "similar" | "screener" | "mtf" | "analogs";
 
 const FAMILY_TABS: Array<{ id: SetupsFamily; label: string; icon: typeof Filter }> = [
   { id: "similar", label: "Similar Setups", icon: Sparkles },
   { id: "screener", label: "Setups Screener", icon: Filter },
   { id: "mtf", label: "MTF Setups", icon: Layers },
+  { id: "analogs", label: "Analogs", icon: History },
 ];
 
 export default function Setups({ initialFamily }: { initialFamily?: SetupsFamily }) {
@@ -72,6 +75,7 @@ export default function Setups({ initialFamily }: { initialFamily?: SetupsFamily
           {family === "similar" && <SimilarSetups />}
           {family === "screener" && <SetupsScreener />}
           {family === "mtf" && <MTFSetups />}
+          {family === "analogs" && <Analogs />}
         </Suspense>
       </div>
     </div>

@@ -277,6 +277,9 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-family-setups-screener": {
     does: "Setups Screener: the Similar Setups engine fanned out over a universe — every name's current analog verdict in one table.",
   },
+  "shared-family-setups-analogs": {
+    does: "Analogs: pick a stock and some indicators, take today's readings, and see what followed past dates that matched, together and each alone.",
+  },
   "shared-family-setups-mtf": {
     does: "MTF Setups: which cross-timeframe condition conjunctions (hourly RSI AND daily trend …) were most predictive historically, custom combos to test, and the current setup grid.",
   },

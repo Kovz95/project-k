@@ -738,6 +738,7 @@ const PAGES = [
   { path: "/setups", label: "Setups" },
   { path: "/similar-setups", label: "Similar Setups" },
   { path: "/mtf-setups", label: "MTF Setups" },
+  { path: "/analogs", label: "Analogs" },
   { path: "/ma-slope", label: "MA Slope Inflections" },
   { path: "/setups-screener", label: "Setups Screener" },
   { path: "/rates-forward", label: "Rates Forward" },
@@ -908,6 +909,7 @@ function AppShell() {
               <Route path="/setups">{() => <Setups />}</Route>
               <Route path="/similar-setups">{() => <Setups initialFamily="similar" />}</Route>
               <Route path="/mtf-setups">{() => <Setups initialFamily="mtf" />}</Route>
+              <Route path="/analogs">{() => <Setups initialFamily="analogs" />}</Route>
               <Route path="/data" component={DataExplorer} />
               <Route path="/pca" component={PCA} />
               <Route component={NotFound} />

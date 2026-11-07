@@ -1,0 +1,573 @@
+// Analogs: pick a stock and some indicators, take today's readings, and see what
+// the stock did after past dates that matched, for all of them together, each
+// alone, and on an ordinary day (docs/indicator-analogs-plan.md). Indicators come
+// from the existing compute functions; see lib/analogMeasures.ts.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Play, Plus, Square, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
+import { PagePresets } from "@/components/PagePresets";
+import DateInput from "@/components/DateInput";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
+import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
+import { createSweepPool, untilAborted } from "@/lib/sweepPool";
+import { usePersistedState } from "@/lib/persistedState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { buildHistogram } from "@/lib/eventStudy";
+import type { OhlcBar } from "@/lib/indicators";
+import {
+  MEASURES, MEASURE_BY_ID, MEASURE_GROUPS, defaultParams, formatReading, type MatchMode, type MeasureDef,
+} from "@/lib/analogMeasures";
+import {
+  THIN_N, readToday, runAnalogs, type AnalogCondition, type AnalogRequest, type AnalogResult, type AnalogSet, type HorizonRow, type Reading,
+} from "@/lib/analogEngine";
+import "@/lib/hints/analogs";
+
+type Freq = "daily" | "weekly" | "monthly";
+const HORIZONS: Record<Freq, { bars: number; label: string }[]> = {
+  daily: [{ bars: 5, label: "1W" }, { bars: 10, label: "2W" }, { bars: 21, label: "1M" }, { bars: 63, label: "3M" }, { bars: 126, label: "6M" }, { bars: 252, label: "1Y" }],
+  weekly: [{ bars: 1, label: "1W" }, { bars: 4, label: "1M" }, { bars: 13, label: "3M" }, { bars: 26, label: "6M" }, { bars: 52, label: "1Y" }],
+  monthly: [{ bars: 1, label: "1M" }, { bars: 3, label: "3M" }, { bars: 6, label: "6M" }, { bars: 12, label: "1Y" }, { bars: 24, label: "2Y" }],
+};
+const MODES: { id: MatchMode; label: string }[] = [
+  { id: "near", label: "Near today ±" },
+  { id: "nearPct", label: "Near today ±%" },
+  { id: "percentile", label: "Same percentile ±" },
+  { id: "range", label: "Your range" },
+  { id: "exact", label: "Exact" },
+];
+
+interface Config {
+  ticker: string;
+  freq: Freq;
+  asOf: string;
+  bench: string;
+  conditions: AnalogCondition[];
+}
+
+let nextId = 1;
+const newCondition = (m: MeasureDef): AnalogCondition => ({
+  id: `${m.id}-${Date.now().toString(36)}-${nextId++}`, measure: m.id, params: defaultParams(m), mode: m.mode, width: m.width, lo: null, hi: null, direction: "any",
+});
+const DEFAULT_CONFIG = (): Config => ({
+  ticker: "ADC", freq: "daily", asOf: "", bench: "",
+  conditions: [newCondition(MEASURE_BY_ID.get("rsi")!), newCondition(MEASURE_BY_ID.get("madist")!)],
+});
+
+const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+
+/** Prices for a bar series: adjusted closes, on the same period ends. */
+function pricesFor(bars: OhlcBar[], dates: string[], adj: number[], freq: Freq): number[] {
+  const pts = dates.map((time, i) => ({ time, value: adj[i] }));
+  const on = freq === "daily" ? pts : downsampleSeries(pts, freq);
+  return bars.map((_, i) => on[i]?.value ?? bars[i].close);
+}
+
+/** Last benchmark price on or before each bar. */
+function benchOn(bars: OhlcBar[], dates: string[], adj: number[]): (number | null)[] {
+  let k = -1;
+  return bars.map((b) => {
+    while (k + 1 < dates.length && dates[k + 1] <= b.time) k++;
+    return k >= 0 ? adj[k] : null;
+  });
+}
+
+function withWorker<T>(task: object, inline: () => T, signal?: AbortSignal): Promise<T> {
+  const pool = createSweepPool(() => new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }), 1);
+  return untilAborted(pool.run<T>(task, async () => inline()) as Promise<T>, signal).finally(() => pool.terminate());
+}
+
+/** The one-line reading of a result. */
+function plainRead(row: HorizonRow, label: string, normal: HorizonRow | undefined): string {
+  if (!row.n) return `No finished episodes at ${label} yet.`;
+  const start = `${row.n} episode${row.n === 1 ? "" : "s"}: median ${pct(row.median)} over ${label}, against ${pct(normal?.median)} on an ordinary day.`;
+  if (row.n < THIN_N) return `${start} That's too few to lean on.`;
+  if (row.q != null && row.q < 0.1) return `${start} Unlikely to be luck, even after allowing for everything tested here.`;
+  if (row.luck == null) return `${start} The luck test couldn't run on this one.`;
+  if (row.luck < 0.05) return `${start} Looks better than chance alone, but not once you allow for everything tested here.`;
+  return `${start} Random dates did about as well, so this isn't evidence of an edge.`;
+}
+
+function LineChart({ sets, unit }: { sets: AnalogSet[]; unit: string }) {
+  const W = 620, H = 200, L = 44, B = 18;
+  const pts = sets.flatMap((s) => s.path);
+  if (!pts.length) return null;
+  const maxD = Math.max(...pts.map((p) => p.d), 1);
+  const ys = pts.map((p) => p.median);
+  const lo = Math.min(0, ...ys), hi = Math.max(0, ...ys);
+  const span = hi - lo || 1;
+  const x = (d: number) => L + (d / maxD) * (W - L - 8);
+  const y = (v: number) => 6 + (1 - (v - lo) / span) * (H - B - 12);
+  const colors = ["#38bdf8", "#fbbf24", "#a78bfa", "#34d399", "#f472b6", "#94a3b8"];
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full max-w-[640px]" data-testid="analogs-path">
+        <line x1={L} x2={W - 8} y1={y(0)} y2={y(0)} stroke="currentColor" opacity={0.25} />
+        <text x={L - 4} y={y(hi) + 8} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{pct(hi)}</text>
+        <text x={L - 4} y={y(lo)} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{pct(lo)}</text>
+        <text x={W - 8} y={H - 4} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{maxD} {unit}</text>
+        {sets.map((s, i) => (
+          <polyline
+            key={s.key}
+            fill="none"
+            strokeWidth={s.kind === "normal" ? 1 : 1.6}
+            strokeDasharray={s.kind === "normal" ? "4 3" : undefined}
+            stroke={s.kind === "normal" ? "#94a3b8" : colors[i % colors.length]}
+            points={s.path.map((p) => `${x(p.d).toFixed(1)},${y(p.median).toFixed(1)}`).join(" ")}
+          />
+        ))}
+      </svg>
+      <div className="flex flex-wrap gap-x-3 text-[10px] text-muted-foreground">
+        {sets.map((s, i) => (
+          <span key={s.key} className="inline-flex items-center gap-1">
+            <span className="inline-block w-3 h-0.5" style={{ background: s.kind === "normal" ? "#94a3b8" : colors[i % colors.length] }} />
+            {s.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Histogram({ values }: { values: number[] }) {
+  const bins = useMemo(() => buildHistogram(values, 16), [values]);
+  if (!bins.length) return <div className="text-[11px] text-muted-foreground">Not enough episodes to chart.</div>;
+  const top = Math.max(...bins.map((b) => b.count), 1);
+  return (
+    <div data-testid="analogs-histogram">
+      <div className="flex items-end gap-px h-24">
+        {bins.map((b) => (
+          <div key={b.lo} title={`${b.lo.toFixed(1)}% to ${b.hi.toFixed(1)}%: ${b.count}`} className={`flex-1 ${b.hi <= 0 ? "bg-rose-500/70" : b.lo >= 0 ? "bg-emerald-500/70" : "bg-slate-500/70"}`} style={{ height: `${(b.count / top) * 100}%`, minHeight: b.count ? 2 : 0 }} />
+        ))}
+      </div>
+      <div className="flex justify-between text-[9px] text-muted-foreground font-mono"><span>{pct(bins[0].lo)}</span><span>{pct(bins[bins.length - 1].hi)}</span></div>
+    </div>
+  );
+}
+
+function ConditionRow({ c, reading, onChange, onRemove }: { c: AnalogCondition; reading?: Reading; onChange: (next: AnalogCondition) => void; onRemove: () => void }) {
+  const m = MEASURE_BY_ID.get(c.measure);
+  if (!m) return null;
+  const inputCls = "h-6 text-[11px] font-mono px-1";
+  const isState = m.kind === "state";
+  const shown = (v: number | null | undefined) => (reading?.inPercentile ? (v == null ? "—" : `${v.toFixed(0)}th pct`) : formatReading(m, v));
+  return (
+    <div className="flex items-center gap-2 flex-wrap py-1 border-b border-border/20 text-[11px]" data-testid={`analogs-cond-${c.measure}`}>
+      <span className="font-medium min-w-[170px]">{m.label}</span>
+      {m.params.map((p) => (
+        <label key={p.key} className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+          {p.label}
+          {p.options ? (
+            <Hinted id="analogs-cond-param">
+              <select value={String(c.params[p.key] ?? p.def)} onChange={(e) => onChange({ ...c, params: { ...c.params, [p.key]: e.target.value } })} className="h-6 bg-background border border-border rounded text-[11px] font-mono" data-testid={`analogs-cond-param-${p.key}`}>
+                {p.options.map((o) => <option key={o} value={o}>{o}</option>)}
+              </select>
+            </Hinted>
+          ) : (
+            <Hinted id="analogs-cond-param">
+              <Input type="number" min={1} value={String(c.params[p.key] ?? p.def)} onChange={(e) => { const v = Number(e.target.value); if (v > 0) onChange({ ...c, params: { ...c.params, [p.key]: v } }); }} className={`${inputCls} w-14`} data-testid={`analogs-cond-param-${p.key}`} />
+            </Hinted>
+          )}
+        </label>
+      ))}
+      <span className="text-[10px] text-muted-foreground">today</span>
+      <span className="font-mono font-semibold text-foreground" data-testid={`analogs-today-${c.measure}`}>{reading ? formatReading(m, reading.today) : "…"}</span>
+      {reading?.todayPct != null && !isState && <span className="text-[10px] text-muted-foreground">({reading.todayPct.toFixed(0)}th pct of its history)</span>}
+      {isState ? (
+        <span className="text-[10px] text-muted-foreground">matches dates with the same state</span>
+      ) : (
+        <>
+          <Hinted id="analogs-cond-mode">
+            <select value={c.mode} onChange={(e) => onChange({ ...c, mode: e.target.value as MatchMode, width: e.target.value === "percentile" ? 10 : e.target.value === "nearPct" ? 10 : m.width })} className="h-6 bg-background border border-border rounded text-[11px]" data-testid={`analogs-cond-mode-${c.measure}`}>
+              {MODES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+          </Hinted>
+          {c.mode === "range" ? (
+            <>
+              <Hinted id="analogs-cond-lo"><Input type="number" placeholder="From" value={c.lo ?? ""} onChange={(e) => onChange({ ...c, lo: e.target.value === "" ? null : Number(e.target.value) })} className={`${inputCls} w-16`} data-testid={`analogs-cond-lo-${c.measure}`} /></Hinted>
+              <Hinted id="analogs-cond-hi"><Input type="number" placeholder="To" value={c.hi ?? ""} onChange={(e) => onChange({ ...c, hi: e.target.value === "" ? null : Number(e.target.value) })} className={`${inputCls} w-16`} data-testid={`analogs-cond-hi-${c.measure}`} /></Hinted>
+            </>
+          ) : c.mode !== "exact" && (
+            <Hinted id="analogs-cond-width"><Input type="number" min={0} step="any" value={c.width} onChange={(e) => { const v = Number(e.target.value); if (v >= 0) onChange({ ...c, width: v }); }} className={`${inputCls} w-16`} data-testid={`analogs-cond-width-${c.measure}`} /></Hinted>
+          )}
+          <Hinted id="analogs-cond-direction">
+            <select value={c.direction} onChange={(e) => onChange({ ...c, direction: e.target.value as AnalogCondition["direction"] })} className="h-6 bg-background border border-border rounded text-[11px]" data-testid={`analogs-cond-direction-${c.measure}`}>
+              <option value="any">Rising or falling</option>
+              <option value="rising">Rising</option>
+              <option value="falling">Falling</option>
+            </select>
+          </Hinted>
+        </>
+      )}
+      {reading && !isState && reading.lo != null && <span className="text-[10px] text-muted-foreground font-mono">{shown(reading.lo)} to {shown(reading.hi)}</span>}
+      {reading && <span className="text-[10px] text-sky-300 font-mono">{reading.matchedDays.toLocaleString()} days</span>}
+      {reading?.error && <span className="text-[10px] text-yellow-400">{reading.error}</span>}
+      <Hinted id="analogs-cond-remove"><button onClick={onRemove} className="ml-auto text-muted-foreground hover:text-destructive" aria-label={`Remove ${m.label}`} data-testid={`analogs-cond-remove-${c.measure}`}><X className="w-3 h-3" /></button></Hinted>
+    </div>
+  );
+}
+
+export default function Analogs() {
+  const [cfg, setCfg] = usePersistedState<Config>("reit-viz:analogs:config-v1", DEFAULT_CONFIG());
+  const patch = useCallback((p: Partial<Config>) => setCfg((c) => ({ ...c, ...p })), [setCfg]);
+  const [tickers, setTickers] = useState<TickerMeta[]>([]);
+  useEffect(() => { fetchWorkbookTickers().then(setTickers).catch(() => {}); }, []);
+
+  const [series, setSeries] = useState<{ key: string; bars: OhlcBar[]; prices: number[]; error?: string } | null>(null);
+  const [readings, setReadings] = useState<Reading[]>([]);
+  const [result, setResult] = useState<AnalogResult | null>(null);
+  const [ranKey, setRanKey] = useState("");
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const [hIdx, setHIdx] = useState(3);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const horizons = HORIZONS[cfg.freq];
+  const hPick = Math.min(hIdx, horizons.length - 1);
+  const dataKey = `${cfg.ticker}|${cfg.freq}|${cfg.asOf}`;
+  const runKey = JSON.stringify([dataKey, cfg.bench, cfg.conditions]);
+
+  // Bars for this stock, cut at the as-of date so nothing later is visible.
+  useEffect(() => {
+    let live = true;
+    if (!cfg.ticker) return;
+    setSeries(null);
+    fetchTickerOHLCV(cfg.ticker).then((o) => {
+      if (!live) return;
+      if (!o.dates.length) { setSeries({ key: dataKey, bars: [], prices: [], error: `No prices for ${cfg.ticker}.` }); return; }
+      const keep = o.dates.filter((d) => !cfg.asOf || d <= cfg.asOf).length;
+      const daily: OhlcBar[] = o.dates.slice(0, keep).map((time, i) => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] }));
+      const bars = cfg.freq === "daily" ? daily : downsampleOhlc(daily, cfg.freq);
+      setSeries({ key: dataKey, bars, prices: pricesFor(bars, o.dates.slice(0, keep), o.adjCloses.slice(0, keep), cfg.freq) });
+    }).catch((e) => { if (live) setSeries({ key: dataKey, bars: [], prices: [], error: e?.message ?? "Couldn't load prices." }); });
+    return () => { live = false; };
+  }, [dataKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Today's readings, so each row shows its value and the band it will match.
+  useEffect(() => {
+    if (!series?.bars.length || !cfg.conditions.length) { setReadings([]); return; }
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      withWorker<Reading[]>({ type: "read", bars: series.bars, conditions: cfg.conditions }, () => readToday(series.bars, cfg.conditions), ctl.signal)
+        .then(setReadings).catch(() => {});
+    }, 250);
+    return () => { clearTimeout(t); ctl.abort(); };
+  }, [series, cfg.conditions]);
+
+  const run = useCallback(async () => {
+    if (!series?.bars.length || !cfg.conditions.length) return;
+    const ctl = new AbortController();
+    abortRef.current = ctl;
+    setRunning(true);
+    setError("");
+    try {
+      let bench: (number | null)[] | null = null;
+      if (cfg.bench) {
+        const b = await fetchTickerOHLCV(cfg.bench);
+        if (!b.dates.length) throw new Error(`No prices for benchmark ${cfg.bench}.`);
+        bench = benchOn(series.bars, b.dates, b.adjCloses);
+      }
+      const payload: AnalogRequest = { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, horizons: horizons.map((h) => h.bars), trials: 1000 };
+      const out = await withWorker<AnalogResult>({ type: "run", payload }, () => runAnalogs(payload), ctl.signal);
+      setResult(out);
+      setRanKey(runKey);
+    } catch (e: any) {
+      if (e?.name !== "AbortError") setError(e?.message ?? "The run failed.");
+    } finally {
+      setRunning(false);
+      abortRef.current = null;
+    }
+  }, [series, cfg.conditions, cfg.bench, horizons, runKey]);
+
+  const addMeasure = (id: string) => {
+    const m = MEASURE_BY_ID.get(id);
+    if (m) patch({ conditions: [...cfg.conditions, newCondition(m)] });
+  };
+  const setCondition = (i: number, next: AnalogCondition) => patch({ conditions: cfg.conditions.map((c, k) => (k === i ? next : c)) });
+
+  const serialize = useCallback(() => cfg, [cfg]);
+  const restore = useCallback((s: any) => { if (s?.ticker && Array.isArray(s.conditions)) setCfg({ ...DEFAULT_CONFIG(), ...s }); }, [setCfg]);
+  useWorkspaceTab("analogs", serialize, restore);
+
+  const current = result && ranKey === runKey ? result : null;
+  const unit = cfg.freq === "daily" ? "bars" : cfg.freq === "weekly" ? "weeks" : "months";
+  const hLabel = horizons[hPick]?.label ?? "";
+  const normal = current?.sets.find((s) => s.kind === "normal");
+  const headline = current?.sets.find((s) => s.kind === "together");
+  const openOnCharts = () => {
+    if (!current || !cfg.ticker) return;
+    sendConfigToCharts({
+      ticker: cfg.ticker, label: "Analogs", source: "research:analogs", indicators: [],
+      signals: current.episodes.map((e) => ({ date: e.date, direction: "up", label: "Match" })),
+    });
+  };
+
+  return (
+    <div className="h-full overflow-y-auto p-3 space-y-3" data-testid="analogs-page">
+      <div className="flex items-center gap-2 flex-wrap">
+        <h1 className="text-sm font-semibold">Analogs</h1>
+        <span className="text-[11px] text-muted-foreground">When this stock last looked like this, what happened next?</span>
+        <HintExplainer id="analogs-how" />
+        <div className="ml-auto">
+          <PagePresets
+            storageKey="reit-viz:analogs:presets"
+            label="Saved setups"
+            testIdPrefix="analogs-presets"
+            capture={() => cfg}
+            apply={(c: any) => { if (c?.ticker && Array.isArray(c.conditions)) setCfg({ ...DEFAULT_CONFIG(), ...c }); }}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-end gap-3 flex-wrap">
+        <div className="w-72 flex-shrink-0"><UnifiedTickerPicker tickers={tickers} value={cfg.ticker} onChange={(t: string) => patch({ ticker: t })} label="Stock" testId="analogs-ticker" /></div>
+        <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
+          Bars
+          <Hinted id="analogs-freq">
+            <select value={cfg.freq} onChange={(e) => patch({ freq: e.target.value as Freq })} className="h-7 bg-background border border-border rounded text-[11px]" data-testid="analogs-freq">
+              <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+            </select>
+          </Hinted>
+        </label>
+        <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
+          As of
+          <Hinted id="analogs-asof"><DateInput value={cfg.asOf} onChange={(v) => patch({ asOf: v })} className="h-7 text-[11px]" /></Hinted>
+        </label>
+        <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
+          Compare with
+          <Hinted id="analogs-bench">
+            <Input value={cfg.bench} onChange={(e) => patch({ bench: e.target.value.toUpperCase().trim() })} placeholder="None, or SPY, VNQ…" className="h-7 w-32 text-[11px] font-mono" data-testid="analogs-bench" />
+          </Hinted>
+        </label>
+        <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
+          Add indicator
+          <Hinted id="analogs-add">
+            <select value="" onChange={(e) => { if (e.target.value) addMeasure(e.target.value); }} className="h-7 w-56 bg-background border border-border rounded text-[11px]" data-testid="analogs-add">
+              <option value="">Choose…</option>
+              {MEASURE_GROUPS.map((g) => (
+                <optgroup key={g} label={g}>
+                  {MEASURES.filter((m) => m.group === g).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </Hinted>
+        </label>
+        {running ? (
+          <Hinted id="analogs-cancel"><Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => abortRef.current?.abort()} data-testid="analogs-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
+        ) : (
+          <Hinted id="analogs-run"><Button size="sm" className="h-7 text-xs gap-1" disabled={!series?.bars.length || !cfg.conditions.length} onClick={run} data-testid="analogs-run"><Play className="w-3 h-3" /> Run</Button></Hinted>
+        )}
+      </div>
+
+      {series?.error && <div className="text-xs text-rose-400" data-testid="analogs-error">{series.error}</div>}
+      {error && <div className="text-xs text-rose-400" data-testid="analogs-error">{error}</div>}
+
+      <div className="border border-border/30 rounded p-2 bg-card/20" data-testid="analogs-conditions">
+        <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
+          {series?.bars.length ? `Conditions, reading as of ${series.bars[series.bars.length - 1].time}` : "Conditions"}
+        </div>
+        {cfg.conditions.map((c, i) => (
+          <ConditionRow key={c.id} c={c} reading={readings.find((r) => r.id === c.id)} onChange={(n) => setCondition(i, n)} onRemove={() => patch({ conditions: cfg.conditions.filter((_, k) => k !== i) })} />
+        ))}
+        {!cfg.conditions.length && <div className="text-[11px] text-muted-foreground py-1 flex items-center gap-1"><Plus className="w-3 h-3" /> Add an indicator to begin.</div>}
+      </div>
+
+      {running && <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="analogs-running"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Finding past matches and testing them…</div>}
+      {!running && !current && <div className="text-xs text-muted-foreground" data-testid="analogs-idle">{result ? "Settings changed. Press Run for new results." : "Press Run to find past matches."}</div>}
+
+      {current && !running && (
+        <div className="space-y-3" data-testid="analogs-results">
+          <div className="text-[11px] text-muted-foreground">
+            {current.bars.toLocaleString()} bars from {current.from} to {current.asOf}. Returns are from each episode's first bar{cfg.bench ? `, relative to ${cfg.bench}` : ""}. Workbook names use price returns; names from Yahoo include dividends.
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="text-[11px] w-full" data-testid="analogs-table">
+              <thead>
+                <tr className="text-muted-foreground text-left border-b border-border/40">
+                  <th className="py-1 pr-3 font-medium">Median return</th>
+                  <th className="py-1 px-2 text-right font-medium">Days</th>
+                  <th className="py-1 px-2 text-right font-medium">Episodes</th>
+                  {horizons.map((h, i) => (
+                    <th key={h.bars} className="py-1 px-2 text-right font-medium">
+                      <Hinted id="analogs-horizon"><button onClick={() => setHIdx(i)} className={i === hPick ? "text-primary font-semibold" : "hover:text-foreground"} data-testid={`analogs-horizon-${h.label}`}>{h.label}</button></Hinted>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {current.sets.map((s) => (
+                  <tr key={s.key} className={`border-b border-border/10 ${s.kind === "together" ? "font-semibold" : s.kind === "normal" ? "text-muted-foreground" : ""}`} data-testid={`analogs-row-${s.kind}`}>
+                    <td className="py-1 pr-3">{s.label}</td>
+                    <td className="py-1 px-2 text-right font-mono">{s.matchedDays.toLocaleString()}</td>
+                    <td className="py-1 px-2 text-right font-mono">{s.kind === "normal" ? "—" : s.episodes}</td>
+                    {s.rows.map((r) => (
+                      <td key={r.h} className={`py-1 px-2 text-right font-mono ${s.kind === "normal" ? "" : tone(r.median)}`} title={s.kind === "normal" ? undefined : `${r.n} episodes`}>
+                        {pct(r.median)}{s.kind !== "normal" && <span className={`ml-1 text-[9px] ${r.n < THIN_N ? "text-yellow-400" : "text-muted-foreground"}`}>{r.n}</span>}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="text-[10px] text-muted-foreground mt-1">The small number is episodes counted at that horizon. Windows never overlap, so it falls as the horizon lengthens. Yellow means fewer than {THIN_N}.</div>
+          </div>
+
+          <div className="space-y-1" data-testid="analogs-reads">
+            {current.sets.filter((s) => s.kind !== "normal").map((s) => (
+              <div key={s.key} className="text-[11px]"><span className="font-medium">{s.label}.</span> {plainRead(s.rows[hPick], hLabel, normal?.rows[hPick])}</div>
+            ))}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="text-[11px] w-full" data-testid="analogs-detail">
+              <thead>
+                <tr className="text-muted-foreground text-left border-b border-border/40">
+                  <th className="py-1 pr-3 font-medium">At {hLabel}</th>
+                  {["Episodes", "Median", "Mean", "Up %", "vs normal", "Typical worst drop", "Typical best rise", "Random did this well", "After all tests", "Earlier half", "Later half", "Walk-forward"].map((h) => (
+                    <th key={h} className="py-1 px-2 text-right font-medium whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {current.sets.map((s) => {
+                  const r = s.rows[hPick];
+                  if (!r) return null;
+                  return (
+                    <tr key={s.key} className={`border-b border-border/10 font-mono ${s.kind === "normal" ? "text-muted-foreground" : ""}`}>
+                      <td className="py-1 pr-3 font-sans">{s.label}</td>
+                      <td className="py-1 px-2 text-right">{s.kind === "normal" ? "—" : r.n}</td>
+                      <td className={`py-1 px-2 text-right ${tone(r.median)}`}>{pct(r.median)}</td>
+                      <td className={`py-1 px-2 text-right ${tone(r.mean)}`}>{pct(r.mean)}</td>
+                      <td className="py-1 px-2 text-right">{r.hit == null ? "—" : `${r.hit.toFixed(0)}%`}</td>
+                      <td className={`py-1 px-2 text-right ${tone(r.vsNormal)}`}>{pct(r.vsNormal)}</td>
+                      <td className="py-1 px-2 text-right">{pct(r.maxDrop)}</td>
+                      <td className="py-1 px-2 text-right">{pct(r.maxRise)}</td>
+                      <td className="py-1 px-2 text-right">{r.luck == null ? "—" : `${(r.luck * 100).toFixed(1)}%`}</td>
+                      <td className="py-1 px-2 text-right">{r.q == null ? "—" : `${(r.q * 100).toFixed(1)}%`}</td>
+                      <td className="py-1 px-2 text-right">{pct(r.firstHalf)}</td>
+                      <td className="py-1 px-2 text-right">{pct(r.secondHalf)}</td>
+                      <td className="py-1 px-2 text-right">{r.walkTested ? `${r.walkRight} of ${r.walkTested}` : "—"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="text-[10px] text-muted-foreground mt-1">
+              "Random did this well": how often the same number of random dates matched this result. Lower is better. "After all tests" allows for the {current.tests} things checked in this run. Walk-forward: how often the episodes before each one called its direction against normal, using only what was known then. Earlier and later halves are relative to normal.
+            </div>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="border border-border/30 rounded p-2">
+              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider mb-1">Median path after a match</div>
+              <LineChart sets={current.sets} unit={unit} />
+            </div>
+            <div className="border border-border/30 rounded p-2">
+              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider mb-1">{headline?.label ?? ""}: outcomes at {hLabel}</div>
+              <Histogram values={current.returnsByHorizon[hPick] ?? []} />
+              {headline && headline.byYear.length > 0 && (
+                <div className="mt-2" data-testid="analogs-years">
+                  <div className="text-[10px] text-muted-foreground mb-0.5">Episodes by year</div>
+                  <div className="flex flex-wrap gap-1 text-[10px] font-mono">
+                    {headline.byYear.map((y) => <span key={y.year} className="px-1 rounded bg-card border border-border/30">{y.year}: {y.episodes}</span>)}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {current.funnel.length > 1 && (
+            <div data-testid="analogs-funnel">
+              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider mb-1">How the matches narrow</div>
+              <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                {current.funnel.map((f, i) => (
+                  <span key={i} className="inline-flex items-center gap-1">
+                    {i > 0 && <span className="text-muted-foreground">→ and</span>}
+                    {f.label}: <b className="font-mono">{f.episodes}</b> episodes
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Matching dates ({current.episodes.length})</div>
+            <Hinted id="analogs-open-charts"><Button variant="outline" size="sm" className="h-6 text-[10px]" disabled={!current.episodes.length} onClick={openOnCharts} data-testid="analogs-open-charts">Show on Charts</Button></Hinted>
+          </div>
+          {current.episodes.length === 0 ? (
+            <div className="text-xs text-muted-foreground" data-testid="analogs-none">No past date matched all of these. Widen a range or drop a condition.</div>
+          ) : (
+            <TableWindow count={current.episodes.length} rowHeight={22} testId="analogs-episodes">
+              {(w) => (
+                <table className="text-[11px] w-full">
+                  <thead className="sticky top-0 bg-background">
+                    <tr className="text-muted-foreground text-left border-b border-border/40">
+                      <th className="py-1 pr-3 font-medium">Date</th>
+                      <th className="py-1 px-2 text-right font-medium">Days</th>
+                      {current.readings.map((r) => <th key={r.id} className="py-1 px-2 text-right font-medium whitespace-nowrap">{r.name}</th>)}
+                      {horizons.map((h) => <th key={h.bars} className="py-1 px-2 text-right font-medium">{h.label}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {w.on && <SpacerRow height={w.padTop} colSpan={2 + current.readings.length + horizons.length} />}
+                    {current.episodes.slice(w.on ? w.start : 0, w.on ? w.end : undefined).map((e) => (
+                      <tr key={e.date} className="border-b border-border/10 font-mono" style={{ height: 22 }}>
+                        <td className="py-0.5 pr-3">{e.date}</td>
+                        <td className="py-0.5 px-2 text-right">{e.days}</td>
+                        {e.readings.map((v, i) => {
+                          const m = MEASURE_BY_ID.get(cfg.conditions[i]?.measure);
+                          return <td key={i} className="py-0.5 px-2 text-right">{m ? formatReading(m, v) : "—"}</td>;
+                        })}
+                        {e.fwd.map((v, i) => <td key={i} className={`py-0.5 px-2 text-right ${tone(v)} ${e.counted[i] ? "" : "opacity-50"}`}>{pct(v)}</td>)}
+                      </tr>
+                    ))}
+                    {w.on && <SpacerRow height={w.padBottom} colSpan={2 + current.readings.length + horizons.length} />}
+                  </tbody>
+                </table>
+              )}
+            </TableWindow>
+          )}
+          <div className="text-[10px] text-muted-foreground">Faded returns overlap an earlier episode's window, so the statistics leave them out.</div>
+
+          {current.nearMisses.length > 0 && (
+            <div data-testid="analogs-near">
+              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider mb-1">Near misses: matched all but one</div>
+              <TableWindow count={current.nearMisses.length} rowHeight={22}>
+                {(w) => (
+                  <table className="text-[11px] w-full">
+                    <thead className="sticky top-0 bg-background">
+                      <tr className="text-muted-foreground text-left border-b border-border/40">
+                        <th className="py-1 pr-3 font-medium">Date</th>
+                        <th className="py-1 px-2 font-medium">Missed</th>
+                        {horizons.map((h) => <th key={h.bars} className="py-1 px-2 text-right font-medium">{h.label}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {w.on && <SpacerRow height={w.padTop} colSpan={2 + horizons.length} />}
+                      {current.nearMisses.slice(w.on ? w.start : 0, w.on ? w.end : undefined).map((e) => (
+                        <tr key={e.date} className="border-b border-border/10" style={{ height: 22 }}>
+                          <td className="py-0.5 pr-3 font-mono">{e.date}</td>
+                          <td className="py-0.5 px-2">{e.missed}</td>
+                          {e.fwd.map((v, i) => <td key={i} className={`py-0.5 px-2 text-right font-mono ${tone(v)}`}>{pct(v)}</td>)}
+                        </tr>
+                      ))}
+                      {w.on && <SpacerRow height={w.padBottom} colSpan={2 + horizons.length} />}
+                    </tbody>
+                  </table>
+                )}
+              </TableWindow>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+

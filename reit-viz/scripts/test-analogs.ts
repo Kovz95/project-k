@@ -1,0 +1,128 @@
+// Analogs engine (docs/indicator-analogs-plan.md §A7). Run from reit-viz/:
+// npx tsx --tsconfig tsconfig.json scripts/test-analogs.ts
+import {
+  adjustForManyTests, alignSeries, causalPercentile, matchCondition, runAnalogs, spaced, toEpisodes, type AnalogCondition,
+} from "../client/src/lib/analogEngine";
+import { MEASURES, defaultParams } from "../client/src/lib/analogMeasures";
+import type { OhlcBar } from "../client/src/lib/indicators";
+
+let fails = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => {
+  if (!ok) fails++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name} ${detail}`);
+};
+let seed = 11;
+const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+function makeBars(n: number, step: (i: number) => number): OhlcBar[] {
+  const out: OhlcBar[] = [];
+  const d = new Date("2008-01-01T00:00:00Z");
+  let p = 100;
+  for (let i = 0; i < n; i++) {
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+    const prev = p;
+    p *= Math.exp(step(i));
+    const hi = Math.max(prev, p) * (1 + Math.abs(gauss()) * 0.003), lo = Math.min(prev, p) * (1 - Math.abs(gauss()) * 0.003);
+    out.push({ time: d.toISOString().slice(0, 10), open: prev, high: hi, low: lo, close: p });
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
+}
+const cond = (o: Partial<AnalogCondition> & { measure: string }): AnalogCondition => {
+  const m = MEASURES.find((x) => x.id === o.measure)!;
+  return { id: o.measure, params: defaultParams(m), mode: m.mode, width: m.width, direction: "any", ...o };
+};
+
+// Episodes and spacing.
+const mask = Uint8Array.from([0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0]);
+check("gap merges into one episode", JSON.stringify(toEpisodes(mask, 1)) === JSON.stringify([{ start: 1, days: 3 }, { start: 9, days: 1 }]), JSON.stringify(toEpisodes(mask, 1)));
+check("no gap keeps runs apart", toEpisodes(mask, 0).length === 3);
+check("spacing drops overlapping windows", spaced([1, 5, 21, 25, 50], 20).join() === "1,21,50", spaced([1, 5, 21, 25, 50], 20).join());
+
+// Percentile sees only the past.
+const vals = Float64Array.from({ length: 200 }, (_, i) => Math.sin(i / 7) + i / 100);
+const full = causalPercentile(vals);
+const cut = causalPercentile(vals.slice(0, 120));
+check("percentile is causal", full[119] === cut[119], `${full[119]} = ${cut[119]}`);
+check("percentile waits for history", Number.isNaN(full[10]) && Number.isFinite(full[70]));
+
+// Today isn't its own match; modes.
+const v = Float64Array.from([10, 20, 30, 30, 50, 30]);
+const m1 = matchCondition(v, { id: "a", measure: "x", params: {}, mode: "near", width: 1, direction: "any" }, 5);
+check("near finds the past, not today", Array.from(m1.mask).join("") === "001100", Array.from(m1.mask).join(""));
+const m2 = matchCondition(v, { id: "a", measure: "x", params: {}, mode: "range", width: 0, lo: 15, hi: 35, direction: "any" }, 5);
+check("range", Array.from(m2.mask).join("") === "011100", Array.from(m2.mask).join(""));
+const m3 = matchCondition(Float64Array.from([1.004, 1.2, 1.001]), { id: "a", measure: "x", params: {}, mode: "exact", width: 0, direction: "any" }, 2, 2);
+check("exact uses display precision", m3.mask[0] === 1 && m3.mask[1] === 0);
+const rising = Float64Array.from([0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0, 3, 3]);
+const up = matchCondition(rising, { id: "a", measure: "x", params: {}, mode: "near", width: 0.5, direction: "rising" }, 14);
+const down = matchCondition(rising, { id: "a", measure: "x", params: {}, mode: "near", width: 0.5, direction: "falling" }, 14);
+check("rising skips falling bars", up.mask.reduce((a, b) => a + b, 0) === 0, Array.from(up.mask).join(""));
+check("falling finds them", down.mask[9] === 1 && down.mask[13] === 1, Array.from(down.mask).join(""));
+check("many-tests correction", adjustForManyTests([0.01, 0.04, 0.03]).map((x) => x.toFixed(2)).join() === "0.03,0.04,0.04", adjustForManyTests([0.01, 0.04, 0.03]).join());
+
+// Every measure gives a usable series, and later bars never change an earlier reading.
+const bars = makeBars(1800, () => 0.0003 + gauss() * 0.012);
+const times = bars.map((b) => b.time);
+const cutAt = 1400;
+let sane = 0, causal = 0;
+const badSane: string[] = [], leaks: string[] = [];
+for (const m of MEASURES) {
+  const p = defaultParams(m);
+  const a = alignSeries(times, m.series(bars, p));
+  const short = bars.slice(0, cutAt);
+  const b = alignSeries(short.map((x) => x.time), m.series(short, p));
+  if (Number.isFinite(a[bars.length - 1])) sane++; else badSane.push(m.id);
+  let same = true;
+  for (let i = cutAt - 40; i < cutAt; i++) if (Number.isFinite(a[i]) !== Number.isFinite(b[i]) || (Number.isFinite(a[i]) && Math.abs(a[i] - b[i]) > 1e-6 * (1 + Math.abs(a[i])))) same = false;
+  if (same) causal++; else leaks.push(m.id);
+}
+check(`all ${MEASURES.length} measures read`, sane === MEASURES.length, badSane.join(" "));
+check(`no measure looks ahead`, causal === MEASURES.length, leaks.join(" "));
+
+// Known answer: after a low RSI, a planted +4% over 20 bars.
+const steps = Array.from({ length: 3000 }, () => gauss() * 0.01);
+for (let i = 200; i < 2980; i += 150) {
+  for (let k = 0; k < 3; k++) steps[i + k] = -0.04;
+  for (let k = 3; k < 30; k++) steps[i + k] = 0.006 + gauss() * 0.002;
+}
+for (let k = 0; k < 3; k++) steps[2997 + k] = -0.04;
+const planted = makeBars(3000, (i) => steps[i]);
+const prices = planted.map((b) => b.close);
+const res = runAnalogs({ bars: planted, prices, conditions: [cond({ measure: "rsi", mode: "range", lo: 0, hi: 30 })], horizons: [20], trials: 500 });
+const row = res.sets[0].rows[0];
+check("finds the planted pattern", row.n >= 10 && (row.vsNormal ?? 0) > 1, `n ${row.n}, vs normal ${row.vsNormal?.toFixed(2)}`);
+check("luck test flags a real pattern", (row.luck ?? 1) < 0.05, row.luck);
+
+// The luck test must run however tightly the episodes pack together.
+const dense = makeBars(1600, () => gauss() * 0.012);
+const wide = runAnalogs({ bars: dense, prices: dense.map((b) => b.close), conditions: [cond({ measure: "rsi", mode: "range", lo: 45, hi: 60 })], horizons: [63], mergeGap: 0, trials: 200 });
+check("luck runs on a tightly packed set", wide.sets[0].rows[0].n >= 20 && wide.sets[0].rows[0].luck != null, `n ${wide.sets[0].rows[0].n}, luck ${wide.sets[0].rows[0].luck}`);
+
+// No edge: random walk. The luck test shouldn't often claim one.
+let claims = 0, runs = 0;
+for (let k = 0; k < 20; k++) {
+  const w = makeBars(2500, () => gauss() * 0.012);
+  const x = runAnalogs({ bars: w, prices: w.map((b) => b.close), conditions: [cond({ measure: "rsi" })], horizons: [20], trials: 300 });
+  const c = x.sets[0].rows[0];
+  if (c.luck != null) { runs++; if (c.luck < 0.05) claims++; }
+}
+check("random walks rarely look real", claims <= Math.ceil(runs * 0.2), `${claims} of ${runs}`);
+
+// Combination and each alone.
+const three = runAnalogs({ bars, prices: bars.map((b) => b.close), conditions: [cond({ measure: "rsi" }), cond({ measure: "madist" }), cond({ measure: "zscore" })], horizons: [5, 21, 63], trials: 100 });
+check("together, each alone, and normal", three.sets.map((s) => s.kind).join() === "together,alone,alone,alone,normal", three.sets.map((s) => s.kind).join());
+const tog = three.sets[0], alone = three.sets.slice(1, 4);
+check("together can't exceed any one alone", alone.every((s) => tog.matchedDays <= s.matchedDays), `${tog.matchedDays} vs ${alone.map((s) => s.matchedDays).join("/")}`);
+check("n falls as the horizon lengthens", alone[0].rows[0].n >= alone[0].rows[2].n, alone[0].rows.map((x) => x.n).join("/"));
+check("funnel only narrows", three.funnel.every((f, i) => !i || f.days <= three.funnel[i - 1].days), three.funnel.map((f) => f.days).join(">"));
+check("today never matches", !three.episodes.some((e) => e.date === three.asOf));
+check("unfinished horizons are out", three.sets[1].rows.every((x) => x.n + x.open <= three.sets[1].episodes));
+
+// Relative returns.
+const flat = bars.map((b) => b.close);
+const rel = runAnalogs({ bars, prices: flat, bench: flat, conditions: [cond({ measure: "rsi" })], horizons: [21], trials: 0 });
+check("vs itself is zero", Math.abs(rel.sets[0].rows[0].mean ?? 1) < 1e-9, rel.sets[0].rows[0].mean);
+
+console.log(fails ? `\n${fails} FAILED` : "\nall passed");
+process.exit(fails ? 1 : 0);
