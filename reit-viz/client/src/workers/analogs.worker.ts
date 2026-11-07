@@ -41,7 +41,7 @@ self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg) return;
   try {
-    const result = msg.type === "pool" ? await runPool(msg) : msg.type === "read" ? readToday(msg.bars, msg.conditions) : runAnalogs(msg.payload);
+    const result = msg.type === "pool" ? await runPool(msg) : msg.type === "read" ? readToday(msg.bars, msg.conditions, msg.extra) : runAnalogs(msg.payload);
     (self as any).postMessage({ type: "result", result });
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });

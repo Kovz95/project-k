@@ -38,6 +38,7 @@ const SCREEN_LABEL: Record<string, string> = {
   "mtf-setups": "MTF Setups",
   "stock-screener": "Stock Screener",
   "signal-scanner": "Signal Scanner",
+  "analogs": "Analogs",
   "earnings-reaction": "Earnings Reaction",
   "pair-screener": "Pair Screener",
   "gap-fill": "Gap Fill",

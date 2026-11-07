@@ -7,7 +7,7 @@
 //  - the luck test shifts every name's episodes by the same number of bars, so
 //    the random version keeps the same clustering across names and through time.
 import type { OhlcBar } from "@/lib/indicators";
-import { MEASURE_BY_ID, type ParamValue } from "@/lib/analogMeasures";
+import { MEASURE_BY_ID, carryOnto, type ParamValue } from "@/lib/analogMeasures";
 import {
   adjustForManyTests, alignSeries, causalPercentile, spaced, toEpisodes, type AnalogCondition, type Reading,
 } from "@/lib/analogEngine";
@@ -19,6 +19,8 @@ export interface PoolBand {
   lo: number | null;
   hi: number | null;
   direction: AnalogCondition["direction"];
+  /** Macro readings, shared by every name. */
+  extra?: { time: string; value: number }[];
 }
 
 export interface PoolName { label: string; bars: OhlcBar[]; prices: number[] }
@@ -68,13 +70,14 @@ const SLOPE_BARS = 5;
 const MIN_BARS = 250;
 
 /** The anchor stock's bands, fixed, so every peer faces the same test. */
-export function bandsFrom(conditions: AnalogCondition[], readings: Reading[]): PoolBand[] {
-  return conditions.map((c) => {
+export function bandsFrom(conditions: AnalogCondition[], readings: Reading[], extra?: Record<string, { time: string; value: number }[]>, keepMetrics = false): PoolBand[] {
+  return conditions.filter((c) => keepMetrics || MEASURE_BY_ID.get(c.measure)?.external !== "metric").map((c) => {
     const r = readings.find((x) => x.id === c.id);
     const m = MEASURE_BY_ID.get(c.measure);
     return {
       measure: c.measure, params: c.params, direction: c.direction, lo: r?.lo ?? null, hi: r?.hi ?? null,
       kind: m?.kind === "state" ? "state" : r?.inPercentile ? "percentile" : "value",
+      extra: m?.external === "macro" ? extra?.[c.id] : undefined,
     };
   });
 }
@@ -96,6 +99,15 @@ function bandHits(values: Float64Array, b: PoolBand): Uint8Array {
   return out;
 }
 
+/** Is the last bar inside every band? For a saved setup's nightly check. */
+export function setupToday(bars: OhlcBar[], bands: PoolBand[]): { inNow: boolean; date: string; readings: (number | null)[] } {
+  const times = bars.map((b) => String(b.time));
+  const last = times.length - 1;
+  const values = bands.map((b) => alignSeries(times, b.extra ?? MEASURE_BY_ID.get(b.measure)!.series(bars, b.params)));
+  const inNow = bands.length > 0 && bands.every((b, i) => bandHits(values[i], b)[last] === 1);
+  return { inNow, date: times[last] ?? "", readings: values.map((v) => (Number.isFinite(v[last]) ? v[last] : null)) };
+}
+
 const avg = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
 function medianOf(a: number[]): number | null {
   if (!a.length) return null;
@@ -109,7 +121,7 @@ export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[
   if (n < MIN_BARS) return null;
   const today = n - 1;
   const times = bars.map((b) => String(b.time));
-  const series = bands.map((b) => alignSeries(times, MEASURE_BY_ID.get(b.measure)!.series(bars, b.params)));
+  const series = bands.map((b) => alignSeries(times, b.extra ? carryOnto(times, b.extra, 0, 10) : MEASURE_BY_ID.get(b.measure)!.series(bars, b.params)));
   const hits = bands.map((b, i) => bandHits(series[i], b));
   const mask = new Uint8Array(n);
   for (let i = 0; i < today; i++) mask[i] = hits.every((h) => h[i]) ? 1 : 0;

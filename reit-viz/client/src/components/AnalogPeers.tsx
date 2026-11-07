@@ -26,12 +26,13 @@ function peerRead(r: PoolResult["rows"][number], label: string): string {
 }
 
 export function AnalogPeers({
-  ticker, tickers, conditions, readings, freq, asOf, horizons, hPick, savedScope, onScopeChange,
+  ticker, tickers, conditions, readings, extra, freq, asOf, horizons, hPick, savedScope, onScopeChange,
 }: {
   ticker: string;
   tickers: TickerMeta[];
   conditions: AnalogCondition[];
   readings: Reading[];
+  extra?: Record<string, { time: string; value: number }[]>;
   freq: string;
   asOf: string;
   horizons: { bars: number; label: string }[];
@@ -56,8 +57,9 @@ export function AnalogPeers({
   const anchor = useMemo(() => tickers.find((t) => t.ticker === ticker), [tickers, ticker]);
   const peers = useMemo(() => group.members.filter((m) => scopeLabel(m).toUpperCase() !== ticker.toUpperCase() && String(m.ticker).toUpperCase() !== ticker.toUpperCase()), [group.members, ticker]);
   const filtered = Object.values(group.filters).some((s) => s && s.size > 0) || group.manual.size > 0;
-  const bands = useMemo(() => bandsFrom(conditions, readings), [conditions, readings]);
-  const key = JSON.stringify([bands, freq, asOf, peers.map((p) => p.ticker)]);
+  const bands = useMemo(() => bandsFrom(conditions, readings, extra), [conditions, readings, extra]);
+  const left = conditions.length - bands.length;
+  const key = JSON.stringify([bands.map(({ extra: _e, ...b }) => b), freq, asOf, peers.map((p) => p.ticker)]);
   const ready = readings.length === conditions.length && conditions.length > 0 && readings.every((r) => r.today != null);
 
   const useOwnGroup = () => {
@@ -103,9 +105,10 @@ export function AnalogPeers({
         {running ? (
           <Hinted id="analogs-peers-cancel"><Button variant="outline" size="sm" className="h-6 text-[10px] gap-1" onClick={() => abortRef.current?.abort()} data-testid="analogs-peers-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (
-          <Hinted id="analogs-peers-run"><Button size="sm" className="h-6 text-[10px] gap-1" disabled={!filtered || peers.length < 2 || !ready} onClick={run} data-testid="analogs-peers-run"><Play className="w-3 h-3" /> Run {peers.length.toLocaleString()} peers</Button></Hinted>
+          <Hinted id="analogs-peers-run"><Button size="sm" className="h-6 text-[10px] gap-1" disabled={!filtered || peers.length < 2 || !ready || !bands.length} onClick={run} data-testid="analogs-peers-run"><Play className="w-3 h-3" /> Run {peers.length.toLocaleString()} peers</Button></Hinted>
         )}
         {!filtered && <span className="text-[10px] text-muted-foreground">Pick a group first.</span>}
+        {left > 0 && <span className="text-[10px] text-yellow-400" data-testid="analogs-peers-left-out">{left} workbook metric{left === 1 ? " isn't" : "s aren't"} part of a peer run, because peers may not have {left === 1 ? "it" : "them"}.</span>}
         {running && <span className="text-[10px] text-muted-foreground inline-flex items-center gap-1" data-testid="analogs-peers-running"><Loader2 className="w-3 h-3 animate-spin" />{progress ? `${progress.done} of ${progress.total} names` : "Starting…"}</span>}
       </div>
       {error && <div className="text-[11px] text-rose-400" data-testid="analogs-peers-error">{error}</div>}

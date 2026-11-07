@@ -64,6 +64,28 @@ const fmt = (v: number | null | undefined, digits = 2) => (v == null || !Number.
 // A hit = a FRESH inflection (within freshBars) on the scan's best config.
 // Identity ignores which config won (auto mode can switch configs between
 // runs): ticker + event kind + direction + event date.
+// ── Analogs (/analogs) — a saved setup's fixed ranges, checked on the last bar.
+// Fires when the stock is back in the setup; lib/analogPool does the matching.
+const analogSetup: Adapter = async (spec) => {
+  const { setupToday } = await import("@/lib/analogPool");
+  const { loadExternal } = await import("@/lib/analogExternal");
+  const { fetchTickerOHLCV } = await import("@/lib/fetchTickerOHLCV");
+  const { MEASURE_BY_ID, formatReading, measureName } = await import("@/lib/analogMeasures");
+  const hits: AlertHit[] = [];
+  for (const ticker of await resolveTargets(spec.tickers, spec.universe)) {
+    const o = await fetchTickerOHLCV(ticker);
+    if (!o.dates.length) { noteSkipped(ticker); continue; }
+    const bars = o.dates.map((time, i) => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] }));
+    const bands = [];
+    for (const b of spec.bands) bands.push({ ...b, extra: await loadExternal(b.measure, b.params, ticker, o.dates) });
+    const now = setupToday(bars, bands);
+    if (!now.inNow) continue;
+    const parts = bands.map((b, i) => { const m = MEASURE_BY_ID.get(b.measure)!; return `${measureName(m, b.params)} ${formatReading(m, now.readings[i])}`; });
+    hits.push({ key: `${ticker}|${spec.setup ?? "setup"}`, subject: ticker, label: `Back in setup · ${spec.setup ?? "Analogs"}`, date: now.date, detail: parts.join(" · ") });
+  }
+  return hits;
+};
+
 const maSlope: Adapter = async (spec) => {
   const { runUniverseScan } = await import("@/lib/maSlopeSweep");
   const tickers = await resolveTargets(spec.targets, spec.universe);
@@ -1445,6 +1467,7 @@ export const ADAPTERS: Record<string, Adapter> = {
   "gap-fill": gapFill,
   "pair-screener": pairScreener,
   "signal-scanner": signalScanner,
+  "analogs": analogSetup,
   "stock-screener": stockScreener,
   "mtf-setups": mtfSetups,
   "seasonal-upcoming": seasonalUpcoming,

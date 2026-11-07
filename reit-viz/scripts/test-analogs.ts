@@ -3,8 +3,8 @@
 import {
   adjustForManyTests, alignSeries, causalPercentile, matchCondition, runAnalogs, spaced, toEpisodes, type AnalogCondition,
 } from "../client/src/lib/analogEngine";
-import { MEASURES, defaultParams } from "../client/src/lib/analogMeasures";
-import { analyzeName, makeShifts, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
+import { MEASURES, carryOnto, changeOver, defaultParams, publicationLagDays } from "../client/src/lib/analogMeasures";
+import { analyzeName, makeShifts, setupToday, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
 import type { OhlcBar } from "../client/src/lib/indicators";
 
 let fails = 0;
@@ -68,7 +68,8 @@ const times = bars.map((b) => b.time);
 const cutAt = 1400;
 let sane = 0, causal = 0;
 const badSane: string[] = [], leaks: string[] = [];
-for (const m of MEASURES) {
+const technical = MEASURES.filter((m) => !m.external);
+for (const m of technical) {
   const p = defaultParams(m);
   const a = alignSeries(times, m.series(bars, p));
   const short = bars.slice(0, cutAt);
@@ -78,8 +79,8 @@ for (const m of MEASURES) {
   for (let i = cutAt - 40; i < cutAt; i++) if (Number.isFinite(a[i]) !== Number.isFinite(b[i]) || (Number.isFinite(a[i]) && Math.abs(a[i] - b[i]) > 1e-6 * (1 + Math.abs(a[i])))) same = false;
   if (same) causal++; else leaks.push(m.id);
 }
-check(`all ${MEASURES.length} measures read`, sane === MEASURES.length, badSane.join(" "));
-check(`no measure looks ahead`, causal === MEASURES.length, leaks.join(" "));
+check(`all ${technical.length} measures read`, sane === technical.length, badSane.join(" "));
+check(`no measure looks ahead`, causal === technical.length, leaks.join(" "));
 
 // Known answer: after a low RSI, a planted +4% over 20 bars.
 const steps = Array.from({ length: 3000 }, () => gauss() * 0.01);
@@ -119,6 +120,28 @@ check("n falls as the horizon lengthens", alone[0].rows[0].n >= alone[0].rows[2]
 check("funnel only narrows", three.funnel.every((f, i) => !i || f.days <= three.funnel[i - 1].days), three.funnel.map((f) => f.days).join(">"));
 check("today never matches", !three.episodes.some((e) => e.date === three.asOf));
 check("unfinished horizons are out", three.sets[1].rows.every((x) => x.n + x.open <= three.sets[1].episodes));
+
+// Outside readings: known only once public, and never older than allowed.
+const carried = carryOnto(["2026-01-30", "2026-02-10", "2026-02-20", "2026-09-01"], [{ time: "2026-01-01", value: 5 }], 45, 100);
+check("a monthly figure isn't known until it's public", carried.map((p) => p.time).join() === "2026-02-20", carried.map((p) => p.time).join());
+check("publication lags", publicationLagDays("M") === 45 && publicationLagDays("D") === 1 && publicationLagDays("Q") === 100);
+check("change over bars", changeOver([{ time: "a", value: 1 }, { time: "b", value: 2 }, { time: "c", value: 4 }], 2)[0].value === 3);
+const ext = bars.map((b, i) => ({ time: b.time, value: Math.sin(i / 40) * 2 + 3 }));
+const macroCond = cond({ measure: "macro", params: { series: "X", change: 0 }, mode: "near", width: 0.2 });
+const mx = runAnalogs({ bars, prices: bars.map((b) => b.close), conditions: [macroCond, cond({ measure: "rsi" })], extra: { [macroCond.id]: ext }, horizons: [21], trials: 50 });
+check("macro joins the combination", mx.sets.map((s) => s.kind).join() === "together,alone,alone,normal" && mx.readings[0].today != null, mx.readings[0].name);
+const noExtra = runAnalogs({ bars, prices: bars.map((b) => b.close), conditions: [macroCond], horizons: [21], trials: 0 });
+check("no outside data is reported, not guessed", noExtra.readings[0].error === "No reading on the last bar");
+
+// A saved setup, checked on the last bar.
+const lastBars = bars;
+const rsiNow = alignSeries(times, MEASURES.find((m) => m.id === "rsi")!.series(lastBars, { period: 14 }));
+const nowV = rsiNow[rsiNow.length - 1];
+const inBand: PoolBand = { measure: "rsi", params: { period: 14 }, kind: "value", lo: nowV - 1, hi: nowV + 1, direction: "any" };
+const outBand: PoolBand = { ...inBand, lo: nowV + 5, hi: nowV + 9 };
+check("setup fires inside its range", setupToday(lastBars, [inBand]).inNow);
+check("setup stays quiet outside it", !setupToday(lastBars, [outBand]).inNow);
+check("every band must hold", !setupToday(lastBars, [inBand, outBand]).inNow);
 
 // Relative returns.
 const flat = bars.map((b) => b.close);

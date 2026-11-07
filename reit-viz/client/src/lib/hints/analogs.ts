@@ -10,6 +10,9 @@ export const HINT_PAGE: HintPageSpec = {
 };
 
 export const ANALOGS_HINTS: HintCatalog = {
+  "analogs-pair": {
+    does: "Enter a second stock to run everything on the ratio, so returns are the first stock against the second.",
+  },
   "analogs-freq": { does: "Bar size for the indicators and returns. Weekly and monthly use completed bars." },
   "analogs-asof": {
     does: "Pretend it's this date: readings are taken then, and nothing later is used.",
@@ -18,12 +21,20 @@ export const ANALOGS_HINTS: HintCatalog = {
   "analogs-bench": {
     does: "Measure returns relative to this symbol, such as SPY or VNQ. Blank shows plain returns.",
   },
-  "analogs-add": { does: "Add an indicator. Each one is matched on its own and as part of the combination." },
+  "analogs-add": {
+    does: "Add an indicator, a macro series or a workbook metric. Each one is matched on its own and as part of the combination.",
+    note: "Macro figures count only from the date they would have been public.",
+  },
   "analogs-run": { does: "Find past matches and test them." },
   "analogs-cancel": { does: "Stop this run." },
   "analogs-horizon": { does: "Show the plain-English reading, detail table and outcome chart at this horizon." },
   "analogs-open-charts": { does: "Open this stock on Charts with every matching date marked." },
   "analogs-cond-param": { does: "This indicator's setting. Today's reading updates as you change it." },
+  "analogs-cond-macro": { does: "Which macro series to match, such as the 10-year yield or VIX." },
+  "analogs-cond-metric": {
+    does: "Which workbook metric to match: valuation, estimates, short interest, ratings and so on.",
+    note: "Only the stock itself has these, so a peer run leaves this out.",
+  },
   "analogs-cond-mode": {
     does: "How close a past date must be to count.",
     note: "Exact rarely matches, because indicators are seldom identical twice. Percentile compares each date with its own earlier history.",

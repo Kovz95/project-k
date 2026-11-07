@@ -14,6 +14,12 @@ import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { AnalogPeers } from "@/components/AnalogPeers";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { fetchMacroCatalog, type MacroSeriesMeta } from "@/lib/macroStatic";
+import { loadExternal } from "@/lib/analogExternal";
+import { bandsFrom } from "@/lib/analogPool";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { getMetricSeries } from "@/lib/dataService";
+import MetricPicker from "@/components/MetricPicker";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import { usePersistedState } from "@/lib/persistedState";
@@ -48,6 +54,8 @@ interface Config {
   freq: Freq;
   asOf: string;
   bench: string;
+  /** Second leg: the run is on the ticker ÷ this ratio. */
+  pairB?: string;
   conditions: AnalogCondition[];
   peerScope?: unknown;
 }
@@ -153,7 +161,7 @@ function Histogram({ values }: { values: number[] }) {
   );
 }
 
-function ConditionRow({ c, reading, onChange, onRemove }: { c: AnalogCondition; reading?: Reading; onChange: (next: AnalogCondition) => void; onRemove: () => void }) {
+function ConditionRow({ c, reading, ticker, macro, onChange, onRemove }: { c: AnalogCondition; reading?: Reading; ticker: string; macro: MacroSeriesMeta[]; onChange: (next: AnalogCondition) => void; onRemove: () => void }) {
   const m = MEASURE_BY_ID.get(c.measure);
   if (!m) return null;
   const inputCls = "h-6 text-[11px] font-mono px-1";
@@ -165,7 +173,19 @@ function ConditionRow({ c, reading, onChange, onRemove }: { c: AnalogCondition; 
       {m.params.map((p) => (
         <label key={p.key} className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
           {p.label}
-          {p.options ? (
+          {p.dynamic === "macro" ? (
+            <Hinted id="analogs-cond-param">
+              <select value={String(c.params[p.key] ?? p.def)} onChange={(e) => onChange({ ...c, params: { ...c.params, [p.key]: e.target.value } })} className="h-6 max-w-[240px] bg-background border border-border rounded text-[11px]" data-testid="analogs-cond-macro">
+                {[...new Set(macro.map((s) => s.category))].map((cat) => (
+                  <optgroup key={cat} label={cat}>
+                    {macro.filter((s) => s.category === cat).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </Hinted>
+          ) : p.dynamic === "metric" ? (
+            <MetricPicker value={String(c.params[p.key] ?? p.def)} onChange={(v: string) => onChange({ ...c, params: { ...c.params, [p.key]: v } })} symbols={[ticker]} testId="analogs-cond-metric" triggerClassName="h-6 min-w-[180px] font-mono text-[11px]" panelClassName="w-[440px]" />
+          ) : p.options ? (
             <Hinted id="analogs-cond-param">
               <select value={String(c.params[p.key] ?? p.def)} onChange={(e) => onChange({ ...c, params: { ...c.params, [p.key]: e.target.value } })} className="h-6 bg-background border border-border rounded text-[11px] font-mono" data-testid={`analogs-cond-param-${p.key}`}>
                 {p.options.map((o) => <option key={o} value={o}>{o}</option>)}
@@ -223,6 +243,9 @@ export default function Analogs() {
 
   const [series, setSeries] = useState<{ key: string; bars: OhlcBar[]; prices: number[]; error?: string } | null>(null);
   const [readings, setReadings] = useState<Reading[]>([]);
+  const [macro, setMacro] = useState<MacroSeriesMeta[]>([]);
+  useEffect(() => { fetchMacroCatalog().then(setMacro).catch(() => {}); }, []);
+  const [extra, setExtra] = useState<Record<string, { time: string; value: number }[]>>({});
   const [result, setResult] = useState<AnalogResult | null>(null);
   const [ranKey, setRanKey] = useState("");
   const [running, setRunning] = useState(false);
@@ -232,7 +255,8 @@ export default function Analogs() {
 
   const horizons = HORIZONS[cfg.freq];
   const hPick = Math.min(hIdx, horizons.length - 1);
-  const dataKey = `${cfg.ticker}|${cfg.freq}|${cfg.asOf}`;
+  const pairB = (cfg.pairB ?? "").trim();
+  const dataKey = `${cfg.ticker}|${pairB}|${cfg.freq}|${cfg.asOf}`;
   const runKey = JSON.stringify([dataKey, cfg.bench, cfg.conditions]);
 
   // Bars for this stock, cut at the as-of date so nothing later is visible.
@@ -240,27 +264,61 @@ export default function Analogs() {
     let live = true;
     if (!cfg.ticker) return;
     setSeries(null);
-    fetchTickerOHLCV(cfg.ticker).then((o) => {
-      if (!live) return;
-      if (!o.dates.length) { setSeries({ key: dataKey, bars: [], prices: [], error: `No prices for ${cfg.ticker}.` }); return; }
-      const keep = o.dates.filter((d) => !cfg.asOf || d <= cfg.asOf).length;
-      const daily: OhlcBar[] = o.dates.slice(0, keep).map((time, i) => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] }));
+    const load = async () => {
+      const o = await fetchTickerOHLCV(cfg.ticker);
+      if (!o.dates.length) return { key: dataKey, bars: [], prices: [], error: `No prices for ${cfg.ticker}.` };
+      let dates = o.dates, opens = o.opens, highs = o.highs, lows = o.lows, closes = o.closes, adj = o.adjCloses;
+      if (pairB) {
+        const b = await fetchTickerOHLCV(pairB);
+        if (!b.dates.length) return { key: dataKey, bars: [], prices: [], error: `No prices for ${pairB}.` };
+        const at = new Map(b.dates.map((d, i) => [d, i] as const));
+        const keepIdx = o.dates.map((d, i) => (at.has(d) && b.closes[at.get(d)!] > 0 && b.adjCloses[at.get(d)!] > 0 ? i : -1)).filter((i) => i >= 0);
+        dates = keepIdx.map((i) => o.dates[i]);
+        // A ratio has one value per day, so high and low are that value.
+        closes = keepIdx.map((i) => o.closes[i] / b.closes[at.get(o.dates[i])!]);
+        adj = keepIdx.map((i) => o.adjCloses[i] / b.adjCloses[at.get(o.dates[i])!]);
+        opens = closes; highs = closes; lows = closes;
+      }
+      const keep = dates.filter((d) => !cfg.asOf || d <= cfg.asOf).length;
+      const daily: OhlcBar[] = dates.slice(0, keep).map((time, i) => ({ time, open: opens[i], high: highs[i], low: lows[i], close: closes[i] }));
       const bars = cfg.freq === "daily" ? daily : downsampleOhlc(daily, cfg.freq);
-      setSeries({ key: dataKey, bars, prices: pricesFor(bars, o.dates.slice(0, keep), o.adjCloses.slice(0, keep), cfg.freq) });
-    }).catch((e) => { if (live) setSeries({ key: dataKey, bars: [], prices: [], error: e?.message ?? "Couldn't load prices." }); });
+      return { key: dataKey, bars, prices: pricesFor(bars, dates.slice(0, keep), adj.slice(0, keep), cfg.freq) };
+    };
+    load().then((s) => { if (live) setSeries(s); }).catch((e) => { if (live) setSeries({ key: dataKey, bars: [], prices: [], error: e?.message ?? "Couldn't load prices." }); });
     return () => { live = false; };
   }, [dataKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Macro and metric readings, carried onto the bars. Each counts only from the
+  // date it would have been public.
+  const externalKey = JSON.stringify(cfg.conditions.filter((c) => MEASURE_BY_ID.get(c.measure)?.external).map((c) => [c.id, c.measure, c.params]));
+  useEffect(() => {
+    let live = true;
+    if (!series?.bars.length) return;
+    const times = series.bars.map((b) => String(b.time));
+    (async () => {
+      const next: Record<string, { time: string; value: number }[]> = {};
+      for (const c of cfg.conditions) {
+        if (!MEASURE_BY_ID.get(c.measure)?.external) continue;
+        try {
+          const points = await loadExternal(c.measure, c.params, cfg.ticker, times);
+          if (points) next[c.id] = points;
+        } catch { /* the row shows no reading */ }
+      }
+      if (live) setExtra(next);
+    })();
+    return () => { live = false; };
+  }, [series, externalKey, cfg.ticker]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Today's readings, so each row shows its value and the band it will match.
   useEffect(() => {
     if (!series?.bars.length || !cfg.conditions.length) { setReadings([]); return; }
     const ctl = new AbortController();
     const t = setTimeout(() => {
-      withWorker<Reading[]>({ type: "read", bars: series.bars, conditions: cfg.conditions }, () => readToday(series.bars, cfg.conditions), ctl.signal)
+      withWorker<Reading[]>({ type: "read", bars: series.bars, conditions: cfg.conditions, extra }, () => readToday(series.bars, cfg.conditions, extra), ctl.signal)
         .then(setReadings).catch(() => {});
     }, 250);
     return () => { clearTimeout(t); ctl.abort(); };
-  }, [series, cfg.conditions]);
+  }, [series, cfg.conditions, extra]);
 
   const run = useCallback(async () => {
     if (!series?.bars.length || !cfg.conditions.length) return;
@@ -275,7 +333,7 @@ export default function Analogs() {
         if (!b.dates.length) throw new Error(`No prices for benchmark ${cfg.bench}.`);
         bench = benchOn(series.bars, b.dates, b.adjCloses);
       }
-      const payload: AnalogRequest = { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, horizons: horizons.map((h) => h.bars), trials: 1000 };
+      const payload: AnalogRequest = { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, extra, horizons: horizons.map((h) => h.bars), trials: 1000 };
       const out = await withWorker<AnalogResult>({ type: "run", payload }, () => runAnalogs(payload), ctl.signal);
       setResult(out);
       setRanKey(runKey);
@@ -285,7 +343,7 @@ export default function Analogs() {
       setRunning(false);
       abortRef.current = null;
     }
-  }, [series, cfg.conditions, cfg.bench, horizons, runKey]);
+  }, [series, cfg.conditions, cfg.bench, horizons, runKey, extra]);
 
   const addMeasure = (id: string) => {
     const m = MEASURE_BY_ID.get(id);
@@ -316,7 +374,25 @@ export default function Analogs() {
         <h1 className="text-sm font-semibold">Analogs</h1>
         <span className="text-[11px] text-muted-foreground">When this stock last looked like this, what happened next?</span>
         <HintExplainer id="analogs-how" />
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          <AlertMeButton
+            screenId="analogs"
+            route="/analogs"
+            presetKey="reit-viz:analogs:presets"
+            defaultName={`Analogs · ${cfg.ticker} · ${cfg.conditions.length} conditions`}
+            getSpec={() => {
+              if (pairB) return { error: "Alerts work on a single stock, not a pair." };
+              if (cfg.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
+              if (!cfg.conditions.length || readings.length !== cfg.conditions.length) return { error: "Add conditions and wait for today's readings." };
+              const names = readings.map((r) => r.name).join(", ");
+              return {
+                spec: { tickers: [cfg.ticker], bands: bandsFrom(cfg.conditions, readings, undefined, true), setup: names },
+                summary: `Every night: report ${cfg.ticker} when it's back inside these ranges together: ${names}. The ranges stay as they are now.`,
+              };
+            }}
+            getConfig={() => cfg}
+            testIdPrefix="analogs-alert"
+          />
           <PagePresets
             storageKey="reit-viz:analogs:presets"
             label="Saved setups"
@@ -329,6 +405,12 @@ export default function Analogs() {
 
       <div className="flex items-end gap-3 flex-wrap">
         <div className="w-72 flex-shrink-0"><UnifiedTickerPicker tickers={tickers} value={cfg.ticker} onChange={(t: string) => patch({ ticker: t })} label="Stock" testId="analogs-ticker" /></div>
+        <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
+          Ratio to (pair)
+          <Hinted id="analogs-pair">
+            <Input value={cfg.pairB ?? ""} onChange={(e) => patch({ pairB: e.target.value.toUpperCase().trim() })} placeholder="None, or O…" className="h-7 w-24 text-[11px] font-mono" data-testid="analogs-pair" />
+          </Hinted>
+        </label>
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Bars
           <Hinted id="analogs-freq">
@@ -375,15 +457,18 @@ export default function Analogs() {
           {series?.bars.length ? `Conditions, reading as of ${series.bars[series.bars.length - 1].time}` : "Conditions"}
         </div>
         {cfg.conditions.map((c, i) => (
-          <ConditionRow key={c.id} c={c} reading={readings.find((r) => r.id === c.id)} onChange={(n) => setCondition(i, n)} onRemove={() => patch({ conditions: cfg.conditions.filter((_, k) => k !== i) })} />
+          <ConditionRow key={c.id} c={c} reading={readings.find((r) => r.id === c.id)} ticker={cfg.ticker} macro={macro} onChange={(n) => setCondition(i, n)} onRemove={() => patch({ conditions: cfg.conditions.filter((_, k) => k !== i) })} />
         ))}
         {!cfg.conditions.length && <div className="text-[11px] text-muted-foreground py-1 flex items-center gap-1"><Plus className="w-3 h-3" /> Add an indicator to begin.</div>}
+        {cfg.conditions.some((c) => c.measure === "metric") && (
+          <div className="text-[10px] text-yellow-400 pt-1" data-testid="analogs-metric-note">Workbook history shows today's numbers. Restated figures and fiscal-year rolls can differ from what was known then, so read these results as approximate.</div>
+        )}
       </div>
 
-      <AnalogPeers
+      {pairB ? <div className="text-[11px] text-muted-foreground" data-testid="analogs-pair-note">Running on the {cfg.ticker} / {pairB} ratio. A ratio has one value a day, so range-based indicators such as ATR read on closes only. Workbook metrics and peers don't apply.</div> : <AnalogPeers
         ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} readings={readings} freq={cfg.freq} asOf={cfg.asOf}
-        horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
-      />
+        extra={extra} horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
+      />}
 
       {running && <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="analogs-running"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Finding past matches and testing them…</div>}
       {!running && !current && <div className="text-xs text-muted-foreground" data-testid="analogs-idle">{result ? "Settings changed. Press Run for new results." : "Press Run to find past matches."}</div>}

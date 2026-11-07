@@ -25,6 +25,8 @@ export interface MeasureParam {
   def: ParamValue;
   /** Present on a choice; otherwise it's a whole number. */
   options?: readonly string[];
+  /** The page supplies the choices. */
+  dynamic?: "macro" | "metric";
 }
 
 export interface MeasureDef {
@@ -41,6 +43,8 @@ export interface MeasureDef {
   width: number;
   /** What each state value means. */
   states?: Record<number, string>;
+  /** Readings come from the page, not the price bars. */
+  external?: "macro" | "metric";
   series: (bars: OhlcBar[], p: Record<string, ParamValue>) => DataPoint[];
 }
 
@@ -150,6 +154,13 @@ export const MEASURES: MeasureDef[] = [
   num1("squeeze", "TTM squeeze", "State", [P("length", "Length", 20)], { kind: "state", mode: "state", width: 0, digits: 0, states: { 1: "on", 0: "off" } }, (b, p) => { const x = computeTTMSqueeze(b, num(p.length)); return x.mom.map((m, i) => ({ time: m.time, value: x.sqzOn[i] ? 1 : 0 })); }),
 ];
 
+// Not technical, so not computed from bars: the page loads them and carries them
+// onto the bars with carryOnto.
+MEASURES.push(
+  num1("macro", "Macro series", "Macro and fundamentals", [{ key: "series", label: "Series", def: "DGS10", dynamic: "macro" }, P("change", "Change over bars (0 = level)", 0)], { external: "macro", ...PCTILE }, () => []),
+  num1("metric", "Workbook metric", "Macro and fundamentals", [{ key: "metric", label: "Metric", def: "P/FFO (FY1)", dynamic: "metric" }], { external: "metric", ...PCTILE }, () => []),
+);
+
 export const MEASURE_BY_ID = new Map(MEASURES.map((m) => [m.id, m]));
 export const MEASURE_GROUPS = [...new Set(MEASURES.map((m) => m.group))];
 
@@ -159,8 +170,45 @@ export function defaultParams(m: MeasureDef): Record<string, ParamValue> {
 
 /** "RSI 14", "Distance from moving average 200 SMA". */
 export function measureName(m: MeasureDef, params: Record<string, ParamValue>): string {
+  if (m.id === "metric") return String(params.metric ?? m.label);
+  if (m.id === "macro") return `${params.series}${Number(params.change) > 0 ? ` change over ${params.change} bars` : ""}`;
   const bits = m.params.map((p) => params[p.key] ?? p.def).join(" / ");
   return bits ? `${m.label} ${bits}` : m.label;
+}
+
+const DAY = 86400000;
+
+/** Days until a value of this frequency was public. A monthly figure dated the
+ *  1st isn't known on the 1st, so it can't count as known then. */
+export function publicationLagDays(freq: string | undefined): number {
+  switch ((freq ?? "D").toUpperCase()[0]) {
+    case "W": return 7;
+    case "M": return 45;
+    case "Q": return 100;
+    default: return 1;
+  }
+}
+
+/** Last value known on each bar date. Older than maxAgeDays counts as no reading. */
+export function carryOnto(times: string[], points: { time: string; value: number }[], lagDays = 0, maxAgeDays = Infinity): DataPoint[] {
+  const known = points
+    .filter((p) => Number.isFinite(p.value))
+    .map((p) => ({ at: Date.parse(p.time) + lagDays * DAY, value: p.value }))
+    .sort((a, b) => a.at - b.at);
+  const out: DataPoint[] = [];
+  let k = -1;
+  for (const time of times) {
+    const t = Date.parse(time);
+    while (k + 1 < known.length && known[k + 1].at <= t) k++;
+    if (k >= 0 && t - known[k].at <= maxAgeDays * DAY) out.push({ time, value: known[k].value });
+  }
+  return out;
+}
+
+/** Change over `bars` bars. */
+export function changeOver(points: DataPoint[], bars: number): DataPoint[] {
+  if (!(bars > 0)) return points;
+  return points.slice(bars).map((p, i) => ({ time: p.time, value: p.value - points[i].value }));
 }
 
 /** A reading as it should appear on the page. */

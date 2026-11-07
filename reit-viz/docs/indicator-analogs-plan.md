@@ -1,6 +1,6 @@
 # Indicator Analogs — "when this stock last looked like this, what happened next?" — plan
 
-_Drafted 2026-11-07. Status: **Part A built 2026-11-07 (A1–A4, plus weekly and monthly bars); see §A8. Part B not done, by the user's choice.** Part A is the new tab. Part B compares the
+_Drafted 2026-11-07. Status: **Part A and the main Part C items built 2026-11-07; see §A8. Part B not done, by the user's choice.** Part A is the new tab. Part B compares the
 indicators in reit-viz and Stock-market-alert-app and lays out how to make them match. Part C is how to
 make the tab better. Part D lists decisions for the user._
 
@@ -214,7 +214,24 @@ the existing indicators. So:
   data has no volume.
 - The engine is new (`lib/analogEngine.ts`). `runEventStudy` wasn't reused, because it has no horizon-aware
   spacing and changing it would touch existing pages.
-- Part B and Part C are not started. Pairs, baskets and alerts on setups are not built.
+- Part B is not started.
+
+Part C items built the same day:
+
+- **Peers** (`lib/analogPool.ts`, `components/AnalogPeers.tsx`): the anchor's ranges on every name in a group,
+  with t-stats clustered by month. The luck test shifts every name's dates by the same bars, because peers
+  move together and independent random dates would look far too significant. A perfectly periodic pattern can
+  fool a circular shift; real ones aren't periodic.
+- **Macro and workbook metrics** (`lib/analogExternal.ts`): macro counts only from when it was public (1, 7, 45
+  or 100 days by frequency). One "Workbook metric" measure covers valuation, estimates, short interest and
+  ratings. The restatement and FY-roll traps above are not solved, so the page warns instead. Peer runs leave
+  metrics out, because peers may not have them.
+- **Pairs:** a second ticker runs everything on the ratio. High and low equal the close.
+- **Alerts:** screen `analogs` keeps the ranges fixed and fires when the stock is back inside them. One
+  stock only, not pairs.
+
+Not built: regime split, market breadth, decay view, "best indicator" search, near-match ranking, point-in-time
+fundamentals.
 
 ## Part B — Indicators in both apps
 

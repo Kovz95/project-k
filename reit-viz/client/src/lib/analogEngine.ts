@@ -31,6 +31,8 @@ export interface AnalogRequest {
   prices: number[];
   /** Benchmark prices on the same bars; returns become relative to it. */
   bench?: (number | null)[] | null;
+  /** Readings for macro and metric conditions, by condition id, on these bars. */
+  extra?: Record<string, { time: string; value: number }[]>;
   conditions: AnalogCondition[];
   horizons: number[];
   /** Matching bars this close together are one episode. */
@@ -431,7 +433,7 @@ export function runAnalogs(req: AnalogRequest): AnalogResult {
     const m = MEASURE_BY_ID.get(c.measure);
     const name = m ? measureName(m, c.params) : c.measure;
     if (!m) { readings.push({ id: c.id, name, today: null, todayPct: null, rising: null, lo: null, hi: null, inPercentile: false, matchedDays: 0, error: "Unknown measure" }); masks.push(new Uint8Array(n)); series.push(new Float64Array(n).fill(NaN)); continue; }
-    const values = alignSeries(times, m.series(bars, c.params));
+    const values = alignSeries(times, m.external ? req.extra?.[c.id] ?? [] : m.series(bars, c.params));
     const out = matchCondition(values, c, today, m.digits);
     const prev = values[today - SLOPE_BARS];
     readings.push({
@@ -530,6 +532,6 @@ export function runAnalogs(req: AnalogRequest): AnalogResult {
 }
 
 /** Today's readings only, for showing the match range before a run. */
-export function readToday(bars: OhlcBar[], conditions: AnalogCondition[]): Reading[] {
-  return runAnalogs({ bars, prices: bars.map((b) => b.close), conditions, horizons: [1], trials: 0 }).readings;
+export function readToday(bars: OhlcBar[], conditions: AnalogCondition[], extra?: AnalogRequest["extra"]): Reading[] {
+  return runAnalogs({ bars, prices: bars.map((b) => b.close), conditions, horizons: [1], trials: 0, extra }).readings;
 }
