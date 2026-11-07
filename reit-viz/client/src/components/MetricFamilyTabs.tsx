@@ -24,14 +24,14 @@ export default function MetricFamilyTabs({
   if (tabs.length <= 1 && scope === "all") return null;
   const all = [{ key: "all" as const, label: "All" }, ...tabs];
   return (
-    <div className={`flex items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5 ${className}`} data-testid={`${testIdPrefix}-tabs`}>
+    <div className={`flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5 ${className}`} data-testid={`${testIdPrefix}-tabs`}>
       {all.map((f) => {
         const active = scope === f.key;
         return (
           <button
             key={f.key}
             type="button"
-            className={`flex-auto min-w-0 flex items-center justify-center gap-1 h-6 px-1.5 rounded text-[10px] font-semibold uppercase tracking-wide transition-colors ${
+            className={`flex-auto flex items-center justify-center gap-1 h-6 whitespace-nowrap px-1.5 rounded text-[10px] font-semibold uppercase tracking-wide transition-colors ${
               active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => onChange(f.key)}
@@ -39,7 +39,8 @@ export default function MetricFamilyTabs({
             data-testid={`${testIdPrefix}-${f.key}`}
             data-active={active ? "1" : undefined}
           >
-            <span className="truncate">{f.label}</span>
+            {/* Full label: the row wraps onto a second line rather than cutting it to "FUNDA…". */}
+            <span>{f.label}</span>
             <span className={`font-mono text-[9px] ${active ? "opacity-70" : "opacity-50"}`}>{counts[f.key]}</span>
           </button>
         );

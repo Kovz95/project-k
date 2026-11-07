@@ -1014,7 +1014,7 @@ export default function Sidebar({
                         ) : (
                           <ChevronRight className="w-3 h-3 flex-shrink-0" />
                         )}
-                        <span className="truncate">
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
                           {tickerGroupBy === "subindustry" ? groupName.replace(" Equity REITs", "") : groupName}
                         </span>
                       </button>
@@ -1225,7 +1225,7 @@ export default function Sidebar({
                           data-testid={`metric-cat-${cat}`}
                         >
                           <ChevronDown className={`w-3 h-3 flex-shrink-0 transition-transform ${catCollapsed ? "-rotate-90" : ""}`} />
-                          <span className="truncate">{cat}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{cat}</span>
                           <span className="ml-auto font-mono text-[9px] opacity-60">{metrics.length}</span>
                         </button>
                         {!catCollapsed && metrics.map((m) => {
@@ -1268,7 +1268,7 @@ export default function Sidebar({
                               ) : (
                                 <Plus className="w-3 h-3 mr-2 flex-shrink-0 opacity-30" />
                               )}
-                              <span className="truncate">{m}</span>
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{m}</span>
                               {plottedCount > 1 && (
                                 <span className="ml-auto text-[10px] font-mono bg-primary/20 text-primary px-1 rounded">
                                   ×{plottedCount}

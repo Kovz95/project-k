@@ -6,6 +6,7 @@
 //              that clips it, or out of the window
 //   yclip    — an overflow-hidden box whose content is taller than it
 //   popup    — an open dialog / popover / menu that does not fit the window
+//   trunc    — a tab / button / menu-item label cut to "…"
 // Exempt by design: wide <table>s scrolling inside their own box, chart
 // canvases, deliberate "…" truncation, anything under [data-fit-ignore].
 //
@@ -83,7 +84,7 @@ function installGuard(readPost) {
 
 // ── The sweep, runs in the page ──
 function fitSweep() {
-  const out = { hscroll: null, xover: [], cut: [], yclip: [], popup: [] };
+  const out = { hscroll: null, xover: [], cut: [], yclip: [], popup: [], trunc: [] };
   const MAX = 25;
   const W = window.innerWidth, H = window.innerHeight;
   const visible = (el) => {
@@ -178,6 +179,20 @@ function fitSweep() {
     if (worst) out.cut.push({ at: where(el), [worst.kind]: worst.px, clipBy: worst.by.slice(0, 120) });
   }
 
+  // Cut-off labels: "…"-truncated text on a tab, button, menu item or option
+  // (the user reads "FUNDA…" as cut off). A select/combobox showing its chosen
+  // value is exempt: the full value is one click away in its list.
+  for (const el of document.querySelectorAll("*")) {
+    if (out.trunc.length >= MAX) break;
+    if (!(el instanceof HTMLElement) || ignored(el) || el.children.length > 2) continue;
+    const cs = getComputedStyle(el);
+    const clamped = cs.textOverflow === "ellipsis" || (cs.webkitLineClamp && cs.webkitLineClamp !== "none");
+    if (!clamped || el.scrollWidth <= el.clientWidth + 1 || !visible(el)) continue;
+    const ctl = el.closest("button, [role=tab], [role=menuitem], [role=option], [cmdk-item], a[href], label");
+    if (!ctl || ctl.matches("[role=combobox], [aria-haspopup=listbox]") || ctl.closest("[role=combobox]")) continue;
+    out.trunc.push({ at: where(ctl), text: (el.textContent || "").trim().slice(0, 50), client: el.clientWidth, scroll: el.scrollWidth });
+  }
+
   // Open pop-ups must sit inside the window and not overflow sideways.
   for (const p of document.querySelectorAll("[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-radix-popper-content-wrapper] > *")) {
     if (!visible(p)) continue;
@@ -242,10 +257,10 @@ async function record(page, route, vp, state) {
   const blocked = await page.evaluate(() => window.__fitBlocked || []).catch(() => []);
   const shot = `shots/${slug(route)}_${vp.join("x")}_${slug(state)}.png`;
   try { await page.screenshot({ path: path.join(OUT, shot) }); } catch {}
-  const n = (d.hscroll ? 1 : 0) + (d.xover?.length || 0) + (d.cut?.length || 0) + (d.yclip?.length || 0) + (d.popup?.length || 0);
+  const n = (d.hscroll ? 1 : 0) + (d.xover?.length || 0) + (d.cut?.length || 0) + (d.yclip?.length || 0) + (d.popup?.length || 0) + (d.trunc?.length || 0);
   const rec = { route, vp: vp.join("x"), state, findings: n, ...d, blocked, errors: page.__errors.slice(0, 5), shot };
   results.push(rec);
-  console.log(`${route.padEnd(24)} ${rec.vp.padEnd(9)} ${state.padEnd(22)} total=${n} hscroll=${d.hscroll ? 1 : 0} xover=${d.xover?.length ?? "?"} cut=${d.cut?.length ?? "?"} yclip=${d.yclip?.length ?? "?"} popup=${d.popup?.length ?? "?"}${blocked.length ? ` blockedWrites=${blocked.length}` : ""}`);
+  console.log(`${route.padEnd(24)} ${rec.vp.padEnd(9)} ${state.padEnd(22)} total=${n} hscroll=${d.hscroll ? 1 : 0} xover=${d.xover?.length ?? "?"} cut=${d.cut?.length ?? "?"} yclip=${d.yclip?.length ?? "?"} popup=${d.popup?.length ?? "?"} trunc=${d.trunc?.length ?? "?"}${blocked.length ? ` blockedWrites=${blocked.length}` : ""}`);
   fs.writeFileSync(path.join(OUT, "fit.json"), JSON.stringify(results, null, 1));
 }
 

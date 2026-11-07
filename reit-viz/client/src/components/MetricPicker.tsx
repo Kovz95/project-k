@@ -233,7 +233,7 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
         ) : (
           <span className="w-3 flex-shrink-0" />
         )}
-        {renderItem ? renderItem(m) : <span className="truncate">{label(m)}</span>}
+        {renderItem ? renderItem(m) : <span className="min-w-0 [overflow-wrap:anywhere]">{label(m)}</span>}
       </CommandItem>
     );
   };
@@ -250,7 +250,7 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
           data-collapsed={isCollapsed ? "1" : undefined}
         >
           <ChevronDown className={`w-3 h-3 flex-shrink-0 transition-transform ${isCollapsed ? "-rotate-90" : ""}`} />
-          <span className="truncate">{g.category}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{g.category}</span>
           <span className="ml-auto font-mono text-[9px] opacity-60">{g.metrics.length}</span>
         </button>
         </Hinted>
