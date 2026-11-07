@@ -146,7 +146,7 @@ export function PagePresets({
             {shown.map((p) => (
               <div key={p.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                 <Hinted id="shared-pagepresets-apply" hint={{ ...SHARED_WIDGET_HINTS["shared-pagepresets-apply"], read: `Applies "${p.name}".` }} side="right"><button
-                  className="flex-1 text-left truncate hover:text-primary"
+                  className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary"
                   onClick={() => { apply(p.config); setOpen(false); }}
                   data-testid={`${testIdPrefix}-apply-${p.name}`}
                 >

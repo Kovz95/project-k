@@ -1405,7 +1405,7 @@ function DislocationScanPanel({
                   {presets.map((p) => (
                     <div key={p.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                       <Hinted id={`disloc-preset-apply-${p.name.replace(/\s+/g, "-")}`} hint={corrHint("disloc-preset-apply", { read: `${p.mode} · z≥${p.zTh} · window ${p.window_}` })}><button
-                        className="flex-1 text-left truncate hover:text-primary font-mono"
+                        className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary font-mono"
                         onClick={() => applyPreset(p)}
                         data-testid={`disloc-preset-apply-${p.name.replace(/\s+/g, "-")}`}
                       >
@@ -4128,7 +4128,7 @@ export default function Correlation() {
                   {pairTemplates.map((t) => (
                     <div key={t.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                       <Hinted id={`corr-template-apply-${t.name.replace(/\s+/g, "-")}`} hint={corrHint("corr-template-apply", { read: `${t.macroA ?? t.metricA ?? "?"} vs ${t.macroB ?? t.metricB ?? "?"} · ${t.corrMode}/${t.corrFreq}${parseInt(t.corrLag) ? ` · lag ${t.corrLag}` : ""}` })}><button
-                        className="flex-1 text-left truncate hover:text-primary font-mono"
+                        className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary font-mono"
                         onClick={() => applyPairTemplate(t)}
                         data-testid={`corr-template-apply-${t.name.replace(/\s+/g, "-")}`}
                       >
@@ -4279,7 +4279,7 @@ export default function Correlation() {
                     return (
                       <div key={l.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                         <Hinted id={`matrix-list-load-${slug}`} hint={corrHint("matrix-list-load", { read: l.specs.map(formatSpec).join(", ") })}><button
-                          className="flex-1 text-left truncate hover:text-primary font-mono"
+                          className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary font-mono"
                           onClick={() => setMatrixSpecs([...l.specs])}
                           data-testid={`matrix-list-load-${slug}`}
                         >

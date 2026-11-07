@@ -1172,7 +1172,7 @@ export default function UniversalScreener() {
                       <div key={s.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                         <Hinted id="uhs-screen-apply" className="flex-1 min-w-0" span hint={{ ...UHS_HINTS["uhs-screen-apply"], read: `${s.universeMode} · ${s.settings?.mode ?? ""} · ${(s.settings?.families ?? []).join("/")}` }}><button
                           type="button"
-                          className="flex-1 text-left truncate hover:text-primary font-mono"
+                          className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary font-mono"
                           onClick={() => applyScreen(s)}
                           data-testid={`uhs-screen-apply-${s.name.replace(/\s+/g, "-")}`}
                         >
