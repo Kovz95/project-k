@@ -322,6 +322,7 @@ function computeBuckets(
       const hitRate = rets.filter(v => isLong ? v >= 0 : v < 0).length / rets.length * 100;
       (row as any)[`avg_${days}d`] = avg;
       (row as any)[`hit_${days}d`] = hitRate;
+      if (days === 20) (row as any).up_20d = rets.filter((v) => v > 0).length / rets.length * 100;
     }
     if (row.avg_20d != null && row.hit_20d != null && row.n >= 20) {
       row.quality = Math.abs(row.avg_20d) * (row.hit_20d - 50) * Math.log10(row.n + 1) / 100;

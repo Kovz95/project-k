@@ -352,11 +352,37 @@ const fetchWaiters: (() => void)[] = [];
 // Names Yahoo just failed on (dead listings, unknown codes) aren't retried on
 // every group run, which would spend the queue on them.
 const MISS_TTL_MS = 6 * 60 * 60 * 1000;
+// Kept on disk: a restart used to forget them, and the first group run after it
+// spent minutes re-asking Yahoo about dead names.
+const MISS_FILE = path.join(CACHE_DIR, "_misses.json");
 const recentMisses = new Map<string, number>();
+let missesLoaded = false;
+let missSaveTimer: NodeJS.Timeout | null = null;
+function loadMisses(): void {
+  if (missesLoaded) return;
+  missesLoaded = true;
+  try {
+    const saved = JSON.parse(fs.readFileSync(MISS_FILE, "utf-8")) as Record<string, number>;
+    const now = Date.now();
+    for (const [sym, at] of Object.entries(saved)) if (now - at < MISS_TTL_MS) recentMisses.set(sym, at);
+  } catch { /* none saved yet */ }
+}
+function saveMissesSoon(): void {
+  if (missSaveTimer) return;
+  missSaveTimer = setTimeout(() => {
+    missSaveTimer = null;
+    try {
+      fs.mkdirSync(CACHE_DIR, { recursive: true });
+      fs.writeFileSync(MISS_FILE, JSON.stringify(Object.fromEntries(recentMisses)));
+    } catch { /* memory still has them */ }
+  }, 30_000);
+  missSaveTimer.unref?.();
+}
 export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceData> {
   const sym = resolvePriceSymbol(ticker);
   const cached = readCache(sym);
   if (cached) return cached;
+  loadMisses();
   const missedAt = recentMisses.get(sym);
   if (missedAt && Date.now() - missedAt < MISS_TTL_MS) throw new Error(`No recent data for ${sym}`);
   if (liveFetches >= MAX_LIVE_FETCHES) await new Promise<void>((res) => fetchWaiters.push(res));
@@ -376,6 +402,7 @@ export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceD
   } catch (e) {
     if (recentMisses.size > 20_000) recentMisses.clear();
     recentMisses.set(sym, Date.now());
+    saveMissesSoon();
     throw e;
   } finally {
     clearTimeout(timer);

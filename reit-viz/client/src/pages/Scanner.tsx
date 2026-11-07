@@ -30,7 +30,7 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 
-import { analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
+import { analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, SCANNER_PAIR_ALERT, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertUniverseOfScope } from "@/lib/scopeResolve";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -491,6 +491,8 @@ export default function Scanner() {
   const [singleSort, setSingleSort] = useState<SortState>({ key: "quality", dir: -1 });
   const [pairSort, setPairSort] = useState<SortState>({ key: "quality", dir: -1 });
   const [minN, setMinN] = useState(20);
+  // What a pair alert needs to fire. Only alerts use it; the table isn't filtered.
+  const [pairRule, setPairRule] = useState(SCANNER_PAIR_ALERT);
   const [filterQuery, setFilterQuery] = useState("");
   const [hideSmall, setHideSmall] = useState(false);
   // "As of": scan the closes up to this date (what the scan ranked that day);
@@ -543,9 +545,9 @@ export default function Scanner() {
   // Saved-workspace snapshot: settings only (scan results can be large).
   const serializeWorkspace = useCallback(() => ({
     universeMode, selectedBasket, classField, groupScope: group.serialize(), scanMode, singleSort, pairSort,
-    minN, filterQuery, hideSmall, asOf,
+    minN, pairRule, filterQuery, hideSmall, asOf,
     colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
-  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
+  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
   /** Saved scope, or the single level + value saved before the group scope. */
   const restoreGroup = useCallback((c: any) => {
     if (c?.groupScope) group.hydrate(c.groupScope);
@@ -563,6 +565,7 @@ export default function Scanner() {
     if (c.singleSort && typeof c.singleSort.key === "string" && (c.singleSort.dir === 1 || c.singleSort.dir === -1)) setSingleSort(c.singleSort);
     if (c.pairSort && typeof c.pairSort.key === "string" && (c.pairSort.dir === 1 || c.pairSort.dir === -1)) setPairSort(c.pairSort);
     if (Number.isFinite(c.minN)) setMinN(c.minN);
+    if (c.pairRule) setPairRule({ ...SCANNER_PAIR_ALERT, ...c.pairRule });
     if (typeof c.filterQuery === "string") setFilterQuery(c.filterQuery);
     if (typeof c.hideSmall === "boolean") setHideSmall(c.hideSmall);
     if (typeof c.asOf === "string") setAsOf(c.asOf);
@@ -778,8 +781,8 @@ export default function Scanner() {
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 // A Global group stays live: the alert follows it. Otherwise the names are frozen.
-                spec: { tickers: activeTickers, mode: scanMode, minN, universe: universeMode === "classification" ? alertUniverseOfScope(group.serialize()) : { kind: "list" } },
-                summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).`,
+                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" ? alertUniverseOfScope(group.serialize()) : { kind: "list" } },
+                summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).${scanMode === "pairs" ? ` Pairs need ${pairRule.minN}+ samples, ${pairRule.minTradeHit}%+ worked and a ${pairRule.minMovePct}%+ move; the strongest ${pairRule.top} are kept.` : ""}`,
               };
             }}
             getConfig={serializeWorkspace}
@@ -787,6 +790,32 @@ export default function Scanner() {
           />
         </div>
         {universeMode === "classification" && <GroupScopeControl scope={group} pairs={scanMode === "pairs"} dailySessions={scanMode === "pairs"} />}
+        {scanMode === "pairs" && (
+          <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-muted-foreground" data-testid="scanner-alert-rule">
+            <span title="A pair alert fires only when the pair clears all of these. Then the strongest few are kept, so a broad group stays a short list. The table isn't filtered.">Pair alert rule:</span>
+            {([
+              ["minN", "samples ≥", "Past cases in this bucket. 20-day windows overlap, so this overstates the independent evidence."],
+              ["minTradeHit", "worked ≥ %", "Share of past 20-day moves that went the trade's way."],
+              ["minMovePct", "move ≥ %", "Size of the expected 20-day move."],
+              ["top", "strongest", "Keep this many per night, strongest first."],
+            ] as const).map(([key, label, tip]) => (
+              <label key={key} className="inline-flex items-center gap-1" title={tip}>
+                {label}
+                <Input
+                  type="number"
+                  min={0}
+                  value={pairRule[key]}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0) setPairRule((r) => ({ ...r, [key]: v }));
+                  }}
+                  className="h-5 w-14 px-1 text-[10px] font-mono"
+                  data-testid={`scanner-alert-rule-${key}`}
+                />
+              </label>
+            ))}
+          </div>
+        )}
         {/* Progress bar */}
         {(scanning || progress.done > 0) && (
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">

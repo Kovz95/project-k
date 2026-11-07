@@ -11,7 +11,7 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 import { wilderRSI } from "@/lib/rsi";
-import { scannerPairRow, type PairResult } from "@/lib/scannerPairRow";
+import { scannerPairRow, tradeHitOf, scannerPairAlertScore, SCANNER_PAIR_ALERT, type PairResult } from "@/lib/scannerPairRow";
 import { fetchDailyAnySymbol } from "@/lib/mtfData";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -31,6 +31,7 @@ export interface SingleResult {
   expectedMove20dPct: number | null;
   expectedPrice20d: number | null;
   hit20d: number | null;
+  tradeHit20d?: number | null;
   n: number;
   halfLifeDays: number | null;
 }
@@ -180,6 +181,7 @@ export function computeBuckets(signal: SignalType, signalValues: (number | null)
       const hitRate = rets.filter(v => (v < 0) === isLong).length / rets.length * 100;
       (row as any)[`avg_${days}d`] = avg;
       (row as any)[`hit_${days}d`] = hitRate;
+      if (days === 20) (row as any).up_20d = rets.filter((v) => v > 0).length / rets.length * 100;
     }
     if (row.avg_20d != null && row.hit_20d != null && row.n >= 20) {
       row.quality = Math.abs(row.avg_20d) * (row.hit_20d - 50) * Math.log10(row.n + 1) / 100;
@@ -354,7 +356,7 @@ export function scannerSingleRow(ticker: string, classification: string, prices:
   let row: SingleResult;
   if (analysis) {
     const best = analysis.bestNow;
-    row = { ticker, classification, currentPrice: analysis.currentPrice, bestSignal: best?.signal ?? null, bestSignalValue: best?.currentSignalValue ?? null, bestBucketLabel: best?.bucket.label ?? "—", direction: best?.direction ?? null, quality: best?.bucket.quality ?? 0, expectedMove20dPct: best?.expectedMove20dPct ?? null, expectedPrice20d: best?.expectedPrice20d ?? null, hit20d: best?.bucket.hit_20d ?? null, n: best?.bucket.n ?? 0, halfLifeDays: analysis.halfLifeDays };
+    row = { ticker, classification, currentPrice: analysis.currentPrice, bestSignal: best?.signal ?? null, bestSignalValue: best?.currentSignalValue ?? null, bestBucketLabel: best?.bucket.label ?? "—", direction: best?.direction ?? null, quality: best?.bucket.quality ?? 0, expectedMove20dPct: best?.expectedMove20dPct ?? null, expectedPrice20d: best?.expectedPrice20d ?? null, hit20d: best?.bucket.hit_20d ?? null, tradeHit20d: tradeHitOf(best?.bucket), n: best?.bucket.n ?? 0, halfLifeDays: analysis.halfLifeDays };
   } else {
     row = { ticker, classification, currentPrice: prices[prices.length - 1].value, bestSignal: null, bestSignalValue: null, bestBucketLabel: "insufficient history (<250 bars)", direction: null, quality: 0, expectedMove20dPct: null, expectedPrice20d: null, hit20d: null, n: 0, halfLifeDays: null };
   }
@@ -362,7 +364,7 @@ export function scannerSingleRow(ticker: string, classification: string, prices:
   return row;
 }
 
-export { scannerPairRow };
+export { scannerPairRow, tradeHitOf, scannerPairAlertScore, SCANNER_PAIR_ALERT };
 
 /** The tables' base filter (before the text filter and column filters). */
 export function scannerRowShown(r: { bestSignal: string | null; n: number }, hideSmall: boolean, minN: number): boolean {

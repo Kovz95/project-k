@@ -461,9 +461,12 @@ the kept ones listed here.
 - Every group run has a Cancel. To end a single worker task, wait through `untilAborted` in
   `lib/sweepPool` and terminate in the `finally`.
 - Range reads OHLCV only, so its input picker's workbook metrics have no effect on a run.
-- Bloomberg mode was checked in tests and browser passes on Correlation, Fib and Z-Score with
-  `/api/data-mode` faked. Prod's workbook rows are FactSet, so those passes relabelled them from the BICS
-  file; without that the pool shows six levels. A real Bloomberg workbook has never been driven here.
+- Bloomberg mode was run on prod on the real Bloomberg workbook on 2026-11-07 (12 minutes, then back to
+  FactSet): four BICS levels, workbook and Global groups, 78 routes with 0 errors. A flip like this needs
+  the user's OK.
+- Scanner pair alerts fire on `tradeHit20d`, not `hit20d`. `hit_20d` counts reversals by bucket side, with
+  opposite signs for singles and pairs, so it can't say whether a trade worked. The page's edge label in
+  `analyzeTicker` still uses `hit_20d`, so it can call a losing momentum bucket an edge. Not changed.
 - Premium/Discount "All REITs" peers read `PEERS: 72 · 75 with data`: the page counts the universe
   list, the premium uses every workbook ticker. Numbers left alone on purpose.
 - Pair Rank hourly and judge series still load one name at a time; only the daily close feed is bulk.

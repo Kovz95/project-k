@@ -943,18 +943,25 @@ const signalScanner: Adapter = async (spec) => {
   const eng = await import("@/lib/scannerEngine");
   const names = await resolveTargets(spec.tickers, spec.universe);
   const inBook = new Set((await (await import("@/lib/dataService")).getTickers()).map((m: any) => String(m.ticker).toUpperCase()));
+  const pairRule = { ...eng.SCANNER_PAIR_ALERT, ...(spec.pairRule ?? {}) };
+  const scores = new Map<string, number>();
   const hit = (subject: string, r: any): AlertHit | undefined => {
     // Single rows say long / short; pair rows say long_ratio / short_ratio (A over B).
     const long = r.direction === "long" || r.direction === "long_ratio";
     const short = r.direction === "short" || r.direction === "short_ratio";
     if (!eng.scannerRowShown(r, true, spec.minN) || (!long && !short)) return undefined;
+    if (spec.mode === "pairs") {
+      const score = eng.scannerPairAlertScore(r, pairRule);
+      if (score == null) return undefined;
+      scores.set(subject, score);
+    }
     const side = String(r.direction).endsWith("_ratio") ? (long ? "LONG A / SHORT B" : "SHORT A / LONG B") : long ? "LONG" : "SHORT";
     return {
       key: `${subject}|${r.bestSignal}|${r.bestBucketLabel}|${r.direction}`,
       subject,
       label: `${arrow(long ? "up" : "down")} ${side} · ${r.bestSignal} in ${r.bestBucketLabel}`,
       direction: long ? 1 : -1,
-      detail: `exp 20d ${fmt(r.expectedMove20dPct)}% · hit ${fmt(r.hit20d, 0)}% · n ${r.n} · quality ${fmt(r.quality)}`,
+      detail: `exp 20d ${fmt(r.expectedMove20dPct)}% · worked ${fmt(r.tradeHit20d ?? r.hit20d, 0)}% of the time · n ${r.n} · quality ${fmt(r.quality)}`,
     };
   };
   type Points = Array<{ time: string; value: number }>;
@@ -992,7 +999,9 @@ const signalScanner: Adapter = async (spec) => {
     const prices = new Map<string, Points>();
     await boundedMap(chunks, async (c) => { for (const [t, p] of await loadChunk(c)) prices.set(t, p); return undefined; }, { concurrency: 2, resumable: false, size, units: names.length });
     const legs = names.filter((t) => prices.has(t));
-    return boundedMap(allPairs(legs), async ([a, b]) => hit(`${a}/${b}`, eng.scannerPairRow(a, b, "—", "—", prices.get(a)!, prices.get(b)!)), { concurrency: 1, total: pairTotal(legs.length), unit: "pairs" });
+    const found = await boundedMap(allPairs(legs), async ([a, b]) => hit(`${a}/${b}`, eng.scannerPairRow(a, b, "—", "—", prices.get(a)!, prices.get(b)!)), { concurrency: 1, total: pairTotal(legs.length), unit: "pairs" });
+    // The strongest that clear the bar, so a broad group stays a short list.
+    return found.sort((x, y) => (scores.get(y.subject) ?? 0) - (scores.get(x.subject) ?? 0)).slice(0, pairRule.top);
   }
   const perChunk = await boundedMap(chunks, async (c) => {
     const got = await loadChunk(c);
