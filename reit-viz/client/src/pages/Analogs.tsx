@@ -11,6 +11,7 @@ import { PagePresets } from "@/components/PagePresets";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { AnalogPeers } from "@/components/AnalogPeers";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
@@ -48,6 +49,7 @@ interface Config {
   asOf: string;
   bench: string;
   conditions: AnalogCondition[];
+  peerScope?: unknown;
 }
 
 let nextId = 1;
@@ -377,6 +379,11 @@ export default function Analogs() {
         ))}
         {!cfg.conditions.length && <div className="text-[11px] text-muted-foreground py-1 flex items-center gap-1"><Plus className="w-3 h-3" /> Add an indicator to begin.</div>}
       </div>
+
+      <AnalogPeers
+        ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} readings={readings} freq={cfg.freq} asOf={cfg.asOf}
+        horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
+      />
 
       {running && <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="analogs-running"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Finding past matches and testing them…</div>}
       {!running && !current && <div className="text-xs text-muted-foreground" data-testid="analogs-idle">{result ? "Settings changed. Press Run for new results." : "Press Run to find past matches."}</div>}

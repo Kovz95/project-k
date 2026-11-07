@@ -4,7 +4,7 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["analogs", "setups"],
-  name: "Analogs", prefix: "analogs", files: ["client/src/pages/Analogs.tsx"],
+  name: "Analogs", prefix: "analogs", files: ["client/src/pages/Analogs.tsx", "client/src/components/AnalogPeers.tsx"],
   // The stock picker and saved setups carry their own shared hints.
   exempt: ["analogs-ticker"],
 };
@@ -36,6 +36,12 @@ export const ANALOGS_HINTS: HintCatalog = {
     read: "RSI at 41 and rising can behave differently from RSI at 41 and falling.",
   },
   "analogs-cond-remove": { does: "Remove this indicator." },
+  "analogs-peers-own": { does: "Pick this stock's own sub-industry as the peer group." },
+  "analogs-peers-run": {
+    does: "Test these match ranges on every name in the group, using each name's own history.",
+    note: "The ranges come from the stock above, so a peer matches at the same readings, not at its own today.",
+  },
+  "analogs-peers-cancel": { does: "Stop this run." },
 };
 
 export const ANALOGS_EXPLAINERS: ExplainerCatalog = {

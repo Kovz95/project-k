@@ -1,0 +1,180 @@
+// Analogs › Across peers. The anchor stock's bands, tested on every name in a
+// group. Group scope picks the names; lib/analogPool does the statistics.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Play, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { Hinted } from "@/components/Hinted";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import { createSweepPool, untilAborted } from "@/lib/sweepPool";
+import { THIN_N, type AnalogCondition, type Reading } from "@/lib/analogEngine";
+import { bandsFrom, type PoolResult } from "@/lib/analogPool";
+import type { TickerMeta } from "@/lib/fetchWorkbookTickers";
+
+const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+
+function peerRead(r: PoolResult["rows"][number], label: string): string {
+  if (!r.n) return `No finished episodes at ${label}.`;
+  const start = `${r.n} episodes across ${r.names} names and ${r.months} months: ${pct(r.vsNormal)} vs each name's normal over ${label}.`;
+  if (r.months < THIN_N) return `${start} Too few separate months to lean on.`;
+  if (r.q != null && r.q < 0.1) return `${start} Unlikely to be luck, even with these names moving together.`;
+  if (r.luck != null && r.luck < 0.05) return `${start} Better than chance alone, but not after allowing for each horizon tested.`;
+  return `${start} Shifted dates did about as well, so this isn't evidence of an edge.`;
+}
+
+export function AnalogPeers({
+  ticker, tickers, conditions, readings, freq, asOf, horizons, hPick, savedScope, onScopeChange,
+}: {
+  ticker: string;
+  tickers: TickerMeta[];
+  conditions: AnalogCondition[];
+  readings: Reading[];
+  freq: string;
+  asOf: string;
+  horizons: { bars: number; label: string }[];
+  hPick: number;
+  savedScope?: any;
+  onScopeChange: (s: any) => void;
+}) {
+  const group = useGroupScope(tickers as ScopeRow[], "analogs-peers");
+  const [result, setResult] = useState<PoolResult | null>(null);
+  const [ranKey, setRanKey] = useState("");
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [error, setError] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const restored = useRef(false);
+
+  useEffect(() => {
+    if (!restored.current) { restored.current = true; if (savedScope) group.hydrate(savedScope); return; }
+    onScopeChange(group.serialize());
+  }, [group.serialize]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const anchor = useMemo(() => tickers.find((t) => t.ticker === ticker), [tickers, ticker]);
+  const peers = useMemo(() => group.members.filter((m) => scopeLabel(m).toUpperCase() !== ticker.toUpperCase() && String(m.ticker).toUpperCase() !== ticker.toUpperCase()), [group.members, ticker]);
+  const filtered = Object.values(group.filters).some((s) => s && s.size > 0) || group.manual.size > 0;
+  const bands = useMemo(() => bandsFrom(conditions, readings), [conditions, readings]);
+  const key = JSON.stringify([bands, freq, asOf, peers.map((p) => p.ticker)]);
+  const ready = readings.length === conditions.length && conditions.length > 0 && readings.every((r) => r.today != null);
+
+  const useOwnGroup = () => {
+    if (anchor?.subindustry) group.setLevel("subindustry", new Set([anchor.subindustry]));
+  };
+  const run = useCallback(async () => {
+    const ctl = new AbortController();
+    abortRef.current = ctl;
+    setRunning(true);
+    setError("");
+    setProgress(null);
+    const pool = createSweepPool(() => new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }), 1);
+    try {
+      const ids = peers.map((m) => ({ id: m.inWorkbook ? m.ticker : scopeLabel(m), label: scopeLabel(m) }));
+      const task = { type: "pool", ids, bands, horizons: horizons.map((h) => h.bars), gap: 3, trials: 500, freq, asOf, origin: self.location.origin };
+      const out = await untilAborted(pool.run<PoolResult>(task, async () => { throw new Error("Workers are unavailable here."); }, (m) => setProgress(m)) as Promise<PoolResult>, ctl.signal);
+      setResult(out);
+      setRanKey(key);
+    } catch (e: any) {
+      if (e?.name !== "AbortError") setError(`This run couldn't finish: ${e?.message ?? "unknown error"}. Narrow the group.`);
+    } finally {
+      pool.terminate();
+      setRunning(false);
+      abortRef.current = null;
+    }
+  }, [peers, bands, horizons, freq, asOf, key]);
+
+  const current = result && ranKey === key ? result : null;
+  const inNow = current?.byName.filter((n) => n.inNow) ?? [];
+  const hLabel = horizons[hPick]?.label ?? "";
+
+  return (
+    <div className="border border-border/30 rounded p-2 bg-card/20 space-y-2" data-testid="analogs-peers">
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Across peers</div>
+        <div className="text-[10px] text-muted-foreground">{ticker}'s match ranges, tested on every name in a group. More episodes, and a check on whether this is more than a {ticker} quirk.</div>
+      </div>
+      <GroupScopeControl scope={group} pairs={false} saveBasket={false} />
+      <div className="flex items-center gap-2 flex-wrap">
+        {anchor?.subindustry && (
+          <Hinted id="analogs-peers-own"><Button variant="outline" size="sm" className="h-6 text-[10px]" onClick={useOwnGroup} data-testid="analogs-peers-own">Use {ticker}'s group: {anchor.subindustry}</Button></Hinted>
+        )}
+        {running ? (
+          <Hinted id="analogs-peers-cancel"><Button variant="outline" size="sm" className="h-6 text-[10px] gap-1" onClick={() => abortRef.current?.abort()} data-testid="analogs-peers-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
+        ) : (
+          <Hinted id="analogs-peers-run"><Button size="sm" className="h-6 text-[10px] gap-1" disabled={!filtered || peers.length < 2 || !ready} onClick={run} data-testid="analogs-peers-run"><Play className="w-3 h-3" /> Run {peers.length.toLocaleString()} peers</Button></Hinted>
+        )}
+        {!filtered && <span className="text-[10px] text-muted-foreground">Pick a group first.</span>}
+        {running && <span className="text-[10px] text-muted-foreground inline-flex items-center gap-1" data-testid="analogs-peers-running"><Loader2 className="w-3 h-3 animate-spin" />{progress ? `${progress.done} of ${progress.total} names` : "Starting…"}</span>}
+      </div>
+      {error && <div className="text-[11px] text-rose-400" data-testid="analogs-peers-error">{error}</div>}
+      {result && !current && !running && <div className="text-[11px] text-muted-foreground">Settings changed. Run peers again for new results.</div>}
+
+      {current && !running && (
+        <div className="space-y-2" data-testid="analogs-peers-results">
+          <div className="text-[11px]" data-testid="analogs-peers-read"><span className="font-medium">At {hLabel}.</span> {peerRead(current.rows[hPick], hLabel)}</div>
+          <div className="overflow-x-auto">
+            <table className="text-[11px] w-full" data-testid="analogs-peers-table">
+              <thead>
+                <tr className="text-muted-foreground text-left border-b border-border/40">
+                  <th className="py-1 pr-3 font-medium">Horizon</th>
+                  {["Episodes", "Names", "Months", "Median", "Up %", "vs normal", "t (by month)", "Shifted did this well", "After all horizons"].map((h) => <th key={h} className="py-1 px-2 text-right font-medium whitespace-nowrap">{h}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {current.rows.map((r, i) => (
+                  <tr key={r.h} className={`border-b border-border/10 font-mono ${i === hPick ? "font-semibold" : ""}`}>
+                    <td className="py-1 pr-3 font-sans">{horizons[i]?.label}</td>
+                    <td className="py-1 px-2 text-right">{r.n.toLocaleString()}</td>
+                    <td className="py-1 px-2 text-right">{r.names}</td>
+                    <td className="py-1 px-2 text-right">{r.months}</td>
+                    <td className={`py-1 px-2 text-right ${tone(r.median)}`}>{pct(r.median)}</td>
+                    <td className="py-1 px-2 text-right">{r.hit == null ? "—" : `${r.hit.toFixed(0)}%`}</td>
+                    <td className={`py-1 px-2 text-right ${tone(r.vsNormal)}`}>{pct(r.vsNormal)}</td>
+                    <td className="py-1 px-2 text-right">{r.tMonths == null ? "—" : r.tMonths.toFixed(1)}</td>
+                    <td className="py-1 px-2 text-right">{r.luck == null ? "—" : `${(r.luck * 100).toFixed(1)}%`}</td>
+                    <td className="py-1 px-2 text-right">{r.q == null ? "—" : `${(r.q * 100).toFixed(1)}%`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="text-[10px] text-muted-foreground mt-1">
+              Peers move together, so these count months, not just episodes. "Shifted did this well" slides every name's dates by the same amount, which keeps that clustering, and asks how often the result was this strong. Peer prices come from Yahoo, in local currency, with dividends.
+            </div>
+          </div>
+          {inNow.length > 0 && (
+            <div className="text-[11px]" data-testid="analogs-peers-now"><span className="font-medium">In this setup today:</span> {inNow.map((n) => n.label).join(", ")}</div>
+          )}
+          {current.skipped.length > 0 && <div className="text-[10px] text-yellow-400" data-testid="analogs-peers-skipped">Left out, no prices or too little history ({current.skipped.length}): {current.skipped.slice(0, 12).join(", ")}{current.skipped.length > 12 ? "…" : ""}</div>}
+          <TableWindow count={current.byName.length} rowHeight={22} testId="analogs-peers-names">
+            {(w) => (
+              <table className="text-[11px] w-full">
+                <thead className="sticky top-0 bg-background">
+                  <tr className="text-muted-foreground text-left border-b border-border/40">
+                    <th className="py-1 pr-3 font-medium">Name</th>
+                    <th className="py-1 px-2 text-right font-medium">Today</th>
+                    <th className="py-1 px-2 text-right font-medium">Episodes</th>
+                    {horizons.map((h) => <th key={h.bars} className="py-1 px-2 text-right font-medium">{h.label}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {w.on && <SpacerRow height={w.padTop} colSpan={3 + horizons.length} />}
+                  {current.byName.slice(w.on ? w.start : 0, w.on ? w.end : undefined).map((n) => (
+                    <tr key={n.label} className="border-b border-border/10 font-mono" style={{ height: 22 }}>
+                      <td className="py-0.5 pr-3">{n.label}</td>
+                      <td className="py-0.5 px-2 text-right">{n.inNow ? "In" : ""}</td>
+                      <td className="py-0.5 px-2 text-right">{n.episodes}</td>
+                      {n.horizons.map((h, i) => <td key={i} className={`py-0.5 px-2 text-right ${tone(h.median)}`}>{pct(h.median)}</td>)}
+                    </tr>
+                  ))}
+                  {w.on && <SpacerRow height={w.padBottom} colSpan={3 + horizons.length} />}
+                </tbody>
+              </table>
+            )}
+          </TableWindow>
+        </div>
+      )}
+    </div>
+  );
+}

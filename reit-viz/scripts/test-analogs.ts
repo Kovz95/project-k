@@ -4,6 +4,7 @@ import {
   adjustForManyTests, alignSeries, causalPercentile, matchCondition, runAnalogs, spaced, toEpisodes, type AnalogCondition,
 } from "../client/src/lib/analogEngine";
 import { MEASURES, defaultParams } from "../client/src/lib/analogMeasures";
+import { analyzeName, makeShifts, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
 import type { OhlcBar } from "../client/src/lib/indicators";
 
 let fails = 0;
@@ -123,6 +124,33 @@ check("unfinished horizons are out", three.sets[1].rows.every((x) => x.n + x.ope
 const flat = bars.map((b) => b.close);
 const rel = runAnalogs({ bars, prices: flat, bench: flat, conditions: [cond({ measure: "rsi" })], horizons: [21], trials: 0 });
 check("vs itself is zero", Math.abs(rel.sets[0].rows[0].mean ?? 1) < 1e-9, rel.sets[0].rows[0].mean);
+
+// Peers. The shifted test must not be fooled by names that move together.
+const common = Array.from({ length: 2600 }, () => gauss() * 0.01);
+const peerNames = Array.from({ length: 20 }, (_, k) => {
+  const b = makeBars(2600, (i) => common[i] + gauss() * 0.002);
+  return { label: `P${k}`, bars: b, prices: b.map((x) => x.close) };
+});
+const band: PoolBand = { measure: "rsi", params: { period: 14 }, kind: "value", lo: 25, hi: 35, direction: "any" };
+const shifts = makeShifts(300, 63, 2400);
+const pool = summarizePool(peerNames.map((p) => analyzeName(p, [band], [21, 63], 3, shifts)!), [], [21, 63]);
+const pr = pool.rows[0];
+check("pooled episodes are many", pr.n > 100, `${pr.n} episodes, ${pr.months} months`);
+check("months are far fewer than episodes", pr.months < pr.n / 3, `${pr.months} of ${pr.n}`);
+check("names that move together don't look significant", (pr.luck ?? 0) > 0.01, pr.luck);
+
+const edge = Array.from({ length: 2600 }, () => gauss() * 0.01);
+// Irregular gaps: at a fixed spacing, a shift by that spacing re-lines up the pattern.
+for (let i = 200; i < 2560; i += 90 + Math.floor(rnd() * 170)) {
+  for (let k = 0; k < 3; k++) edge[i + k] = -0.04;
+  for (let k = 3; k < 30; k++) edge[i + k] = 0.006;
+}
+const real = Array.from({ length: 8 }, (_, k) => { const b = makeBars(2600, (i) => edge[i] + gauss() * 0.002); return { label: `E${k}`, bars: b, prices: b.map((x) => x.close) }; });
+const rp = summarizePool(real.map((p) => analyzeName(p, [{ ...band, lo: 0, hi: 30 }], [21], 3, shifts)!), [], [21]).rows[0];
+check("a real shared pattern still shows", (rp.luck ?? 1) < 0.05 && (rp.vsNormal ?? 0) > 1, `luck ${rp.luck}, vs normal ${rp.vsNormal?.toFixed(2)}`);
+const shortName = analyzeName({ label: "S", bars: bars.slice(0, 100), prices: bars.slice(0, 100).map((b) => b.close) }, [band], [21], 3, shifts);
+check("too little history is left out", shortName === null);
+check("band today flag", typeof analyzeName(peerNames[0], [band], [21], 3, shifts)!.inNow === "boolean");
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);
