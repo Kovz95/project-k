@@ -3496,7 +3496,7 @@ export default function ChartArea({
 
         {showSignalAnalyzer && activeTicker && (
           // Docked like the other side panels (was a floating 760px window).
-          <ResizableSidebar storageKey="charts-signal-analyzer-width" defaultWidth={620} maxWidth={900}>
+          <ResizableSidebar storageKey="charts-signal-analyzer-width" defaultWidth={620} minWidth={320} maxWidth={900}>
             <SignalEngineAnalyzer
               ticker={activeTicker}
               onClose={() => setShowSignalAnalyzer(false)}

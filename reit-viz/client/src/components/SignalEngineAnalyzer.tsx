@@ -1609,7 +1609,7 @@ function ResultView({
               >
                 {category}
               </div>
-              <div className="border border-border/30 rounded overflow-hidden">
+              <div className="border border-border/30 rounded overflow-x-auto">
                 <table className="w-full text-[10px] font-mono">
                   <thead className="bg-card/40 text-muted-foreground">
                     <tr>

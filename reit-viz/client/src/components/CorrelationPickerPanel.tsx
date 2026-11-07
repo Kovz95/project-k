@@ -246,14 +246,14 @@ export default function CorrelationPickerPanel({
         {/* Rolling window */}
         <div className="space-y-1">
           <Label className="text-[11px]">Rolling Window (bars)</Label>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             <Input
               type="number"
               value={win}
               onChange={(e) => setWin(parseInt(e.target.value) || 63)}
               className="h-7 text-xs bg-background w-16"
             />
-            <div className="flex gap-0.5">
+            <div className="flex flex-wrap gap-0.5">
               {[21, 63, 126, 252].map((w) => (
                 <Button
                   key={w}

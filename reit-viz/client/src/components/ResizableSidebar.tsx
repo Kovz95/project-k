@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-
 import { cn } from "@/lib/utils";
+import { useResizableWidth } from "@/lib/useResizableWidth";
 
 interface ResizableSidebarProps {
   /** localStorage key so each panel remembers its own width independently. */
@@ -9,111 +8,71 @@ interface ResizableSidebarProps {
   defaultWidth: number;
   minWidth?: number;
   maxWidth?: number;
+  /** Docked edge; the drag handle sits on the opposite edge. Default "right". */
+  side?: "left" | "right";
+  /** Largest share of the parent row the panel may take when space is short. */
+  maxFraction?: number;
+  /** Pixels of the parent row always left for the content beside the panel. */
+  reserve?: number;
   className?: string;
   children: React.ReactNode;
 }
 
-const clamp = (n: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, n));
-
 /**
- * Right-docked side panel whose width the user can drag-resize via a handle on its
- * LEFT edge; double-click the handle to reset to the default. The chosen width
- * persists per panel in localStorage.
+ * Docked side panel the user can drag-resize; double-click the handle to reset.
+ * The dragged width persists per panel. When the window is too small for it the
+ * panel shrinks (down to `minWidth`) instead of crushing the chart beside it, and
+ * comes back to the dragged width when there is room again (useResizableWidth).
  *
- * This replaces the old fixed-width side-panel roots (`w-[260px]` …) so labels are
- * no longer clipped — the user can simply widen the panel. The drag handle lives
- * OUTSIDE the scrolling region so it stays put while the content scrolls.
+ * The panel is a CSS size container (`container-type: inline-size`), so content
+ * can re-flow by the PANEL's width with `[@container(min-width:…)]:` variants.
+ * The drag handle lives outside the scrolling region so it stays put.
  */
 export function ResizableSidebar({
   storageKey,
   defaultWidth,
   minWidth = 200,
   maxWidth = 680,
+  side = "right",
+  maxFraction,
+  reserve,
   className,
   children,
 }: ResizableSidebarProps) {
-  const [width, setWidth] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const n = parseInt(saved, 10);
-        if (!Number.isNaN(n)) return clamp(n, minWidth, maxWidth);
-      }
-    } catch {
-      /* localStorage unavailable — fall back to default */
-    }
-    return clamp(defaultWidth, minWidth, maxWidth);
+  const { ref, width, handleProps } = useResizableWidth({
+    storageKey, defaultWidth, minWidth, maxWidth, side, maxFraction, reserve,
   });
-
-  const dragging = useRef(false);
-  const startX = useRef(0);
-  const startW = useRef(0);
-
-  const onPointerDown = useCallback(
-    (e: React.PointerEvent) => {
-      dragging.current = true;
-      startX.current = e.clientX;
-      startW.current = width;
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
-      e.preventDefault();
-    },
-    [width],
-  );
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      if (!dragging.current) return;
-      // Handle sits on the LEFT edge of a right-docked panel, so moving the
-      // pointer left (dx < 0) widens it.
-      const dx = e.clientX - startX.current;
-      setWidth(clamp(startW.current - dx, minWidth, maxWidth));
-    };
-    const onUp = () => {
-      if (!dragging.current) return;
-      dragging.current = false;
-      document.body.style.removeProperty("cursor");
-      document.body.style.removeProperty("user-select");
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, [minWidth, maxWidth]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, String(width));
-    } catch {
-      /* localStorage unavailable — width simply won't persist */
-    }
-  }, [storageKey, width]);
 
   return (
     <div
+      ref={ref}
       className={cn(
         // `min-h-0` lets this flex item be clamped to the host row's height
         // instead of growing to its (tall) content — otherwise the inner
         // scroll region never gets a bounded height and the panel is clipped.
-        "relative flex-shrink-0 flex flex-col min-h-0 overflow-hidden border-l border-border bg-card/50",
+        "relative flex-shrink-0 flex flex-col min-h-0 min-w-0 overflow-hidden bg-card/50 [container-type:inline-size]",
+        side === "right" ? "border-l border-border" : "border-r border-border",
         className,
       )}
       style={{ width }}
       data-testid="resizable-sidebar"
     >
       <div
-        onPointerDown={onPointerDown}
-        onDoubleClick={() => setWidth(clamp(defaultWidth, minWidth, maxWidth))}
-        title="Drag to resize · double-click to reset"
-        className="group absolute inset-y-0 left-0 z-30 w-2 cursor-col-resize touch-none select-none"
+        {...handleProps}
+        className={cn(
+          "group absolute inset-y-0 z-30 w-2 cursor-col-resize touch-none select-none outline-none",
+          side === "right" ? "left-0" : "right-0",
+        )}
         data-testid="resizable-sidebar-handle"
       >
-        <span className="absolute inset-y-0 left-0 w-px bg-transparent transition-colors group-hover:bg-primary/60" />
+        <span
+          className={cn(
+            "absolute inset-y-0 w-px bg-transparent transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary",
+            side === "right" ? "left-0" : "right-0",
+          )}
+        />
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
+      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden">{children}</div>
     </div>
   );
 }

@@ -398,8 +398,8 @@ export function MaRow({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1">
+      <div className="flex items-center justify-between gap-1">
+        <div className="flex flex-wrap items-center gap-1 min-w-0">
           {hasColor && <ColorSwatch colorKey={colorKey as IndicatorColorKey} label={label} compact />}
           {hasColor && <WidthCycle colorKey={colorKey as IndicatorColorKey} label={label} />}
           {hasColor && <StyleCycle colorKey={colorKey as IndicatorColorKey} label={label} />}
@@ -416,7 +416,7 @@ export function MaRow({
       {on && (
         <div className="space-y-1 pl-0.5">
           {lines.map((l, i) => (
-            <div key={i} className="flex items-center gap-1" data-testid={`ma-line-${colorKey}-${i}`}>
+            <div key={i} className="flex flex-wrap items-center gap-1" data-testid={`ma-line-${colorKey}-${i}`}>
               <Hinted id="shared-ind-ma-period" hint={indHint("shared-ind-ma-period", `${label} line ${i + 1}: ${l.p} bars.`)}><Input
                 type="number"
                 className="h-6 w-16 text-[10px] px-1.5"
@@ -797,7 +797,7 @@ export function BuiltinInstanceSection({
   const write = (list: IndicatorInstance[]) => onChange(setInstances(activeIndicators, indKey, list));
   return (
     <div className={`space-y-2 ${className ?? ""}`}>
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <Label className="text-xs font-medium">{title}</Label>
         <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `${title} (${def.target === "pane" ? "sub-pane" : "overlay"}): ${on ? `${instances.length} instance(s) on` : "off"}.`)}><Switch
           checked={on}
@@ -859,7 +859,7 @@ function HeikinAshiControls({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div>
           <Label className="text-xs font-medium">Heikin-Ashi</Label>
           <p className="text-[10px] text-muted-foreground mt-0.5">Candle overlay in sub-pane</p>
@@ -871,7 +871,7 @@ function HeikinAshiControls({
         /></Hinted>
       </div>
       {/* Smoothing MA type */}
-      <div className="flex gap-1 items-center">
+      <div className="flex flex-wrap gap-1 items-center">
         <span className="text-[10px] text-muted-foreground w-12">Smooth:</span>
         {(["none", "SMA", "EMA", "WMA"] as HASmoothType[]).map((t) => (
           <Hinted key={t} id="shared-ind-ha-smooth" hint={indHint("shared-ind-ha-smooth", `${t === "none" ? "Off" : t}${smoothType === t ? " (current)" : ""}.`)}><Button
@@ -1128,7 +1128,7 @@ export function RegistryIndicatorControls({
             const p = resolveParams(def, enabled ? { params: instances[0].params } : st, frequency);
             return (
               <div key={def.id} className="space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-baseline gap-1.5">
                     <Label className="text-xs font-medium">{def.label}</Label>
                     <span className="text-[9px] text-muted-foreground/50">
@@ -1392,7 +1392,7 @@ export default function IndicatorsPanel<Id extends number | string>({
             <Label className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Apply to pane</Label>
             <HintExplainer id="shared-ind-pane-select" />
           </div>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             <Select
               value={selectedPaneId !== null ? String(selectedPaneId) : ""}
               onValueChange={(v) => {
@@ -1400,7 +1400,7 @@ export default function IndicatorsPanel<Id extends number | string>({
                 if (id !== undefined) onSelectPane(id);
               }}
             >
-              <Hinted id="shared-ind-pane-select" hint={indHint("shared-ind-pane-select", `${panes.length} pane(s) on this surface${selectedPaneId !== null ? `; editing ${panes.find((p) => p.id === selectedPaneId)?.label || `Pane ${selectedPaneId}`}` : ""}.`)}><SelectTrigger className="h-7 text-[11px] flex-1" data-testid="indicator-pane-select">
+              <Hinted id="shared-ind-pane-select" hint={indHint("shared-ind-pane-select", `${panes.length} pane(s) on this surface${selectedPaneId !== null ? `; editing ${panes.find((p) => p.id === selectedPaneId)?.label || `Pane ${selectedPaneId}`}` : ""}.`)}><SelectTrigger className="h-7 text-[11px] flex-1 min-w-[7rem]" data-testid="indicator-pane-select">
                 <SelectValue />
               </SelectTrigger></Hinted>
               <SelectContent>
@@ -1766,7 +1766,7 @@ export default function IndicatorsPanel<Id extends number | string>({
 
           {!isCollapsed("Overlays") && (<>
           {/* VWAP */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div>
               <Label className="text-xs font-medium">VWAP</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5">Cumulative avg overlay</p>
@@ -1838,7 +1838,7 @@ export default function IndicatorsPanel<Id extends number | string>({
 
           {/* Fractal Trendlines (DojiEmoji auto-trendline MTF, lib/fractalTrendlines) */}
           <div className="space-y-2 mt-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <Label className="text-xs font-medium">Fractal Trendlines</Label>
                 <p className="text-[10px] text-muted-foreground mt-0.5">
@@ -2119,7 +2119,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           {!isCollapsed("Statistical") && (<>
           {/* Mean + Std Bands */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <Label className="text-xs font-medium">Mean ± Std Bands</Label>
               <div className="flex items-center gap-1">
                 {meanCfg?.rolling && (
@@ -2171,7 +2171,7 @@ export default function IndicatorsPanel<Id extends number | string>({
             </div>
 
             {/* Period selector */}
-            <div className="flex gap-1 items-center">
+            <div className="flex flex-wrap gap-1 items-center">
               {[50, 100, 200, 500].map((p) => (
                 <Hinted key={p} id="shared-ind-mean-period" hint={indHint("shared-ind-mean-period", `${p} bars${meanPeriod === p ? " (current)" : ""}.`)}><Button
                   variant={meanPeriod === p ? "default" : "secondary"}
@@ -2202,7 +2202,7 @@ export default function IndicatorsPanel<Id extends number | string>({
             </div>
 
             {/* Band opacity + rolling shade */}
-            <div className="flex gap-1 items-center">
+            <div className="flex flex-wrap gap-1 items-center">
               <span className="text-[9px] text-muted-foreground w-14">Band opacity</span>
               {[0.4, 0.6, 0.8, 1].map((op) => (
                 <Hinted key={op} id="shared-ind-mean-opacity" hint={indHint("shared-ind-mean-opacity", `${op * 100} %${(meanCfg?.bandOpacity ?? 0.8) === op ? " (current)" : ""}.`)}><Button

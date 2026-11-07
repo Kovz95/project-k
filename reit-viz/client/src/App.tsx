@@ -279,21 +279,11 @@ type NavLink = {
 
 function NavBar() {
   const [location] = useLocation();
-  const scrollRef = useRef<HTMLDivElement>(null);
   // Which dropdown group (by its synthetic path key) is currently open
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   // Fixed-position coordinates for the open dropdown portal
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-
-  // Auto-scroll the active tab into view
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    const active = scrollRef.current.querySelector('[data-active="true"]');
-    if (active) {
-      active.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-    }
-  }, [location]);
 
   // Close the open dropdown on outside click
   useEffect(() => {
@@ -317,7 +307,8 @@ function NavBar() {
       const el = triggerRefs.current[openGroup];
       if (!el) return;
       const r = el.getBoundingClientRect();
-      setMenuPos({ left: r.left, top: r.bottom });
+      // Keep the menu on screen when its tab sits near the right edge.
+      setMenuPos({ left: Math.max(4, Math.min(r.left, window.innerWidth - 200)), top: r.bottom });
     };
     place();
     window.addEventListener("resize", place);
@@ -399,8 +390,10 @@ function NavBar() {
         <BarChart3 className="w-4 h-4 text-primary" />
         <span className="text-xs font-bold tracking-tight text-foreground">REIT<br/>Viz</span>
       </div>
-      <div ref={scrollRef} className="flex-1 overflow-x-auto overflow-y-hidden scrollbar-thin py-1">
-        <div className="flex items-center gap-1 px-1 w-max">
+      {/* Tabs wrap onto a second row when the window is narrow, instead of
+          scrolling sideways and hiding the last tabs (docs/fit-to-window-plan.md). */}
+      <div className="flex-1 min-w-0 py-1" data-testid="nav-tabs">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 px-1">
           {links.map(({ path, label, icon: Icon, universeControlled, group }) => {
             const isUniverse = path === "/universe";
             if (group) {

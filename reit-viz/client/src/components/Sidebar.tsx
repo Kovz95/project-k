@@ -1,5 +1,6 @@
 import { useClassTaxonomy, useVisibleLevels } from "@/lib/classLevels";
-import { useState, useMemo, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useResizableWidth } from "@/lib/useResizableWidth";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import type { TickerMeta } from "@shared/schema";
@@ -244,39 +245,18 @@ export default function Sidebar({
   const [autoBasketsOpen, setAutoBasketsOpen] = useState(false);
   const [openAutoBasketGroups, setOpenAutoBasketGroups] = useState<Set<string>>(new Set());
 
-  // Resizable sidebar width
-  const MIN_W = 280;
-  const MAX_W = 700;
-  const [sidebarWidth, setSidebarWidth] = useState(() =>
-    Math.round(Math.min(Math.max(window.innerWidth * 0.22, 300), 500))
-  );
-  const dragging = useRef(false);
-  const startX = useRef(0);
-  const startW = useRef(340);
-
-  const onResizeStart = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    dragging.current = true;
-    startX.current = e.clientX;
-    startW.current = sidebarWidth;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-
-    const onMove = (ev: globalThis.PointerEvent) => {
-      if (!dragging.current) return;
-      const delta = ev.clientX - startX.current;
-      setSidebarWidth(Math.max(MIN_W, Math.min(MAX_W, startW.current + delta)));
-    };
-    const onUp = () => {
-      dragging.current = false;
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  }, [sidebarWidth]);
+  // Resizable width: same model as every docked panel (lib/useResizableWidth).
+  // The dragged width persists, and the sidebar shrinks toward its min when the
+  // window is too narrow for it plus the charts, then grows back.
+  const { ref: sidebarRef, width: sidebarWidth, handleProps: sidebarHandleProps } = useResizableWidth({
+    storageKey: "charts-left-sidebar-width",
+    defaultWidth: Math.round(Math.min(Math.max(window.innerWidth * 0.22, 300), 500)),
+    minWidth: 240,
+    maxWidth: 700,
+    side: "left",
+    maxFraction: 0.4,
+    reserve: 480,
+  });
 
   const [tickerSearch, setTickerSearch] = useState("");
   const [tickerGroupBy, setTickerGroupBy] = useState<ClassificationKey>("subindustry");
@@ -652,14 +632,15 @@ export default function Sidebar({
 
   return (
     <div
-      className="h-full flex flex-col bg-sidebar overflow-hidden relative"
-      style={{ width: sidebarWidth, minWidth: sidebarWidth }}
+      ref={sidebarRef}
+      className="h-full flex flex-col flex-shrink-0 min-w-0 bg-sidebar overflow-hidden relative [container-type:inline-size]"
+      style={{ width: sidebarWidth }}
       data-testid="sidebar"
     >
       {/* Resize handle */}
       <div
-        className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize z-20 group hover:bg-primary/20 active:bg-primary/30 transition-colors"
-        onPointerDown={onResizeStart}
+        {...sidebarHandleProps}
+        className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize z-20 group outline-none hover:bg-primary/20 active:bg-primary/30 focus-visible:bg-primary/30 transition-colors"
         data-testid="sidebar-resize-handle"
       >
         <div className="absolute right-0 top-0 h-full w-px bg-border group-hover:bg-primary/50 group-active:bg-primary" />
