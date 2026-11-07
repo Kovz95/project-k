@@ -326,7 +326,7 @@ const SINGLES_COLUMNS: FilterColumn<SingleResult>[] = [
   { key: "quality", type: "num", label: "Q", get: (r) => (r.quality ? r.quality : null) },
   { key: "expectedMove20dPct", type: "num", label: "Exp 20d %", get: (r) => r.expectedMove20dPct },
   { key: "expectedPrice20d", type: "num", label: "Target $", get: (r) => r.expectedPrice20d },
-  { key: "hit20d", type: "num", label: "Hit %", get: (r) => r.hit20d },
+  { key: "hit20d", type: "num", label: "Worked %", get: (r) => r.tradeHit20d ?? null },
   { key: "n", type: "num", label: "n", get: (r) => (r.n ? r.n : null) },
   { key: "halfLifeDays", type: "num", label: "HL (d)", get: (r) => (r.halfLifeDays ? r.halfLifeDays : null) },
 ];
@@ -342,9 +342,13 @@ const PAIRS_COLUMNS: FilterColumn<PairResult>[] = [
   { key: "expectedRatio20d", type: "num", label: "Tgt ratio", get: (r) => r.expectedRatio20d },
   { key: "expectedAIfBFlat", type: "num", label: "A tgt (B flat)", get: (r) => r.expectedAIfBFlat },
   { key: "expectedBIfAFlat", type: "num", label: "B tgt (A flat)", get: (r) => r.expectedBIfAFlat },
-  { key: "hit20d", type: "num", label: "Hit %", get: (r) => r.hit20d },
+  { key: "hit20d", type: "num", label: "Worked %", get: (r) => r.tradeHit20d ?? null },
   { key: "n", type: "num", label: "n", get: (r) => r.n },
 ];
+
+/** The Worked column keeps the key `hit20d`, so saved sorts and filters still
+ *  find it, but it reads `tradeHit20d`. */
+const sortField = (key: string) => (key === "hit20d" ? "tradeHit20d" : key);
 
 // ── SinglesTable ──────────────────────────────────────────────────────────────
 
@@ -363,7 +367,7 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w }: { rows:
           <SortableHeader k="quality" label="Q" align="right" sort={sort} setSort={setSort} filter={fb("quality")} />
           <SortableHeader k="expectedMove20dPct" label="Exp 20d" align="right" sort={sort} setSort={setSort} filter={fb("expectedMove20dPct")} />
           <SortableHeader k="expectedPrice20d" label="Target $" align="right" sort={sort} setSort={setSort} filter={fb("expectedPrice20d")} />
-          <SortableHeader k="hit20d" label="Hit" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
+          <SortableHeader k="hit20d" label="Worked" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
           <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} filter={fb("n")} />
           <SortableHeader k="halfLifeDays" label="HL" align="right" sort={sort} setSort={setSort} filter={fb("halfLifeDays")} />
         </tr>
@@ -394,7 +398,7 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w }: { rows:
             <td className={`px-2 py-1 text-right ${t.quality >= 1.5 ? "text-emerald-400 font-semibold" : t.quality >= 0.5 ? "text-emerald-400/70" : t.quality <= -0.5 ? "text-rose-400/70" : "text-muted-foreground"}`}>{t.quality ? t.quality.toFixed(2) : "—"}</td>
             <td className={`px-2 py-1 text-right ${(t.expectedMove20dPct ?? 0) > 0 ? "text-emerald-400" : (t.expectedMove20dPct ?? 0) < 0 ? "text-rose-400" : ""}`}>{t.expectedMove20dPct != null ? `${t.expectedMove20dPct >= 0 ? "+" : ""}${t.expectedMove20dPct.toFixed(2)}%` : "—"}</td>
             <td className="px-2 py-1 text-right font-semibold">{t.expectedPrice20d != null ? `$${t.expectedPrice20d.toFixed(2)}` : "—"}</td>
-            <td className={`px-2 py-1 text-right ${(t.hit20d ?? 0) >= 65 ? "text-emerald-400 font-semibold" : (t.hit20d ?? 0) <= 35 ? "text-rose-400 font-semibold" : ""}`}>{t.hit20d != null ? `${t.hit20d.toFixed(0)}%` : "—"}</td>
+            <td className={`px-2 py-1 text-right ${(t.tradeHit20d ?? 0) >= 65 ? "text-emerald-400 font-semibold" : t.tradeHit20d != null && t.tradeHit20d <= 35 ? "text-rose-400 font-semibold" : ""}`}>{t.tradeHit20d != null ? `${t.tradeHit20d.toFixed(0)}%` : "—"}</td>
             <td className="px-2 py-1 text-right text-muted-foreground">{t.n || "—"}</td>
             <td className="px-2 py-1 text-right text-muted-foreground">{t.halfLifeDays ? `${t.halfLifeDays.toFixed(0)}d` : "—"}</td>
           </tr>
@@ -424,7 +428,7 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { r
           <SortableHeader k="expectedRatio20d" label="Tgt ratio" align="right" sort={sort} setSort={setSort} filter={fb("expectedRatio20d")} />
           <SortableHeader k="expectedAIfBFlat" label="A tgt (B flat)" align="right" sort={sort} setSort={setSort} filter={fb("expectedAIfBFlat")} />
           <SortableHeader k="expectedBIfAFlat" label="B tgt (A flat)" align="right" sort={sort} setSort={setSort} filter={fb("expectedBIfAFlat")} />
-          <SortableHeader k="hit20d" label="Hit" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
+          <SortableHeader k="hit20d" label="Worked" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
           <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} filter={fb("n")} />
         </tr>
       </thead>
@@ -456,7 +460,7 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { r
             <td className="px-2 py-1 text-right">{t.expectedRatio20d != null ? t.expectedRatio20d.toFixed(4) : "—"}</td>
             <td className="px-2 py-1 text-right font-semibold">{t.expectedAIfBFlat != null ? `$${t.expectedAIfBFlat.toFixed(2)}` : "—"}</td>
             <td className="px-2 py-1 text-right font-semibold">{t.expectedBIfAFlat != null ? `$${t.expectedBIfAFlat.toFixed(2)}` : "—"}</td>
-            <td className={`px-2 py-1 text-right ${(t.hit20d ?? 0) >= 65 ? "text-emerald-400 font-semibold" : (t.hit20d ?? 0) <= 35 ? "text-rose-400 font-semibold" : ""}`}>{t.hit20d != null ? `${t.hit20d.toFixed(0)}%` : "—"}</td>
+            <td className={`px-2 py-1 text-right ${(t.tradeHit20d ?? 0) >= 65 ? "text-emerald-400 font-semibold" : t.tradeHit20d != null && t.tradeHit20d <= 35 ? "text-rose-400 font-semibold" : ""}`}>{t.tradeHit20d != null ? `${t.tradeHit20d.toFixed(0)}%` : "—"}</td>
             <td className="px-2 py-1 text-right text-muted-foreground">{t.n}</td>
           </tr>
         ))}
@@ -671,7 +675,7 @@ export default function Scanner() {
     const rows = [...singlesCf.apply(baseSingles)];
     const d = singleSort.dir;
     return rows.sort((a, b) => {
-      const va = (a as any)[singleSort.key], vb = (b as any)[singleSort.key];
+      const va = (a as any)[sortField(singleSort.key)], vb = (b as any)[sortField(singleSort.key)];
       if (va == null && vb == null) return 0; if (va == null) return 1; if (vb == null) return -1;
       return typeof va === "string" ? d * va.localeCompare(vb) : d * (va - vb);
     });
@@ -686,7 +690,7 @@ export default function Scanner() {
     const rows = [...pairsCf.apply(basePairs)];
     const d = pairSort.dir;
     return rows.sort((a, b) => {
-      const va = (a as any)[pairSort.key], vb = (b as any)[pairSort.key];
+      const va = (a as any)[sortField(pairSort.key)], vb = (b as any)[sortField(pairSort.key)];
       if (va == null && vb == null) return 0; if (va == null) return 1; if (vb == null) return -1;
       return typeof va === "string" ? d * va.localeCompare(vb) : d * (va - vb);
     });
