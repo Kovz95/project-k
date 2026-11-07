@@ -20,9 +20,11 @@ export function upShare(values: number[], days = 20): number | null {
   return all ? (up / all) * 100 : null;
 }
 
-/** What "actionable" takes. Most stocks rise over most 20-day periods, so the
+/** What a clear beat takes. Most stocks rise over most 20-day periods, so the
  *  bucket has to beat the name's own rate, not 50%. 20-day windows overlap, so n
- *  overstates the evidence; the bar on it matches the Scanner pair alert. */
+ *  overstates the evidence; the bar on it matches the Scanner pair alert. The
+ *  labels describe the past only: replayed from 2013, none of them predicted the
+ *  next 20 days, so they must not say a trade is worth taking. */
 export const EDGE_RULE = { minBeatPts: 5, minN: 100, minMovePct: 0.3 };
 
 export interface TradeEdge {
@@ -37,14 +39,15 @@ export function tradeEdge(
   normalUp: number | null,
 ): TradeEdge {
   const worked = tradeHitOf(b);
-  if (worked == null || normalUp == null) return { worked, normal: null, label: "NO edge (not enough history to judge)" };
+  if (worked == null || normalUp == null) return { worked, normal: null, label: "not enough history to judge" };
   const normal = b.avg_20d! >= 0 ? normalUp : 100 - normalUp;
   const beat = worked - normal;
   const label =
-    Math.abs(b.avg_20d!) <= EDGE_RULE.minMovePct ? "NO edge (the average move is too small to trade)" :
-    beat < 0 ? "NO edge (worse than an ordinary day — do not trade)" :
-    beat >= EDGE_RULE.minBeatPts && b.n >= EDGE_RULE.minN ? "actionable edge" :
-    "marginal edge";
+    Math.abs(b.avg_20d!) <= EDGE_RULE.minMovePct ? "average move too small to matter" :
+    beat < 0 ? "did not beat normal in the past" :
+    beat < EDGE_RULE.minBeatPts ? "slightly beat normal in the past" :
+    b.n < EDGE_RULE.minN ? "beat normal in the past, on few samples" :
+    "beat normal in the past";
   return { worked, normal, label };
 }
 

@@ -435,7 +435,8 @@ function SignalAnalyzerChart({
           <span className="font-semibold">avg</span> = mean forward % change in {tickerA}/{tickerB} ratio.{" "}
           <span className="font-semibold">hit</span> = % of observations where the ratio kept moving away from center, not
           back toward it. <span className="font-semibold">Q</span> = quality score on the 20-day
-          horizon (size × edge × sample reliability).  Highlighted row = bucket the pair is currently sitting in.  Sample:{" "}
+          horizon (size × edge × sample reliability). All of this is history: replayed from 2013 on today's names, these
+          buckets showed no edge over the next 20 days.  Highlighted row = bucket the pair is currently sitting in.  Sample:{" "}
           {analysis.firstDate} → {analysis.lastDate} ({analysis.n.toLocaleString()} days).
         </div>
         {(() => {

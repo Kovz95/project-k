@@ -703,7 +703,7 @@ export default function Scanner() {
         <div className="flex items-center gap-2 flex-wrap">
           <Zap className="w-4 h-4 text-amber-400" />
           <span className="text-sm font-semibold">Signal Scanner</span>
-          <span className="text-[10px] text-muted-foreground">Ranks the workbook by predictive-signal quality. Pairs and singles, mean-reversion edge.</span>
+          <span className="text-[10px] text-muted-foreground">Ranks the workbook by how each signal's buckets did in the past, pairs and singles. History only: replayed from 2013 on today's names, these rankings and labels showed no edge over the next 20 days.</span>
           <PagePresets
             storageKey="reit-viz:scanner:presets"
             label="Templates"
@@ -842,7 +842,7 @@ export default function Scanner() {
             <Input type="number" value={minN} onChange={e => setMinN(Math.max(0, parseInt(e.target.value) || 0))} className="h-6 w-16 text-[11px]" />
             <label className="inline-flex items-center gap-1.5 cursor-pointer select-none ml-1">
               <input type="checkbox" checked={hideSmall} onChange={e => setHideSmall(e.target.checked)} className="h-3 w-3 cursor-pointer accent-amber-400" />
-              <span className="text-foreground/80">Hide blank rows (no edge / insufficient data)</span>
+              <span className="text-foreground/80">Hide blank rows (no signal / insufficient data)</span>
             </label>
             <span className="text-muted-foreground ml-auto">
               {(() => {
@@ -853,7 +853,7 @@ export default function Scanner() {
                 return (
                   <>
                     Showing <span className="text-foreground">{shown}</span> /{" "}
-                    <span className="text-foreground">{all.length}</span> · <span className="text-emerald-400">{withEdge}</span> with edge,{" "}
+                    <span className="text-foreground">{all.length}</span> · <span className="text-emerald-400">{withEdge}</span> with a signal,{" "}
                     <span className="text-muted-foreground">{blank}</span> blank
                   </>
                 );

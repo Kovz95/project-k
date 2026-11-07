@@ -29,14 +29,18 @@ check("the rule is adjustable", scannerPairAlertScore(row({ n: 60 }), { ...SCANN
 
 // The edge label: beat the name's own rate, whichever way the trade goes.
 const edge = (avg_20d: number, up_20d: number, normalUp: number | null, n = 200) => tradeEdge({ n, avg_20d, up_20d }, normalUp);
-check("momentum that worked is an edge", edge(2, 75, 55).label === "actionable edge");
-check("plain drift is no edge", edge(2, 58, 60).label.startsWith("NO edge"), edge(2, 58, 60).label);
-check("a little better is marginal", edge(2, 62, 60).label === "marginal edge");
-check("a short is judged on down moves", edge(-2, 30, 55).normal === 45 && edge(-2, 30, 55).worked === 70 && edge(-2, 30, 55).label === "actionable edge");
-check("a short in a rising name can't lean on drift", edge(-2, 60, 55).label.startsWith("NO edge"));
-check("too few samples stay marginal", edge(2, 75, 55, 99).label === "marginal edge");
-check("a tiny move is no edge", edge(0.2, 75, 55).label.startsWith("NO edge"));
-check("no baseline is no edge", edge(2, 75, null).label.startsWith("NO edge") && edgeEvidence(edge(2, 75, null)).includes("too little"));
+const CLEAR = "beat normal in the past", MISSED = "did not beat normal in the past";
+check("momentum that worked beat normal", edge(2, 75, 55).label === CLEAR);
+check("plain drift did not", edge(2, 58, 60).label === MISSED, edge(2, 58, 60).label);
+check("a little better says slightly", edge(2, 62, 60).label === "slightly beat normal in the past");
+check("a short is judged on down moves", edge(-2, 30, 55).normal === 45 && edge(-2, 30, 55).worked === 70 && edge(-2, 30, 55).label === CLEAR);
+check("a short in a rising name can't lean on drift", edge(-2, 60, 55).label === MISSED);
+check("too few samples say so", edge(2, 75, 55, 99).label === "beat normal in the past, on few samples");
+check("a little better on few samples is still slight", edge(2, 62, 60, 20).label === "slightly beat normal in the past");
+check("a tiny move says so", edge(0.2, 75, 55).label === "average move too small to matter");
+check("no baseline can't judge", edge(2, 75, null).label === "not enough history to judge" && edgeEvidence(edge(2, 75, null)).includes("too little"));
+const said = [edge(2, 75, 55), edge(2, 58, 60), edge(2, 62, 60), edge(2, 75, 55, 99), edge(0.2, 75, 55), edge(2, 75, null)].map((e) => e.label).join(" | ");
+check("no label calls a setup tradable", !/actionable|edge|do not trade/i.test(said), said);
 check("evidence reads both rates", edgeEvidence(edge(2, 66, 49)) === "went that way 66% of the time vs 49% normally");
 check("up share", upShare([1, 2, 3, 2, 1], 1) === 50 && upShare([1], 20) === null);
 
