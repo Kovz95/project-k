@@ -94,6 +94,8 @@ export interface PaneInfo {
   /** Per-pane Raw / Z / % / SymLog header toggle + window — persisted with
    *  the workspace like freq. Absent = raw. */
   transform?: SubTransformSetting;
+  /** Per-pane LOG price scale — persisted like freq. Absent = linear. */
+  log?: boolean;
 }
 
 // Preset view definitions
@@ -743,7 +745,7 @@ export default function Dashboard() {
   const [researchRequest] = useState<ResearchViewRequest | null>(() => peekResearchView());
   useEffect(() => { clearResearchView(); }, []);
   const researchPendingRef = useRef<ResearchViewRequest | null>(researchRequest);
-  type ResearchViewState = { label: string; seriesLabel: string; ticker: string; activatedAt: number };
+  type ResearchViewState = { label: string; seriesLabel: string; ticker: string; activatedAt: number; range?: string; source?: string };
   const [researchView, setResearchView] = useState<ResearchViewState | null>(null);
   const researchViewRef = useRef<ResearchViewState | null>(null);
   const researchSavedLayoutRef = useRef<any>(null);
@@ -1700,8 +1702,9 @@ export default function Dashboard() {
   // (keyed by req.ticker), onto this pane only.
   const loadResearchView = useCallback(
     async (req: ResearchViewRequest) => {
-      const seriesLabel = handoffSeriesLabel(req.series);
-      const rv = { label: req.label, seriesLabel, ticker: req.ticker, activatedAt: Date.now() };
+      const tile = req.tile;
+      const seriesLabel = tile ? tile.metrics.join(" + ") + (tile.overlayClose ? " + Price" : "") : handoffSeriesLabel(req.series);
+      const rv = { label: req.label, seriesLabel, ticker: req.ticker, activatedAt: Date.now(), source: req.source, ...(tile?.range ? { range: tile.range } : {}) };
       researchViewRef.current = rv;
       setResearchView(rv);
       researchPendingRef.current = null;
@@ -1710,6 +1713,51 @@ export default function Dashboard() {
       setColorByMap({});
       setPaneDrawings({});
       setLayoutMode("1x1");
+      if (tile) {
+        // Chart Wall tile: ONE pane with every tile series overlaid, the tile's
+        // exact indicators and its LOG / transform / C·W·M (docs/wall-sync-plan.md W4).
+        const ticker = req.ticker;
+        paneGeneration++;
+        const myGeneration = paneGeneration;
+        setIsLoadingView(true);
+        setActiveTicker(ticker);
+        setActiveView("");
+        try {
+          const metrics = [...new Set([...(tile.overlayClose ? ["close"] : []), ...tile.metrics])];
+          const basketCache = new Map<string, BasketOhlcResult | null>();
+          const data = await Promise.all(metrics.map((m) => getMetricSeriesResolved(ticker, m, resolveBasket, basketCache).catch(() => [] as { time: string; value: number }[])));
+          if (paneGeneration !== myGeneration) { setIsLoadingView(false); return; }
+          const tName = tickerDisplayName(ticker);
+          nextPaneId = 1;
+          const paneId = nextPaneId++;
+          setPanes([{
+            id: paneId,
+            label: `${tName} — ${tile.metrics.join(" + ")}`,
+            ticker,
+            ...(tile.view?.freq && tile.view.freq !== "chart" ? { freq: tile.view.freq } : {}),
+            ...(tile.view?.transform && tile.view.transform.t !== "raw" ? { transform: tile.view.transform } : {}),
+            ...(tile.view?.log ? { log: true } : {}),
+          }]);
+          setPlottedSeries(metrics.map((m, i) => ({
+            id: `${ticker}:${m}:${nextSeriesSeq++}`,
+            ticker,
+            metric: m,
+            color: getSeriesColor(i),
+            paneIndex: paneId,
+            data: data[i],
+            visible: true,
+            label: `${tName} - ${m}`,
+          })));
+          setIndicatorsMap(tile.indicators ? { [paneId]: JSON.parse(JSON.stringify(tile.indicators)) } : {});
+          if (!data.some((d) => d.length)) {
+            toast({ title: `No ${seriesLabel} data for ${tName}`, description: "This wall tile has nothing to plot here.", variant: "destructive" });
+          }
+        } catch (e) {
+          console.error("Failed to open wall tile in Charts", e);
+        }
+        setIsLoadingView(false);
+        return;
+      }
       if (req.series.kind === "ratio") {
         await loadPairRatio(req.series.a, req.series.b, req.series.metric || "close");
         return;
@@ -2496,6 +2544,9 @@ export default function Dashboard() {
           }
           onPaneTransformChange={(paneId: number, s: SubTransformSetting) =>
             setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, transform: s.t === "raw" && !s.w ? undefined : s } : p)))
+          }
+          onPaneLogChange={(paneId: number, on: boolean) =>
+            setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, log: on || undefined } : p)))
           }
           activeTicker={activeTicker}
           activeTickerLabel={activeTicker ? tickerDisplayName(activeTicker) : null}

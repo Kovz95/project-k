@@ -23,6 +23,7 @@ import { stashChartSignals, type ChartSignal } from "@/lib/chartBridge";
 import { markResearchOrigin } from "@/lib/researchReturn";
 import { MA_TYPES as REGISTRY_MA_TYPES } from "@/lib/maEngine";
 import { PRICE_VARIANT_LABELS, type PriceVariant } from "@/lib/priceVariant";
+import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 
 export type HandoffFreq = "chart" | "weekly" | "monthly";
 
@@ -76,6 +77,19 @@ export interface ResearchViewRequest {
   label: string;
   source: string;
   createdAt: number;
+  /** A Chart Wall tile, carried whole (docs/wall-sync-plan.md W4): Charts
+   *  rebuilds that ONE pane with the tile's metrics, its exact indicator set
+   *  (incl. Fractal / Trendlines v2 replay dates), LOG / transform / C·W·M
+   *  and the wall's range. When present it wins over `series`. */
+  tile?: WallTileHandoff;
+}
+
+export interface WallTileHandoff {
+  metrics: string[];
+  overlayClose?: boolean;
+  indicators?: ActiveIndicators;
+  view?: { log?: boolean; transform?: SubTransformSetting; freq?: "chart" | "weekly" | "monthly" };
+  range?: string;
 }
 const MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -200,6 +214,26 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
     url.hash = "#/";
     window.location.href = url.toString();
   }
+}
+
+/** Open a Chart Wall tile in Charts as a temporary view (the user's own layout
+ *  is parked and comes back with "Restore my layout"). `newWindow` = from a
+ *  kiosk wall window: open a new tab (window.open copies sessionStorage into
+ *  it) and leave this window alone; otherwise switch this window to Charts. */
+export function openWallTileInCharts(ticker: string, tile: WallTileHandoff, wallName: string, newWindow: boolean): void {
+  const tk = ticker.toUpperCase();
+  const series: HandoffSeries = { kind: "metric", metric: tile.metrics[0] ?? "close" };
+  const req: ResearchViewRequest = { ticker: tk, series, label: `${tk} · ${wallName}`, source: "Chart Wall", createdAt: Date.now(), tile };
+  try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
+  if (newWindow) {
+    window.open(`${window.location.origin}${window.location.pathname}#/`, "_blank");
+    clearResearchView();
+    return;
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.delete("ticker");
+  url.hash = "#/";
+  window.location.href = url.toString();
 }
 
 /** Open the Research view of an A/B ratio (of `metric`) in a NEW window,

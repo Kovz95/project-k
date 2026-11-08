@@ -148,12 +148,14 @@ interface ChartAreaProps {
   panes: PaneInfo[];
   /** Temporary research view (a research "Plot on Charts") — shows a banner
    *  with "Restore my layout". null/undefined = normal Charts. */
-  researchView?: { label: string; seriesLabel: string; ticker: string } | null;
+  researchView?: { label: string; seriesLabel: string; ticker: string; activatedAt?: number; range?: string; source?: string } | null;
   onExitResearchView?: () => void;
   /** Persist a pane's C/W/M display-frequency chip into pane state. */
   onPaneFreqChange?: (paneId: number, f: "chart" | "weekly" | "monthly") => void;
   /** Persist a pane's Raw / Z / % / SymLog header toggle into pane state. */
   onPaneTransformChange?: (paneId: number, s: SubTransformSetting) => void;
+  /** Persist a pane's LOG price scale into pane state. */
+  onPaneLogChange?: (paneId: number, on: boolean) => void;
   activeTicker: string | null;
   /** Display label for activeTicker (resolves BASKET:<id> to the basket name). */
   activeTickerLabel?: string | null;
@@ -288,6 +290,7 @@ export default function ChartArea({
   onExitResearchView,
   onPaneFreqChange,
   onPaneTransformChange,
+  onPaneLogChange,
   activeTicker,
   activeTickerLabel,
   chartConfig,
@@ -518,6 +521,11 @@ export default function ChartArea({
   }, [crosshairData?.time, onCrosshairTimeChange]);
 
   const [timeRange, setTimeRange] = useState("5Y");
+  // A wall tile opened in Charts carries the wall's visible range.
+  useEffect(() => {
+    if (researchView?.range) setTimeRange(researchView.range);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [researchView?.activatedAt]);
   const [showIndicators, setShowIndicators] = useState(false);
   const [showCorrelation, setShowCorrelation] = useState(false);
   const [showAttribution, setShowAttribution] = useState(false);
@@ -3060,7 +3068,7 @@ export default function ChartArea({
             data-testid="research-view-banner"
             title="Temporary research view: only the researched series and this config's indicators. Your own layout is kept and is not overwritten."
           >
-            <span className="font-semibold shrink-0">Research view</span>
+            <span className="font-semibold shrink-0">{researchView.source === "Chart Wall" ? "Wall tile" : "Research view"}</span>
             <span className="truncate" data-testid="research-view-label">{researchView.label} · {researchView.seriesLabel}</span>
             {onExitResearchView && (
               <Button
@@ -3286,6 +3294,8 @@ export default function ChartArea({
                   onPaneFreqChange={onPaneFreqChange ? (f: "chart" | "weekly" | "monthly") => onPaneFreqChange(pane.id, f) : undefined}
                   paneTransformProp={pane.transform}
                   onPaneTransformChange={onPaneTransformChange ? (s: SubTransformSetting) => onPaneTransformChange(pane.id, s) : undefined}
+                  logScaleProp={pane.log}
+                  onLogScaleChange={onPaneLogChange ? (on: boolean) => onPaneLogChange(pane.id, on) : undefined}
                   series={paneSeriesView}
                   ohlcData={paneOhlc}
                   activeTicker={paneTicker}

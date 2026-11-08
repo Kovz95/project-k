@@ -25,7 +25,7 @@ import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { splitPairKey } from "@/lib/wallPairs";
-import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
+import { openRatioInChartsWindow, openWallTileInCharts } from "@/lib/chartIndicatorHandoff";
 import { isKiosk } from "@/lib/kiosk";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import WallScanPanel from "@/components/wall/WallScanPanel";
@@ -95,7 +95,18 @@ export default function WallPage() {
   const openTile = (tk: string) => {
     const ab = pairOpt ? splitPairKey(tk, pairOpt.legs) : null;
     if (ab && wall) openRatioInChartsWindow(ab[0], ab[1], effectiveTileTemplate(wall, tk).metrics[0]);
-    else openCharts(tk);
+    else if (wall) {
+      // The whole tile: metrics, indicators (incl. replay dates), LOG / Z / % /
+      // C·W·M and the wall's range (docs/wall-sync-plan.md W4).
+      const eff = effectiveTileTemplate(wall, tk);
+      openWallTileInCharts(tk, {
+        metrics: eff.metrics,
+        overlayClose: eff.overlayClose,
+        indicators: eff.indicators,
+        view: eff.view,
+        range: wall.template.range,
+      }, wall.name, isKiosk);
+    } else openCharts(tk);
   };
   // Scan "matches only" view: a temporary ticker list paged arithmetically
   // (the wall definition — source, sort, slots — is untouched).
