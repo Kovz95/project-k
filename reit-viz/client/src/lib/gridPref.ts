@@ -26,6 +26,27 @@ export function gridColorFor(p: GridProminence, base: string = DEFAULT_GRID_BASE
   return base;
 }
 
+/** Per-line grid settings (docs/wall-sync-plan.md W2). Major horizontal and
+ *  vertical lines are lightweight-charts' own grid; minor horizontal lines are
+ *  drawn halfway between the price-scale lines by lib/minorGridPrimitive.
+ *  An unset field falls back to the single grid prominence (minor: off). */
+export interface GridLines {
+  horz?: GridProminence;
+  horzMinor?: GridProminence;
+  vert?: GridProminence;
+}
+
+export function resolveGridLines(lines: GridLines | undefined, fallback: GridProminence | undefined): Required<GridLines> {
+  const f = fallback ?? "normal";
+  return { horz: lines?.horz ?? f, vert: lines?.vert ?? f, horzMinor: lines?.horzMinor ?? "off" };
+}
+
+/** Minor-line colour: about half as strong as the major line of the same level. */
+export function minorGridColorFor(p: GridProminence | undefined): string | null {
+  if (!p || p === "off") return null;
+  return p === "bold" ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)";
+}
+
 function read(): GridProminence {
   try {
     const v = window.localStorage.getItem(STORAGE_KEY);

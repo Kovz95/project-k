@@ -1,4 +1,5 @@
 import { useClassTaxonomy, useVisibleLevels } from "@/lib/classLevels";
+import { GridLinesRows } from "@/components/GridLinesRows";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useResizableWidth } from "@/lib/useResizableWidth";
 import { useQuery } from "@tanstack/react-query";
@@ -783,20 +784,12 @@ export default function Sidebar({
                 <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
                   Grid lines
                 </div>
-                <div className="flex gap-1">
-                  {(["off", "normal", "bold"] as const).map((g) => (
-                    <Button
-                      key={g}
-                      variant={(chartConfig.gridProminence ?? "normal") === g ? "default" : "secondary"}
-                      size="sm"
-                      className="flex-1 h-7 text-xs capitalize"
-                      onClick={() => onChartConfigChange({ ...chartConfig, gridProminence: g })}
-                      data-testid={`btn-grid-${g}`}
-                    >
-                      {g}
-                    </Button>
-                  ))}
-                </div>
+                <GridLinesRows
+                  value={chartConfig.gridLines}
+                  fallback={chartConfig.gridProminence}
+                  onChange={(gl) => onChartConfigChange({ ...chartConfig, gridLines: gl, gridProminence: gl.horz })}
+                  testidPrefix="btn-grid"
+                />
               </div>
             </div>
           )}

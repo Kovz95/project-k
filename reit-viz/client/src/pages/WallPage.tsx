@@ -9,7 +9,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { LineSeries, LineStyle, createSeriesMarkers, type IChartApi, type ISeriesApi } from "lightweight-charts";
-import { Anchor, Link2, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
+import { Anchor, Link2, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Grid3x3, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { GridLinesRows } from "@/components/GridLinesRows";
+import type { GridLines } from "@/lib/gridPref";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
@@ -424,10 +427,15 @@ export default function WallPage() {
     chartType: "line" as const,
     showVolume: false,
     gridProminence,
+    // Per-wall grid (W2): unset rows follow the global grid preference.
+    gridLines: wall?.template.grid,
     axisLabels: chrome.axisLabels,
     priceLines: chrome.priceLines,
     frequency: "daily" as const,
-  }), [gridProminence, chrome]);
+  }), [gridProminence, chrome, wall?.template.grid]);
+  const setWallGrid = useCallback((grid: GridLines | undefined) => {
+    if (wall) upsertWall({ ...wall, template: { ...wall.template, grid } });
+  }, [wall]);
 
   // Debug overrides in the REAL query string: ?nosync=1 (no axis sync),
   // ?full=1 (full ticker-record loader instead of the slim route).
@@ -934,6 +942,27 @@ export default function WallPage() {
             </div>
           )}
         </span>
+        {/* Grid lines for this wall (W2): major / minor horizontal + vertical. */}
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              className={`px-1 hover:text-foreground ${wall.template.grid ? "text-primary" : "text-muted-foreground"}`}
+              title="Grid lines on this wall's tiles: horizontal, minor horizontal and vertical, each off / normal / bold"
+              data-testid="wall-grid-btn"
+            >
+              <Grid3x3 className="w-3 h-3" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-72 p-2 space-y-2" data-testid="wall-grid-menu">
+            <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Grid lines · this wall</div>
+            <GridLinesRows value={wall.template.grid} fallback={gridProminence} onChange={setWallGrid} testidPrefix="wall-grid" />
+            {wall.template.grid && (
+              <button className="text-[11px] text-muted-foreground hover:text-foreground underline" onClick={() => setWallGrid(undefined)} data-testid="wall-grid-reset">
+                Use the app's grid setting
+              </button>
+            )}
+          </PopoverContent>
+        </Popover>
         <a href={wallOverviewUrl(wallId, isKiosk)} target={`reit-viz-wall-${wallId}-overview`} className="px-1 text-muted-foreground hover:text-foreground" title="Overview: every name of this wall as thumbnails" data-testid="wall-overview-link">
           <Grid2x2 className="w-3 h-3" />
         </a>

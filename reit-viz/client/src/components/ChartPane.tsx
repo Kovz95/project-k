@@ -15,7 +15,8 @@ import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-char
 import type { PlottedSeries, ChartConfig } from "@/pages/Dashboard";
 import { getDates, canonicalMetric, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { fundamentalInfo } from "@/lib/metricCatalog";
-import { labelsOnFor, type LabelsMode } from "@/lib/gridPref";
+import { labelsOnFor, type LabelsMode, resolveGridLines, minorGridColorFor } from "@/lib/gridPref";
+import { MinorGridPrimitive } from "@/lib/minorGridPrimitive";
 import TransformPicker from "@/components/TransformPicker";
 import { seriesUnitMetric, formatSeriesValue } from "@/components/DataTable";
 import { computeMaByType, type MaType } from "@/lib/maEngine";
@@ -1072,6 +1073,8 @@ function SubIndicatorChart({
   height,
   onResizeStart,
   gridColor,
+  gridVertColor,
+  gridMinorColor,
   frequency,
   overlayDef,
   sourceData,
@@ -1125,6 +1128,10 @@ function SubIndicatorChart({
   height?: number;
   onResizeStart?: (defaultH: number, e: React.MouseEvent) => void;
   gridColor: string;
+  /** Vertical grid colour when it differs from the horizontal one (W2). */
+  gridVertColor?: string;
+  /** Minor horizontal grid colour; null/undefined = no minor lines (W2). */
+  gridMinorColor?: string | null;
   /** Pane bar frequency ("hourly"|"daily"|"weekly"|"monthly") — drives
    *  frequency-specific registry param defaults. */
   frequency?: string;
@@ -1183,7 +1190,7 @@ function SubIndicatorChart({
         fontFamily: "'JetBrains Mono', 'SF Mono', monospace",
       },
       grid: {
-        vertLines: { color: gridColor },
+        vertLines: { color: gridVertColor ?? gridColor },
         horzLines: { color: gridColor },
       },
       crosshair: {
@@ -1205,6 +1212,9 @@ function SubIndicatorChart({
       handleScale: { mouseWheel: true, pinch: true },
     });
     chartRef.current = chart;
+    if (gridMinorColor) {
+      try { chart.panes()[0]?.attachPrimitive(new MinorGridPrimitive(gridMinorColor) as never); } catch { /* ignore */ }
+    }
     let firstSubSeries: any = null;
     // Collect all named series in this sub-chart for value extraction
     const subSeriesList: any[] = [];
@@ -2039,7 +2049,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, frequency, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
+  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
 
   // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
   // runs after the creation effect (definition order) so a fresh chart gets
@@ -2236,6 +2246,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 }, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  // Grid lines per line kind (W2): chartConfig.gridLines, falling back to the single prominence.
+  const gridLines = resolveGridLines(chartConfig.gridLines, chartConfig.gridProminence);
+  const minorGridRef = useRef<{ chart: IChartApi; prim: MinorGridPrimitive } | null>(null);
   const seriesMapRef = useRef<Map<string, ISeriesApi<any>>>(new Map());
   const { colors: IC, widths: IC_W, styles: IC_S, opacities: IC_O, gradients: IC_G } = useIndicatorColors();
   const indicatorSeriesRef = useRef<ISeriesApi<any>[]>([]);
@@ -2969,8 +2982,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           fontFamily: "'JetBrains Mono', 'SF Mono', monospace",
         },
         grid: {
-          vertLines: { color: gridColorFor(chartConfig.gridProminence) },
-          horzLines: { color: gridColorFor(chartConfig.gridProminence) },
+          vertLines: { color: gridColorFor(gridLines.vert) },
+          horzLines: { color: gridColorFor(gridLines.horz) },
         },
         crosshair: {
           mode: CrosshairMode.Normal,
@@ -3281,13 +3294,21 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady) return;
-    const c = gridColorFor(chartConfig.gridProminence);
     try {
       chart.applyOptions({
-        grid: { vertLines: { color: c }, horzLines: { color: c } },
+        grid: { vertLines: { color: gridColorFor(gridLines.vert) }, horzLines: { color: gridColorFor(gridLines.horz) } },
       });
     } catch {}
-  }, [chartConfig.gridProminence, chartReady]);
+    // Minor horizontal lines halfway between the price-scale lines (W2).
+    const minor = minorGridColorFor(gridLines.horzMinor);
+    if (minorGridRef.current?.chart !== chart) minorGridRef.current = null; // chart was recreated
+    if (minor && !minorGridRef.current) {
+      const prim = new MinorGridPrimitive(minor);
+      try { chart.panes()[0]?.attachPrimitive(prim as never); minorGridRef.current = { chart, prim }; } catch {}
+    } else {
+      minorGridRef.current?.prim.setColor(minor);
+    }
+  }, [gridLines.horz, gridLines.vert, gridLines.horzMinor, chartReady]);
 
   // Quarter shading — attach/detach inside the series rendering effect
   // (handled below in the main Sync series useEffect since it needs a series ref)
@@ -6414,7 +6435,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               } : undefined}
               height={subHeights[st]}
               onResizeStart={(defaultH, e) => startSubResize(st, defaultH, e)}
-              gridColor={gridColorFor(chartConfig.gridProminence)}
+              gridColor={gridColorFor(gridLines.horz)}
+              gridVertColor={gridColorFor(gridLines.vert)}
+              gridMinorColor={minorGridColorFor(gridLines.horzMinor)}
               frequency={(chartConfig as { frequency?: string }).frequency ?? "daily"}
             />
           </div>

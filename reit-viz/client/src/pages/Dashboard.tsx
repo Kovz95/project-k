@@ -71,6 +71,9 @@ export interface ChartConfig {
   showVolume: boolean;
   /** Prominence of the chart background grid lines. */
   gridProminence?: "off" | "normal" | "bold";
+  /** Per-line grid: major horizontal / minor horizontal / vertical, each
+   *  off / normal / bold. Unset fields follow gridProminence (minor: off). */
+  gridLines?: import("@/lib/gridPref").GridLines;
   /** Price-bar frequency: hourly (Yahoo intraday, ~2y) / daily / weekly / monthly. */
   frequency?: "hourly" | "daily" | "weekly" | "monthly";
   /** Show the right-axis last-value badges (series title + value). Default

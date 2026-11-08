@@ -3539,7 +3539,7 @@ export default function ChartArea({
               maximizedId={maximizedSidePanel === "pd" ? "pd" : null}
               onMaximizeChange={(id) => setMaximizedSidePanel(id ? "pd" : null)}
               fillContainer={maximizedSidePanel === "pd"}
-              gridColor={gridColorFor(chartConfig.gridProminence)}
+              gridColor={gridColorFor(chartConfig.gridLines?.horz ?? chartConfig.gridProminence)}
             />
           )}
           {showSimilarSetups && maximizedSidePanel !== "pd" && maximizedSidePanel !== "legs" && (

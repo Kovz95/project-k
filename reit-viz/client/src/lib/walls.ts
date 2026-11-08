@@ -54,6 +54,9 @@ export interface WallTileTemplate {
    *  written to this template and cleared from every tile override, so every
    *  tile on every page follows it. Off = edits stay on that tile. */
   syncEdits?: boolean;
+  /** Grid lines on every tile: major horizontal, minor horizontal, vertical
+   *  (each off / normal / bold). Unset = follow the app's grid setting (W2). */
+  grid?: import("./gridPref").GridLines;
 }
 
 export interface TileView {
