@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { TrendingUp, Repeat } from "lucide-react";
 import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, type PairChartFreq } from "@/components/pairs/MiniChart";
+import { PairRangeButtons, seriesFp } from "@/components/pairs/PairDetailCharts";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -52,7 +53,9 @@ export function PairRankTriangle({
   /** Spread basis: chart top − bottom instead of top / bottom. */
   spread?: boolean;
 }) {
-  const { registerChart, unregisterChart, registerSeries } = usePairChartSync("tri-0", "__pairRankTriCharts");
+  // Sync by DATE (docs/pair-rank-chart-plan.md): the three pairs can start on different days and
+  // each chart has its own D/W/M, so bar indices don't line up across them.
+  const { registerChart, unregisterChart, registerSeries, applyRange } = usePairChartSync("tri-0", "__pairRankTriCharts", "time");
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
   const [showIndicators, setShowIndicators] = useState(false);
   const [activePane, setActivePane] = useState("tri-0");
@@ -63,14 +66,16 @@ export function PairRankTriangle({
     () => pairs.map((p) => (spread ? spreadSeries : ratioSeries)(closes.get(p.top) ?? [], closes.get(p.bottom) ?? [])),
     [pairs, closes, spread],
   );
+  const dataFp = series.map(seriesFp).join("|");
   const panes = pairs.map((p, i) => ({ id: `tri-${i}`, label: `${p.top}${spread ? " − " : "/"}${p.bottom}` }));
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden" data-testid="prk-triangle">
       <div className="flex-1 min-h-0 flex flex-col">
-        <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-muted-foreground border-b border-border">
-          <span>Each chart is drawn preferred-leg over dispreferred-leg, so all three “should” trend up. The one that doesn't is the call to retract.</span>
-          <Button variant={showIndicators ? "default" : "outline"} size="sm" className="h-6 gap-1 text-[11px] ml-auto" onClick={() => setShowIndicators((v) => !v)} data-testid="prk-triangle-indicators">
+        <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-[11px] text-muted-foreground border-b border-border">
+          <PairRangeButtons applyRange={applyRange} dataFp={dataFp} storageKey="reit-viz:pair-rank:detail-range" className="flex-shrink-0" />
+          <span className="min-w-0">Each chart is drawn preferred-leg over dispreferred-leg, so all three “should” trend up. The one that doesn't is the call to retract.</span>
+          <Button variant={showIndicators ? "default" : "outline"} size="sm" className="h-6 gap-1 text-[11px] ml-auto flex-shrink-0" onClick={() => setShowIndicators((v) => !v)} data-testid="prk-triangle-indicators">
             <TrendingUp className="w-3 h-3" /> Indicators
           </Button>
         </div>

@@ -183,32 +183,64 @@ export interface StackedChart {
   testid?: string;
 }
 
-// Exported for the Heatmap Pair Matrix detail overlay (same contract).
-export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack, rangeStorageKey }: PairRatioChartProps) {
-  // A rung stack mixes bar counts (weekly display, daily, 2y of 60m closes) → sync by date range, not bar index.
-  const { registerChart, unregisterChart, registerSeries, applyRange } = usePairChartSync(stack ? stack[0].id : "pr-ratio", "__pairRatioCharts", stack ? "time" : "logical");
+/** Fingerprint of a series for "a new series arrived" (values too: an A/B swap keeps dates and length). */
+export function seriesFp(d: { time: string; value: number | null }[]): string {
+  return `${d.length}:${d[0]?.value ?? ""}:${d[d.length - 1]?.time ?? ""}:${d[d.length - 1]?.value ?? ""}`;
+}
+
+/** The Charts-toolbar range set (1M…Max) for a group of synced pair charts. `applyRange` comes from
+ *  usePairChartSync. When `dataFp` changes (a new series) the chosen range is re-applied once the
+ *  charts have fit. `storageKey` remembers the choice across series. */
+export function PairRangeButtons({ applyRange, dataFp, storageKey, className = "" }: {
+  applyRange: (months: number | "ytd" | null) => boolean;
+  dataFp: string;
+  storageKey?: string;
+  className?: string;
+}) {
   const [range, setRange] = useState<string>(() => {
-    if (!rangeStorageKey) return "Max";
-    try { const v = localStorage.getItem(rangeStorageKey); if (v && RANGES.some((r) => r.label === v)) return v; } catch {}
+    if (!storageKey) return "Max";
+    try { const v = localStorage.getItem(storageKey); if (v && RANGES.some((r) => r.label === v)) return v; } catch {}
     return "Max";
   });
   const pickRange = (label: string) => {
     setRange(label);
-    if (rangeStorageKey) { try { localStorage.setItem(rangeStorageKey, label); } catch {} }
+    if (storageKey) { try { localStorage.setItem(storageKey, label); } catch {} }
     // Clicking the active range again resets the zoom to it.
     applyRange(RANGES.find((r) => r.label === label)?.months ?? null);
   };
-  // A new series (pair, swap, rung set) opens on the chosen range once its charts have fit.
   const rangeRef = useRef(range);
   rangeRef.current = range;
-  // Values too: an A/B swap keeps the same dates and length.
-  const fpOf = (d: { time: string; value: number }[]) => `${d.length}:${d[0]?.value ?? ""}:${d[d.length - 1]?.time ?? ""}:${d[d.length - 1]?.value ?? ""}`;
-  const dataFp = `${stack ? stack.map((c) => `${c.id}:${fpOf(c.data)}`).join("|") : ""}#${fpOf(ratioSeries)}`;
+  // Max too: date-synced charts with different start dates would otherwise open on the first
+  // chart's history; Max spans the earliest start of them all.
   useEffect(() => {
-    if (rangeRef.current === "Max") return;
     const timers = [150, 600].map((ms) => window.setTimeout(() => applyRange(RANGES.find((r) => r.label === rangeRef.current)?.months ?? null), ms));
     return () => timers.forEach(clearTimeout);
   }, [dataFp, applyRange]);
+  return (
+    <div className={`flex flex-wrap gap-0.5 ${className}`} data-testid="pair-detail-ranges">
+      {RANGES.map((r) => (
+        <Button
+          key={r.label}
+          variant={range === r.label ? "default" : "ghost"}
+          size="sm"
+          className="h-6 px-1.5 text-[11px]"
+          onClick={() => pickRange(r.label)}
+          title={r.months == null ? "Whole history" : `Last ${r.label} up to the last data date${range === r.label ? " (click again to reset the zoom)" : ""}`}
+          data-testid={`pair-detail-range-${r.label}`}
+        >
+          {r.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+// Exported for the Heatmap Pair Matrix detail overlay (same contract).
+export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack, rangeStorageKey }: PairRatioChartProps) {
+  // A rung stack mixes bar counts (weekly display, daily, 2y of 60m closes) → sync by date range, not bar index.
+  const { registerChart, unregisterChart, registerSeries, applyRange } = usePairChartSync(stack ? stack[0].id : "pr-ratio", "__pairRatioCharts", stack ? "time" : "logical");
+  // Values too: an A/B swap keeps the same dates and length.
+  const dataFp = `${stack ? stack.map((c) => `${c.id}:${seriesFp(c.data)}`).join("|") : ""}#${seriesFp(ratioSeries)}`;
   const setIndicatorsMap = onChangeIndicatorsMap;
   const [indicatorChartId, setIndicatorChartId] = useState("pr-ratio");
   const [showIndicators, setShowIndicators] = useState(false);
@@ -241,21 +273,7 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
     <div className="flex flex-1 min-h-0 overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-end gap-1">
-          <div className="flex flex-wrap gap-0.5 mr-auto" data-testid="pair-detail-ranges">
-            {RANGES.map((r) => (
-              <Button
-                key={r.label}
-                variant={range === r.label ? "default" : "ghost"}
-                size="sm"
-                className="h-6 px-1.5 text-[11px]"
-                onClick={() => pickRange(r.label)}
-                title={r.months == null ? "Whole history" : `Last ${r.label} up to the last data date${range === r.label ? " (click again to reset the zoom)" : ""}`}
-                data-testid={`pair-detail-range-${r.label}`}
-              >
-                {r.label}
-              </Button>
-            ))}
-          </div>
+          <PairRangeButtons applyRange={applyRange} dataFp={dataFp} storageKey={rangeStorageKey} className="mr-auto" />
           <Button
             variant={showIndicators ? "default" : "outline"}
             size="sm"
