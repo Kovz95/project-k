@@ -573,11 +573,32 @@ export default function WallPage() {
     const clamped = Math.min(Math.max(0, p), pageCount - 1);
     setLocation(`/wall/${encodeURIComponent(wallId)}/${clamped + 1}`);
   }, [pageCount, wallId, setLocation]);
+  // Enlarged tile: step to the neighbouring tile; past the page edge, flip the
+  // page and enlarge its first / last tile once the new page is on screen.
+  const pendingExpandRef = useRef<"first" | "last" | null>(null);
+  const stepExpanded = useCallback((dir: 1 | -1) => {
+    if (expandedPane === null) return;
+    const ids = pageTickers.map((tk, i) => (tk ? i + 1 : 0)).filter((x) => x > 0);
+    const next = ids[ids.indexOf(expandedPane) + dir];
+    if (next) { setExpandedPane(next); return; }
+    if (dir > 0 && page < pageCount - 1) { pendingExpandRef.current = "first"; goto(page + 1); }
+    else if (dir < 0 && page > 0) { pendingExpandRef.current = "last"; goto(page - 1); }
+  }, [expandedPane, pageTickers, page, pageCount, goto]);
+  useEffect(() => {
+    const pe = pendingExpandRef.current;
+    if (!pe) return;
+    const ids = pageTickers.map((tk, i) => (tk ? i + 1 : 0)).filter((x) => x > 0);
+    if (!ids.length) return;
+    pendingExpandRef.current = null;
+    setExpandedPane(pe === "first" ? ids[0] : ids[ids.length - 1]);
+  }, [pageTickers]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); goto(page + 1); }
+      // While a tile is enlarged, ← / → step to the neighbouring tile (across pages).
+      if (expandedPane !== null && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); stepExpanded(e.key === "ArrowRight" ? 1 : -1); }
+      else if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); goto(page + 1); }
       else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); goto(page - 1); }
       else if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFullscreen(); }
       else if (e.key === "Escape" && (anchorPick !== "off" || replayMenu)) { e.preventDefault(); setAnchorPick("off"); setReplayMenu(false); }
@@ -585,7 +606,7 @@ export default function WallPage() {
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [goto, page, expandedPane, anchorPick, replayMenu]);
+  }, [goto, page, expandedPane, anchorPick, replayMenu, stepExpanded]);
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen?.();
@@ -819,9 +840,13 @@ export default function WallPage() {
         <span className="flex-1" />
         {isKiosk && <span className="text-[10px] text-muted-foreground/70">kiosk</span>}
         {expandedPane !== null && (
-          <button className="px-1 flex items-center gap-1 text-primary hover:text-foreground" onClick={() => setExpandedPane(null)} title="Back to the grid (Esc / double-click the chart)" data-testid="wall-restore">
-            <Minimize2 className="w-3 h-3" /> {pageTickers[expandedPane - 1]}
-          </button>
+          <span className="inline-flex items-center text-primary">
+            <button className="px-0.5 hover:text-foreground" onClick={() => stepExpanded(-1)} title="Previous tile (←)" data-testid="wall-expand-prev"><ChevronLeft className="w-3 h-3" /></button>
+            <button className="px-1 flex items-center gap-1 hover:text-foreground" onClick={() => setExpandedPane(null)} title="Back to the grid (Esc / double-click the chart)" data-testid="wall-restore">
+              <Minimize2 className="w-3 h-3" /> {pageTickers[expandedPane - 1]}
+            </button>
+            <button className="px-0.5 hover:text-foreground" onClick={() => stepExpanded(1)} title="Next tile (→)" data-testid="wall-expand-next"><ChevronRight className="w-3 h-3" /></button>
+          </span>
         )}
         <button className={`px-1 flex items-center gap-1 hover:text-foreground ${showScan ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowScan((s) => !s)} title="Scan every name for chart patterns / trendline setups" data-testid="wall-scan-btn">
           <ScanSearch className="w-3 h-3" />{scanHits ? <span className="font-mono text-[10px]">{setupTickerCount}</span> : null}
@@ -1010,6 +1035,15 @@ export default function WallPage() {
                   </button>
                 )}
                 <button
+                  className={`px-1 hover:text-foreground ${isExpanded ? "text-primary" : "text-muted-foreground/60"}`}
+                  onClick={(e) => { e.stopPropagation(); setExpandedPane(isExpanded ? null : paneId); }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  title={isExpanded ? "Back to the grid (Esc or double-click)" : "Enlarge to fill the page (or double-click the chart) · ← / → step through tiles"}
+                  data-testid={`wall-tile-expand-${paneId}`}
+                >
+                  {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                </button>
+                <button
                   className="px-1 text-muted-foreground/60 hover:text-foreground"
                   onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setTileMenu({ paneId, ticker: tk, x: r.left, y: r.bottom }); }}
                   onMouseDown={(e) => e.stopPropagation()}
@@ -1117,6 +1151,9 @@ export default function WallPage() {
           <div className="px-3 py-1.5 text-[10px] text-muted-foreground border-b border-border/60 font-mono">{tileMenu.ticker}</div>
           <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { openTile(tileMenu.ticker); setTileMenu(null); }} data-testid="wall-tile-menu-charts">
             <ExternalLink className="w-3 h-3" /> Open in Charts
+          </button>
+          <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { setExpandedPane(expandedPane === tileMenu.paneId ? null : tileMenu.paneId); setTileMenu(null); }} data-testid="wall-tile-menu-expand">
+            {expandedPane === tileMenu.paneId ? <><Minimize2 className="w-3 h-3" /> Back to the grid</> : <><Maximize2 className="w-3 h-3" /> Enlarge this tile</>}
           </button>
           <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { setMetricPicker({ ticker: tileMenu.ticker, x: tileMenu.x, y: tileMenu.y }); setTileMenu(null); }} data-testid="wall-tile-menu-metric">
             <Sigma className="w-3 h-3" /> Metric for this tile…

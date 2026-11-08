@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { X, ScanSearch, Filter, FilterX, ArrowUpRight, ArrowDownRight, Minus, Eye, EyeOff, Crosshair } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { loadWallSeries } from "@/lib/wallData";
@@ -112,7 +113,10 @@ export default function WallScanPanel(p: WallScanPanelProps) {
   };
 
   return (
-    <div className="w-80 shrink-0 border-l border-border/60 flex flex-col min-h-0 text-xs bg-background" data-testid="wall-scan-panel">
+    // Drag the left edge to resize (double-click resets); shrinks on small windows
+    // instead of crowding the tiles (docs/wall-sync-plan.md W6).
+    <ResizableSidebar storageKey="wall-scan-width" defaultWidth={320} minWidth={240} maxWidth={720} maxFraction={0.4} reserve={560} className="bg-background">
+    <div className="h-full flex flex-col min-h-0 text-xs bg-background" data-testid="wall-scan-panel">
       <div className="h-7 shrink-0 flex items-center gap-2 px-2 border-b border-border/40">
         <ScanSearch className="w-3.5 h-3.5 text-primary" />
         <span className="font-medium">Scan wall</span>
@@ -272,5 +276,6 @@ export default function WallScanPanel(p: WallScanPanelProps) {
         })}
       </div>
     </div>
+    </ResizableSidebar>
   );
 }
