@@ -63,6 +63,9 @@
 
 ## W2. Grid lines per wall (ask 3)
 
+**SHIPPED 9b7a4a6 (2026-11-08), on Charts too.** Built as `template.grid` / `chartConfig.gridLines` +
+`components/GridLinesRows` + `lib/minorGridPrimitive` (re-derives the library's tick marks, normal and log).
+
 - New wall setting `template.grid = { horz, horzMinor, vert }`, each
   `"off" | "normal" | "bold"`. When absent it follows the global Charts grid
   preference, as today.
