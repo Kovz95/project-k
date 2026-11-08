@@ -41,13 +41,32 @@ import ExportMenu from "@/components/ExportMenu";
 // (param.sourceEvent) propagate the crosshair — programmatic sets echo back
 // asynchronously and would flicker the hovered chart's horizontal line.
 /** `mode` "logical" (default) syncs bar indices — right when every chart carries the same bars.
- *  "time" syncs the visible DATE range instead, for stacks whose charts have different bar counts
- *  (Pair Rank's per-rung detail: a weekly-displayed rung beside a daily one and a 2-year 60m rung). */
+ *  "time" keeps charts with different bar counts (Pair Rank's ladder: monthly, weekly, daily and
+ *  60m rungs) on the same DATES. It maps the dragged chart's logical range — including the empty
+ *  space past either end — to dates (extrapolating by that chart's bar length) and then to each
+ *  other chart's bar indices, so nothing is clamped to the data and a drag stays a drag
+ *  (docs/pair-rank-chart-plan.md P1). Only the chart under the pointer drives the others. */
 export function usePairChartSync(refChartId = "prices", debugKey?: string, mode: "logical" | "time" = "logical") {
   const chartsMapRef = useRef(new Map<string, IChartApi>());
   const seriesMapRef = useRef(new Map<string, ISeriesApi<any>>());
   const syncingRef = useRef(false);
-  const syncHandlersRef = useRef(new Map<string, { rangeHandler: (r: any) => void; crosshairHandler: (p: any) => void }>());
+  const syncHandlersRef = useRef(new Map<string, { rangeHandler: (r: any) => void; crosshairHandler: (p: any) => void; detachPointer?: () => void }>());
+  // "time" mode: the chart the user is moving (pointer over / dragging / wheeling it).
+  const activeIdRef = useRef<string | null>(null);
+
+  const axisOf = useCallback((id: string) => axisForChart(chartsMapRef.current.get(id)), []);
+
+  /** Set every chart (or all but `skipId`) to show [fromMs, toMs]. */
+  const applyDates = useCallback((fromMs: number, toMs: number, skipId?: string) => {
+    syncingRef.current = true;
+    chartsMapRef.current.forEach((other, otherId) => {
+      if (otherId === skipId) return;
+      const ax = axisOf(otherId);
+      if (!ax) return;
+      try { other.timeScale().setVisibleLogicalRange({ from: msToLogical(ax, fromMs), to: msToLogical(ax, toMs) } as any); } catch {}
+    });
+    syncingRef.current = false;
+  }, [axisOf]);
 
   const setupSync = useCallback((id: string, chart: IChartApi) => {
     // No edge clamping — the Charts tab (ChartArea pane sync) syncs the raw
@@ -55,20 +74,27 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string, mode:
     // drag and made the chart lock near the data edges.
     const rangeHandler = () => {
       if (syncingRef.current) return;
-      if (mode === "time") {
-        const timeRange = chart.timeScale().getVisibleRange();
-        if (!timeRange) return;
-        syncingRef.current = true;
-        chartsMapRef.current.forEach((other, otherId) => {
-          if (otherId !== id) {
-            try { other.timeScale().setVisibleRange(timeRange); } catch {}
-          }
-        });
-        syncingRef.current = false;
-        return;
-      }
       const logicalRange = chart.timeScale().getVisibleLogicalRange();
       if (!logicalRange) return;
+      if (mode === "time") {
+        // Followers' own range events (restore after a rebuild, a refit) never drive:
+        // the follower snaps back to the driver's dates instead.
+        const driver = activeIdRef.current ?? refChartId;
+        const driverChart = chartsMapRef.current.get(driver);
+        if (id !== driver && driverChart) {
+          const dr = driverChart.timeScale().getVisibleLogicalRange();
+          const da = axisOf(driver), ca = axisOf(id);
+          if (!dr || !da || !ca) return;
+          syncingRef.current = true;
+          try { chart.timeScale().setVisibleLogicalRange({ from: msToLogical(ca, logicalToMs(da, dr.from)), to: msToLogical(ca, logicalToMs(da, dr.to)) } as any); } catch {}
+          syncingRef.current = false;
+          return;
+        }
+        const ax = axisOf(id);
+        if (!ax) return;
+        applyDates(logicalToMs(ax, logicalRange.from), logicalToMs(ax, logicalRange.to), id);
+        return;
+      }
       syncingRef.current = true;
       chartsMapRef.current.forEach((other, otherId) => {
         if (otherId !== id) {
@@ -84,6 +110,24 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string, mode:
       syncingRef.current = false;
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(rangeHandler);
+
+    let detachPointer: (() => void) | undefined;
+    if (mode === "time") {
+      const el = chart.chartElement();
+      const claim = () => { activeIdRef.current = id; };
+      const release = (e: PointerEvent) => { if (e.buttons === 0 && activeIdRef.current === id) activeIdRef.current = null; };
+      el.addEventListener("pointerenter", claim);
+      el.addEventListener("pointerdown", claim, true);
+      el.addEventListener("wheel", claim, { capture: true, passive: true });
+      el.addEventListener("pointerleave", release);
+      detachPointer = () => {
+        el.removeEventListener("pointerenter", claim);
+        el.removeEventListener("pointerdown", claim, true);
+        el.removeEventListener("wheel", claim, { capture: true });
+        el.removeEventListener("pointerleave", release);
+        if (activeIdRef.current === id) activeIdRef.current = null;
+      };
+    }
 
     const crosshairHandler = (param: any) => {
       if (syncingRef.current) return;
@@ -107,8 +151,8 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string, mode:
     };
     chart.subscribeCrosshairMove(crosshairHandler);
 
-    syncHandlersRef.current.set(id, { rangeHandler, crosshairHandler });
-  }, [mode]);
+    syncHandlersRef.current.set(id, { rangeHandler, crosshairHandler, detachPointer });
+  }, [mode, refChartId, axisOf, applyDates]);
 
   const registerChart = useCallback((id: string, chart: IChartApi, _dataLength?: number) => {
     chartsMapRef.current.set(id, chart);
@@ -122,16 +166,20 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string, mode:
       const refEntry = entries.find(([eid]) => eid === refChartId) || entries[0];
       if (refEntry[0] === id) return; // Don't sync to self
       try {
+        const refRange = refEntry[1].timeScale().getVisibleLogicalRange();
+        if (!refRange) return;
         if (mode === "time") {
-          const refRange = refEntry[1].timeScale().getVisibleRange();
-          if (refRange) chart.timeScale().setVisibleRange(refRange);
+          const ra = axisOf(refEntry[0]), ca = axisOf(id);
+          if (!ra || !ca) return;
+          syncingRef.current = true;
+          chart.timeScale().setVisibleLogicalRange({ from: msToLogical(ca, logicalToMs(ra, refRange.from)), to: msToLogical(ca, logicalToMs(ra, refRange.to)) } as any);
+          syncingRef.current = false;
         } else {
-          const refRange = refEntry[1].timeScale().getVisibleLogicalRange();
-          if (refRange) chart.timeScale().setVisibleLogicalRange(refRange);
+          chart.timeScale().setVisibleLogicalRange(refRange);
         }
-      } catch {}
+      } catch { syncingRef.current = false; }
     });
-  }, [setupSync, refChartId, debugKey, mode]);
+  }, [setupSync, refChartId, debugKey, mode, axisOf]);
 
   const unregisterChart = useCallback((id: string) => {
     const handlers = syncHandlersRef.current.get(id);
@@ -140,6 +188,7 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string, mode:
       try { chart.timeScale().unsubscribeVisibleLogicalRangeChange(handlers.rangeHandler); } catch {}
       try { chart.unsubscribeCrosshairMove(handlers.crosshairHandler); } catch {}
     }
+    try { handlers?.detachPointer?.(); } catch {}
     syncHandlersRef.current.delete(id);
     chartsMapRef.current.delete(id);
     seriesMapRef.current.delete(id);
@@ -149,7 +198,87 @@ export function usePairChartSync(refChartId = "prices", debugKey?: string, mode:
     seriesMapRef.current.set(id, series);
   }, []);
 
-  return { registerChart, unregisterChart, registerSeries };
+  /** Range buttons (P3): show one window on every chart. `months` null = the whole history,
+   *  "ytd" = since 1 Jan of the last data year. Counted back from the LAST DATA DATE, as on Charts.
+   *  Returns false when no chart has data yet. */
+  const applyRange = useCallback((months: number | "ytd" | null) => {
+    let first = Infinity, last = -Infinity;
+    chartsMapRef.current.forEach((_c, id) => {
+      const ax = axisOf(id);
+      if (!ax) return;
+      first = Math.min(first, ax.t[0]);
+      last = Math.max(last, ax.t[ax.t.length - 1]);
+    });
+    if (!Number.isFinite(first) || !Number.isFinite(last)) return false;
+    const end = new Date(last);
+    let from = first;
+    if (months === "ytd") from = Date.UTC(end.getUTCFullYear(), 0, 1);
+    else if (months != null) from = Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - months, end.getUTCDate());
+    from = Math.max(from, first);
+    // Same right-hand room the charts open with (rightOffset 5 bars of the finest chart).
+    let pad = Infinity;
+    chartsMapRef.current.forEach((_c, id) => { const ax = axisOf(id); if (ax) pad = Math.min(pad, ax.bar * 5); });
+    applyDates(from, last + (Number.isFinite(pad) ? pad : 0));
+    return true;
+  }, [axisOf, applyDates]);
+
+  return { registerChart, unregisterChart, registerSeries, applyRange };
+}
+
+// ── Date ↔ bar-index mapping for the "time" sync ──
+interface ChartAxis { t: number[]; bar: number }
+/** Main-series times per chart INCLUDING whitespace (warm-up) bars, set by MiniChart. */
+const chartAxisTimes = new WeakMap<IChartApi, unknown[]>();
+try { (window as any).__pairChartAxis = chartAxisTimes; } catch {} // e2e hook (probe date checks)
+
+function timeToMs(t: unknown): number {
+  if (typeof t === "number") return t * 1000;
+  if (typeof t === "string") {
+    if (/^\d+$/.test(t)) return Number(t) * 1000;
+    return Date.parse(t.length === 10 ? `${t}T00:00:00Z` : t);
+  }
+  if (t && typeof t === "object" && "year" in t) {
+    const b = t as { year: number; month: number; day: number };
+    return Date.UTC(b.year, b.month - 1, b.day);
+  }
+  return NaN;
+}
+
+/** The chart's time-scale points (ms) — the union of every series' bar times, which is what its
+ *  logical indices count (the main series can start later, e.g. a z-score's warm-up) — plus its
+ *  mean bar length over the last bars. */
+function axisForChart(chart: IChartApi | undefined): ChartAxis | null {
+  if (!chart) return null;
+  const seen = new Set<number>();
+  for (const tm of chartAxisTimes.get(chart) ?? []) { const ms = timeToMs(tm); if (Number.isFinite(ms)) seen.add(ms); }
+  try {
+    for (const pane of chart.panes()) for (const s of pane.getSeries()) {
+      for (const r of s.data() as readonly { time: unknown }[]) { const ms = timeToMs(r.time); if (Number.isFinite(ms)) seen.add(ms); }
+    }
+  } catch { return null; }
+  const t = [...seen].sort((a, b) => a - b);
+  if (t.length < 2) return null;
+  // Mean calendar length of the last bars (a daily bar averages ~1.45 days with weekends), so the
+  // empty space past the last bar maps to the same dates on daily, weekly and monthly charts.
+  const k = Math.min(60, t.length - 1);
+  return { t, bar: Math.max(1, (t[t.length - 1] - t[t.length - 1 - k]) / k) };
+}
+
+function logicalToMs(ax: ChartAxis, l: number): number {
+  const n = ax.t.length;
+  if (l <= 0) return ax.t[0] + l * ax.bar;
+  if (l >= n - 1) return ax.t[n - 1] + (l - (n - 1)) * ax.bar;
+  const i = Math.floor(l);
+  return ax.t[i] + (l - i) * (ax.t[i + 1] - ax.t[i]);
+}
+
+function msToLogical(ax: ChartAxis, ms: number): number {
+  const t = ax.t, n = t.length;
+  if (ms <= t[0]) return (ms - t[0]) / ax.bar;
+  if (ms >= t[n - 1]) return n - 1 + (ms - t[n - 1]) / ax.bar;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (t[mid] <= ms) lo = mid; else hi = mid; }
+  return lo + (ms - t[lo]) / Math.max(1, t[hi] - t[lo]);
 }
 
 const CHART_OPTIONS = {
@@ -173,7 +302,9 @@ const CHART_OPTIONS = {
     // far a wheel-zoom can zoom in.
     rightOffset: 5,
     barSpacing: 3,
-    minBarSpacing: 1,
+    // 0.05 like Charts (lib/chartView PANE_TIME_SCALE): at 1 px/bar fitContent()
+    // and wheel zoom-out stopped at ~chart-width bars (docs/pair-rank-chart-plan.md P2).
+    minBarSpacing: 0.05,
   },
   // Same interaction model as the Charts tab (ChartPane): wheel zooms
   // (cursor-anchored) without scrolling sideways; pan via click-drag.
@@ -1448,6 +1579,8 @@ export function MiniChart({
       crosshairMarkerRadius: 3,
     });
     mainSeries.setData(data.map((d) => (d.value == null ? { time: d.time as Time } : { time: d.time as Time, value: d.value })));
+    // series.data() leaves out whitespace bars; the "time" sync needs the full axis.
+    chartAxisTimes.set(chart, data.map((d) => d.time));
     mainSeriesRef.current = mainSeries;
     onRegisterSeries(id, mainSeries);
     readoutMeta.set(mainSeries, { label: title, color });

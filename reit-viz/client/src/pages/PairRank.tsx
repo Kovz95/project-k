@@ -2606,6 +2606,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 zScoreTitle={`${detailSpread ? "Spread" : "Ratio"} Z (expanding, sample σ)`}
                 indicatorsMap={detailIndicators}
                 onChangeIndicatorsMap={setDetailIndicators}
+                rangeStorageKey="reit-viz:pair-rank:detail-range"
               />
             ) : (
               <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> {detailData ? "Insufficient overlapping history." : "Loading…"}</div>

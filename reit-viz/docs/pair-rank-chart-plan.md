@@ -7,6 +7,20 @@ scroll, pan and zoom exactly like the Charts tab.
 The chart is the shared pairs chart: `PairDetailCharts` → `MiniChart` (`components/pairs/`), synced by
 `usePairChartSync`. The same chart is used on about 12 pages (Pairs, Oscillators, RS Engine, …).
 
+**Status (2026-11-08): P1–P4 SHIPPED** in one commit. Probe (`verify-prk-chart.mjs`): Ladder 23/23,
+Single 22/22, Pairs (Compare) 5/5.
+
+Notes from building it:
+- The date mapping must use the chart's whole time axis. `series.data()` leaves out whitespace bars,
+  and the z chart's main series starts after its warm-up, so MiniChart records the full axis
+  (`chartAxisTimes`, debug hook `window.__pairChartAxis`).
+- Past the last bar, a bar is extrapolated by its MEAN calendar length (about 1.45 days for daily),
+  not the median (1 day). Otherwise daily and monthly disagree in the empty space on the right.
+- A follower's own range change (refit, restore, D/W/M switch) snaps back to the driver's dates.
+- The range fingerprint includes values, because an A/B swap keeps the same dates and length.
+- The range buttons live in `PairDetailCharts`, so every page that uses it gets them. Only Pair Rank
+  remembers the choice (`rangeStorageKey`).
+
 ---
 
 ## 0. What's wrong (measured with a headless drag, local build against prod data)

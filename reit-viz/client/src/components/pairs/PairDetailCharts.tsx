@@ -2,7 +2,7 @@
 // suite) and the generic full-screen series overlay built on it. Used by
 // ~10 pages; moved out of pages/PairRatios.tsx in phase X0 of
 // docs/valuation-pairs-consolidation-plan.md.
-import { useState, useEffect, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft } from "lucide-react";
 import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, type PairChartFreq } from "@/components/pairs/MiniChart";
@@ -33,7 +33,17 @@ interface PairRatioChartProps {
    *  the single ratio chart. Each entry owns its id (indicator map key), its initial display
    *  frequency and a caption (the rung's verdict + why) rendered over the chart. */
   stack?: StackedChart[];
+  /** localStorage key that remembers the chosen 1M…Max range, so the next series opens on the
+   *  same window (Pair Rank). Without it every series opens on its full history. */
+  rangeStorageKey?: string;
 }
+
+// Same set as the Charts toolbar (ChartArea), counted back from the last data date.
+const RANGES: { label: string; months: number | "ytd" | null }[] = [
+  { label: "1M", months: 1 }, { label: "3M", months: 3 }, { label: "6M", months: 6 }, { label: "YTD", months: "ytd" },
+  { label: "1Y", months: 12 }, { label: "2Y", months: 24 }, { label: "3Y", months: 36 }, { label: "5Y", months: 60 },
+  { label: "10Y", months: 120 }, { label: "Max", months: null },
+];
 
 const EMPTY_PR_INDICATORS: ActiveIndicators = {};
 
@@ -174,9 +184,31 @@ export interface StackedChart {
 }
 
 // Exported for the Heatmap Pair Matrix detail overlay (same contract).
-export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack }: PairRatioChartProps) {
+export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack, rangeStorageKey }: PairRatioChartProps) {
   // A rung stack mixes bar counts (weekly display, daily, 2y of 60m closes) → sync by date range, not bar index.
-  const { registerChart, unregisterChart, registerSeries } = usePairChartSync(stack ? stack[0].id : "pr-ratio", "__pairRatioCharts", stack ? "time" : "logical");
+  const { registerChart, unregisterChart, registerSeries, applyRange } = usePairChartSync(stack ? stack[0].id : "pr-ratio", "__pairRatioCharts", stack ? "time" : "logical");
+  const [range, setRange] = useState<string>(() => {
+    if (!rangeStorageKey) return "Max";
+    try { const v = localStorage.getItem(rangeStorageKey); if (v && RANGES.some((r) => r.label === v)) return v; } catch {}
+    return "Max";
+  });
+  const pickRange = (label: string) => {
+    setRange(label);
+    if (rangeStorageKey) { try { localStorage.setItem(rangeStorageKey, label); } catch {} }
+    // Clicking the active range again resets the zoom to it.
+    applyRange(RANGES.find((r) => r.label === label)?.months ?? null);
+  };
+  // A new series (pair, swap, rung set) opens on the chosen range once its charts have fit.
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
+  // Values too: an A/B swap keeps the same dates and length.
+  const fpOf = (d: { time: string; value: number }[]) => `${d.length}:${d[0]?.value ?? ""}:${d[d.length - 1]?.time ?? ""}:${d[d.length - 1]?.value ?? ""}`;
+  const dataFp = `${stack ? stack.map((c) => `${c.id}:${fpOf(c.data)}`).join("|") : ""}#${fpOf(ratioSeries)}`;
+  useEffect(() => {
+    if (rangeRef.current === "Max") return;
+    const timers = [150, 600].map((ms) => window.setTimeout(() => applyRange(RANGES.find((r) => r.label === rangeRef.current)?.months ?? null), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [dataFp, applyRange]);
   const setIndicatorsMap = onChangeIndicatorsMap;
   const [indicatorChartId, setIndicatorChartId] = useState("pr-ratio");
   const [showIndicators, setShowIndicators] = useState(false);
@@ -208,7 +240,22 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <div className="flex flex-wrap gap-0.5 mr-auto" data-testid="pair-detail-ranges">
+            {RANGES.map((r) => (
+              <Button
+                key={r.label}
+                variant={range === r.label ? "default" : "ghost"}
+                size="sm"
+                className="h-6 px-1.5 text-[11px]"
+                onClick={() => pickRange(r.label)}
+                title={r.months == null ? "Whole history" : `Last ${r.label} up to the last data date${range === r.label ? " (click again to reset the zoom)" : ""}`}
+                data-testid={`pair-detail-range-${r.label}`}
+              >
+                {r.label}
+              </Button>
+            ))}
+          </div>
           <Button
             variant={showIndicators ? "default" : "outline"}
             size="sm"
