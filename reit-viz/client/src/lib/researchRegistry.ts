@@ -85,6 +85,10 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     verbs: { screen: "full", optimize: "full", evaluate: "full" },
     blurb: "Slope inflection Universe Scan, Deep Dive sweep + Shootout, event study with holdout",
     Component: lazy(() => import("@/pages/MaSlope")) },
+  { key: "trendtemplate", label: "Trend Template", route: "/trend-template", family: "ma", legacy: "scr",
+    verbs: { screen: "full" },
+    blurb: "Mark Minervini's 8-point Trend Template: which names pass on daily / weekly / monthly bars, criterion by criterion, with near-misses",
+    Component: lazy(() => import("@/pages/TrendTemplate")) },
   // ── Oscillators ──
   { key: "rsi", label: "RSI Regime", route: "/rsi-regime", family: "oscillators", legacy: "opt", runAll: true,
     verbs: { screen: "partial", optimize: "full", evaluate: "full" },

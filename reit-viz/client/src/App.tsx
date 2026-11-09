@@ -90,6 +90,7 @@ const Research = lazy(() => import("@/pages/Research"));
 const researchVerbOf = (v?: string) => (v === "screen" || v === "optimize" || v === "evaluate" ? v : undefined);
 const GapFillScreener = lazy(() => import("@/pages/GapFillScreener"));
 const FibScreener = lazy(() => import("@/pages/FibScreener"));
+const TrendTemplate = lazy(() => import("@/pages/TrendTemplate"));
 const LiquidityCapacity = lazy(() => import("@/pages/LiquidityCapacity"));
 const ZScoreOptimizer = lazy(() => import("@/pages/ZScoreOptimizer"));
 const PairOptimizer = lazy(() => import("@/pages/PairOptimizer"));
@@ -698,6 +699,7 @@ const PAGES = [
   { path: "/scanner", label: "Scanner" },
   { path: "/gap-fill", label: "Gap Fill Screener" },
   { path: "/fib-analysis", label: "Fibonacci Analysis" },
+  { path: "/trend-template", label: "Trend Template (Minervini)" },
   { path: "/liquidity-capacity", label: "Liquidity Capacity" },
   { path: "/screener", label: "Screener" },
   { path: "/ratings", label: "Ratings" },
@@ -872,6 +874,7 @@ function AppShell() {
               <Route path="/ma-slope" component={MaSlope} />
               <Route path="/gap-fill" component={GapFillScreener} />
               <Route path="/fib-analysis" component={FibScreener} />
+              <Route path="/trend-template" component={TrendTemplate} />
               <Route path="/liquidity-capacity" component={LiquidityCapacity} />
               <Route path="/screener">{() => <Screener />}</Route>
               <Route path="/ratings">{() => <Sentiment initialFamily="ratings" />}</Route>
