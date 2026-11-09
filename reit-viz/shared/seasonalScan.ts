@@ -333,7 +333,7 @@ export interface SeasonalPathSummary {
   medianWorst: number;
   /** Years that were ever ≥ 2% against the pattern inside the window. */
   yearsAgainst2: number;
-  shape: "steady" | "front" | "back" | "middle" | "lumpy" | "choppy" | "weak";
+  shape: "steady" | "front" | "back" | "concentrated" | "spread" | "lumpy" | "choppy" | "weak";
   shapeText: string;
 }
 
@@ -390,8 +390,10 @@ export function summarizeSeasonalPaths(paths: SeasonalPaths, side: "bull" | "bea
   else if (firstTwo >= 70) shape = "front";
   else if (lastTwo >= 70) shape = "back";
   else if (maxFifth <= 40 && timeOnSide >= 60) shape = "steady";
-  else if (maxIdx === 2) shape = "middle";
-  else shape = maxIdx <= 1 ? "front" : maxIdx >= 3 ? "back" : "middle";
+  // One fifth carries 45–60%: leans on one stretch, short of "lumpy".
+  else if (maxFifth > 45) shape = "concentrated";
+  // No stretch dominates (and it isn't steady enough to call "steady").
+  else shape = "spread";
   const FIFTHS = ["first", "second", "middle", "fourth", "last"];
   const fifthName = FIFTHS[maxIdx];
   const shapeText = {
@@ -405,7 +407,8 @@ export function summarizeSeasonalPaths(paths: SeasonalPaths, side: "bull" | "bea
     front: `Front-loaded: ${firstTwo.toFixed(0)}% of the move is made in the first two-fifths.`,
     back: `Back-loaded: ${lastTwo.toFixed(0)}% of the move comes in the last two-fifths.`,
     steady: `Steady: the move builds through the window (no fifth over ${maxFifth.toFixed(0)}%), on the right side ${timeOnSide.toFixed(0)}% of days.`,
-    middle: `Mid-window: the biggest share (${maxFifth.toFixed(0)}%) lands in the ${fifthName} fifth.`,
+    concentrated: `Concentrated: ${maxFifth.toFixed(0)}% of the move comes in the ${fifthName} fifth; the rest is spread across the window.`,
+    spread: `Spread out: no stretch dominates (the biggest, the ${fifthName} fifth, carries ${maxFifth.toFixed(0)}%), and the price is on the right side ${timeOnSide.toFixed(0)}% of days.`,
   }[shape];
   return { side, n: ys.length, mean, median, p25, p75, min, max, onSide, timeOnSide, fifths, halfDay, peakDay, peakValue: mean[peakDay], medianWorst, yearsAgainst2, shape, shapeText };
 }

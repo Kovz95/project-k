@@ -1235,6 +1235,15 @@ export default function PerfFamily() {
     () => (viewMode === "seasonal-patterns" ? visibleSeasonalRows(displayRows as SeasonalPatternRow[], seasonalView) : []),
     [viewMode, displayRows, seasonalView],
   );
+  // Composite bars (baskets + pairs) for the in-window path charts.
+  const seasonalBarsByName = useMemo(
+    () => ({ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }),
+    [basketRowData, pairRowData],
+  );
+  const loadPathsFor = useCallback(
+    (row: SeasonalPatternRow, w: SeasonalWindow) => loadSeasonalPaths(row as any, w, seasonalBarsByName),
+    [seasonalBarsByName],
+  );
   // Every pooled window per side (before window filters) — funnel facets / ranges.
   const seasonalPools = useMemo(() => {
     if (viewMode !== "seasonal-patterns") return { bull: [] as SeasonalWindow[], bear: [] as SeasonalWindow[] };
@@ -1729,9 +1738,9 @@ export default function PerfFamily() {
                 onToggle={() => setSettingsCollapsed((c) => !c)}
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={{ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }} />
-              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} />
-              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} />
+              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} />
+              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} />
               {displayRows.length === 0 && !isLoading && (
                 <div className="text-center py-8 text-muted-foreground text-xs">
                   {baseRows.length > 0 ? "No names match the ticker filters." : "No tickers match the current filters"}

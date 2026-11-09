@@ -149,7 +149,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
 
           <div className="min-w-0 flex flex-col gap-2 text-[11px]">
             <div className={`rounded border px-2 py-1.5 ${summary.shape === "steady" ? "border-emerald-500/40 bg-emerald-500/10" : summary.shape === "weak" ? "border-zinc-500/40 bg-zinc-500/10" : "border-amber-500/40 bg-amber-500/10"}`} data-testid="seasonal-path-shape">
-              <span className="font-semibold capitalize">{summary.shape === "front" ? "Front-loaded" : summary.shape === "back" ? "Back-loaded" : summary.shape === "middle" ? "Mid-window" : summary.shape === "weak" ? "No reliable move" : summary.shape}</span>
+              <span className="font-semibold capitalize">{summary.shape === "front" ? "Front-loaded" : summary.shape === "back" ? "Back-loaded" : summary.shape === "spread" ? "Spread out" : summary.shape === "weak" ? "No reliable move" : summary.shape}</span>
               <span className="text-muted-foreground"> — {summary.shapeText.replace(/^[^:]+:\s*/, "")}</span>
             </div>
 

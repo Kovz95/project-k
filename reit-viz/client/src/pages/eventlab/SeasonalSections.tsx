@@ -6,7 +6,9 @@
 // → ticker column filters → per-side window filters → rank → show N
 // (lib/seasonalWindows visibleSeasonalRows). These tables only re-ORDER what
 // that pipeline made visible; they never change which windows are visible.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { SeasonalPaths } from "@shared/seasonalScan";
+import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -284,8 +286,10 @@ function WinCell({ value }: { value: number }) {
 const FLAT_RENDER_CAP = 2000;
 
 export function WindowsSection({
-  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0,
+  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths,
 }: {
+  /** In-window path loader (PerfFamily loadSeasonalPaths: composites from bars, names from the server). */
+  loadPaths: (row: SeasonalPatternRow, w: SeasonalWindow) => Promise<SeasonalPaths>;
   /** Min |t-stat| (0 = off) — only for the "hidden" badge / empty message;
    *  the cut itself happens in visibleSeasonalRows. */
   minAbsT?: number;
@@ -394,9 +398,10 @@ export function WindowsSection({
   const tf = (k: string) => <ColumnFilterButton cf={cfTicker} columnKey={k} rows={tickerPool} />;
   const wf = (k: string) => <ColumnFilterButton cf={cfWin} columnKey={k} rows={pool} />;
 
-  const windowCells = (w: SeasonalWindow) => (
+  const windowCells = (w: SeasonalWindow, isOpen = false) => (
     <>
       <td className="px-1.5 py-1 text-xs whitespace-nowrap">
+        <span className="text-muted-foreground mr-1 text-[9px]">{isOpen ? "▾" : "▸"}</span>
         <span className={`${bull ? "text-emerald-400" : "text-red-400"} font-medium`}>{w.startLabel}</span>
         <span className="text-muted-foreground mx-0.5">→</span>
         <span className={`${bull ? "text-emerald-400" : "text-red-400"} font-medium`}>{w.endLabel}</span>
@@ -421,13 +426,36 @@ export function WindowsSection({
       <td className={`px-1.5 py-1 text-right font-mono text-xs tabular-nums ${Math.abs(w.tStat) >= 3 ? "text-foreground font-semibold" : "text-muted-foreground"}`}>{w.tStat.toFixed(2)}</td>
     </>
   );
+  // In-window path panel: one open window per table.
+  const [openPath, setOpenPath] = useState<string | null>(null);
+  const pathKey = (row: SeasonalPatternRow, w: SeasonalWindow) => `${row.ticker}|${w.startMMDD}|${w.calendarDays}`;
+  const togglePath = (row: SeasonalPatternRow, w: SeasonalWindow) => setOpenPath((k) => (k === pathKey(row, w) ? null : pathKey(row, w)));
+  const pathRow = (row: SeasonalPatternRow, w: SeasonalWindow) => {
+    const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
+    return (
+      <tr className="border-b border-border/40">
+        <td colSpan={10} className="p-0">
+          <SeasonalPathPanel
+            ticker={row.ticker}
+            name={row.name}
+            window={w}
+            direction={bull ? "bullish" : "bearish"}
+            load={() => loadPaths(row, w)}
+            onOpenCharts={plain ? () => navigateToTicker(row.ticker) : undefined}
+            onClose={() => setOpenPath(null)}
+          />
+        </td>
+      </tr>
+    );
+  };
+
   const tickerCell = (row: SeasonalPatternRow, rowSpan?: number) => {
     const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
     return (
       <td
         className={`px-2 py-1 font-mono font-semibold text-xs align-top ${(row as any).isBasket ? "text-amber-300" : ""} ${plain ? "cursor-pointer hover:underline" : ""}`}
         rowSpan={rowSpan}
-        onClick={() => { if (plain) navigateToTicker(row.ticker); }}
+        onClick={(e) => { if (plain) { e.stopPropagation(); navigateToTicker(row.ticker); } }}
         title={plain ? `Open ${row.ticker} in Charts` : undefined}
       >
         {row.ticker}
@@ -488,32 +516,58 @@ export function WindowsSection({
             </thead>
             <tbody>
               {layout === "ticker"
-                ? tickerGroups.map(({ row, ws }, gi) =>
-                    ws.map((w, i) => (
-                      <tr
-                        key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}`}
-                        className={`border-b border-border/20 hover:bg-accent/30 transition-colors ${gi % 2 ? "bg-muted/10" : ""}`}
-                        data-testid={i === 0 ? `seasonal-${side}-row-${row.ticker}` : undefined}
-                      >
-                        {i === 0 && (
-                          <>
-                            {tickerCell(row, ws.length)}
-                            <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px] align-top" rowSpan={ws.length} title={row.name}>{row.name}</td>
-                            <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground align-top" rowSpan={ws.length}>{row.yearsOfData}</td>
-                          </>
-                        )}
-                        {windowCells(w)}
-                      </tr>
-                    )),
-                  )
-                : flatItems.slice(0, FLAT_RENDER_CAP).map(({ row, w }, i) => (
-                    <tr key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}-${i}`} className="border-b border-border/20 hover:bg-accent/30 transition-colors" data-testid={`seasonal-${side}-flat-${i}`}>
-                      {tickerCell(row)}
-                      <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px]" title={row.name}>{row.name}</td>
-                      <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground">{row.yearsOfData}</td>
-                      {windowCells(w)}
-                    </tr>
-                  ))}
+                ? tickerGroups.map(({ row, ws }, gi) => {
+                    // The open window's panel goes under the whole name group (the
+                    // ticker / name / yrs cells span the group's rows).
+                    const openW = ws.find((w) => openPath === pathKey(row, w));
+                    return (
+                      <Fragment key={row.ticker}>
+                        {ws.map((w, i) => {
+                          const isOpen = openPath === pathKey(row, w);
+                          return (
+                            <tr
+                              key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}`}
+                              className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${gi % 2 ? "bg-muted/10" : ""} ${isOpen ? "bg-accent/40" : ""}`}
+                              onClick={() => togglePath(row, w)}
+                              title={isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
+                              aria-expanded={isOpen}
+                              data-testid={i === 0 ? `seasonal-${side}-row-${row.ticker}` : `seasonal-${side}-row-${row.ticker}-${i}`}
+                            >
+                              {i === 0 && (
+                                <>
+                                  {tickerCell(row, ws.length)}
+                                  <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px] align-top" rowSpan={ws.length} title={row.name}>{row.name}</td>
+                                  <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground align-top" rowSpan={ws.length}>{row.yearsOfData}</td>
+                                </>
+                              )}
+                              {windowCells(w, isOpen)}
+                            </tr>
+                          );
+                        })}
+                        {openW && pathRow(row, openW)}
+                      </Fragment>
+                    );
+                  })
+                : flatItems.slice(0, FLAT_RENDER_CAP).map(({ row, w }, i) => {
+                    const isOpen = openPath === pathKey(row, w);
+                    return (
+                      <Fragment key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}-${i}`}>
+                        <tr
+                          className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${isOpen ? "bg-accent/40" : ""}`}
+                          onClick={() => togglePath(row, w)}
+                          title={isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
+                          aria-expanded={isOpen}
+                          data-testid={`seasonal-${side}-flat-${i}`}
+                        >
+                          {tickerCell(row)}
+                          <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px]" title={row.name}>{row.name}</td>
+                          <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground">{row.yearsOfData}</td>
+                          {windowCells(w, isOpen)}
+                        </tr>
+                        {isOpen && pathRow(row, w)}
+                      </Fragment>
+                    );
+                  })}
               {layout === "flat" && flatItems.length > FLAT_RENDER_CAP && (
                 <tr><td colSpan={10} className="text-center py-2 text-[11px] text-muted-foreground">Showing the first {FLAT_RENDER_CAP.toLocaleString()} of {flatItems.length.toLocaleString()} windows — narrow with the filters.</td></tr>
               )}
