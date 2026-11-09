@@ -20,6 +20,8 @@ import { listingPool, topByMarketCap, type ListingRow } from "@/lib/scopeListing
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { ScopeSummary } from "@/components/ScopeSummary";
 import { RunSkipNote } from "@/components/RunSkipNote";
+import { ScopeStartToggle, ScopeBlankLine } from "@/components/ScopeStartToggle";
+import { defaultScopeStart, restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 type UniverseSource = "workbook" | "global";
@@ -30,6 +32,8 @@ interface SavedScope {
   search: string;
   manual: string[];
   topN: number | null;
+  /** Absent on saves from before blank starts → restored as "all" (plan D3). */
+  start?: ScopeStart;
 }
 
 export interface OptimizerClassFilterResult {
@@ -60,6 +64,8 @@ export interface OptimizerClassFilterResult {
   reset: () => void;
   /** Levels the active pool distinguishes: six on FactSet, four on BICS. */
   taxonomy: ClassTaxonomy;
+  /** Global with a blank start and nothing picked: filteredTickers is [] on purpose. */
+  isBlank: boolean;
   /** True when the run may include names without workbook data. */
   isGlobal: boolean;
   /** Which names produced nothing in the last run. Null when not active. */
@@ -97,9 +103,11 @@ export function useOptimizerClassFilter(
   const [manualTickers, setManualTickers] = useState<Set<string>>(() => new Set(saved?.manual ?? []));
   const [source, setSourceState] = useState<UniverseSource>(saved?.source === "global" ? "global" : "workbook");
   const [topN, setTopN] = useState<number | null>(saved?.topN ?? null);
+  // Global starts blank when switched to; a saved scope keeps what it had (D3).
+  const [start, setStart] = useState<ScopeStart>(() => restoredScopeStart(saved) ?? "all");
   useEffect(() => {
-    setSaved({ source, filters: serializeClassFilters(classFilters), search, manual: [...manualTickers], topN });
-  }, [source, classFilters, search, manualTickers, topN, setSaved]);
+    setSaved({ source, filters: serializeClassFilters(classFilters), search, manual: [...manualTickers], topN, start });
+  }, [source, classFilters, search, manualTickers, topN, start, setSaved]);
 
   const globalActive = active && source === "global";
   const { metas, loading, error } = useGlobalUniverse();
@@ -116,26 +124,30 @@ export function useOptimizerClassFilter(
 
   const filteredTickers = useMemo(() => {
     if (!active) return tickers;
-    const hit = geo.filterByGeo(applyClassFilters(pool, classFilters, search, manualTickers));
+    const blank = source === "global" && start === "blank";
+    const hit = geo.filterByGeo(applyClassFilters(pool, classFilters, search, manualTickers, { blank, geoActive: geo.hasActiveGeo }));
     return source === "global" ? topByMarketCap(hit, topN) : hit;
-  }, [pool, tickers, active, source, topN, classFilters, search, manualTickers, geo.filterByGeo]);
+  }, [pool, tickers, active, source, start, topN, classFilters, search, manualTickers, geo.filterByGeo, geo.hasActiveGeo]);
 
   const hasActiveFilters =
     Object.values(classFilters).some((s: any) => s.size > 0) ||
     search !== "" ||
     manualTickers.size > 0 ||
     geo.hasActiveGeo;
+  const isBlank = active && source === "global" && start === "blank" && !hasActiveFilters;
 
   const reset = useCallback(() => {
     setClassFilters(emptyClassFilters());
     setSearch("");
     setManualTickers(new Set());
     setTopN(null);
+    setStart(defaultScopeStart(source));
     geo.reset();
-  }, [geo.reset]);
+  }, [geo.reset, source]);
 
   const setSource = useCallback((s: UniverseSource) => {
     setSourceState(s);
+    setStart(defaultScopeStart(s));
     setClassFilters(emptyClassFilters());
     setSearch("");
     setManualTickers(new Set());
@@ -210,6 +222,9 @@ export function useOptimizerClassFilter(
             )
           : null,
         source === "global"
+          ? createElement(ScopeStartToggle, { start, onChange: setStart, testIdPrefix })
+          : null,
+        source === "global"
           ? createElement(Hinted, {
               id: "shared-scope-top-n",
               children: createElement("input", {
@@ -235,7 +250,9 @@ export function useOptimizerClassFilter(
           "div",
           { className: "flex flex-col gap-1" },
           sourceRow,
-          filteredTickers.length === 0 && hasActiveFilters
+          isBlank
+            ? createElement(ScopeBlankLine, { testIdPrefix })
+            : filteredTickers.length === 0 && hasActiveFilters
             ? createElement(
                 "div",
                 { className: "text-[10px] text-yellow-400", "data-testid": `${testIdPrefix}-no-match` },
@@ -285,6 +302,7 @@ export function useOptimizerClassFilter(
     reset,
     taxonomy,
     isGlobal: active && source === "global",
+    isBlank,
     runNote,
   };
 }

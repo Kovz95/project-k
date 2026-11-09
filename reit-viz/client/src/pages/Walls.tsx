@@ -205,7 +205,9 @@ function WallGroupEditor({ wall, metas, tileCount, metric, onChange }: {
   const { hydrate, serialize } = group;
   const saved = wall.source.kind === "class" ? wall.source.scope : null;
   useEffect(() => {
-    if (saved) hydrate({ ...saved, nations: saved.nations ?? [], exchanges: saved.exchanges ?? [], limit: saved.limit ?? null, manual: [] });
+    // A wall's group is always built up from blank (it never shows every name).
+    if (saved) hydrate({ ...saved, nations: saved.nations ?? [], exchanges: saved.exchanges ?? [], limit: saved.limit ?? null, manual: saved.manual ?? [], start: "blank" });
+    else hydrate({ start: "blank" });
     // Once on mount; after that the control owns the state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -214,16 +216,19 @@ function WallGroupEditor({ wall, metas, tileCount, metric, onChange }: {
   useEffect(() => {
     if (passes.current++ === 0) return;
     const s = serialize();
-    const canon = (x: SavedScope | null) => JSON.stringify([x?.source, x?.filters, x?.nations ?? [], x?.exchanges ?? [], x?.limit ?? null]);
-    const next: SavedScope = { source: s.source, filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit };
+    const canon = (x: SavedScope | null) => JSON.stringify([x?.source, x?.filters, x?.nations ?? [], x?.exchanges ?? [], x?.limit ?? null, x?.manual ?? []]);
+    const next: SavedScope = { source: s.source, filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit, ...(s.manual.length ? { manual: s.manual } : {}) };
     if (canon(next) !== canon(saved)) onChange(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serialize]);
+  // Switching source resets the start to that source's default; a wall stays blank.
+  const { start, setStart } = group;
+  useEffect(() => { if (start !== "blank") setStart("blank"); }, [start, setStart]);
   const priceTile = metric === "close" || metric === "open" || metric === "high" || metric === "low" || metric === "Volume";
   return (
     <div className="space-y-1" data-testid={`wall-group-${wall.id}`}>
-      <GroupScopeControl scope={group} dailySessions={false} />
-      {tileCount === 0 && <div className="text-[10px] text-muted-foreground">Pick a group to fill this wall.</div>}
+      <GroupScopeControl scope={group} dailySessions={false} showStart={false} />
+      {tileCount === 0 && <div className="text-[10px] text-muted-foreground">Pick a group or add names to fill this wall.</div>}
       {group.priceOnlyCount > 0 && !priceTile && (
         <div className="text-[10px] text-yellow-400" data-testid={`wall-group-metric-note-${wall.id}`}>
           Tiles show {metric}. The {group.priceOnlyCount.toLocaleString()} price-only names will be blank; use close to chart them.

@@ -21,6 +21,8 @@ import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { computeClassTaxonomy } from "@/lib/classTaxonomy";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { listingPool, manualToListing, priceOnlySet, type ListingRow } from "@/lib/scopeListing";
+import { ScopeStartToggle, ScopeBlankLine } from "@/components/ScopeStartToggle";
+import { restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import { useTableWindow } from "@/lib/useTableWindow";
 import { PriceOnlyBadge, ScopeSummary } from "@/components/ScopeSummary";
 import {
@@ -108,6 +110,9 @@ export default function SetupsScreener() {
   const { metas: globalMetas, loading: globalLoading, error: globalError } = useGlobalUniverse();
   const [globalDim, setGlobalDim] = useState("sector");
   const [globalDimVal, setGlobalDimVal] = useState("");
+  // Blank start on Global (docs/global-blank-start-plan.md): picking the Global mode sets
+  // Blank; a saved Global view without it reopens as "all" (as it showed).
+  const [globalStart, setGlobalStart] = useState<ScopeStart>("all");
   const classTax = useClassTaxonomy();
   const excludedWb = useExcludedTickers("workbook");
   // Global rows carry their listing, so results never show a row id.
@@ -229,16 +234,17 @@ export default function SetupsScreener() {
     [classFilters, classSearch, manualTickers, geo.hasActiveGeo],
   );
 
+  const blankGlobal = universeMode === "global" && globalStart === "blank" && !globalDimVal;
   const universeTickers = useMemo(() => {
-    if (!clfActive) return baseUniverseTickers;
+    if (!clfActive) return blankGlobal ? [] : baseUniverseTickers;
     const metaBy = new Map<string, any>();
     for (const m of workbookTickers) metaBy.set(String(m.ticker).toUpperCase(), m);
     for (const m of globalMetas as any[]) { const k = String(m.ticker).toUpperCase(); if (!metaBy.has(k)) metaBy.set(k, m); }
     for (const m of globalPool) metaBy.set(String(m.ticker).toUpperCase(), m);
     const metas = baseUniverseTickers.map(t => metaBy.get(String(t).toUpperCase()) ?? { ticker: t });
-    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool)));
+    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool), { blank: blankGlobal, geoActive: geo.hasActiveGeo }));
     return filtered.map((m: any) => m.ticker);
-  }, [baseUniverseTickers, clfActive, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  }, [baseUniverseTickers, clfActive, blankGlobal, geo.hasActiveGeo, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
   const scopeRows = useMemo<ListingRow[]>(() => {
     if (universeMode !== "global") return [];
     const by = new Map(globalPool.map((m) => [m.ticker, m] as const));
@@ -303,7 +309,7 @@ export default function SetupsScreener() {
 
   // ── Saved workspace: settings only (screen results stay in useWorkspaceState).
   const serializeWorkspace = useCallback(() => ({
-    universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal,
+    universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart,
     algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion,
     enabledFeatures: [...enabledFeatures],
     selectedHorizon, consensusMode,
@@ -316,7 +322,7 @@ export default function SetupsScreener() {
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
-  }), [asOf, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  }), [asOf, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
@@ -327,6 +333,8 @@ export default function SetupsScreener() {
     if (typeof s.basketId === "string") setBasketId(s.basketId);
     if (typeof s.globalDim === "string") setGlobalDim(visibleClassKey(s.globalDim));
     if (typeof s.globalDimVal === "string") setGlobalDimVal(s.globalDimVal);
+    const savedStart = restoredScopeStart({ start: s.globalStart, source: s.universeMode === "global" ? "global" : undefined });
+    if (savedStart) setGlobalStart(savedStart);
     if (typeof s.algo === "string" && s.algo) setAlgo(s.algo);
     if (num(s.dtwWindow)) setDtwWindow(s.dtwWindow);
     if (num(s.kernelH)) setKernelH(s.kernelH);
@@ -478,7 +486,7 @@ export default function SetupsScreener() {
         <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Universe</span>
         <div className="flex rounded border border-border overflow-hidden">
           {(["all", "classification", "basket", "global"] as UniverseMode[]).map(mode => (
-            <button key={mode} onClick={() => setUniverseMode(mode)}
+            <button key={mode} onClick={() => { if (mode === "global" && universeMode !== "global") setGlobalStart("blank"); setUniverseMode(mode); }}
               className={`text-[11px] font-mono px-2.5 py-1 transition-colors ${universeMode === mode ? "bg-amber-500/15 text-amber-300 border-r border-border last:border-r-0" : "bg-card text-muted-foreground hover:text-foreground hover:bg-accent border-r border-border last:border-r-0"}`}
               data-testid={`ss-univ-${mode}`}
               title={mode === "global" ? "FactSet/RBICS GLOBAL universe (~9,000 tickers, Yahoo-priced)" : undefined}>
@@ -510,10 +518,11 @@ export default function SetupsScreener() {
               {globalTax.keys.map(d => <option key={d} value={d}>{globalTax.label(d)}</option>)}
             </select>
             <select value={globalDimVal} onChange={e => setGlobalDimVal(e.target.value)} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground max-w-[220px]" disabled={globalLoading}>
-              <option value="">(all {globalLoading ? "" : globalPool.length.toLocaleString()})</option>
+              <option value="">{globalStart === "blank" ? "(no group)" : `(all ${globalLoading ? "" : globalPool.length.toLocaleString()})`}</option>
               {globalDimValues.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
             {globalError && <span className="text-[10px] text-rose-400" title={globalError}>load error</span>}
+            <ScopeStartToggle start={globalStart} onChange={setGlobalStart} testIdPrefix="ss-global" />
           </>
         )}
 
@@ -639,7 +648,7 @@ export default function SetupsScreener() {
           tickerPoolOverride={universeMode === "global" ? globalPool : undefined}
           extraFilters={geo.geoFilterUI}
         />
-        {universeMode === "global" && !globalLoading && <div className="w-full"><ScopeSummary rows={scopeRows} testIdPrefix="setups-scope" /></div>}
+        {universeMode === "global" && !globalLoading && <div className="w-full">{blankGlobal && !clfActive ? <ScopeBlankLine testIdPrefix="ss-global" /> : <ScopeSummary rows={scopeRows} testIdPrefix="setups-scope" />}</div>}
       </div>
 
       {/* Consensus preset row */}

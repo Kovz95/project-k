@@ -50,6 +50,8 @@ import { useRunResultsState } from "@/lib/runResultsState";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
 import { PATTERN_SIGNALS } from "@/lib/universalHandoff";
 import { pairKeyOf } from "@/lib/seedPane";
+import { hasClassFilters as hasClfFilters } from "@/lib/classFilterCore";
+import type { ScopeStart } from "@/lib/groupScope";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -177,6 +179,8 @@ export default function PatternScreener() {
   const [clfSearch, setClfSearch] = useState("");
   const [clfManualTickers, setClfManualTickers] = useState<Set<string>>(new Set());
   const [clfSource, setClfSource] = useState("workbook");
+  // Blank start on Global (docs/global-blank-start-plan.md); a chosen basket counts as a pick.
+  const [clfStart, setClfStart] = useState<ScopeStart>("all");
   const { metas: globalMetas } = useGlobalUniverse();
   const clfPool = useMemo(() => (clfSource === "global" ? globalMetas : (allTickers as any[])), [clfSource, globalMetas, allTickers]);
   const geo = useGeoFilter(clfPool, "ps-clf-geo");
@@ -188,11 +192,11 @@ export default function PatternScreener() {
   );
   const universeFilteredTickers = useMemo(
     () => [
-      ...geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
+      ...geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers, { blank: clfSource === "global" && clfStart === "blank" && !basketScope.members, geoActive: geo.hasActiveGeo }))
         .filter((t: any) => basketScope.inScope(t.ticker) || (!!t.fdsTicker && basketScope.inScope(t.fdsTicker))),
       ...basketExtras,
     ],
-    [clfPool, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope, basketExtras]
+    [clfPool, clfSource, clfStart, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, geo.hasActiveGeo, basketScope.members, basketScope.inScope, basketExtras]
   );
 
   // Restored from localStorage on mount; persisted whole (every ScreenerHit
@@ -609,6 +613,9 @@ export default function PatternScreener() {
                   testIdPrefix="ps-clf"
                   source={clfSource}
                   onSourceChange={setClfSource}
+                  start={clfStart}
+                  onStartChange={setClfStart}
+                  blank={clfSource === "global" && clfStart === "blank" && !basketScope.members && !hasClfFilters(clfFilters) && !clfSearch && clfManualTickers.size === 0 && !geo.hasActiveGeo}
                   extraFilters={
                     <>
                       {geo.geoFilterUI}

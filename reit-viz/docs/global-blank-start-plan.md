@@ -1,7 +1,28 @@
 # Global mode: start from a blank set
 
-Status (2026-11-09): D1–D3 approved as recommended. **P0 + P1 built** (family A,
-all 20 surfaces swept locally against prod data); P2–P4 not started.
+Status (2026-11-09): D1–D3 approved as recommended. **P0 + P1 shipped** (cfde3b3,
+family A, 20 surfaces prod-verified). **P2–P4 built** (family B, Setups / Universal,
+walls), swept locally against prod data.
+
+Implementation notes (P2–P4):
+- `applyClassFilters(…, { blank, geoActive })` (`lib/classFilterCore.ts`): blank with
+  no level filter, search or geo → only the typed names. Absent = old rule.
+- `components/ScopeStartToggle.tsx` (`ScopeStartToggle`, `ScopeBlankLine`) shared by
+  `ClassificationFiltersWithSource` (new optional `start` / `onStartChange` / `blank`
+  props; clicking a source resets start to its default) and `useOptimizerClassFilter`
+  (start saved in its per-page SavedScope; ~13 optimizers).
+- Pages: Pattern Screener, Pair Optimizer (plain state, start "all" until Global is
+  clicked), Liquidity Capacity (start persisted + workspace + presets, D3 via
+  `restoredScopeStart`). Setups / Universal screeners: `globalStart`, blank only while
+  the dimension dropdown is "(no group)"; saved in workspace / saved screens.
+- Already blank-first, unchanged: Pairs Cointegration Screener, Similar Setups
+  (`filterTickersByClassification` already returns just the typed names).
+  Earnings Calendar left as All (a calendar to browse).
+- P4 walls: `SavedScope.manual` + `selectionOf` start "blank"; `resolveSavedScope`:
+  nothing → nothing, typed alone → those tiles, group + typed. Wall editor saves
+  typed names and hides the Start toggle (`GroupScopeControl showStart={false}`).
+  Alerts unchanged (typed names already freeze to a list).
+- Probe: scratchpad `blank-sweep-b.mjs` (7 surfaces).
 
 Implementation notes (P0/P1):
 - Rule: `ScopeSelection.start` + `applyScope` (`lib/groupScope.ts`); absent = "all",

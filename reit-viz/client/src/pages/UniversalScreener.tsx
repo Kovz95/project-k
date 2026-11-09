@@ -33,6 +33,8 @@ import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { computeClassTaxonomy } from "@/lib/classTaxonomy";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { listingPool, manualToListing, priceOnlySet, type ListingRow } from "@/lib/scopeListing";
+import { ScopeStartToggle, ScopeBlankLine } from "@/components/ScopeStartToggle";
+import { restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import { useTableWindow } from "@/lib/useTableWindow";
 import { PriceOnlyBadge, ScopeSummary } from "@/components/ScopeSummary";
 import { useClassTaxonomy, visibleClassKey, PEER_GROUP_KEYS } from "@/lib/classLevels";
@@ -98,6 +100,8 @@ interface SavedScreen {
   basketId: string;
   globalDim: string;
   globalDimVal: string;
+  /** Absent on screens saved before blank starts → "all" (plan D3). */
+  globalStart?: ScopeStart;
   classFilters: Record<string, string[]>;
   classSearch: string;
   manualTickers: string[];
@@ -208,6 +212,9 @@ export default function UniversalScreener() {
   const { metas: globalMetas } = useGlobalUniverse();
   const [globalDim, setGlobalDim] = useState("sector");
   const [globalDimVal, setGlobalDimVal] = useState("");
+  // Blank start on Global (docs/global-blank-start-plan.md): picking the Global mode sets
+  // Blank; a saved Global view without it reopens as "all" (as it showed).
+  const [globalStart, setGlobalStart] = useState<ScopeStart>("all");
   const classTax = useClassTaxonomy();
   const excludedWb = useExcludedTickers("workbook");
   // Global rows carry their listing, so results never show a row id.
@@ -277,8 +284,9 @@ export default function UniversalScreener() {
     [classFilters, classSearch, manualTickers, geo.hasActiveGeo],
   );
 
+  const blankGlobal = universeMode === "global" && globalStart === "blank" && !globalDimVal;
   const universeTickers = useMemo(() => {
-    if (!clfActive) return baseUniverseTickers;
+    if (!clfActive) return blankGlobal ? [] : baseUniverseTickers;
     const metaBy = new Map<string, any>();
     for (const m of workbookTickers) metaBy.set(String(m.ticker).toUpperCase(), m);
     for (const m of globalMetas as any[]) {
@@ -287,9 +295,9 @@ export default function UniversalScreener() {
     }
     for (const m of globalPool) metaBy.set(String(m.ticker).toUpperCase(), m);
     const metas = baseUniverseTickers.map((t) => metaBy.get(String(t).toUpperCase()) ?? { ticker: t });
-    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool)));
+    const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool), { blank: blankGlobal, geoActive: geo.hasActiveGeo }));
     return filtered.map((m: any) => m.ticker);
-  }, [baseUniverseTickers, clfActive, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  }, [baseUniverseTickers, clfActive, blankGlobal, geo.hasActiveGeo, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
   const scopeRows = useMemo<ListingRow[]>(() => {
     if (universeMode !== "global") return [];
     const by = new Map(globalPool.map((m) => [m.ticker, m] as const));
@@ -412,7 +420,7 @@ export default function UniversalScreener() {
       id: `scr-${Date.now()}`,
       name,
       settings,
-      universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal,
+      universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart,
       classFilters: serializeClassFilters(classFilters),
       classSearch,
       manualTickers: Array.from(manualTickers),
@@ -424,7 +432,7 @@ export default function UniversalScreener() {
     setSavedScreens(next);
     persistSavedScreens(next);
     setScreenName("");
-  }, [screenName, savedScreens, settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  }, [screenName, savedScreens, settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
 
   const applyScreen = useCallback((s: SavedScreen) => {
     setSettings(migrateBarModeKnobs({ ...DEFAULT_SWEEP_SETTINGS, ...s.settings }));
@@ -434,6 +442,7 @@ export default function UniversalScreener() {
     setBasketId(s.basketId);
     setGlobalDim(globalDimKey(s.globalDim));
     setGlobalDimVal(s.globalDimVal);
+    setGlobalStart(restoredScopeStart({ start: s.globalStart, source: s.universeMode === "global" ? "global" : undefined }) ?? "all");
     setClassFilters(deserializeClassFilters(s.classFilters));
     setClassSearch(s.classSearch ?? "");
     setManualTickers(new Set(Array.isArray(s.manualTickers) ? s.manualTickers : []));
@@ -728,7 +737,7 @@ export default function UniversalScreener() {
   })());
   const serializeWorkspace = useCallback(() => ({
     settings,
-    universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal,
+    universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart,
     classFilters: serializeClassFilters(classFilters),
     classSearch,
     manualTickers: Array.from(manualTickers),
@@ -738,7 +747,7 @@ export default function UniversalScreener() {
     view,
     sortKey: sort.sortKey,
     sortDir: sort.sortDir,
-  }), [settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, view, sort.sortKey, sort.sortDir]);
+  }), [settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, view, sort.sortKey, sort.sortDir]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     if (s.view === "firing" || s.view === "library") setView(s.view);
@@ -753,6 +762,8 @@ export default function UniversalScreener() {
     if (typeof s.basketId === "string") setBasketId(s.basketId);
     if (typeof s.globalDim === "string") setGlobalDim(globalDimKey(s.globalDim));
     if (typeof s.globalDimVal === "string") setGlobalDimVal(s.globalDimVal);
+    const savedStart = restoredScopeStart({ start: s.globalStart, source: s.universeMode === "global" ? "global" : undefined });
+    if (savedStart) setGlobalStart(savedStart);
     if (s.classFilters !== undefined) setClassFilters(deserializeClassFilters(s.classFilters));
     if (typeof s.classSearch === "string") setClassSearch(s.classSearch);
     if (Array.isArray(s.manualTickers)) setManualTickers(new Set(s.manualTickers));
@@ -847,7 +858,11 @@ export default function UniversalScreener() {
         <div className="flex items-center gap-2 flex-wrap text-[11px]">
           <Hinted id="uhs-universe-mode"><select
             value={universeMode}
-            onChange={(e) => setUniverseMode(e.target.value as UniverseMode)}
+            onChange={(e) => {
+              // Picking Global starts blank (docs/global-blank-start-plan.md).
+              if (e.target.value === "global" && universeMode !== "global") setGlobalStart("blank");
+              setUniverseMode(e.target.value as UniverseMode);
+            }}
             className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]"
             data-testid="uhs-universe-mode"
           >
@@ -886,9 +901,10 @@ export default function UniversalScreener() {
               </select></Hinted>
               <Hinted id="uhs-global-val"><select value={globalDimVal} onChange={(e) => setGlobalDimVal(e.target.value)}
                 className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[180px]" data-testid="uhs-global-val">
-                <option value="">All</option>
+                <option value="">{globalStart === "blank" ? "(no group)" : "All"}</option>
                 {globalDimValues.map((v) => <option key={v} value={v}>{v}</option>)}
               </select></Hinted>
+              <ScopeStartToggle start={globalStart} onChange={setGlobalStart} testIdPrefix="uhs-global" />
             </>
           )}
           <Hinted id="uhs-universe-count"><span className="text-[10px] text-muted-foreground font-mono" data-testid="uhs-universe-count">
@@ -916,7 +932,7 @@ export default function UniversalScreener() {
 
         {universeMode === "global" && (
           <div className="space-y-0.5" data-testid="uhs-global-notes">
-            <ScopeSummary rows={scopeRows} testIdPrefix="uhs-scope" />
+            {blankGlobal && !clfActive ? <ScopeBlankLine testIdPrefix="uhs-global" /> : <ScopeSummary rows={scopeRows} testIdPrefix="uhs-scope" />}
             <div className="text-[10px] text-muted-foreground" data-testid="uhs-price-only-note">
               Valuation and fundamental signals need workbook data, so price-only names run price-based signals only.
             </div>

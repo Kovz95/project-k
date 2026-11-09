@@ -73,7 +73,14 @@ export function applyClassFilters<T extends ClassifiedBase>(
   filters: ClassFilters,
   search: string,
   manualTickers: Set<string>,
+  /** Blank start (docs/global-blank-start-plan.md): with no level filter, search or
+   *  geo filter (`geoActive`), only the typed names come back instead of every row.
+   *  Absent = the old rule (nothing picked = every row). */
+  opts?: { blank?: boolean; geoActive?: boolean },
 ): T[] {
+  if (opts?.blank && !hasClassFilters(filters) && !search && !opts.geoActive) {
+    return manualTickers.size ? rows.filter((r) => manualTickers.has(r.ticker)) : [];
+  }
   let result = rows;
 
   // Apply classification filters

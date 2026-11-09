@@ -11,6 +11,9 @@ export interface SavedScope {
   nations?: string[];
   exchanges?: string[];
   limit?: number | null;
+  /** Typed names (docs/global-blank-start-plan.md P4): they join the group, and
+   *  with no group they ARE the scope. Absent on older saves. */
+  manual?: string[];
 }
 
 /** What to store or fetch for a row. A workbook name keeps its workbook ticker. */
@@ -24,16 +27,19 @@ export function selectionOf(s: SavedScope): ScopeSelection {
     filters: deserializeClassFilters(s.filters as any) as any,
     nations: new Set(s.nations ?? []),
     exchanges: new Set(s.exchanges ?? []),
-    manual: new Set(),
+    manual: new Set((s.manual ?? []).map((m) => String(m).toUpperCase())),
     limit: s.limit ?? null,
+    // A saved scope always starts blank: nothing picked = no names.
+    start: "blank",
   };
 }
 
-/** Member rows, each with its symbol. No group chosen means no names, not the whole
- *  universe: an unfinished wall must not become 9,414 tiles. */
+/** Member rows, each with its symbol. No group and no typed names means no names,
+ *  not the whole universe: an unfinished wall must not become 9,414 tiles. Typed
+ *  names alone are the scope; with a group they join it. */
 export function resolveSavedScope(s: SavedScope, workbook: ScopeRow[], global: ScopeRow[]): (ScopeRow & { symbol: string })[] {
   const sel = selectionOf(s);
-  if (!hasScopeFilters(sel)) return [];
+  if (!hasScopeFilters(sel) && sel.manual.size === 0) return [];
   const out: (ScopeRow & { symbol: string })[] = [];
   for (const r of applyScope(mergeScopePool(s.source, workbook, global), sel)) {
     const symbol = scopeSymbolOf(r);

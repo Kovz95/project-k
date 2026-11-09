@@ -25,6 +25,7 @@ export function GroupScopeControl({
   pairs = false,
   dailySessions = true,
   saveBasket = true,
+  showStart = true,
 }: {
   scope: GroupScope;
   /** The analysis works on every pair, so size grows with the square. */
@@ -33,6 +34,8 @@ export function GroupScopeControl({
   dailySessions?: boolean;
   /** Offer "Save as basket" once a group is chosen. */
   saveBasket?: boolean;
+  /** Show "Start from Blank | All names" (walls hide it: a wall is always built up from blank). */
+  showStart?: boolean;
 }) {
   const p = scope.testIdPrefix;
   const [typed, setTyped] = useState("");
@@ -138,12 +141,14 @@ export function GroupScopeControl({
         <FilterDropdown label="Exchange" options={exchanges} selected={scope.exchanges} onChange={scope.setExchanges} testId={`${p}-filter-exchange`} hintId="shared-geo-exchange" />
       </div>
 
-      <div className="flex items-center gap-1">
-        <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Start from</span>
-        <HintExplainer id="shared-scope-start" />
-        {startBtn("blank", "Blank", "shared-scope-start-blank")}
-        {startBtn("all", scope.source === "global" ? "All names" : "All", "shared-scope-start-all")}
-      </div>
+      {showStart && (
+        <div className="flex items-center gap-1">
+          <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Start from</span>
+          <HintExplainer id="shared-scope-start" />
+          {startBtn("blank", "Blank", "shared-scope-start-blank")}
+          {startBtn("all", scope.source === "global" ? "All names" : "All", "shared-scope-start-all")}
+        </div>
+      )}
 
       <div className="flex items-center gap-1">
         <Hinted id="shared-scope-add-ticker" className="flex-1">

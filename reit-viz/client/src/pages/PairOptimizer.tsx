@@ -48,6 +48,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import "@/lib/hints/pairOptimizer"; // registers the control-hint catalog
+import { hasClassFilters as hasClfFilters } from "@/lib/classFilterCore";
+import type { ScopeStart } from "@/lib/groupScope";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -126,6 +128,8 @@ export default function PairOptimizer() {
   const [clfSearch, setClfSearch] = useState("");
   const [clfManualTickers, setClfManualTickers] = useState<Set<string>>(new Set());
   const [clfSource, setClfSource] = useState("workbook");
+  // Blank start on Global (docs/global-blank-start-plan.md); a chosen basket counts as a pick.
+  const [clfStart, setClfStart] = useState<ScopeStart>("all");
   const { metas: globalMetas } = useGlobalUniverse();
   const clfPool = useMemo(() => (clfSource === "global" ? globalMetas : (filteredTickers as any[])), [clfSource, globalMetas, filteredTickers]);
   const geo = useGeoFilter(clfPool, "pair-opt-clf-geo");
@@ -139,11 +143,11 @@ export default function PairOptimizer() {
   // Pair labels are built from `.ticker`, so outside names go by their listing.
   const scanFilteredTickers = useMemo(
     () => {
-      const hit = geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers))
+      const hit = geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers, { blank: clfSource === "global" && clfStart === "blank" && !basketScope.members, geoActive: geo.hasActiveGeo }))
         .filter((t: any) => basketScope.inScope(t.ticker) || (!!t.fdsTicker && basketScope.inScope(t.fdsTicker)));
       return [...(clfSource === "global" ? hit.map(toListingRow) : hit), ...basketExtras.map(toListingRow)];
     },
-    [clfPool, clfSource, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope, basketExtras]
+    [clfPool, clfSource, clfStart, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, geo.hasActiveGeo, basketScope.members, basketScope.inScope, basketExtras]
   );
   // Display label for pair legs: basket legs show the basket's name.
   const dispTicker = useCallback((tk: string) => basketDisplayName(tk, baskets as any[]), [baskets]);
@@ -555,6 +559,9 @@ export default function PairOptimizer() {
                 testIdPrefix="pair-opt-clf"
                 source={clfSource}
                 onSourceChange={setClfSource}
+                start={clfStart}
+                onStartChange={setClfStart}
+                blank={clfSource === "global" && clfStart === "blank" && !basketScope.members && !hasClfFilters(clfFilters) && !clfSearch && clfManualTickers.size === 0 && !geo.hasActiveGeo}
                 extraFilters={
                   <>
                     {geo.geoFilterUI}

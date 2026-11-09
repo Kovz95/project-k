@@ -6,6 +6,8 @@ import { ClassificationFilters } from "@/lib/classificationFilters";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
+import { ScopeStartToggle, ScopeBlankLine } from "@/components/ScopeStartToggle";
+import { defaultScopeStart, type ScopeStart } from "@/lib/groupScope";
 
 interface ClassificationFiltersWithSourceProps {
   workbookTickers?: any[];
@@ -26,6 +28,12 @@ interface ClassificationFiltersWithSourceProps {
   extraFilters?: React.ReactNode;
   /** Forwarded: let the manual add accept off-universe Yahoo symbols. */
   allowUnknownTickers?: boolean;
+  /** Blank start (docs/global-blank-start-plan.md). Pages that pass these get the
+   *  "Start from Blank | All names" switch on Global; switching source resets it to
+   *  that source's default. `blank` = nothing picked yet (shows the prompt line). */
+  start?: ScopeStart;
+  onStartChange?: (s: ScopeStart) => void;
+  blank?: boolean;
 }
 
 export function ClassificationFiltersWithSource({
@@ -44,6 +52,9 @@ export function ClassificationFiltersWithSource({
   children,
   extraFilters,
   allowUnknownTickers,
+  start,
+  onStartChange,
+  blank,
 }: ClassificationFiltersWithSourceProps) {
   const [localSource, setLocalSource] = useState("workbook");
   const effectiveSource = sourceProp ?? localSource;
@@ -55,6 +66,7 @@ export function ClassificationFiltersWithSource({
         onFiltersChange(emptyClassFilters());
         onSearchChange("");
         onManualTickersChange(new Set());
+        onStartChange?.(defaultScopeStart(newSource === "global" ? "global" : "workbook"));
         if (onSourceChange) {
           onSourceChange(newSource);
         } else {
@@ -62,7 +74,7 @@ export function ClassificationFiltersWithSource({
         }
       }
     },
-    [effectiveSource, onFiltersChange, onSearchChange, onManualTickersChange, onSourceChange]
+    [effectiveSource, onFiltersChange, onSearchChange, onManualTickersChange, onSourceChange, onStartChange]
   );
 
   const globalTickerPool = useMemo(() => {
@@ -119,8 +131,12 @@ export function ClassificationFiltersWithSource({
             load error
           </span>
         )}
+        {effectiveSource === "global" && start && onStartChange && (
+          <ScopeStartToggle start={start} onChange={onStartChange} testIdPrefix={testIdPrefix} />
+        )}
         {children}
       </div>
+      {effectiveSource === "global" && blank && <ScopeBlankLine testIdPrefix={testIdPrefix} />}
       <ClassificationFilters
         filters={filters}
         onFiltersChange={onFiltersChange}

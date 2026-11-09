@@ -5,6 +5,8 @@ import { computeMatrixFromSeries } from "../client/src/lib/corrMatrixMath";
 import { computeGroupMatrix, toWeekly, weekEnding } from "../client/src/lib/groupMatrix";
 import { applyScope, basketOutsiderRows, defaultScopeStart, inSelection, levelOptions, mergeScopePool, regionsIn, restoredScopeStart, type ScopeRow, type ScopeSelection } from "../client/src/lib/groupScope";
 import { computeClassTaxonomy } from "../client/src/lib/classTaxonomy";
+import { applyClassFilters, emptyClassFilters } from "../client/src/lib/classFilterCore";
+import { resolveSavedScope } from "../client/src/lib/scopeResolve";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -124,6 +126,31 @@ async function main() {
   check("new save keeps blank", restoredScopeStart({ source: "global", start: "blank" }) === "blank");
   check("new save keeps all", restoredScopeStart({ source: "global", start: "all" }) === "all");
   check("partial / empty input leaves start alone", restoredScopeStart(null) === null && restoredScopeStart({}) === null);
+  // P4: saved scopes (walls) with typed names.
+  {
+    const tk = (rs: ScopeRow[]) => rs.map((r) => r.symbol).sort().join();
+    check("wall: nothing picked → no tiles", resolveSavedScope({ source: "global", filters: {} }, wb, rows).length === 0);
+    check("wall: old save (no manual) unchanged", resolveSavedScope({ source: "global", filters: { sector: ["Tech"] } }, wb, rows).length === 2);
+    const typedOnly = resolveSavedScope({ source: "global", filters: {}, manual: ["HSBA-GB", "XLK"] }, wb, rows);
+    check("wall: typed names alone → just those tiles", tk(typedOnly) === "HSBA-GB,XLK", tk(typedOnly));
+    const plus = resolveSavedScope({ source: "global", filters: { sector: ["Tech"] }, manual: ["7203-JP"] }, wb, rows);
+    check("wall: group + typed", plus.length === 3, tk(plus));
+  }
+  // Family B matcher (applyClassFilters) with the same blank option.
+  {
+    const cls = { ...emptyClassFilters() };
+    const rowsB = [
+      { ticker: "PLD", name: "Prologis", sector: "RE" }, { ticker: "O", name: "Realty Income", sector: "RE" },
+      { ticker: "AAPL", name: "Apple", sector: "Tech" },
+    ] as any[];
+    const t = (rs: any[]) => rs.map((r) => r.ticker).sort().join();
+    check("B: no option = old rule (every row)", applyClassFilters(rowsB, cls, "", new Set()).length === 3);
+    check("B: blank + nothing → none", applyClassFilters(rowsB, cls, "", new Set(), { blank: true }).length === 0);
+    check("B: blank + typed → just those", t(applyClassFilters(rowsB, cls, "", new Set(["PLD"]), { blank: true })) === "PLD");
+    check("B: blank + sector → sector + typed", t(applyClassFilters(rowsB, { ...cls, sector: new Set(["Tech"]) }, "", new Set(["PLD"]), { blank: true })) === "AAPL,PLD");
+    check("B: blank + search → search hits", t(applyClassFilters(rowsB, cls, "realty", new Set(), { blank: true })) === "O");
+    check("B: blank + geo active → every row (geo narrows after)", applyClassFilters(rowsB, cls, "", new Set(), { blank: true, geoActive: true }).length === 3);
+  }
   // An old save with only typed names showed every name + those: still does.
   check("old typed-only Global save still shows every name",
     applyScope(pool, sel({ start: restoredScopeStart({ source: "global" })!, manual: new Set(["PLD"]) })).length === pool.length + 1);

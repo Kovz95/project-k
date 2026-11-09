@@ -52,6 +52,8 @@ import {
 } from "@/components/ClassificationFilters";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { useGlobalUniverse, type GlobalRecord } from "@/lib/globalUniverse";
+import { hasClassFilters as hasClfFilters } from "@/lib/classFilterCore";
+import { restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import {
   DEFAULT_CAPACITY_CONFIG,
   tierThresholds,
@@ -185,6 +187,9 @@ export default function LiquidityCapacity() {
   // ── Universe source: REIT workbook (live Yahoo median ADV) vs the ~9.4k-name
   // global FactSet snapshot (baked mean $ ADV, US + international).
   const [source, setSource] = usePersistedState<"workbook" | "global">("reit-viz:liquidity-capacity:source-v1", "workbook");
+  // Blank start on Global (docs/global-blank-start-plan.md). Defaults to "all" so a
+  // saved Global source reopens as it showed; clicking Global sets Blank.
+  const [scopeStart, setScopeStart] = usePersistedState<ScopeStart>("reit-viz:liquidity-capacity:start-v1", "all");
   const global = useGlobalUniverse();
   const isGlobal = source === "global";
 
@@ -203,10 +208,10 @@ export default function LiquidityCapacity() {
   const geo = useGeoFilter(basePool, "liqcap-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:liquidity-capacity");
   const filteredPool = useMemo(
-    () => geo.filterByGeo(applyClassFilters(basePool, classFilters, search, manualTickers))
+    () => geo.filterByGeo(applyClassFilters(basePool, classFilters, search, manualTickers, { blank: isGlobal && scopeStart === "blank" && !basketScope.members, geoActive: geo.hasActiveGeo }))
       // A basket may hold row ids or listings, so a global row matches on either.
       .filter((t: any) => basketScope.inScope(t.ticker) || (isGlobal && !!t.fdsTicker && basketScope.inScope(t.fdsTicker))),
-    [basePool, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members, isGlobal],
+    [basePool, classFilters, search, manualTickers, geo.filterByGeo, geo.hasActiveGeo, basketScope.members, isGlobal, scopeStart],
   );
 
   // Manual adds may be off-universe Yahoo symbols — include them even when the
@@ -284,14 +289,16 @@ export default function LiquidityCapacity() {
 
   // ── Workspace + presets participation (config only; rows recompute live)
   const serializeState = useCallback(
-    () => ({ cfg, groupBy, source, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], colFilters: cf.filters, pairsColFilters: cfPairs.filters }),
-    [cfg, groupBy, source, classFilters, search, manualTickers, cf.filters, cfPairs.filters],
+    () => ({ cfg, groupBy, source, scopeStart, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], colFilters: cf.filters, pairsColFilters: cfPairs.filters }),
+    [cfg, groupBy, source, scopeStart, classFilters, search, manualTickers, cf.filters, cfPairs.filters],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     if (state.cfg) setStoredCfg(sanitizeConfig(state.cfg));
     if (isLiqGroupBy(state.groupBy)) setGroupBy(state.groupBy);
     if (state.source === "workbook" || state.source === "global") setSource(state.source);
+    const restoredStart = restoredScopeStart(state);
+    if (restoredStart) setScopeStart(restoredStart);
     if (state.classFiltersSer) setClassFilters(deserializeClassFilters(state.classFiltersSer));
     if (typeof state.search === "string") setSearch(state.search);
     if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers.filter((t: any) => typeof t === "string")));
@@ -704,13 +711,15 @@ export default function LiquidityCapacity() {
           </div>
           <PagePresets
             storageKey="reit-viz:liquidity-capacity:presets"
-            capture={() => ({ cfg, groupBy, source, pageView, pairCfg, colFilters: cf.filters, pairsColFilters: cfPairs.filters })}
+            capture={() => ({ cfg, groupBy, source, scopeStart, pageView, pairCfg, colFilters: cf.filters, pairsColFilters: cfPairs.filters })}
             apply={(s: any) => {
               if (s?.cfg) setStoredCfg(sanitizeConfig(s.cfg));
               if (s?.colFilters !== undefined) cf.setAll(s.colFilters);
               if (s?.pairsColFilters !== undefined) cfPairs.setAll(s.pairsColFilters);
               if (s?.groupBy) setGroupBy(s.groupBy);
               if (s?.source === "workbook" || s?.source === "global") setSource(s.source);
+              const presetStart = restoredScopeStart(s);
+              if (presetStart) setScopeStart(presetStart);
               if (s?.pageView === "names" || s?.pageView === "pairs") setPageView(s.pageView);
               if (s?.pairCfg) setStoredPairCfg(sanitizePairCfg(s.pairCfg));
             }}
@@ -733,6 +742,9 @@ export default function LiquidityCapacity() {
             testIdPrefix="liqcap"
             source={source}
             onSourceChange={(s) => setSource(s === "global" ? "global" : "workbook")}
+            start={scopeStart}
+            onStartChange={setScopeStart}
+            blank={isGlobal && scopeStart === "blank" && !basketScope.members && !hasClfFilters(classFilters) && !search && manualTickers.size === 0 && !geo.hasActiveGeo}
             extraFilters={geo.geoFilterUI}
             allowUnknownTickers
           >
