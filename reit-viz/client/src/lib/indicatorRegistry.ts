@@ -21,6 +21,7 @@ import { LineSeries, LineStyle, HistogramSeries, createSeriesMarkers, type IChar
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
 import { MA_TYPES } from "./maEngine";
+import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
 import {
@@ -2141,10 +2142,62 @@ const MACD_SR_OSC: IndicatorDef = {
   },
 };
 
+// Minervini Trend Template (docs/minervini-trend-template-plan.md P3): per bar,
+// how many of the 7 PRICE criteria (C1–C7) pass, 0–7. C8 (RS) is a ranking across
+// other names, known only as of today, so it isn't drawn per bar — the
+// /trend-template page shows it. Frame: auto from bar spacing (daily / weekly /
+// monthly MAs 50-150-200 / 10-30-40 / 3-7-10); hourly bars draw nothing.
+function trendFrameOf(bars: OhlcBar[], choice: number): TrendFrame | null {
+  if (choice === 1) return "daily";
+  if (choice === 2) return "weekly";
+  if (choice === 3) return "monthly";
+  return frameOfDates(bars.map((b) => String(b.time)));
+}
+
+const TREND_TEMPLATE: IndicatorDef = {
+  id: "trendtpl",
+  label: "Trend Template (Minervini)",
+  category: "Trend",
+  renderTarget: "pane",
+  params: [
+    { key: "frame", label: "Frame", default: 0, min: 0, max: 3, options: [
+      { value: 0, label: "Auto (bar spacing)" }, { value: 1, label: "Daily 50/150/200" },
+      { value: 2, label: "Weekly 10/30/40" }, { value: 3, label: "Monthly 3/7/10" },
+    ] },
+    { key: "aboveLow", label: "≥ % above 52w low", default: 30, min: 0, max: 300 },
+    { key: "withinHigh", label: "within % of 52w high", default: 25, min: 1, max: 90 },
+    { key: "slopeMonths", label: "slow MA up (months)", default: 1, min: 1, max: 12 },
+  ],
+  colorKeys: ["tt_pass", "tt_near", "tt_other"],
+  lookback: (p) => {
+    const f = TREND_FRAMES[p.frame === 2 ? "weekly" : p.frame === 3 ? "monthly" : "daily"];
+    return [{ bars: f.slow, label: "slow MA" }, { bars: f.year, label: "52w" }];
+  },
+  renderPane: (ctx, bars, p) => {
+    const frame = trendFrameOf(bars, p.frame);
+    if (!frame) return;
+    const hist = trendTemplateHistory(
+      bars.map((b) => ({ time: String(b.time), close: b.close, high: b.high, low: b.low })),
+      frame,
+      { aboveLowPct: p.aboveLow, withinHighPct: p.withinHigh, rsMin: 70, slopeMonths: p.slopeMonths },
+    );
+    const pass = ctx.colors.tt_pass ?? "#10b981", near = ctx.colors.tt_near ?? "#f59e0b", other = ctx.colors.tt_other ?? "#52525b";
+    const s = ctx.chart.addSeries(HistogramSeries, { title: `Trend Template C1–C7 (${frame})${ctx.baseLabel}`, priceLineVisible: false });
+    const data = bars.map((b, i) => {
+      const v = hist[i];
+      return v == null ? { time: b.time as unknown as Time } : { time: b.time as unknown as Time, value: v, color: v === 7 ? pass : v === 6 ? near : other };
+    });
+    s.setData(data as any);
+    ctx.register(s);
+    const first = bars.find((_, i) => hist[i] != null);
+    if (first) ctx.refLine(7, pass, String(first.time), String(bars[bars.length - 1].time));
+  },
+};
+
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
-  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC,
+  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE,
 ];
 export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];

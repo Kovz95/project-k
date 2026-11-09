@@ -32,6 +32,7 @@ const SCREEN_LABEL: Record<string, string> = {
   "dual-ma-signal": "Dual MA",
   "macro-sensitivity": "Macro Sensitivity",
   "fib-levels": "Fibonacci",
+  "trend-template": "Trend Template",
   "pair-rank": "Pair Rank",
   "corr-dislocation": "Correlation dislocations",
   "seasonal-upcoming": "Seasonality windows",

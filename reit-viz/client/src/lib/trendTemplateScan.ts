@@ -46,6 +46,22 @@ export interface TrendRow {
   grade: TrendGrade;
   /** Weighted 12-month return behind the RS rating (null without a year of bars). */
   rsScore: number | null;
+  /** RS ranked across the whole global universe (nightly), when available. */
+  rsGlobal?: number | null;
+  /** RS ranked within this run's scope. */
+  rsScope?: number | null;
+  /** Which RS C8 used: global, or the scope as a fallback for a name the nightly table lacks. */
+  rsSource?: "global" | "scope" | null;
+}
+
+/** GET /api/rs-ratings for a frame; null when the nightly table isn't there yet. */
+export async function fetchGlobalRs(frame: TrendFrame): Promise<{ ratings: Record<string, number>; asOf: string | null; count: number; computedAt: string | null } | null> {
+  try {
+    const r = await fetch(`/api/rs-ratings?frame=${frame}`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j?.ratings ? { ratings: j.ratings, asOf: j.asOf ?? null, count: j.count ?? 0, computedAt: j.computedAt ?? null } : null;
+  } catch { return null; }
 }
 
 /** One name: frame bars → grade without RS + its RS score. Bars are not kept. */
@@ -54,10 +70,17 @@ export function gradeName(key: string, ticker: string, name: string, daily: Tren
   return { key, ticker, name, grade: gradeTrendTemplate(fb, frame, params, null), rsScore: rsScore(fb.map((b) => b.close), frame) };
 }
 
-/** RS = percentile of the weighted 12-month return across the rows (the scope). */
-export function rankScopeRs(rows: TrendRow[], params: TrendTemplateParams): TrendRow[] {
+/** C8 for every row. RS = the global nightly rating when `global` has the name
+ *  (keys are uppercase symbols); otherwise the percentile within the rows (the
+ *  scope), flagged rsSource "scope". Without `global`, every row uses the scope. */
+export function rankScopeRs(rows: TrendRow[], params: TrendTemplateParams, global?: Record<string, number> | null): TrendRow[] {
   const scores = new Map<string, number>();
   for (const r of rows) if (r.rsScore != null) scores.set(r.key, r.rsScore);
   const pct = rsPercentiles(scores);
-  return rows.map((r) => ({ ...r, grade: withRs(r.grade, pct.get(r.key) ?? null, params) }));
+  return rows.map((r) => {
+    const rsScope = pct.get(r.key) ?? null;
+    const rsGlobal = global ? global[r.ticker.toUpperCase()] ?? global[r.key.toUpperCase()] ?? null : null;
+    const used = rsGlobal ?? rsScope;
+    return { ...r, rsGlobal, rsScope, rsSource: rsGlobal != null ? "global" : rsScope != null ? "scope" : null, grade: withRs(r.grade, used, params) };
+  });
 }

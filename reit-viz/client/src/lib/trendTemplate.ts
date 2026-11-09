@@ -135,6 +135,23 @@ export function criterionLabel(id: CriterionId, frame: TrendFrame): string {
   }
 }
 
+/** Frame from bar spacing (median gap of the last ~40 bars): ≤ 3.5 days daily,
+ *  ≤ 10 weekly, else monthly; intraday (< 0.9 day) → null (not offered). */
+export function frameOfDates(dates: string[]): TrendFrame | null {
+  const n = dates.length;
+  if (n < 3) return null;
+  const gaps: number[] = [];
+  for (let i = Math.max(1, n - 40); i < n; i++) {
+    const a = Date.parse(dates[i - 1]), b = Date.parse(dates[i]);
+    if (Number.isFinite(a) && Number.isFinite(b)) gaps.push((b - a) / 86400000);
+  }
+  if (!gaps.length) return null;
+  gaps.sort((x, y) => x - y);
+  const g = gaps[Math.floor(gaps.length / 2)];
+  if (g < 0.9) return null;
+  return g <= 3.5 ? "daily" : g <= 10 ? "weekly" : "monthly";
+}
+
 /** Daily bars → the frame's bars (weekly / monthly via the Charts downsampler). */
 export function toFrameBars(bars: TrendBar[], frame: TrendFrame): TrendBar[] {
   if (frame === "daily") return bars;

@@ -1,8 +1,25 @@
 # Minervini Trend Template — detector, screen, chart indicator
 
-Status (2026-11-09): D1–D5 approved as recommended. **P0 + P1 built** (engine +
-tests, `/trend-template` page in the Research hub), checked locally against prod
-data. P2–P5 not started.
+Status (2026-11-09): D1–D5 approved as recommended. **P0 + P1 shipped** (07de521,
+prod-verified). **P2–P5 built** (global nightly RS, Charts indicator, Universal
+Screener signal, nightly alert), checked locally.
+
+Implementation notes (P2–P5):
+- P2 `server/rsNightly.ts`: reads the Yahoo disk cache the ADV job fills (no
+  network), scores daily / weekly / monthly RS, drops names whose prices end
+  > 10 days before the newest, writes `<modeDataDir>/rs-ratings.json` keyed by row
+  id, listing, display symbol and Yahoo symbol. Scheduled 09:00 UTC + a catch-up 8
+  min after boot when missing / > 20h old (production gate as ADV). `GET
+  /api/rs-ratings?frame=`, `POST /api/rs-ratings/run`. Page: `fetchGlobalRs` →
+  `rankScopeRs(rows, params, global)`; C8 = global RS, scope RS as a marked (ˢ)
+  fallback; new "RS scope" column; summary says which RS was used.
+- P3 registry `trendtpl` (pane): C1–C7 count per bar, frame from bar spacing
+  (`frameOfDates`, shared), hourly draws nothing. "Open in Charts" sends the pane +
+  the frame's three SMAs (`sendConfigToCharts`, source `research:trendtemplate`).
+- P4 catalog `tech.trend_template`: long = count reaches 7, short = drops out of 7;
+  presets book / strict (200 up 4 mo) / loose; optimizerRoute `/trend-template`.
+- P5 adapter `trend-template` (server/alerts/adapters.ts): page's grade + global
+  RS; mode all (8/8) or near (≥ 7, from the page's quick filter); key = name + mode.
 
 Implementation notes (P0/P1):
 - `lib/trendTemplate.ts`: `gradeTrendTemplate`, `trendTemplateHistory` (C1–C7 count

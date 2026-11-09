@@ -156,6 +156,9 @@ app.use((req, res, next) => {
   const { scheduleNightlyAdv, installYahooSymbolAliases } = await import("./advNightly");
   installYahooSymbolAliases();
   scheduleNightlyAdv();
+  // Global RS ratings for the Trend Template (reads the cache the ADV job fills).
+  const { scheduleNightlyRs } = await import("./rsNightly");
+  scheduleNightlyRs();
 
   // One-time stored-data migrations (server/dataMigrations.ts), shortly after boot.
   // (the active mode only; a mode switch runs them for the mode switched to)

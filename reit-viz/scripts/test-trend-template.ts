@@ -2,8 +2,10 @@
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-trend-template.ts
 import {
   gradeTrendTemplate, trendTemplateHistory, toFrameBars, rsScore, rsPercentiles,
-  TREND_TEMPLATE_DEFAULTS, type TrendBar,
+  TREND_TEMPLATE_DEFAULTS, frameOfDates, type TrendBar,
 } from "../client/src/lib/trendTemplate";
+import { gradeName, rankScopeRs } from "../client/src/lib/trendTemplateScan";
+import { getCatalogSignal } from "../client/src/lib/universalSignalCatalog";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) fails++; console.log(`${ok ? "ok  " : "FAIL"} ${name} ${detail}`); };
@@ -85,6 +87,37 @@ check("rsScore needs a year", rsScore(up.slice(0, 200), "daily") === null);
 const pctiles = rsPercentiles(new Map([["A", 0.5], ["B", 0.1], ["C", -0.2], ["D", 0.1], ["E", 0.9]]));
 check("percentiles: best 99, worst 1, ties share", pctiles.get("E") === 99 && pctiles.get("C") === 1 && pctiles.get("B") === pctiles.get("D"), JSON.stringify([...pctiles]));
 check("single name → 99", rsPercentiles(new Map([["X", 0.2]])).get("X") === 99);
+
+// 9. C8 source: global nightly RS first, scope percentile as the fallback.
+{
+  const mk = (k: string, closes: number[]) => gradeName(k, k, k, series(closes), "daily", TREND_TEMPLATE_DEFAULTS);
+  const rowsS = [mk("UP", up), mk("DOWN", down), mk("MID", flat)];
+  const scopeOnly = rankScopeRs(rowsS, TREND_TEMPLATE_DEFAULTS);
+  check("no global table → every row uses scope RS", scopeOnly.every((r) => r.rsSource === "scope") && scopeOnly.find((r) => r.key === "UP")!.grade.values.rs === 99);
+  const mixed = rankScopeRs(rowsS, TREND_TEMPLATE_DEFAULTS, { UP: 42, MID: 88 });
+  const up2 = mixed.find((r) => r.key === "UP")!, down2 = mixed.find((r) => r.key === "DOWN")!;
+  check("global RS wins where present (C8 fails at 42 though scope says 99)", up2.rsSource === "global" && up2.grade.values.rs === 42 && up2.rsScope === 99 && up2.grade.criteria.find((c) => c.id === "c8")!.pass === false);
+  check("name missing from the global table falls back to scope", down2.rsSource === "scope" && down2.grade.values.rs === down2.rsScope);
+}
+
+// 10. Universal Screener signal: enters (long) / drops out (short), frame from spacing.
+{
+  const sig = getCatalogSignal("tech.trend_template")!;
+  check("catalog has tech.trend_template", !!sig && sig.optimizerRoute === "/trend-template");
+  const closes = [...Array.from({ length: 300 }, (_, i) => 150 * Math.pow(0.998, i)), ...Array.from({ length: 400 }, (_, i) => 150 * Math.pow(0.998, 299) * Math.pow(1.0035, i))];
+  const sb = series(closes);
+  const bundle = { subject: "TEST", dates: sb.map((b) => b.time), closes };
+  const longs = sig.detect(bundle as any, sig.paramPresets[0].params, "long");
+  const count = trendTemplateHistory(sb, "daily");
+  check("long fires on the bar the C1–C7 count reaches 7", longs.length >= 1 && longs.every((i) => count[i] === 7 && count[i - 1] !== 7), JSON.stringify(longs.map((i) => sb[i].time)));
+  const falling = [...closes, ...Array.from({ length: 80 }, (_, i) => closes[closes.length - 1] * Math.pow(0.992, i + 1))];
+  const fb = series(falling);
+  const shorts = sig.detect({ subject: "T", dates: fb.map((b) => b.time), closes: falling } as any, sig.paramPresets[0].params, "short");
+  const c2 = trendTemplateHistory(fb, "daily");
+  check("short fires when the count drops out from 7", shorts.length >= 1 && shorts.every((i) => c2[i]! < 7 && c2[i - 1] === 7), JSON.stringify(shorts.map((i) => fb[i].time)));
+  const wk = toFrameBars(sb, "weekly");
+  check("weekly bars detected as the weekly frame", frameOfDates(wk.map((b) => b.time)) === "weekly" && frameOfDates(sb.map((b) => b.time)) === "daily");
+}
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

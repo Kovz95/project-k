@@ -724,6 +724,41 @@ const fibLevels: Adapter = async (spec) => {
   });
 };
 
+// ── Trend Template (/trend-template) — lib/trendTemplateScan: the page's per-name
+// grade (bars → frame → C1–C7) + C8 from the global nightly RS (scope RS as the
+// fallback). Fires for names that pass all 8 (mode "all") or at least 7 (mode
+// "near"); key = name + mode, so a name posts the night it newly qualifies.
+const trendTemplate: Adapter = async (spec) => {
+  const eng = await import("@/lib/trendTemplateScan");
+  const params = spec.params;
+  const rows = (await boundedMap(spec.targets as any[], async (t) => {
+    try {
+      const r = await eng.loadTrendBars(t.ticker);
+      if ("skip" in r) { noteSkipped(t.ticker); return undefined; }
+      return eng.gradeName(t.ticker, t.ticker, t.name || t.ticker, r.bars, spec.frame, params);
+    } catch { noteSkipped(t.ticker); return undefined; }
+  })) as any[];
+  const g = await eng.fetchGlobalRs(spec.frame);
+  const ranked = eng.rankScopeRs(rows.filter(Boolean), params, g?.ratings ?? null);
+  const near = spec.mode === "near";
+  const hits: AlertHit[] = [];
+  for (const r of ranked) {
+    const gr = r.grade;
+    const ok = near ? gr.passCount >= 7 && gr.graded === 8 : gr.allPass;
+    if (!ok) continue;
+    const missing = gr.criteria.filter((c: any) => c.pass === false).map((c: any) => c.id.toUpperCase());
+    hits.push({
+      key: `${r.key}|${near ? "near" : "all"}`,
+      subject: r.key,
+      label: gr.allPass ? "passes all 8 Trend Template criteria" : `passes 7 of 8 (misses ${missing.join(", ")})`,
+      direction: 1,
+      date: gr.asOf ?? undefined,
+      detail: `RS ${gr.values.rs ?? "—"}${r.rsSource === "scope" ? " (scope)" : ""} · ${fmt(gr.values.pctAboveLow ?? NaN)}% above 52w low · ${fmt(gr.values.pctBelowHigh ?? NaN)}% from high${gr.since ? ` · C1–C7 since ${gr.since}` : ""}`,
+    });
+  }
+  return hits;
+};
+
 // ── Pair Rank (/pair-rank) — lib/pairRankAlert: the page's run (closes → panel
 // → pairwise verdicts → saved overrides → aggregate → order). A name fires
 // when it sits in the top / bottom `edge` of the ranking; key = name + end.
@@ -1479,6 +1514,7 @@ export const ADAPTERS: Record<string, Adapter> = {
   "corr-dislocation": corrDislocation,
   "pair-rank": pairRank,
   "fib-levels": fibLevels,
+  "trend-template": trendTemplate,
   "macro-sensitivity": macroSensitivity,
   "dual-ma-signal": dualMaSignal,
   "momentum-signal": momentumSignal,

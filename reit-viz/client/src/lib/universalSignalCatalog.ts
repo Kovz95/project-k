@@ -32,6 +32,7 @@ import { detectFundSignal, fundSignalMetrics, type FundSignalId } from "@/lib/fu
 import { computeResponseAnalogOnBars } from "@/lib/responseAnalog";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
 import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
+import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTemplate";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
 // per bundle + kind, then each direction filters.
@@ -329,6 +330,32 @@ function rollingMean(values: number[], window: number): (number | null)[] {
 // ---------------------------------------------------------------------------
 
 const technicalSignals: CatalogSignal[] = [
+  {
+    // Minervini Trend Template (docs/minervini-trend-template-plan.md P4) on the
+    // 7 price criteria C1–C7 (C8 RS is a cross-name rank, not per bar). Long =
+    // the bar the count reaches 7 (enters the template); short = the bar it drops
+    // out from 7. Frame from bar spacing, so weekly bar mode uses 10/30/40 weeks.
+    id: "tech.trend_template",
+    family: "technical",
+    label: "Trend Template (Minervini)",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    optimizerRoute: "/trend-template",
+    paramPresets: [
+      { id: "book", label: "Book (30% / 25% / 1 mo)", params: { aboveLow: 30, withinHigh: 25, slopeMonths: 1 } },
+      { id: "strict", label: "Strict (200 up 4 mo)", params: { aboveLow: 30, withinHigh: 25, slopeMonths: 4 } },
+      { id: "loose", label: "Loose (25% / 30%)", params: { aboveLow: 25, withinHigh: 30, slopeMonths: 1 } },
+    ],
+    detect: (b, p, dir) => {
+      const frame = frameOfDates(b.dates);
+      if (!frame) return [];
+      const hasHL = bundleHasOhlc(b);
+      const bars: TrendBar[] = b.dates.map((t, i) => (hasHL ? { time: t, close: b.closes[i], high: b.highs![i], low: b.lows![i] } : { time: t, close: b.closes[i] }));
+      const count = trendTemplateHistory(bars, frame, { aboveLowPct: Number(p.aboveLow), withinHighPct: Number(p.withinHigh), rsMin: 70, slopeMonths: Number(p.slopeMonths) });
+      return detectCrossings(count, dir === "long" ? (v) => v === 7 : (v) => v < 7);
+    },
+  },
   {
     id: "tech.zscore_revert",
     family: "technical",

@@ -5389,6 +5389,38 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  // GET /api/rs-ratings?frame=daily|weekly|monthly — global RS ratings 1–99 for the
+  // Trend Template's C8 (server/rsNightly.ts). `ratings` is null until the first run.
+  app.get("/api/rs-ratings", async (req, res) => {
+    try {
+      const { readRsRatings, rsNightlyStatus } = await import("./rsNightly");
+      const frame = req.query.frame === "weekly" || req.query.frame === "monthly" ? req.query.frame : "daily";
+      const f = readRsRatings();
+      res.json({
+        frame,
+        computedAt: f?.computedAt ?? null,
+        asOf: f?.asOf ?? null,
+        count: f?.counts?.[frame] ?? 0,
+        ratings: f?.ratings?.[frame] ?? null,
+        status: rsNightlyStatus(),
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? "failed to read RS ratings" });
+    }
+  });
+
+  // POST /api/rs-ratings/run — recompute now from the Yahoo cache (no network).
+  app.post("/api/rs-ratings/run", async (_req, res) => {
+    try {
+      const { computeRsRatings, rsNightlyStatus } = await import("./rsNightly");
+      if (rsNightlyStatus().running) return res.json({ alreadyRunning: true, status: rsNightlyStatus() });
+      computeRsRatings().catch(() => {});
+      res.json({ started: true, status: rsNightlyStatus() });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? "failed to start RS run" });
+    }
+  });
+
   // POST /api/liquidity/adv-nightly  Body: { limit?: number }
   // Manual trigger for the global refresh. Small limits run synchronously and
   // return the summary; a full run is kicked off in the background.
