@@ -157,11 +157,11 @@ export function seasonalWindowPool(data: SeasonalPatternRow[], today: Date, look
   for (const row of data) {
     for (const w of row.bullish) {
       const check = checkWindowRelevance(w, today, lookaheadDays);
-      if (check) results.push({ ticker: row.ticker, name: row.name, window: w, direction: "bullish", ...check });
+      if (check) results.push({ ticker: row.ticker, name: row.name, isBasket: (row as any).isBasket, isPair: (row as any).isPair, window: w, direction: "bullish", ...check });
     }
     for (const w of row.bearish) {
       const check = checkWindowRelevance(w, today, lookaheadDays);
-      if (check) results.push({ ticker: row.ticker, name: row.name, window: w, direction: "bearish", ...check });
+      if (check) results.push({ ticker: row.ticker, name: row.name, isBasket: (row as any).isBasket, isPair: (row as any).isPair, window: w, direction: "bearish", ...check });
     }
   }
   return dirFilter !== "all" ? results.filter((r) => r.direction === dirFilter) : results;

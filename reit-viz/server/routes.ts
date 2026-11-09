@@ -38,7 +38,7 @@ import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import { periodStartDate } from "@shared/periodStart";
-import { parseSeasonalOpts, scanSeasonalWindows, type SeasonalScanOpts } from "@shared/seasonalScan";
+import { parseSeasonalOpts, scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts } from "@shared/seasonalScan";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged, type DataMode } from "./dataMode";
 
@@ -6121,27 +6121,69 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // Scan grid / ranking live in shared/seasonalScan (also used by the client's
   // basket + pair rows). Dates resolve to the last trading day on or before.
+  /** Years with data, last close date, and the window-return function the
+   *  seasonal scan AND the in-window paths price with. */
+  function seasonalPricing(closeMap: Map<number, number>, dates: string[]) {
+    const yearSet = new Set<number>();
+    let lastIdx = -1;
+    for (const idx of closeMap.keys()) if (idx < dates.length) { yearSet.add(parseInt(dates[idx].slice(0, 4))); if (idx > lastIdx) lastIdx = idx; }
+    const years = [...yearSet].sort();
+    // asOf = last close, so a window open today carries its return so far.
+    const asOf = lastIdx >= 0 ? dates[lastIdx] : "";
+    const returnFor = (sDate: string, eDate: string): number | null => {
+      // A window ending after the last close hasn't finished: keep this year's
+      // partial return out of the history (it used to count as a full year).
+      if (eDate > asOf) return null;
+      const si = perfFindDateIdx(dates, sDate);
+      const ei = perfFindDateIdx(dates, eDate);
+      if (si < 0 || ei <= si) return null;
+      return perfReturn(closeMap, si, ei);
+    };
+    return { years, asOf, returnFor };
+  }
+
   function perfFillSeasonalRow(row: any, closeMap: Map<number, number>, dates: string[], opts: SeasonalScanOpts): void {
-  const yearSet = new Set<number>();
-  let lastIdx = -1;
-  for (const idx of closeMap.keys()) if (idx < dates.length) { yearSet.add(parseInt(dates[idx].slice(0, 4))); if (idx > lastIdx) lastIdx = idx; }
-  const years = [...yearSet].sort();
+  const { years, asOf, returnFor } = seasonalPricing(closeMap, dates);
   row.yearsOfData = years.length;
   if (years.length < opts.minYears) return;
-  // asOf = last close, so a window open today carries its return so far.
-  const asOf = lastIdx >= 0 ? dates[lastIdx] : "";
-  const { bullish, bearish } = scanSeasonalWindows(years, (sDate, eDate) => {
-    // A window ending after the last close hasn't finished: keep this year's
-    // partial return out of the history (it used to count as a full year).
-    if (eDate > asOf) return null;
-    const si = perfFindDateIdx(dates, sDate);
-    const ei = perfFindDateIdx(dates, eDate);
-    if (si < 0 || ei <= si) return null;
-    return perfReturn(closeMap, si, ei);
-  }, opts, asOf || undefined);
+  const { bullish, bearish } = scanSeasonalWindows(years, returnFor, opts, asOf || undefined);
   row.bullish = bullish;
   row.bearish = bearish;
   }
+
+  // ── GET /api/performance/seasonal-path — one window's day-by-day path ──
+  // Query: ticker, start (MM-DD), days. Returns shared/seasonalScan SeasonalPaths:
+  // every finished year's cumulative return through the window + this year's
+  // open occurrence. Workbook names use workbook closes (same as the scan);
+  // others fall back to cached / fetched Yahoo closes (same as the group route).
+  app.get("/api/performance/seasonal-path", async (req, res) => {
+    try {
+      const ticker = String(req.query.ticker ?? "").trim();
+      const start = String(req.query.start ?? "");
+      const days = parseInt(String(req.query.days ?? ""), 10);
+      if (!ticker || !/^\d{2}-\d{2}$/.test(start) || !Number.isFinite(days) || days < 1 || days > 366) {
+        return res.status(400).json({ error: "Query needs ticker, start=MM-DD, days=1..366" });
+      }
+      let closeMap: Map<number, number> | null = null;
+      let dates: string[] = [];
+      const file = path.join(modeDataDir(), "tickers", `${ticker.replace(/[^\w.\-^=]/g, "")}.json`);
+      if (fs.existsSync(file)) {
+        const raw = readJSON(file);
+        if (raw?.close) { closeMap = decodeMetricToMap(raw.close); dates = getDates(); }
+      }
+      if (!closeMap) {
+        const { readCachedPrices } = await import("./yahooPrices");
+        const y = readCachedPrices(ticker.toUpperCase()) ?? (await fetchYahooPricesPaced(ticker.toUpperCase()).catch(() => null));
+        const own = y ? yahooOwnCloses(y) : null;
+        if (own) { closeMap = own.closeMap; dates = own.dates; }
+      }
+      if (!closeMap || !dates.length) return res.status(404).json({ error: `No closes for ${ticker}` });
+      const { years, asOf, returnFor } = seasonalPricing(closeMap, dates);
+      res.json({ ticker, ...seasonalWindowPaths(years, returnFor, start, days, asOf || undefined) });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "seasonal-path failed" });
+    }
+  });
 
   // ── POST /api/performance/group — the same rows for explicit tickers ──
   // Body: { view: "periods"|"monthly"|"seasonal", tickers, start?, end?, touch?,

@@ -3,7 +3,7 @@
 // client-side via dataService.getEventReturns (the server feed returned
 // eventCount 0 for every kind and carried no median).
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
-import { useState, useMemo, useCallback, useRef } from "react";
+import { Fragment, useState, useMemo, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -49,7 +49,8 @@ import { getBasketOhlc } from "@/lib/basketOhlc";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
-import { scanSeasonalWindows, type SeasonalScanOpts } from "@shared/seasonalScan";
+import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
+import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { usePersistedState } from "@/lib/persistedState";
 import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "./SeasonalSections";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -229,23 +230,50 @@ function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3): any 
 function basketSeasonalRow(basket: Basket, bars: BasketBar[], opts: SeasonalScanOpts): SeasonalPatternRow {
   const row: any = { ticker: basket.name, name: `Basket · ${basket.tickers.length} members`, isBasket: true, yearsOfData: 0, bullish: [], bearish: [] };
   if (bars.length < 30) return row;
-  const years = [...new Set(bars.map((b) => parseInt(b.date.slice(0, 4))))].sort();
+  const { years, asOf, returnFor } = barsSeasonalPricing(bars);
   row.yearsOfData = years.length;
   if (years.length < opts.minYears) return row;
-  const { bullish, bearish } = scanSeasonalWindows(years, (sDate, eDate) => {
+  const { bullish, bearish } = scanSeasonalWindows(years, returnFor, opts, asOf);
+  row.bullish = bullish;
+  row.bearish = bearish;
+  return row;
+}
+
+/** Years, last bar date and window-return function for composite bars — the
+ *  scan and the in-window path chart both price with this. */
+function barsSeasonalPricing(bars: BasketBar[]) {
+  const years = [...new Set(bars.map((b) => parseInt(b.date.slice(0, 4))))].sort();
+  const returnFor = (sDate: string, eDate: string): number | null => {
     const si = firstBarAtOrAfter(bars, sDate);
     const ei = firstBarAtOrAfter(bars, eDate);
     // A window running past the data (this year's, still open) has ei < 0 and
-    // stays out of the history; its so-far return comes via asOf below.
+    // stays out of the history; its so-far return comes via asOf.
     if (si < 0 || ei < 0 || ei <= si) return null;
     // Guard: the located start must still be near the target (a composite
     // whose history starts mid-range would otherwise fabricate returns).
     if (bars[si].date > isoSubtractDays(sDate, -7)) return null;
     return barReturn(bars, si, ei);
-  }, opts, bars[bars.length - 1].date);
-  row.bullish = bullish;
-  row.bearish = bearish;
-  return row;
+  };
+  return { years, asOf: bars[bars.length - 1].date, returnFor };
+}
+
+/** In-window paths for one window of a row: composites from their bars here,
+ *  single names from the server (same pricing as their scan). */
+async function loadSeasonalPaths(
+  row: { ticker: string; isBasket?: boolean; isPair?: boolean },
+  w: SeasonalWindow,
+  barsByName: Record<string, BasketBar[]> | undefined,
+): Promise<SeasonalPaths> {
+  const days = w.calendarDays ?? 30;
+  if (row.isBasket || row.isPair) {
+    const bars = barsByName?.[row.ticker];
+    if (!bars?.length) throw new Error("This composite's bars aren't loaded yet");
+    const { years, asOf, returnFor } = barsSeasonalPricing(bars);
+    return seasonalWindowPaths(years, returnFor, w.startMMDD, days, asOf);
+  }
+  const res = await fetch(`/api/performance/seasonal-path?${new URLSearchParams({ ticker: row.ticker, start: w.startMMDD, days: String(days) })}`);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `seasonal-path ${res.status}`);
+  return res.json();
 }
 
 // ─── Upcoming Windows Panel ───────────────────────────────────────────────────
@@ -257,8 +285,14 @@ const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret
 
 /** `data` = the visible rows (filters / rank / Show N applied); `scan` + `view`
  *  go into an alert's spec so the nightly run sees the same windows. */
-function UpcomingWindowsPanel({ data, scan, view }: { data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView }) {
+function UpcomingWindowsPanel({ data, scan, view, barsByName }: {
+  data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView;
+  /** Composite (basket / pair) bars, for their in-window path charts. */
+  barsByName?: Record<string, BasketBar[]>;
+}) {
   const { minDays, maxDays } = scan;
+  // Row whose in-window path panel is open (one at a time).
+  const [openPath, setOpenPath] = useState<string | null>(null);
   const [lookaheadDays, setLookaheadDays] = useState(30);
   const [collapsed, setCollapsed] = useState(false);
   const [tall, setTall] = useState(false);
@@ -485,13 +519,13 @@ function UpcomingWindowsPanel({ data, scan, view }: { data: SeasonalPatternRow[]
               {tall ? "Compact" : "Expand"}
             </button>
             <span className="text-[10px] text-muted-foreground ml-auto">
-              {windows.length} window{windows.length !== 1 ? "s" : ""} · click a row to open in Charts
+              {windows.length} window{windows.length !== 1 ? "s" : ""} · click a row for its in-window path · click a ticker for Charts
             </span>
           </div>
 
           <ColumnFilterBar cf={cfUp} shown={windows.length} total={baseWindows.length} className="mb-1.5" />
           {baseWindows.length > 0 ? (
-            <div className={`${tall ? "max-h-[70vh]" : "max-h-[38vh]"} overflow-y-auto rounded border border-border/50`}>
+            <div className={`${tall || openPath ? "max-h-[70vh]" : "max-h-[38vh]"} overflow-y-auto rounded border border-border/50`}>
               <table className="w-full text-xs" data-testid="upcoming-windows-table">
                 <thead className="sticky top-0 bg-card border-b border-border/50 z-10">
                   <tr>
@@ -512,14 +546,17 @@ function UpcomingWindowsPanel({ data, scan, view }: { data: SeasonalPatternRow[]
                 <tbody>
                   {windows.map((row, idx) => {
                     const ended = !row.isActive && row.daysUntilEnd < 0;
-                    const plainTicker = !row.ticker.includes("/") && !(row as any).isBasket && !(row.name || "").startsWith("Basket");
+                    const plainTicker = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair && !(row.name || "").startsWith("Basket");
+                    const pathKey = `${row.ticker}|${row.direction}|${row.window.startMMDD}|${row.window.calendarDays}`;
+                    const isOpen = openPath === pathKey;
                     return (
+                    <Fragment key={`${row.ticker}-${row.direction}-${row.window.startMMDD}-${row.window.endMMDD}-${idx}`}>
                     <tr
-                      key={`${row.ticker}-${row.direction}-${row.window.startMMDD}-${row.window.endMMDD}-${idx}`}
-                      className={`border-b border-border/20 hover:bg-accent/30 transition-colors ${row.isActive ? "bg-amber-500/5" : ""} ${plainTicker ? "cursor-pointer" : ""}`}
-                      onClick={() => { if (plainTicker) navigateToTicker(row.ticker); }}
-                      title={plainTicker ? `Open ${row.ticker} in Charts` : undefined}
+                      className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${row.isActive ? "bg-amber-500/5" : ""} ${isOpen ? "bg-accent/40" : ""}`}
+                      onClick={() => setOpenPath(isOpen ? null : pathKey)}
+                      title={isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
                       data-testid={`upcoming-row-${row.ticker}-${idx}`}
+                      aria-expanded={isOpen}
                     >
                       <td className="px-2 py-1">
                         {row.isActive ? (
@@ -533,7 +570,16 @@ function UpcomingWindowsPanel({ data, scan, view }: { data: SeasonalPatternRow[]
                           <span className="text-[10px] text-blue-400">Soon</span>
                         )}
                       </td>
-                      <td className="px-2 py-1 font-mono font-semibold">{row.ticker}</td>
+                      <td className="px-2 py-1 font-mono font-semibold whitespace-nowrap">
+                        <span className="text-muted-foreground mr-1 text-[9px]">{isOpen ? "▾" : "▸"}</span>
+                        <span
+                          className={plainTicker ? "hover:underline" : ""}
+                          onClick={(e) => { if (plainTicker) { e.stopPropagation(); navigateToTicker(row.ticker); } }}
+                          title={plainTicker ? `Open ${row.ticker} in Charts` : undefined}
+                        >
+                          {row.ticker}
+                        </span>
+                      </td>
                       <td className="px-2 py-1 text-muted-foreground truncate max-w-[160px]" title={row.name}>{row.name}</td>
                       <td className="px-2 py-1">
                         {row.direction === "bullish" ? (
@@ -604,6 +650,22 @@ function UpcomingWindowsPanel({ data, scan, view }: { data: SeasonalPatternRow[]
                         {row.window.tStat.toFixed(2)}
                       </td>
                     </tr>
+                    {isOpen && (
+                      <tr className="border-b border-border/40">
+                        <td colSpan={12} className="p-0">
+                          <SeasonalPathPanel
+                            ticker={row.ticker}
+                            name={row.name}
+                            window={row.window}
+                            direction={row.direction}
+                            load={() => loadSeasonalPaths(row, row.window, barsByName)}
+                            onOpenCharts={plainTicker ? () => navigateToTicker(row.ticker) : undefined}
+                            onClose={() => setOpenPath(null)}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                     );
                   })}
                   {windows.length === 0 && (
@@ -929,6 +991,7 @@ export default function PerfFamily() {
       const perf: any[] = [];
       const monthly: any[] = [];
       const seasonal: any[] = [];
+      const barsByName: Record<string, BasketBar[]> = {}; // in-window path chart
       // Concurrency 6 — the serial loop took ~90s over 40+ auto-baskets, which
       // read as "the button does nothing". Row order doesn't matter (merged
       // rows are re-sorted with the rest of the table).
@@ -946,11 +1009,12 @@ export default function PerfFamily() {
             perf.push(basketPerfRow(b, bars, customStart || undefined, customEnd || undefined));
             monthly.push(basketMonthlyRow(b, bars, touchNum));
             seasonal.push(basketSeasonalRow(b, bars, seasonalScan));
+            barsByName[b.name] = bars;
           } catch { /* skip basket */ }
         }
       }
       await Promise.all(Array.from({ length: 6 }, () => worker()));
-      return { perf, monthly, seasonal };
+      return { perf, monthly, seasonal, barsByName };
     },
   });
 
@@ -976,6 +1040,7 @@ export default function PerfFamily() {
       const perf: any[] = [];
       const monthly: any[] = [];
       const seasonal: any[] = [];
+      const barsByName: Record<string, BasketBar[]> = {}; // in-window path chart
       const skipped: string[] = [];
       setPairProgress([0, pairDefs.length]);
       const all = await loadPairBars(pairDefs, pairSet.legs);
@@ -990,10 +1055,11 @@ export default function PerfFamily() {
           perf.push(brand(basketPerfRow(pseudo, bars as BasketBar[], customStart || undefined, customEnd || undefined)));
           monthly.push(brand(basketMonthlyRow(pseudo, bars as BasketBar[], touchNum)));
           seasonal.push(brand(basketSeasonalRow(pseudo, bars as BasketBar[], seasonalScan)));
+          barsByName[def] = bars as BasketBar[];
         } catch { skipped.push(def); }
       }
       setPairProgress(null);
-      return { perf: perf.filter(Boolean), monthly: monthly.filter(Boolean), seasonal: seasonal.filter(Boolean), skipped };
+      return { perf: perf.filter(Boolean), monthly: monthly.filter(Boolean), seasonal: seasonal.filter(Boolean), skipped, barsByName };
     },
   });
   // Events view: macro calendars are shared, company events are leg A's.
@@ -1663,7 +1729,7 @@ export default function PerfFamily() {
                 onToggle={() => setSettingsCollapsed((c) => !c)}
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={{ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }} />
               <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} />
               <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} />
               {displayRows.length === 0 && !isLoading && (

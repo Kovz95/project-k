@@ -239,3 +239,184 @@ export function currentOccurrence(
   }
   return null;
 }
+
+// ─── In-window path ───────────────────────────────────────────────────────────
+//
+// How a window's move unfolds day by day. For each finished year the path is
+// the cumulative % return from the window start to start + d calendar days,
+// d = 0..days, priced with the SAME returnFor as the scan, so a year's last
+// point equals the return the tables use. Days with no new close repeat the
+// previous value (weekends / holidays).
+
+export interface SeasonalPathYear {
+  year: number;
+  start: string;
+  end: string;
+  /** Cumulative % return at calendar day d (index = d, length days + 1). */
+  points: number[];
+  /** Last point (the window return). */
+  final: number;
+}
+
+export interface SeasonalPaths {
+  startMMDD: string;
+  days: number;
+  asOf?: string;
+  /** Finished occurrences (end on or before asOf), oldest first. */
+  years: SeasonalPathYear[];
+  /** This year's occurrence while it is open, up to asOf (points shorter). */
+  current: SeasonalPathYear | null;
+}
+
+function pathFor(start: string, days: number, upTo: number, returnFor: (s: string, e: string) => number | null): number[] {
+  const pts: number[] = [0];
+  let last = 0;
+  for (let d = 1; d <= upTo; d++) {
+    const r = returnFor(start, isoAddDays(start, d));
+    if (r !== null && Number.isFinite(r)) last = r;
+    pts.push(last);
+  }
+  return pts;
+}
+
+export function seasonalWindowPaths(
+  years: number[],
+  returnFor: (startISO: string, endISO: string) => number | null,
+  startMMDD: string,
+  days: number,
+  asOf?: string,
+): SeasonalPaths {
+  const out: SeasonalPaths = { startMMDD, days, asOf, years: [], current: null };
+  for (const y of years) {
+    const start = `${y}-${startMMDD}`;
+    const end = isoAddDays(start, days);
+    if (asOf && end > asOf) {
+      if (start <= asOf) {
+        const upTo = Math.round((Date.parse(asOf + "T00:00:00Z") - Date.parse(start + "T00:00:00Z")) / 86400000);
+        const pts = pathFor(start, days, upTo, returnFor);
+        out.current = { year: y, start, end, points: pts, final: pts[pts.length - 1] };
+      }
+      continue;
+    }
+    // Same inclusion rule as the scan: the window must be priceable end to end.
+    const fin = returnFor(start, end);
+    if (fin === null || !Number.isFinite(fin)) continue;
+    const pts = pathFor(start, days, days, returnFor);
+    pts[days] = fin;
+    out.years.push({ year: y, start, end, points: pts, final: fin });
+  }
+  return out;
+}
+
+export interface SeasonalPathSummary {
+  side: "bull" | "bear";
+  n: number;
+  /** Per day d: across-year mean / median / 25th / 75th / min / max (%). */
+  mean: number[];
+  median: number[];
+  p25: number[];
+  p75: number[];
+  min: number[];
+  max: number[];
+  /** Per day d: % of years on the pattern's side (> 0 bull, < 0 bear). */
+  onSide: number[];
+  /** Average share of days 1..N each year spent on the pattern's side (%). */
+  timeOnSide: number;
+  /** Share of the average total move made in each fifth of the window (%), sums to ~100. */
+  fifths: number[];
+  /** First day the average path reaches half / all of its final value. */
+  halfDay: number | null;
+  /** Day the average path is most in the pattern's favour, and its value. */
+  peakDay: number;
+  peakValue: number;
+  /** Median (across years) of each year's worst point against the pattern (%; ≤ 0 means against). */
+  medianWorst: number;
+  /** Years that were ever ≥ 2% against the pattern inside the window. */
+  yearsAgainst2: number;
+  shape: "steady" | "front" | "back" | "middle" | "lumpy" | "choppy" | "weak";
+  shapeText: string;
+}
+
+const quant = (sorted: number[], q: number) => {
+  if (!sorted.length) return 0;
+  const pos = (sorted.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+};
+
+/** Summary of finished-year paths, read from the pattern's side (bear: down is good). */
+export function summarizeSeasonalPaths(paths: SeasonalPaths, side: "bull" | "bear"): SeasonalPathSummary | null {
+  const ys = paths.years;
+  const D = paths.days;
+  if (!ys.length) return null;
+  const sgn = side === "bull" ? 1 : -1;
+  const mean: number[] = [], median: number[] = [], p25: number[] = [], p75: number[] = [], min: number[] = [], max: number[] = [], onSide: number[] = [];
+  for (let d = 0; d <= D; d++) {
+    const col = ys.map((y) => y.points[d]).sort((a, b) => a - b);
+    mean.push(col.reduce((s, v) => s + v, 0) / col.length);
+    median.push(quant(col, 0.5)); p25.push(quant(col, 0.25)); p75.push(quant(col, 0.75));
+    min.push(col[0]); max.push(col[col.length - 1]);
+    onSide.push(d === 0 ? 0 : (col.filter((v) => sgn * v > 0).length / col.length) * 100);
+  }
+  const timeOnSide = D > 0
+    ? (ys.reduce((s, y) => s + y.points.slice(1).filter((v) => sgn * v > 0).length / D, 0) / ys.length) * 100
+    : 0;
+  // Where the move happens: the average path's change over each fifth.
+  const total = mean[D];
+  const cuts = [0, 1, 2, 3, 4, 5].map((k) => Math.round((D * k) / 5));
+  const fifths = [0, 1, 2, 3, 4].map((k) => (Math.abs(total) > 1e-9 ? ((mean[cuts[k + 1]] - mean[cuts[k]]) / total) * 100 : 0));
+  let halfDay: number | null = null;
+  for (let d = 0; d <= D; d++) if (sgn * mean[d] >= (sgn * total) / 2 && sgn * total > 0) { halfDay = d; break; }
+  let peakDay = 0;
+  for (let d = 0; d <= D; d++) if (sgn * mean[d] > sgn * mean[peakDay]) peakDay = d;
+  const worsts = ys.map((y) => Math.min(...y.points.map((v) => sgn * v))).sort((a, b) => a - b);
+  const medianWorst = quant(worsts, 0.5);
+  const yearsAgainst2 = worsts.filter((w) => w <= -2).length;
+
+  const maxFifth = Math.max(...fifths);
+  const maxIdx = fifths.indexOf(maxFifth);
+  const firstTwo = fifths[0] + fifths[1], lastTwo = fifths[3] + fifths[4];
+  // Is the end result itself reliable? Below |t| 1 the shape is just noise.
+  const finals = ys.map((y) => y.final);
+  const fMean = finals.reduce((a, b) => a + b, 0) / finals.length;
+  const fSd = Math.sqrt(finals.reduce((a, v) => a + (v - fMean) ** 2, 0) / Math.max(1, finals.length - 1));
+  const tFinal = fSd === 0 ? 0 : fMean / (fSd / Math.sqrt(finals.length));
+  let shape: SeasonalPathSummary["shape"];
+  const minFifth = Math.min(...fifths);
+  const minIdx = fifths.indexOf(minFifth);
+  if (sgn * total <= 0 || Math.abs(tFinal) < 1) shape = "weak";
+  // A fifth that takes back half the move or more: gains AND give-backs.
+  else if (minFifth <= -50) shape = "choppy";
+  else if (maxFifth >= 60) shape = "lumpy";
+  else if (firstTwo >= 70) shape = "front";
+  else if (lastTwo >= 70) shape = "back";
+  else if (maxFifth <= 40 && timeOnSide >= 60) shape = "steady";
+  else if (maxIdx === 2) shape = "middle";
+  else shape = maxIdx <= 1 ? "front" : maxIdx >= 3 ? "back" : "middle";
+  const FIFTHS = ["first", "second", "middle", "fourth", "last"];
+  const fifthName = FIFTHS[maxIdx];
+  const shapeText = {
+    weak: sgn * total <= 0
+      ? "No consistent move: the average path ends on the wrong side."
+      : `No reliable move: the average ends at ${total >= 0 ? "+" : ""}${total.toFixed(2)}% with t = ${tFinal.toFixed(1)}, so the shape is mostly noise.`,
+    choppy: `Choppy: the biggest gain comes in the ${fifthName} fifth (${maxFifth.toFixed(0)}% of the move) but the ${FIFTHS[minIdx]} fifth gives back ${Math.abs(minFifth).toFixed(0)}% of it.`,
+    lumpy: maxFifth > 100
+      ? `Lumpy: the whole move comes in the ${fifthName} fifth of the window (${maxFifth.toFixed(0)}% of it); the rest of the window gives some back.`
+      : `Lumpy: ${maxFifth.toFixed(0)}% of the move comes in the ${fifthName} fifth of the window.`,
+    front: `Front-loaded: ${firstTwo.toFixed(0)}% of the move is made in the first two-fifths.`,
+    back: `Back-loaded: ${lastTwo.toFixed(0)}% of the move comes in the last two-fifths.`,
+    steady: `Steady: the move builds through the window (no fifth over ${maxFifth.toFixed(0)}%), on the right side ${timeOnSide.toFixed(0)}% of days.`,
+    middle: `Mid-window: the biggest share (${maxFifth.toFixed(0)}%) lands in the ${fifthName} fifth.`,
+  }[shape];
+  return { side, n: ys.length, mean, median, p25, p75, min, max, onSide, timeOnSide, fifths, halfDay, peakDay, peakValue: mean[peakDay], medianWorst, yearsAgainst2, shape, shapeText };
+}
+
+/** One year's own stats for the per-year table (pattern's side). */
+export function seasonalYearStats(y: SeasonalPathYear, side: "bull" | "bear"): { timeOnSide: number; worst: number; best: number } {
+  const sgn = side === "bull" ? 1 : -1;
+  const pts = y.points.slice(1);
+  return {
+    timeOnSide: pts.length ? (pts.filter((v) => sgn * v > 0).length / pts.length) * 100 : 0,
+    worst: Math.min(0, ...y.points.map((v) => sgn * v)) * sgn,
+    best: Math.max(0, ...y.points.map((v) => sgn * v)) * sgn,
+  };
+}
