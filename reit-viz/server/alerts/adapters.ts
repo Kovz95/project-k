@@ -738,8 +738,11 @@ const trendTemplate: Adapter = async (spec) => {
       return eng.gradeName(t.ticker, t.ticker, t.name || t.ticker, r.bars, spec.frame, params);
     } catch { noteSkipped(t.ticker); return undefined; }
   })) as any[];
-  const g = await eng.fetchGlobalRs(spec.frame);
-  const ranked = eng.rankScopeRs(rows.filter(Boolean), params, g?.ratings ?? null);
+  // Read the nightly table from disk: the client's fetchGlobalRs uses a relative
+  // URL, which fails under Node and would silently fall back to RS vs the targets.
+  const { readRsRatings } = await import("../rsNightly");
+  const frame: "daily" | "weekly" | "monthly" = spec.frame === "weekly" || spec.frame === "monthly" ? spec.frame : "daily";
+  const ranked = eng.rankScopeRs(rows.filter(Boolean), params, readRsRatings()?.ratings?.[frame] ?? null);
   const near = spec.mode === "near";
   const hits: AlertHit[] = [];
   for (const r of ranked) {
