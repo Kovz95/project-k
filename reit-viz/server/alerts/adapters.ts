@@ -821,19 +821,24 @@ async function groupDislocationScan(spec: any): Promise<{ rows: any[]; idioRows:
 const seasonalUpcoming: Adapter = async (spec) => {
   const [eng, pf, pg] = await Promise.all([import("@/lib/seasonalWindows"), import("@/lib/fetchPerfData"), import("@/lib/perfGroupRows")]);
   const want = new Set(spec.tickers as string[]);
-  const data: any[] = (await pf.fetchSeasonalPatterns(spec.minYears, spec.minDays, spec.maxDays)).filter((r: any) => want.has(r.ticker));
+  // Scan grid + pool as on the page (alerts saved before these existed omit them
+  // → the old 1st/15th × 3-length top-5 scan).
+  const extra = { steps: spec.steps, grid: spec.grid, top: spec.top, distinct: spec.distinct };
+  const data: any[] = (await pf.fetchSeasonalPatterns(spec.minYears, spec.minDays, spec.maxDays, extra)).filter((r: any) => want.has(r.ticker));
   // Names outside the workbook aren't in that scan: their rows come as on the page.
   const have = new Set(data.map((r) => r.ticker));
   const outside = (spec.tickers as string[]).filter((t) => !have.has(t));
   if (outside.length) {
-    const g = await pg.loadPerfGroupRows("seasonal", outside.map((ticker) => ({ ticker })), { minDays: spec.minDays, maxDays: spec.maxDays });
+    const g = await pg.loadPerfGroupRows("seasonal", outside.map((ticker) => ({ ticker })), { minDays: spec.minDays, maxDays: spec.maxDays, minYears: spec.minYears, ...extra });
     data.push(...g.rows);
     g.missing.forEach(noteSkipped);
   }
+  // The page's window filters / rank / show-N, when the alert carries them.
+  const rows = spec.view ? eng.visibleSeasonalRows(data, spec.view) : data;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const hits: AlertHit[] = [];
-  for (const r of eng.seasonalWindowPool(data, today, spec.lookaheadDays, spec.dirFilter)) {
+  for (const r of eng.seasonalWindowPool(rows, today, spec.lookaheadDays, spec.dirFilter)) {
     if (r.daysUntilEnd < 0) continue;
     const w = r.window, bull = r.direction === "bullish";
     hits.push({

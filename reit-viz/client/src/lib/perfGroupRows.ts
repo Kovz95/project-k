@@ -21,7 +21,7 @@ export interface PerfGroupResult {
 export async function loadPerfGroupRows(
   view: PerfGroupView,
   members: ScopeRow[],
-  params: { start?: string; end?: string; touch?: number; minDays?: number; maxDays?: number },
+  params: { start?: string; end?: string; touch?: number; minDays?: number; maxDays?: number; minYears?: number; steps?: number; grid?: string; top?: number; distinct?: boolean },
   onProgress?: (done: number, total: number) => void,
   /** Aborting keeps the rows so far and sets `stopped`. */
   signal?: AbortSignal,

@@ -1,0 +1,515 @@
+// Seasonal Patterns view (Event Lab › Performance) — the collapsible sections:
+// Scan settings, and one Top Bullish / Top Bearish windows table each.
+// The Upcoming Windows panel stays in PerfFamily but uses SectionHeader too.
+//
+// Data flow (PerfFamily): server pool (shared/seasonalScan, ranked by t-stat)
+// → ticker column filters → per-side window filters → rank → show N
+// (lib/seasonalWindows visibleSeasonalRows). These tables only re-ORDER what
+// that pipeline made visible; they never change which windows are visible.
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { navigateToTicker } from "@/lib/navigateToTicker";
+import type { ColumnFilters } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import {
+  seasonalStat,
+  seasonalStrength,
+  type SeasonalPatternRow,
+  type SeasonalRankBy,
+  type SeasonalSide,
+  type SeasonalWindow,
+} from "@/lib/seasonalWindows";
+import {
+  SEASONAL_GRIDS,
+  SEASONAL_LIMITS,
+  seasonalDurations,
+  seasonalStarts,
+  type SeasonalGrid,
+} from "@shared/seasonalScan";
+
+// ─── Section header ───────────────────────────────────────────────────────────
+
+const TONES = {
+  neutral: "text-foreground",
+  blue: "text-blue-400",
+  bull: "text-emerald-400",
+  bear: "text-red-400",
+} as const;
+
+export function SectionHeader({
+  title, tone = "neutral", collapsed, onToggle, badges, right, testId, subtitle,
+}: {
+  title: string;
+  tone?: keyof typeof TONES;
+  collapsed: boolean;
+  onToggle: () => void;
+  badges?: ReactNode;
+  right?: ReactNode;
+  subtitle?: ReactNode;
+  testId: string;
+}) {
+  return (
+    <div
+      className="flex items-center gap-2 px-3 py-1.5 cursor-pointer select-none bg-card hover:bg-accent/20 transition-colors border-b border-border"
+      onClick={onToggle}
+      data-testid={testId}
+      aria-expanded={!collapsed}
+      role="button"
+    >
+      {collapsed ? <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" /> : <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />}
+      <span className={`text-xs font-semibold ${TONES[tone]}`}>{title}</span>
+      {badges}
+      {subtitle && <span className="text-[10px] text-muted-foreground truncate">{subtitle}</span>}
+      <span className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        {right}
+      </span>
+    </div>
+  );
+}
+
+export function Badge({ children, tone = "neutral", title }: { children: ReactNode; tone?: "neutral" | "amber" | "blue" | "bull" | "bear"; title?: string }) {
+  const cls = {
+    neutral: "bg-muted text-muted-foreground",
+    amber: "bg-amber-500/20 text-amber-400",
+    blue: "bg-blue-500/20 text-blue-400",
+    bull: "bg-emerald-500/15 text-emerald-400",
+    bear: "bg-red-500/15 text-red-400",
+  }[tone];
+  return <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap ${cls}`} title={title}>{children}</span>;
+}
+
+// ─── Small inputs ─────────────────────────────────────────────────────────────
+
+/** Number box that commits on blur / Enter (each change refetches the scan). */
+function NumField({ value, onCommit, min, max, testId, title, width = "w-14" }: {
+  value: number; onCommit: (v: number) => void; min: number; max: number; testId: string; title?: string; width?: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const n = Math.round(Number(draft));
+    if (!Number.isFinite(n) || draft.trim() === "") { setDraft(String(value)); return; }
+    const c = Math.min(max, Math.max(min, n));
+    setDraft(String(c));
+    if (c !== value) onCommit(c);
+  };
+  return (
+    <Input
+      type="number"
+      min={min}
+      max={max}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+      className={`h-6 ${width} text-[11px] text-center`}
+      data-testid={testId}
+      title={title}
+    />
+  );
+}
+
+function Seg<T extends string | number>({ value, options, onChange, testIdPrefix }: {
+  value: T; options: { key: T; label: string; title?: string }[]; onChange: (v: T) => void; testIdPrefix: string;
+}) {
+  return (
+    <div className="flex items-center bg-muted rounded p-0.5">
+      {options.map((o) => (
+        <button
+          key={String(o.key)}
+          title={o.title}
+          className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${value === o.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+          onClick={() => onChange(o.key)}
+          data-testid={`${testIdPrefix}-${o.key}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const Field = ({ label, children, title }: { label: string; children: ReactNode; title?: string }) => (
+  <div className="flex items-center gap-1.5" title={title}>
+    <span className="text-[11px] text-muted-foreground whitespace-nowrap">{label}</span>
+    {children}
+  </div>
+);
+
+// ─── Scan settings ────────────────────────────────────────────────────────────
+
+export interface SeasonalSettings {
+  grid: SeasonalGrid;
+  minDays: number;
+  maxDays: number;
+  steps: number;
+  minYears: number;
+  distinct: boolean;
+  showN: number;
+  rankBy: SeasonalRankBy;
+}
+
+export const SEASONAL_SETTINGS_DEFAULTS: SeasonalSettings = {
+  grid: "semimonth", minDays: 30, maxDays: 180, steps: 3, minYears: 5, distinct: true, showN: 5, rankBy: "t",
+};
+
+export const RANK_OPTIONS: { key: SeasonalRankBy; label: string; title: string }[] = [
+  { key: "t", label: "t-stat", title: "Rank by t-stat: average return ÷ its standard error — size AND consistency" },
+  { key: "avg", label: "Avg", title: "Rank by average return over the window" },
+  { key: "med", label: "Med", title: "Rank by median return (less swayed by one big year)" },
+  { key: "win", label: "Win %", title: "Rank by Win %: bullish = % of years up, bearish = % of years down" },
+];
+
+export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }: {
+  s: SeasonalSettings;
+  set: (patch: Partial<SeasonalSettings>) => void;
+  /** Windows the server keeps per side, before filters. */
+  pool: number;
+  /** A rescan is running (the tables still show the previous one). */
+  busy?: boolean;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  const L = SEASONAL_LIMITS;
+  const starts = seasonalStarts(s.grid).length;
+  const durations = seasonalDurations(s.minDays, s.maxDays, s.steps);
+  const total = starts * durations.length;
+  const gridLabel = SEASONAL_GRIDS.find((g) => g.key === s.grid)?.label ?? s.grid;
+  const summary = `${gridLabel} starts × ${durations.length} length${durations.length === 1 ? "" : "s"} (${s.minDays}–${s.maxDays}d) = ${total.toLocaleString()} windows/name · ≥${s.minYears} yrs${s.distinct ? " · distinct" : ""} · top ${s.showN} by ${RANK_OPTIONS.find((r) => r.key === s.rankBy)?.label}`;
+  const isDefault = (Object.keys(SEASONAL_SETTINGS_DEFAULTS) as (keyof SeasonalSettings)[]).every((k) => s[k] === SEASONAL_SETTINGS_DEFAULTS[k]);
+  return (
+    <div data-testid="seasonal-settings">
+      <SectionHeader
+        title="Scan settings"
+        collapsed={collapsed}
+        onToggle={onToggle}
+        testId="seasonal-settings-header"
+        subtitle={summary}
+        badges={busy ? (
+          <span className="flex items-center gap-1 text-[10px] text-blue-400" data-testid="seasonal-rescanning">
+            <Loader2 className="w-3 h-3 animate-spin" /> Rescanning…
+          </span>
+        ) : undefined}
+        right={!isDefault && (
+          <button
+            className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
+            onClick={() => set(SEASONAL_SETTINGS_DEFAULTS)}
+            title="Back to the default scan"
+            data-testid="seasonal-settings-reset"
+          >
+            <RotateCcw className="w-3 h-3" /> Reset
+          </button>
+        )}
+      />
+      {!collapsed && (
+        <div className="px-3 py-2 border-b border-border bg-card/40 flex flex-col gap-2">
+          <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
+            <Field label="Start dates" title="Which calendar days a candidate window may start on. Finer grids find patterns that don't line up with the 1st / 15th.">
+              <Seg value={s.grid} options={SEASONAL_GRIDS} onChange={(grid) => set({ grid })} testIdPrefix="seasonal-grid" />
+            </Field>
+            <Field label="Length" title="Window lengths in calendar days: Steps values evenly spaced from the first box to the second.">
+              <NumField value={s.minDays} min={L.minDays} max={L.maxDays} onCommit={(v) => set(v > s.maxDays ? { minDays: s.maxDays, maxDays: v } : { minDays: v })} testId="seasonal-min-days" title="Shortest window (calendar days)" />
+              <span className="text-[11px] text-muted-foreground">to</span>
+              <NumField value={s.maxDays} min={L.minDays} max={L.maxDays} onCommit={(v) => set(v < s.minDays ? { minDays: v, maxDays: s.minDays } : { maxDays: v })} testId="seasonal-max-days" title="Longest window (calendar days)" />
+              <span className="text-[11px] text-muted-foreground">days in</span>
+              <NumField value={s.steps} min={1} max={L.maxSteps} onCommit={(steps) => set({ steps })} testId="seasonal-steps" width="w-12" title={`Number of window lengths tested (1–${L.maxSteps})`} />
+              <span className="text-[11px] text-muted-foreground">steps</span>
+            </Field>
+            <Field label="Min years" title="A window needs at least this many years of returns to be scored (and N never falls below it).">
+              <NumField value={s.minYears} min={L.minYears} max={L.maxYears} onCommit={(minYears) => set({ minYears })} testId="seasonal-min-years" width="w-12" />
+            </Field>
+            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer" title="Drop a window that overlaps a stronger one on the same side by more than half its length — so the top list isn't five copies of the same stretch.">
+              <input type="checkbox" checked={s.distinct} onChange={(e) => set({ distinct: e.target.checked })} data-testid="seasonal-distinct" />
+              Distinct windows
+            </label>
+          </div>
+          <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
+            <Field label="Show" title={`Windows shown per name and side, after the column filters (the server keeps the ${pool} strongest by t-stat per side to filter from).`}>
+              <NumField value={s.showN} min={1} max={pool} onCommit={(showN) => set({ showN })} testId="seasonal-show-n" width="w-12" />
+              <span className="text-[11px] text-muted-foreground">per name, ranked by</span>
+              <Seg value={s.rankBy} options={RANK_OPTIONS} onChange={(rankBy) => set({ rankBy })} testIdPrefix="seasonal-rank" />
+            </Field>
+            <span className="text-[10px] text-muted-foreground" data-testid="seasonal-candidate-summary">
+              Testing {starts} start dates × {durations.length} length{durations.length === 1 ? "" : "s"} ({durations.join(", ")}d) = <span className="text-foreground font-medium">{total.toLocaleString()}</span> windows per name.
+              {" "}Filters on Win %, Avg, Med, N, t-stat, days and month (funnels in each table) pick from the {pool} strongest per side.
+            </span>
+          </div>
+          {total > 300 && (
+            <div className="text-[10px] text-amber-400" data-testid="seasonal-multiple-testing-note">
+              {total.toLocaleString()} windows per name: the more windows tested, the more look good by chance. Lean on N and t-stat (|t| ≥ 2.5–3), keep Distinct on, and check the pattern holds across lengths.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Windows table (one per side) ─────────────────────────────────────────────
+
+type SortKey = "rank" | "ticker" | "name" | "yrs" | "window" | "days" | "avg" | "med" | "win" | "n" | "t";
+
+function HeatCell({ value }: { value: number | null | undefined }) {
+  if (value == null) return <span className="text-muted-foreground">-</span>;
+  const clamped = Math.max(-5, Math.min(5, value)) / 5;
+  const intensity = Math.abs(clamped) * 0.25;
+  const bg = clamped > 0 ? `rgba(34, 197, 94, ${intensity})` : clamped < 0 ? `rgba(239, 68, 68, ${intensity})` : "transparent";
+  const colorClass = value > 0 ? "text-emerald-400" : value < 0 ? "text-red-400" : "text-foreground";
+  return (
+    <span className={`font-mono text-xs tabular-nums ${colorClass} px-1.5 py-0.5 rounded`} style={{ backgroundColor: bg }}>
+      {value > 0 ? "+" : ""}{value.toFixed(2)}%
+    </span>
+  );
+}
+
+/** Win % is side-aware, so higher is better on both tables. */
+function WinCell({ value }: { value: number }) {
+  const cls = value >= 75 ? "text-emerald-400 font-semibold" : value >= 60 ? "text-emerald-300" : value < 50 ? "text-amber-400" : "text-foreground";
+  return <span className={`font-mono text-xs tabular-nums ${cls}`}>{value.toFixed(0)}%</span>;
+}
+
+const FLAT_RENDER_CAP = 2000;
+
+export function WindowsSection({
+  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize,
+}: {
+  side: SeasonalSide;
+  /** Ticker-filtered rows, each side cut to its visible windows. */
+  rows: SeasonalPatternRow[];
+  /** Every pooled window on this side (before window filters) — funnel facets. */
+  pool: SeasonalWindow[];
+  /** Rows before ticker filters — funnel facets for Ticker / Name / Yrs. */
+  tickerPool: any[];
+  cfTicker: ColumnFilters<any>;
+  cfWin: ColumnFilters<SeasonalWindow>;
+  rankBy: SeasonalRankBy;
+  showN: number;
+  poolSize: number;
+}) {
+  const bull = side === "bull";
+  const sideKey = bull ? "bullish" : "bearish";
+  const [collapsed, setCollapsed] = useState(false);
+  const [layout, setLayout] = useState<"ticker" | "flat">("ticker");
+  const [sortKey, setSortKey] = useState<SortKey>("rank");
+  const [sortAsc, setSortAsc] = useState(false);
+
+  const serialize = useCallback(() => ({ collapsed, layout, sortKey, sortAsc }), [collapsed, layout, sortKey, sortAsc]);
+  const restore = useCallback((s: any) => {
+    if (!s) return;
+    if (typeof s.collapsed === "boolean") setCollapsed(s.collapsed);
+    if (s.layout === "ticker" || s.layout === "flat") setLayout(s.layout);
+    if (typeof s.sortKey === "string") setSortKey(s.sortKey as SortKey);
+    if (typeof s.sortAsc === "boolean") setSortAsc(s.sortAsc);
+  }, []);
+  useWorkspaceTab(`event-lab:perf:seasonal-${side}`, serialize, restore);
+
+  const withWindows = useMemo(() => rows.filter((r) => r[sideKey].length > 0), [rows, sideKey]);
+  const windowCount = useMemo(() => withWindows.reduce((s, r) => s + r[sideKey].length, 0), [withWindows, sideKey]);
+
+  // Numbers: bullish strongest = biggest; bearish avg / med / t strongest = most
+  // negative. Text ascending.
+  const defaultAsc = (k: SortKey) =>
+    k === "ticker" || k === "name" || k === "window" ? true : !bull && (k === "avg" || k === "med" || k === "t");
+  const onSort = (k: SortKey) => {
+    if (sortKey === k) setSortAsc(!sortAsc);
+    else { setSortKey(k); setSortAsc(defaultAsc(k)); }
+  };
+
+  const cmp = (av: unknown, bv: unknown, asc: boolean) => {
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    const c = typeof av === "string" ? av.localeCompare(bv as string) : (av as number) - (bv as number);
+    return asc ? c : -c;
+  };
+  const isStat = (k: SortKey) => k !== "rank" && k !== "ticker" && k !== "name" && k !== "yrs";
+  const strength = (w: SeasonalWindow) => seasonalStrength(w, side, rankBy);
+
+  // By-ticker layout: windows inside a name follow a stat sort; names follow
+  // their first window (or the name-level column).
+  const tickerGroups = useMemo(() => {
+    const groups = withWindows.map((r) => {
+      const ws = isStat(sortKey) ? r[sideKey].slice().sort((a, b) => cmp(seasonalStat(a, sortKey), seasonalStat(b, sortKey), sortAsc)) : r[sideKey];
+      return { row: r, ws };
+    });
+    return groups.sort((a, b) => {
+      switch (sortKey) {
+        case "rank": return strength(b.ws[0]) - strength(a.ws[0]);
+        case "ticker": return cmp(a.row.ticker, b.row.ticker, sortAsc);
+        case "name": return cmp(a.row.name ?? "", b.row.name ?? "", sortAsc);
+        case "yrs": return cmp(a.row.yearsOfData, b.row.yearsOfData, sortAsc);
+        default: return cmp(seasonalStat(a.ws[0], sortKey), seasonalStat(b.ws[0], sortKey), sortAsc);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [withWindows, sideKey, sortKey, sortAsc, rankBy, side]);
+
+  const flatItems = useMemo(() => {
+    if (layout !== "flat") return [];
+    const items = withWindows.flatMap((row) => row[sideKey].map((w) => ({ row, w })));
+    return items.sort((a, b) => {
+      switch (sortKey) {
+        case "rank": return strength(b.w) - strength(a.w);
+        case "ticker": return cmp(a.row.ticker, b.row.ticker, sortAsc);
+        case "name": return cmp(a.row.name ?? "", b.row.name ?? "", sortAsc);
+        case "yrs": return cmp(a.row.yearsOfData, b.row.yearsOfData, sortAsc);
+        default: return cmp(seasonalStat(a.w, sortKey), seasonalStat(b.w, sortKey), sortAsc);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, withWindows, sideKey, sortKey, sortAsc, rankBy, side]);
+
+  const winTitle = bull ? "Win % = share of years the window closed UP" : "Win % = share of years the window closed DOWN (the short's hit rate)";
+  const th = (k: SortKey, label: string, align: "left" | "right", filter: ReactNode, title?: string) => (
+    <th
+      key={k}
+      className={`px-1.5 py-1 text-[10px] font-medium text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap text-${align}`}
+      onClick={() => onSort(k)}
+      title={title ?? `Sort by ${label}`}
+      data-testid={`seasonal-${side}-sort-${k}`}
+    >
+      <span className={`inline-flex items-center gap-1 ${align === "right" ? "flex-row-reverse" : ""}`}>
+        <span>{label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}</span>
+        {filter}
+      </span>
+    </th>
+  );
+  const tf = (k: string) => <ColumnFilterButton cf={cfTicker} columnKey={k} rows={tickerPool} />;
+  const wf = (k: string) => <ColumnFilterButton cf={cfWin} columnKey={k} rows={pool} />;
+
+  const windowCells = (w: SeasonalWindow) => (
+    <>
+      <td className="px-1.5 py-1 text-xs whitespace-nowrap">
+        <span className={`${bull ? "text-emerald-400" : "text-red-400"} font-medium`}>{w.startLabel}</span>
+        <span className="text-muted-foreground mx-0.5">→</span>
+        <span className={`${bull ? "text-emerald-400" : "text-red-400"} font-medium`}>{w.endLabel}</span>
+        {w.current && (
+          <span
+            className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-amber-400"
+            title={w.current.ret == null
+              ? `Live: started ${w.current.start}, no close after the start yet`
+              : `Live now: ${w.current.ret >= 0 ? "+" : ""}${w.current.ret.toFixed(2)}% from ${w.current.start} to the ${w.current.asOf} close (${w.current.daysIn} of ${w.calendarDays} days)`}
+            data-testid="seasonal-live-chip"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+            {w.current.ret == null ? "live" : `${w.current.ret >= 0 ? "+" : ""}${w.current.ret.toFixed(1)}%`}
+          </span>
+        )}
+      </td>
+      <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.calendarDays ?? "—"}</td>
+      <td className="px-1.5 py-1 text-right"><HeatCell value={w.avgReturn} /></td>
+      <td className="px-1.5 py-1 text-right"><HeatCell value={w.medianReturn} /></td>
+      <td className="px-1.5 py-1 text-right"><WinCell value={w.winRate} /></td>
+      <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.years}</td>
+      <td className={`px-1.5 py-1 text-right font-mono text-xs tabular-nums ${Math.abs(w.tStat) >= 3 ? "text-foreground font-semibold" : "text-muted-foreground"}`}>{w.tStat.toFixed(2)}</td>
+    </>
+  );
+  const tickerCell = (row: SeasonalPatternRow, rowSpan?: number) => {
+    const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
+    return (
+      <td
+        className={`px-2 py-1 font-mono font-semibold text-xs align-top ${(row as any).isBasket ? "text-amber-300" : ""} ${plain ? "cursor-pointer hover:underline" : ""}`}
+        rowSpan={rowSpan}
+        onClick={() => { if (plain) navigateToTicker(row.ticker); }}
+        title={plain ? `Open ${row.ticker} in Charts` : undefined}
+      >
+        {row.ticker}
+      </td>
+    );
+  };
+
+  return (
+    <div data-testid={`seasonal-${side}-section`}>
+      <SectionHeader
+        title={bull ? "Top Bullish Windows" : "Top Bearish Windows"}
+        tone={side}
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((c) => !c)}
+        testId={`seasonal-${side}-header`}
+        badges={
+          <>
+            <Badge tone={side}>{withWindows.length} names</Badge>
+            <Badge>{windowCount} windows</Badge>
+            {cfWin.active.length > 0 && <Badge tone="amber">{cfWin.active.length} filter{cfWin.active.length === 1 ? "" : "s"}</Badge>}
+          </>
+        }
+        subtitle={bull ? "average return > 0 · Win % = years up" : "average return < 0 · Win % = years down"}
+        right={
+          <Seg
+            value={layout}
+            options={[
+              { key: "ticker", label: "By name", title: `Up to ${showN} windows under each name` },
+              { key: "flat", label: "All windows", title: "One row per window across every name — sort to find the best windows anywhere" },
+            ]}
+            onChange={setLayout}
+            testIdPrefix={`seasonal-${side}-layout`}
+          />
+        }
+      />
+      {!collapsed && (
+        <>
+          <ColumnFilterBar cf={cfWin} shown={windowCount} total={pool.length} className="px-3 py-1 border-b border-border bg-card/30" />
+          <table className="w-full text-xs" data-testid={`seasonal-${side}-table`}>
+            <thead className="sticky top-0 bg-card border-b border-border z-10">
+              <tr>
+                {th("ticker", "Ticker", "left", tf("ticker"))}
+                {th("name", "Name", "left", tf("name"))}
+                {th("yrs", "Yrs", "right", tf("yearsOfData"), "Sort by years of price history")}
+                {th("window", "Window", "left", wf("window"), "Sort by start date · filter by window text or start month")}
+                {th("days", "Days", "right", wf("days"), "Sort by window length (calendar days)")}
+                {th("avg", "Avg", "right", wf("avg"), "Average return over the window")}
+                {th("med", "Med", "right", wf("med"), "Median return over the window")}
+                {th("win", "Win%", "right", wf("win"), winTitle)}
+                {th("n", "N", "right", wf("n"), "Years the window was measured")}
+                {th("t", "t-stat", "right", wf("t"), "Average ÷ standard error; |t| ≥ 2 is the usual bar, higher with many windows tested")}
+              </tr>
+            </thead>
+            <tbody>
+              {layout === "ticker"
+                ? tickerGroups.map(({ row, ws }, gi) =>
+                    ws.map((w, i) => (
+                      <tr
+                        key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}`}
+                        className={`border-b border-border/20 hover:bg-accent/30 transition-colors ${gi % 2 ? "bg-muted/10" : ""}`}
+                        data-testid={i === 0 ? `seasonal-${side}-row-${row.ticker}` : undefined}
+                      >
+                        {i === 0 && (
+                          <>
+                            {tickerCell(row, ws.length)}
+                            <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px] align-top" rowSpan={ws.length} title={row.name}>{row.name}</td>
+                            <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground align-top" rowSpan={ws.length}>{row.yearsOfData}</td>
+                          </>
+                        )}
+                        {windowCells(w)}
+                      </tr>
+                    )),
+                  )
+                : flatItems.slice(0, FLAT_RENDER_CAP).map(({ row, w }, i) => (
+                    <tr key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}-${i}`} className="border-b border-border/20 hover:bg-accent/30 transition-colors" data-testid={`seasonal-${side}-flat-${i}`}>
+                      {tickerCell(row)}
+                      <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px]" title={row.name}>{row.name}</td>
+                      <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground">{row.yearsOfData}</td>
+                      {windowCells(w)}
+                    </tr>
+                  ))}
+              {layout === "flat" && flatItems.length > FLAT_RENDER_CAP && (
+                <tr><td colSpan={10} className="text-center py-2 text-[11px] text-muted-foreground">Showing the first {FLAT_RENDER_CAP.toLocaleString()} of {flatItems.length.toLocaleString()} windows — narrow with the filters.</td></tr>
+              )}
+              {withWindows.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="text-center py-6 text-[11px] text-muted-foreground">
+                    {pool.length === 0
+                      ? `No ${bull ? "bullish" : "bearish"} windows with at least the minimum years of data.`
+                      : `No ${bull ? "bullish" : "bearish"} window passes the filters (searched the ${poolSize} strongest per name).`}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </>
+      )}
+    </div>
+  );
+}

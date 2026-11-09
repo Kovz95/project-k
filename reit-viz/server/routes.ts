@@ -38,6 +38,7 @@ import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import { periodStartDate } from "@shared/periodStart";
+import { parseSeasonalOpts, scanSeasonalWindows, type SeasonalScanOpts } from "@shared/seasonalScan";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged, type DataMode } from "./dataMode";
 
@@ -6118,68 +6119,28 @@ export async function registerRoutes(server: Server, app: Express) {
   }
   }
 
-  function perfFillSeasonalRow(row: any, closeMap: Map<number, number>, dates: string[], minYears: number, minDays: number, maxDays: number): void {
-  const mmdd = (d: string) => d.slice(5); // MM-DD
-  const labelOf = (d: string) => {
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return `${months[parseInt(d.slice(5, 7)) - 1]} ${parseInt(d.slice(8, 10))}`;
-  };
-  const median = (a: number[]) => {
-    const s = [...a].sort((x, y) => x - y); const m = s.length;
-    return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
-  };
-
-  // Candidate windows: 1st AND 15th of each month, with several durations —
-  // mid-month starts catch patterns the month-boundary grid misses.
-  const starts = [
-    "01-01", "01-15", "02-01", "02-15", "03-01", "03-15", "04-01", "04-15",
-    "05-01", "05-15", "06-01", "06-15", "07-01", "07-15", "08-01", "08-15",
-    "09-01", "09-15", "10-01", "10-15", "11-01", "11-15", "12-01", "12-15",
-  ];
-  const durations = [minDays, Math.round((minDays + maxDays) / 2), maxDays].filter((v, i, arr) => arr.indexOf(v) === i);
-
+  // Scan grid / ranking live in shared/seasonalScan (also used by the client's
+  // basket + pair rows). Dates resolve to the last trading day on or before.
+  function perfFillSeasonalRow(row: any, closeMap: Map<number, number>, dates: string[], opts: SeasonalScanOpts): void {
   const yearSet = new Set<number>();
-  for (const idx of closeMap.keys()) if (idx < dates.length) yearSet.add(parseInt(dates[idx].slice(0, 4)));
+  let lastIdx = -1;
+  for (const idx of closeMap.keys()) if (idx < dates.length) { yearSet.add(parseInt(dates[idx].slice(0, 4))); if (idx > lastIdx) lastIdx = idx; }
   const years = [...yearSet].sort();
   row.yearsOfData = years.length;
-  if (years.length < minYears) return;
-
-  const windows: any[] = [];
-  for (const sMMDD of starts) {
-    for (const dur of durations) {
-      const rets: number[] = [];
-      let startD = "", endD = "";
-      for (const y of years) {
-        const sDate = `${y}-${sMMDD}`;
-        const eDateRaw = perfSubtractDays(sDate, -dur);
-        const si = perfFindDateIdx(dates, sDate);
-        const ei = perfFindDateIdx(dates, eDateRaw);
-        if (si < 0 || ei <= si) continue;
-        const r = perfReturn(closeMap, si, ei);
-        if (r === null) continue;
-        rets.push(r);
-        if (!startD) { startD = sDate; endD = eDateRaw; }
-      }
-      if (rets.length < minYears) continue;
-      const mean = rets.reduce((s, v) => s + v, 0) / rets.length;
-      const variance = rets.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, rets.length - 1);
-      const std = Math.sqrt(variance);
-      const tStat = std === 0 ? 0 : (mean / (std / Math.sqrt(rets.length)));
-      windows.push({
-        startLabel: labelOf(startD), endLabel: labelOf(endD),
-        startMMDD: mmdd(startD), endMMDD: mmdd(endD),
-        calendarDays: dur, avgReturn: mean, medianReturn: median(rets),
-        // Win % follows the window's side: bullish (mean > 0) = % of years up,
-        // bearish (mean < 0) = % of years down — the short's hit rate.
-        winRate: (rets.filter((v) => (mean < 0 ? v < 0 : v > 0)).length / rets.length) * 100,
-        years: rets.length, tStat,
-      });
-    }
-  }
-  // Bullish = highest positive t-stat; bearish = lowest negative t-stat.
-  const sortedByT = [...windows].sort((a, b) => b.tStat - a.tStat);
-  row.bullish = sortedByT.filter((w) => w.avgReturn > 0).slice(0, 5);
-  row.bearish = sortedByT.filter((w) => w.avgReturn < 0).sort((a, b) => a.tStat - b.tStat).slice(0, 5);
+  if (years.length < opts.minYears) return;
+  // asOf = last close, so a window open today carries its return so far.
+  const asOf = lastIdx >= 0 ? dates[lastIdx] : "";
+  const { bullish, bearish } = scanSeasonalWindows(years, (sDate, eDate) => {
+    // A window ending after the last close hasn't finished: keep this year's
+    // partial return out of the history (it used to count as a full year).
+    if (eDate > asOf) return null;
+    const si = perfFindDateIdx(dates, sDate);
+    const ei = perfFindDateIdx(dates, eDate);
+    if (si < 0 || ei <= si) return null;
+    return perfReturn(closeMap, si, ei);
+  }, opts, asOf || undefined);
+  row.bullish = bullish;
+  row.bearish = bearish;
   }
 
   // ── POST /api/performance/group — the same rows for explicit tickers ──
@@ -6195,8 +6156,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const { view, tickers, start, end } = req.body as Record<string, any>;
       if (!Array.isArray(tickers) || !tickers.length) return res.status(400).json({ error: "Body must include tickers: string[]" });
       const touch = Number.isFinite(Number(req.body.touch)) ? Number(req.body.touch) : 3;
-      const minDays = parseInt(req.body.minDays) || 5;
-      const maxDays = parseInt(req.body.maxDays) || 30;
+      // Group seasonal rows: the page's scan settings (minYears was fixed at 5 before).
+      const seasonalOpts = parseSeasonalOpts(req.body, { minDays: 5, maxDays: 30 });
       const { readCachedPrices } = await import("./yahooPrices");
       const rows: any[] = [];
       const missing: string[] = [];
@@ -6210,7 +6171,7 @@ export async function registerRoutes(server: Server, app: Express) {
         } else if (view === "seasonal") {
           row.bullish = [];
           row.bearish = [];
-          perfFillSeasonalRow(row, own.closeMap, own.dates, 5, minDays, maxDays);
+          perfFillSeasonalRow(row, own.closeMap, own.dates, seasonalOpts);
         } else {
           Object.assign(row, { "1W": null, "1M": null, "3M": null, "6M": null, "12M": null, custom: null, Q1: null, Q2: null, Q3: null, Q4: null, lastClose: null });
           perfFillPeriodRow(row, own.closeMap, own.dates, perfPeriodContext(own.dates, start, end));
@@ -6492,15 +6453,14 @@ export async function registerRoutes(server: Server, app: Express) {
   }));
 
   // ── GET /api/performance/seasonal-patterns — recurring calendar windows ──
-  // Query: minYears?, minDays?, maxDays?. Returns array of
+  // Query: minYears?, minDays?, maxDays?, steps?, grid?, top?, distinct?
+  // (shared/seasonalScan parseSeasonalOpts). Returns array of
   // { ticker, name, yearsOfData, bullish: Win[], bearish: Win[] } where
   // Win = { startLabel, endLabel, calendarDays, avgReturn, medianReturn,
   //         winRate, years, tStat, startMMDD, endMMDD }.
   app.get("/api/performance/seasonal-patterns", cachedScanRoute("/api/performance/seasonal-patterns", async (req, res) => {
     try {
-      const minYears = parseInt(req.query.minYears as string) || 5;
-      const minDays = parseInt(req.query.minDays as string) || 5;
-      const maxDays = parseInt(req.query.maxDays as string) || 30;
+      const seasonalOpts = parseSeasonalOpts(req.query as Record<string, unknown>, { minDays: 5, maxDays: 30 });
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
@@ -6523,7 +6483,7 @@ export async function registerRoutes(server: Server, app: Express) {
         try {
           const raw = readJSON(path.join(tickerDir, file));
           if (!raw.close) { rows.push(row); continue; }
-          perfFillSeasonalRow(row, decodeMetricToMap(raw.close), dates, minYears, minDays, maxDays);
+          perfFillSeasonalRow(row, decodeMetricToMap(raw.close), dates, seasonalOpts);
         } catch { /* skip */ }
         rows.push(row);
       }

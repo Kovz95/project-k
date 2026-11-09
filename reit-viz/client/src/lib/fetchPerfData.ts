@@ -70,12 +70,18 @@ export async function fetchEventReturns(eventKind: string): Promise<any[]> {
 export async function fetchSeasonalPatterns(
   minYears?: number,
   minDays?: number,
-  maxDays?: number
+  maxDays?: number,
+  /** Scan grid + pool (shared/seasonalScan); omitted = the server's old defaults. */
+  extra?: { steps?: number; grid?: string; top?: number; distinct?: boolean }
 ): Promise<any[]> {
   const params = new URLSearchParams();
   if (minYears !== undefined) params.set("minYears", String(minYears));
   if (minDays !== undefined) params.set("minDays", String(minDays));
   if (maxDays !== undefined) params.set("maxDays", String(maxDays));
+  if (extra?.steps !== undefined) params.set("steps", String(extra.steps));
+  if (extra?.grid !== undefined) params.set("grid", extra.grid);
+  if (extra?.top !== undefined) params.set("top", String(extra.top));
+  if (extra?.distinct !== undefined) params.set("distinct", extra.distinct ? "1" : "0");
   return (
     (await fetchJsonArray(`/data/performance-seasonal-patterns.json`)) ??
     (await fetchJsonArray(`/api/performance/seasonal-patterns?${params.toString()}`)) ??

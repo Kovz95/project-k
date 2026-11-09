@@ -46,9 +46,12 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import { PagePresets } from "@/components/PagePresets";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getBasketOhlc } from "@/lib/basketOhlc";
-import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { seasonalWindowPool, checkWindowRelevance, type SeasonalWindow, type SeasonalPatternRow } from "@/lib/seasonalWindows";
+import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
+import { scanSeasonalWindows, type SeasonalScanOpts } from "@shared/seasonalScan";
+import { usePersistedState } from "@/lib/persistedState";
+import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "./SeasonalSections";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -56,6 +59,8 @@ import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { loadPerfGroupRows, type PerfGroupView } from "@/lib/perfGroupRows";
 import { basketOutsiders } from "@/lib/basketMembers";
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
+/** Windows the server keeps per side for the page's filters to pick from. */
+const SEASONAL_POOL = 30;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -219,80 +224,41 @@ function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3): any 
   return row;
 }
 
-/** Seasonal-pattern row for a basket composite — same candidate-window grid as
- *  the server route (1st/15th starts × min/mid/max durations, ranked by t-stat). */
-function basketSeasonalRow(basket: Basket, bars: BasketBar[], minDays: number, maxDays: number): SeasonalPatternRow {
+/** Seasonal-pattern row for a basket / pair composite — the same scan as the
+ *  server (shared/seasonalScan); dates resolve to the first bar on or after. */
+function basketSeasonalRow(basket: Basket, bars: BasketBar[], opts: SeasonalScanOpts): SeasonalPatternRow {
   const row: any = { ticker: basket.name, name: `Basket · ${basket.tickers.length} members`, isBasket: true, yearsOfData: 0, bullish: [], bearish: [] };
   if (bars.length < 30) return row;
-  const years: number[] = [];
-  {
-    const ySet = new Set<number>();
-    for (const b of bars) ySet.add(parseInt(b.date.slice(0, 4)));
-    years.push(...[...ySet].sort());
-  }
+  const years = [...new Set(bars.map((b) => parseInt(b.date.slice(0, 4))))].sort();
   row.yearsOfData = years.length;
-  const MIN_YEARS = 5;
-  if (years.length < MIN_YEARS) return row;
-
-  const MONTHS_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const labelOf = (iso: string) => `${MONTHS_ABBR[parseInt(iso.slice(5, 7)) - 1]} ${parseInt(iso.slice(8, 10))}`;
-  const starts: string[] = [];
-  for (let m = 1; m <= 12; m++) {
-    starts.push(`${String(m).padStart(2, "0")}-01`, `${String(m).padStart(2, "0")}-15`);
-  }
-  const durations = [minDays, Math.round((minDays + maxDays) / 2), maxDays].filter((v, i, arr) => arr.indexOf(v) === i);
-  const median = (a: number[]) => {
-    const s = [...a].sort((x, y) => x - y);
-    const m = s.length;
-    return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
-  };
-
-  const windows: SeasonalWindow[] = [];
-  for (const sMMDD of starts) {
-    for (const dur of durations) {
-      const rets: number[] = [];
-      let startD = "", endD = "";
-      for (const y of years) {
-        const sDate = `${y}-${sMMDD}`;
-        const eDate = isoSubtractDays(sDate, -dur);
-        const si = firstBarAtOrAfter(bars, sDate);
-        const ei = firstBarAtOrAfter(bars, eDate);
-        if (si < 0 || ei < 0 || ei <= si) continue;
-        // Guard: the located bars must still be near the target window (a
-        // basket whose history starts mid-range would otherwise fabricate returns).
-        if (bars[si].date > isoSubtractDays(sDate, -7)) continue;
-        const r = barReturn(bars, si, ei);
-        if (r === null) continue;
-        rets.push(r);
-        if (!startD) { startD = sDate; endD = eDate; }
-      }
-      if (rets.length < MIN_YEARS) continue;
-      const mean = rets.reduce((s, v) => s + v, 0) / rets.length;
-      const variance = rets.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, rets.length - 1);
-      const std = Math.sqrt(variance);
-      windows.push({
-        startLabel: labelOf(startD), endLabel: labelOf(endD),
-        startMMDD: sMMDD, endMMDD: endD.slice(5),
-        calendarDays: dur, avgReturn: mean, medianReturn: median(rets),
-        // Same rule as the server: bearish windows count years DOWN.
-        winRate: (rets.filter((v) => (mean < 0 ? v < 0 : v > 0)).length / rets.length) * 100,
-        years: rets.length,
-        tStat: std === 0 ? 0 : mean / (std / Math.sqrt(rets.length)),
-      });
-    }
-  }
-  const byT = [...windows].sort((a, b) => b.tStat - a.tStat);
-  row.bullish = byT.filter((w) => w.avgReturn > 0).slice(0, 5);
-  row.bearish = byT.filter((w) => w.avgReturn < 0).sort((a, b) => a.tStat - b.tStat).slice(0, 5);
+  if (years.length < opts.minYears) return row;
+  const { bullish, bearish } = scanSeasonalWindows(years, (sDate, eDate) => {
+    const si = firstBarAtOrAfter(bars, sDate);
+    const ei = firstBarAtOrAfter(bars, eDate);
+    // A window running past the data (this year's, still open) has ei < 0 and
+    // stays out of the history; its so-far return comes via asOf below.
+    if (si < 0 || ei < 0 || ei <= si) return null;
+    // Guard: the located start must still be near the target (a composite
+    // whose history starts mid-range would otherwise fabricate returns).
+    if (bars[si].date > isoSubtractDays(sDate, -7)) return null;
+    return barReturn(bars, si, ei);
+  }, opts, bars[bars.length - 1].date);
+  row.bullish = bullish;
+  row.bearish = bearish;
   return row;
 }
 
-
 // ─── Upcoming Windows Panel ───────────────────────────────────────────────────
 
-type UpcomingSortKey = "starts" | "avg" | "median" | "win" | "n" | "t" | "ticker" | "status" | "name" | "dir" | "window";
+type UpcomingSortKey = "starts" | "avg" | "median" | "win" | "n" | "t" | "ticker" | "status" | "name" | "dir" | "window" | "now";
 
-function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatternRow[]; minDays: number; maxDays: number }) {
+/** Return so far of a live window (start → last close); null when not live / not priced yet. */
+const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret ?? null : null);
+
+/** `data` = the visible rows (filters / rank / Show N applied); `scan` + `view`
+ *  go into an alert's spec so the nightly run sees the same windows. */
+function UpcomingWindowsPanel({ data, scan, view }: { data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView }) {
+  const { minDays, maxDays } = scan;
   const [lookaheadDays, setLookaheadDays] = useState(30);
   const [collapsed, setCollapsed] = useState(false);
   const [tall, setTall] = useState(false);
@@ -315,6 +281,7 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
     { key: "dir", type: "cat", label: "Dir", get: (r) => (r.direction === "bullish" ? "Bullish" : "Bearish") },
     { key: "window", type: "text", label: "Window", get: (r) => `${r.window.startLabel} → ${r.window.endLabel}` },
     { key: "starts", type: "num", label: "Starts in (days; ≤0 = already started)", get: (r) => r.daysUntilStart },
+    { key: "now", type: "num", label: "Now % (live windows: return so far)", get: (r) => nowReturn(r) },
     { key: "avg", type: "num", label: "Avg %", get: (r) => r.window.avgReturn },
     { key: "median", type: "num", label: "Med %", get: (r) => r.window.medianReturn },
     { key: "win", type: "num", label: "Win %", get: (r) => r.window.winRate },
@@ -369,6 +336,7 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
         case "win": return r.window.winRate;
         case "n": return r.window.years;
         case "t": return r.window.tStat;
+        case "now": return nowReturn(r) ?? Number.NaN;
         default: return r.daysUntilStart;
       }
     };
@@ -378,6 +346,9 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
         if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
       }
       const av = val(a), bv = val(b);
+      // Non-live rows (no Now value) sink whatever the direction.
+      if (typeof av === "number" && Number.isNaN(av)) return typeof bv === "number" && Number.isNaN(bv) ? 0 : 1;
+      if (typeof bv === "number" && Number.isNaN(bv)) return -1;
       const cmp = typeof av === "string" ? av.localeCompare(bv as string) : (av as number) - (bv as number);
       return sortAsc ? cmp : -cmp;
     });
@@ -409,28 +380,22 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
   );
 
   return (
-    <div className="border-b border-border bg-card/50">
-      <div
-        className="flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:bg-accent/20 transition-colors"
-        onClick={() => setCollapsed(!collapsed)}
-        data-testid="upcoming-windows-header"
-      >
-        <span className="w-3.5 h-3.5 text-blue-400">📅</span>
-        <span className="text-xs font-medium text-foreground">Upcoming Windows</span>
-        {activeCount > 0 && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 font-medium">
-            {activeCount} active now
-          </span>
-        )}
-        {upcomingCount > 0 && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-400 font-medium">
-            {upcomingCount} upcoming
-          </span>
-        )}
-        {baseWindows.length === 0 && (
-          <span className="text-[10px] text-muted-foreground">None in range</span>
-        )}
-        <span className="ml-auto" onClick={(e) => e.stopPropagation()}>
+    <div className="border-b border-border bg-card/50" data-testid="upcoming-windows-section">
+      <SectionHeader
+        title="Upcoming Windows"
+        tone="blue"
+        collapsed={collapsed}
+        onToggle={() => setCollapsed(!collapsed)}
+        testId="upcoming-windows-header"
+        badges={
+          <>
+            {activeCount > 0 && <Badge tone="amber">{activeCount} active now</Badge>}
+            {upcomingCount > 0 && <Badge tone="blue">{upcomingCount} upcoming</Badge>}
+            {baseWindows.length === 0 && <span className="text-[10px] text-muted-foreground">None in range</span>}
+          </>
+        }
+        subtitle="windows live now or starting soon · Now = return so far on live windows"
+        right={
           <AlertMeButton
             screenId="seasonal-upcoming"
             route="/performance"
@@ -439,7 +404,9 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
               const tickers = [...new Set(data.map((r) => r.ticker))];
               if (tickers.length === 0) return { error: "No seasonal pattern rows in scope." };
               return {
-                spec: { tickers, minYears: 5, minDays, maxDays, lookaheadDays, dirFilter },
+                // The page's scan + window filters / rank / Show N, so the
+                // nightly run reports the same windows this table lists.
+                spec: { tickers, minYears: scan.minYears, minDays, maxDays, steps: scan.steps, grid: scan.grid, top: scan.top, distinct: scan.distinct, view, lookaheadDays, dirFilter },
                 summary: `Every night: check ${tickers.length} names and report ${dirFilter === "all" ? "" : `${dirFilter} `}seasonal windows that go live or start within ${lookaheadDays} days.`,
               };
             }}
@@ -447,12 +414,8 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
             getConfig={() => serializeUpcoming()}
             testIdPrefix="seasonal-alert"
           />
-        </span>
-        <div className="flex items-center gap-1">
-          <span className="text-[10px] text-muted-foreground">{collapsed ? "Show" : "Hide"}</span>
-          <span className="w-3.5 h-3.5 text-muted-foreground">{collapsed ? "▼" : "▲"}</span>
-        </div>
-      </div>
+        }
+      />
 
       {!collapsed && (
         <div className="px-3 pb-2">
@@ -538,6 +501,7 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
                     {sortableTh("dir", "Dir", "text-left w-10")}
                     {sortableTh("window", "Window", "text-left")}
                     {sortableTh("starts", "Starts", "text-right w-20")}
+                    {sortableTh("now", "Now", "text-right w-16")}
                     {sortableTh("avg", "Avg", "text-right w-14")}
                     {sortableTh("median", "Med", "text-right w-14")}
                     {sortableTh("win", "Win%", "text-right w-12")}
@@ -596,6 +560,26 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
                           <span className="text-blue-400">In {row.daysUntilStart}d</span>
                         )}
                       </td>
+                      <td className="px-2 py-1 text-right whitespace-nowrap" data-testid={`upcoming-now-${row.ticker}-${idx}`}>
+                        {(() => {
+                          if (!row.isActive) return <span className="text-muted-foreground/50">—</span>;
+                          const c = row.window.current;
+                          if (!c || c.ret == null) {
+                            return <span className="text-muted-foreground" title={c ? `Started ${c.start}; no close after the start yet` : "No close inside this window yet (the last close is before its start)"}>—</span>;
+                          }
+                          const bull = row.direction === "bullish";
+                          const onTrack = bull ? c.ret > 0 : c.ret < 0;
+                          return (
+                            <span
+                              className={`font-mono tabular-nums ${c.ret > 0 ? "text-emerald-400" : c.ret < 0 ? "text-red-400" : "text-foreground"}`}
+                              title={`Return so far: ${c.start} → ${c.asOf} close (${c.daysIn} of ${row.window.calendarDays ?? "?"} days). Window average ${row.window.avgReturn >= 0 ? "+" : ""}${row.window.avgReturn.toFixed(2)}%. ${onTrack ? "Moving the pattern's way." : "Moving against the pattern so far."}`}
+                            >
+                              {c.ret > 0 ? "+" : ""}{c.ret.toFixed(2)}%
+                              <span className={`ml-0.5 text-[9px] ${onTrack ? "text-emerald-400" : "text-amber-400"}`}>{onTrack ? "✓" : "✗"}</span>
+                            </span>
+                          );
+                        })()}
+                      </td>
                       <td className="px-2 py-1 text-right">
                         <span className={`font-mono tabular-nums ${row.window.avgReturn > 0 ? "text-emerald-400" : "text-red-400"}`}>
                           {row.window.avgReturn > 0 ? "+" : ""}{row.window.avgReturn.toFixed(2)}%
@@ -624,7 +608,7 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
                   })}
                   {windows.length === 0 && (
                     <tr>
-                      <td colSpan={11} className="text-center py-3 text-[11px] text-muted-foreground">
+                      <td colSpan={12} className="text-center py-3 text-[11px] text-muted-foreground">
                         No rows match the column filters.
                       </td>
                     </tr>
@@ -712,8 +696,15 @@ export default function PerfFamily() {
   const [sortAsc, setSortAsc] = useState(false);
   const [eventType, setEventType] = useState("earnings");
   const [eventStat, setEventStat] = useState("avg");
-  const [seasonalMinDays, setSeasonalMinDays] = useState(30);
-  const [seasonalMaxDays, setSeasonalMaxDays] = useState(180);
+  // Seasonal Patterns scan + view settings (Scan settings section).
+  const [seasonal, setSeasonal] = useState<SeasonalSettings>(SEASONAL_SETTINGS_DEFAULTS);
+  const patchSeasonal = useCallback((p: Partial<SeasonalSettings>) => setSeasonal((s) => ({ ...s, ...p })), []);
+  const seasonalScan = useMemo<SeasonalScanOpts>(() => ({
+    minYears: seasonal.minYears, minDays: seasonal.minDays, maxDays: seasonal.maxDays,
+    steps: seasonal.steps, grid: seasonal.grid, top: SEASONAL_POOL, distinct: seasonal.distinct,
+  }), [seasonal.minYears, seasonal.minDays, seasonal.maxDays, seasonal.steps, seasonal.grid, seasonal.distinct]);
+  const seasonalScanKey = JSON.stringify(seasonalScan);
+  const [settingsCollapsed, setSettingsCollapsed] = usePersistedState("reit-viz:perf-seasonal:settings-collapsed", false);
   const [showBaskets, setShowBaskets] = useState(false);
   // User-defined pair rows ("A/B") — computed like basket composites but on
   // the A/B close ratio, so every view shows the SPREAD's behavior.
@@ -775,32 +766,18 @@ export default function PerfFamily() {
   }, [viewMode, periodStat, monthlyStat, eventStat, eventType, customStart, customEnd]);
   const cfMain = useColumnFilters(mainFilterCols, { persistKey: "perf-main" });
 
-  // Seasonal Patterns grid: one row per ticker; window stats filter on the
-  // TOP window (same value the bull_/bear_ sub-headers sort by); the Window
-  // text column matches any of the ticker's windows on that side.
-  const seasonalFilterCols = useMemo<FilterColumn<any>[]>(() => {
-    const cols: FilterColumn<any>[] = [
-      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-      { key: "name", type: "text", label: "Name", get: (r) => r.name },
-      { key: "yearsOfData", type: "num", label: "Yrs", get: (r) => r.yearsOfData },
-    ];
-    for (const side of ["bull", "bear"] as const) {
-      const arr = (r: any): SeasonalWindow[] => (side === "bull" ? r.bullish : r.bearish) ?? [];
-      const top = (r: any): SeasonalWindow | undefined => arr(r)[0];
-      const S = side === "bull" ? "Bull" : "Bear";
-      cols.push(
-        { key: `${side}_window`, type: "text", label: `${S} Windows`, get: (r) => arr(r).map((w) => `${w.startLabel} → ${w.endLabel}`).join("; ") || null },
-        { key: `${side}_days`, type: "num", label: `Top ${S} Days`, get: (r) => top(r)?.calendarDays },
-        { key: `${side}_avg`, type: "num", label: `Top ${S} Avg %`, get: (r) => top(r)?.avgReturn },
-        { key: `${side}_med`, type: "num", label: `Top ${S} Med %`, get: (r) => top(r)?.medianReturn },
-        { key: `${side}_win`, type: "num", label: `Top ${S} Win %`, get: (r) => top(r)?.winRate },
-        { key: `${side}_n`, type: "num", label: `Top ${S} N`, get: (r) => top(r)?.years },
-        { key: `${side}_t`, type: "num", label: `Top ${S} t-stat`, get: (r) => top(r)?.tStat },
-      );
-    }
-    return cols;
-  }, []);
+  // Seasonal Patterns: ticker-level columns here; window stats filter per side
+  // on EVERY pooled window (cfBull / cfBear, lib/seasonalWindows).
+  const seasonalFilterCols = useMemo<FilterColumn<any>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "name", type: "text", label: "Name", get: (r) => r.name },
+    { key: "yearsOfData", type: "num", label: "Yrs", get: (r) => r.yearsOfData },
+  ], []);
   const cfSeasonal = useColumnFilters(seasonalFilterCols, { persistKey: "perf-seasonal" });
+  const cfBull = useColumnFilters(SEASONAL_WINDOW_COLUMNS, { persistKey: "perf-seasonal-bull" });
+  const cfBear = useColumnFilters(SEASONAL_WINDOW_COLUMNS, { persistKey: "perf-seasonal-bear" });
+  const cfBullSetAll = cfBull.setAll;
+  const cfBearSetAll = cfBear.setAll;
   const cfMainSetAll = cfMain.setAll;
   const cfSeasonalSetAll = cfSeasonal.setAll;
 
@@ -816,8 +793,9 @@ export default function PerfFamily() {
       sortAsc,
       eventType,
       eventStat,
-      seasonalMinDays,
-      seasonalMaxDays,
+      seasonalMinDays: seasonal.minDays,
+      seasonalMaxDays: seasonal.maxDays,
+      seasonal,
       showBaskets,
       pairDefs: pairSet.state,
       pairsOnly,
@@ -828,8 +806,10 @@ export default function PerfFamily() {
       touchPct,
       colFilters: cfMain.filters,
       colFiltersSeasonal: cfSeasonal.filters,
+      colFiltersSeasonalBull: cfBull.filters,
+      colFiltersSeasonalBear: cfBear.filters,
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonalMinDays, seasonalMaxDays, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -842,8 +822,12 @@ export default function PerfFamily() {
     if (state.sortAsc !== undefined) setSortAsc(state.sortAsc);
     if (state.eventType !== undefined) setEventType(state.eventType);
     if (state.eventStat !== undefined) setEventStat(state.eventStat);
-    if (state.seasonalMinDays !== undefined) setSeasonalMinDays(state.seasonalMinDays);
-    if (state.seasonalMaxDays !== undefined) setSeasonalMaxDays(state.seasonalMaxDays);
+    if (state.seasonal && typeof state.seasonal === "object") {
+      setSeasonal({ ...SEASONAL_SETTINGS_DEFAULTS, ...state.seasonal });
+    } else if (state.seasonalMinDays !== undefined || state.seasonalMaxDays !== undefined) {
+      // Saved before the Scan settings section: only the length range existed.
+      setSeasonal((s) => ({ ...s, minDays: state.seasonalMinDays ?? s.minDays, maxDays: state.seasonalMaxDays ?? s.maxDays }));
+    }
     if (state.showBaskets !== undefined) setShowBaskets(state.showBaskets);
     if (state.pairDefs !== undefined) hydratePairSet(state.pairDefs);
     if (typeof state.pairsOnly === "boolean") setPairsOnly(state.pairsOnly);
@@ -853,8 +837,22 @@ export default function PerfFamily() {
     if (state.periodStat !== undefined) setPeriodStat(state.periodStat);
     if (state.touchPct !== undefined) setTouchPct(state.touchPct);
     if (state.colFilters !== undefined) cfMainSetAll(state.colFilters);
-    if (state.colFiltersSeasonal !== undefined) cfSeasonalSetAll(state.colFiltersSeasonal);
-  }, [cfMainSetAll, cfSeasonalSetAll, hydratePairSet]);
+    if (state.colFiltersSeasonal !== undefined) {
+      // Older saves kept window filters here as bull_<stat> / bear_<stat>
+      // (top window only); move them to the per-side window filters.
+      const tick: ColumnFilterState = {}, bull: ColumnFilterState = {}, bear: ColumnFilterState = {};
+      for (const [k, v] of Object.entries((state.colFiltersSeasonal ?? {}) as ColumnFilterState)) {
+        if (k.startsWith("bull_")) bull[k.slice(5)] = v;
+        else if (k.startsWith("bear_")) bear[k.slice(5)] = v;
+        else tick[k] = v;
+      }
+      cfSeasonalSetAll(tick);
+      if (state.colFiltersSeasonalBull === undefined && Object.keys(bull).length) cfBullSetAll(bull);
+      if (state.colFiltersSeasonalBear === undefined && Object.keys(bear).length) cfBearSetAll(bear);
+    }
+    if (state.colFiltersSeasonalBull !== undefined) cfBullSetAll(state.colFiltersSeasonalBull);
+    if (state.colFiltersSeasonalBear !== undefined) cfBearSetAll(state.colFiltersSeasonalBear);
+  }, [cfMainSetAll, cfSeasonalSetAll, cfBullSetAll, cfBearSetAll, hydratePairSet]);
 
   useWorkspaceState("performance", serializeState, hydrateState);
 
@@ -881,7 +879,7 @@ export default function PerfFamily() {
   );
   const groupAbort = useRef<AbortController | null>(null);
   const { data: groupRows, isFetching: groupFetching } = useQuery({
-    queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalMinDays, seasonalMaxDays],
+    queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalScanKey],
     enabled: !!groupView && groupPriceOnly.length > 0,
     staleTime: 10 * 60 * 1000,
     gcTime: 60 * 1000,
@@ -891,7 +889,7 @@ export default function PerfFamily() {
       return loadPerfGroupRows(
         groupView!,
         groupPriceOnly,
-        { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, minDays: seasonalMinDays, maxDays: seasonalMaxDays },
+        { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, ...seasonalScan },
         (d, t) => setGroupProgress([d, t]),
         groupAbort.current.signal,
       );
@@ -908,9 +906,14 @@ export default function PerfFamily() {
     queryFn: () => getEventReturns(eventType as EventType),
     enabled: viewMode === "events",
   });
-  const { data: seasonalData, isLoading: seasonalLoading } = useQuery({
-    queryKey: ["/seasonal-patterns", seasonalMinDays, seasonalMaxDays],
-    queryFn: () => fetchSeasonalPatterns(5, seasonalMinDays, seasonalMaxDays),
+  // Keeps the last scan on screen while a new one runs, so changing a setting
+  // doesn't blank the page (and the settings panel) behind the loader.
+  const { data: seasonalData, isLoading: seasonalLoading, isFetching: seasonalFetching } = useQuery({
+    placeholderData: (prev: any[] | undefined) => prev,
+    queryKey: ["/seasonal-patterns", seasonalScanKey],
+    queryFn: () => fetchSeasonalPatterns(seasonalScan.minYears, seasonalScan.minDays, seasonalScan.maxDays, {
+      steps: seasonalScan.steps, grid: seasonalScan.grid, top: seasonalScan.top, distinct: seasonalScan.distinct,
+    }),
     enabled: viewMode === "seasonal-patterns",
   });
 
@@ -920,7 +923,7 @@ export default function PerfFamily() {
     [baskets]
   );
   const { data: basketRowData, isFetching: basketsComputing } = useQuery({
-    queryKey: ["/perf-basket-rows", basketsKey, customStart, customEnd, seasonalMinDays, seasonalMaxDays, touchNum],
+    queryKey: ["/perf-basket-rows", basketsKey, customStart, customEnd, seasonalScanKey, touchNum],
     enabled: showBaskets && baskets.length > 0,
     queryFn: async () => {
       const perf: any[] = [];
@@ -942,7 +945,7 @@ export default function PerfFamily() {
             const bars: BasketBar[] = ohlc.priceDates.map((d: string, i: number) => ({ date: d, close: ohlc.closes[i] }));
             perf.push(basketPerfRow(b, bars, customStart || undefined, customEnd || undefined));
             monthly.push(basketMonthlyRow(b, bars, touchNum));
-            seasonal.push(basketSeasonalRow(b, bars, seasonalMinDays, seasonalMaxDays));
+            seasonal.push(basketSeasonalRow(b, bars, seasonalScan));
           } catch { /* skip basket */ }
         }
       }
@@ -967,7 +970,7 @@ export default function PerfFamily() {
     });
   }, []);
   const { data: pairRowData, isFetching: pairsComputing } = useQuery({
-    queryKey: ["/perf-pair-rows", pairDefs.join("|"), customStart, customEnd, seasonalMinDays, seasonalMaxDays, touchNum],
+    queryKey: ["/perf-pair-rows", pairDefs.join("|"), customStart, customEnd, seasonalScanKey, touchNum],
     enabled: pairDefs.length > 0,
     queryFn: async () => {
       const perf: any[] = [];
@@ -986,7 +989,7 @@ export default function PerfFamily() {
           const brand = (row: any) => row && Object.assign(row, { name: "Pair · ratio", isPair: true });
           perf.push(brand(basketPerfRow(pseudo, bars as BasketBar[], customStart || undefined, customEnd || undefined)));
           monthly.push(brand(basketMonthlyRow(pseudo, bars as BasketBar[], touchNum)));
-          seasonal.push(brand(basketSeasonalRow(pseudo, bars as BasketBar[], seasonalMinDays, seasonalMaxDays)));
+          seasonal.push(brand(basketSeasonalRow(pseudo, bars as BasketBar[], seasonalScan)));
         } catch { skipped.push(def); }
       }
       setPairProgress(null);
@@ -1156,6 +1159,23 @@ export default function PerfFamily() {
     );
   }, [baseRows, activeCf.apply, viewMode, sortKey, sortAsc, eventStat, monthlyStat, periodStat]);
 
+  // Seasonal Patterns: what every section, the Upcoming panel and the CSV show —
+  // ticker-filtered rows, each side cut to its filtered / ranked / top-N windows.
+  const seasonalView = useMemo<SeasonalView>(
+    () => ({ showN: seasonal.showN, rankBy: seasonal.rankBy, bullFilters: cfBull.filters, bearFilters: cfBear.filters }),
+    [seasonal.showN, seasonal.rankBy, cfBull.filters, cfBear.filters],
+  );
+  const seasonalVisible = useMemo(
+    () => (viewMode === "seasonal-patterns" ? visibleSeasonalRows(displayRows as SeasonalPatternRow[], seasonalView) : []),
+    [viewMode, displayRows, seasonalView],
+  );
+  // Every pooled window per side (before window filters) — funnel facets / ranges.
+  const seasonalPools = useMemo(() => {
+    if (viewMode !== "seasonal-patterns") return { bull: [] as SeasonalWindow[], bear: [] as SeasonalWindow[] };
+    const rows = displayRows as SeasonalPatternRow[];
+    return { bull: rows.flatMap((r) => r.bullish ?? []), bear: rows.flatMap((r) => r.bearish ?? []) };
+  }, [viewMode, displayRows]);
+
   // Classification lookup for rows whose feed omits those fields (monthly
   // rows carry only ticker + month stats) — join from the periods feed.
   const classByTicker = useMemo(() => {
@@ -1235,15 +1255,15 @@ export default function PerfFamily() {
       ];
     } else if (viewMode === "seasonal-patterns") {
       const lines = [
-        ["Ticker", "Name", "Years", "Type", "Window Start", "Window End", "Days", "Avg Return %", "Median Return %", "Win Rate %", "N", "t-stat"].join(","),
+        ["Ticker", "Name", "Years", "Type", "Window Start", "Window End", "Days", "Avg Return %", "Median Return %", "Win Rate %", "N", "t-stat", "Live now", "Now %", "Now as of"].join(","),
       ];
-      for (const row of displayRows) {
-        const r = row as SeasonalPatternRow;
-        for (const w of r.bullish) {
-          lines.push([r.ticker, `"${r.name}"`, r.yearsOfData, "Bullish", w.startLabel, w.endLabel, w.calendarDays ?? "", w.avgReturn.toFixed(4), w.medianReturn?.toFixed(4) ?? "", w.winRate.toFixed(1), w.years, w.tStat.toFixed(2)].join(","));
-        }
-        for (const w of r.bearish) {
-          lines.push([r.ticker, `"${r.name}"`, r.yearsOfData, "Bearish", w.startLabel, w.endLabel, w.calendarDays ?? "", w.avgReturn.toFixed(4), w.medianReturn?.toFixed(4) ?? "", w.winRate.toFixed(1), w.years, w.tStat.toFixed(2)].join(","));
+      // The windows on screen (filters, rank and Show N applied).
+      for (const r of seasonalVisible) {
+        for (const [type, ws] of [["Bullish", r.bullish], ["Bearish", r.bearish]] as const) {
+          for (const w of ws) {
+            const c = w.current;
+            lines.push([r.ticker, `"${r.name}"`, r.yearsOfData, type, w.startLabel, w.endLabel, w.calendarDays ?? "", w.avgReturn.toFixed(4), w.medianReturn?.toFixed(4) ?? "", w.winRate.toFixed(1), w.years, w.tStat.toFixed(2), c ? "yes" : "", c?.ret != null ? c.ret.toFixed(4) : "", c?.asOf ?? ""].join(","));
+          }
         }
       }
       const blob = new Blob([lines.join("\n")], { type: "text/csv" });
@@ -1285,7 +1305,7 @@ export default function PerfFamily() {
     a.download = `performance_${viewMode}_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [displayRows, viewMode, customStart, customEnd, eventType, touchPct]);
+  }, [displayRows, seasonalVisible, viewMode, customStart, customEnd, eventType, touchPct]);
 
   // ── Sort icon component ──
   const SortIcon = ({ col }: { col: string }) =>
@@ -1455,33 +1475,6 @@ export default function PerfFamily() {
                   <span className="text-[11px] text-muted-foreground">%</span>
                 </div>
               )}
-            </div>
-          )}
-
-          {/* Seasonal pattern window range */}
-          {viewMode === "seasonal-patterns" && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-muted-foreground">Window:</span>
-              <Input
-                type="number"
-                min={5}
-                max={365}
-                value={seasonalMinDays}
-                onChange={(e) => setSeasonalMinDays(Math.max(5, parseInt(e.target.value) || 5))}
-                className="h-6 w-16 text-[11px] text-center"
-                data-testid="seasonal-min-days"
-              />
-              <span className="text-[11px] text-muted-foreground">to</span>
-              <Input
-                type="number"
-                min={5}
-                max={365}
-                value={seasonalMaxDays}
-                onChange={(e) => setSeasonalMaxDays(Math.max(5, parseInt(e.target.value) || 180))}
-                className="h-6 w-16 text-[11px] text-center"
-                data-testid="seasonal-max-days"
-              />
-              <span className="text-[11px] text-muted-foreground">days</span>
             </div>
           )}
 
@@ -1658,101 +1651,27 @@ export default function PerfFamily() {
           </div>
         ) : viewMode === "seasonal-patterns" ? (
           <>
-            {/* Page-level filters only — the panel has its own column filters. */}
-            <UpcomingWindowsPanel data={baseRows as SeasonalPatternRow[]} minDays={seasonalMinDays} maxDays={seasonalMaxDays} />
-            <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-            <table className="w-full text-xs" data-testid="seasonal-patterns-table">
-              <thead className="sticky top-0 bg-card border-b border-border z-10">
-                <tr>
-                  {colHeader("ticker", "Ticker", "w-16")}
-                  {colHeader("name", "Name", "w-44")}
-                  {colHeader("yearsOfData", "Yrs", "w-10")}
-                  <th className="px-2 py-1.5 text-left text-xs font-medium text-emerald-500" colSpan={7}>Top Bullish Windows</th>
-                  <th className="px-2 py-1.5 text-left text-xs font-medium text-red-500" colSpan={7}>Top Bearish Windows</th>
-                </tr>
-                <tr className="border-b border-border/30">
-                  <th colSpan={3} />
-                  {(["bull", "bear"] as const).map((side) =>
-                    ([["window", "Window", "text-left"], ["days", "Days", "text-right"], ["avg", "Avg", "text-right"], ["med", "Med", "text-right"], ["win", "Win%", "text-right"], ["n", "N", "text-right"], ["t", "t-stat", "text-right"]] as const).map(([stat, label, align]) => (
-                      <th
-                        key={`${side}_${stat}`}
-                        className={`px-1.5 py-1 text-[10px] text-muted-foreground font-normal cursor-pointer select-none hover:text-foreground ${align}`}
-                        onClick={() => handleSort(`${side}_${stat}`)}
-                        title={`Sort tickers by their top ${side === "bull" ? "bullish" : "bearish"} window's ${label}` +
-                          (stat === "win" ? (side === "bull" ? " — share of years the window closed UP" : " — share of years the window closed DOWN (the short's hit rate)") : "")}
-                        data-testid={`seasonal-sort-${side}-${stat}`}
-                      >
-                        <span className={`inline-flex items-center gap-1 ${align === "text-right" ? "flex-row-reverse" : ""}`}>
-                          <span>{label}{sortKey === `${side}_${stat}` ? (sortAsc ? " ▲" : " ▼") : ""}</span>
-                          <ColumnFilterButton cf={cfSeasonal} columnKey={`${side}_${stat}`} rows={baseRows} />
-                        </span>
-                      </th>
-                    ))
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {(displayRows as SeasonalPatternRow[]).map((row, rowIdx) => {
-                  const maxLen = Math.max(row.bullish.length, row.bearish.length, 1);
-                  return Array.from({ length: maxLen }, (_, r) => (
-                    <tr
-                      key={`${row.ticker}-${r}`}
-                      className={`border-b border-border/20 hover:bg-accent/30 transition-colors ${rowIdx % 2 === 0 ? "" : "bg-muted/10"}`}
-                      data-testid={r === 0 ? `perf-row-${row.ticker}` : undefined}
-                    >
-                      {r === 0 && (
-                        <>
-                          <td className={`px-2 py-1 font-mono font-semibold text-xs ${(row as any).isBasket ? "text-amber-300" : ""}`} rowSpan={maxLen}>{row.ticker}</td>
-                          <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px]" rowSpan={maxLen} title={row.name}>{row.name}</td>
-                          <td className="px-2 py-1 text-center font-mono text-xs text-muted-foreground" rowSpan={maxLen}>{row.yearsOfData}</td>
-                        </>
-                      )}
-                      {row.bullish[r] ? (
-                        <>
-                          <td className="px-1.5 py-1 text-xs whitespace-nowrap">
-                            <span className="text-emerald-400 font-medium">{row.bullish[r].startLabel}</span>
-                            <span className="text-muted-foreground mx-0.5">→</span>
-                            <span className="text-emerald-400 font-medium">{row.bullish[r].endLabel}</span>
-                          </td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{row.bullish[r].calendarDays ?? "—"}</td>
-                          <td className="px-1.5 py-1 text-right"><HeatCell value={row.bullish[r].avgReturn} /></td>
-                          <td className="px-1.5 py-1 text-right"><HeatCell value={row.bullish[r].medianReturn ?? null} /></td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-foreground">{row.bullish[r].winRate.toFixed(0)}%</td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{row.bullish[r].years}</td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{row.bullish[r].tStat.toFixed(2)}</td>
-                        </>
-                      ) : (
-                        <td colSpan={7} />
-                      )}
-                      {row.bearish[r] ? (
-                        <>
-                          <td className="px-1.5 py-1 text-xs whitespace-nowrap">
-                            <span className="text-red-400 font-medium">{row.bearish[r].startLabel}</span>
-                            <span className="text-muted-foreground mx-0.5">→</span>
-                            <span className="text-red-400 font-medium">{row.bearish[r].endLabel}</span>
-                          </td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{row.bearish[r].calendarDays ?? "—"}</td>
-                          <td className="px-1.5 py-1 text-right"><HeatCell value={row.bearish[r].avgReturn} /></td>
-                          <td className="px-1.5 py-1 text-right"><HeatCell value={row.bearish[r].medianReturn ?? null} /></td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-foreground">{row.bearish[r].winRate.toFixed(0)}%</td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{row.bearish[r].years}</td>
-                          <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{row.bearish[r].tStat.toFixed(2)}</td>
-                        </>
-                      ) : (
-                        <td colSpan={7} />
-                      )}
-                    </tr>
-                  ));
-                })}
-                {displayRows.length === 0 && !isLoading && (
-                  <tr>
-                    <td colSpan={17} className="text-center py-8 text-muted-foreground">
-                      {baseRows.length > 0 ? "No rows match the column filters." : "No tickers match the current filters"}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+            {/* Sections: Scan settings → Upcoming → Top Bullish → Top Bearish.
+                All read seasonalVisible (ticker + window filters, rank, Show N). */}
+            <div data-testid="seasonal-patterns-view">
+              <ScanSettingsSection
+                s={seasonal}
+                set={patchSeasonal}
+                pool={SEASONAL_POOL}
+                busy={seasonalFetching || basketsComputing || pairsComputing}
+                collapsed={settingsCollapsed}
+                onToggle={() => setSettingsCollapsed((c) => !c)}
+              />
+              <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} />
+              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} />
+              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} />
+              {displayRows.length === 0 && !isLoading && (
+                <div className="text-center py-8 text-muted-foreground text-xs">
+                  {baseRows.length > 0 ? "No names match the ticker filters." : "No tickers match the current filters"}
+                </div>
+              )}
+            </div>
           </>
         ) : (
           <>

@@ -3,6 +3,8 @@
 // verbatim out of pages/eventlab/PerfFamily.tsx so the panel and its nightly
 // alert (server/alerts/adapters.ts) run the same code.
 
+import { applyColumnFilterState, type ColumnFilterState, type FilterColumn } from "@/lib/columnFilters";
+
 export interface SeasonalWindow {
   startMMDD: string;
   endMMDD: string;
@@ -14,6 +16,8 @@ export interface SeasonalWindow {
   tStat: number;
   calendarDays?: number;
   medianReturn?: number;
+  /** Open on the last data date: this occurrence's return so far (shared/seasonalScan). */
+  current?: { start: string; end: string; asOf: string; ret: number | null; daysIn: number };
 }
 
 export interface SeasonalPatternRow {
@@ -22,6 +26,70 @@ export interface SeasonalPatternRow {
   yearsOfData: number;
   bullish: SeasonalWindow[];
   bearish: SeasonalWindow[];
+}
+
+// ─── Visible windows (page tables, Upcoming panel, CSV, nightly alert) ────────
+//
+// The server returns a deep pool per side (ranked by t-stat). What the page
+// shows = that pool → per-side column filters (Win %, Avg, N, …) → ranked by
+// `rankBy` → first `showN`. One function so every consumer agrees.
+
+export type SeasonalRankBy = "t" | "avg" | "med" | "win";
+export type SeasonalSide = "bull" | "bear";
+
+export interface SeasonalView {
+  showN: number;
+  rankBy: SeasonalRankBy;
+  bullFilters?: ColumnFilterState | null;
+  bearFilters?: ColumnFilterState | null;
+}
+
+const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Window-level filter columns, one set per side (keys are side-free). */
+export const SEASONAL_WINDOW_COLUMNS: FilterColumn<SeasonalWindow>[] = [
+  { key: "window", type: "text", label: "Window", get: (w) => `${w.startLabel} → ${w.endLabel}` },
+  { key: "month", type: "cat", label: "Start month", get: (w) => MONTH_ABBR[parseInt(w.startMMDD.slice(0, 2)) - 1] },
+  { key: "days", type: "num", label: "Days", get: (w) => w.calendarDays },
+  { key: "avg", type: "num", label: "Avg %", get: (w) => w.avgReturn },
+  { key: "med", type: "num", label: "Med %", get: (w) => w.medianReturn },
+  { key: "win", type: "num", label: "Win %", get: (w) => w.winRate },
+  { key: "n", type: "num", label: "N", get: (w) => w.years },
+  { key: "t", type: "num", label: "t-stat", get: (w) => w.tStat },
+];
+
+/** Raw value of a window column (sorting). */
+export function seasonalStat(w: SeasonalWindow, key: string): number | string | null {
+  switch (key) {
+    case "avg": return w.avgReturn;
+    case "med": return w.medianReturn ?? w.avgReturn;
+    case "win": return w.winRate;
+    case "n": return w.years;
+    case "t": return w.tStat;
+    case "days": return w.calendarDays ?? null;
+    case "window": return w.startMMDD;
+    default: return null;
+  }
+}
+
+/** Higher = stronger signal for that side. Bearish strength is the most
+ *  NEGATIVE avg / median / t; Win % is already side-aware (years down). */
+export function seasonalStrength(w: SeasonalWindow, side: SeasonalSide, rankBy: SeasonalRankBy): number {
+  const v = seasonalStat(w, rankBy) as number;
+  return side === "bull" || rankBy === "win" ? v : -v;
+}
+
+export function visibleWindows(pool: SeasonalWindow[] | undefined, side: SeasonalSide, view: SeasonalView): SeasonalWindow[] {
+  const filtered = applyColumnFilterState(pool ?? [], SEASONAL_WINDOW_COLUMNS, side === "bull" ? view.bullFilters : view.bearFilters);
+  return filtered
+    .slice()
+    .sort((a, b) => seasonalStrength(b, side, view.rankBy) - seasonalStrength(a, side, view.rankBy) || seasonalStrength(b, side, "t") - seasonalStrength(a, side, "t"))
+    .slice(0, Math.max(1, view.showN));
+}
+
+/** Rows with each side cut down to its visible windows. */
+export function visibleSeasonalRows<R extends SeasonalPatternRow>(rows: R[], view: SeasonalView): R[] {
+  return rows.map((r) => ({ ...r, bullish: visibleWindows(r.bullish, "bull", view), bearish: visibleWindows(r.bearish, "bear", view) }));
 }
 
 // ─── Parse MM/DD from string ──────────────────────────────────────────────────
