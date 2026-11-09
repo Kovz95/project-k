@@ -3,7 +3,7 @@
 import fs from "fs";
 import { computeMatrixFromSeries } from "../client/src/lib/corrMatrixMath";
 import { computeGroupMatrix, toWeekly, weekEnding } from "../client/src/lib/groupMatrix";
-import { applyScope, basketOutsiderRows, inSelection, levelOptions, mergeScopePool, regionsIn, type ScopeRow, type ScopeSelection } from "../client/src/lib/groupScope";
+import { applyScope, basketOutsiderRows, defaultScopeStart, inSelection, levelOptions, mergeScopePool, regionsIn, restoredScopeStart, type ScopeRow, type ScopeSelection } from "../client/src/lib/groupScope";
 import { computeClassTaxonomy } from "../client/src/lib/classTaxonomy";
 
 let fails = 0;
@@ -103,6 +103,30 @@ async function main() {
   const kept = applyScope(pool, sel({ limit: 1, manual: new Set(["7203-JP", "XLK"]) }));
   check("top N keeps typed names", kept.map((r) => r.ticker).sort().join() === "7203,AAA,XLK", kept.map((r) => r.ticker).sort().join());
   check("no limit means every match", applyScope(pool, sel()).length === pool.length);
+  // Blank start (docs/global-blank-start-plan.md): nothing picked = nothing.
+  const ids = (rs: ScopeRow[]) => rs.map((r) => r.ticker).sort().join();
+  check("blank: nothing picked → no names", applyScope(pool, sel({ start: "blank" })).length === 0);
+  check("all: nothing picked → every name (old rule)", applyScope(pool, sel({ start: "all" })).length === pool.length);
+  check("absent start = all (saved / pure callers unchanged)", applyScope(pool, sel()).length === pool.length);
+  const only = applyScope(pool, sel({ start: "blank", manual: new Set(["HSBA-GB", "WELL", "XLK"]) }));
+  check("blank + typed names → just those (listing, workbook id, unknown)", ids(only) === "054052,WELL,XLK", ids(only));
+  const grp = applyScope(pool, sel({ start: "blank", filters: { sector: new Set(["Tech"]) }, manual: new Set(["7203-JP"]) }));
+  check("blank + a group → group plus typed", ids(grp) === "7203,AAA,BBB", ids(grp));
+  check("blank and all agree once a group is picked",
+    ids(applyScope(pool, sel({ start: "blank", nations: new Set(["JAPAN"]) }))) === ids(applyScope(pool, sel({ start: "all", nations: new Set(["JAPAN"]) }))));
+  const topBlank = applyScope(pool, sel({ start: "blank", limit: 1, manual: new Set(["BBB"]) }));
+  check("blank + Top N + typed only → typed kept, nothing else", ids(topBlank) === "BBB", ids(topBlank));
+  check("inSelection ignores blank (it's a filter test)", inSelection(pool, sel({ start: "blank" })).length === pool.length);
+  // D3: saved scopes from before blank starts restore as "all"; new saves keep theirs.
+  check("default start: Global blank, Workbook all", defaultScopeStart("global") === "blank" && defaultScopeStart("workbook") === "all");
+  check("old Global save (no start) → all", restoredScopeStart({ source: "global", manual: ["PLD"] } as any) === "all");
+  check("old Workbook save (no start) → all", restoredScopeStart({ source: "workbook" }) === "all");
+  check("new save keeps blank", restoredScopeStart({ source: "global", start: "blank" }) === "blank");
+  check("new save keeps all", restoredScopeStart({ source: "global", start: "all" }) === "all");
+  check("partial / empty input leaves start alone", restoredScopeStart(null) === null && restoredScopeStart({}) === null);
+  // An old save with only typed names showed every name + those: still does.
+  check("old typed-only Global save still shows every name",
+    applyScope(pool, sel({ start: restoredScopeStart({ source: "global" })!, manual: new Set(["PLD"]) })).length === pool.length + 1);
   check("faceted options", Object.keys(levelOptions(pool, sel({ filters: { sector: new Set(["Tech"]) } }), "subindustry")).sort().join() === "Chips,Software");
   check("regions by listing", regionsIn(rows).join() === "Americas,Asia-Pacific,EMEA", regionsIn(rows).join());
   check("workbook only is one region", regionsIn(wb).join() === "Americas");

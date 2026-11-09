@@ -7,7 +7,7 @@ import { FilterDropdown } from "@/components/ClassificationFilters";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { Input } from "@/components/ui/input";
 import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
-import { hasScopeFilters, LARGE_RUN_NAMES, levelOptions, regionsIn, scopeSize } from "@/lib/groupScope";
+import { hasScopeFilters, LARGE_RUN_NAMES, levelOptions, regionsIn, scopeLabel, scopeSize, type ScopeRow } from "@/lib/groupScope";
 import type { GroupScope } from "@/lib/useGroupScope";
 import "@/lib/hints/sharedPickers";
 
@@ -42,7 +42,7 @@ export function GroupScopeControl({
   );
   const nations = useMemo(() => geoOptions(scope, "nation"), [scope.pool]);
   const exchanges = useMemo(() => geoOptions(scope, "exchange"), [scope.pool]);
-  const active = hasScopeFilters(scope.selection) || scope.manual.size > 0;
+  const active = hasScopeFilters(scope.selection) || scope.manual.size > 0 || scope.limit != null;
   const n = scope.members.length;
   const size = scopeSize(n);
   const regions = useMemo(() => regionsIn(scope.members), [scope.members]);
@@ -52,6 +52,44 @@ export function GroupScopeControl({
     if (picked.length) return picked.length > 1 ? `${picked[0]} +${picked.length - 1}` : picked[0];
     return [...scope.nations, ...scope.exchanges][0] ?? "Group";
   }, [scope.taxonomy, scope.filters, scope.nations, scope.exchanges]);
+
+  // Name search over the source's pool: ticker, listing or company name.
+  const [hi, setHi] = useState(0);
+  const [focused, setFocused] = useState(false);
+  const searchIndex = useMemo(
+    () => scope.pool.map((r) => ({ r, key: `${String(r.ticker)} ${r.fdsTicker ?? ""} ${scopeLabel(r)} ${r.name ?? ""}`.toUpperCase() })),
+    [scope.pool],
+  );
+  const suggestions = useMemo(() => {
+    const q = typed.trim().toUpperCase();
+    if (q.length < 1) return [];
+    const out: ScopeRow[] = [];
+    // Ticker / listing prefix matches first, then anything containing the text.
+    for (const { r } of searchIndex) {
+      if (out.length >= 12) break;
+      if (String(r.ticker).toUpperCase().startsWith(q) || scopeLabel(r).toUpperCase().startsWith(q)) out.push(r);
+    }
+    for (const { r, key } of searchIndex) {
+      if (out.length >= 12) break;
+      if (!out.includes(r) && key.includes(q)) out.push(r);
+    }
+    return out.filter((r) => !scope.manual.has(String(r.ticker).toUpperCase()));
+  }, [typed, searchIndex, scope.manual]);
+
+  const startBtn = (s: "blank" | "all", label: string, hint: string) => (
+    <Hinted id={hint}>
+      <button
+        type="button"
+        onClick={() => scope.start !== s && scope.setStart(s)}
+        className={`px-2 py-0.5 rounded border text-[10px] font-mono transition-colors ${
+          scope.start === s ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent hover:text-foreground"
+        }`}
+        data-testid={`${p}-start-${s}`}
+      >
+        {label}
+      </button>
+    </Hinted>
+  );
 
   const srcBtn = (s: "workbook" | "global", label: string, hint: string) => (
     <Hinted id={hint}>
@@ -101,20 +139,54 @@ export function GroupScopeControl({
       </div>
 
       <div className="flex items-center gap-1">
+        <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Start from</span>
+        <HintExplainer id="shared-scope-start" />
+        {startBtn("blank", "Blank", "shared-scope-start-blank")}
+        {startBtn("all", scope.source === "global" ? "All names" : "All", "shared-scope-start-all")}
+      </div>
+
+      <div className="flex items-center gap-1">
         <Hinted id="shared-scope-add-ticker" className="flex-1">
-          <Input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value.toUpperCase())}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && typed.trim()) {
-                scope.addManual(typed);
-                setTyped("");
-              }
-            }}
-            placeholder="Add ticker, press Enter"
-            className="h-6 text-[11px] font-mono px-1.5"
-            data-testid={`${p}-add-ticker`}
-          />
+          <div className="relative">
+            <Input
+              value={typed}
+              onChange={(e) => { setTyped(e.target.value); setHi(0); }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" && suggestions.length) { e.preventDefault(); setHi((h) => Math.min(suggestions.length - 1, h + 1)); }
+                else if (e.key === "ArrowUp" && suggestions.length) { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
+                else if (e.key === "Escape") setTyped("");
+                else if (e.key === "Enter" && typed.trim()) {
+                  // A highlighted match wins; otherwise the raw symbol (XLK, HSBA-GB…).
+                  const pick = suggestions[hi];
+                  scope.addManual(pick ? String(pick.ticker) : typed);
+                  setTyped("");
+                }
+              }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setTimeout(() => setFocused(false), 150)}
+              placeholder={scope.source === "global" ? "Add a name: company or ticker…" : "Add ticker or name…"}
+              className="h-6 text-[11px] font-mono px-1.5"
+              data-testid={`${p}-add-ticker`}
+            />
+            {focused && suggestions.length > 0 && (
+              <div className="absolute z-50 left-0 right-0 top-full mt-0.5 max-h-56 overflow-y-auto rounded border border-border bg-popover shadow-lg" data-testid={`${p}-add-suggestions`}>
+                {suggestions.map((r, i) => (
+                  <button
+                    key={`${r.ticker}-${i}`}
+                    type="button"
+                    onMouseDown={(e) => { e.preventDefault(); scope.addManual(String(r.ticker)); setTyped(""); }}
+                    onMouseEnter={() => setHi(i)}
+                    className={`flex items-center gap-2 w-full px-1.5 py-0.5 text-left text-[11px] ${i === hi ? "bg-accent" : "hover:bg-accent/60"}`}
+                    data-testid={`${p}-add-suggestion-${i}`}
+                  >
+                    <span className="font-mono font-semibold shrink-0">{scopeLabel(r)}</span>
+                    <span className="text-muted-foreground truncate">{r.name}</span>
+                    {r.nation && <span className="ml-auto text-[9px] text-muted-foreground shrink-0">{r.nation}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </Hinted>
         <Hinted id="shared-scope-top-n">
           <Input
@@ -148,6 +220,10 @@ export function GroupScopeControl({
       <div className="text-[10px] leading-snug text-muted-foreground space-y-0.5" data-testid={`${p}-summary`}>
         {scope.error ? (
           <div className="text-rose-400">Global universe failed to load: {scope.error}</div>
+        ) : scope.isBlank ? (
+          <div className="text-amber-400" data-testid={`${p}-blank`}>
+            No names yet: pick a group, country or exchange above, add names, or choose a basket. Nothing runs until you do.
+          </div>
         ) : noMatch ? (
           <div className="text-yellow-400" data-testid={`${p}-no-match`}>Nothing matches these filters{scope.source === "workbook" ? " in the workbook. Try Global." : "."}</div>
         ) : (

@@ -42,6 +42,23 @@ export function GroupScopeSlot({
   );
 }
 
+/** Results-area prompt for a blank Global start (docs/global-blank-start-plan.md):
+ *  nothing is picked yet, so an empty result is expected, not a failed run.
+ *  Renders nothing unless the scope is blank (and no basket stands in for a pick). */
+export function GroupBlankNote({ scope, basketActive = false, className = "" }: { scope: GroupScope; basketActive?: boolean; className?: string }) {
+  if (!scope.isBlank || basketActive) return null;
+  return (
+    <div className={`flex flex-col items-center justify-center gap-1 py-10 text-center ${className}`} data-testid={`${scope.testIdPrefix}-blank-note`}>
+      <Globe className="w-5 h-5 text-muted-foreground" />
+      <div className="text-xs text-foreground">No names picked yet</div>
+      <div className="text-[11px] text-muted-foreground max-w-md">
+        {scope.source === "global" ? "Global starts blank." : "This scope starts blank."} Pick a group, country or exchange, add names in the group
+        control, or choose a basket. Use <span className="font-mono">Start from › All names</span> to run on every name.
+      </div>
+    </div>
+  );
+}
+
 /** After a run: how many names really loaded. Never silent about the rest. */
 export function GroupRunNote({
   loaded,

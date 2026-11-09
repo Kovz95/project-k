@@ -308,8 +308,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const outside = inSelection(basketOutside, group.selection).map((m) => ({ label: scopeLabel(m), row: m }));
     if (!global) return outside;
     const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
-    return [...group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m })), ...outside];
-  }, [global, group.members, group.selection, basketOutside, basketScope.members, basketScope.inScope]);
+    return [...group.rowsWithBasket(!!basketScope.members).filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m })), ...outside];
+  }, [global, group.members, group.rowsWithBasket, group.selection, basketOutside, basketScope.members, basketScope.inScope]);
   const metaMap = useMemo(() => {
     const m = new Map<string, any>((tickersMetaAll ?? []).map((x) => [x.ticker, x]));
     for (const g of groupRows) if (!m.has(g.label)) m.set(g.label, g.row);

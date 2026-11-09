@@ -356,12 +356,12 @@ export default function Heatmap() {
     const keep = (m: ScopeRow) =>
       basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker))
       || matrixScope.manual.has(String(m.ticker).toUpperCase()) || (!!m.fdsTicker && matrixScope.manual.has(String(m.fdsTicker).toUpperCase()));
-    const kept = matrixScope.members.filter(keep);
+    const kept = matrixScope.rowsWithBasket(!!basketScope.members).filter(keep);
     const inScope = new Set(kept.filter((m) => m.inWorkbook).map((m) => m.ticker));
     const priced = [...kept.filter((m) => !m.inWorkbook), ...basketExtras].map((m) => ({ label: scopeLabel(m), inWorkbook: false }));
     if (matrixScope.source === "workbook") return [...tableTickers.filter((t) => inScope.has(t)).map((label) => ({ label, inWorkbook: true })), ...priced];
     return [...[...inScope].map((label) => ({ label, inWorkbook: true })), ...priced];
-  }, [matrixScope.members, matrixScope.manual, matrixScope.source, tableTickers, basketExtras, basketScope.members, basketScope.inScope]);
+  }, [matrixScope.members, matrixScope.rowsWithBasket, matrixScope.manual, matrixScope.source, tableTickers, basketExtras, basketScope.members, basketScope.inScope]);
   // Small workbook sets keep the table and its old path, so their numbers can't move.
   const matrixGroupRun = matrixLegs.length > MATRIX_TABLE_NAMES || matrixLegs.some((l) => !l.inWorkbook) || matrixScope.source === "global";
   const matrixTickers = useMemo(() => (matrixGroupRun ? [] : matrixLegs.map((l) => l.label)), [matrixGroupRun, matrixLegs]);

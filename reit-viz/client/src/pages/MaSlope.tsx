@@ -463,8 +463,8 @@ export default function MaSlope() {
   const basketOutside = useBasketOutsiders(scope.members, workbook, group.pool);
   const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
   const universe = useMemo(
-    () => scopeTargets(group.members, { inScope: scope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase()),
-    [group.members, group.manual, scope.inScope, scope.members, basketExtras],
+    () => scopeTargets(group.rowsWithBasket(!!scope.members), { inScope: scope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase()),
+    [group.members, group.rowsWithBasket, group.manual, scope.inScope, scope.members, basketExtras],
   );
 
   const targets = useMemo<string[]>(() => {

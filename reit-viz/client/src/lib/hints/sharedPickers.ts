@@ -129,8 +129,18 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
 
   // ── Group scope (GroupScopeControl, docs/group-scope-plan.md) ──
   "shared-scope-add-ticker": {
-    does: "Add one symbol to the run by name, on top of whatever the filters match. Any Yahoo symbol works, such as XLK or HSBA-GB.",
-    note: "Typed names ignore the filters. A symbol Yahoo doesn't know shows up as skipped after the run.",
+    does: "Add a name to the run: type part of a company name or ticker and pick it from the list, or type any Yahoo symbol (XLK, HSBA-GB) and press Enter.",
+    note: "Typed names ignore the filters and Top N. With Start from Blank and no group picked, the run is just the names you add. A symbol Yahoo doesn't know shows up as skipped after the run.",
+  },
+  "shared-scope-start": {
+    does: "What the run covers before you pick anything. Blank: nothing until you pick a group or add names (Global starts here). All names: every name in the source, narrowed by any filter (Workbook starts here).",
+    note: "Once a group, country or exchange is picked the two agree: the group plus any names you add.",
+  },
+  "shared-scope-start-blank": {
+    does: "Start from no names: build the run from the groups you pick and the names you add.",
+  },
+  "shared-scope-start-all": {
+    does: "Start from every name in the source. On Global that is about 9,400 names, a long run.",
   },
   "shared-scope-top-n": {
     does: "Optional. Keep only the N largest names by market cap. Blank runs every match.",
@@ -170,7 +180,7 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     note: "It stores today's names, so it won't follow later universe changes. Names outside the workbook price from Yahoo, in local currency.",
   },
   "shared-scope-clear": {
-    does: "Clear the group, country, exchange, typed names and Top N in one click.",
+    does: "Clear the group, country, exchange, typed names and Top N in one click, and go back to the source's starting point (Global: Blank, Workbook: All names).",
     note: "The source stays as it is.",
   },
 

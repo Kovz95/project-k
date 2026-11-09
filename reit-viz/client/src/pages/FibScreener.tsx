@@ -94,8 +94,8 @@ export default function FibScreener() {
   const basketOutside = useBasketOutsiders(basketScope.members, allTickers, group.pool);
   const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
   const scanPool = useMemo(
-    () => scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual, search, extras: basketExtras }),
-    [group.members, group.manual, search, basketScope.members, basketExtras],
+    () => scopeTargets(group.rowsWithBasket(!!basketScope.members), { inScope: basketScope.inScope, manual: group.manual, search, extras: basketExtras }),
+    [group.members, group.rowsWithBasket, group.manual, search, basketScope.members, basketExtras],
   );
 
   // ── Scan config

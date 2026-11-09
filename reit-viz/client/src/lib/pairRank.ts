@@ -1191,7 +1191,7 @@ export function alignedLogRatio(a: Float64Array, b: Float64Array, wk: Int32Array
   return out.subarray(0, len);
 }
 
-export function pairCount(n: number): number { return (n * (n - 1)) / 2; }
+export function pairCount(n: number): number { return n >= 2 ? (n * (n - 1)) / 2 : 0; }
 
 /** Canonical i<j enumeration: pair index p → [i, j]. */
 export function pairAt(n: number, p: number): [number, number] {

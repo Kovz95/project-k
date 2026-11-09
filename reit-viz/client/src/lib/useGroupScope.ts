@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeClassTaxonomy, type ClassKey, type ClassTaxonomy } from "@/lib/classTaxonomy";
 import { emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/classFilterCore";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
-import { applyScope, mergeScopePool, type ScopeRow, type ScopeSelection, type ScopeSource } from "@/lib/groupScope";
+import { applyScope, defaultScopeStart, hasScopeFilters, mergeScopePool, restoredScopeStart, type ScopeRow, type ScopeSelection, type ScopeSource, type ScopeStart } from "@/lib/groupScope";
 import { takeScopeHandoff } from "@/lib/scopeHandoff";
 
 export interface GroupScopeState {
@@ -15,6 +15,8 @@ export interface GroupScopeState {
   exchanges: Set<string>;
   manual: Set<string>;
   limit: number | null;
+  /** "blank": nothing picked = no names (Global default); "all": = every name. */
+  start: ScopeStart;
 }
 
 export interface GroupScope extends GroupScopeState {
@@ -36,6 +38,14 @@ export interface GroupScope extends GroupScopeState {
   addManual: (symbol: string) => void;
   removeManual: (symbol: string) => void;
   setLimit: (n: number | null) => void;
+  setStart: (s: ScopeStart) => void;
+  /** Blank start with nothing picked yet: members is [] on purpose, and the
+   *  page should prompt ("pick a group or add tickers"), not look failed. */
+  isBlank: boolean;
+  /** Rows for a page that ALSO narrows by a basket (scope menu). A chosen basket
+   *  counts as a pick: with a blank start and no group, every row (plus typed
+   *  names) comes back so the page's own basket filter defines the set. */
+  rowsWithBasket: (basketActive: boolean) => ScopeRow[];
   clear: () => void;
   selection: ScopeSelection;
   serialize: () => SerializedGroupScope;
@@ -49,6 +59,8 @@ export interface SerializedGroupScope {
   exchanges: string[];
   manual: string[];
   limit: number | null;
+  /** Absent on saves made before blank starts existed → restored as "all" (plan D3). */
+  start?: ScopeStart;
 }
 
 export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): GroupScope {
@@ -58,27 +70,40 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
   const [exchanges, setExchanges] = useState<Set<string>>(() => new Set());
   const [manual, setManual] = useState<Set<string>>(() => new Set());
   const [limit, setLimit] = useState<number | null>(null);
+  const [start, setStart] = useState<ScopeStart>(() => defaultScopeStart("workbook"));
   const { metas, loading, error } = useGlobalUniverse();
 
   const pool = useMemo(() => mergeScopePool(source, workbook, metas as ScopeRow[]), [source, workbook, metas]);
   // From the pool, not the workbook: six levels on the FactSet file, four on BICS.
   const taxonomy = useMemo(() => computeClassTaxonomy(pool as any[]), [pool]);
   const selection = useMemo<ScopeSelection>(
-    () => ({ filters: filters as any, nations, exchanges, manual, limit }),
-    [filters, nations, exchanges, manual, limit],
+    () => ({ filters: filters as any, nations, exchanges, manual, limit, start }),
+    [filters, nations, exchanges, manual, limit, start],
   );
   const members = useMemo(() => applyScope(pool, selection), [pool, selection]);
   const priceOnlyCount = useMemo(() => members.filter((m) => !m.inWorkbook).length, [members]);
+  const isBlank = start === "blank" && manual.size === 0 && !hasScopeFilters(selection);
+  const blankNoGroup = start === "blank" && !hasScopeFilters(selection);
+  const openMembers = useMemo(
+    () => (blankNoGroup ? applyScope(pool, { ...selection, start: "all" }) : members),
+    [blankNoGroup, pool, selection, members],
+  );
+  const rowsWithBasket = useCallback((basketActive: boolean) => (basketActive ? openMembers : members), [openMembers, members]);
 
+  const sourceRef = useRef<ScopeSource>(source);
+  sourceRef.current = source;
   const clear = useCallback(() => {
     setFilters(emptyClassFilters());
     setNations(new Set());
     setExchanges(new Set());
     setManual(new Set());
     setLimit(null);
+    setStart(defaultScopeStart(sourceRef.current));
   }, []);
   const setSource = useCallback((s: ScopeSource) => {
     setSourceState(s);
+    // Each source has its own starting point (Global blank, Workbook all).
+    setStart(defaultScopeStart(s));
     // Group names belong to a source; typed symbols don't.
     setFilters(emptyClassFilters());
     setNations(new Set());
@@ -106,7 +131,8 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
     exchanges: [...exchanges],
     manual: [...manual],
     limit,
-  }), [source, filters, nations, exchanges, manual, limit]);
+    start,
+  }), [source, filters, nations, exchanges, manual, limit, start]);
   const pinnedUntil = useRef(0);
   const hydrate = useCallback((s: Partial<SerializedGroupScope> | null | undefined) => {
     // A hand-off from Universe › Global beats the workspace state restored just after it.
@@ -117,6 +143,10 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
     if (Array.isArray(s.exchanges)) setExchanges(new Set(s.exchanges));
     if (Array.isArray(s.manual)) setManual(new Set(s.manual));
     if (s.limit !== undefined) setLimit(s.limit);
+    // Saves from before blank starts showed "everything" when nothing was picked:
+    // restore those as "all" so no saved view changes what it shows (plan D3).
+    const restored = restoredScopeStart(s);
+    if (restored) setStart(restored);
   }, []);
 
   const [handedOff, setHandedOff] = useState(false);
@@ -129,9 +159,9 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
   }, [hydrate]);
 
   return {
-    handedOff, testIdPrefix, source, filters, nations, exchanges, manual, limit,
+    handedOff, testIdPrefix, source, filters, nations, exchanges, manual, limit, start,
     pool, members, taxonomy, loading: source === "global" && loading, error: source === "global" ? error : null,
-    priceOnlyCount, setSource, setLevel, setNations, setExchanges, addManual, removeManual, setLimit, clear,
+    priceOnlyCount, setSource, setLevel, setNations, setExchanges, addManual, removeManual, setLimit, setStart, isBlank, rowsWithBasket, clear,
     selection, serialize, hydrate,
   };
 }

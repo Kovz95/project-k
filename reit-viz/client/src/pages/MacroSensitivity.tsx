@@ -165,8 +165,8 @@ export default function MacroSensitivity() {
   const groupNames = useMemo(() => {
     if (!global) return [];
     const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
-    return group.members.filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m }));
-  }, [global, group.members, basketScope.members, basketScope.inScope]);
+    return group.rowsWithBasket(!!basketScope.members).filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), row: m }));
+  }, [global, group.members, group.rowsWithBasket, basketScope.members, basketScope.inScope]);
   // Basket members outside the workbook run on price, like the typed extras.
   const basketOutside = useBasketOutsiders(basketScope.members, allTickers, group.pool);
   const basketExtras = useMemo(

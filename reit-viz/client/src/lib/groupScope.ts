@@ -27,6 +27,27 @@ export interface ScopeSelection {
   manual: Set<string>;
   /** Optional, user-chosen: keep the N largest by market cap. No page imposes one. */
   limit: number | null;
+  /** What "nothing picked" means (docs/global-blank-start-plan.md): "all" = every
+   *  row (the old rule, and the default when absent); "blank" = no rows, so typed
+   *  names alone run on just those names. With any level / geo filter the two agree. */
+  start?: ScopeStart;
+}
+
+export type ScopeStart = "blank" | "all";
+
+/** Global starts blank, Workbook starts with everything (plan D1 / D2). */
+export function defaultScopeStart(source: ScopeSource): ScopeStart {
+  return source === "global" ? "blank" : "all";
+}
+
+/** The start a SAVED scope restores to (plan D3). Saves made before blank starts
+ *  existed have no `start` and showed every name when nothing was picked, so they
+ *  restore as "all" — no saved view changes what it shows. null = leave as is. */
+export function restoredScopeStart(s: { start?: unknown; source?: unknown } | null | undefined): ScopeStart | null {
+  if (!s) return null;
+  if (s.start === "blank" || s.start === "all") return s.start;
+  if (s.source === "workbook" || s.source === "global") return "all";
+  return null;
 }
 
 /** The pool for a source. Workbook classification and names win on overlap; a
@@ -80,9 +101,11 @@ export function hasScopeFilters(sel: ScopeSelection): boolean {
   return Object.values(sel.filters).some((s) => s && s.size > 0) || sel.nations.size > 0 || sel.exchanges.size > 0;
 }
 
-/** OR within a level, AND across levels and geography. Manual names always join. */
+/** OR within a level, AND across levels and geography. Manual names always join.
+ *  start "blank" with no level / geo filter: only the typed names. */
 export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
   const manual = new Set([...sel.manual].map((m) => m.toUpperCase()));
+  const blankStart = sel.start === "blank" && !hasScopeFilters(sel);
   const picked = new Set<string>();
   const typed: ScopeRow[] = [];
   let out: ScopeRow[] = [];
@@ -90,7 +113,7 @@ export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
     const id = String(r.ticker).toUpperCase();
     const listing = String(r.fdsTicker ?? "").toUpperCase();
     const named = manual.has(id) || (!!listing && manual.has(listing));
-    if (named || (matchesLevels(r, sel.filters) && matchesGeo(r, sel.nations, sel.exchanges))) {
+    if (named || (!blankStart && matchesLevels(r, sel.filters) && matchesGeo(r, sel.nations, sel.exchanges))) {
       (named ? typed : out).push(r);
       picked.add(id);
       if (named) { manual.delete(id); manual.delete(listing); }
@@ -108,7 +131,8 @@ export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
 
 /** Rows the selection's filters keep. Typed names and Top N don't apply. */
 export function inSelection(rows: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
-  return applyScope(rows, { ...sel, manual: new Set(), limit: null });
+  // A filter test, so "blank" doesn't apply: no filters keeps every row.
+  return applyScope(rows, { ...sel, manual: new Set(), limit: null, start: "all" });
 }
 
 /** Basket members neither the workbook nor the pool holds. A plain pool filter would

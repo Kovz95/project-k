@@ -884,14 +884,14 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   const scopedTickers = useMemo<(TickerMeta & { priceOnly?: boolean })[]>(() => {
     if (onGlobal) {
       const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
-      return [...group.members.filter(inBasket), ...inSelection(basketOutside, group.selection)].map(toListingRow) as any[];
+      return [...group.rowsWithBasket(!!basketScope.members).filter(inBasket), ...inSelection(basketOutside, group.selection)].map(toListingRow) as any[];
     }
     let base = universeTickers
       ? allTickers.filter((t) => universeTickers.has(t.ticker))
       : allTickers;
     if (basketScope.members) base = base.filter((t) => basketScope.inScope(t.ticker));
     return [...geo.filterByGeo(base), ...geo.filterByGeo(basketOutside as any[]).map(toListingRow)] as any[];
-  }, [allTickers, universeTickers, basketScope.members, basketScope.inScope, geo.filterByGeo, onGlobal, group.members, group.selection, basketOutside]);
+  }, [allTickers, universeTickers, basketScope.members, basketScope.inScope, geo.filterByGeo, onGlobal, group.members, group.rowsWithBasket, group.selection, basketOutside]);
 
   // "Pair Combo" mode: explicit leg set → all leg combinations (shared picker,
   // same as the optimizers). The mode previously had no render branch at all.

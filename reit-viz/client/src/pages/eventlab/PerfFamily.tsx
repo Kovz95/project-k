@@ -56,7 +56,7 @@ import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SET
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
+import { GroupBlankNote, GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { loadPerfGroupRows, type PerfGroupView } from "@/lib/perfGroupRows";
 import { basketOutsiders } from "@/lib/basketMembers";
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
@@ -1718,7 +1718,9 @@ export default function PerfFamily() {
 
       {/* ── Content ── */}
       <div className="flex-1 overflow-auto">
-        {isLoading ? (
+        {group.source === "global" && group.isBlank ? (
+          <GroupBlankNote scope={group} />
+        ) : isLoading ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
             {viewMode === "seasonal-patterns"
               ? "Detecting seasonal patterns (this may take a moment)..."

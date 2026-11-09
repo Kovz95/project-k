@@ -44,7 +44,7 @@ import ClassificationFilters, {
   type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
+import { GroupBlankNote, GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 import { loadBars, sinceForWindow } from "@/lib/yahooBars";
 import { yieldMain } from "@/lib/yieldMain";
@@ -3046,6 +3046,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         {/* Earnings table */}
         {isEarningsMode && !loadingEarnings && earningsRows.length > 0 && (() => {
           if (earningsBaseRows.length === 0) {
+            if (groupGlobal && group.isBlank) return <GroupBlankNote scope={group} />;
             return (
               <div className="flex items-center justify-center h-32 text-sm text-muted-foreground">
                 No tickers match "{tickerSearch}".
@@ -3198,6 +3199,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         {/* Live table */}
         {mode === "live" && liveRows.length > 0 && (() => {
           if (liveBaseRows.length === 0) {
+            if (groupGlobal && group.isBlank) return <GroupBlankNote scope={group} />;
             return (
               <div className="flex items-center justify-center h-32 text-sm text-muted-foreground">
                 No tickers match "{tickerSearch}".
@@ -3456,6 +3458,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         {/* Period table */}
         {mode === "period" && periodRows.length > 0 && (() => {
           if (periodBaseRows.length === 0) {
+            if (groupGlobal && group.isBlank) return <GroupBlankNote scope={group} />;
             return (
               <div className="flex items-center justify-center h-32 text-sm text-muted-foreground">
                 No tickers match the current filters.

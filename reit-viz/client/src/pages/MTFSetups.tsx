@@ -179,8 +179,8 @@ export default function MTFSetups() {
   const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
   const universeTickers = useMemo(() => {
     if (scope !== "universe") return [];
-    return scopeTargets(group.members, { inScope: basketScope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase());
-  }, [scope, group.members, group.manual, basketScope.members, basketScope.inScope, basketExtras]);
+    return scopeTargets(group.rowsWithBasket(!!basketScope.members), { inScope: basketScope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase());
+  }, [scope, group.members, group.rowsWithBasket, group.manual, basketScope.members, basketScope.inScope, basketExtras]);
 
   const scanTargets = useMemo<ScanTarget[]>(() => {
     switch (scope) {
