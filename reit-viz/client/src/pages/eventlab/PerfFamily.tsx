@@ -274,7 +274,8 @@ function basketSeasonalRow(basket: Basket, bars: BasketBar[], minDays: number, m
         startLabel: labelOf(startD), endLabel: labelOf(endD),
         startMMDD: sMMDD, endMMDD: endD.slice(5),
         calendarDays: dur, avgReturn: mean, medianReturn: median(rets),
-        winRate: (rets.filter((v) => v > 0).length / rets.length) * 100,
+        // Same rule as the server: bearish windows count years DOWN.
+        winRate: (rets.filter((v) => (mean < 0 ? v < 0 : v > 0)).length / rets.length) * 100,
         years: rets.length,
         tStat: std === 0 ? 0 : mean / (std / Math.sqrt(rets.length)),
       });
@@ -1677,7 +1678,8 @@ export default function PerfFamily() {
                         key={`${side}_${stat}`}
                         className={`px-1.5 py-1 text-[10px] text-muted-foreground font-normal cursor-pointer select-none hover:text-foreground ${align}`}
                         onClick={() => handleSort(`${side}_${stat}`)}
-                        title={`Sort tickers by their top ${side === "bull" ? "bullish" : "bearish"} window's ${label}`}
+                        title={`Sort tickers by their top ${side === "bull" ? "bullish" : "bearish"} window's ${label}` +
+                          (stat === "win" ? (side === "bull" ? " — share of years the window closed UP" : " — share of years the window closed DOWN (the short's hit rate)") : "")}
                         data-testid={`seasonal-sort-${side}-${stat}`}
                       >
                         <span className={`inline-flex items-center gap-1 ${align === "text-right" ? "flex-row-reverse" : ""}`}>

@@ -6169,7 +6169,9 @@ export async function registerRoutes(server: Server, app: Express) {
         startLabel: labelOf(startD), endLabel: labelOf(endD),
         startMMDD: mmdd(startD), endMMDD: mmdd(endD),
         calendarDays: dur, avgReturn: mean, medianReturn: median(rets),
-        winRate: (rets.filter((v) => v > 0).length / rets.length) * 100,
+        // Win % follows the window's side: bullish (mean > 0) = % of years up,
+        // bearish (mean < 0) = % of years down — the short's hit rate.
+        winRate: (rets.filter((v) => (mean < 0 ? v < 0 : v > 0)).length / rets.length) * 100,
         years: rets.length, tStat,
       });
     }
