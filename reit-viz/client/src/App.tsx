@@ -651,8 +651,11 @@ const NAV_ALIASES: Record<string, string[]> = {
   "/event-lab": ["/earnings-calendar", "/performance", "/price-action", "/sigma-move", "/earnings-reaction", "/guidance-walk", "/fundamental-drivers"],
   "/macro-sensitivity": ["/yield-correlation"],
 };
+// Whole path segments only: "/valuation" (a Re-Rate alias) must not light up on
+// "/valuation-workbench", nor "/macro" on "/macro-sensitivity".
+const underPath = (loc: string, p: string): boolean => loc === p || loc.startsWith(p + "/");
 const navActive = (loc: string, path: string): boolean =>
-  loc === path || (path !== "/" && loc.startsWith(path)) || (NAV_ALIASES[path] ?? []).some((a) => loc === a || loc.startsWith(a));
+  loc === path || (path !== "/" && underPath(loc, path)) || (NAV_ALIASES[path] ?? []).some((a) => underPath(loc, a));
 
 // ─── Command-palette / shortcuts orchestration ─────────────────────────────────
 // Digit (1-9) navigation targets (bundle JYe).
