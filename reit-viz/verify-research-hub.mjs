@@ -1,8 +1,8 @@
 // Phase 1 of docs/screeners-optimizers-merge-plan.md — the /research hub.
-// R-1 hub renders: nav button, 30 toggles under 8 family groups, verb + family filters
+// R-1 hub renders: nav button, 28 toggles under 8 family groups, verb + family filters
 // R-2 mount two tools; collapse keeps the page MOUNTED (results survive); expand
 // R-3 persistence: pattern-screener run → collapse/expand → reload → Charts hand-off → Back to Research: rows unchanged
-// R-4 alias entrances: /screeners (verb screen), /optimizers (verb optimize), /pd-screener (P/D preselected)
+// R-4 alias entrances: /screeners (verb screen), /optimizers (verb optimize), /pd-screener (Valuation Screener P/D tab)
 // R-5 migration: old all-screeners/all-optimizers workspace slots seed the hub once
 // Read-only against the backend: prefs/kv/workspaces/custom-charts/classification-overrides blocked at the NETWORK level.
 //   QOL_BASE=http://localhost:5199 node verify-research-hub.mjs
@@ -14,11 +14,11 @@ const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const BASE = process.env.QOL_BASE || 'http://localhost:5199';
 const SHOT = process.env.QOL_SHOT || '';
 
-const SCR = ['universal', 'scanner', 'stock', 'pair', 'pd', 'setups', 'pattern', 'gapfill', 'fib', 'liqcap', 'maslope', 'trendtemplate'];
+const SCR = ['universal', 'scanner', 'stock', 'valscreen', 'macrosens', 'setups', 'pattern', 'gapfill', 'fib', 'liqcap', 'maslope', 'trendtemplate'];
 const OPT = ['z', 'pairopt', 'momentum', 'rsi', 'combo', 'roc', 'macross', 'oscillators', 'range', 'harsi', 'slowstoch', 'dualma', 'tva', 'pca', 'levels', 'autotl'];
 const FAMILIES = ['ma', 'oscillators', 'statistical', 'pairs', 'geometry', 'fundamental', 'analogs', 'liquidity'];
 // From lib/researchRegistry: entries providing each verb.
-const SCREEN_N = 25, OPTIMIZE_N = 17, EVALUATE_N = 20; // +Attribution Screener (screen + evaluate), +Trend Template (screen)
+const SCREEN_N = 23, OPTIMIZE_N = 17, EVALUATE_N = 19; // counted from lib/researchRegistry (Pair + P/D screeners folded into Stock / Valuation Screener, X4/X10)
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'], acceptInsecureCerts: true });
 const page = await browser.newPage();
@@ -68,7 +68,7 @@ await section('R-1', async () => {
   check(!(await has('nav-screeners')) && !(await has('nav-optimizers')), 'R-1 old Screeners/Optimizers nav buttons gone');
   const ids = await toggleIds();
   const missing = [...SCR, ...OPT].filter((k) => !ids.includes(k));
-  check(ids.length === 30 && missing.length === 0, 'R-1 30 tool toggles (14 screeners + 16 optimizers, legacy testid prefixes kept)', missing.length ? 'missing ' + missing.join(',') : ids.length + ' toggles');
+  check(ids.length === 28 && missing.length === 0, 'R-1 28 tool toggles (12 screeners + 16 optimizers, legacy testid prefixes kept)', missing.length ? 'missing ' + missing.join(',') : ids.length + ' toggles');
   const groups = await page.$$eval('[data-testid^="research-group-"]', (els) => els.map((e) => e.getAttribute('data-testid').replace('research-group-', '')));
   check(FAMILIES.every((f) => groups.includes(f)) && groups.length === 8, 'R-1 8 family groups', groups.join(','));
   await click('research-verb-optimize'); await settle(300);
@@ -84,7 +84,7 @@ await section('R-1', async () => {
   const ma = await toggleIds();
   check(ma.length === 4 && ['macross', 'dualma', 'maslope', 'trendtemplate'].every((k) => ma.includes(k)), 'R-1 family filter Moving Averages → MA Cross, DualMA, MA Slope, Trend Template', ma.join(','));
   await click('research-family-all'); await settle(300);
-  check((await toggleIds()).length === 30, 'R-1 family filter All → 30');
+  check((await toggleIds()).length === 28, 'R-1 family filter All → 28');
   check(errs.filter((e) => /\[R-1\]/.test(e)).length === 0, 'R-1 no page errors', errs.filter((e) => /\[R-1\]/.test(e)).slice(0, 2).join(' | '));
 });
 
@@ -159,8 +159,8 @@ await section('R-4', async () => {
   check(await has('all-optimizers-page'), 'R-4 /optimizers alias renders with the legacy page testid');
   check((await page.$eval(sel('research-verb-optimize'), (el) => el.getAttribute('data-active'))) === 'true' && (await toggleIds()).length === OPTIMIZE_N, 'R-4 /optimizers presets the Optimize verb filter');
   await goto('/pd-screener');
-  await waitUntil(async () => await has('all-scr-section-pd'), 30000, 'pd section');
-  check(await has('all-screeners-page') && await has('all-scr-section-pd'), 'R-4 /pd-screener preselects the P/D screener');
+  await waitUntil(async () => await has('vscr-tab-pd'), 30000, 'P/D tab');
+  check(await has('valuation-screener-page') && (await page.$eval(sel('vscr-tab-pd'), (el) => el.getAttribute('data-active'))) === 'true', 'R-4 /pd-screener opens the Valuation Screener on its P/D tab');
   check(errs.filter((e) => /\[R-4\]/.test(e)).length === 0, 'R-4 no page errors', errs.filter((e) => /\[R-4\]/.test(e)).slice(0, 2).join(' | '));
 });
 
@@ -176,8 +176,8 @@ await section('R-5', async () => {
   await settle(500);
   const secs = await page.$$eval('[data-testid^="all-scr-section-"],[data-testid^="all-opt-section-"]', (els) => els.map((e) => [e.getAttribute('data-testid').replace(/^all-(scr|opt)-section-/, ''), e.getAttribute('data-collapsed') === 'true']));
   const keys = secs.map((s) => s[0]);
-  check(['pd', 'pair', 'pairopt', 'macross'].every((k) => keys.includes(k)) && keys.length === 4, 'R-5 old hub selections migrate (pair → pair + pairopt)', keys.join(','));
-  check(secs.find((s) => s[0] === 'pair')?.[1] === true, 'R-5 collapsed state migrates too');
+  check(['valscreen', 'stock', 'pairopt', 'macross'].every((k) => keys.includes(k)) && keys.length === 4, 'R-5 old hub selections migrate (scr pd → valscreen, scr pair → stock, opt pair → pairopt)', keys.join(','));
+  check(secs.find((s) => s[0] === 'stock')?.[1] === true, 'R-5 collapsed state migrates too');
   check(errs.filter((e) => /\[R-5\]/.test(e)).length === 0, 'R-5 no page errors', errs.filter((e) => /\[R-5\]/.test(e)).slice(0, 2).join(' | '));
 });
 

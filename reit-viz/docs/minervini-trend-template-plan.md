@@ -1,8 +1,18 @@
 # Minervini Trend Template — detector, screen, chart indicator
 
-Status (2026-11-09): D1–D5 approved as recommended. **P0 + P1 shipped** (07de521,
-prod-verified). **P2–P5 built** (global nightly RS, Charts indicator, Universal
-Screener signal, nightly alert), checked locally.
+Status (2026-11-09): D1–D5 approved as recommended. **All phases done.** P0 + P1
+shipped 07de521; P2–P5 shipped eec143f, plus 113b230 (the alert reads the RS table
+from disk). All prod-verified.
+
+P6 verify (prod, 2026-11-09):
+- Hand check: an independent script recomputed C1–C8 from raw `/api/ticker` prices for
+  APLE (8/8), OUT (7/8, misses C4) and PLD (2/8). All 24 values and marks match the
+  page, and the underlying RS scores rank the same way as the published ratings.
+- Global run: Start All (9,414) → Top 300 graded 294 in 29s. The 6 skipped are Indian
+  listings with no data. All rows used global RS, and the ✓ counts match the badges.
+- Sweep: tt-probe 18/18 and verify-research-hub 35/35. The suite's counts were stale
+  from X4/X10 and now match the registry: 28 tools, Screen 23, Evaluate 19.
+- Alert: an every-mode alert posted APLE 96, PEB 96 and HST 89, read from the global table.
 
 Implementation notes (P2–P5):
 - P2 `server/rsNightly.ts`: reads the Yahoo disk cache the ADV job fills (no
