@@ -83,15 +83,17 @@ export function Badge({ children, tone = "neutral", title }: { children: ReactNo
 // ─── Small inputs ─────────────────────────────────────────────────────────────
 
 /** Number box that commits on blur / Enter (each change refetches the scan). */
-function NumField({ value, onCommit, min, max, testId, title, width = "w-14" }: {
+function NumField({ value, onCommit, min, max, testId, title, width = "w-14", step = 1 }: {
   value: number; onCommit: (v: number) => void; min: number; max: number; testId: string; title?: string; width?: string;
+  /** 1 = integers; 0.1 / 0.5 = that many decimals. */
+  step?: number;
 }) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   const commit = () => {
-    const n = Math.round(Number(draft));
+    const n = Math.round(Number(draft) / step) * step;
     if (!Number.isFinite(n) || draft.trim() === "") { setDraft(String(value)); return; }
-    const c = Math.min(max, Math.max(min, n));
+    const c = Number(Math.min(max, Math.max(min, n)).toFixed(step < 1 ? 2 : 0));
     setDraft(String(c));
     if (c !== value) onCommit(c);
   };
@@ -100,6 +102,7 @@ function NumField({ value, onCommit, min, max, testId, title, width = "w-14" }: 
       type="number"
       min={min}
       max={max}
+      step={step}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
@@ -149,10 +152,12 @@ export interface SeasonalSettings {
   distinct: boolean;
   showN: number;
   rankBy: SeasonalRankBy;
+  /** Hide windows with |t-stat| below this; 0 = show all. */
+  minAbsT: number;
 }
 
 export const SEASONAL_SETTINGS_DEFAULTS: SeasonalSettings = {
-  grid: "semimonth", minDays: 30, maxDays: 180, steps: 3, minYears: 5, distinct: true, showN: 5, rankBy: "t",
+  grid: "semimonth", minDays: 30, maxDays: 180, steps: 3, minYears: 5, distinct: true, showN: 5, rankBy: "t", minAbsT: 2,
 };
 
 export const RANK_OPTIONS: { key: SeasonalRankBy; label: string; title: string }[] = [
@@ -177,7 +182,7 @@ export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }:
   const durations = seasonalDurations(s.minDays, s.maxDays, s.steps);
   const total = starts * durations.length;
   const gridLabel = SEASONAL_GRIDS.find((g) => g.key === s.grid)?.label ?? s.grid;
-  const summary = `${gridLabel} starts × ${durations.length} length${durations.length === 1 ? "" : "s"} (${s.minDays}–${s.maxDays}d) = ${total.toLocaleString()} windows/name · ≥${s.minYears} yrs${s.distinct ? " · distinct" : ""} · top ${s.showN} by ${RANK_OPTIONS.find((r) => r.key === s.rankBy)?.label}`;
+  const summary = `${gridLabel} starts × ${durations.length} length${durations.length === 1 ? "" : "s"} (${s.minDays}–${s.maxDays}d) = ${total.toLocaleString()} windows/name · ≥${s.minYears} yrs${s.distinct ? " · distinct" : ""}${s.minAbsT > 0 ? ` · |t| ≥ ${s.minAbsT}` : ""} · top ${s.showN} by ${RANK_OPTIONS.find((r) => r.key === s.rankBy)?.label}`;
   const isDefault = (Object.keys(SEASONAL_SETTINGS_DEFAULTS) as (keyof SeasonalSettings)[]).every((k) => s[k] === SEASONAL_SETTINGS_DEFAULTS[k]);
   return (
     <div data-testid="seasonal-settings">
@@ -231,9 +236,15 @@ export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }:
               <span className="text-[11px] text-muted-foreground">per name, ranked by</span>
               <Seg value={s.rankBy} options={RANK_OPTIONS} onChange={(rankBy) => set({ rankBy })} testIdPrefix="seasonal-rank" />
             </Field>
+            <Field
+              label="Min |t|"
+              title="Hide weak windows: |t-stat| below this is dropped from every table, the Upcoming panel, the CSV and new alerts. t = average ÷ its standard error; 2 is the usual bar, 2.5–3 when testing hundreds of windows. 0 shows everything."
+            >
+              <NumField value={s.minAbsT} min={0} max={10} step={0.1} onCommit={(minAbsT) => set({ minAbsT })} testId="seasonal-min-abs-t" width="w-14" />
+            </Field>
             <span className="text-[10px] text-muted-foreground" data-testid="seasonal-candidate-summary">
               Testing {starts} start dates × {durations.length} length{durations.length === 1 ? "" : "s"} ({durations.join(", ")}d) = <span className="text-foreground font-medium">{total.toLocaleString()}</span> windows per name.
-              {" "}Filters on Win %, Avg, Med, N, t-stat, days and month (funnels in each table) pick from the {pool} strongest per side.
+              {" "}{s.minAbsT > 0 ? `Windows with |t| < ${s.minAbsT} are hidden; ` : ""}filters on Win %, Avg, Med, N, t-stat, days and month (funnels in each table) pick from the {pool} strongest per side.
             </span>
           </div>
           {total > 300 && (
@@ -273,8 +284,11 @@ function WinCell({ value }: { value: number }) {
 const FLAT_RENDER_CAP = 2000;
 
 export function WindowsSection({
-  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize,
+  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0,
 }: {
+  /** Min |t-stat| (0 = off) — only for the "hidden" badge / empty message;
+   *  the cut itself happens in visibleSeasonalRows. */
+  minAbsT?: number;
   side: SeasonalSide;
   /** Ticker-filtered rows, each side cut to its visible windows. */
   rows: SeasonalPatternRow[];
@@ -307,6 +321,7 @@ export function WindowsSection({
 
   const withWindows = useMemo(() => rows.filter((r) => r[sideKey].length > 0), [rows, sideKey]);
   const windowCount = useMemo(() => withWindows.reduce((s, r) => s + r[sideKey].length, 0), [withWindows, sideKey]);
+  const weakHidden = useMemo(() => (minAbsT > 0 ? pool.filter((w) => Math.abs(w.tStat) < minAbsT).length : 0), [pool, minAbsT]);
 
   // Numbers: bullish strongest = biggest; bearish avg / med / t strongest = most
   // negative. Text ascending.
@@ -433,6 +448,11 @@ export function WindowsSection({
             <Badge tone={side}>{withWindows.length} names</Badge>
             <Badge>{windowCount} windows</Badge>
             {cfWin.active.length > 0 && <Badge tone="amber">{cfWin.active.length} filter{cfWin.active.length === 1 ? "" : "s"}</Badge>}
+            {weakHidden > 0 && (
+              <span data-testid={`seasonal-${side}-weak-hidden`}>
+                <Badge title={`${weakHidden} pooled windows have |t-stat| below ${minAbsT} and are hidden (Scan settings › Min |t|; 0 shows them)`}>{weakHidden} weak hidden · |t| &lt; {minAbsT}</Badge>
+              </span>
+            )}
           </>
         }
         subtitle={bull ? "average return > 0 · Win % = years up" : "average return < 0 · Win % = years down"}
@@ -502,7 +522,7 @@ export function WindowsSection({
                   <td colSpan={10} className="text-center py-6 text-[11px] text-muted-foreground">
                     {pool.length === 0
                       ? `No ${bull ? "bullish" : "bearish"} windows with at least the minimum years of data.`
-                      : `No ${bull ? "bullish" : "bearish"} window passes the filters (searched the ${poolSize} strongest per name).`}
+                      : `No ${bull ? "bullish" : "bearish"} window passes the filters${minAbsT > 0 ? ` and |t| ≥ ${minAbsT}` : ""} (searched the ${poolSize} strongest per name).`}
                   </td>
                 </tr>
               )}

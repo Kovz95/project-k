@@ -1162,8 +1162,8 @@ export default function PerfFamily() {
   // Seasonal Patterns: what every section, the Upcoming panel and the CSV show —
   // ticker-filtered rows, each side cut to its filtered / ranked / top-N windows.
   const seasonalView = useMemo<SeasonalView>(
-    () => ({ showN: seasonal.showN, rankBy: seasonal.rankBy, bullFilters: cfBull.filters, bearFilters: cfBear.filters }),
-    [seasonal.showN, seasonal.rankBy, cfBull.filters, cfBear.filters],
+    () => ({ showN: seasonal.showN, rankBy: seasonal.rankBy, minAbsT: seasonal.minAbsT, bullFilters: cfBull.filters, bearFilters: cfBear.filters }),
+    [seasonal.showN, seasonal.rankBy, seasonal.minAbsT, cfBull.filters, cfBear.filters],
   );
   const seasonalVisible = useMemo(
     () => (viewMode === "seasonal-patterns" ? visibleSeasonalRows(displayRows as SeasonalPatternRow[], seasonalView) : []),
@@ -1664,8 +1664,8 @@ export default function PerfFamily() {
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
               <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} />
-              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} />
-              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} />
+              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} />
+              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} />
               {displayRows.length === 0 && !isLoading && (
                 <div className="text-center py-8 text-muted-foreground text-xs">
                   {baseRows.length > 0 ? "No names match the ticker filters." : "No tickers match the current filters"}

@@ -40,6 +40,9 @@ export type SeasonalSide = "bull" | "bear";
 export interface SeasonalView {
   showN: number;
   rankBy: SeasonalRankBy;
+  /** Hide windows with |t-stat| below this (0 / undefined = off; alerts saved
+   *  before it existed carry none, so they keep their behaviour). */
+  minAbsT?: number;
   bullFilters?: ColumnFilterState | null;
   bearFilters?: ColumnFilterState | null;
 }
@@ -80,7 +83,9 @@ export function seasonalStrength(w: SeasonalWindow, side: SeasonalSide, rankBy: 
 }
 
 export function visibleWindows(pool: SeasonalWindow[] | undefined, side: SeasonalSide, view: SeasonalView): SeasonalWindow[] {
-  const filtered = applyColumnFilterState(pool ?? [], SEASONAL_WINDOW_COLUMNS, side === "bull" ? view.bullFilters : view.bearFilters);
+  const minT = view.minAbsT && view.minAbsT > 0 ? view.minAbsT : 0;
+  const strong = minT ? (pool ?? []).filter((w) => Math.abs(w.tStat) >= minT) : pool ?? [];
+  const filtered = applyColumnFilterState(strong, SEASONAL_WINDOW_COLUMNS, side === "bull" ? view.bullFilters : view.bearFilters);
   return filtered
     .slice()
     .sort((a, b) => seasonalStrength(b, side, view.rankBy) - seasonalStrength(a, side, view.rankBy) || seasonalStrength(b, side, "t") - seasonalStrength(a, side, "t"))
