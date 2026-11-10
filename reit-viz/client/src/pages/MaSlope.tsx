@@ -37,6 +37,7 @@ import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { PagePresets } from "@/components/PagePresets";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -1327,10 +1328,12 @@ export default function MaSlope() {
                     <Fragment key={r.ticker}>
                       <tr className={`border-b border-border/40 hover:bg-muted/30 cursor-pointer ${r.fresh ? "bg-amber-500/5" : ""}`}
                         onClick={() => setExpandedRow(expanded ? null : r.ticker)}>
-                        <td className="py-1 px-2 font-semibold">
+                        <td className="py-1 px-2 font-semibold whitespace-nowrap">
                           <span className="inline-flex items-center gap-1">
                             {expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                             {r.ticker}
+                            <OpenInChartsButton ticker={r.ticker} source="MA Slope" className="ml-1"
+                              testId={`ma-slope-open-charts-${r.ticker}`} />
                             {r.fresh && <Flame className="w-3 h-3 text-amber-400" />}
                           </span>
                         </td>

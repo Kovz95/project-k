@@ -35,6 +35,7 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { usePersistedState } from "@/lib/persistedState";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -1125,6 +1126,8 @@ function PairRow({ p, stats, bucketName }: {
             onClick={() => navigateToPairs(p.a.ticker.toUpperCase(), p.b.ticker.toUpperCase())} title={`${p.a.name}  vs  ${p.b.name} — open in Pairs`}>
             <td className="px-2 py-1 font-bold whitespace-nowrap">
               {p.a.display} <span className="text-muted-foreground font-normal">/</span> {p.b.display}
+              <OpenInChartsButton ticker={`${p.a.ticker.toUpperCase()}/${p.b.ticker.toUpperCase()}`} source="Liquidity Capacity" className="ml-1.5"
+                testId={`liqcap-open-charts-${p.a.ticker}/${p.b.ticker}`} />
               {st?.stale && (
                 <span className="ml-1.5 px-1 rounded text-[9px] font-normal bg-amber-500/15 text-amber-400 border border-amber-500/40"
                   title={`A leg stopped trading — bars end ${st.asOf} (delisting or corporate action, e.g. a merger close). Corr/z are as of that date.`}

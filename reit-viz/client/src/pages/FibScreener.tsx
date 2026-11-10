@@ -14,6 +14,7 @@ import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -679,12 +680,13 @@ export default function FibScreener() {
                             {isOpen ? "▾" : "▸"}
                           </button>
                         </td>
-                        <td className="px-2 py-1 font-bold">
+                        <td className="px-2 py-1 font-bold whitespace-nowrap">
                           {isPair ? (
                             <button className="hover:underline text-left" onClick={() => setDetailRow(row)} title="Open pair detail with fib reference lines" data-testid={`fib-pair-open-${row.key}-${idx}`}>
                               {row.key}
                             </button>
                           ) : row.key}
+                          <OpenInChartsButton ticker={isPair ? `${row.pairA!.toUpperCase()}/${row.pairB!.toUpperCase()}` : row.ticker.toUpperCase()} source="Fibonacci Analysis" testId={`fib-open-charts-${row.key}`} className="ml-1.5" />
                         </td>
                         <td className="px-2 py-1 whitespace-nowrap" title={`High ${row.swingHigh.toFixed(2)} on ${row.swingHighDate} · Low ${row.swingLow.toFixed(2)} on ${row.swingLowDate}`}>
                           {row.swingDirection === "up"

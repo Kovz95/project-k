@@ -22,6 +22,7 @@ import { SkippedNames } from "@/components/SkippedNames";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { smaSeries } from "@/lib/maEngine";
 import {
   TREND_FRAMES, TREND_TEMPLATE_DEFAULTS, toFrameBars,
@@ -337,6 +338,8 @@ export default function TrendTemplate() {
                         onClick={() => setOpenKey(open ? null : r.key)} data-testid={`tt-row-${r.key}`}>
                         <td className="px-1.5 py-1 font-mono font-semibold whitespace-nowrap">
                           <span className="text-muted-foreground text-[9px] mr-1">{open ? "▾" : "▸"}</span>{r.ticker}
+                          <OpenInChartsButton ticker={r.ticker} source="Trend Template" className="ml-1.5"
+                            testId={`tt-open-charts-${r.ticker}`} />
                         </td>
                         <td className="px-1.5 py-1 text-muted-foreground truncate max-w-[200px]" title={r.name}>{r.name}</td>
                         <td className="px-1.5 py-1 text-center"><PassBadge n={r.grade.passCount} graded={r.grade.graded} /></td>

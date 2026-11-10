@@ -65,6 +65,7 @@ import {
   type SweepLibrary,
 } from "@/lib/universalScreenerCache";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import DateInput from "@/components/DateInput";
 import { universalChartConfig } from "@/lib/universalChartHandoff";
@@ -839,6 +840,13 @@ export default function UniversalScreener() {
     });
   };
 
+  // Plain "open in Charts" symbol (same pair form as openOnChart).
+  const chartSymbolOf = (r: QualifiedSetup): string | null => {
+    if (r.mode !== "pair") return r.subject;
+    const legs = splitPairSymbol(r.subject);
+    return legs ? `${legs[0]}/${legs[1]}` : null;
+  };
+
   const busy = isRunning || isRefreshing;
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -1342,6 +1350,7 @@ export default function UniversalScreener() {
                         <span className="inline-flex items-center gap-1">
                           {expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                           {r.subject}
+                          <OpenInChartsButton ticker={chartSymbolOf(r)} source="Universal Screener" testId={`uhs-open-charts-${r.subject}`} className="ml-0.5" />
                           {r.subject.split("/").some((leg) => priceOnly.has(leg)) && <PriceOnlyBadge />}
                           {r.subject.split("/").map((leg) => (
                             <Fragment key={leg}>

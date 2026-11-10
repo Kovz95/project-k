@@ -45,6 +45,7 @@ const pdsMetricLabel = (m: string) => PDS_LABELS[m] ?? m;
 const PDS_VAL_COMMON = [{ category: "Common", metrics: VALUATION_METRICS.map((m) => m.id) }];
 const PDS_GROWTH_COMMON = [{ category: "Common", metrics: GROWTH_METRICS.map((m) => m.id) }];
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 
 function verdictScore(verdict: string): number {
   if (verdict === "Attractive") return 2;
@@ -463,7 +464,10 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
             <tbody>
               {filteredResults.map(row => (
                 <tr key={row.ticker} className="border-b border-border/30 hover:bg-white/5" data-testid={`pd-row-${row.ticker}`} data-verdict={row.verdict}>
-                  <td className="px-2 py-1 font-semibold text-foreground">{row.ticker}</td>
+                  <td className="px-2 py-1 font-semibold text-foreground whitespace-nowrap">
+                    {row.ticker}
+                    <OpenInChartsButton ticker={row.ticker} source="Valuation Screener · Premium ÷ Discount" testId={`pd-open-charts-${row.ticker}`} className="ml-1.5" />
+                  </td>
                   <td className="px-2 py-1 text-foreground/70 truncate max-w-[180px]">{row.name}</td>
                   <td className="px-2 py-1 text-foreground/60 truncate max-w-[160px]">{row.peerClass}</td>
                   <td className="px-2 py-1"><VerdictBadge verdict={row.verdict} /></td>

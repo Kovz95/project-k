@@ -27,6 +27,7 @@ import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { DATE_PRESETS } from "@/lib/datePresets";
 import { computeMa } from "@/lib/computeMa";
 import { D as DEFAULT_SR_CONFIG, d as detectSRLevels } from "@/components/SupportResistance";
@@ -1808,7 +1809,10 @@ export default function LevelsAndTrendlines() {
                           <SpacerRow height={w.padTop} colSpan={13} />
                           {rows.slice(w.start, w.end).map((row, k) => { const idx = w.start + k; return (
                             <tr key={`${row.ticker}-${row.kind}-${idx}`} className="border-t border-border hover:bg-card/40" data-testid={`cs-row-${row.ticker}-${slug}-${idx}`}>
-                              <td className="px-2 py-1 font-bold">{row.ticker}</td>
+                              <td className="px-2 py-1 font-bold whitespace-nowrap">
+                                {row.ticker}
+                                <OpenInChartsButton ticker={row.pairA && row.pairB ? `${row.pairA.toUpperCase()}/${row.pairB.toUpperCase()}` : row.ticker} source="Levels & Trendlines" testId={`lt-open-charts-${row.ticker}`} className="ml-1.5" />
+                              </td>
                               <td className="px-2 py-1">{row.subtype}</td>
                               <td className="px-2 py-1" data-testid={`cs-status-${row.ticker}-${slug}-${idx}`}>
                                 <span className={row.status === "broke" ? "font-bold" : row.status === "failed" ? "text-amber-400" : "text-muted-foreground"}>{STATUS_LABEL[row.status]}</span>

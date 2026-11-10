@@ -6,7 +6,8 @@
 // Phase 3 adds the positioned pop-out launcher.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listedBaskets } from "@/lib/autoBaskets";
-import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw, X, BookmarkPlus } from "lucide-react";
+import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw, X, BookmarkPlus, ChevronRight, ChevronDown } from "lucide-react";
+import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import WallLauncher from "@/components/wall/WallLauncher";
 import { cloneIndicators, loadIndicatorSets, INDICATOR_SETS_KEY, type IndicatorSet } from "@/components/IndicatorsPanel";
@@ -58,6 +59,14 @@ export default function Walls() {
   }, []);
   useWorkspaceTab("walls-index", serializeWallsIndex, restoreWallsIndex);
 
+  // Name lists under hand-picked walls start collapsed (keeps the page
+  // short); the stored keys are the walls whose list is OPEN.
+  const openLists = useCollapsedGroups("reit-viz:walls-open-name-lists");
+  const listWallIds = walls
+    .filter((w) => w.source.kind === "list" || (w.source.kind === "pairs" && !w.source.basketId))
+    .map((w) => w.id);
+  const allListsOpen = openLists.allCollapsed(listWallIds);
+
   const addWall = () => {
     const now = Date.now();
     upsertWall({
@@ -79,6 +88,12 @@ export default function Walls() {
           One definition → N pages of tiles. Every page is a URL: open it as a tab or drag it to a monitor. Page links add <span className="font-mono">?kiosk=1</span> (chrome-less).
         </span>
         <span className="flex-1" />
+        {listWallIds.length > 0 && (
+          <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={() => openLists.toggleAll(listWallIds)} title="Show or hide the name list under every hand-picked wall" data-testid="walls-toggle-all-lists">
+            {allListsOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+            {allListsOpen ? "Hide all names" : "Show all names"}
+          </Button>
+        )}
         <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={addWall} data-testid="walls-add">
           <Plus className="w-3 h-3" /> New wall
         </Button>
@@ -89,7 +104,8 @@ export default function Walls() {
       <OtherModeToggle count={walls.filter((w) => foreignModeLabel(w.dataMode)).length} />
       {walls.filter((w) => modeFilter.keep(w.dataMode)).map((w) => (
         <WallCard key={w.id} wall={w} metas={metas} baskets={userBaskets} templates={templates}
-          arrange={arrangeIds.includes(w.id)} onArrangeChange={(on) => setArrangeFor(w.id, on)} />
+          arrange={arrangeIds.includes(w.id)} onArrangeChange={(on) => setArrangeFor(w.id, on)}
+          namesOpen={openLists.isCollapsed(w.id)} onToggleNames={() => openLists.toggle(w.id)} />
       ))}
     </div>
   );
@@ -238,9 +254,11 @@ function WallGroupEditor({ wall, metas, tileCount, metric, onChange }: {
   );
 }
 
-function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
+function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange, open, onToggle }: {
   wall: Wall; tickers: string[]; metas: TickerMeta[]; baskets: { id: string; name: string; tickers: string[] }[];
   nameOf: Map<string, string>; onChange: (tickers: string[]) => void;
+  /** Name chips shown (collapsed by default to keep the page short). */
+  open: boolean; onToggle: () => void;
 }) {
   const [paste, setPaste] = useState<string | null>(null);
   const dragIdx = useRef<number | null>(null);
@@ -281,7 +299,17 @@ function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
           <option value="">+ add a basket's names…</option>
           {listedBaskets(baskets).map((b) => <option key={b.id} value={b.id}>{b.name} ({b.tickers.length})</option>)}
         </select>
-        <span className="text-[11px] text-muted-foreground" data-testid={`wall-list-count-${wall.id}`}>{tickers.length} name{tickers.length === 1 ? "" : "s"}</span>
+        <button
+          type="button"
+          className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          onClick={onToggle}
+          title={open ? "Hide the name list" : "Show the name list"}
+          aria-expanded={open}
+          data-testid={`wall-list-toggle-${wall.id}`}
+        >
+          {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+          <span data-testid={`wall-list-count-${wall.id}`}>{tickers.length} name{tickers.length === 1 ? "" : "s"}</span>
+        </button>
         <span className="flex-1" />
         <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={() => setPaste(paste === null ? tickers.join(" ") : null)} data-testid={`wall-list-paste-${wall.id}`}>{paste === null ? "Paste…" : "Close paste"}</Button>
         {tickers.length > 0 && (
@@ -300,7 +328,7 @@ function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
           <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { onChange([...new Set(paste.split(/[\s,]+/).filter(Boolean).map((t) => t.toUpperCase()))]); setPaste(null); }} data-testid={`wall-list-paste-apply-${wall.id}`}>Replace list</Button>
         </div>
       )}
-      {tickers.length === 0 ? (
+      {!open ? null : tickers.length === 0 ? (
         <div className="text-[11px] text-muted-foreground">No names yet — add some above.</div>
       ) : (
         <div className="flex flex-wrap gap-1" onDragLeave={() => setOverIdx(null)}>
@@ -324,7 +352,7 @@ function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
           ))}
         </div>
       )}
-      <div className="text-[10px] text-muted-foreground">Order here = order on the wall when sort is "source order". Drag chips to reorder.</div>
+      {open && <div className="text-[10px] text-muted-foreground">Order here = order on the wall when sort is "source order". Drag chips to reorder.</div>}
     </div>
   );
 }
@@ -351,9 +379,10 @@ function PairsSourceNote({ wall, pairCount, onRestore }: { wall: Wall; pairCount
   );
 }
 
-function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange }: {
+function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, namesOpen, onToggleNames }: {
   wall: Wall; metas: TickerMeta[]; templates: WallTemplate[]; baskets: { id: string; name: string; tickers: string[] }[];
   arrange: boolean; onArrangeChange: (on: boolean) => void;
+  namesOpen: boolean; onToggleNames: () => void;
 }) {
   const { tickers, pages } = useWallTickers(wall);
   const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
@@ -519,10 +548,10 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange }:
       </div>
       {wall.source.kind === "class" && <WallGroupEditor wall={wall} metas={metas} tileCount={tickers.length} metric={metric} onChange={(scope) => patch({ source: { kind: "class", scope }, slots: undefined })} />}
       {wall.source.kind === "list" && (
-        <WallListEditor wall={wall} tickers={wall.source.tickers} metas={metas} baskets={baskets} nameOf={nameOf} onChange={(t) => patch({ source: { kind: "list", tickers: t }, slots: undefined })} />
+        <WallListEditor wall={wall} tickers={wall.source.tickers} metas={metas} baskets={baskets} nameOf={nameOf} open={namesOpen} onToggle={onToggleNames} onChange={(t) => patch({ source: { kind: "list", tickers: t }, slots: undefined })} />
       )}
       {src.kind === "pairs" && !src.basketId && (
-        <WallListEditor wall={wall} tickers={src.legs} metas={metas} baskets={baskets} nameOf={nameOf} onChange={(t) => patch({ source: { ...src, legs: t }, slots: undefined })} />
+        <WallListEditor wall={wall} tickers={src.legs} metas={metas} baskets={baskets} nameOf={nameOf} open={namesOpen} onToggle={onToggleNames} onChange={(t) => patch({ source: { ...src, legs: t }, slots: undefined })} />
       )}
       {src.kind === "pairs" && <PairsSourceNote wall={wall} pairCount={tickers.length} onRestore={(k) => patch({ source: { ...src, excluded: (src.excluded ?? []).filter((x) => x !== k) }, slots: undefined })} />}
       <WallLauncher wall={wall} pages={pages} />

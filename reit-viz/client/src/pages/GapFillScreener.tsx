@@ -15,6 +15,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange, dateRangeAsOf } from "@/lib/datePresets";
 import DateInput from "@/components/DateInput";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
@@ -467,7 +468,10 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
                           data-testid={`gapfill-check-${row.ticker}-${idx}`}
                         />
                       </td>
-                      <td className="px-2 py-1 font-bold">{row.ticker}</td>
+                      <td className="px-2 py-1 font-bold whitespace-nowrap">
+                        {row.ticker}
+                        <OpenInChartsButton ticker={row.ticker.toUpperCase()} source={embedded ? "Gap Analysis · Open gaps" : "Gap Fill Screener"} testId={`gapfill-open-charts-${row.ticker}`} className="ml-1.5" />
+                      </td>
                       <td className="px-2 py-1">
                         <span className={row.direction === "up" ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}
                           title={row.direction === "up" ? "Gapped up — the unfilled zone sits below price" : "Gapped down — the unfilled zone sits above price"}>

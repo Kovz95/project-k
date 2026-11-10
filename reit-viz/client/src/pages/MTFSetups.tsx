@@ -49,6 +49,7 @@ import {
 import { Play, Loader2, Layers, LineChart, ChevronDown, ChevronRight, Flame } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -915,7 +916,10 @@ export default function MTFSetups() {
                         onClick={() => setExpandedKey(expanded ? null : r.key)}
                         data-testid={`mtf-row-${r.key}`}
                       >
-                        <td className="py-0.5 px-2 font-bold whitespace-nowrap">{r.symbol}</td>
+                        <td className="py-0.5 px-2 font-bold whitespace-nowrap">
+                          {r.symbol}
+                          <OpenInChartsButton ticker={r.symbol} source="MTF Setups" testId={`mtf-open-charts-${r.symbol}`} className="ml-1.5" />
+                        </td>
                         <td className="py-0.5 px-2">
                           <span className="inline-flex items-center gap-1">
                             {expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}

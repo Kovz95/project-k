@@ -45,6 +45,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, analyzeOneTicker, analyzeConsensus, getHorizonStats, compositeScore, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
 
 
@@ -74,7 +75,10 @@ function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; 
               return (
                 <tr key={row.ticker} onClick={() => onOpen(row.ticker)} className="hover:bg-accent/30 cursor-pointer border-t border-border/30">
                   <td className="py-0.5 pr-2 text-muted-foreground/60">{idx + 1}</td>
-                  <td className="py-0.5 pr-2 text-foreground font-semibold">{row.ticker}</td>
+                  <td className="py-0.5 pr-2 text-foreground font-semibold whitespace-nowrap">
+                    {row.ticker}
+                    <OpenInChartsButton ticker={row.ticker} source="Setups Screener" testId={`setups-top-${tone}-open-charts-${row.ticker}`} className="ml-1.5" />
+                  </td>
                   <td className={`text-right py-0.5 pr-2 ${retColor(row.composite)}`}>{Number.isFinite(row.composite ?? NaN) ? (row.composite! >= 0 ? "+" : "") + row.composite!.toFixed(2) : "—"}</td>
                   <td className={`text-right py-0.5 pr-2 ${retColor(h.med)}`}>{Number.isFinite(h.med ?? NaN) ? `${(h.med! >= 0 ? "+" : "")}${h.med!.toFixed(1)}%` : "—"}</td>
                   <td className="text-right py-0.5 pr-2 text-green-400">{Number.isFinite(h.hL ?? NaN) ? `${h.hL!.toFixed(0)}` : "—"}</td>
@@ -740,7 +744,7 @@ export default function SetupsScreener() {
                 return (
                   <tr key={row.ticker} onClick={() => row.status === "ok" && handleOpenTicker(row.ticker)} data-testid={`setups-row-${row.ticker}`} data-status={row.status}
                     className={`border-t border-border/40 ${row.status === "ok" ? "hover:bg-accent/30 cursor-pointer" : "opacity-60"}`}>
-                    <td className="text-foreground py-0.5 px-2 font-semibold whitespace-nowrap">{row.ticker}{priceOnly.has(row.ticker) && <> <PriceOnlyBadge /></>}</td>
+                    <td className="text-foreground py-0.5 px-2 font-semibold whitespace-nowrap">{row.ticker}<OpenInChartsButton ticker={row.ticker} source="Setups Screener" testId={`setups-open-charts-${row.ticker}`} className="ml-1.5" />{priceOnly.has(row.ticker) && <> <PriceOnlyBadge /></>}</td>
                     <td className={`text-right py-0.5 px-2 ${retColor(row.composite)}`}>{fmtNum(row.composite)}</td>
                     <td className={`text-right py-0.5 px-2 ${retColor(h.med)}`}>{fmtRet(h.med)}</td>
                     {!consensusMode && <td className={`text-right py-0.5 px-2 ${retColor(h.mean)}`}>{fmtRet(h.mean)}</td>}

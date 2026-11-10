@@ -32,6 +32,7 @@ import {
 
 import { analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, SCANNER_PAIR_ALERT, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertUniverseOfScope } from "@/lib/scopeResolve";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
@@ -446,7 +447,11 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { r
               <button type="button" className="hover:text-primary hover:underline" title="Open pair in Pairs" data-testid={`pairs-open-${t.tickerA}-${t.tickerB}`}
                 onClick={(e) => { e.stopPropagation(); navigateToPairs(t.tickerA.toUpperCase(), t.tickerB.toUpperCase(), undefined, asOf ? { anchorDate: asOf } : undefined); }}>{t.tickerA}</button>
             </td>
-            <td className="px-2 py-1 font-semibold text-foreground">{t.tickerB}</td>
+            <td className="px-2 py-1 font-semibold text-foreground whitespace-nowrap">
+              {t.tickerB}
+              <OpenInChartsButton ticker={`${t.tickerA.toUpperCase()}/${t.tickerB.toUpperCase()}`} source="Scanner" className="ml-1.5"
+                testId={`scanner-open-charts-${t.tickerA}/${t.tickerB}`} />
+            </td>
             <td className="px-2 py-1 text-right text-foreground/70">{isFinite(t.ratio) ? t.ratio.toFixed(4) : "—"}</td>
             <td className="px-2 py-1 text-foreground/80">
               {t.bestSignal ? pairSignalLabel(t.bestSignal) : "—"}

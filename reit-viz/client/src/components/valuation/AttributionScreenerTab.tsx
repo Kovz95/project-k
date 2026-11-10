@@ -37,6 +37,7 @@ import { AttrEngineClient } from "@/lib/attributionScreenClient";
 import { useRollAdjust, ROLL_ADJUST_HELP } from "@/lib/useRollAdjust";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
@@ -792,6 +793,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
                           <tr key={r.ticker} className="border-t border-border hover:bg-card/40" data-testid={`ascr-row-${r.ticker}`}>
                             <td className="px-1.5 py-1 font-bold whitespace-nowrap">
                               {r.ticker}
+                              <OpenInChartsButton ticker={r.ticker} source="Valuation Screener · Attribution" testId={`ascr-open-charts-${r.ticker}`} className="ml-1.5" />
                               {staleCutoff && r.date < staleCutoff && (
                                 <span className="ml-1 px-1 rounded text-[9px] font-normal bg-amber-500/20 text-amber-300 border border-amber-500/40"
                                   title={`Data ends ${r.date}; this row is as of that date`}>to {r.date}</span>
@@ -1216,10 +1218,13 @@ function StudyPanel(props: StudyPanelProps) {
                         const st = r.stats[measure]?.[hIdx];
                         return (
                           <tr key={r.key} className="border-t border-border hover:bg-card/40" data-testid={`ascr-bd-row-${r.key}`}>
-                            <td className="px-2 py-1 truncate max-w-[180px]" title={r.key}>
+                            <td className="px-2 py-1 truncate max-w-[180px] whitespace-nowrap" title={r.key}>
                               {breakdownTab === "ticker" ? (
-                                <button className={`font-bold hover:underline ${eventTicker === r.key ? "text-sky-300" : ""}`}
-                                  onClick={() => setEventTicker(eventTicker === r.key ? "" : r.key)} title="Filter the event list to this name">{r.key}</button>
+                                <>
+                                  <button className={`font-bold hover:underline ${eventTicker === r.key ? "text-sky-300" : ""}`}
+                                    onClick={() => setEventTicker(eventTicker === r.key ? "" : r.key)} title="Filter the event list to this name">{r.key}</button>
+                                  <OpenInChartsButton ticker={r.key} source="Valuation Screener · Attribution" testId={`ascr-bd-open-charts-${r.key}`} className="ml-1.5" />
+                                </>
                               ) : r.key}
                             </td>
                             <td className="px-2 py-1 text-right">{r.n}</td>
@@ -1272,7 +1277,10 @@ function StudyPanel(props: StudyPanelProps) {
                       {shownEvents.map((e, i) => (
                         <tr key={`${e.ticker}-${e.date}-${i}`} className="border-t border-border hover:bg-card/40">
                           <td className="px-2 py-1 whitespace-nowrap">{e.date}</td>
-                          <td className="px-2 py-1 font-bold" title={e.group}>{e.ticker}</td>
+                          <td className="px-2 py-1 font-bold whitespace-nowrap" title={e.group}>
+                            {e.ticker}
+                            <OpenInChartsButton ticker={e.ticker} source="Valuation Screener · Attribution" testId={`ascr-ev-open-charts-${e.ticker}`} className="ml-1.5" />
+                          </td>
                           <td className={`px-2 py-1 text-right ${sgnCls(e.tot)}`}>{fmtP(e.tot)}</td>
                           <td className={`px-2 py-1 text-right ${sgnCls(e.mult)}`}>{fmtP(e.mult)}</td>
                           <td className={`px-2 py-1 text-right ${sgnCls(e.est)}`}>{fmtP(e.est)}</td>

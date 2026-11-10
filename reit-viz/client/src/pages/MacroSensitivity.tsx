@@ -27,6 +27,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { createSweepPool } from "@/lib/sweepPool";
 import { LOOKBACKS, loadMacroSensInputs, loadMacroSensStock, type MacroSensRunMeta } from "@/lib/macroSensEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
   FREQ_ORDER,
   computeMacroSensitivity,
@@ -740,6 +741,8 @@ export default function MacroSensitivity() {
                     <tr key={r.ticker} className="border-t border-border hover:bg-card/40" data-testid={`msens-row-${r.ticker}`}>
                       <td className="px-2 py-1 font-bold whitespace-nowrap" title={r.name}>
                         {r.ticker}
+                        <OpenInChartsButton ticker={r.ticker} source="Macro Sensitivity" className="ml-1.5"
+                          testId={`msens-open-charts-${r.ticker}`} />
                         {staleCutoff && r.end < staleCutoff && (
                           <span className="ml-1 px-1 rounded text-[9px] font-normal bg-amber-500/20 text-amber-300 border border-amber-500/40"
                             title={`Price data ends ${r.end}; every value on this row (including "now") is as of that date`}

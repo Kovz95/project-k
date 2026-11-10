@@ -10,6 +10,7 @@ import {
   BAR_UNIT, type GapEvent, type GapFreq, type GapSizeUnit, type NameMeta, type NameRow, type RateCell,
 } from "@/lib/gapAnalysis";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
@@ -371,7 +372,7 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
               const idx = w.start + k;
               return (
                 <tr key={`${e.sym}|${e.key}|${e.dir}`} className="border-t border-border hover:bg-card/40" data-testid={`gapan-log-row-${idx}`}>
-                  <td className="px-2 py-0.5 font-bold">{e.sym}</td>
+                  <td className="px-2 py-0.5 font-bold whitespace-nowrap">{e.sym}<OpenInChartsButton ticker={e.sym} source="Gap Analysis" className="ml-1.5" testId={`gapan-log-open-charts-${idx}`} /></td>
                   <td className="px-2 py-0.5 whitespace-nowrap">{e.key}{e.exDiv && <span className="ml-1 text-[9px] text-amber-400" title="Ex-dividend between these bars">ex-div</span>}</td>
                   <td className={`px-2 py-0.5 ${e.dir === "up" ? "text-emerald-400" : "text-rose-400"}`}>{e.dir === "up" ? "▲" : "▼"}</td>
                   <td className="px-2 py-0.5 text-right">{e.sizePct.toFixed(2)}</td>
@@ -442,7 +443,7 @@ export function ByNameView({ events, freq, horizons, metas, onPick }: ViewProps 
             <SpacerRow height={w.padTop} colSpan={COLS} />
             {rows.slice(w.start, w.end).map((r, k) => (
               <tr key={r.sym} className="border-t border-border hover:bg-card/40" data-testid={`gapan-name-row-${w.start + k}`}>
-                <td className="px-2 py-0.5"><button className="font-bold text-cyan-300 hover:underline" onClick={() => onPick(r.sym)} data-testid={`gapan-name-pick-${w.start + k}`}>{r.sym}</button></td>
+                <td className="px-2 py-0.5 whitespace-nowrap"><button className="font-bold text-cyan-300 hover:underline" onClick={() => onPick(r.sym)} data-testid={`gapan-name-pick-${w.start + k}`}>{r.sym}</button><OpenInChartsButton ticker={r.sym} source="Gap Analysis" className="ml-1.5" testId={`gapan-name-open-charts-${w.start + k}`} /></td>
                 <td className="px-2 py-0.5 truncate max-w-[180px]">{r.name}</td>
                 <td className="px-2 py-0.5 text-right">{r.n}</td>
                 <td className="px-2 py-0.5 text-right">{r.up}</td>

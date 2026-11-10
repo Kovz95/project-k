@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { yieldMain } from "@/lib/yieldMain";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
@@ -467,6 +468,20 @@ export default function PatternScreener() {
     const filteredHitsCount = filteredHits.length;
     return { ok, err, sk, totalHits, filteredHits: filteredHitsCount };
   }, [rows, filteredHits]);
+
+  // Plain chart symbol for the "open in Charts" icon: basket display keys
+  // (BASKET:<name>) resolve to BASKET:<id>; pairs stay "A/B" (same as
+  // handleChartNavigate's research-view ticker).
+  const chartSymbolOf = (ticker: string): string => {
+    const toId = (t: string) => {
+      if (!/^BASKET:/i.test(t)) return t;
+      const token = t.slice("BASKET:".length);
+      const b = baskets.find((x: any) => x.id === token) ?? baskets.find((x: any) => x.name === token);
+      return b ? `BASKET:${b.id}` : t;
+    };
+    const legs = ticker.includes("/") ? splitPairSymbol(ticker) : null;
+    return legs ? `${toId(legs[0])}/${toId(legs[1])}` : toId(ticker);
+  };
 
   const handleChartNavigate = (ticker: string, hit?: ScreenerHit) => {
     // Pair rows plot the A/B ratio (research view); its pane anchors on leg A,
@@ -968,7 +983,10 @@ export default function PatternScreener() {
                       key={`${hit.ticker}-${hit.kind}-${hit.type}-${hit.startTime}-${idx}`}
                       className="border-t border-border/50 hover:bg-muted/30"
                     >
-                      <td className="px-2 py-1.5 font-mono text-amber-300">{hit.scope}</td>
+                      <td className="px-2 py-1.5 font-mono text-amber-300 whitespace-nowrap">
+                        {hit.scope}
+                        <OpenInChartsButton ticker={chartSymbolOf(hit.ticker)} source="Pattern Screener" testId={`pattern-open-charts-${hit.ticker}`} className="ml-1.5" />
+                      </td>
                       <td className="px-2 py-1.5">
                         <Badge variant="outline" className="text-[9px] px-1 py-0">
                           {hit.kind === "pattern" ? "Pattern" : "Channel"}
