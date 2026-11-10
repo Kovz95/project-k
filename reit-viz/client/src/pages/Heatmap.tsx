@@ -67,6 +67,7 @@ import { fixedNoNegZero } from "@/lib/dataService";
 
 import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_TABLE_NAMES, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows } from "@/lib/heatmapEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { REPORTED_KPI_COLUMNS } from "@/lib/reportedTemplates";
 
 // Built-in template: the headline reported KPIs as columns (every covered
@@ -735,6 +736,7 @@ export default function Heatmap() {
     <tr key={r.ticker} className="hover:bg-accent/30 transition-colors" data-testid={`heatmap-row-${r.ticker}`} data-conv={r.conviction ?? ""}>
       <td className={`px-2 py-1 font-mono font-bold text-[11px] whitespace-nowrap sticky left-0 bg-background z-10 ${manualTickers.has(r.ticker) ? "text-amber-300 border-l-2 border-amber-400/70" : "text-primary"}`}>
         {manualTickers.has(r.ticker) ? "★ " : ""}{r.ticker}
+        <OpenInChartsButton ticker={r.ticker} source="Heatmap" className="ml-1" testId={`heatmap-open-charts-${r.ticker}`} />
       </td>
       <td className="px-2 py-1 text-[10px] text-muted-foreground truncate max-w-[140px] sticky left-[60px] bg-background z-10">
         {r.name}
@@ -1183,6 +1185,7 @@ export default function Heatmap() {
                   <tr key={row.ticker} className="hover:bg-accent/20" data-testid={`heatmap-matrix-row-${row.ticker}`}>
                     <td className="px-1.5 py-1 font-mono font-bold text-primary text-[10px] whitespace-nowrap sticky left-0 z-10 bg-background">
                       {row.ticker}
+                      <OpenInChartsButton ticker={row.ticker} source="Heatmap · Pair matrix" className="ml-1" testId={`heatmap-matrix-open-charts-${row.ticker}`} />
                     </td>
                     {row.cells.map(cell => (
                       <td
