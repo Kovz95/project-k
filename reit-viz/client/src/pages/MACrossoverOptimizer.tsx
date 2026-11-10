@@ -5,6 +5,8 @@ import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { usePersistedState } from "@/lib/persistedState";
+import { rankMaPairs, type MaPairRanking, type MaPairRankRow } from "@/lib/maPairRanking";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useRunResultsState, slimOptimizerRows, slimGridRows } from "@/lib/runResultsState";
 import { useBaskets } from "@/lib/useBaskets";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -418,6 +420,17 @@ export default function MACrossoverOptimizer() {
   const timeframeMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<any>("ma:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as any[]);
+  // Universe-wide ranking of every MA config (lib/maPairRanking). Computed
+  // from the LIVE run at completion (persisted rows keep only each name's top
+  // configs) and stored on its own so it survives a reload.
+  const RANK_KEY = "ma:pairRanking";
+  const [pairRanking, setPairRankingState] = useState<MaPairRanking | null>(() => {
+    try { const raw = localStorage.getItem(RANK_KEY); return raw ? (JSON.parse(raw) as MaPairRanking) : null; } catch { return null; }
+  });
+  const setPairRanking = useCallback((r: MaPairRanking | null) => {
+    setPairRankingState(r);
+    try { if (r) localStorage.setItem(RANK_KEY, JSON.stringify(r)); else localStorage.removeItem(RANK_KEY); } catch { /* quota */ }
+  }, []);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [expandedHits, setExpandedHits] = useState<Set<string>>(new Set());
   const toggleHits = useCallback((key: string) => {
@@ -543,6 +556,7 @@ export default function MACrossoverOptimizer() {
     gridRunRef.current = false;
     setRunning(true);
     setResults([]);
+    setPairRanking(null);
     abortRef.current = false;
     const scopeTypes = optimizerMaScope === "all" ? [...MA_TYPES] : [optimizerMaScope];
     const dates = await getDates();
@@ -592,7 +606,11 @@ export default function MACrossoverOptimizer() {
     sweepPool.terminate();
 
     flush();
-    persistResults(slots.filter(Boolean) as any);
+    const finalRows = slots.filter(Boolean) as any[];
+    if (finalRows.length >= 2) {
+      try { setPairRanking(rankMaPairs(finalRows, findSideCategory, { signalType, keep: 300 })); } catch { /* ranking is optional */ }
+    }
+    persistResults(finalRows as any);
     setRunning(false);
   }, [
     tickers, selectedTicker, pairTickerA, pairTickerB, mode, signalType, maType, targetReturn,
@@ -1549,6 +1567,26 @@ export default function MACrossoverOptimizer() {
     if (plottableTicker(tr.ticker)) setSelectedTicker(tr.ticker);
     setScreenCfg({ label: data.cfg.configLabel, config: c, side, signalType: c.signalType ?? signalType });
     setFiringFilter("fresh");
+  };
+
+  // No stored ranking (run from before the ranking existed): rank the restored
+  // rows, flagged — they keep only each name's top configs.
+  const rankingView = useMemo((): { ranking: MaPairRanking; note?: string } | null => {
+    // The ranking is stored on its own, so it still shows when the run rows
+    // didn't come back (e.g. a workspace restore of an empty snapshot).
+    if (results.length < 2) return pairRanking && !running ? { ranking: pairRanking } : null;
+    if (pairRanking && pairRanking.nNames === results.length) return { ranking: pairRanking };
+    if (running) return null;
+    try {
+      return {
+        ranking: rankMaPairs(results, findSideCategory, { signalType, keep: 300 }),
+        note: "from the saved run (each name's top 24 configs only): re-run for the full ranking",
+      };
+    } catch { return null; }
+  }, [results, pairRanking, running, signalType]);
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const tr = results.find((x: any) => String(x.ticker) === r.topTicker) ?? results[0];
+    if (tr) screenFromRow(tr, { cfg: { configLabel: r.label, config: r.config } }, r.side);
   };
 
   const screenRows = useMemo(() => {
@@ -2597,8 +2635,12 @@ export default function MACrossoverOptimizer() {
               </div>
             )}
 
+            {results.length === 0 && rankingView && (
+              <MaPairRankingPanel ranking={rankingView.ranking} note="last run's ranking (its result rows aren't loaded, so Screen is off)" />
+            )}
             {results.length > 0 && (
               <div>
+                {rankingView && <MaPairRankingPanel ranking={rankingView.ranking} note={rankingView.note} onScreen={screenFromRanking} />}
                 {screenCfg && (
                   <div className="border border-amber-500/30 rounded p-2 mb-3 bg-amber-500/5" data-testid="ma-screen-panel">
                     <div className="flex items-center gap-2 flex-wrap mb-1">

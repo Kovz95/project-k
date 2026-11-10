@@ -1,0 +1,150 @@
+// MA Crossover › "Universe ranking": every MA config of the last universe run
+// ranked across ALL names (lib/maPairRanking), long and short separately —
+// which pair of moving averages works best broadly, not just per ticker.
+import { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Filter } from "lucide-react";
+import { RANK_HORIZONS, type MaPairRanking, type MaPairRankRow, type RankSide } from "@/lib/maPairRanking";
+
+type SortKey = "avgScore" | "medianScore" | "names" | "signals" | "ret" | "hit" | "bestFor" | "label";
+
+const pct = (v: number) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : "—");
+
+export function MaPairRankingPanel({ ranking, onScreen, note }: {
+  ranking: MaPairRanking;
+  /** Screen this config's current signal across the run (the page's screen
+   *  panel). Omitted when the run's rows aren't loaded. */
+  onScreen?: (row: MaPairRankRow) => void;
+  note?: string;
+}) {
+  const [open, setOpen] = useState(true);
+  const [side, setSide] = useState<RankSide>("long");
+  const [horizon, setHorizon] = useState<(typeof RANK_HORIZONS)[number]>("3M");
+  const [minNames, setMinNames] = useState(() => Math.max(2, Math.round(ranking.nNames * 0.25)));
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "avgScore", dir: -1 });
+  const [shown, setShown] = useState(25);
+
+  const rows = useMemo(() => {
+    const val = (r: MaPairRankRow): number | string => {
+      switch (sort.key) {
+        case "ret": return side === "long" ? r.avgReturn[horizon] : -r.avgReturn[horizon];
+        case "hit": return r.hitRate[horizon];
+        case "label": return r.label;
+        default: return r[sort.key];
+      }
+    };
+    return ranking[side]
+      .filter((r) => r.names >= minNames)
+      .sort((a, b) => {
+        const x = val(a), y = val(b);
+        if (typeof x === "string" || typeof y === "string") return String(x).localeCompare(String(y)) * sort.dir;
+        const nx = Number.isFinite(x) ? x : -Infinity, ny = Number.isFinite(y) ? y : -Infinity;
+        return (nx - ny) * sort.dir;
+      });
+  }, [ranking, side, horizon, minNames, sort]);
+
+  const th = (key: SortKey, label: string, title: string, align: "left" | "right" = "right") => (
+    <th
+      className={`px-2 py-1 font-medium cursor-pointer select-none hover:text-foreground ${align === "left" ? "text-left" : "text-right"}`}
+      title={title}
+      onClick={() => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === "label" ? 1 : -1 }))}
+      data-testid={`ma-rank-sort-${key}`}
+    >
+      {label}{sort.key === key ? (sort.dir === -1 ? " ▼" : " ▲") : ""}
+    </th>
+  );
+  const goodRet = (r: MaPairRankRow) => (side === "long" ? r.avgReturn[horizon] > 0 : r.avgReturn[horizon] < 0);
+
+  return (
+    <div className="border border-border rounded mb-3" data-testid="ma-rank-panel">
+      <button
+        type="button"
+        className="w-full flex items-center gap-2 px-2 py-1.5 text-left hover:bg-accent/30"
+        onClick={() => setOpen((o) => !o)}
+        data-testid="ma-rank-toggle"
+      >
+        {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+        <span className="text-[11px] font-mono font-bold">Universe ranking</span>
+        <span className="text-[10px] font-mono text-muted-foreground">
+          every MA config of the last run, scored across all {ranking.nNames} names: which pair works best broadly
+        </span>
+      </button>
+      {open && (
+        <div className="px-2 pb-2 space-y-1.5">
+          <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono">
+            <span className="inline-flex rounded border border-border overflow-hidden">
+              {(["long", "short"] as RankSide[]).map((s) => (
+                <button key={s} type="button" onClick={() => setSide(s)}
+                  className={`px-2 py-0.5 ${side === s ? (s === "long" ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300") : "text-muted-foreground hover:text-foreground"}`}
+                  data-testid={`ma-rank-side-${s}`}>{s === "long" ? "Long signals" : "Short signals"}</button>
+              ))}
+            </span>
+            <span className="text-muted-foreground">horizon</span>
+            <span className="inline-flex rounded border border-border overflow-hidden">
+              {RANK_HORIZONS.map((h) => (
+                <button key={h} type="button" onClick={() => setHorizon(h)}
+                  className={`px-1.5 py-0.5 ${horizon === h ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                  data-testid={`ma-rank-h-${h}`}>{h}</button>
+              ))}
+            </span>
+            <label className="flex items-center gap-1 text-muted-foreground" title="Hide configs that fired on fewer names (thin evidence)">
+              min names
+              <input type="number" min={1} max={ranking.nNames} value={minNames}
+                onChange={(e) => setMinNames(Math.max(1, Number(e.target.value) || 1))}
+                className="w-12 bg-background border border-border rounded px-1 py-0.5" data-testid="ma-rank-min-names" />
+            </label>
+            <span className="text-muted-foreground" data-testid="ma-rank-count">{rows.length} of {ranking[side].length} configs</span>
+            {note && <span className="text-yellow-400" data-testid="ma-rank-note">{note}</span>}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[11px] font-mono" data-testid="ma-rank-table">
+              <thead className="text-[10px] text-muted-foreground border-b border-border">
+                <tr>
+                  <th className="px-2 py-1 text-right w-8">#</th>
+                  {th("label", "MA pair", "Config (fast/slow MA type and period)", "left")}
+                  {th("names", "Names", "Names where this config fired on this side")}
+                  {th("signals", "Signals", "Total signals across those names")}
+                  {th("avgScore", "Avg score", "Mean composite score across names (the per-name score the optimizer ranks by)")}
+                  {th("medianScore", "Median", "Median composite score across names (robust to one outlier name)")}
+                  {th("ret", `Avg ${horizon}`, `Signal-weighted average ${horizon} forward return${side === "short" ? " (negative = good for shorts)" : ""}`)}
+                  {th("hit", `Hit ${horizon}`, `Signal-weighted ${horizon} hit rate`)}
+                  {th("bestFor", "Best for", "Names where this is THE best config on this side")}
+                  <th className="px-2 py-1" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.slice(0, shown).map((r, i) => (
+                  <tr key={r.label} className="border-b border-border/30 hover:bg-accent/20" data-testid={`ma-rank-row-${i}`}>
+                    <td className="px-2 py-1 text-right text-muted-foreground">{i + 1}</td>
+                    <td className="px-2 py-1 font-semibold whitespace-nowrap">{r.label}</td>
+                    <td className="px-2 py-1 text-right">{r.names}</td>
+                    <td className="px-2 py-1 text-right text-muted-foreground">{r.signals}</td>
+                    <td className="px-2 py-1 text-right">{r.avgScore.toFixed(1)}</td>
+                    <td className="px-2 py-1 text-right text-muted-foreground">{r.medianScore.toFixed(1)}</td>
+                    <td className={`px-2 py-1 text-right ${Number.isFinite(r.avgReturn[horizon]) ? (goodRet(r) ? "text-emerald-400" : "text-rose-400") : "text-muted-foreground"}`}>{pct(r.avgReturn[horizon])}</td>
+                    <td className="px-2 py-1 text-right">{pct(r.hitRate[horizon])}</td>
+                    <td className="px-2 py-1 text-right">{r.bestFor || ""}</td>
+                    <td className="px-2 py-1 text-right">
+                      {onScreen && <button type="button" onClick={() => onScreen(r)}
+                        className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-amber-300"
+                        title="Screen: which names are firing this config right now" data-testid={`ma-rank-screen-${i}`}>
+                        <Filter className="w-3 h-3" /> Screen
+                      </button>}
+                    </td>
+                  </tr>
+                ))}
+                {rows.length === 0 && (
+                  <tr><td colSpan={10} className="px-2 py-3 text-center text-muted-foreground">No config fired on at least {minNames} names. Lower "min names".</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          {rows.length > shown && (
+            <button type="button" className="text-[10px] font-mono text-muted-foreground hover:text-foreground" onClick={() => setShown((n) => n + 50)} data-testid="ma-rank-more">
+              Show 50 more ({rows.length - shown} left)
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
