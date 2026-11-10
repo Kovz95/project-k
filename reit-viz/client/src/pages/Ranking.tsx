@@ -1,5 +1,6 @@
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2020,7 +2021,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   data-cz={row.compositeZ ?? ""}
                 >
                   <td className="px-2 py-1 text-muted-foreground font-mono tabular-nums">{rank}</td>
-                  <td className="px-2 py-1 font-mono font-bold">
+                  <td className="px-2 py-1 font-mono font-bold whitespace-nowrap">
                     <Hinted id="rank-open"><button
                       className="hover:underline inline-flex items-center gap-0.5 text-primary hover:text-primary/80"
                       onClick={(e) => { e.stopPropagation(); openRow(); }}
@@ -2029,6 +2030,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       {row.ticker}
                       <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-60" />
                     </button></Hinted>
+                    <OpenInChartsButton ticker={row.ticker} source="Ranking" className="ml-1.5" testId={`rank-open-charts-${row.ticker}`} />
                   </td>
                   <td className="px-2 py-1 text-foreground truncate max-w-[140px]">{row.name}</td>
                   <td className="px-2 py-1 text-muted-foreground truncate text-[10px]">
