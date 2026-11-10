@@ -7,8 +7,11 @@ beyond the plan's P1 scope: heatmap UI, Today panel, drill-down (from P2). P3 DO
 cluster-robust t over calendar blocks of 2 × horizon pooled across names, Student-t p with
 blocks − 1 df, min 15 blocks; BH q per grid; empirical-Bayes shrinkage; all / train / test grids,
 test from 60% of the span or a chosen date; Train → test panel with Spearman ρ. Random-walk
-control: naive t flags 24–46 cells per grid, now 1 false discovery in 18 grids). Still open: P2
-rest (GroupScope picker instead of the app universe, presets/workspace state, CSV), P4 extras.
+control: naive t flags 24–46 cells per grid, now 1 false discovery in 18 grids). P2 DONE
+(d6a376e — scope App universe / Group (GroupScopeControl, workbook or Global) / Basket; settings in
+lib/harsiDecilesCfg held by the page → persisted, in workspaces + presets; Grid CSV (4,356 rows,
+long format) and Today CSV). Still open: P4 extras (cross-sectional deciles, live week,
+transitions, alert, Universal signal, Charts indicator).
 First read (REITs, 72 names, 1M): no own-history cell passes q < 0.10; the weekly-bottom-decile
 row held up out of sample (train-best cells +1.9…+2.3% test excess, ρ = 0.26), 3M does not
 (ρ = −0.22). The default test window (from Feb 2020) includes the COVID crash/rebound. Owner decisions 2026-11-10: **both decile meanings side by side**
