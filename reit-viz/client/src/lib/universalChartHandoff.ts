@@ -85,6 +85,9 @@ export function universalChartConfig(signalId: string, presetId: string, subject
       return { indicators: [{ kind: "builtin", key: "bollinger", params: { period: num(p.period, 20), mult: num(p.mult, 2) } }] };
     case "tech.macd_cross":
       return { indicators: [{ kind: "builtin", key: "macd", params: { fast: num(p.fast, 12), slow: num(p.slow, 26), signal: num(p.signal, 9) } }] };
+    // HARSI has no chart renderer (see chartIndicatorHandoff) — price pane + entry markers.
+    case "tech.harsi_mtf_cell":
+      return { indicators: [] };
     case "tech.williams_r":
       return { indicators: [{ kind: "registry", id: "williamsr", params: { period: num(p.period, 14) } }] };
 

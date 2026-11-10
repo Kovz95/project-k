@@ -1353,6 +1353,46 @@ const rangeBands: Adapter = async (spec) => {
   return hits;
 };
 
+// ── HARSI MTF Deciles (/harsi-optimizer › MTF Deciles) — lib/harsiDeciles
+// harsiCellSeries on the view's own input (fetchTickerOHLCV, adjusted closes,
+// highs / lows scaled by adjClose / close, ≥ 300 bars) + the pure evaluator in
+// lib/harsiDecilesAlert. Fires where the last bar's weekly × daily cell (own
+// history or fixed RSI levels) is a chosen cell — "in", or "entered" (the bar
+// before sat in a different / no cell). Key: "entered" = name + cell + date (an
+// event); "in" = name + mode + cell (a state, posts when newly in that cell).
+const harsiDeciles: Adapter = async (spec) => {
+  const [hd, al, oh] = await Promise.all([import("@/lib/harsiDeciles"), import("@/lib/harsiDecilesAlert"), import("@/lib/fetchTickerOHLCV")]);
+  const cfg = al.normalizeHarsiDecilesAlert(spec);
+  if ("error" in cfg) throw new Error(cfg.error);
+  const fires = await boundedMap(cfg.tickers, async (t) => {
+    try {
+      const raw = await oh.fetchTickerOHLCV(t);
+      const n = raw.adjCloses.length;
+      if (n < 300) { noteSkipped(t); return undefined; }
+      const highs = new Array<number>(n), lows = new Array<number>(n);
+      for (let i = 0; i < n; i++) {
+        const c = raw.closes[i], ac = raw.adjCloses[i];
+        const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
+        highs[i] = raw.highs[i] * ratio; lows[i] = raw.lows[i] * ratio;
+      }
+      const s = hd.harsiCellSeries({ ticker: t, dates: raw.dates, closes: raw.adjCloses, highs, lows }, { minHistory: cfg.minHistory, weeklyMode: cfg.weeklyMode });
+      const f = al.evaluateHarsiDecilesAlert(t, s, cfg);
+      // A series that stopped updating keeps its last cell forever: skip it.
+      if (!f || !(await isRecent(f.date, "daily", 1))) return undefined;
+      return f;
+    } catch { noteSkipped(t); return undefined; }
+  }, { concurrency: SWEEP_LANES });
+  const modeTxt = cfg.mode === "own" ? "own-history" : "RSI levels";
+  return fires.map((f) => ({
+    key: cfg.fireOn === "entered" ? `${f.ticker}|${cfg.mode}|${f.cellLabel}|${f.date}` : `${f.ticker}|${cfg.mode}|${f.cellLabel}`,
+    subject: f.ticker,
+    label: `HARSI W×D ${f.cellLabel} (${modeTxt})${cfg.fireOn === "entered" ? " · entered" : ""}`,
+    direction: 0,
+    date: f.date,
+    detail: `weekly RSI ${fmt(f.wRsi, 1)} · daily RSI ${fmt(f.dRsi, 1)} · ${f.reason}${cfg.weeklyMode === "live" ? " · live week" : ""}`,
+  } as AlertHit));
+};
+
 // ── Auto-Trendline backtest (/auto-trendline-backtest) — lib/autoTrendlineEngine:
 // the page's per-name scan; rows passing the saved column filters (if any)
 // whose last cross is within `firingBars`. Key = subject + n + kind + date.
@@ -1501,6 +1541,7 @@ export const ADAPTERS: Record<string, Adapter> = {
   "sentiment-pairs": sentimentPairs,
   "auto-trendline": autoTrendline,
   "range-bands": rangeBands,
+  "harsi-deciles": harsiDeciles,
   "universal-screener": universalScreener,
   "fundamentals-print": fundamentalsPrint,
   "setups-screener": setupsScreener,

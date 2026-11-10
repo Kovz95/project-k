@@ -50,6 +50,7 @@ const SCREEN_LABEL: Record<string, string> = {
   "universal-screener": "Universal Screener",
   "fundamentals-print": "Fundamental prints",
   "range-bands": "Range Optimizer",
+  "harsi-deciles": "HARSI MTF Deciles",
   "auto-trendline": "Fractal Trendline BT",
   "sentiment-pairs": "Sentiment Pairs",
   "ranking": "Ranking",

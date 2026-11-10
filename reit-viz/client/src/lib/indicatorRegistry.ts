@@ -17,12 +17,13 @@
 // predate this registry and have richer UX. New indicators go here.
 // ─────────────────────────────────────────────────────────────────────────
 
-import { LineSeries, LineStyle, HistogramSeries, createSeriesMarkers, type IChartApi, type ISeriesApi, type Time, type SeriesMarker } from "lightweight-charts";
+import { LineSeries, LineStyle, LineType, HistogramSeries, createSeriesMarkers, type IChartApi, type ISeriesApi, type Time, type SeriesMarker } from "lightweight-charts";
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
+import { harsiCellSeries } from "./harsiDeciles";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
 import {
   RESPONSE_SOURCES,
@@ -2194,10 +2195,115 @@ const TREND_TEMPLATE: IndicatorDef = {
   },
 };
 
+// HARSI weekly × daily decile study (lib/harsiDeciles, /harsi-deciles page):
+// per day, which decile the WEEKLY HARSI RSI (last completed week, or the live
+// in-progress week) and the DAILY HARSI RSI sit in — 1–10, step lines.
+// `own` = decile of the value within the name's own history up to that day
+// (expanding window, minHistory bars of burn-in); `fixed` = the RSI level band
+// (0–10 → 1, …, 90–100 → 10). Needs DAILY bars (weekly bars are built from
+// them); on weekly/monthly bars it draws nothing — the weekly-from-daily split
+// is the whole point.
+const HARSI_MTF: IndicatorDef = {
+  id: "harsimtf",
+  label: "HARSI MTF deciles",
+  category: "Oscillators",
+  renderTarget: "pane",
+  params: [
+    { key: "mode", label: "Deciles", default: 0, min: 0, max: 1, options: [
+      { value: 0, label: "Own history" }, { value: 1, label: "Fixed RSI bands" },
+    ] },
+    { key: "weeklyMode", label: "Weekly", default: 0, min: 0, max: 1, options: [
+      { value: 0, label: "Completed week" }, { value: 1, label: "Live week" },
+    ] },
+    { key: "minHistory", label: "Min history (bars)", default: 252, min: 20, max: 2520 },
+    { key: "rsiLines", label: "Raw RSI lines", default: 0, min: 0, max: 1, options: [
+      { value: 0, label: "Off" }, { value: 1, label: "On" },
+    ] },
+  ],
+  colorKeys: ["harsimtf_weekly", "harsimtf_daily", "harsimtf_wrsi", "harsimtf_drsi", "harsimtf_guide"],
+  components: [
+    { key: "weekly", label: "Weekly decile", colorKey: "harsimtf_weekly" },
+    { key: "daily", label: "Daily decile", colorKey: "harsimtf_daily" },
+  ],
+  lookback: () => null,
+  renderPane: (ctx, bars, p) => {
+    if (bars.length < 30 || inferBarFrequency(bars.map((b) => b.time)) !== "daily") return;
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    const ser = harsiCellSeries(
+      {
+        ticker: "",
+        dates: bars.map((b) => String(b.time)),
+        closes: bars.map((b) => b.close),
+        highs: bars.map((b) => b.high),
+        lows: bars.map((b) => b.low),
+      },
+      { minHistory: Math.max(1, Math.round(p.minHistory || 252)), weeklyMode: p.weeklyMode === 1 ? "live" : "completed" },
+    );
+    const dec = p.mode === 1 ? ser.fixed : ser.own;
+    const modeTag = p.mode === 1 ? "fixed" : "own";
+    const wkTag = p.weeklyMode === 1 ? "live" : "completed";
+    const toPts = (v: (number | null)[], plus1: boolean): LinePoint[] => {
+      const out: LinePoint[] = [];
+      for (let i = 0; i < bars.length; i++) {
+        const x = v[i];
+        if (x != null && Number.isFinite(x)) out.push({ time: bars[i].time as unknown as Time, value: plus1 ? x + 1 : x });
+      }
+      return out;
+    };
+    const decRange = () => ({ priceRange: { minValue: 0.5, maxValue: 10.5 } });
+    const wPts = toPts(dec.w, true), dPts = toPts(dec.d, true);
+    let first: string | null = null, last: string | null = null;
+    const span = (pts: LinePoint[]) => {
+      if (!pts.length) return;
+      const a = pts[0].time as unknown as string, b = pts[pts.length - 1].time as unknown as string;
+      if (first == null || a < first) first = a;
+      if (last == null || b > last) last = b;
+    };
+    const lines: [LinePoint[], string, string, number][] = [
+      [wPts, "weekly", `HARSI W decile (${modeTag}, ${wkTag})${ctx.baseLabel}`, 2],
+      [dPts, "daily", "D decile", 1],
+    ];
+    for (const [pts, key, title, width] of lines) {
+      if (!pts.length || hidden.has(key)) continue;
+      const s = ctx.chart.addSeries(LineSeries, {
+        color: ctx.colors[`harsimtf_${key}`], lineWidth: width as 1 | 2, lineType: LineType.WithSteps, title,
+        priceLineVisible: false, autoscaleInfoProvider: decRange,
+      });
+      s.setData(pts);
+      ctx.register(s);
+      span(pts);
+    }
+    if (p.rsiLines === 1) {
+      const rsiRange = () => ({ priceRange: { minValue: 0, maxValue: 100 } });
+      for (const [v, key, title] of [[ser.wRsi, "wrsi", "W RSI"], [ser.dRsi, "drsi", "D RSI"]] as const) {
+        const pts = toPts(v, false);
+        if (!pts.length) continue;
+        const s = ctx.chart.addSeries(LineSeries, {
+          color: ctx.colors[`harsimtf_${key}`], lineWidth: 1, lineStyle: LineStyle.Dotted, title,
+          priceScaleId: "harsimtf-rsi", priceLineVisible: false, lastValueVisible: false, autoscaleInfoProvider: rsiRange,
+        });
+        s.setData(pts);
+        ctx.register(s);
+      }
+    }
+    // D1 / D10 guides at 1.5 and 9.5 — drawn here (not ctx.refLine) so they
+    // carry no axis label that would hide the deciles' own last-value labels.
+    if (first != null && last != null) {
+      for (const lv of [1.5, 9.5]) {
+        const g = ctx.chart.addSeries(LineSeries, {
+          color: ctx.colors.harsimtf_guide, lineWidth: 1, lineStyle: LineStyle.Dotted, title: "",
+          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: decRange,
+        });
+        g.setData([{ time: first as unknown as Time, value: lv }, { time: last as unknown as Time, value: lv }]);
+      }
+    }
+  },
+};
+
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
-  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE,
+  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI_MTF,
 ];
 export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];

@@ -252,4 +252,10 @@ export const INDICATOR_COLORS = {
   macdsrosc_dn: '#FF6D00',
   macdsrosc_env: 'rgba(120, 123, 134, 0.7)',
   macdsrosc_zero: 'rgba(120, 123, 134, 0.7)',
+  // HARSI MTF deciles (weekly × daily decile study) — pane
+  harsimtf_weekly: '#f59e0b',
+  harsimtf_daily: '#38bdf8',
+  harsimtf_wrsi: 'rgba(245, 158, 11, 0.55)',
+  harsimtf_drsi: 'rgba(56, 189, 248, 0.55)',
+  harsimtf_guide: 'rgba(148, 163, 184, 0.5)',
 };

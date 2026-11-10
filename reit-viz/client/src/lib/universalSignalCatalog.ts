@@ -33,6 +33,7 @@ import { computeResponseAnalogOnBars } from "@/lib/responseAnalog";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
 import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
 import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTemplate";
+import { harsiCellSeries, type HarsiCellSeries } from "@/lib/harsiDeciles";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
 // per bundle + kind, then each direction filters.
@@ -84,6 +85,46 @@ const macdSrAnyCrossSignal = (b: SeriesBundle, p: Record<string, number | string
   const cfg = normalizeMacdSrConfig(macdSrConfigOfParams(p));
   return macdCrosses(b.closes, cfg).crosses.map((x) => x.idx);
 };
+// HARSI weekly × daily decile cell (lib/harsiDeciles.harsiCellSeries): the
+// per-name series is direction- and preset-agnostic — compute once per bundle.
+// Daily bundles only: the study's weekly leg is built from daily bars, so a
+// weekly / monthly resampled bundle (bar-mode sweep) yields no signals.
+const harsiCellMemo = new WeakMap<SeriesBundle, HarsiCellSeries | null>();
+function bundleHarsiCells(b: SeriesBundle): HarsiCellSeries | null {
+  if (harsiCellMemo.has(b)) return harsiCellMemo.get(b)!;
+  let out: HarsiCellSeries | null = null;
+  const n = b.dates.length;
+  if (bundleHasOhlc(b) && n > 60) {
+    // Mean calendar spacing of the last 60 bars: daily ≈ 1.4 days.
+    const span = (Date.parse(b.dates[n - 1] + "T00:00:00Z") - Date.parse(b.dates[n - 61] + "T00:00:00Z")) / 86400000 / 60;
+    if (Number.isFinite(span) && span < 3) {
+      out = harsiCellSeries({ ticker: b.subject, dates: b.dates, closes: b.closes, highs: b.highs!, lows: b.lows! }, { weeklyMode: "completed" });
+    }
+  }
+  harsiCellMemo.set(b, out);
+  return out;
+}
+function harsiCellSignal(b: SeriesBundle, p: Record<string, number | string>, dir: SignalDirection): number[] {
+  if ((p.side === "short" ? "short" : "long") !== dir) return [];
+  const cells = bundleHarsiCells(b);
+  if (!cells) return [];
+  const src = p.mode === "fixed" ? cells.fixed : cells.own;
+  const int = (v: unknown, d: number) => { const x = Number(v); return Number.isFinite(x) ? Math.max(0, Math.min(9, Math.round(x))) : d; };
+  const wLo = int(p.wLo, 0), wHi = int(p.wHi, 9), dLo = int(p.dLo, 0), dHi = int(p.dHi, 9);
+  const anyDaily = dLo === 0 && dHi === 9;
+  // 1 = inside the cell set, 0 = outside, null = no decile yet (a gap:
+  // detectCrossings resets, so the end of the burn-in never fires spuriously).
+  const zone: (number | null)[] = src.w.map((w, i) => {
+    if (w == null) return null;
+    const inW = w >= wLo && w <= wHi;
+    if (anyDaily) return inW ? 1 : 0;
+    const d = src.d[i];
+    if (d == null) return null;
+    return inW && d >= dLo && d <= dHi ? 1 : 0;
+  });
+  return detectCrossings(zone, (v) => v === 1);
+}
+
 const MACDSR_PRESETS: ParamPreset[] = [
   { id: "ema12269", label: "12/26/9 EMA", params: { fast: 12, slow: 26, signal: 9, oscMa: "EMA", sigMa: "EMA" } },
   { id: "sma12269", label: "12/26/9 SMA", params: { fast: 12, slow: 26, signal: 9, oscMa: "SMA", sigMa: "SMA" } },
@@ -983,6 +1024,34 @@ const technicalSignals: CatalogSignal[] = [
         ? detectCrossings(wr, (v) => v >= Number(p.low))
         : detectCrossings(wr, (v) => v <= Number(p.high));
     },
+  },
+  {
+    // HARSI weekly × daily decile cell (lib/harsiDeciles — the same per-name
+    // series the HARSI Optimizer › Deciles study grids). Zone signal: fires on
+    // the bar the name ENTERS the target cell set (previous bar outside, this
+    // bar inside), never again while it stays there. Weekly = last COMPLETED
+    // week (no lookahead); own-history deciles are expanding-window (252-bar
+    // burn-in), fixed = 10-point RSI bands. Deciles are 0-based in params
+    // (labels say D1–D10). Each preset trades ONE side (`side`): the other
+    // direction returns no signals, so it never forms a row.
+    id: "tech.harsi_mtf_cell",
+    family: "technical",
+    label: "HARSI weekly × daily decile",
+    mode: "single",
+    directions: ["long", "short"],
+    // HARSI builds Heikin-Ashi candles from high / low (also keeps it off the
+    // close-only pair-ratio judges, which have no dates or bars).
+    requires: { ohlc: true },
+    optimizerRoute: "/harsi-optimizer",
+    paramPresets: [
+      { id: "w1_any", label: "Weekly washed out (W D1, any daily)", params: { mode: "own", side: "long", wLo: 0, wHi: 0, dLo: 0, dHi: 9 } },
+      { id: "w1_d13", label: "Weekly washed out, daily washed out (W D1 × D D1–D3)", params: { mode: "own", side: "long", wLo: 0, wHi: 0, dLo: 0, dHi: 2 } },
+      { id: "w10_any", label: "Weekly stretched (W D10, any daily)", params: { mode: "own", side: "short", wLo: 9, wHi: 9, dLo: 0, dHi: 9 } },
+      { id: "w10_d13", label: "Weekly stretched, daily dip (W D10 × D D1–D3)", params: { mode: "own", side: "short", wLo: 9, wHi: 9, dLo: 0, dHi: 2 } },
+      // Fixed bands: decile k = RSI in [10k, 10k+10) → RSI < 20 = 0–1, RSI < 30 = 0–2.
+      { id: "fx_w20_d30", label: "Fixed: weekly RSI < 20 × daily RSI < 30", params: { mode: "fixed", side: "long", wLo: 0, wHi: 1, dLo: 0, dHi: 2 } },
+    ],
+    detect: harsiCellSignal,
   },
 ];
 

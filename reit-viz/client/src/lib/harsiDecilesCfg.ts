@@ -13,7 +13,13 @@ export interface DecilesCfg {
   /** First test day ("" = 60% of the date span). */
   testStart: string;
   sigOnly: boolean;
-  todayMode: "own" | "fixed";
+  todayMode: "own" | "fixed" | "xs";
+  /** Which decile meanings get a heatmap (own = own history, fixed = RSI levels, xs = vs peers that day). */
+  modes: ("own" | "fixed" | "xs")[];
+  /** Weekly value: last completed week (default) or the live in-progress week (re-run to apply). */
+  weeklyMode: "completed" | "live";
+  /** All observation days, or only the day a name enters a cell. */
+  events: "all" | "entries";
   scope: DecilesScopeKind;
   basketId?: string;
   /** Group rule (useGroupScope serialize) when scope = "group". */
@@ -28,6 +34,9 @@ export const DEFAULT_DECILES_CFG: DecilesCfg = {
   testStart: "",
   sigOnly: false,
   todayMode: "own",
+  modes: ["own", "fixed"],
+  weeklyMode: "completed",
+  events: "all",
   scope: "universe",
   basketId: undefined,
   group: null,
@@ -43,7 +52,13 @@ export function normalizeDecilesCfg(v: any): DecilesCfg {
   if (o.split === "all" || o.split === "train" || o.split === "test") out.split = o.split;
   if (typeof o.testStart === "string") out.testStart = o.testStart;
   if (typeof o.sigOnly === "boolean") out.sigOnly = o.sigOnly;
-  if (o.todayMode === "own" || o.todayMode === "fixed") out.todayMode = o.todayMode;
+  if (o.todayMode === "own" || o.todayMode === "fixed" || o.todayMode === "xs") out.todayMode = o.todayMode;
+  if (Array.isArray(o.modes)) {
+    const m = o.modes.filter((x: any) => x === "own" || x === "fixed" || x === "xs");
+    if (m.length) out.modes = m;
+  }
+  if (o.weeklyMode === "completed" || o.weeklyMode === "live") out.weeklyMode = o.weeklyMode;
+  if (o.events === "all" || o.events === "entries") out.events = o.events;
   if (o.scope === "universe" || o.scope === "group" || o.scope === "basket") out.scope = o.scope;
   if (typeof o.basketId === "string") out.basketId = o.basketId;
   if (o.group && typeof o.group === "object") out.group = o.group;

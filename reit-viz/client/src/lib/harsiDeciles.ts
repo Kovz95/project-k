@@ -33,8 +33,16 @@ export const DECILE_HORIZONS = [
   { label: "2M", days: 42 }, { label: "3M", days: 63 }, { label: "6M", days: 126 },
 ] as const;
 
-export type DecileMode = "own" | "fixed";
-export const DECILE_MODES: DecileMode[] = ["own", "fixed"];
+/** own = the name's own history · fixed = RSI levels · xs = cross-sectional
+ *  (rank among all names of the run on that date, P4). */
+export type DecileMode = "own" | "fixed" | "xs";
+export const DECILE_MODES: DecileMode[] = ["own", "fixed", "xs"];
+export type DecileEvents = "all" | "entries";
+/** Cross-sectional deciles need at least this many names on a date. */
+export const XS_MIN_NAMES = 10;
+/** A cell entry counts only if the name wasn't in that cell during the
+ *  previous ENTRY_COOLDOWN bars (one month). */
+export const ENTRY_COOLDOWN = 21;
 export type DecileSplit = "all" | "train" | "test";
 export const DECILE_SPLITS: DecileSplit[] = ["all", "train", "test"];
 
@@ -60,6 +68,9 @@ export interface DecileParams {
   endDate?: string;
   /** First date of the TEST period; default = 60% of the observation date span. */
   testStart?: string;
+  /** Weekly value on day t: the last COMPLETED week (default), or the LIVE
+   *  in-progress week through t (P4; default HARSI settings only). */
+  weeklyMode?: "completed" | "live";
 }
 
 export interface CellStat {
@@ -103,13 +114,19 @@ export interface DecileCurrent {
   dRsi: number | null;
   own: { w: number; d: number } | null;
   fixed: { w: number; d: number } | null;
+  xs: { w: number; d: number } | null;
 }
 
 export interface DecileResult {
   horizons: string[];
+  /** Every observation day. */
   grids: Record<DecileMode, Record<DecileSplit, DecileGrid>>;
-  /** cell index (w*10+d) → observations as flat [tickerIdx, dateIdx, …] pairs (all split). */
+  /** Only the day a name ENTERS a cell (it was in a different cell the bar before). */
+  entryGrids: Record<DecileMode, Record<DecileSplit, DecileGrid>>;
+  /** cell index (w*10+d) → observations as flat [tickerIdx, dateIdx, originCell, …]
+   *  triples (all split); originCell = the previous cell for an entry, else -1. */
   obs: Record<DecileMode, number[][]>;
+  weeklyMode: "completed" | "live";
   testStart: string;
   nTickers: number;
   nObs: number;
@@ -220,19 +237,22 @@ export function blockOf(date: string, days: number): number {
   return Math.floor(ms / 864e5 / calDays);
 }
 
-interface Acc { xs: number[]; blk: number[]; test: number[] }
-const newAccGrid = () => DECILE_HORIZONS.map(() => Array.from({ length: 100 }, (): Acc => ({ xs: [], blk: [], test: [] })));
+/** Per cell & horizon: forward returns, calendar block, test flag, entry flag. */
+interface Acc { xs: number[]; blk: number[]; test: number[]; ent: number[] }
+const newAccGrid = () => DECILE_HORIZONS.map(() => Array.from({ length: 100 }, (): Acc => ({ xs: [], blk: [], test: [], ent: [] })));
 
 const EMPTY: CellStat = { n: 0, mean: NaN, median: NaN, hit: NaN, std: NaN, t: NaN, tc: NaN, blocks: 0, p: NaN, q: NaN, shrunk: NaN, se: NaN };
 
-/** Stats of the observations in `parts` (concatenated) that belong to `split`;
- *  the clustered t tests mean − `ref` (pass NaN for no test). */
-function statOf(parts: Acc[], split: DecileSplit, ref: number): CellStat {
+/** Stats of the observations in `parts` (concatenated) that belong to `split`
+ *  (and, with `entriesOnly`, are cell entries); the clustered t tests
+ *  mean − `ref` (pass NaN for no test). */
+function statOf(parts: Acc[], split: DecileSplit, ref: number, entriesOnly = false): CellStat {
   const xs: number[] = [], blk: number[] = [];
   for (const a of parts)
     for (let i = 0; i < a.xs.length; i++) {
       if (split === "train" && a.test[i]) continue;
       if (split === "test" && !a.test[i]) continue;
+      if (entriesOnly && !a.ent[i]) continue;
       xs.push(a.xs[i]); blk.push(a.blk[i]);
     }
   const n = xs.length;
@@ -287,14 +307,112 @@ function finishGrid(cells: CellStat[][], base: CellStat): void {
   for (const c of ok) c.shrunk = (c.mean - base.mean) * (tau2 / (tau2 + c.se * c.se));
 }
 
-/** Per-name HARSI RSI series: daily and weekly (completed weeks), raw 0–100. */
-export function harsiDailyWeekly(inp: DecileTickerInput, opts: typeof HARSI_DECILE_DEFAULTS): { d: (number | null)[]; w: (number | null)[] } {
+/** Wilder RSI state after every index of `values` (same seeding as lib/harsi
+ *  rsiWilder): avgGain / avgLoss, NaN before the seed. */
+function wilderState(values: number[], period: number): { ag: number[]; al: number[] } {
+  const n = values.length;
+  const ag = new Array<number>(n).fill(NaN), al = new Array<number>(n).fill(NaN);
+  if (n < period + 1) return { ag, al };
+  let sg = 0, sl = 0;
+  for (let i = 1; i <= period; i++) {
+    const d = values[i] - values[i - 1];
+    if (!Number.isFinite(d)) return { ag, al };
+    sg += d > 0 ? d : 0; sl += d < 0 ? -d : 0;
+  }
+  let g = sg / period, l = sl / period;
+  ag[period] = g; al[period] = l;
+  for (let i = period + 1; i < n; i++) {
+    const d = values[i] - values[i - 1];
+    if (!Number.isFinite(d)) break;
+    g = (g * (period - 1) + (d > 0 ? d : 0)) / period;
+    l = (l * (period - 1) + (d < 0 ? -d : 0)) / period;
+    ag[i] = g; al[i] = l;
+  }
+  return { ag, al };
+}
+
+const rsiOf = (g: number, l: number) => (l === 0 ? 100 : 100 - 100 / (1 + g / l));
+
+/** LIVE weekly HARSI RSI on each day (raw 0–100): the in-progress week's
+ *  Heikin-Ashi close through day i — (previous week's close + week-so-far
+ *  high + low + close) / 4, as lib/harsi builds HA candles with open = prior
+ *  close — one Wilder step on top of the last completed week's state. On a
+ *  week's last day it equals that week's completed RSI. Default HARSI only
+ *  (candleSmoothing 1, smoothed RSI); otherwise null (callers fall back). */
+export function liveWeeklyRsi(inp: DecileTickerInput, opts: typeof HARSI_DECILE_DEFAULTS): (number | null)[] | null {
+  if ((opts.candleSmoothing ?? 1) > 1 || opts.rsiSmoothed === false) return null;
+  const wk = weeklyBarsFromDaily(inp.dates, inp.closes, inp.highs, inp.lows);
+  const W = wk.closes.length;
+  // Completed weekly HA closes (open = previous week's close; the first bar uses its own close).
+  const ha = new Array<number>(W);
+  for (let k = 0; k < W; k++) {
+    const open = k > 0 ? wk.closes[k - 1] : wk.closes[0];
+    ha[k] = (open + wk.highs[k] + wk.lows[k] + wk.closes[k]) / 4;
+  }
+  const p = opts.rsiLength;
+  const st = wilderState(ha, p);
+  const n = inp.closes.length;
+  const out: (number | null)[] = new Array(n).fill(null);
+  let k = -1, hiSoFar = -Infinity, loSoFar = Infinity;
+  for (let i = 0; i < n; i++) {
+    if (wk.weekOfBar[i] !== k) { k = wk.weekOfBar[i]; hiSoFar = -Infinity; loSoFar = Infinity; }
+    if (inp.highs[i] > hiSoFar) hiSoFar = inp.highs[i];
+    if (inp.lows[i] < loSoFar) loSoFar = inp.lows[i];
+    if (k < 1) continue;
+    const g0 = st.ag[k - 1], l0 = st.al[k - 1];
+    if (!Number.isFinite(g0) || !Number.isFinite(l0)) continue;
+    const haLive = (wk.closes[k - 1] + hiSoFar + loSoFar + inp.closes[i]) / 4;
+    const d = haLive - ha[k - 1];
+    const g = (g0 * (p - 1) + (d > 0 ? d : 0)) / p;
+    const l = (l0 * (p - 1) + (d < 0 ? -d : 0)) / p;
+    out[i] = rsiOf(g, l);
+  }
+  return out;
+}
+
+/** Per-name HARSI RSI series: daily, and weekly (last completed week, or the
+ *  live in-progress week), raw 0–100. */
+export function harsiDailyWeekly(
+  inp: DecileTickerInput, opts: typeof HARSI_DECILE_DEFAULTS, weeklyMode: "completed" | "live" = "completed",
+): { d: (number | null)[]; w: (number | null)[]; weeklyMode: "completed" | "live" } {
   const dOut = harsiCompute(inp.closes, inp.highs, inp.lows, opts);
   const d = (dOut.rsi ?? []).map((x: number | null) => rawRsi(x, opts.stochFit));
+  if (weeklyMode === "live") {
+    const live = liveWeeklyRsi(inp, opts);
+    if (live) return { d, w: live, weeklyMode: "live" };
+  }
   const wk = weeklyBarsFromDaily(inp.dates, inp.closes, inp.highs, inp.lows);
   const wOut = harsiCompute(wk.closes, wk.highs, wk.lows, opts);
   const w = projectCompletedWeeks((wOut.rsi ?? []).map((x: number | null) => rawRsi(x, opts.stochFit)), wk);
-  return { d, w };
+  return { d, w, weeklyMode: "completed" };
+}
+
+export interface HarsiCellSeries {
+  dates: string[];
+  /** Raw 0–100 RSIs per day. */
+  wRsi: (number | null)[];
+  dRsi: (number | null)[];
+  /** Deciles 0–9 per day (null before enough history / no value). */
+  own: { w: (number | null)[]; d: (number | null)[] };
+  fixed: { w: (number | null)[]; d: (number | null)[] };
+}
+
+/** One name's weekly / daily HARSI RSI and its own-history + fixed deciles per
+ *  day — the shared per-name building block for the nightly alert, the
+ *  Universal Screener signal and the Charts indicator (cross-sectional
+ *  deciles need the whole universe, so they're not here). */
+export function harsiCellSeries(
+  inp: DecileTickerInput,
+  o: { harsi?: Partial<typeof HARSI_DECILE_DEFAULTS>; minHistory?: number; weeklyMode?: "completed" | "live" } = {},
+): HarsiCellSeries {
+  const opts = { ...HARSI_DECILE_DEFAULTS, ...(o.harsi ?? {}) };
+  const { d, w } = harsiDailyWeekly(inp, opts, o.weeklyMode ?? "completed");
+  const minHistory = o.minHistory ?? 252;
+  return {
+    dates: inp.dates, wRsi: w, dRsi: d,
+    own: { w: ownHistoryDeciles(w, minHistory), d: ownHistoryDeciles(d, minHistory) },
+    fixed: { w: w.map(fixedDecile), d: d.map(fixedDecile) },
+  };
 }
 
 /** Default test start: 60% of the calendar span of the observation dates. */
@@ -311,37 +429,100 @@ function autoTestStart(inputs: DecileTickerInput[], start: string, end: string):
   return new Date(a + (b - a) * 0.6).toISOString().slice(0, 10);
 }
 
+/** Cross-sectional deciles: on each date, each name's value ranked among all
+ *  names with a value that date (ties half), ≥ XS_MIN_NAMES names. */
+function crossSectionalDeciles(series: { dates: string[]; v: (number | null)[] }[]): (number | null)[][] {
+  const byDate = new Map<string, { s: number; i: number; v: number }[]>();
+  series.forEach((ser, s) => {
+    for (let i = 0; i < ser.v.length; i++) {
+      const v = ser.v[i];
+      if (v == null || !Number.isFinite(v)) continue;
+      const key = ser.dates[i];
+      let arr = byDate.get(key);
+      if (!arr) { arr = []; byDate.set(key, arr); }
+      arr.push({ s, i, v });
+    }
+  });
+  const out = series.map((ser) => new Array<number | null>(ser.v.length).fill(null));
+  for (const arr of byDate.values()) {
+    const m = arr.length;
+    if (m < XS_MIN_NAMES) continue;
+    arr.sort((a, b) => a.v - b.v);
+    let j = 0;
+    while (j < m) {
+      let k = j;
+      while (k + 1 < m && arr[k + 1].v === arr[j].v) k++;
+      const pct = (j + (k - j + 1) / 2) / m; // ties: midpoint rank
+      const dec = Math.max(0, Math.min(9, Math.floor(pct * 10)));
+      for (let t = j; t <= k; t++) out[arr[t].s][arr[t].i] = dec;
+      j = k + 1;
+    }
+  }
+  return out;
+}
+
 export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParams = {}): DecileResult {
   const opts = { ...HARSI_DECILE_DEFAULTS, ...(params.harsi ?? {}) };
   const minHistory = params.minHistory ?? 252;
   const start = params.startDate ?? "";
   const end = params.endDate ?? "9999";
   const testStart = params.testStart || autoTestStart(inputs, start, end);
-  const acc: Record<DecileMode, Acc[][]> = { own: newAccGrid(), fixed: newAccGrid() };
-  const obs: Record<DecileMode, number[][]> = { own: Array.from({ length: 100 }, () => []), fixed: Array.from({ length: 100 }, () => []) };
+  const wantLive = params.weeklyMode === "live";
+  const newObs = () => Array.from({ length: 100 }, () => [] as number[]);
+  const acc: Record<DecileMode, Acc[][]> = { own: newAccGrid(), fixed: newAccGrid(), xs: newAccGrid() };
+  const obs: Record<DecileMode, number[][]> = { own: newObs(), fixed: newObs(), xs: newObs() };
   const current: DecileCurrent[] = [];
   let nObs = 0;
   let nTickers = 0;
+  let usedMode: "completed" | "live" = wantLive ? "live" : "completed";
 
-  inputs.forEach((inp, ti) => {
+  // Pass 1: per-name RSIs and per-name deciles.
+  const per = inputs.map((inp) => {
     const n = inp.closes.length;
-    if (n < 60 || inp.dates.length !== n) return;
-    const { d, w } = harsiDailyWeekly(inp, opts);
-    const dec: Record<DecileMode, { w: (number | null)[]; d: (number | null)[] }> = {
-      own: { w: ownHistoryDeciles(w, minHistory), d: ownHistoryDeciles(d, minHistory) },
-      fixed: { w: w.map(fixedDecile), d: d.map(fixedDecile) },
+    if (n < 60 || inp.dates.length !== n) return null;
+    const r = harsiDailyWeekly(inp, opts, wantLive ? "live" : "completed");
+    if (wantLive && r.weeklyMode !== "live") usedMode = "completed";
+    return {
+      d: r.d, w: r.w,
+      dec: {
+        own: { w: ownHistoryDeciles(r.w, minHistory), d: ownHistoryDeciles(r.d, minHistory) },
+        fixed: { w: r.w.map(fixedDecile), d: r.d.map(fixedDecile) },
+        xs: { w: [] as (number | null)[], d: [] as (number | null)[] },
+      } as Record<DecileMode, { w: (number | null)[]; d: (number | null)[] }>,
     };
+  });
+  // Pass 2: cross-sectional deciles across the run's names, date by date.
+  const live = per.map((p, ti) => (p ? { ti, p } : null)).filter((x): x is { ti: number; p: NonNullable<(typeof per)[number]> } => !!x);
+  const xsW = crossSectionalDeciles(live.map(({ ti, p }) => ({ dates: inputs[ti].dates, v: p.w })));
+  const xsD = crossSectionalDeciles(live.map(({ ti, p }) => ({ dates: inputs[ti].dates, v: p.d })));
+  live.forEach(({ p }, k) => { p.dec.xs = { w: xsW[k], d: xsD[k] }; });
+
+  // Pass 3: observations (with cell entries and their origin cell).
+  inputs.forEach((inp, ti) => {
+    const p = per[ti];
+    if (!p) return;
+    const n = inp.closes.length;
+    const prevCell: Record<DecileMode, number> = { own: -1, fixed: -1, xs: -1 };
+    // Bar index each cell was last occupied (per mode), for fresh entries.
+    const lastSeen: Record<DecileMode, Int32Array> = { own: new Int32Array(100).fill(-1e9), fixed: new Int32Array(100).fill(-1e9), xs: new Int32Array(100).fill(-1e9) };
     let used = false;
     for (let i = 0; i < n; i++) {
       const date = inp.dates[i];
-      if (date < start || date > end) continue;
+      const inRange = date >= start && date <= end;
       const c0 = inp.closes[i];
-      if (!(c0 > 0)) continue;
       const isTest = testStart && date >= testStart ? 1 : 0;
       for (const mode of DECILE_MODES) {
-        const wd = dec[mode].w[i], dd = dec[mode].d[i];
-        if (wd == null || dd == null) continue;
+        const wd = p.dec[mode].w[i], dd = p.dec[mode].d[i];
+        if (wd == null || dd == null) { prevCell[mode] = -1; continue; }
         const cell = wd * 10 + dd;
+        const origin = prevCell[mode];
+        // FRESH entry: in a different cell the bar before AND not in this cell
+        // at any point in the previous ENTRY_COOLDOWN bars (daily RSI 7 flips
+        // cells almost daily, so a bare cell change is ~65% of all days).
+        const isEntry = origin >= 0 && origin !== cell && i - lastSeen[mode][cell] > ENTRY_COOLDOWN ? 1 : 0;
+        prevCell[mode] = cell;
+        lastSeen[mode][cell] = i;
+        if (!inRange || !(c0 > 0)) continue;
         let any = false;
         DECILE_HORIZONS.forEach((h, hi) => {
           const j = i + h.days;
@@ -352,10 +533,11 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
           a.xs.push(c1 / c0 - 1);
           a.blk.push(blockOf(date, h.days));
           a.test.push(isTest);
+          a.ent.push(isEntry);
           any = true;
         });
         if (any) {
-          obs[mode][cell].push(ti, i);
+          obs[mode][cell].push(ti, i, isEntry ? origin : -1);
           if (mode === "own") nObs++;
           used = true;
         }
@@ -364,36 +546,43 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
     if (used) nTickers++;
     const last = n - 1;
     const pair = (mode: DecileMode) => {
-      const a = dec[mode].w[last], b = dec[mode].d[last];
+      const a = p.dec[mode].w[last], b = p.dec[mode].d[last];
       return a == null || b == null ? null : { w: a, d: b };
     };
-    current.push({ ticker: inp.ticker, date: inp.dates[last], wRsi: w[last], dRsi: d[last], own: pair("own"), fixed: pair("fixed") });
+    current.push({ ticker: inp.ticker, date: inp.dates[last], wRsi: p.w[last], dRsi: p.d[last], own: pair("own"), fixed: pair("fixed"), xs: pair("xs") });
   });
 
-  const grid = (mode: DecileMode, split: DecileSplit): DecileGrid => {
+  const grid = (mode: DecileMode, split: DecileSplit, entriesOnly: boolean): DecileGrid => {
     const cells: CellStat[][][] = [], rows: CellStat[][] = [], cols: CellStat[][] = [], baseline: CellStat[] = [];
     DECILE_HORIZONS.forEach((_, hi) => {
       const a = acc[mode][hi];
+      // The baseline stays "every observation day" so entries are judged
+      // against the same unconditional return as the all-days grid.
       const base = statOf(a, split, NaN);
-      const g = Array.from({ length: 10 }, (_w, wi) => Array.from({ length: 10 }, (_d, di) => statOf([a[wi * 10 + di]], split, base.mean)));
+      const g = Array.from({ length: 10 }, (_w, wi) => Array.from({ length: 10 }, (_d, di) => statOf([a[wi * 10 + di]], split, base.mean, entriesOnly)));
       finishGrid(g, base);
       cells.push(g);
-      rows.push(Array.from({ length: 10 }, (_w, wi) => statOf(a.slice(wi * 10, wi * 10 + 10), split, base.mean)));
-      cols.push(Array.from({ length: 10 }, (_d, di) => statOf(Array.from({ length: 10 }, (_w, wi) => a[wi * 10 + di]), split, base.mean)));
+      rows.push(Array.from({ length: 10 }, (_w, wi) => statOf(a.slice(wi * 10, wi * 10 + 10), split, base.mean, entriesOnly)));
+      cols.push(Array.from({ length: 10 }, (_d, di) => statOf(Array.from({ length: 10 }, (_w, wi) => a[wi * 10 + di]), split, base.mean, entriesOnly)));
       baseline.push(base);
     });
     return { cells, rows, cols, baseline };
   };
-  const grids = {} as Record<DecileMode, Record<DecileSplit, DecileGrid>>;
-  for (const mode of DECILE_MODES) {
-    grids[mode] = {} as Record<DecileSplit, DecileGrid>;
-    for (const split of DECILE_SPLITS) grids[mode][split] = grid(mode, split);
-  }
+  const build = (entriesOnly: boolean) => {
+    const out = {} as Record<DecileMode, Record<DecileSplit, DecileGrid>>;
+    for (const mode of DECILE_MODES) {
+      out[mode] = {} as Record<DecileSplit, DecileGrid>;
+      for (const split of DECILE_SPLITS) out[mode][split] = grid(mode, split, entriesOnly);
+    }
+    return out;
+  };
 
   return {
     horizons: DECILE_HORIZONS.map((h) => h.label),
-    grids,
+    grids: build(false),
+    entryGrids: build(true),
     obs,
+    weeklyMode: usedMode,
     testStart,
     nTickers,
     nObs,
@@ -404,8 +593,9 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
 /** Out-of-sample check for one mode / horizon: Spearman rank correlation of
  *  cell excess between train and test (cells with ≥ minN in both), and the
  *  train's top / bottom cells (by shrunk excess) with their test excess. */
-export function trainTestCheck(res: DecileResult, mode: DecileMode, hi: number, minN: number, k = 5) {
-  const tr = res.grids[mode].train, te = res.grids[mode].test;
+export function trainTestCheck(res: DecileResult, mode: DecileMode, hi: number, minN: number, k = 5, events: DecileEvents = "all") {
+  const G = events === "entries" ? res.entryGrids : res.grids;
+  const tr = G[mode].train, te = G[mode].test;
   const bTr = tr.baseline[hi].mean, bTe = te.baseline[hi].mean;
   const pairs: { w: number; d: number; train: number; trainShrunk: number; test: number; testN: number; trainN: number }[] = [];
   for (let w = 0; w < 10; w++)
