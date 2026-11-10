@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { LineSeries, LineStyle, createSeriesMarkers, type IChartApi, type ISeriesApi } from "lightweight-charts";
-import { Anchor, Link2, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Grid3x3, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
+import { Anchor, Link2, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Grid3x3, Sigma, TrendingUp, ScanSearch, Info, LineChart } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { GridLinesRows } from "@/components/GridLinesRows";
 import type { GridLines } from "@/lib/gridPref";
@@ -1074,6 +1074,15 @@ export default function WallPage() {
                     <X className="w-2.5 h-2.5" />
                   </button>
                 )}
+                <button
+                  className="px-1 text-muted-foreground/60 hover:text-primary"
+                  onClick={(e) => { e.stopPropagation(); openTile(tk); }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  title={pairOpt ? `Open ${tk} (the A/B ratio) on the Charts tab` : `Open ${tk} on the Charts tab with this tile's metrics, indicators and view`}
+                  data-testid={`wall-tile-open-charts-${paneId}`}
+                >
+                  <LineChart className="w-3 h-3" />
+                </button>
                 <button
                   className={`px-1 hover:text-foreground ${isExpanded ? "text-primary" : "text-muted-foreground/60"}`}
                   onClick={(e) => { e.stopPropagation(); setExpandedPane(isExpanded ? null : paneId); }}
