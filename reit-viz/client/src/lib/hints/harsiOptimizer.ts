@@ -77,6 +77,10 @@ export const HARSI_HINTS: HintCatalog = {
   // ── Header ────────────────────────────────────────────────────────────────
   "harsi-view-optimize": { does: "Show the grid search: sweep candle / RSI / stochastic lengths and thresholds for one signal kind and rank names by their best config." },
   "harsi-view-evaluate": { does: "Show the single-setup tester: score ONE exact HARSI configuration on one ticker or pair, with a full forward-return table and hit conditions." },
+  "harsi-view-deciles": {
+    does: "Weekly × daily HARSI RSI deciles: for every name and day, the weekly RSI (last completed week, no lookahead) and the daily RSI bucketed into deciles, then the forward return over 1W–6M — a 10 × 10 heatmap per horizon.",
+    read: "Two grids side by side: deciles of each stock's own history, and fixed RSI levels (0–10 … 90–100). 'Today' shows which cell every name sits in now; click a cell for its dates and names. Runs on the app's selected universe and this page's date range.",
+  },
   "harsi-date-preset": {
     does: "Set the history window both tabs run on to a trailing span ending today (All = the whole stored history, YTD = since 1 January).",
     note: DATE_PRESET_NOTE,

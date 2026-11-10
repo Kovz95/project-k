@@ -28,6 +28,9 @@ import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
+import { useUniverseRanking } from "@/lib/useUniverseRanking";
+import type { RankEntry, RankSide, MaPairRankRow } from "@/lib/maPairRanking";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useBaskets } from "@/lib/useBaskets";
@@ -42,6 +45,9 @@ import {
 } from "@/lib/harsiEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { lazy, Suspense } from "react";
+// Weekly × daily HARSI RSI decile study (docs/harsi-decile-plan.md P1), lazy.
+const HarsiDecilesView = lazy(() => import("@/components/harsi/HarsiDecilesView"));
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
@@ -236,6 +242,25 @@ interface HarsiTickerResult {
   currentStochK: number | null;
   currentStochD: number | null;
   currentHaClose: number | null;
+}
+
+/** Universe ranking adapter: one entry per config per side (category "sell" = short, else long; best-scoring category per side). */
+function harsiRankEntries(row: HarsiTickerResult): RankEntry[] {
+  const out: RankEntry[] = [];
+  for (const cfg of row?.configs ?? []) {
+    const best: Record<RankSide, any> = { long: null, short: null };
+    for (const cat of (cfg.categories ?? []) as any[]) {
+      if (!cat?.summary || !(cat.summary.count > 0)) continue;
+      const side: RankSide = cat.category === "sell" ? "short" : "long";
+      if (!best[side] || (cat.composite?.score ?? -Infinity) > (best[side].composite?.score ?? -Infinity)) best[side] = cat;
+    }
+    for (const side of ["long", "short"] as RankSide[]) {
+      const cat = best[side];
+      if (!cat) continue;
+      out.push({ label: cfg.configLabel, config: { configKey: cfg.configKey, kind: cfg.kind }, side, score: cat.composite?.score ?? 0, count: cat.summary.count, avgReturn: cat.summary.avgReturn, hitRate: cat.summary.hitRate });
+    }
+  }
+  return out;
 }
 
 interface ProcessedRow {
@@ -602,6 +627,7 @@ export default function HarsiOptimizer() {
     defaultInputSelection
   );
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<HarsiTickerResult>("harsi:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as HarsiTickerResult[]);
+  const rank = useUniverseRanking({ storageKey: "harsi:pairRanking", results, running, extract: harsiRankEntries });
   const [priceContextMap, setPriceContextMap] = useState<Map<string, any>>(new Map());
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
@@ -777,6 +803,7 @@ export default function HarsiOptimizer() {
       screen ? harsiScreenFiring(screen, data, { candleSmoothing, rsiSmoothed, stochFit }) : Promise.resolve(null);
     setRunning(true);
     setResults([]);
+    if (!screen) rank.clear();
     setPriceContextMap(new Map());
     setHitConditionsOpen(new Set());
     setWorkerProgress(null);
@@ -932,14 +959,14 @@ export default function HarsiOptimizer() {
     );
     setResults([...accumulated]);
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
-    if (!screen) persistResults(accumulated);
+    if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
     setPriceContextMap(new Map(ctxMap));
     if (screen) setScreenFiring(new Map(firingMap));
     pool?.terminate();
     workerPoolRef.current = null;
     setWorkerProgress(null);
     setRunning(false);
-  }, [inputSelection, 
+  }, [rank.clear, rank.finish, inputSelection,
     runMode,
     frequency,
     selectedTicker,
@@ -995,6 +1022,13 @@ export default function HarsiOptimizer() {
     screenRef.current = spec;
     void handleRunOptimizer();
   }, [running, gridSize, handleRunOptimizer]);
+
+  /** Universe ranking → Screen: look up the real config in the top name's row by label. */
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const row = results.find((x) => x.ticker === r.topTicker) ?? results[0];
+    const cfg = row?.configs.find((c) => c.configLabel === r.label);
+    if (cfg) screenConfig(cfg);
+  };
 
   const evalPlotTicker = useMemo(() => {
     const t = runMode === "pair" ? "" : runMode === "single" ? selectedTicker : runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredByUniverse[0]?.ticker ?? "";
@@ -1579,10 +1613,23 @@ export default function HarsiOptimizer() {
           >
             Evaluate
           </button></Hinted>
+          <Hinted id="harsi-view-deciles"><button
+            data-testid="harsi-view-deciles"
+            className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded transition-colors ${
+              activeTab === "deciles"
+                ? "bg-primary text-primary-foreground"
+                : "bg-background text-muted-foreground hover:text-foreground border border-border"
+            }`}
+            onClick={() => setActiveTab("deciles")}
+          >
+            MTF Deciles
+          </button></Hinted>
         </div>
         <span className="text-[10px] text-muted-foreground">
           {activeTab === "optimize"
             ? "Search parameter space by hit rate"
+            : activeTab === "deciles"
+            ? "Weekly × daily HARSI RSI deciles → forward returns"
             : "Score one specific setup"}
         </span>
         <div className="flex items-center gap-1">
@@ -1632,7 +1679,11 @@ export default function HarsiOptimizer() {
         </div>
       </div>
 
-      {activeTab === "evaluate" ? (
+      {activeTab === "deciles" ? (
+        <Suspense fallback={<div className="p-4 text-xs text-muted-foreground">Loading…</div>}>
+          <HarsiDecilesView tickers={filteredByUniverse.map((t: any) => ({ ticker: t.ticker, name: t.name }))} dateRange={dateRange} />
+        </Suspense>
+      ) : activeTab === "evaluate" ? (
         <>
           {/* Evaluate toolbar */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
@@ -2503,12 +2554,26 @@ export default function HarsiOptimizer() {
             {/* Results table */}
             <div className="flex-1 overflow-auto">
               {results.length === 0 ? (
+                rank.view ? (
+                  <div className="px-3 pt-2">
+                    <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                      configHeader="HARSI setup" what="HARSI config" testIdPrefix="harsi-rank" />
+                  </div>
+                ) : (
                 <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
                   {running
                     ? "Running optimizer…"
                     : `Configure parameters and click Run Optimizer. Estimated ${comboCount.toLocaleString()} combos for ${SIGNAL_KIND_LABELS[signalKind]} (${gridSize}).`}
                 </div>
+                )
               ) : (
+                <>
+                {rank.view && (
+                  <div className="px-3 pt-2">
+                    <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                      configHeader="HARSI setup" what="HARSI config" testIdPrefix="harsi-rank" />
+                  </div>
+                )}
                 <table className="w-full text-xs" data-testid="harsi-results-table">
                   <thead className="sticky top-0 bg-card border-b border-border">
                     <tr>
@@ -2677,6 +2742,7 @@ export default function HarsiOptimizer() {
                     })}
                   </tbody>
                 </table>
+                </>
               )}
             </div>
           </div>
