@@ -6,11 +6,11 @@
 // window showing that page; click opens Charts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "wouter";
-import { LayoutGrid, Maximize2, Settings2, X, ExternalLink } from "lucide-react";
+import { LayoutGrid, Maximize2, Settings2, X, ExternalLink, LineChart } from "lucide-react";
 import { useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageUrl, effectiveTileTemplate, wallPairOpt, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
 import { useBaskets } from "@/lib/useBaskets";
 import { splitPairKey } from "@/lib/wallPairs";
-import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
+import { openRatioInChartsWindow, openWallTileInCharts } from "@/lib/chartIndicatorHandoff";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -30,10 +30,6 @@ const LOOKBACKS: { key: string; label: string; bars: number }[] = [
 const LS_LOOKBACK = "reit-viz:wall-overview:lookback";
 const LS_COLS = "reit-viz:wall-overview:cols";
 const MAX_POINTS = 300;
-
-function openCharts(ticker: string) {
-  window.open(`${window.location.origin}${window.location.pathname}?ticker=${encodeURIComponent(ticker)}#/`, "reit-viz-charts");
-}
 
 interface Spark { path: string; first: number; last: number; min: number; max: number; n: number }
 function buildSpark(series: TimeValue[], bars: number): Spark | null {
@@ -72,10 +68,18 @@ export default function WallOverview() {
     }
     return m;
   }, [metas, pairOpt, tickers]);
+  // A thumbnail (click or its chart icon) opens the tile on Charts as a
+  // temporary Wall-tile research view — its metrics, indicators and view, the
+  // wall's range; the user's layout is parked — same as the wall page's tile
+  // icon. A pop-out (kiosk) overview opens a new tab and stays put. Pair
+  // walls open the A/B ratio. (It used to rewrite ?ticker=, swapping the
+  // symbol inside the user's saved Charts layout.)
   const openThumb = useCallback((tk: string) => {
+    if (!wall) return;
     const ab = pairOpt ? splitPairKey(tk, pairOpt.legs) : null;
-    if (ab && wall) openRatioInChartsWindow(ab[0], ab[1], effectiveTileTemplate(wall, tk).metrics[0]);
-    else openCharts(tk);
+    if (ab) { openRatioInChartsWindow(ab[0], ab[1], effectiveTileTemplate(wall, tk).metrics[0]); return; }
+    const eff = effectiveTileTemplate(wall, tk);
+    openWallTileInCharts(tk, { metrics: eff.metrics, overlayClose: eff.overlayClose, indicators: eff.indicators, view: eff.view, range: wall.template.range }, wall.name, isKiosk);
   }, [pairOpt, wall]);
   const metric = wall?.template.metrics[0] ?? DEFAULT_WALL_METRIC;
 
@@ -282,6 +286,14 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
         <span className="ml-auto font-mono text-foreground/80" title={stale ? `Stale — last print ${series![series!.length - 1].time}` : undefined}>{stale ? "—" : fmt(spark?.last)}</span>
         {!stale && !isRatio && series?.length ? <PeriodChip period={periodLabelFor(fundPeriods, tileMetric, String(series[series.length - 1].time), null, tk)} testId={`wall-thumb-period-${tk}`} /> : null}
         {chg != null && <span className={`font-mono ${tone}`}>{chg >= 0 ? "+" : ""}{(chg * 100).toFixed(1)}%</span>}
+        <button
+          className="ml-0.5 text-muted-foreground hover:text-primary shrink-0"
+          onClick={(e) => { e.stopPropagation(); onOpen(tk); }}
+          title={isRatio ? `Open ${tk} (the A/B ratio) on the Charts tab` : `Open ${tk} on the Charts tab with this tile's metrics, indicators and view`}
+          data-testid={`wall-thumb-open-charts-${tk}`}
+        >
+          <LineChart className="w-2.5 h-2.5" />
+        </button>
         {page != null && (
           <button
             className="ml-0.5 px-1 rounded bg-muted/60 text-muted-foreground hover:text-foreground font-mono"
