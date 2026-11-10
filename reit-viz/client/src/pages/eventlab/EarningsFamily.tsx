@@ -33,6 +33,7 @@ import { PagePresets } from "@/components/PagePresets";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { navigateToTicker } from "@/lib/navigateToTicker";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { apiRequest } from "@/lib/queryClient";
 import { AddPairControl } from "@/components/AddPairControl";
 import { usePairSet } from "@/lib/usePairSet";
@@ -754,7 +755,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               <tbody>
                 {screenRows.map((r) => (
                   <tr key={r.ticker} className="border-b border-border/40 hover:bg-muted/30 cursor-pointer" onClick={() => { setTicker(r.legA ?? r.ticker); setVsTicker(r.legB ?? ""); setView("playbook"); }} data-testid={`earnings-row-${r.ticker}`} title="Open in the Playbook">
-                    <td className="py-1 px-2 font-semibold text-primary">{r.ticker}</td><td className="py-1 px-2 text-muted-foreground truncate max-w-[160px]">{r.name}</td><td className="py-1 px-2 text-muted-foreground truncate max-w-[140px]">{r.group}</td>
+                    <td className="py-1 px-2 font-semibold text-primary whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.legA && r.legB ? `${r.legA}/${r.legB}`.toUpperCase() : r.ticker} source="Event Lab · Earnings" testId={`earnings-open-charts-${r.ticker}`} className="ml-1.5" /></td><td className="py-1 px-2 text-muted-foreground truncate max-w-[160px]">{r.name}</td><td className="py-1 px-2 text-muted-foreground truncate max-w-[140px]">{r.group}</td>
                     <td className="py-1 px-2">{r.reportDate}</td><td className="py-1 px-2 text-muted-foreground">{r.timing}</td>
                     <td className={`py-1 px-2 font-semibold ${signCls(r.reactionRet)}`}>{Number.isFinite(r.reactionRet) ? pct(r.reactionRet) : "—"}</td><td className={`py-1 px-2 ${signCls(r.gapRet)}`}>{pct(r.gapRet)}</td>
                     <td className={`py-1 px-2 ${signCls(r.runUp10)}`}>{pct(r.runUp10)}</td><td className={`py-1 px-2 ${signCls(r.driftSoFar)}`}>{r.driftSoFar == null ? "—" : `${pct(r.driftSoFar)} (${r.barsSince}b)`}</td>

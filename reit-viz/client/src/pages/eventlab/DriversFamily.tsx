@@ -14,6 +14,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import ClassificationFilters, { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -288,7 +289,11 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
                       ...(open ? subRows(r).map((s) => (
                         <tr key={`${k}|${s.ticker}`} className="border-b border-border/30 bg-muted/10 text-muted-foreground cursor-pointer hover:bg-muted/30" onClick={() => setSelectedKey(rowKey(s))} data-testid={`drivers-sub-${r.concept}-${s.ticker}`}>
                           <td />
-                          <td className="py-0.5 px-2 pl-5 font-medium text-foreground">{s.ticker}</td>
+                          <td className="py-0.5 px-2 pl-5 font-medium text-foreground whitespace-nowrap">
+                            {s.ticker}
+                            <OpenInChartsButton ticker={s.ticker} source="Event Lab · Drivers" className="ml-1.5"
+                              testId={`drivers-sub-open-charts-${r.concept}-${r.measure}-${s.ticker}`} />
+                          </td>
                           <td className="py-0.5 px-2" colSpan={2} />
                           <td className="py-0.5 px-2">1</td>
                           <td className="py-0.5 px-2">{s.n}{s.thin && <span className="ml-1 text-[9px] text-amber-400">thin</span>}</td>
@@ -374,7 +379,13 @@ function Detail({ row, yLabel }: { row: DriverRow; yLabel: string }) {
           <tbody>
             {[...row.obs].reverse().map((o, i) => (
               <tr key={i} className={`border-b border-border/30 ${latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? "bg-primary/10" : ""}`}>
-                {pooled && <td className="py-0.5 px-1 font-medium">{o.ticker}</td>}
+                {pooled && (
+                  <td className="py-0.5 px-1 font-medium whitespace-nowrap">
+                    {o.ticker}
+                    <OpenInChartsButton ticker={o.ticker} source="Event Lab · Drivers" className="ml-1.5"
+                      testId={`drivers-prints-open-charts-${o.ticker}-${i}`} />
+                  </td>
+                )}
                 <td className="py-0.5 px-1 whitespace-nowrap">{o.period || o.reportDate}<span className="ml-1 text-muted-foreground">{o.reportDate}</span></td>
                 <td className={`py-0.5 px-1 ${signCls(o.x)}`}>{signed(o.x, 2)}</td>
                 {pooled && <td className={`py-0.5 px-1 ${signCls(o.z)}`}>{signed(o.z, 2)}</td>}

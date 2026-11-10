@@ -8,6 +8,7 @@ import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { SIGMA_TAB_HINTS } from "@/lib/hints/sigma"; // importing registers the sigma-* hint catalogs
 import { SigmaAnalogPanel } from "@/components/eventlab/SigmaAnalogPanel";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
   runSigmaAnalogBatch, analogQueryKey, analogBand, DEFAULT_ANALOG_QUERY, THIN_N,
   type SigmaAnalogQuery, type SigmaAnalogResult, type SigmaAnalogBatch, type SigmaAnalogBatchResult,
@@ -3114,7 +3115,11 @@ export default function SigmaFamily({ onOpenStudy }: {
                       <td className="px-3 py-1.5 text-foreground" title={dateDisplay}>
                         {row.earningsDate}
                       </td>
-                      <td className="px-3 py-1.5 font-bold text-foreground">{row.ticker}</td>
+                      <td className="px-3 py-1.5 font-bold text-foreground whitespace-nowrap">
+                        {row.ticker}
+                        <OpenInChartsButton ticker={row.ticker} source="Event Lab · Sigma" className="ml-1.5"
+                          testId={`sigma-earnings-open-charts-${row.ticker}-${idx}`} />
+                      </td>
                       <td className="px-3 py-1.5 text-muted-foreground truncate max-w-[260px]" title={row.name}>
                         {row.name}
                       </td>
@@ -3255,7 +3260,11 @@ export default function SigmaFamily({ onOpenStudy }: {
                         className="border-b border-border bg-amber-500/5 hover:bg-amber-500/10"
                         data-testid={`index-row-${entry.ticker}`}
                       >
-                        <td className="px-3 py-1.5 font-bold text-amber-300">{entry.label}</td>
+                        <td className="px-3 py-1.5 font-bold text-amber-300 whitespace-nowrap">
+                          {entry.label}
+                          <OpenInChartsButton ticker={entry.ticker} source="Event Lab · Sigma" className="ml-1.5"
+                            testId={`sigma-index-open-charts-${entry.ticker}`} />
+                        </td>
                         <td
                           className="px-3 py-1.5 text-muted-foreground truncate max-w-[280px] italic"
                           title={entry.name}
@@ -3344,7 +3353,11 @@ export default function SigmaFamily({ onOpenStudy }: {
                       className={`border-b border-border/50 cursor-pointer ${selectedTicker === row.ticker ? "bg-amber-500/10" : "hover:bg-white/5"}`}
                       data-testid={`sigma-row-${row.ticker}`}
                     >
-                      <td className="px-3 py-1.5 font-bold text-foreground">{row.ticker}</td>
+                      <td className="px-3 py-1.5 font-bold text-foreground whitespace-nowrap">
+                        {row.ticker}
+                        <OpenInChartsButton ticker={row.ticker} source="Event Lab · Sigma" className="ml-1.5"
+                          testId={`sigma-open-charts-${row.ticker}`} />
+                      </td>
                       <td
                         className="px-3 py-1.5 text-muted-foreground truncate max-w-[280px]"
                         title={row.name}
@@ -3504,7 +3517,11 @@ export default function SigmaFamily({ onOpenStudy }: {
                       className={`border-b border-border/50 cursor-pointer ${selectedTicker === row.ticker ? "bg-amber-500/10" : "hover:bg-white/5"}`}
                       data-testid={`sigma-period-row-${row.ticker}`}
                     >
-                      <td className="px-3 py-1.5 font-bold text-foreground">{row.ticker}</td>
+                      <td className="px-3 py-1.5 font-bold text-foreground whitespace-nowrap">
+                        {row.ticker}
+                        <OpenInChartsButton ticker={row.ticker} source="Event Lab · Sigma" className="ml-1.5"
+                          testId={`sigma-period-open-charts-${row.ticker}`} />
+                      </td>
                       <td className="px-3 py-1.5 text-muted-foreground truncate max-w-[280px]" title={row.name}>{row.name}</td>
                       <td className="px-3 py-1.5 text-right">{formatNum(row.last)}</td>
                       <td className="px-3 py-1.5 text-right text-muted-foreground">{formatNum(row.previousClose)}</td>

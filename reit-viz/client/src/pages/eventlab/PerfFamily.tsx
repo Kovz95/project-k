@@ -52,7 +52,8 @@ import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, type 
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { usePersistedState } from "@/lib/persistedState";
-import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "./SeasonalSections";
+import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, compositeChartSymbol, type SeasonalSettings } from "./SeasonalSections";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -285,8 +286,10 @@ const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret
 
 /** `data` = the visible rows (filters / rank / Show N applied); `scan` + `view`
  *  go into an alert's spec so the nightly run sees the same windows. */
-function UpcomingWindowsPanel({ data, scan, view, barsByName }: {
+function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName }: {
   data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView;
+  /** Basket name → id, so basket rows can open as `BASKET:<id>` on Charts. */
+  basketIdByName?: ReadonlyMap<string, string>;
   /** Composite (basket / pair) bars, for their in-window path charts. */
   barsByName?: Record<string, BasketBar[]>;
 }) {
@@ -547,6 +550,8 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName }: {
                   {windows.map((row, idx) => {
                     const ended = !row.isActive && row.daysUntilEnd < 0;
                     const plainTicker = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair && !(row.name || "").startsWith("Basket");
+                    // Plain names open Charts on click; composites get the icon.
+                    const comp = plainTicker ? null : compositeChartSymbol(row as any, basketIdByName);
                     const pathKey = `${row.ticker}|${row.direction}|${row.window.startMMDD}|${row.window.calendarDays}`;
                     const isOpen = openPath === pathKey;
                     return (
@@ -579,6 +584,15 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName }: {
                         >
                           {row.ticker}
                         </span>
+                        {comp && (
+                          <OpenInChartsButton
+                            ticker={comp.sym}
+                            label={comp.label}
+                            source="Event Lab · Seasonal"
+                            testId={`upcoming-open-charts-${row.ticker}-${idx}`}
+                            className="ml-1.5"
+                          />
+                        )}
                       </td>
                       <td className="px-2 py-1 text-muted-foreground truncate max-w-[160px]" title={row.name}>{row.name}</td>
                       <td className="px-2 py-1">
@@ -787,6 +801,8 @@ export default function PerfFamily() {
       return next;
     });
   const { baskets } = useBaskets();
+  // Basket rows carry the basket NAME; Charts wants `BASKET:<id>`.
+  const basketIdByName = useMemo(() => new Map(baskets.map((b) => [b.name, b.id] as [string, string])), [baskets]);
   // Monthly view statistic: avg return / win rate (% of years positive) /
   // return relative to the subindustry peer mean (seasonal alpha) / hit rate
   // of touching +X% at ANY point intra-month (not just where the month ends).
@@ -1740,9 +1756,9 @@ export default function PerfFamily() {
                 onToggle={() => setSettingsCollapsed((c) => !c)}
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} />
-              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} />
-              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} />
+              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} />
+              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} />
               {displayRows.length === 0 && !isLoading && (
                 <div className="text-center py-8 text-muted-foreground text-xs">
                   {baseRows.length > 0 ? "No names match the ticker filters." : "No tickers match the current filters"}
@@ -1819,7 +1835,14 @@ export default function PerfFamily() {
                   className={`border-b border-border/50 hover:bg-accent/50 transition-colors ${idx % 2 === 0 ? "" : "bg-muted/20"}`}
                   data-testid={`perf-row-${row.ticker}`}
                 >
-                  <td className={`px-2 py-1.5 font-mono font-semibold text-xs sticky left-0 bg-inherit ${row.isBasket ? "text-amber-300" : ""}`}>{row.ticker}</td>
+                  <td className={`px-2 py-1.5 font-mono font-semibold text-xs sticky left-0 bg-inherit whitespace-nowrap ${row.isBasket ? "text-amber-300" : ""}`}>
+                    {row.ticker}
+                    {(() => {
+                      const comp = compositeChartSymbol(row, basketIdByName);
+                      const sym = comp ? comp.sym : row.isBasket ? null : row.ticker;
+                      return <OpenInChartsButton ticker={sym} label={comp?.label} source="Event Lab · Performance" testId={`perf-open-charts-${row.ticker}`} className="ml-1.5" />;
+                    })()}
+                  </td>
                   <td className="px-2 py-1.5 text-xs text-muted-foreground max-w-[200px] truncate" title={row.name}>{row.name}</td>
                   {viewMode === "periods" && (
                     <>

@@ -13,6 +13,7 @@ import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { navigateToTicker } from "@/lib/navigateToTicker";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import type { ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
@@ -285,9 +286,26 @@ function WinCell({ value }: { value: number }) {
 
 const FLAT_RENDER_CAP = 2000;
 
+/** Chartable symbol for a composite row (Charts' own form): pairs "A/B",
+ *  baskets `BASKET:<id>` (rows carry the basket NAME — mapped back via
+ *  `basketIdByName`). null for plain names and unmapped baskets. */
+export function compositeChartSymbol(
+  row: { ticker: string; isBasket?: boolean; isPair?: boolean },
+  basketIdByName?: ReadonlyMap<string, string>,
+): { sym: string; label?: string } | null {
+  if (row.isBasket) {
+    const id = basketIdByName?.get(row.ticker);
+    return id ? { sym: `BASKET:${id}`, label: row.ticker } : null;
+  }
+  if (row.isPair || row.ticker.includes("/")) return { sym: row.ticker.toUpperCase() };
+  return null;
+}
+
 export function WindowsSection({
-  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths,
+  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths, basketIdByName,
 }: {
+  /** Basket name → id, so basket rows can open as `BASKET:<id>` on Charts. */
+  basketIdByName?: ReadonlyMap<string, string>;
   /** In-window path loader (PerfFamily loadSeasonalPaths: composites from bars, names from the server). */
   loadPaths: (row: SeasonalPatternRow, w: SeasonalWindow) => Promise<SeasonalPaths>;
   /** Min |t-stat| (0 = off) — only for the "hidden" badge / empty message;
@@ -449,16 +467,27 @@ export function WindowsSection({
     );
   };
 
-  const tickerCell = (row: SeasonalPatternRow, rowSpan?: number) => {
+  // Plain names open Charts on click; composites (pairs / baskets) get the icon.
+  const tickerCell = (row: SeasonalPatternRow, rowSpan?: number, idx?: number) => {
     const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
+    const comp = plain ? null : compositeChartSymbol(row as any, basketIdByName);
     return (
       <td
-        className={`px-2 py-1 font-mono font-semibold text-xs align-top ${(row as any).isBasket ? "text-amber-300" : ""} ${plain ? "cursor-pointer hover:underline" : ""}`}
+        className={`px-2 py-1 font-mono font-semibold text-xs align-top whitespace-nowrap ${(row as any).isBasket ? "text-amber-300" : ""} ${plain ? "cursor-pointer hover:underline" : ""}`}
         rowSpan={rowSpan}
         onClick={(e) => { if (plain) { e.stopPropagation(); navigateToTicker(row.ticker); } }}
         title={plain ? `Open ${row.ticker} in Charts` : undefined}
       >
         {row.ticker}
+        {comp && (
+          <OpenInChartsButton
+            ticker={comp.sym}
+            label={comp.label}
+            source="Event Lab · Seasonal"
+            testId={`seasonal-${side}-open-charts-${row.ticker}${idx != null ? `-${idx}` : ""}`}
+            className="ml-1.5"
+          />
+        )}
       </td>
     );
   };
@@ -559,7 +588,7 @@ export function WindowsSection({
                           aria-expanded={isOpen}
                           data-testid={`seasonal-${side}-flat-${i}`}
                         >
-                          {tickerCell(row)}
+                          {tickerCell(row, undefined, i)}
                           <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px]" title={row.name}>{row.name}</td>
                           <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground">{row.yearsOfData}</td>
                           {windowCells(w, isOpen)}
