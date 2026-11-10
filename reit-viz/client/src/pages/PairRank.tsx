@@ -68,6 +68,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import MetricPicker from "@/components/MetricPicker";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { PRK_HINTS } from "@/lib/hints/pairRank"; // importing also registers the prk-* hint catalog (docs/control-hints-plan.md)
 import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
 
@@ -2033,7 +2034,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <td className="text-right pr-1 py-1 font-mono text-muted-foreground">{r.rank}</td>
                           <td className={`text-right pr-1 font-mono ${r.delta === null ? "text-muted-foreground" : r.delta > 0 ? "text-emerald-400" : r.delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`prk-delta-${r.ticker}`}>{r.delta === null ? (compareSnap ? "new" : "") : r.delta === 0 ? "=" : r.delta > 0 ? `▲${r.delta}` : `▼${-r.delta}`}</td>
                           <td className="text-muted-foreground">{isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}</td>
-                          <td className="font-mono font-semibold">{r.ticker}</td>
+                          <td className="font-mono font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="Pair Rank" testId={`prk-open-charts-${r.ticker}`} className="ml-1.5" /></td>
                           <td className="text-muted-foreground truncate max-w-[220px]">{r.name}</td>
                           {pooled && <td className="pl-2 text-muted-foreground truncate max-w-[200px]" title={r.group} data-testid={`prk-pooled-group-${r.ticker}`}>{r.group}</td>}
                           {pooled && <td className="text-right pr-2 font-mono" data-testid={`prk-pooled-ingroup-${r.ticker}`}>{r.groupRank}<span className="text-muted-foreground">/{r.groupSize}</span></td>}
