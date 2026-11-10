@@ -160,6 +160,14 @@ export const MA_HINTS: HintCatalog = {
     does: "Sweep price crossing a single MA: Price Cross Above (buy) and Price Cross Below (sell).",
     read: "Grid: every even period from 2 to 200 for each MA type in scope.",
   },
+  "signal-type-triple_price": {
+    does: "Sweep price against THREE MAs of one type: Price > 3 MAs (price closes above all three, buy) and Price < 3 MAs (closes below all three, sell).",
+    read: "Grid: period triples 5/20/50, 10/20/50, 10/50/100, 10/50/200, 20/50/100, 20/50/200, 20/100/200, 50/100/200 for each MA type in scope (all three lines share the type).",
+  },
+  "signal-type-ma_stack": {
+    does: "Sweep three-MA stack alignment: Bullish Stack (fast > mid > slow forms, buy) and Bearish Stack (fast < mid < slow forms, sell). Each triple is also tested with '+Px' (price must be beyond all three too).",
+    read: "Same period triples as Px > 3 MAs, one MA type per config. The Universe ranking shows which stack works best across all names.",
+  },
   "signal-type-combo": {
     does: "Test the two-leg Combo set in the Leg A / Leg B boxes: Combo Bull = both legs turn true on the same bar, Combo Bear = either leg drops.",
     read: "Run Optimizer becomes Test Combo (that one combo on every name); Find Best Combo brute-forces all 62 208 leg combinations per name.",

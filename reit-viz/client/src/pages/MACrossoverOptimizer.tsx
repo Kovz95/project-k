@@ -144,8 +144,8 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { runMaCrossItem, maSignalDirection, isFreshSignal, hasFreshInfo, dateRangeBounds, isoWeekKey, weeklyHighLow, weeklyClose, fetchTickerPriceData } from "@/lib/maCrossEngine";
 
 
-const BULL_CATEGORIES = ["golden_cross", "price_above", "combo_bull", "slope_up", "accel_up"];
-const BEAR_CATEGORIES = ["death_cross", "price_below", "combo_bear", "slope_down", "accel_down"];
+const BULL_CATEGORIES = ["golden_cross", "price_above", "combo_bull", "slope_up", "accel_up", "px3_bull", "stack_bull"];
+const BEAR_CATEGORIES = ["death_cross", "price_below", "combo_bear", "slope_down", "accel_down", "px3_bear", "stack_bear"];
 
 // ── Research → Charts / Screen (docs §8.2/§8.3, Phase 2b) ──
 
@@ -197,6 +197,13 @@ function maCrossHandoff(config: any, ctx: MaCrossHandoffCtx): { indicators: Hand
   } else if (st === "price_cross") {
     pushMa(config.maType, config.fastPeriod);
     label = `Price × ${config.maType} ${config.fastPeriod}`;
+  } else if (st === "triple_price" || st === "ma_stack") {
+    pushMa(config.maType, config.fastPeriod);
+    pushMa(config.maType, config.midPeriod);
+    pushMa(config.maType, config.slowPeriod);
+    label = st === "triple_price"
+      ? `Price vs ${config.maType} ${config.fastPeriod}/${config.midPeriod}/${config.slowPeriod}`
+      : `${config.maType} ${config.fastPeriod}>${config.midPeriod}>${config.slowPeriod} stack${config.withPrice ? " + price" : ""}`;
   } else if (st === "combo") {
     for (const leg of [config.legA, config.legB] as (ComboLeg | undefined)[]) {
       if (!leg) continue;
@@ -2067,7 +2074,7 @@ export default function MACrossoverOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
                 <div className="flex gap-px">
-                  {["crossover", "price_cross", "combo", "slope_curvature", "indicator_cross"].map((t) => (
+                  {["crossover", "price_cross", "triple_price", "ma_stack", "combo", "slope_curvature", "indicator_cross"].map((t) => (
                     <Hinted key={t} id={`signal-type-${t}`}><button
                      
                       data-testid={`signal-type-${t}`}
@@ -2076,7 +2083,7 @@ export default function MACrossoverOptimizer() {
                       disabled={running}
                      
                     >
-                      {t === "crossover" ? "MA Crossover" : t === "price_cross" ? "Price × MA" : t === "combo" ? "Combo" : t === "slope_curvature" ? "Slope/Curv" : "Indicator × MA"}
+                      {t === "crossover" ? "MA Crossover" : t === "price_cross" ? "Price × MA" : t === "triple_price" ? "Px > 3 MAs" : t === "ma_stack" ? "MA Stack" : t === "combo" ? "Combo" : t === "slope_curvature" ? "Slope/Curv" : "Indicator × MA"}
                     </button></Hinted>
                   ))}
                 </div>

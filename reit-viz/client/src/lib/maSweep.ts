@@ -336,6 +336,43 @@ export const COMBO_DEFS: Record<string, { label: string; description: string }> 
   },
 };
 
+// ── Three-MA signal types ("Px > 3 MAs" and "MA Stack") ──
+// One MA type per config (all three lines share it): mixing types across three
+// lines would be 12³ type combos per period triple, too heavy to sweep per name.
+export const TRIPLE_PERIODS: [number, number, number][] = [
+  [5, 20, 50], [10, 20, 50], [10, 50, 100], [10, 50, 200],
+  [20, 50, 100], [20, 50, 200], [20, 100, 200], [50, 100, 200],
+];
+
+export const TRIPLE_DEFS: Record<string, { label: string; description: string }> = {
+  px3_bull: { label: "Price > 3 MAs", description: "Price closes above all three MAs (it wasn't above all three the bar before)" },
+  px3_bear: { label: "Price < 3 MAs", description: "Price closes below all three MAs (it wasn't below all three the bar before)" },
+  stack_bull: { label: "Bullish MA Stack", description: "Fast > mid > slow MA lines up (the +Px variant also needs price above all three)" },
+  stack_bear: { label: "Bearish MA Stack", description: "Fast < mid < slow MA lines up (the +Px variant also needs price below all three)" },
+};
+
+/** Three-MA state on one bar: 1 = bullish, -1 = bearish, 0 = neither, null =
+ *  an MA isn't ready. "triple_price": price vs all three MAs. "ma_stack": the
+ *  order fast > mid > slow (or the reverse), optionally with price beyond all three. */
+export function tripleStateAt(
+  signalType: string, withPrice: boolean, px: number,
+  a: number | null, b: number | null, c: number | null,
+): 1 | -1 | 0 | null {
+  if (a === null || b === null || c === null || !Number.isFinite(px)) return null;
+  const hi = Math.max(a, b, c), lo = Math.min(a, b, c);
+  if (signalType === "triple_price") return px > hi ? 1 : px < lo ? -1 : 0;
+  if (a > b && b > c) return !withPrice || px > hi ? 1 : 0;
+  if (a < b && b < c) return !withPrice || px < lo ? -1 : 0;
+  return 0;
+}
+
+export function tripleConfigLabel(signalType: string, maType: string, p: [number, number, number], withPrice: boolean): string {
+  // Side-neutral: each config is scored for BOTH long and short.
+  return signalType === "triple_price"
+    ? `Px vs ${maType} ${p[0]}/${p[1]}/${p[2]}`
+    : `${maType} ${p[0]}/${p[1]}/${p[2]} stack${withPrice ? " +Px" : ""}`;
+}
+
 export const FAST_PERIODS = [10, 20, 50];
 export const SLOW_PERIODS = [50, 100, 200];
 export const PRICE_CROSS_PERIODS = Array.from({ length: 100 }, (_, i) => (i + 1) * 2);
@@ -664,6 +701,56 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
         bestCategory: best.category,
         bestScore: best.composite.score,
       });
+    } else if (signalType === "triple_price" || signalType === "ma_stack") {
+      const cache = new Map<string, (number | null)[]>();
+      const ma = (type: string, period: number) => {
+        const key = `${type}-${period}`;
+        let v = cache.get(key);
+        if (!v) { v = maForWork(type, period); cache.set(key, v); }
+        return v;
+      };
+      const isStack = signalType === "ma_stack";
+      const bullCat = isStack ? "stack_bull" : "px3_bull";
+      const bearCat = isStack ? "stack_bear" : "px3_bear";
+      const variants = isStack ? [false, true] : [false];
+      for (const t of scopeTypes) {
+        await yieldMain();
+        for (const trip of TRIPLE_PERIODS)
+          for (const withPrice of variants) {
+            const A = ma(t, trip[0]), B = ma(t, trip[1]), C = ma(t, trip[2]);
+            const profiles: Record<string, ForwardReturnProfile[]> = { [bullCat]: [], [bearCat]: [] };
+            let prev: number | null = null;
+            let holdUntil = -1;
+            for (let i = burnIn(trip[2]); i < sigPrices.length; i++) {
+              const st = tripleStateAt(signalType, withPrice, sigPrices[i], A[i], B[i], C[i]);
+              if (st === null) continue;
+              // An entry = the state turning bullish / bearish (not merely leaving it).
+              if (prev !== null && st !== prev && st !== 0 && i >= holdUntil) {
+                const cat = st === 1 ? bullCat : bearCat;
+                const dir = st === 1 ? "buy" : "sell";
+                const hi = mapHit(i);
+                if (hi >= 0) profiles[cat].push(computeForwardProfile(baseSeries, hi, targetReturn, dir, activeBand, minHold, benchmark));
+                if (minHold > 0) holdUntil = i + minHold;
+              }
+              prev = st;
+            }
+            const cats: any[] = [];
+            for (const [cat, profs] of Object.entries(profiles)) {
+              const dir: "buy" | "sell" = cat === bullCat ? "buy" : "sell";
+              const summary = summarizeSignals(profs, dir);
+              const composite = computeCompositeScore(summary, dir, returnMode === "band");
+              cats.push({ category: cat, label: TRIPLE_DEFS[cat].label, description: TRIPLE_DEFS[cat].description, summary, composite, profiles: profs });
+            }
+            const best = cats.reduce((x, y) => (x.composite.score > y.composite.score ? x : y), cats[0]);
+            configs.push({
+              config: { signalType, maType: t, slowMaType: t, fastPeriod: trip[0], midPeriod: trip[1], slowPeriod: trip[2], withPrice },
+              configLabel: tripleConfigLabel(signalType, t, trip, withPrice),
+              categories: cats,
+              bestCategory: best.category,
+              bestScore: best.composite.score,
+            });
+          }
+      }
     } else if (signalType === "slope_curvature") {
       const cache = new Map<string, (number | null)[]>();
       const ma = (type: string, period: number) => {
@@ -907,6 +994,34 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
           }
           if (sig === "None") sig = on ? "Combo On" : "Combo Off";
         }
+      } else if (signalType === "triple_price" || signalType === "ma_stack") {
+        const t = cfg.config.maType;
+        const A = maForWork(t, cfg.config.fastPeriod), B = maForWork(t, cfg.config.midPeriod), C = maForWork(t, cfg.config.slowPeriod);
+        const stAt = (i: number) => tripleStateAt(signalType, !!cfg.config.withPrice, sigPrices[i], A[i], B[i], C[i]);
+        const cur = stAt(last);
+        const isStack = signalType === "ma_stack";
+        if (cur !== null) {
+          // "Fresh" = the CURRENT state was entered within the 63-bar window.
+          if (cur !== 0)
+            for (let i = last; i > Math.max(0, last - 63); i--) {
+              const s = stAt(i), ps = stAt(i - 1);
+              if (s === null || ps === null) continue;
+              if (s !== cur) break;
+              if (ps !== cur) {
+                sig = isStack ? (cur === 1 ? "Bullish Stack Formed" : "Bearish Stack Formed") : (cur === 1 ? "Turned Above 3 MAs" : "Turned Below 3 MAs");
+                break;
+              }
+            }
+          if (sig === "None")
+            sig = isStack ? (cur === 1 ? "Bullish Stack" : cur === -1 ? "Bearish Stack" : "No Stack")
+              : (cur === 1 ? "Above All 3 MAs" : cur === -1 ? "Below All 3 MAs" : "Mixed (3 MAs)");
+          const slowV = C[last] as number;
+          if (slowV) value = isStack ? (A[last] as number) / slowV - 1 : sigPrices[last] / slowV - 1;
+          currentDetailByConfig[cfg.configLabel] = {
+            price: sigPrices[last], maType: t, fastMA: A[last], midMA: B[last], slowMA: C[last],
+            fastPeriod: cfg.config.fastPeriod, midPeriod: cfg.config.midPeriod, slowPeriod: cfg.config.slowPeriod, freq: frequency,
+          };
+        }
       } else if (signalType === "slope_curvature") {
         const maArr = maForWork(cfg.config.maType, cfg.config.fastPeriod);
         if (maArr[last] !== null) {
@@ -1013,6 +1128,7 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
       ...CROSSOVER_DEFS,
       ...PRICE_CROSS_DEFS,
       ...COMBO_DEFS,
+      ...TRIPLE_DEFS,
       ...Object.fromEntries(
         Object.entries(SLOPE_SIGNAL_META).map(([k, v]) => [k, { label: v.label, description: v.description }])
       ),

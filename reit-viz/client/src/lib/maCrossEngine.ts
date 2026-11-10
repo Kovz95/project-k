@@ -10,7 +10,7 @@ import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { fetchInputSeries, filterByDateRange, defaultInputSelection, type InputSelection } from "@/lib/optimizerInputSeries";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
-import { SLOPE_SIGNAL_META, CROSSOVER_DEFS, PRICE_CROSS_DEFS, COMBO_DEFS, type MaSweepPayload, type MaSweepResult } from "@/lib/maSweep";
+import { SLOPE_SIGNAL_META, CROSSOVER_DEFS, PRICE_CROSS_DEFS, COMBO_DEFS, TRIPLE_DEFS, type MaSweepPayload, type MaSweepResult } from "@/lib/maSweep";
 
 /** [start, end] positions of the sorted `dates` inside the range (end < start when none).
  *  sliceDateRange returns parallel arrays, not bounds — passing a bare string[] made every pair run empty. */
@@ -329,6 +329,7 @@ export async function runMaCrossItem(
           ...CROSSOVER_DEFS,
           ...PRICE_CROSS_DEFS,
           ...COMBO_DEFS,
+          ...TRIPLE_DEFS,
           ...Object.fromEntries(
             Object.entries(SLOPE_SIGNAL_META).map(([k, v]) => [k, { label: v.label, description: v.description }])
           ),
@@ -369,9 +370,10 @@ export async function runMaCrossItem(
  *  (63 bars for MA crossover, 21 for price × MA, combo state changes) rather
  *  than a standing above/below state. Slope / indicator families report the
  *  current slope sign only — no freshness there. */
-const FRESH_SIGNAL_MARKERS = ["Golden Cross", "Death Cross", "Price Cross Above", "Price Cross Below", "Combo Bull", "Combo Bear"];
+const FRESH_SIGNAL_MARKERS = ["Golden Cross", "Death Cross", "Price Cross Above", "Price Cross Below", "Combo Bull", "Combo Bear", "Turned Above 3", "Turned Below 3", "Stack Formed"];
 export const isFreshSignal = (s: string) => FRESH_SIGNAL_MARKERS.some((m) => s.includes(m));
-export const hasFreshInfo = (signalType: string) => signalType === "crossover" || signalType === "price_cross" || signalType === "combo";
+export const hasFreshInfo = (signalType: string) =>
+  signalType === "crossover" || signalType === "price_cross" || signalType === "combo" || signalType === "triple_price" || signalType === "ma_stack";
 
 export const maSignalDirection = (s: string) =>
   !s || s === "None"
