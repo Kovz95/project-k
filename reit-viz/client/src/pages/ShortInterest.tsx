@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/ShortInterest-CduJ1tqP.js on 2026-06-11
 
 import { useState, useMemo, useCallback } from "react";
+import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { useLocation } from "wouter";
@@ -143,17 +144,11 @@ export default function ShortInterest() {
   const [viewMode, setViewMode] = useState<"table" | "movers">("table");
   const [backtestRow, setBacktestRow] = useState<{ ticker: string; name: string } | null>(null);
 
-  // Row click → Charts research view (layout parked, Restore + Back): the
-  // price pane plus a Short Interest% pane under it.
+  // Row click → Charts research view (layout parked, Restore + Back): price +
+  // Short Interest% with its rolling median / p10 / p90 bands, then its
+  // percentile / z-score / reward:risk (the re-rate read).
   const openOnCharts = useCallback((ticker: string) => {
-    sendConfigToCharts({
-      ticker,
-      series: { kind: "price" },
-      extraSeries: [{ kind: "metric", metric: "Short Interest%" }],
-      label: `${ticker.toUpperCase()} · Short Interest`,
-      source: "Short Interest",
-      indicators: [],
-    });
+    sendRerateToCharts(ticker, "Short Interest%", 756, "Short Interest");
   }, []);
   const [classFilters, setClassFilters] = useState(() => emptyClassFilters());
   const [search, setSearch] = useState("");

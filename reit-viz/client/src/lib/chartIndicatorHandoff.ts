@@ -61,7 +61,17 @@ export interface ChartIndicatorHandoff {
   indicators: HandoffIndicator[];
   /** Optional dated entries for the same config (drawn as vertical lines). */
   signals?: ChartSignal[];
+  /** Re-rate analysis instead of one pane (see ResearchViewRequest.rerate). */
+  rerate?: RerateHandoff;
   createdAt: number;
+}
+
+/** A valuation / metric "re-rate" read: price, the metric with its rolling
+ *  median / p10 / p90 bands, and its rolling percentile, z-score and
+ *  reward:risk over `lookbackDays` (Dashboard's loadRerateAnalysis). */
+export interface RerateHandoff {
+  metricKey: string;
+  lookbackDays: number;
 }
 
 const PREFIX = "reit-viz:chart-indicators:";
@@ -82,6 +92,9 @@ export interface ResearchViewRequest {
    *  (incl. Fractal / Trendlines v2 replay dates), LOG / transform / C·W·M
    *  and the wall's range. When present it wins over `series`. */
   tile?: WallTileHandoff;
+  /** Build the re-rate analysis (5 stacked panes, with bands) for `ticker`
+   *  inside the research view. When present it wins over `series`. */
+  rerate?: RerateHandoff;
 }
 
 export interface WallTileHandoff {
@@ -204,7 +217,7 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
   const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
   if (signals.length) stashChartSignals({ ticker: anchor, label: payload.label, signals: signals.map((s) => ({ ...s, ticker: anchor })) });
   const extraSeries = (payload.extraSeries ?? []).filter((x) => x.kind === "metric" || x.kind === "price");
-  const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
+  const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), ...(payload.rerate ? { rerate: payload.rerate } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
   try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
   // Charts shows "← Back to Research" and returns to the page (or hub) the Plot came from.
   markResearchOrigin();
@@ -214,6 +227,22 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
     url.hash = "#/";
     window.location.href = url.toString();
   }
+}
+
+/** Open a ticker's re-rate analysis (price + the metric with rolling median /
+ *  p10 / p90 bands + its percentile, z-score and reward:risk) on Charts as a
+ *  temporary research view: the user's layout is parked, Restore + Back. */
+export function sendRerateToCharts(ticker: string, metricKey: string, lookbackDays: number, source: string): void {
+  const t = (ticker || "").trim();
+  if (!t || !metricKey) return;
+  sendConfigToCharts({
+    ticker: t,
+    series: { kind: "metric", metric: metricKey },
+    label: `${t.toUpperCase()} · ${metricKey} re-rate`,
+    source,
+    indicators: [],
+    rerate: { metricKey, lookbackDays: Number(lookbackDays) || 1260 },
+  });
 }
 
 /** Open a Chart Wall tile in Charts as a temporary view (the user's own layout

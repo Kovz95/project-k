@@ -5,6 +5,7 @@
 // hand-off keys and every testid are unchanged.
 // (Body reconstructed from recovered-bundle/PremiumDiscount-CTjk2iA0.js on 2026-06-12.)
 import { syncChartsByTime } from "@/lib/chartView";
+import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import {
   ClassFilterRow, classFilterChoices, deserializeClassFilters, emptyClassFilters, hasClassFilters, matchesClassFilters, serializeClassFilters, type ClassFilters,
@@ -2204,7 +2205,8 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
       if (compareMode === "ticker" && peerTicker) {
         sessionStorage.setItem("reit-viz:pair-remap-to-charts", `${target}/${peerTicker}`);
       } else {
-        sessionStorage.setItem("reit-viz:rerate-to-charts", JSON.stringify({ ticker: target, metricKey: valMetric, lookbackDays: 756 }));
+        sendRerateToCharts(target, valMetric, 756, "Premium / Discount");
+        return;
       }
     } catch {}
     navigate("/");

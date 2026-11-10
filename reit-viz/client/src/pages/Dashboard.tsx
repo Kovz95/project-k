@@ -1706,7 +1706,7 @@ export default function Dashboard() {
   const loadResearchView = useCallback(
     async (req: ResearchViewRequest) => {
       const tile = req.tile;
-      const seriesLabel = tile ? tile.metrics.join(" + ") + (tile.overlayClose ? " + Price" : "") : handoffSeriesLabel(req.series);
+      const seriesLabel = req.rerate ? `${req.rerate.metricKey} re-rate` : tile ? tile.metrics.join(" + ") + (tile.overlayClose ? " + Price" : "") : handoffSeriesLabel(req.series);
       const rv = { label: req.label, seriesLabel, ticker: req.ticker, activatedAt: Date.now(), source: req.source, ...(tile?.range ? { range: tile.range } : {}) };
       researchViewRef.current = rv;
       setResearchView(rv);
@@ -1716,6 +1716,12 @@ export default function Dashboard() {
       setColorByMap({});
       setPaneDrawings({});
       setLayoutMode("1x1");
+      if (req.rerate) {
+        // Re-rate analysis: price + the metric with its rolling median / p10 /
+        // p90 bands, then percentile / z-score / reward:risk, all parked-layout.
+        await loadRerateAnalysis(req.ticker.toUpperCase(), req.rerate.metricKey, req.rerate.lookbackDays);
+        return;
+      }
       if (tile) {
         // Chart Wall tile: ONE pane with every tile series overlaid, the tile's
         // exact indicators and its LOG / transform / C·W·M (docs/wall-sync-plan.md W4).
@@ -1829,7 +1835,7 @@ export default function Dashboard() {
       }
       setIsLoadingView(false);
     },
-    [loadPairRatio, resolveBasket, tickerDisplayName, toast]
+    [loadPairRatio, loadRerateAnalysis, resolveBasket, tickerDisplayName, toast]
   );
 
   // Drain the research Plot request once the ticker list is ready.

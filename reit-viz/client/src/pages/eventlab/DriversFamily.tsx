@@ -7,6 +7,7 @@
 // group view pools the covered names of a scope after a within-ticker z of the
 // KPI. Everything comes from lib/fundamentalDrivers (kernel + loader).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { useQuery } from "@tanstack/react-query";
 import { ScatterChart, Scatter, XAxis, YAxis, ZAxis, Tooltip, ResponsiveContainer, CartesianGrid, ReferenceLine, Cell } from "recharts";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
@@ -162,8 +163,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   const subRows = useCallback((r: DriverRow) => (inputs ? tickerRowsFor(inputs, r.concept, r.measure, cfg) : []), [inputs, cfg]);
 
   const openCharts = useCallback((t: string, metric: string) => {
-    try { sessionStorage.setItem("reit-viz:rerate-to-charts", JSON.stringify({ ticker: t, metricKey: metric, lookbackDays: 1260 })); } catch {}
-    window.location.hash = "#/";
+    sendRerateToCharts(t, metric, 1260, "Event Lab · Drivers");
   }, []);
 
   const yLabel = `${DRIVER_HORIZON_LABELS[horizon]}${excess ? ` excess vs ${inputs?.benchmark ?? benchmark}` : ""}`;

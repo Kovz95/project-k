@@ -1,5 +1,6 @@
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import React, { useState, useMemo, useCallback, useDeferredValue } from "react";
+import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { isMetricUnavailable } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
 import { usePersistedState } from "@/lib/persistedState";
@@ -659,10 +660,7 @@ export default function Heatmap() {
 
   // Drill-through to the Charts tab for a name+metric (same hand-off Re-Rate/SI use).
   const openInCharts = useCallback((ticker: string, metric: string) => {
-    try {
-      sessionStorage.setItem("reit-viz:rerate-to-charts", JSON.stringify({ ticker, metricKey: metric, lookbackDays: trailingDays }));
-    } catch {}
-    window.location.hash = "#/";
+    sendRerateToCharts(ticker, metric, trailingDays, "Heatmap");
   }, [trailingDays]);
 
   // CSV export — the metrics table, or the pair-matrix grid when in matrix mode.

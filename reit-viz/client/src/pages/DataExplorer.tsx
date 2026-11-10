@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/DataExplorer-Y0Xg6AZ4.js on 2026-06-11
 
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react";
+import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { usePageState } from "@/lib/pageState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -1828,9 +1829,8 @@ export default function DataExplorer() {
       <FundamentalsTearSheet
         ticker={activeTicker}
         onPlot={(metric) => {
-          // same hand-off Heatmap / Re-Rate use: Charts picks the pair up on load
-          try { sessionStorage.setItem("reit-viz:rerate-to-charts", JSON.stringify({ ticker: activeTicker, metricKey: metric, lookbackDays: 1260 })); } catch {}
-          window.location.hash = "#/";
+          // same hand-off Heatmap / Re-Rate use: the re-rate research view on Charts
+          sendRerateToCharts(activeTicker, metric, 1260, "Data Explorer");
         }}
       />
       <FundamentalsTable ticker={activeTicker} />

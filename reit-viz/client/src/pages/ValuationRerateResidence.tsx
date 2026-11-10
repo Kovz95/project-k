@@ -17,6 +17,7 @@
 // VaR5 / CVaR5 of each series' daily log-returns) and the breadth strip
 // (`/distributions` opens the Small-multiples view).
 import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
+import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { useState, useMemo, useCallback, useEffect, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
@@ -869,11 +870,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   );
 
   const openInCharts = (ticker: string) => {
-    try {
-      sessionStorage.setItem("reit-viz:rerate-to-charts",
-        JSON.stringify({ ticker, metricKey: effSortMetric, lookbackDays }));
-    } catch {}
-    setLocation("/");
+    sendRerateToCharts(ticker, effSortMetric, lookbackDays, "Rerate Residence");
   };
 
   // CSV of the visible table: every shown (column × metric) through the same

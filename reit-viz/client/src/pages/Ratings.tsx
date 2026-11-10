@@ -1,5 +1,6 @@
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { useExcludedTickers } from "@/lib/excludedTickers";
+import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import React, { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -185,13 +186,7 @@ export default function Ratings() {
   // Row button → Charts with price + Buy Ratings panes via the metric-agnostic
   // rerate hand-off Dashboard drains (same pattern as Short Interest rows).
   const openOnCharts = useCallback((ticker: string) => {
-    try {
-      sessionStorage.setItem(
-        "reit-viz:rerate-to-charts",
-        JSON.stringify({ ticker, metricKey: "Buy Ratings", lookbackDays: 756 }),
-      );
-    } catch {}
-    navigate("/");
+    sendRerateToCharts(ticker, "Buy Ratings", 756, "Ratings");
   }, [navigate]);
 
   // Workspace persistence
