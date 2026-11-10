@@ -193,7 +193,8 @@ export default function Heatmap() {
     matrixScope: matrixScopeSerialize(),
     colFilters: cf.filters,
     extraCols,
-  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters, extraCols, matrixScopeSerialize]);
+    basketId: basketScope.basketId,
+  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters, extraCols, matrixScopeSerialize, basketScope.basketId]);
 
   const restoreHeatmap = useCallback((state: any) => {
     // Whitelist: the render branches are "matrix" and "metrics", so an unknown value
@@ -219,7 +220,9 @@ export default function Heatmap() {
     matrixScopeHydrate(state.matrixScope);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     if (Array.isArray(state.extraCols)) setExtraCols(state.extraCols.filter((c: any) => c && typeof c.metric === "string" && typeof c.key === "string"));
-  }, [cf.setAll, setExtraCols]);
+    // Older saves have no basketId: leave the current basket scope alone.
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+  }, [cf.setAll, setExtraCols, basketScope.setBasketId]);
 
   useWorkspaceTab("heatmap", serializeHeatmap, restoreHeatmap);
   useAlertApply("page:heatmap", restoreHeatmap);

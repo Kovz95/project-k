@@ -1286,6 +1286,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                 colFiltersCrossEvents: cfCrossEvents.filters,
                 colFiltersEvents: cfSingleEvents.filters,
                 colFiltersPairsEvents: cfPairsEvents.filters,
+                basketId: basketScope.basketId,
+                groupScope: group.serialize(),
               })}
               apply={(c) => {
                 if (c?.mode === "single" || c?.mode === "cross" || c?.mode === "pairs") setMode(c.mode);
@@ -1301,6 +1303,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                 if (c?.colFiltersCrossEvents !== undefined) cfCrossEvents.setAll(c.colFiltersCrossEvents);
                 if (c?.colFiltersEvents !== undefined) cfSingleEvents.setAll(c.colFiltersEvents);
                 if (c?.colFiltersPairsEvents !== undefined) cfPairsEvents.setAll(c.colFiltersPairsEvents);
+                // Older templates have no scope: leave the current basket/group alone.
+                if (typeof c?.basketId === "string") setStudyBasketId(c.basketId);
+                if (c?.groupScope) hydrateGroup(c.groupScope);
               }}
             />
           </CardTitle>
