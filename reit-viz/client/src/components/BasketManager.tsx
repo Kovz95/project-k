@@ -28,6 +28,7 @@ import BulkAddByGroup from "./BulkAddByGroup";
 import { BasketCoverageNote } from "./BasketCoverageNote";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { listingLabels } from "@/lib/basketMembers";
+import { OpenInChartsButton } from "./OpenInChartsButton";
 import type { ScopeRow } from "@/lib/groupScope";
 import BasketMetricInspector, {
   type InspectableBasket,
@@ -301,6 +302,14 @@ function BasketCard({
           <Sigma className="w-3 h-3" />
           Inspect
         </button>
+        <OpenInChartsButton
+          ticker={`BASKET:${basket.id}`}
+          label={basket.name}
+          source="Universe · Baskets"
+          className="flex-shrink-0"
+          iconClassName="w-3.5 h-3.5"
+          testId={`basket-open-charts-${basket.id}`}
+        />
         <button
           type="button"
           onClick={() => { createWallFromTickers(`${basket.name} · P/FFO FY2`, basket.tickers, { source: { kind: "basket", id: basket.id } }); window.location.hash = "#/walls"; }}
@@ -360,6 +369,13 @@ function BasketCard({
                     className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/15 border border-sky-500/40 text-sky-200 rounded px-1.5 py-0.5"
                   >
                     {labels.get(t) ?? t}
+                    <OpenInChartsButton
+                      ticker={t}
+                      source={`Basket · ${basket.name}`}
+                      className="text-sky-300/70 hover:text-sky-100"
+                      iconClassName="w-2.5 h-2.5"
+                      testId={`basket-${basket.id}-open-charts-${t}`}
+                    />
                     <button
                       type="button"
                       onClick={() => removeTicker(t)}
@@ -624,6 +640,14 @@ function AutoBasketCard({
         >
           <Sigma className="w-3 h-3" />
         </button>
+        <OpenInChartsButton
+          ticker={`BASKET:${basket.id}`}
+          label={basket.name}
+          source="Universe · Baskets"
+          className="flex-shrink-0"
+          iconClassName="w-3.5 h-3.5"
+          testId={`basket-open-charts-${basket.id}`}
+        />
         <button
           type="button"
           onClick={duplicate}
@@ -637,8 +661,15 @@ function AutoBasketCard({
       {expanded && (
         <div className="border-t border-border/60 px-2 py-1.5 flex flex-wrap gap-1" data-testid={`basket-tickers-${basket.id}`}>
           {basket.tickers.map((t) => (
-            <span key={t} className="text-[10px] font-mono bg-sky-500/10 border border-sky-500/30 text-sky-200 rounded px-1.5 py-0.5">
+            <span key={t} className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/10 border border-sky-500/30 text-sky-200 rounded px-1.5 py-0.5">
               {t}
+              <OpenInChartsButton
+                ticker={t}
+                source={`Basket · ${basket.name}`}
+                className="text-sky-300/70 hover:text-sky-100"
+                iconClassName="w-2.5 h-2.5"
+                testId={`basket-${basket.id}-open-charts-${t}`}
+              />
             </span>
           ))}
         </div>
