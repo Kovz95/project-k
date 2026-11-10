@@ -20,6 +20,8 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { API_BASE } from "@/lib/queryClient";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { basketSymbolOf } from "@/lib/basketMembers";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 
 // `tickers`: the exact internal tickers (workbook / Global Universe keys) the
@@ -196,6 +198,14 @@ export default function EarningsCalendar() {
     const tk = tks.find((t) => filteredTickerSet.has(t) && metaByTicker.has(t)) ?? tks.find((t) => metaByTicker.has(t));
     return tk ? metaByTicker.get(tk) : undefined;
   };
+  // Chartable symbol: a Global row charts by its price symbol (FactSet
+  // regional form for non-US listings), a workbook row by its ticker.
+  const chartSymbol = (r: CalRow): string => {
+    const meta = rowMeta(r);
+    if (!meta) return rowTickers(r)[0];
+    if (meta.fdsTicker) return basketSymbolOf(meta as any) ?? String(meta.ticker);
+    return String(meta.ticker);
+  };
   const tickerLabel = (r: CalRow) => {
     const meta = rowMeta(r);
     // Non-US Global Universe rows key on an opaque code (Tencent = BMMV2K);
@@ -332,6 +342,14 @@ export default function EarningsCalendar() {
                         >
                           {tickerLabel(r)}
                           {r.time === "bmo" ? "·am" : r.time === "amc" ? "·pm" : ""}
+                          <OpenInChartsButton
+                            ticker={chartSymbol(r)}
+                            label={tickerLabel(r)}
+                            source="Earnings Calendar"
+                            className="ml-0.5 text-current opacity-50 hover:opacity-100"
+                            iconClassName="w-2.5 h-2.5"
+                            testId={`earncal-open-charts-${tickerLabel(r)}`}
+                          />
                         </span>
                       ))}
                     </div>
