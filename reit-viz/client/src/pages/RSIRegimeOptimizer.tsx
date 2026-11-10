@@ -37,6 +37,9 @@ import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
+import { useUniverseRanking } from "@/lib/useUniverseRanking";
+import type { RankEntry, RankSide, MaPairRankRow } from "@/lib/maPairRanking";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useBaskets } from "@/lib/useBaskets";
 import { buildBasketOhlc as buildBasketOhlcFn, getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
 const buildBasketOhlc = buildBasketOhlcFn as any;
@@ -118,6 +121,25 @@ interface RsiTickerResult {
   priceContext: any;
 }
 
+/** Universe ranking adapter: one entry per config per side (the side's best-scoring category). */
+function rsiRankEntries(row: RsiTickerResult): RankEntry[] {
+  const out: RankEntry[] = [];
+  for (const cfg of row?.configs ?? []) {
+    const best: Record<RankSide, any> = { long: null, short: null };
+    for (const cat of (cfg.categories ?? []) as any[]) {
+      if (!cat?.summary || !(cat.summary.count > 0)) continue;
+      const side: RankSide = RSI_CATEGORIES[cat.category as keyof typeof RSI_CATEGORIES]?.direction === "sell" ? "short" : "long";
+      if (!best[side] || (cat.composite?.score ?? -Infinity) > (best[side].composite?.score ?? -Infinity)) best[side] = cat;
+    }
+    for (const side of ["long", "short"] as RankSide[]) {
+      const cat = best[side];
+      if (!cat) continue;
+      out.push({ label: cfg.configLabel, config: cfg.config, side, score: cat.composite?.score ?? 0, count: cat.summary.count, avgReturn: cat.summary.avgReturn, hitRate: cat.summary.hitRate });
+    }
+  }
+  return out;
+}
+
 // ── Column filters (header popovers) ──────────────────────────────────────────
 // Filter in DISPLAYED units: hit/avg fractions are shown ×100 as %; RSI is already 0–100.
 
@@ -183,6 +205,7 @@ export default function RSIRegimeOptimizer() {
     defaultInputSelection
   );
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<RsiTickerResult>("rsi:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as RsiTickerResult[]);
+  const rank = useUniverseRanking({ storageKey: "rsi:pairRanking", results, running, extract: rsiRankEntries });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [expandedConfigs, setExpandedConfigs] = useState<Set<string>>(new Set());
   const toggleExpandedConfig = useCallback((key: string) => {
@@ -317,6 +340,7 @@ export default function RSIRegimeOptimizer() {
     const runSignalMode = screen ? (RSI_TRANSITIONS.includes(screen.category) ? "transition" : "zone") : signalMode;
     setRunning(true);
     setResults([]);
+    if (!screen) rank.clear();
     cancelRef.current = false;
 
     const dates = await getDates();
@@ -369,10 +393,16 @@ export default function RSIRegimeOptimizer() {
 
     flush();
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
-    if (!screen) persistResults(slots.filter(Boolean) as any);
+    if (!screen) {
+      const finalRows = slots.filter(Boolean) as any;
+      persistResults(finalRows);
+      rank.finish(finalRows);
+    }
     if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
   }, [
+    rank.clear,
+    rank.finish,
     filteredByUniverse,
     selectedTicker,
     pairTickerA,
@@ -425,6 +455,13 @@ export default function RSIRegimeOptimizer() {
     screenRef.current = { period: rsiPeriod, os: oversoldLevel, ob: overboughtLevel, category: cfg.bestCategory, label: `${cfg.configLabel} · ${catLabel}` };
     void handleRunOptimizer();
   }, [running, handleRunOptimizer]);
+
+  /** Universe ranking → Screen: look up the real config in the top name's row by label. */
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const row = results.find((x) => x.ticker === r.topTicker) ?? results[0];
+    const cfg = row?.configs.find((c) => c.configLabel === r.label);
+    if (cfg) screenConfig(cfg);
+  };
 
   const evalPlotTicker = useMemo(() => {
     const t = runMode === "pair" ? "" : runMode === "single" ? selectedTicker : runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredByUniverse[0]?.ticker ?? "";
@@ -1697,6 +1734,10 @@ export default function RSIRegimeOptimizer() {
               </div>
             )}
 
+            {sortedResults.length === 0 && rank.view && (
+              <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                configHeader="RSI setup" what="RSI config" testIdPrefix="rsi-rank" />
+            )}
             {sortedResults.length > 0 && (
               <div>
                 {/* Results header */}
@@ -1810,6 +1851,10 @@ export default function RSIRegimeOptimizer() {
                 </div>
 
                 {/* Results table */}
+                {rank.view && (
+                  <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                    configHeader="RSI setup" what="RSI config" testIdPrefix="rsi-rank" />
+                )}
                 <ColumnFilterBar cf={cfResults} shown={displayRows.length} total={sortedResults.length} className="mb-1" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">

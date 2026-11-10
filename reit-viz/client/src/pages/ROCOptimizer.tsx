@@ -43,6 +43,9 @@ import {
 import { createSweepPool } from "@/lib/sweepPool";
 import { loadRocWork, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter } from "@/lib/rocEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
+import { useUniverseRanking } from "@/lib/useUniverseRanking";
+import { categoryEntries, type MaPairRankRow, type RankEntry, type RankSide } from "@/lib/maPairRanking";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
@@ -145,6 +148,18 @@ function getBestCategoryForSide(cfg: ConfigResult, side: "long" | "short"): Cate
   const validCats = side === "long" ? BULL_CATEGORIES : BEAR_CATEGORIES;
   return cfg.categories.find((c) => validCats.includes(c.category)) ?? null;
 }
+
+/** Universe ranking: a config's best-scoring category on a side ("sell" direction = short). */
+function rocRankSideCategory(cfg: ConfigResult, side: RankSide): CategoryResult | null {
+  let best: CategoryResult | null = null;
+  for (const cat of cfg?.categories ?? []) {
+    const s: RankSide = SIGNAL_META[cat.category]?.direction === "sell" ? "short" : "long";
+    if (s !== side || !((cat.summary?.count ?? 0) > 0)) continue;
+    if (!best || (Number(cat.composite?.score) || 0) > (Number(best.composite?.score) || 0)) best = cat;
+  }
+  return best;
+}
+const rocRankExtract = (row: TickerResult): RankEntry[] => categoryEntries(row, rocRankSideCategory);
 
 function buildConfigsForGridSize(gridSize: string): RocConfig[] {
   const configs: RocConfig[] = [];
@@ -473,6 +488,7 @@ export default function ROCOptimizer() {
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerResult>("roc:results", (r) =>
     slimOptimizerRows((r as TickerResult[]).map((x) => (x?.priceContext?.dates ? { ...x, axisTail: (x.priceContext.dates as string[]).slice(-300) } : x)), { maxConfigs: 24 }) as TickerResult[]);
+  const rank = useUniverseRanking({ storageKey: "roc:pairRanking", results, running, extract: rocRankExtract, partialNote: "from the saved run (each name's top 24 configs only): re-run for the full ranking" });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [expandedSignals, setExpandedSignals] = useState<Set<string>>(() => new Set());
   const toggleExpandedSignal = useCallback((key: string) => {
@@ -564,6 +580,7 @@ export default function ROCOptimizer() {
     gridRunRef.current = false;
     setRunning(true);
     setResults([]);
+    rank.clear();
     cancelRef.current = false;
 
     const dates = await getDates();
@@ -813,8 +830,11 @@ export default function ROCOptimizer() {
 
     flush();
     persistResults(slots.filter(Boolean) as any);
+    rank.finish(slots.filter(Boolean));
     setRunning(false);
   }, [
+    rank.clear,
+    rank.finish,
     classFilteredTickers,
     filteredByUniverse,
     selectedTicker,
@@ -1231,6 +1251,12 @@ export default function ROCOptimizer() {
     screenRef.current = { config: { ...c }, label: cfg.configLabel };
     void runGridSearch();
   }, [running, runGridSearch]);
+  /** Universe ranking → Screen: the real config from the name where it scored best. */
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const row = results.find((x) => x.ticker === r.topTicker) ?? results[0];
+    const cfg = row?.configs?.find((c) => c.configLabel === r.label);
+    if (cfg) screenConfig(cfg);
+  };
 
   const evalPlotTicker = useMemo(() => {
     const t = mode === "pair" ? "" : mode === "single" ? selectedTicker : mode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredByUniverse[0]?.ticker ?? "";
@@ -2967,6 +2993,9 @@ export default function ROCOptimizer() {
             )}
 
             {/* Optimize results table */}
+            {results.length === 0 && rank.view && (
+              <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} configHeader="ROC setup" what="ROC config" testIdPrefix="roc-rank" />
+            )}
             {results.length > 0 && (
               <div>
                 {/* Table header controls */}
@@ -3028,6 +3057,7 @@ export default function ROCOptimizer() {
                 </div>
 
                 {/* Main results table */}
+                {rank.view && <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="ROC setup" what="ROC config" testIdPrefix="roc-rank" />}
                 <ColumnFilterBar cf={cfMain} shown={mainRows.length} total={mainBaseRows.length} className="mb-1" />
                 <div className="border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">

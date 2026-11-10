@@ -96,10 +96,28 @@ import {
   type TvaSweepPayload,
   type TvaSweepResult,
 } from "@/lib/tvaSweep";
+
+/** Universe ranking adapter: the live run's full rankEntries, else (reloaded
+ *  run) one entry per kept config per direction. */
+const tvaRankExtract = (row: TvaTickerResult): RankEntry[] =>
+  row?.rankEntries ??
+  (Array.isArray(row?.configs) ? row.configs : []).flatMap((c: TvaConfigResult) =>
+    (c.directions ?? []).map((d: TvaDirectionResult): RankEntry => ({
+      label: c.configLabel,
+      config: { length: c.length, smo: c.smo, mult: c.mult, threshold: c.threshold, signalType: c.signalType },
+      side: d.direction === "short" ? "short" : "long",
+      score: Number(d.composite?.score) || 0,
+      count: d.summary?.count ?? 0,
+      avgReturn: d.summary?.avgReturn,
+      hitRate: d.summary?.hitRate,
+    })));
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { loadTvaWork, tvaScreenFiring, fetchYahooVolumesByDate } from "@/lib/tvaEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
+import { useUniverseRanking } from "@/lib/useUniverseRanking";
+import type { MaPairRankRow, RankEntry } from "@/lib/maPairRanking";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 
@@ -147,6 +165,7 @@ export default function TVAOptimizer() {
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [inputSelection, setInputSelection] = usePersistedState<any>("tva-input-selection", defaultInputSelection);
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TvaTickerResult>("tva:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as TvaTickerResult[]);
+  const rank = useUniverseRanking({ storageKey: "tva:pairRanking", results, running, extract: tvaRankExtract, partialNote: "from the saved run (each name's top 6 configs only): re-run for the full ranking" });
   const [skipped, setSkipped] = useState<SkippedEntry[]>([]);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState("score");
@@ -461,6 +480,7 @@ export default function TVAOptimizer() {
     cancelRef.current = false;
     setRunning(true);
     setResults([]);
+    if (!screen) rank.clear();
     setSkipped([]);
     setExpandedTicker(null);
 
@@ -554,6 +574,7 @@ export default function TVAOptimizer() {
           ticker: entry.ticker,
           name: entry.name || entry.ticker,
           configs: topConfigs,
+          rankEntries: sweep.rankEntries,
           bestConfigLabel,
           bestDirection,
           bestScore,
@@ -590,9 +611,10 @@ export default function TVAOptimizer() {
     flush();
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
     if (!screen) persistResults(slots.filter(Boolean) as any);
+    if (!screen) rank.finish(slots.filter(Boolean));
     if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
-  }, [inputSelection, running, runMode, filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets, filteredTickers, enabledSignalTypes, targetReturn, frequency, resampleMode, dateRange, pairComboPicker.pairs]);
+  }, [rank.clear, rank.finish, inputSelection, running, runMode, filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets, filteredTickers, enabledSignalTypes, targetReturn, frequency, resampleMode, dateRange, pairComboPicker.pairs]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   // ── Research → Charts / Screen hand-offs ──
@@ -623,6 +645,12 @@ export default function TVAOptimizer() {
     screenRef.current = { params: p, label: cfg.configLabel ?? `${p.signalType} L=${p.length} smo=${p.smo} m=${p.mult}` };
     void handleRun();
   }, [running, handleRun]);
+  /** Universe ranking → Screen: the real config (by label) from the name where it scored best; the ranking's identity config has the same fields. */
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const row = results.find((x) => x.ticker === r.topTicker) ?? results[0];
+    const cfg = row?.configs?.find((c) => c.configLabel === r.label) ?? (r.config ? { ...r.config, configLabel: r.label } : undefined);
+    if (cfg) screenConfig(cfg);
+  };
 
   const evalPlotTicker = useMemo(() => {
     const t = runMode === "pair" ? "" : runMode === "single" ? selectedTicker : runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredAllTickers[0]?.ticker ?? "";
@@ -1168,6 +1196,12 @@ export default function TVAOptimizer() {
                   <span className="hidden md:inline-flex items-center gap-0.5 max-w-[280px]">Best Config<ColumnFilterButton cf={cfResults} columnKey="config" rows={baseResults} /></span>
                 </div>
               </div>
+              </div>
+            )}
+
+            {rank.view && (
+              <div className="px-4 pt-2">
+                <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="TVA setup" what="TVA config" testIdPrefix="tva-rank" />
               </div>
             )}
 

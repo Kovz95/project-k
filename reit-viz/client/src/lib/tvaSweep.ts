@@ -93,6 +93,8 @@ export interface TvaTickerResult {
   currentBullP: number;
   currentBearP: number;
   priceContext: TvaPriceContext;
+  /** Every config's per-direction stats for the Universe ranking (live run only; not persisted). */
+  rankEntries?: import("@/lib/maPairRanking").RankEntry[];
 }
 
 export interface SkippedEntry {
@@ -183,6 +185,8 @@ export interface TvaSweepPayload {
 
 export interface TvaSweepResult {
   topConfigs: any[];
+  /** Every config's per-direction stats (RankEntry shape) for the Universe ranking. */
+  rankEntries?: any[];
   bestConfigLabel: string;
   bestDirection: "long" | "short";
   bestScore: number;
@@ -240,6 +244,20 @@ export async function runTvaSweep(pl: TvaSweepPayload): Promise<TvaSweepResult |
 
   configs.sort((a, b) => b.bestScore - a.bestScore);
   const topConfigs = configs.slice(0, TOP_N);
+  // Light per-config, per-direction stats of EVERY config (no profiles) for
+  // the page's Universe ranking (lib/maPairRanking RankEntry shape). Only the
+  // live run uses it: slimOptimizerRows drops it before persisting.
+  const H = ["1M", "3M", "6M"];
+  const pick = (o: any) => { const out: Record<string, number> = {}; for (const h of H) if (typeof o?.[h] === "number") out[h] = o[h]; return out; };
+  const rankEntries = configs.flatMap((c: any) => c.directions.map((d: any) => ({
+    label: c.configLabel,
+    config: { length: c.length, smo: c.smo, mult: c.mult, threshold: c.threshold, signalType: c.signalType },
+    side: d.direction,
+    score: Number(d.composite?.score) || 0,
+    count: d.summary?.count ?? 0,
+    avgReturn: pick(d.summary?.avgReturn),
+    hitRate: pick(d.summary?.hitRate),
+  })));
   if (topConfigs.length === 0) return null;
 
   const bestConf = topConfigs[0];
@@ -249,6 +267,7 @@ export async function runTvaSweep(pl: TvaSweepPayload): Promise<TvaSweepResult |
 
   return {
     topConfigs,
+    rankEntries,
     bestConfigLabel: bestConf.configLabel,
     bestDirection: bestConf.bestDirection,
     bestScore: bestConf.bestScore,

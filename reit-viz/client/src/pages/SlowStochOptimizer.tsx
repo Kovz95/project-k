@@ -30,6 +30,9 @@ import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
+import { useUniverseRanking } from "@/lib/useUniverseRanking";
+import type { RankEntry, RankSide, MaPairRankRow } from "@/lib/maPairRanking";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useBaskets } from "@/lib/useBaskets";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -133,6 +136,25 @@ const GRID_SIZE_LABELS: Record<GridSize, string> = { quick: "Quick", standard: "
 
 // Results-table row (one per ticker) and its displayed best side — shared by
 // the sort, the column filters and the row renderer.
+/** Universe ranking adapter: one entry per config per side (category "sell" = short, else long; best-scoring category per side). */
+function stochRankEntries(row: TickerStochResult): RankEntry[] {
+  const out: RankEntry[] = [];
+  for (const cfg of row?.configs ?? []) {
+    const best: Record<RankSide, any> = { long: null, short: null };
+    for (const cat of (cfg.categories ?? []) as any[]) {
+      if (!cat?.summary || !(cat.summary.count > 0)) continue;
+      const side: RankSide = cat.category === "sell" ? "short" : "long";
+      if (!best[side] || (cat.composite?.score ?? -Infinity) > (best[side].composite?.score ?? -Infinity)) best[side] = cat;
+    }
+    for (const side of ["long", "short"] as RankSide[]) {
+      const cat = best[side];
+      if (!cat) continue;
+      out.push({ label: cfg.configLabel, config: { params: cfg.params, kind: cfg.kind }, side, score: cat.composite?.score ?? 0, count: cat.summary.count, avgReturn: cat.summary.avgReturn, hitRate: cat.summary.hitRate });
+    }
+  }
+  return out;
+}
+
 type SSBest = { cfg: StochConfigResult; summary: SignalSummary; score: number; comp: CompositeScore };
 type SSEnriched = { tr: TickerStochResult; longBest: SSBest | null; shortBest: SSBest | null };
 function ssBestOf(e: SSEnriched): (SSBest & { side: "Long" | "Short" }) | null {
@@ -172,6 +194,7 @@ export default function SlowStochOptimizer() {
   const [runningConfig, setRunningConfig] = useState<{ ticker: string; done: number; total: number } | null>(null);
   const [inputSelection, setInputSelection] = usePersistedState("slow-stoch-input-selection", defaultInputSelection);
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerStochResult>("slowstoch:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as TickerStochResult[]);
+  const rank = useUniverseRanking({ storageKey: "slowstoch:pairRanking", results, running, extract: stochRankEntries });
   const [priceContextMap, setPriceContextMap] = useState<Map<string, PriceContext>>(new Map());
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
@@ -364,6 +387,7 @@ export default function SlowStochOptimizer() {
     const firingMap = new Map<string, FiringInfo>();
     setRunning(true);
     setResults([]);
+    if (!screen) rank.clear();
     setPriceContextMap(new Map());
     setHitConditionsOpen(new Set());
     setRunningConfig(null);
@@ -444,12 +468,12 @@ export default function SlowStochOptimizer() {
     sweepPool.terminate();
     setResults([...out]);
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
-    if (!screen) persistResults(out);
+    if (!screen) { persistResults(out); rank.finish(out); }
     setPriceContextMap(new Map(ctxMap));
     if (screen) setScreenFiring(new Map(firingMap));
     setRunningConfig(null);
     setRunning(false);
-  }, [inputSelection, mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, classFilter.filteredTickers, combosCount]);
+  }, [rank.clear, rank.finish, inputSelection, mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, classFilter.filteredTickers, combosCount]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   // ── Research → Charts / Screen hand-offs ──
@@ -483,6 +507,13 @@ export default function SlowStochOptimizer() {
     screenRef.current = { kind: cfg.kind, params: { ...p }, label: `${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind]}` };
     void handleRun();
   }, [running, handleRun]);
+
+  /** Universe ranking → Screen: look up the real config in the top name's row by label. */
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const row = results.find((x) => x.ticker === r.topTicker) ?? results[0];
+    const cfg = row?.configs.find((c) => c.configLabel === r.label);
+    if (cfg) screenConfig(cfg);
+  };
 
   const evalPlotTicker = useMemo(() => {
     const t = mode === "pair" ? "" : mode === "single" ? selectedTicker : mode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredTickers[0]?.ticker ?? "";
@@ -1142,10 +1173,24 @@ export default function SlowStochOptimizer() {
           {/* Results table */}
           <div className="flex-1 overflow-auto">
             {results.length === 0 ? (
+              rank.view ? (
+                <div className="px-3 pt-2">
+                  <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                    configHeader="Stoch setup" what="Slow Stoch config" testIdPrefix="slowstoch-rank" />
+                </div>
+              ) : (
               <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
                 {running ? "Running optimizer…" : `Configure parameters and click Run Optimizer. Estimated ${combosCount.toLocaleString()} combos for ${SIGNAL_KIND_LABELS[signalKind]} (${gridSize}).`}
               </div>
+              )
             ) : (
+              <>
+              {rank.view && (
+                <div className="px-3 pt-2">
+                  <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                    configHeader="Stoch setup" what="Slow Stoch config" testIdPrefix="slowstoch-rank" />
+                </div>
+              )}
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-card border-b border-border">
                   <tr>
@@ -1228,6 +1273,7 @@ export default function SlowStochOptimizer() {
                   })}
                 </tbody>
               </table>
+              </>
             )}
           </div>
         </div>

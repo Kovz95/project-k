@@ -83,6 +83,9 @@ import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
 import { hintText } from "@/lib/hints/types";
 import { evalMomScreenTicker, firingPass, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
+import { useUniverseRanking } from "@/lib/useUniverseRanking";
+import type { MaPairRankRow, RankEntry, RankSide } from "@/lib/maPairRanking";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -183,6 +186,38 @@ interface MomentumTickerResult {
   priceContext?: any;
 }
 
+// ── Universe ranking adapter ──
+
+const MOM_BUY_CATEGORIES = ["momentum_buy", "reversal_buy", "oversold_quality"];
+/** Same label the page uses for a config (Plot hand-off), minus the category. */
+const momRankLabel = (c: MomentumConfigResult["config"]) => `Mom ${c.lookbackLabel} × Rev ${c.revisionLookback}d (${c.revisionMetric})`;
+/** A config's best-scoring category on a side (buy categories = long). */
+function momRankSideCategory(cfg: MomentumConfigResult, side: RankSide): MomentumCategoryResult | null {
+  let best: MomentumCategoryResult | null = null;
+  for (const cat of cfg?.categories ?? []) {
+    const s: RankSide = MOM_BUY_CATEGORIES.includes(cat.category) ? "long" : "short";
+    if (s !== side || !((cat.summary?.count ?? 0) > 0)) continue;
+    if (!best || (Number(cat.composite?.score) || 0) > (Number(best.composite?.score) || 0)) best = cat;
+  }
+  return best;
+}
+function momRankExtract(row: MomentumTickerResult): RankEntry[] {
+  const out: RankEntry[] = [];
+  for (const cfg of Array.isArray(row?.configs) ? row.configs : [])
+    for (const side of ["long", "short"] as RankSide[]) {
+      const cat = momRankSideCategory(cfg, side);
+      if (!cat) continue;
+      const c = cfg.config;
+      out.push({
+        label: momRankLabel(c),
+        config: { lookback: c.lookback, lookbackLabel: c.lookbackLabel, revisionMetric: c.revisionMetric, revisionLookback: c.revisionLookback },
+        side, score: Number(cat.composite?.score) || 0, count: cat.summary?.count ?? 0,
+        avgReturn: cat.summary?.avgReturn as any, hitRate: cat.summary?.hitRate as any,
+      });
+    }
+  return out;
+}
+
 
 // ── Component ──
 
@@ -206,6 +241,7 @@ export default function MomentumOptimizer() {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<MomentumTickerResult>("mom:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as MomentumTickerResult[]);
+  const rank = useUniverseRanking({ storageKey: "mom:pairRanking", results, running, extract: momRankExtract, partialNote: "from the saved run (each name's top 24 configs only): re-run for the full ranking" });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
   const toggleHitConditions = useCallback((key: string) => {
@@ -637,25 +673,22 @@ export default function MomentumOptimizer() {
     });
   }, [inputSelection, frequency]);
 
-  /** Copy the row's best config into Evaluate (percentile mode = the momentum leg of the category), switch tab, screen the scope. */
-  const handleScreenRow = useCallback((r: MomentumTickerResult) => {
+  /** Screen one given config under one category (the internals of handleScreenRow). */
+  const screenMomConfig = useCallback((config: MomentumConfigResult["config"], cat: string) => {
     if (!screenScope) return;
-    const best = bestConfigOf(r);
-    if (!best) return;
-    const buy = isBuyCategory(best.bestCategory);
+    const buy = isBuyCategory(cat);
     // Entry quantile per category (momentumSweep): momentum_buy / reversal_sell fire on entering
     // the TOP quantile; reversal_buy / momentum_sell the bottom; oversold_quality / value_trap the deep bottom.
-    const cat = best.bestCategory;
     const top = cat === "momentum_buy" || cat === "reversal_sell";
     const deep = cat === "oversold_quality" || cat === "value_trap";
     const cfg: ScreenCfg = {
       signalMode: "percentile",
-      lookback: best.config.lookback,
+      lookback: config.lookback,
       threshold: top ? +(1 - momThreshold).toFixed(4) : deep ? +(momThreshold / 2).toFixed(4) : momThreshold,
       side: buy ? "long" : "short",
       cross: top ? "up" : "down",
-      revMetric: best.config.revisionMetric,
-      revLookback: best.config.revisionLookback,
+      revMetric: config.revisionMetric,
+      revLookback: config.revisionLookback,
     };
     setSignalMode(cfg.signalMode);
     setMomentumLookback(cfg.lookback);
@@ -666,6 +699,21 @@ export default function MomentumOptimizer() {
     setActiveTab("evaluate");
     void runScreen(cfg, screenScope);
   }, [screenScope, momThreshold, runScreen]);
+
+  /** Copy the row's best config into Evaluate (percentile mode = the momentum leg of the category), switch tab, screen the scope. */
+  const handleScreenRow = useCallback((r: MomentumTickerResult) => {
+    const best = bestConfigOf(r);
+    if (!best) return;
+    screenMomConfig(best.config, best.bestCategory);
+  }, [screenMomConfig]);
+
+  /** Universe ranking → Screen: the real config (by label) from the name where it scored best, under that side's best category. */
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const row = results.find((x) => x.ticker === r.topTicker) ?? results[0];
+    const cfg = row?.configs?.find((c) => momRankLabel(c.config) === r.label);
+    const cat = cfg ? momRankSideCategory(cfg, r.side) : null;
+    if (cfg && cat) screenMomConfig(cfg.config, cat.category);
+  };
 
   const evalPlotKey = useMemo(() => JSON.stringify([evalTicker, currentEvalCfg, frequency]), [evalTicker, currentEvalCfg, frequency]);
   evalPlotKeyRef.current = evalPlotKey;
@@ -731,6 +779,7 @@ export default function MomentumOptimizer() {
   const runOptimizer = useCallback(async () => {
     setRunning(true);
     setResults([]);
+    rank.clear();
     cancelRef.current = false;
     const globalDates = await getDates();
 
@@ -928,8 +977,9 @@ export default function MomentumOptimizer() {
 
     flush();
     persistResults(slots.filter(Boolean) as any);
+    rank.finish(slots.filter(Boolean));
     setRunning(false);
-  }, [filteredByUniverse, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode,
+  }, [rank.clear, rank.finish, filteredByUniverse, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode,
       baskets, selectedRevMetric, momThreshold, revThreshold, targetReturn, runMode, returnMode,
       bandMin, bandMax, minHold, frequency, freqKey, dateRange, pairComboPicker.pairs,
       inputSelection, filteredTickers]);
@@ -1707,6 +1757,9 @@ export default function MomentumOptimizer() {
                 </div>
               </div>
             )}
+            {sortedResults.length === 0 && rank.view && (
+              <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} configHeader="Momentum setup" what="momentum config" testIdPrefix="mom-rank" />
+            )}
             {sortedResults.length > 0 && (
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -1742,6 +1795,7 @@ export default function MomentumOptimizer() {
                   </div>
                 </div>
 
+                {rank.view && <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="Momentum setup" what="momentum config" testIdPrefix="mom-rank" />}
                 <ColumnFilterBar cf={cf} shown={filteredResults.length} total={sortedResults.length} className="mb-1.5" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">

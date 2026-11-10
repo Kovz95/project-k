@@ -1,19 +1,22 @@
-// Universe-wide ranking of MA configs (e.g. "HMA20/EMA50") from an MA
-// Crossover optimizer run. Each ticker row of the run carries EVERY config it
-// tested (configs[].categories[] with a forward-return summary + composite
-// score per signal category), so the ranking is a pure aggregation of the run:
-// no recompute. Long and short are ranked separately (bull vs bear category of
-// each config, picked by `sideCategory`).
+// Universe-wide ranking of optimizer configs (e.g. "HMA20/EMA50", "RSI 14 ·
+// 30/70") from a universe run. Each ticker row of a run carries every config
+// it tested with a forward-return summary + score per side, so the ranking is
+// a pure aggregation of the run: no recompute. Long and short are ranked
+// separately.
+//
+// The core (rankConfigs) is optimizer-agnostic: each page passes an
+// `extract(row)` adapter that turns one ticker row into per-config, per-side
+// entries. rankMaPairs is MA Crossover's adapter.
 //
 // Persisted run rows are slimmed to each name's top configs, which would bias
-// a ranking toward configs that already won somewhere — so the page computes
-// this from the LIVE run and stores the (small) ranking itself for reloads.
+// a ranking toward configs that already won somewhere — so pages compute this
+// from the LIVE run at completion and store the (small) ranking itself.
 
 export type RankSide = "long" | "short";
 
 export interface MaPairRankRow {
   label: string;
-  /** The config object the run used (signalType, maType, slowMaType, periods…). */
+  /** The config object the run used (page-specific). */
   config: any;
   side: RankSide;
   /** Names where this config produced at least one signal on this side. */
@@ -28,7 +31,7 @@ export interface MaPairRankRow {
   hitRate: Record<string, number>;
   /** Names for which this config is the single best on this side. */
   bestFor: number;
-  /** One ticker where this config scored highest (for the Screen hand-off). */
+  /** One ticker where this config scored highest (for Screen hand-offs). */
   topTicker: string;
 }
 
@@ -41,6 +44,20 @@ export interface MaPairRanking {
 }
 
 export const RANK_HORIZONS = ["1M", "3M", "6M"] as const;
+
+/** One config's result on one side for one ticker (what an adapter yields). */
+export interface RankEntry {
+  label: string;
+  config: any;
+  side: RankSide;
+  /** The per-name score the optimizer ranks by (higher = better). */
+  score: number;
+  /** Signals on this side (entries with count ≤ 0 are ignored). */
+  count: number;
+  /** Per-horizon average forward return (raw sign) and hit rate (0–1); missing horizons are skipped. */
+  avgReturn?: Record<string, number | null | undefined>;
+  hitRate?: Record<string, number | null | undefined>;
+}
 
 interface Acc {
   label: string;
@@ -62,48 +79,48 @@ const median = (xs: number[]): number => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-/** Aggregate every config across the run's ticker rows, per side. `keep` caps
- *  each side's list (sorted by average score) so the stored copy stays small. */
-export function rankMaPairs(
+/** Aggregate every config across a run's ticker rows, per side. `extract`
+ *  turns one row into entries; rows yielding nothing don't count as names.
+ *  `keep` caps each side's list (by average score) so stored copies stay small. */
+export function rankConfigs(
   rows: any[],
-  sideCategory: (cfg: any, side: RankSide) => any | null,
-  opts: { signalType: string; keep?: number },
+  extract: (row: any) => RankEntry[],
+  opts: { signalType: string; keep?: number; tickerOf?: (row: any) => string },
 ): MaPairRanking {
   const sides: Record<RankSide, Map<string, Acc>> = { long: new Map(), short: new Map() };
+  const tickerOf = opts.tickerOf ?? ((r: any) => String(r?.ticker ?? ""));
   let nNames = 0;
   for (const row of rows) {
-    const cfgs: any[] = Array.isArray(row?.configs) ? row.configs : [];
-    if (!cfgs.length) continue;
+    let entries: RankEntry[];
+    try { entries = extract(row) ?? []; } catch { entries = []; }
+    entries = entries.filter((e) => e && e.count > 0 && Number.isFinite(e.score));
+    if (!entries.length) continue;
     nNames++;
-    for (const side of ["long", "short"] as RankSide[]) {
-      let bestLabel: string | null = null;
-      let bestScore = -Infinity;
-      for (const cfg of cfgs) {
-        const cat = sideCategory(cfg, side);
-        const count = cat?.summary?.count ?? 0;
-        if (!cat || count <= 0) continue;
-        const score = Number(cat.composite?.score) || 0;
-        const label = String(cfg.configLabel);
-        let a = sides[side].get(label);
-        if (!a) {
-          a = { label, config: cfg.config, scores: [], signals: 0, retSum: {}, retN: {}, hitSum: {}, bestFor: 0, topTicker: "", topScore: -Infinity };
-          sides[side].set(label, a);
-        }
-        a.scores.push(score);
-        a.signals += count;
-        for (const h of RANK_HORIZONS) {
-          const r = cat.summary.avgReturn?.[h];
-          const hr = cat.summary.hitRate?.[h];
-          if (Number.isFinite(r)) {
-            a.retSum[h] = (a.retSum[h] ?? 0) + r * count;
-            a.retN[h] = (a.retN[h] ?? 0) + count;
-            if (Number.isFinite(hr)) a.hitSum[h] = (a.hitSum[h] ?? 0) + hr * count;
-          }
-        }
-        if (score > a.topScore) { a.topScore = score; a.topTicker = String(row.ticker ?? ""); }
-        if (score > bestScore) { bestScore = score; bestLabel = label; }
+    const best: Record<RankSide, { label: string | null; score: number }> = { long: { label: null, score: -Infinity }, short: { label: null, score: -Infinity } };
+    for (const e of entries) {
+      const label = String(e.label);
+      let a = sides[e.side].get(label);
+      if (!a) {
+        a = { label, config: e.config, scores: [], signals: 0, retSum: {}, retN: {}, hitSum: {}, bestFor: 0, topTicker: "", topScore: -Infinity };
+        sides[e.side].set(label, a);
       }
-      if (bestLabel) sides[side].get(bestLabel)!.bestFor++;
+      a.scores.push(e.score);
+      a.signals += e.count;
+      for (const h of RANK_HORIZONS) {
+        const r = e.avgReturn?.[h];
+        const hr = e.hitRate?.[h];
+        if (typeof r === "number" && Number.isFinite(r)) {
+          a.retSum[h] = (a.retSum[h] ?? 0) + r * e.count;
+          a.retN[h] = (a.retN[h] ?? 0) + e.count;
+          if (typeof hr === "number" && Number.isFinite(hr)) a.hitSum[h] = (a.hitSum[h] ?? 0) + hr * e.count;
+        }
+      }
+      if (e.score > a.topScore) { a.topScore = e.score; a.topTicker = tickerOf(row); }
+      if (e.score > best[e.side].score) best[e.side] = { label, score: e.score };
+    }
+    for (const side of ["long", "short"] as RankSide[]) {
+      const l = best[side].label;
+      if (l) sides[side].get(l)!.bestFor++;
     }
   }
   const finish = (side: RankSide): MaPairRankRow[] =>
@@ -125,4 +142,33 @@ export function rankMaPairs(
       .sort((x, y) => y.avgScore - x.avgScore)
       .slice(0, opts.keep ?? Infinity);
   return { createdAt: Date.now(), signalType: opts.signalType, nNames, long: finish("long"), short: finish("short") };
+}
+
+/** Adapter for rows shaped `configs[].categories[]` (MA Crossover and others):
+ *  `sideCategory` picks a config's long / short category. */
+export function categoryEntries(
+  row: any,
+  sideCategory: (cfg: any, side: RankSide) => any | null,
+): RankEntry[] {
+  const out: RankEntry[] = [];
+  for (const cfg of Array.isArray(row?.configs) ? row.configs : [])
+    for (const side of ["long", "short"] as RankSide[]) {
+      const cat = sideCategory(cfg, side);
+      if (!cat) continue;
+      out.push({
+        label: String(cfg.configLabel), config: cfg.config, side,
+        score: Number(cat.composite?.score) || 0, count: cat.summary?.count ?? 0,
+        avgReturn: cat.summary?.avgReturn, hitRate: cat.summary?.hitRate,
+      });
+    }
+  return out;
+}
+
+/** MA Crossover's ranking (configs[].categories[], long/short by category). */
+export function rankMaPairs(
+  rows: any[],
+  sideCategory: (cfg: any, side: RankSide) => any | null,
+  opts: { signalType: string; keep?: number },
+): MaPairRanking {
+  return rankConfigs(rows, (row) => categoryEntries(row, sideCategory), opts);
 }

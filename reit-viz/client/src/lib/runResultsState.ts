@@ -91,6 +91,8 @@ export function slimOptimizerRows(rows: any[], opts?: { maxConfigs?: number }): 
   return rows.map((r) => {
     const out: any = { ...r };
     delete out.priceContext;
+    // Universe-ranking side payload (every config's light stats): live-run only.
+    delete out.rankEntries;
     if (Array.isArray(out.configs)) {
       let cfgs = out.configs.map((cfg: any) => {
         let c = cfg;

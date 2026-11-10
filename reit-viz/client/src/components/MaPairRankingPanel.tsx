@@ -1,6 +1,7 @@
-// MA Crossover › "Universe ranking": every MA config of the last universe run
-// ranked across ALL names (lib/maPairRanking), long and short separately —
-// which pair of moving averages works best broadly, not just per ticker.
+// Optimizer "Universe ranking": every config of the last universe run ranked
+// across ALL names (lib/maPairRanking), long and short separately — which
+// setup works best broadly, not just per ticker. Used by MA Crossover and the
+// other optimizers (configHeader / what / testIdPrefix per page).
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Filter } from "lucide-react";
 import { RANK_HORIZONS, type MaPairRanking, type MaPairRankRow, type RankSide } from "@/lib/maPairRanking";
@@ -9,8 +10,16 @@ type SortKey = "avgScore" | "medianScore" | "names" | "signals" | "ret" | "hit" 
 
 const pct = (v: number) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : "—");
 
-export function MaPairRankingPanel({ ranking, onScreen, note }: {
+export function MaPairRankingPanel({ ranking, onScreen, note, configHeader = "MA pair", what = "MA config", scoreHint, testIdPrefix = "ma-rank" }: {
   ranking: MaPairRanking;
+  /** Config column header, e.g. "RSI setup". */
+  configHeader?: string;
+  /** Noun for the description line, e.g. "RSI config". */
+  what?: string;
+  /** Tooltip on the score columns (what the per-name score is on this page). */
+  scoreHint?: string;
+  /** data-testid prefix (default "ma-rank"). */
+  testIdPrefix?: string;
   /** Screen this config's current signal across the run (the page's screen
    *  panel). Omitted when the run's rows aren't loaded. */
   onScreen?: (row: MaPairRankRow) => void;
@@ -47,7 +56,7 @@ export function MaPairRankingPanel({ ranking, onScreen, note }: {
       className={`px-2 py-1 font-medium cursor-pointer select-none hover:text-foreground ${align === "left" ? "text-left" : "text-right"}`}
       title={title}
       onClick={() => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === "label" ? 1 : -1 }))}
-      data-testid={`ma-rank-sort-${key}`}
+      data-testid={`${testIdPrefix}-sort-${key}`}
     >
       {label}{sort.key === key ? (sort.dir === -1 ? " ▼" : " ▲") : ""}
     </th>
@@ -55,17 +64,17 @@ export function MaPairRankingPanel({ ranking, onScreen, note }: {
   const goodRet = (r: MaPairRankRow) => (side === "long" ? r.avgReturn[horizon] > 0 : r.avgReturn[horizon] < 0);
 
   return (
-    <div className="border border-border rounded mb-3" data-testid="ma-rank-panel">
+    <div className="border border-border rounded mb-3" data-testid={`${testIdPrefix}-panel`}>
       <button
         type="button"
         className="w-full flex items-center gap-2 px-2 py-1.5 text-left hover:bg-accent/30"
         onClick={() => setOpen((o) => !o)}
-        data-testid="ma-rank-toggle"
+        data-testid={`${testIdPrefix}-toggle`}
       >
         {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
         <span className="text-[11px] font-mono font-bold">Universe ranking</span>
         <span className="text-[10px] font-mono text-muted-foreground">
-          every MA config of the last run, scored across all {ranking.nNames} names: which pair works best broadly
+          every {what} of the last run, scored across all {ranking.nNames} names: which setup works best broadly
         </span>
       </button>
       {open && (
@@ -75,7 +84,7 @@ export function MaPairRankingPanel({ ranking, onScreen, note }: {
               {(["long", "short"] as RankSide[]).map((s) => (
                 <button key={s} type="button" onClick={() => setSide(s)}
                   className={`px-2 py-0.5 ${side === s ? (s === "long" ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300") : "text-muted-foreground hover:text-foreground"}`}
-                  data-testid={`ma-rank-side-${s}`}>{s === "long" ? "Long signals" : "Short signals"}</button>
+                  data-testid={`${testIdPrefix}-side-${s}`}>{s === "long" ? "Long signals" : "Short signals"}</button>
               ))}
             </span>
             <span className="text-muted-foreground">horizon</span>
@@ -83,27 +92,27 @@ export function MaPairRankingPanel({ ranking, onScreen, note }: {
               {RANK_HORIZONS.map((h) => (
                 <button key={h} type="button" onClick={() => setHorizon(h)}
                   className={`px-1.5 py-0.5 ${horizon === h ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}
-                  data-testid={`ma-rank-h-${h}`}>{h}</button>
+                  data-testid={`${testIdPrefix}-h-${h}`}>{h}</button>
               ))}
             </span>
             <label className="flex items-center gap-1 text-muted-foreground" title="Hide configs that fired on fewer names (thin evidence)">
               min names
               <input type="number" min={1} max={ranking.nNames} value={minNames}
                 onChange={(e) => setMinNames(Math.max(1, Number(e.target.value) || 1))}
-                className="w-12 bg-background border border-border rounded px-1 py-0.5" data-testid="ma-rank-min-names" />
+                className="w-12 bg-background border border-border rounded px-1 py-0.5" data-testid={`${testIdPrefix}-min-names`} />
             </label>
-            <span className="text-muted-foreground" data-testid="ma-rank-count">{rows.length} of {ranking[side].length} configs</span>
-            {note && <span className="text-yellow-400" data-testid="ma-rank-note">{note}</span>}
+            <span className="text-muted-foreground" data-testid={`${testIdPrefix}-count`}>{rows.length} of {ranking[side].length} configs</span>
+            {note && <span className="text-yellow-400" data-testid={`${testIdPrefix}-note`}>{note}</span>}
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px] font-mono" data-testid="ma-rank-table">
+            <table className="w-full text-[11px] font-mono" data-testid={`${testIdPrefix}-table`}>
               <thead className="text-[10px] text-muted-foreground border-b border-border">
                 <tr>
                   <th className="px-2 py-1 text-right w-8">#</th>
-                  {th("label", "MA pair", "Config (fast/slow MA type and period)", "left")}
+                  {th("label", configHeader, "Config tested by the optimizer", "left")}
                   {th("names", "Names", "Names where this config fired on this side")}
                   {th("signals", "Signals", "Total signals across those names")}
-                  {th("avgScore", "Avg score", "Mean composite score across names (the per-name score the optimizer ranks by)")}
+                  {th("avgScore", "Avg score", scoreHint ?? "Mean composite score across names (the per-name score the optimizer ranks by)")}
                   {th("medianScore", "Median", "Median composite score across names (robust to one outlier name)")}
                   {th("ret", `Avg ${horizon}`, `Signal-weighted average ${horizon} forward return${side === "short" ? " (negative = good for shorts)" : ""}`)}
                   {th("hit", `Hit ${horizon}`, `Signal-weighted ${horizon} hit rate`)}
@@ -113,7 +122,7 @@ export function MaPairRankingPanel({ ranking, onScreen, note }: {
               </thead>
               <tbody>
                 {rows.slice(0, shown).map((r, i) => (
-                  <tr key={r.label} className="border-b border-border/30 hover:bg-accent/20" data-testid={`ma-rank-row-${i}`}>
+                  <tr key={r.label} className="border-b border-border/30 hover:bg-accent/20" data-testid={`${testIdPrefix}-row-${i}`}>
                     <td className="px-2 py-1 text-right text-muted-foreground">{i + 1}</td>
                     <td className="px-2 py-1 font-semibold whitespace-nowrap">{r.label}</td>
                     <td className="px-2 py-1 text-right">{r.names}</td>
@@ -126,7 +135,7 @@ export function MaPairRankingPanel({ ranking, onScreen, note }: {
                     <td className="px-2 py-1 text-right">
                       {onScreen && <button type="button" onClick={() => onScreen(r)}
                         className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-amber-300"
-                        title="Screen: which names are firing this config right now" data-testid={`ma-rank-screen-${i}`}>
+                        title="Screen: which names are firing this config right now" data-testid={`${testIdPrefix}-screen-${i}`}>
                         <Filter className="w-3 h-3" /> Screen
                       </button>}
                     </td>
@@ -139,7 +148,7 @@ export function MaPairRankingPanel({ ranking, onScreen, note }: {
             </table>
           </div>
           {rows.length > shown && (
-            <button type="button" className="text-[10px] font-mono text-muted-foreground hover:text-foreground" onClick={() => setShown((n) => n + 50)} data-testid="ma-rank-more">
+            <button type="button" className="text-[10px] font-mono text-muted-foreground hover:text-foreground" onClick={() => setShown((n) => n + 50)} data-testid={`${testIdPrefix}-more`}>
               Show 50 more ({rows.length - shown} left)
             </button>
           )}

@@ -3,6 +3,9 @@ import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
+import { useUniverseRanking } from "@/lib/useUniverseRanking";
+import type { RankEntry, RankSide, MaPairRankRow } from "@/lib/maPairRanking";
+import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import {
   computeForwardProfile,
   summarizeSignals,
@@ -92,6 +95,25 @@ const EWO_NO_RENDERER_TITLE = "EWO has no Charts renderer — run Screen this co
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
+
+/** Universe ranking adapter: one entry per config per side (category "sell" = short, else long; best-scoring category per side). */
+function oscRankEntries(row: any): RankEntry[] {
+  const out: RankEntry[] = [];
+  for (const cfg of (row?.configs ?? []) as any[]) {
+    const best: Record<RankSide, any> = { long: null, short: null };
+    for (const cat of (cfg?.categories ?? []) as any[]) {
+      if (!cat?.summary || !(cat.summary.count > 0)) continue;
+      const side: RankSide = cat.category === "sell" ? "short" : "long";
+      if (!best[side] || (cat.composite?.score ?? -Infinity) > (best[side].composite?.score ?? -Infinity)) best[side] = cat;
+    }
+    for (const side of ["long", "short"] as RankSide[]) {
+      const cat = best[side];
+      if (!cat) continue;
+      out.push({ label: cfg.configLabel, config: { configKey: cfg.configKey }, side, score: cat.composite?.score ?? 0, count: cat.summary.count, avgReturn: cat.summary.avgReturn, hitRate: cat.summary.hitRate });
+    }
+  }
+  return out;
+}
 /** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
 const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 
@@ -247,6 +269,7 @@ export default function Oscillators() {
   // configs like every sibling optimizer.
   const { results, setResults, persistResults, persistedSnapshot } =
     useRunResultsState<any>("osc:results", (rows) => slimOptimizerRows(rows, { maxConfigs: 24 }));
+  const rank = useUniverseRanking({ storageKey: "osc:pairRanking", results, running: isRunning, extract: oscRankEntries, signalType: subMode });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
   const toggleExpandedKey = useCallback((key: string) => {
@@ -408,6 +431,7 @@ export default function Oscillators() {
       screen && screen.family === "ewo" ? ewoFiringOn(screen, highsArr, lowsArr, closesArr, datesArr, expand) : null;
     setIsRunning(true);
     setResults([]);
+    if (!screen) rank.clear();
     cancelRef.current = false;
 
     const allDates = await xo();
@@ -524,7 +548,7 @@ export default function Oscillators() {
         await runLanes(tickerList, concurrency, runOne);
         setResults([...accumulated]);
         // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
-        if (!screen) persistResults(accumulated);
+        if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
         if (screen) setScreenFiring(new Map(firingMap));
         pool.terminate();
         workerPoolRef.current = null;
@@ -657,7 +681,7 @@ export default function Oscillators() {
         await runLanes(tickerList, concurrency, runOne);
         setResults([...accumulated]);
         // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
-        if (!screen) persistResults(accumulated);
+        if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
         if (screen) setScreenFiring(new Map(firingMap));
         pool.terminate();
         workerPoolRef.current = null;
@@ -875,10 +899,11 @@ export default function Oscillators() {
     }
     setResults(accumulated);
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
-    if (!screen) persistResults(accumulated);
+    if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
     if (screen) setScreenFiring(new Map(firingMap));
     setIsRunning(false);
   }, [
+    rank.clear, rank.finish,
     classFilter.filteredTickers,
     filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, mode, subMode, stochSignalMode,
     targetReturn, returnMode, bandMin, bandMax, minHold, frequency, dateRange, basketTickers,
@@ -921,6 +946,16 @@ export default function Oscillators() {
     screenRef.current = spec;
     void runOptimizer();
   }, [isRunning, subMode, runOptimizer]);
+
+  /** Universe ranking → Screen: look up the real config in the top name's row by label. */
+  const screenFromRanking = (r: MaPairRankRow) => {
+    const row = results.find((x: any) => x.ticker === r.topTicker) ?? results[0];
+    const cfg = row?.configs?.find((c: any) => c.configLabel === r.label);
+    if (cfg) screenConfig(cfg);
+  };
+  const rankNote = rank.view
+    ? rank.view.note ?? ((rank.view.ranking.signalType || subMode) === "ewo" ? "EWO: each name contributes its top 200 configs (kernel cap), so thin configs are under-counted" : undefined)
+    : undefined;
 
   const evalPlotTicker = useMemo(() => {
     const t = mode === "pair" ? "" : mode === "single" ? selectedTicker : filteredAllTickers[0]?.ticker ?? "";
@@ -1920,7 +1955,11 @@ export default function Oscillators() {
             </div>
           </div>
           <div className="flex-1 overflow-auto px-4 py-3">
-            {results.length === 0 && !isRunning && (
+            {results.length === 0 && !isRunning && rank.view && (
+              <MaPairRankingPanel ranking={rank.view.ranking} note={rankNote} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                configHeader="Oscillator setup" what="oscillator config" testIdPrefix="osc-rank" />
+            )}
+            {results.length === 0 && !isRunning && !rank.view && (
               <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
                 {subMode === "stoch"
                   ? "Slow Stochastic optimizer — sweeps K period × smoothK × smoothD × OS × OB; measures forward returns from each signal entry"
@@ -2052,6 +2091,10 @@ export default function Oscillators() {
                     </Button></Hinted>
                   </div>
                 </div>
+                {rank.view && (
+                  <MaPairRankingPanel ranking={rank.view.ranking} note={rankNote} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                    configHeader="Oscillator setup" what="oscillator config" testIdPrefix="osc-rank" />
+                )}
                 <ColumnFilterBar cf={cf} shown={cfResults.length} total={filteredSortedResults.length} className="mb-1" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
