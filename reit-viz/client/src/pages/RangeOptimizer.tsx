@@ -88,8 +88,10 @@ function rangeHandoffFreq(frequency: string): HandoffFreq | undefined {
 }
 
 /** One configured indicator series → what Charts can draw for it (HARSI has no renderer). */
-function rangeHandoffIndicators(ind: Indicator, freq: HandoffFreq | undefined): HandoffIndicator[] {
+function rangeHandoffIndicators(ind: Indicator, runFreq: HandoffFreq | undefined): HandoffIndicator[] {
   const out: HandoffIndicator[] = [];
+  // A weekly-timeframe feature draws on weekly bars whatever the run's frequency.
+  const freq: HandoffFreq | undefined = ind.timeframe === "weekly" ? "weekly" : runFreq;
   const add = (i: HandoffIndicator) => out.push(freq ? { ...i, freq } : i);
   const ma = (type: string | undefined, period: number | undefined) => {
     if (period) add({ kind: "ma", maType: toChartMaType(type) ?? "sma", period });
@@ -484,6 +486,16 @@ function IndicatorEditModal({
           </button></Hinted>
         </div>
         <div className="p-3 flex flex-col gap-2">
+          <SelectField
+            label="Timeframe"
+            value={draft.timeframe ?? "run"}
+            options={[
+              { value: "run", label: "Run frequency" },
+              { value: "weekly", label: "Weekly (completed weeks)" },
+            ]}
+            onChange={(v) => setField("timeframe", v === "weekly" ? "weekly" : undefined)}
+            testId="range-ind-timeframe"
+          />
           {(kind === "rsi" || kind === "roc") && (
             <NumberField
               label="Period"
@@ -1796,7 +1808,7 @@ export default function RangeOptimizer() {
 
     const cache = makeCache();
     const seriesList = activeIndicators.map((ind) =>
-      computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache)
+      computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache, ds.dates)
     );
     const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
 
@@ -1841,7 +1853,7 @@ export default function RangeOptimizer() {
 
     const cache = makeCache();
     const seriesList = activeIndicators.map((ind) =>
-      computeIndicatorSeries(ind, prices, highs, lows, cache)
+      computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates)
     );
     const flat = flattenFeatureMatrix(seriesList, prices.length);
 
@@ -1888,7 +1900,7 @@ export default function RangeOptimizer() {
         const ratDates = ratio.indices.map((i: number) => dates[i] || "");
         const cache = makeCache();
         const seriesList = activeIndicators.map((ind) =>
-          computeIndicatorSeries(ind, prices, highs, lows, cache)
+          computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates)
         );
         const flat = flattenFeatureMatrix(seriesList, prices.length);
         poolItems.push({
@@ -2005,7 +2017,7 @@ export default function RangeOptimizer() {
       const WARMUP = 252;
       const cache = makeCache();
       const seriesList = activeIndicators.map((ind) =>
-        computeIndicatorSeries(ind, combined.closes, combined.highs, combined.lows, cache)
+        computeIndicatorSeries(ind, combined.closes, combined.highs, combined.lows, cache, (combined as any).dates)
       );
       const flat = flattenFeatureMatrix(seriesList, combined.closes.length);
 

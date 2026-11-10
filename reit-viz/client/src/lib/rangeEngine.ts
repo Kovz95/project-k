@@ -157,6 +157,10 @@ export interface Indicator {
   slowMaOpts?: Record<string, any>;
   slopeLookback?: number;
   harsi?: HarsiOpts;
+  /** "weekly" = compute on weekly bars built from the run's bars and give each
+   *  bar the value of the last COMPLETED week (no lookahead). Default: the
+   *  run's own bars. Used to pair e.g. weekly HARSI RSI with daily HARSI RSI. */
+  timeframe?: "weekly";
 }
 
 export type RunMode = "single" | "pool" | "pair" | "pairCombo" | "basket";
@@ -260,6 +264,11 @@ export function getFmtType(kind: IndicatorKind): string {
 }
 
 export function getIndicatorLabel(ind: Indicator): string {
+  const base = baseIndicatorLabel(ind);
+  return ind.timeframe === "weekly" ? `${base} [W]` : base;
+}
+
+function baseIndicatorLabel(ind: Indicator): string {
   switch (ind.kind) {
     case "rsi":
       return `RSI(${ind.period ?? 14})`;
@@ -386,13 +395,64 @@ export function makeCache(): MaCache {
   return { ma: new Map(), harsi: new Map() };
 }
 
+/** ISO week key ("2024-W05") for grouping daily bars into weeks. */
+function isoWeekOf(dateStr: string): string {
+  const a = new Date(dateStr + "T00:00:00Z");
+  if (isNaN(a.getTime())) return dateStr;
+  const t = new Date(Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  const w = Math.ceil(((t.getTime() - y0.getTime()) / 864e5 + 1) / 7);
+  return `${t.getUTCFullYear()}-W${String(w).padStart(2, "0")}`;
+}
+
+/** A weekly-timeframe feature on the run's bars: weekly bars (close = last,
+ *  high = max, low = min of each ISO week), the indicator on those, then each
+ *  bar gets the PREVIOUS (completed) week's value — the current week isn't
+ *  finished on any of its days. When the run's bars are already weekly or
+ *  coarser (one bar per week), the series is used as-is (each bar is complete). */
+function weeklyTimeframeSeries(
+  ind: Indicator, closes: number[], highs: number[], lows: number[], dates: string[],
+): (number | null)[] {
+  const n = closes.length;
+  const weekOfBar = new Array<number>(n);
+  const wC: number[] = [], wH: number[] = [], wL: number[] = [];
+  let curKey = "";
+  for (let i = 0; i < n; i++) {
+    const key = isoWeekOf(dates[i] ?? "");
+    if (key !== curKey || wC.length === 0) {
+      curKey = key;
+      wC.push(closes[i]); wH.push(highs[i]); wL.push(lows[i]);
+    } else {
+      const k = wC.length - 1;
+      wC[k] = closes[i];
+      if (highs[i] > wH[k]) wH[k] = highs[i];
+      if (lows[i] < wL[k]) wL[k] = lows[i];
+    }
+    weekOfBar[i] = wC.length - 1;
+  }
+  const inner = computeIndicatorSeries({ ...ind, timeframe: undefined }, wC, wH, wL, makeCache());
+  if (wC.length === n) return inner; // already one bar per week
+  const out: (number | null)[] = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    const k = weekOfBar[i] - 1;
+    const v = k >= 0 ? inner[k] : null;
+    out[i] = v === undefined ? null : v;
+  }
+  return out;
+}
+
 export function computeIndicatorSeries(
   ind: Indicator,
   closes: number[],
   highs: number[],
   lows: number[],
-  cache: MaCache
+  cache: MaCache,
+  /** Bar dates — needed for timeframe: "weekly" (ignored otherwise). */
+  dates?: string[],
 ): (number | null)[] {
+  if (ind.timeframe === "weekly" && dates && dates.length === closes.length)
+    return weeklyTimeframeSeries(ind, closes, highs, lows, dates);
   const getMa = (maType: string, period: number, opts?: any): (number | null)[] => {
     const key = `${maType}:${period}:${JSON.stringify(opts ?? {})}`;
     let cached = cache.ma.get(key);
@@ -503,7 +563,7 @@ export async function rangePoolItem(
   if (ds.adjCloses.length < WARMUP) return null;
   const cache = makeCache();
   const seriesList = activeIndicators.map((ind) =>
-    computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache)
+    computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache, ds.dates)
   );
   const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
   return { ticker, closes: ds.adjCloses, dates: ds.dates, featureSeriesFlat: flat, featureSeriesLen: ds.adjCloses.length };

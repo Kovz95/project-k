@@ -101,6 +101,10 @@ export const RANGE_HINTS: HintCatalog = {
   "range-ind-close": { does: "Close the editor without saving." },
   "range-ind-cancel": { does: "Discard the edits and close." },
   "range-ind-save": { does: "Apply the edits to this indicator, rebuild its label and close; the next Run uses the new parameters." },
+  "range-ind-timeframe": {
+    does: "Compute this feature on weekly bars (built from the run's daily bars) instead of the run's own bars. Each day gets the value of the last COMPLETED week, so there is no lookahead: Monday–Friday of a week all see the prior week's close.",
+    read: "Pair a weekly feature with the same indicator on daily bars (e.g. HARSI RSI [W] + HARSI RSI) and set the bucket combo size to 2 to see every weekly-decile × daily-decile cell. With a weekly run frequency the two are identical.",
+  },
   "range-ind-period": { does: "Lookback in bars: Wilder RSI length, or Rate of Change = close / close[period bars ago] − 1.", note: "RSI default 14, ROC default 10 (the stock indicator uses 20)." },
   "range-ind-stoch-k": { does: "Stochastic lookback in bars: %K = 100 × (close − lowest low) / (highest high − lowest low)." },
   "range-ind-stoch-d": { does: "Simple-moving-average length applied to %K to make %D; %K − %D uses the same D." },
