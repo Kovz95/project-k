@@ -43,6 +43,7 @@ import { useBasketOutsiders } from "@/lib/basketMembers";
 import { SourceToggle } from "@/components/SourceToggle";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import DateInput from "@/components/DateInput";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 
 
 export function PairsCointegrationScreener() {
@@ -555,10 +556,12 @@ export function PairsCointegrationScreener() {
                 const recentP = Number.isFinite(row.pValueRecent) ? row.pValueRecent.toFixed(2) : "—";
                 return (
                   <tr key={key} className="border-b border-border/40 hover:bg-accent/40" data-testid={`screener-row-${key}`}>
-                    <td className="px-3 py-1.5">
+                    <td className="px-3 py-1.5 whitespace-nowrap">
                       <span className="text-foreground font-semibold">{row.tickerA}</span>
                       <span className="text-muted-foreground mx-1">/</span>
                       <span className="text-foreground font-semibold">{row.tickerB}</span>
+                      <OpenInChartsButton ticker={`${String(row.tickerA).toUpperCase()}/${String(row.tickerB).toUpperCase()}`} source="Pair Screener · Cointegration" className="ml-1.5"
+                        testId={`coint-open-charts-${key}`} />
                     </td>
                     <td className={`px-3 py-1.5 ${pValueColor(row.pValue)}`}>{row.pValue.toFixed(2)}</td>
                     <td className="px-3 py-1.5 text-muted-foreground">{row.adfStat.toFixed(2)}</td>

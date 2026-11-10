@@ -104,6 +104,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { computeRvVerdictBatch } from "@/lib/rvVerdict";
 import { navigateToTicker, navigateToPairs } from "@/lib/navigateToPairs";
 import { sendConfigToCharts, type HandoffIndicator, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import type { ScreenerPreset } from "@shared/schema";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -2723,6 +2724,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                                 <span className="font-mono font-semibold text-primary">{row.tickerA}</span>
                                 <span className="text-muted-foreground mx-0.5">/</span>
                                 <span className="font-mono font-semibold text-primary">{row.tickerB}</span>
+                                <OpenInChartsButton ticker={`${String(row.tickerA).toUpperCase()}/${String(row.tickerB).toUpperCase()}`} source="Pairs Screen" className="ml-1.5"
+                                  testId={`pairs-open-charts-${row.tickerA}-${row.tickerB}`} />
                               </td>
                               <td className="px-1.5 py-1.5 text-right font-mono tabular-nums">{fmt(row.ratio, 3)}</td>
                               <td className="px-1.5 py-1.5 text-right font-mono tabular-nums">{fmt(row.logRatio, 4)}</td>
