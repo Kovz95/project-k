@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/ShortInterest-CduJ1tqP.js on 2026-06-11
 
 import { useState, useMemo, useCallback } from "react";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { useLocation } from "wouter";
 import { useUniverse } from "@/lib/universeContext";
@@ -142,17 +143,18 @@ export default function ShortInterest() {
   const [viewMode, setViewMode] = useState<"table" | "movers">("table");
   const [backtestRow, setBacktestRow] = useState<{ ticker: string; name: string } | null>(null);
 
-  // Row click → Charts with price + Short Interest% (with rolling median/p10/
-  // p90 bands) via the metric-agnostic Re-Rating hand-off Dashboard drains.
+  // Row click → Charts research view (layout parked, Restore + Back): the
+  // price pane plus a Short Interest% pane under it.
   const openOnCharts = useCallback((ticker: string) => {
-    try {
-      sessionStorage.setItem(
-        "reit-viz:rerate-to-charts",
-        JSON.stringify({ ticker, metricKey: "Short Interest%", lookbackDays: 756 }),
-      );
-    } catch {}
-    navigate("/");
-  }, [navigate]);
+    sendConfigToCharts({
+      ticker,
+      series: { kind: "price" },
+      extraSeries: [{ kind: "metric", metric: "Short Interest%" }],
+      label: `${ticker.toUpperCase()} · Short Interest`,
+      source: "Short Interest",
+      indicators: [],
+    });
+  }, []);
   const [classFilters, setClassFilters] = useState(() => emptyClassFilters());
   const [search, setSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
