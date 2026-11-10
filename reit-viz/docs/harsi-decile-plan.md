@@ -10,8 +10,13 @@ test from 60% of the span or a chosen date; Train → test panel with Spearman �
 control: naive t flags 24–46 cells per grid, now 1 false discovery in 18 grids). P2 DONE
 (d6a376e — scope App universe / Group (GroupScopeControl, workbook or Global) / Basket; settings in
 lib/harsiDecilesCfg held by the page → persisted, in workspaces + presets; Grid CSV (4,356 rows,
-long format) and Today CSV). Still open: P4 extras (cross-sectional deciles, live week,
-transitions, alert, Universal signal, Charts indicator).
+long format) and Today CSV). P4 DONE (b8e0d55 — vs-peers "xs" deciles (rank among the run's
+names per date, ≥10 names); live weekly (in-progress weekly HA bar, one Wilder step on the completed
+state; equals completed on every week-end, 872 checked); fresh cell entries (different cell the bar
+before + not in the cell for 21 bars; ~44% of days — daily RSI 7 is fast) with origin cells and
+entryGrids; nightly alert kind "harsi-deciles"; Universal signal tech.harsi_mtf_cell (5 presets);
+Charts registry indicator "harsimtf"). ALL PHASES SHIPPED 2026-11-10, prod-verified with the
+write-blocking probe guard (workspaces unchanged).
 First read (REITs, 72 names, 1M): no own-history cell passes q < 0.10; the weekly-bottom-decile
 row held up out of sample (train-best cells +1.9…+2.3% test excess, ρ = 0.26), 3M does not
 (ρ = −0.22). The default test window (from Feb 2020) includes the COVID crash/rebound. Owner decisions 2026-11-10: **both decile meanings side by side**
