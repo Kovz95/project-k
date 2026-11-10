@@ -65,12 +65,13 @@ const GAP_COLUMNS: FilterColumn<GapRow>[] = [
   { key: "currentPrice", type: "num", label: "Current", get: (r) => r.currentPrice },
   { key: "pctToFill", type: "num", label: "% to fill", get: (r) => r.pctToFill },
   { key: "daysOpen", type: "num", label: "Days open", get: (r) => r.daysOpen },
+  { key: "odds", type: "num", label: "Hist fill ≤20d %", get: (r) => r.odds?.rate ?? null },
 ];
 
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
-export default function GapFillScreener() {
+export default function GapFillScreener({ embedded = false }: { embedded?: boolean } = {}) {
   const { universeTickers } = useUniverse();
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   useEffect(() => { fetchWorkbookTickers().then(setAllTickers).catch(() => {}); }, []);
@@ -158,7 +159,7 @@ export default function GapFillScreener() {
     let done = 0;
     await forEachBounded(scanPool, async (item, i) => {
       try {
-        const r = await scanGapsItem(item, { dateRange, minGapPct, dirFilter, includeFilled });
+        const r = await scanGapsItem(item, { dateRange, minGapPct, dirFilter, includeFilled, withOdds: true });
         slots[i] = "skip" in r ? { skip: { ticker: item.ticker, reason: r.skip } } : { rows: r.rows };
       } catch (err: any) {
         slots[i] = { skip: { ticker: item.ticker, reason: err?.message || "error" } };
@@ -215,6 +216,7 @@ export default function GapFillScreener() {
       case "currentPrice": return row.currentPrice;
       case "pctToFill": return row.pctToFill;
       case "daysOpen": return row.daysOpen;
+      case "odds": return row.odds?.rate ?? null;
       default: return null;
     }
   });
@@ -298,11 +300,11 @@ export default function GapFillScreener() {
   const inputCls = "text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground";
 
   return (
-    <div className="h-full overflow-y-auto" data-testid="gap-fill-page">
-      <div className="p-3 text-xs font-mono space-y-3">
+    <div className={embedded ? "" : "h-full overflow-y-auto"} data-testid="gap-fill-page">
+      <div className={`${embedded ? "" : "p-3 "}text-xs font-mono space-y-3`}>
         {/* Title */}
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className={embedded ? "hidden" : ""}>
           <h1 className="text-base font-bold">Gap Fill Screener</h1>
           <p className="text-[10px] text-muted-foreground">
             Scans daily OHLC for full price gaps (bar's low above the prior high, or high below the prior low) that
@@ -446,14 +448,15 @@ export default function GapFillScreener() {
                     <th className="text-right px-2 py-1 font-mono"><SortHeader label="Current" columnKey="currentPrice" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="currentPrice" rows={results} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono" title="(fill level ÷ current price − 1) × 100 — the % move needed to fill the gap"><SortHeader label="% to fill" columnKey="pctToFill" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="pctToFill" rows={results} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono"><SortHeader label="Days open" columnKey="daysOpen" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="daysOpen" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="This name's own history: share of its past gaps in the same direction and size bucket that filled within 20 trading days (n = how many such gaps)"><SortHeader label="Hist fill ≤20d" columnKey="odds" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="odds" rows={results} />} align="right" /></th>
                     <th className="px-2 py-1" />
                   </tr>
                 </thead>
                 <tbody>
                   {sortedResults.length === 0 && results.length > 0 && (
-                    <tr><td colSpan={10} className="px-2 py-2 text-muted-foreground" data-testid="gapfill-cf-empty">No rows match the column filters.</td></tr>
+                    <tr><td colSpan={11} className="px-2 py-2 text-muted-foreground" data-testid="gapfill-cf-empty">No rows match the column filters.</td></tr>
                   )}
-                  <SpacerRow height={w.padTop} colSpan={10} />
+                  <SpacerRow height={w.padTop} colSpan={11} />
                   {sortedResults.slice(w.start, w.end).map((row, k) => { const idx = w.start + k; return (
                     <tr key={`${row.ticker}-${row.gapDate}-${idx}`} className="border-t border-border hover:bg-card/40" data-testid={`gapfill-row-${row.ticker}-${idx}`}>
                       <td className="px-2 py-1">
@@ -480,6 +483,10 @@ export default function GapFillScreener() {
                         {row.pctToFill >= 0 ? "+" : ""}{row.pctToFill.toFixed(2)}%
                       </td>
                       <td className="px-2 py-1 text-right">{row.daysOpen}</td>
+                      <td className="px-2 py-1 text-right" data-testid={`gapfill-odds-${row.ticker}-${idx}`}
+                        title={row.odds ? `${row.odds.bucket} ${row.direction} gaps: ${row.odds.n} before this one; filled ever ${row.odds.everRate == null ? "—" : row.odds.everRate.toFixed(0) + "%"}; median ${row.odds.medianBars ?? "—"} bars` : "Run again to compute"}>
+                        {row.odds && row.odds.rate != null ? <>{row.odds.rate.toFixed(0)}% <span className="text-muted-foreground">n={row.odds.n}</span></> : row.odds ? <span className="text-muted-foreground">n=0</span> : "—"}
+                      </td>
                       <td className="px-2 py-1">
                         <button onClick={() => sendToCharts([row])}
                           className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30"
@@ -490,7 +497,7 @@ export default function GapFillScreener() {
                       </td>
                     </tr>
                   ); })}
-                  <SpacerRow height={w.padBottom} colSpan={10} />
+                  <SpacerRow height={w.padBottom} colSpan={11} />
                 </tbody>
               </table>
             </>)}</TableWindow>

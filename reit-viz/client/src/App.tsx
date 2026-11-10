@@ -88,7 +88,7 @@ const Screener = lazy(() => import("@/pages/Screener"));
 // /pd-screener are alias entrances (docs/screeners-optimizers-merge-plan.md).
 const Research = lazy(() => import("@/pages/Research"));
 const researchVerbOf = (v?: string) => (v === "screen" || v === "optimize" || v === "evaluate" ? v : undefined);
-const GapFillScreener = lazy(() => import("@/pages/GapFillScreener"));
+const GapAnalysis = lazy(() => import("@/pages/GapAnalysis"));
 const FibScreener = lazy(() => import("@/pages/FibScreener"));
 const TrendTemplate = lazy(() => import("@/pages/TrendTemplate"));
 const LiquidityCapacity = lazy(() => import("@/pages/LiquidityCapacity"));
@@ -697,7 +697,8 @@ const PAGES = [
   { path: "/screeners", label: "All Screeners" },
   { path: "/universal-screener", label: "Universal Hit-Rate Screener" },
   { path: "/scanner", label: "Scanner" },
-  { path: "/gap-fill", label: "Gap Fill Screener" },
+  { path: "/gap-analysis", label: "Gap Analysis" },
+  { path: "/gap-fill", label: "Gap Fill (Gap Analysis › Open gaps)" },
   { path: "/fib-analysis", label: "Fibonacci Analysis" },
   { path: "/trend-template", label: "Trend Template (Minervini)" },
   { path: "/liquidity-capacity", label: "Liquidity Capacity" },
@@ -872,7 +873,8 @@ function AppShell() {
               <Route path="/screeners">{() => <Research initialVerb="screen" pageTestId="all-screeners-page" />}</Route>
               <Route path="/universal-screener" component={UniversalScreener} />
               <Route path="/ma-slope" component={MaSlope} />
-              <Route path="/gap-fill" component={GapFillScreener} />
+              <Route path="/gap-analysis">{() => <GapAnalysis />}</Route>
+              <Route path="/gap-fill">{() => <GapAnalysis initialTab="open" />}</Route>
               <Route path="/fib-analysis" component={FibScreener} />
               <Route path="/trend-template" component={TrendTemplate} />
               <Route path="/liquidity-capacity" component={LiquidityCapacity} />
