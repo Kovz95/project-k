@@ -68,6 +68,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { CLASSIFICATION_DIMENSION_KEYS } from "@/lib/dataService";
 import { Button } from "@/components/ui/button";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/rocOptimizer";
 import { ROC_GRID_SEARCH_HINT } from "@/lib/hints/rocOptimizer";
 import { COL_CURRENT_SIGNAL, COL_BEST_CONFIG, COL_BEST_SIGNAL } from "@/lib/hints/optimizerCommon";
@@ -2677,17 +2678,18 @@ export default function ROCOptimizer() {
                   return (
                     <div key={gr.ticker} data-testid={`grid-row-${gr.ticker}`} className="border border-border rounded mb-2">
                       <div className="flex items-center">
-                      <Hinted id={`grid-row-${gr.ticker}`}><button
-                        className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left hover:bg-accent/30"
+                      <Hinted id={`grid-row-${gr.ticker}`}><div role="button" tabIndex={0} aria-expanded={isExpanded}
+                        className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left hover:bg-accent/30 cursor-pointer"
                         onClick={() => setExpandedGridTicker(isExpanded ? null : gr.ticker)}
+                        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setExpandedGridTicker(isExpanded ? null : gr.ticker); } }}
                         data-testid={`grid-row-${gr.ticker}`}
                       >
-                        <span className="font-bold text-sm text-foreground">{gr.ticker}</span>
+                        <span className="font-bold text-sm text-foreground whitespace-nowrap">{gr.ticker}<OpenInChartsButton ticker={canPlotTicker(gr.ticker) ? gr.ticker : null} source="ROC Optimizer" testId={`roc-grid-open-charts-${gr.ticker}`} className="ml-1.5" /></span>
                         <span className="text-[10px] font-mono text-muted-foreground">{gr.name}</span>
                         <span className="ml-auto text-[10px] font-mono text-muted-foreground">
                           {gr.topCombos.length} combos {isExpanded ? "▾" : "▸"}
                         </span>
-                      </button></Hinted>
+                      </div></Hinted>
                       {/* Screen (grid-of-one) hand-offs — sibling of the row button, no nested buttons */}
                       {gridFiring && (
                         <div className="flex items-center gap-1 px-2 whitespace-nowrap">
@@ -3103,8 +3105,9 @@ export default function ROCOptimizer() {
                               onClick={() => setExpandedTicker(isExpanded ? null : tr.ticker)}
                               data-testid={`row-${tr.ticker}-${side}`}
                             >
-                              <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">
+                              <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
                                 {isFirst ? tr.ticker : ""}
+                                {isFirst && plottable && <OpenInChartsButton ticker={tr.ticker} source="ROC Optimizer" testId={`roc-open-charts-${tr.ticker}`} className="ml-1.5" />}
                               </td>
                               <td className="text-center px-2 py-1">
                                 {best ? (

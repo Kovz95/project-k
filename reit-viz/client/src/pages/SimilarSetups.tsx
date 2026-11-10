@@ -39,6 +39,7 @@ import { getBasketOhlc } from "@/lib/basketOhlc";
 import type { Basket } from "@/lib/baskets";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1039,7 +1040,7 @@ function PerTickerTable({
                 key={row.ticker}
                 className="border-t border-border/40 hover:bg-accent/30"
               >
-                <td className="pr-3 py-0.5">
+                <td className="pr-3 py-0.5 whitespace-nowrap">
                   <button
                     className="text-amber-300 hover:text-amber-200 hover:underline"
                     onClick={() => onTickerClick(row.ticker)}
@@ -1048,6 +1049,12 @@ function PerTickerTable({
                   >
                     {row.ticker}
                   </button>
+                  <OpenInChartsButton
+                    ticker={row.ticker.split("/").map((s) => s.trim().toUpperCase()).join("/")}
+                    source="Similar Setups"
+                    testId={`ss-pt-open-charts-${row.ticker}`}
+                    className="ml-1.5"
+                  />
                 </td>
                 <td className="text-right text-muted-foreground pr-3 py-0.5">
                   {row.nMatches || "—"}

@@ -26,6 +26,7 @@ import type { PaneInfo, PlottedSeries } from "@/pages/Dashboard";
 import { FilterDropdown, emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
 import { useGridProminence, useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle, priceLinesModeLabel, priceLinesModeTitle, chromeModeName } from "@/lib/gridPref";
 import { navigateToPairs } from "@/lib/navigateToPairs";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
@@ -189,6 +190,15 @@ function formatSpec(spec: string): string {
     return b ? `${b.name} (basket)` : spec;
   }
   return spec;
+}
+
+/** Chartable symbol for a "TICKER:metric" / BASKET:<id> spec (MACRO → null). */
+function chartSymOfSpec(spec: string | undefined): { ticker: string; label?: string } | null {
+  if (!spec || spec.startsWith("MACRO:")) return null;
+  if (isBasketSpec(spec)) return { ticker: spec, label: findBasketSync(basketSpecId(spec))?.name };
+  const ticker = spec.split(":")[0];
+  if (!ticker || !/^[A-Za-z0-9.\-^=]{1,15}$/.test(ticker)) return null;
+  return { ticker: ticker.toUpperCase() };
 }
 
 const COLORS = {
@@ -1554,8 +1564,8 @@ function DislocationScanPanel({
                   {displayIdio.map((r, i) => (
                     <tr key={r.ticker + r.group} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`idio-row-${i}`}>
                       <td className="px-2 py-1 text-muted-foreground/60">{r.rank}</td>
-                      <td className="px-2 py-1 font-bold">
-                        {r.ticker} {legChips(r.ticker)}
+                      <td className="px-2 py-1 font-bold whitespace-nowrap">
+                        {r.ticker}<OpenInChartsButton ticker={r.ticker.toUpperCase()} source="Correlation" testId={`idio-open-charts-${r.ticker}-${i}`} className="ml-1.5" /> {legChips(r.ticker)}
                       </td>
                       <td className="px-2 py-1 max-w-[220px]"><span className="truncate block text-[10px] text-muted-foreground" title={r.group}>{r.group}</span></td>
                       <td className="px-2 py-1 text-muted-foreground">{r.peers}</td>
@@ -1624,7 +1634,8 @@ function DislocationScanPanel({
                       <td className="px-2 py-1 text-muted-foreground/60">{r.rank}</td>
                       <td className="px-2 py-1 font-bold whitespace-nowrap">
                         {r.a} {legChips(r.a)}{" "}
-                        <span className="text-muted-foreground/50">×</span> {r.b}{" "}
+                        <span className="text-muted-foreground/50">×</span> {r.b}
+                        <OpenInChartsButton ticker={`${r.a.toUpperCase()}/${r.b.toUpperCase()}`} source="Correlation" testId={`disloc-open-charts-${r.a}/${r.b}`} className="ml-1.5" />{" "}
                         {legChips(r.b)}
                         <span className="ml-1.5 text-[9px] text-muted-foreground/60">{TF_SHORT[r.worstTF]} vs {TF_SHORT[r.anchorTF]}</span>
                       </td>
@@ -2119,6 +2130,10 @@ function HeatmapMatrix({
             <tr key={i}>
               <td className="p-1 border border-border/30 bg-card/50 font-semibold text-muted-foreground whitespace-nowrap sticky left-0 z-10" title={labels[i]}>
                 {formatSpec(labels[i])}
+                {(() => {
+                  const cs = chartSymOfSpec((fullLabels ?? labels)[i]);
+                  return cs ? <OpenInChartsButton ticker={cs.ticker} label={cs.label} source="Correlation" testId={`corr-matrix-open-charts-${cs.ticker}-${i}`} className="ml-1" /> : null;
+                })()}
               </td>
               {row.map((val, j) => {
                 const trivialDiag = i === j && !lagApplied;
@@ -5609,7 +5624,10 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
               <tbody data-testid="hrp-weights">
                 {res.order.map((idx) => (
                   <tr key={idx} className="border-b border-border/20">
-                    <td className="px-1">{displayLabels[idx]}</td>
+                    <td className="px-1 whitespace-nowrap">{displayLabels[idx]}{(() => {
+                      const cs = chartSymOfSpec(labels[idx]);
+                      return cs ? <OpenInChartsButton ticker={cs.ticker} label={cs.label} source="Correlation" testId={`hrp-open-charts-${cs.ticker}-${idx}`} className="ml-1.5" /> : null;
+                    })()}</td>
                     <td className="px-1 text-right font-bold">{(res.weights[idx] * 100).toFixed(2)}%</td>
                     <td className="px-1 text-right text-muted-foreground">{(res.vols[idx] * 100).toFixed(2)}%</td>
                   </tr>
@@ -5655,7 +5673,7 @@ function UniverseMatrixView({
     const perTicker = data.matrix.map((row, i) => {
       let s = 0, c = 0;
       row.forEach((v, j) => { if (i !== j && Number.isFinite(v)) { s += v; c++; } });
-      return { label: displayLabels[i], avg: c ? s / c : 0 };
+      return { label: displayLabels[i], spec: data.labels[i], avg: c ? s / c : 0 };
     });
     const avgAll = perTicker.reduce((s, t) => s + t.avg, 0) / perTicker.length;
     const sorted = [...perTicker].sort((a, b) => b.avg - a.avg);
@@ -5733,8 +5751,8 @@ function UniverseMatrixView({
 
       {/* Top pairs + per-ticker averages */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        <TopCorrelations matrix={data.matrix} labels={displayLabels} type="positive" />
-        <TopCorrelations matrix={data.matrix} labels={displayLabels} type="negative" />
+        <TopCorrelations matrix={data.matrix} labels={displayLabels} fullLabels={data.labels} type="positive" />
+        <TopCorrelations matrix={data.matrix} labels={displayLabels} fullLabels={data.labels} type="negative" />
         {avgStats && (
           <>
             <div className="border border-border/30 rounded p-2">
@@ -5746,6 +5764,7 @@ function UniverseMatrixView({
                   <div key={t.label} className="flex items-center gap-2 text-[11px] font-mono">
                     <span style={{ color: corrColor(t.avg) }} className="font-bold w-12 text-right">{t.avg.toFixed(3)}</span>
                     <span className="text-muted-foreground truncate">{t.label}</span>
+                    {(() => { const cs = chartSymOfSpec(t.spec); return cs ? <OpenInChartsButton ticker={cs.ticker} label={cs.label} source="Correlation" testId={`corr-most-open-charts-${cs.ticker}`} className="-ml-0.5 shrink-0" /> : null; })()}
                   </div>
                 ))}
               </div>
@@ -5759,6 +5778,7 @@ function UniverseMatrixView({
                   <div key={t.label} className="flex items-center gap-2 text-[11px] font-mono">
                     <span style={{ color: corrColor(t.avg) }} className="font-bold w-12 text-right">{t.avg.toFixed(3)}</span>
                     <span className="text-muted-foreground truncate">{t.label}</span>
+                    {(() => { const cs = chartSymOfSpec(t.spec); return cs ? <OpenInChartsButton ticker={cs.ticker} label={cs.label} source="Correlation" testId={`corr-least-open-charts-${cs.ticker}`} className="-ml-0.5 shrink-0" /> : null; })()}
                   </div>
                 ))}
               </div>
@@ -5774,17 +5794,20 @@ function UniverseMatrixView({
 function TopCorrelations({
   matrix,
   labels,
+  fullLabels,
   type,
 }: {
   matrix: number[][];
   labels: string[];
+  /** Untruncated specs, for the open-in-Charts symbol. */
+  fullLabels?: string[];
   type: "positive" | "negative";
 }) {
   const pairs = useMemo(() => {
-    const arr: { a: string; b: string; corr: number }[] = [];
+    const arr: { a: string; b: string; i: number; j: number; corr: number }[] = [];
     for (let i = 0; i < labels.length; i++) {
       for (let j = i + 1; j < labels.length; j++) {
-        arr.push({ a: labels[i], b: labels[j], corr: matrix[i][j] });
+        arr.push({ a: labels[i], b: labels[j], i, j, corr: matrix[i][j] });
       }
     }
     if (type === "positive") {
@@ -5808,6 +5831,14 @@ function TopCorrelations({
             <span className="text-muted-foreground truncate">
               {formatSpec(p.a)} × {formatSpec(p.b)}
             </span>
+            {(() => {
+              const A = chartSymOfSpec((fullLabels ?? labels)[p.i]);
+              const B = chartSymOfSpec((fullLabels ?? labels)[p.j]);
+              if (!A || !B) return null;
+              const sym = `${A.ticker}/${B.ticker}`;
+              const label = A.label || B.label ? `${A.label ?? A.ticker}/${B.label ?? B.ticker}` : undefined;
+              return <OpenInChartsButton ticker={sym} label={label} source="Correlation" testId={`corr-top-${type}-open-charts-${sym}`} className="-ml-0.5 shrink-0" />;
+            })()}
           </div>
         ))}
       </div>

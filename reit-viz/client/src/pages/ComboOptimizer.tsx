@@ -37,6 +37,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
 import { Hinted, HintExplainer } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/comboOptimizer";
 import { COMBO_COL, COMBO_PLOT_ROW } from "@/lib/hints/comboOptimizer";
 import { hintText } from "@/lib/hints/types";
@@ -1490,9 +1491,10 @@ export default function ComboOptimizer() {
                             >
                               <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">
                                 {isFirst ? (
-                                  <span className="flex items-center gap-1">
+                                  <span className="flex items-center gap-1 whitespace-nowrap">
                                     <span className="text-muted-foreground/60">{expanded ? "▼" : "▶"}</span>
                                     {tickerResult.ticker}
+                                    <OpenInChartsButton ticker={/BASKET:/i.test(tickerResult.ticker) ? null : tickerResult.ticker} source="Combo Optimizer" testId={`combo-open-charts-${tickerResult.ticker}`} className="ml-1.5" />
                                   </span>
                                 ) : ""}
                               </td>
@@ -1833,7 +1835,7 @@ export default function ComboOptimizer() {
                         )}
                         {firingRows.map((row) => (
                           <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>
-                            <td className="px-2 py-1 font-bold text-foreground">{row.ticker}</td>
+                            <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">{row.ticker}<OpenInChartsButton ticker={/BASKET:/i.test(row.ticker) ? null : row.ticker} source="Combo Optimizer" testId={`combo-screen-open-charts-${row.ticker}`} className="ml-1.5" /></td>
                             <td className="px-2 py-1 text-muted-foreground">{row.lastDate ?? "—"}</td>
                             <td className={`px-2 py-1 text-right ${row.barsSince === 0 ? "text-amber-300 font-bold" : ""}`}>{row.barsSince ?? "—"}</td>
                             <td className="px-2 py-1 text-right">{row.count}</td>

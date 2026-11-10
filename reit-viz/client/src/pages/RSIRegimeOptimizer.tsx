@@ -53,6 +53,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import {
   e as evaluateSignals,
@@ -81,6 +82,8 @@ function handoffFreq(f: string): "weekly" | "monthly" | undefined {
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
+/** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
+const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 // Sweep kernel now lives in lib/rsiRegimeSweep.ts, shared with
 // workers/rsiRegimeSweep.worker.ts.
 import {
@@ -1889,8 +1892,9 @@ export default function RSIRegimeOptimizer() {
                               setExpandedTicker(isExpanded ? null : row.ticker)
                             }
                           >
-                            <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">
+                            <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
                               {row.ticker}
+                              <OpenInChartsButton ticker={chartsSym(row.ticker)} source="RSI Regime" testId={`rsi-open-charts-${row.ticker}`} className="ml-1.5" />
                             </td>
                             <td
                               className={`text-center px-2 py-1 font-bold ${rsiColorClass(

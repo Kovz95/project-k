@@ -5,6 +5,7 @@ import { Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { Hinted } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
@@ -175,7 +176,7 @@ export function AnalogPeers({
                   {w.on && <SpacerRow height={w.padTop} colSpan={3 + horizons.length} />}
                   {current.byName.slice(w.on ? w.start : 0, w.on ? w.end : undefined).map((n) => (
                     <tr key={n.label} className="border-b border-border/10 font-mono" style={{ height: 22 }}>
-                      <td className="py-0.5 pr-3">{n.label}</td>
+                      <td className="py-0.5 pr-3 whitespace-nowrap">{n.label}<OpenInChartsButton ticker={n.label} source="Analogs" testId={`analogs-peers-open-charts-${n.label}`} className="ml-1.5" /></td>
                       <td className="py-0.5 px-2 text-right">{n.inNow ? "In" : ""}</td>
                       <td className="py-0.5 px-2 text-right">{n.episodes}</td>
                       {n.horizons.map((h, i) => <td key={i} className={`py-0.5 px-2 text-right ${tone(h.median)}`}>{pct(h.median)}</td>)}

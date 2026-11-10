@@ -64,6 +64,8 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
+/** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
+const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 import { buildBacktestResult as buildEvalResult, EvaluatorPanelResult, EvaluatorPanelLoader as HitConditionsPanel } from "@/components/EvaluatorPanel";
 const EvalResultPanel = EvaluatorPanelResult;
 
@@ -98,6 +100,7 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { loadTvaWork, tvaScreenFiring, fetchYahooVolumesByDate } from "@/lib/tvaEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 
 
@@ -1188,10 +1191,16 @@ export default function TVAOptimizer() {
               return (
                 <div key={e.ticker} className="border-b border-border">
                   <div className="flex items-center">
-                  <Hinted id="tva-row" side="top"><button className="flex-1 min-w-0 px-4 py-2 flex items-center gap-3 hover:bg-accent/30 text-left"
+                  {/* A div acting as the row button (not a <button>) so the Charts icon can sit inside it. */}
+                  <Hinted id="tva-row" side="top"><div role="button" tabIndex={0} aria-expanded={isExpanded}
+                    className="flex-1 min-w-0 px-4 py-2 flex items-center gap-3 hover:bg-accent/30 text-left cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                     data-testid={`tva-row-${e.ticker}`}
-                    onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}>
-                    <span className="font-mono text-xs font-bold w-16">{e.ticker}</span>
+                    onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}
+                    onKeyDown={(ev) => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); setExpandedTicker(isExpanded ? null : e.ticker); } }}>
+                    <span className="font-mono text-xs font-bold min-w-16 whitespace-nowrap">
+                      {e.ticker}
+                      <OpenInChartsButton ticker={chartsSym(e.ticker)} source="TVA Optimizer" testId={`tva-open-charts-${e.ticker}`} className="ml-1.5" />
+                    </span>
                     <span className="text-[10px] font-mono text-muted-foreground flex-1 truncate">{e.name}</span>
                     <span className={`font-mono text-[10px] font-bold w-12 text-center ${signal === "BULL" ? "text-green-500" : signal === "BEAR" ? "text-red-500" : "text-muted-foreground"}`}>{signal}</span>
                     <span className={`font-mono text-[10px] w-16 text-center ${e.bestDirection === "long" ? "text-green-500" : "text-red-500"}`}>{e.bestDirection.toUpperCase()}</span>
@@ -1200,7 +1209,7 @@ export default function TVAOptimizer() {
                       {e.bestScore.toFixed(0)}
                     </span>
                     <span className="font-mono text-[9px] text-muted-foreground hidden md:inline truncate max-w-[280px]">{e.bestConfigLabel}</span>
-                  </button></Hinted>
+                  </div></Hinted>
                   {/* Research → Charts / Screen hand-offs (sibling of the row button — no nested buttons) */}
                   <div className="flex items-center gap-1 px-2 whitespace-nowrap">
                     <Hinted id="plot-on-charts-row"><button

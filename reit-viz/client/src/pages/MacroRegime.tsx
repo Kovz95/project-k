@@ -28,6 +28,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { basketSymbolOf } from "@/lib/basketMembers";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { loadBars } from "@/lib/yahooBars";
 import { mapPool } from "@/lib/pairLegSeries";
 import { getTickers } from "@/lib/dataService";
@@ -1037,7 +1038,7 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: Per
           <tbody>
             {rows.map(({ ticker, byR }) => (
               <tr key={ticker} className="border-b border-border/50 hover:bg-accent/50">
-                <td className="px-2 py-1 sticky left-0 bg-background font-semibold">{ticker}</td>
+                <td className="px-2 py-1 sticky left-0 bg-background font-semibold whitespace-nowrap">{ticker}<OpenInChartsButton ticker={ticker} source="Macro Regime" testId={`macro-regime-open-charts-${ticker}`} className="ml-1" /></td>
                 {COARSE_ORDER.map(r => {
                   const s = byR[r];
                   return (

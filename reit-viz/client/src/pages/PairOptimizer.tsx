@@ -47,6 +47,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/pairOptimizer"; // registers the control-hint catalog
 import { hasClassFilters as hasClfFilters } from "@/lib/classFilterCore";
 import type { ScopeStart } from "@/lib/groupScope";
@@ -906,6 +907,13 @@ export default function PairOptimizer() {
                         <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5">
                             {dispTicker(row.tickerA)} / {dispTicker(row.tickerB)}
+                            <OpenInChartsButton
+                              ticker={[row.tickerA, row.tickerB].map((t) => t.startsWith("BASKET:") ? t : t.toUpperCase()).join("/")}
+                              label={pairKey.includes("BASKET:") ? `${dispTicker(row.tickerA)}/${dispTicker(row.tickerB)}` : undefined}
+                              source="Pair Optimizer"
+                              testId={`pairopt-open-charts-${pairKey}`}
+                              className="ml-1.5"
+                            />
                             <Hinted id="plot-on-charts-row"><button
                               type="button"
                               onClick={plotPair}

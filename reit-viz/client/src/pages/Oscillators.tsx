@@ -54,6 +54,7 @@ import {
   type FiringInfo, type FiringFilter, type ScreenSpec,
 } from "@/lib/oscillatorsEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
@@ -91,6 +92,8 @@ const EWO_NO_RENDERER_TITLE = "EWO has no Charts renderer — run Screen this co
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
+/** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
+const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 
 // Re-alias bundle names to real names
 const at = stochOscillator as any;
@@ -2092,7 +2095,10 @@ export default function Oscillators() {
                             className={`${isExpanded ? "bg-primary/10" : "hover:bg-white/5"} cursor-pointer`}
                             onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}
                           >
-                            <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">{e.ticker}</td>
+                            <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
+                              {e.ticker}
+                              <OpenInChartsButton ticker={chartsSym(e.ticker)} source="Oscillators" testId={`osc-open-charts-${e.ticker}`} className="ml-1.5" />
+                            </td>
                             <td className={`text-center px-2 py-1 font-bold ${getValueColor(e.currentValue)} whitespace-nowrap`}>{formatValue(e)}</td>
                             <td className="text-center px-2 py-1">
                               <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${getSignalClass(e.currentSignal)}`}>

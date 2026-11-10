@@ -33,6 +33,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { takeWeeklyRanksImport, weeklyRanksImportPending, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/weeklyRanks"; // registers the page's control hints
 
 interface Snapshot { id: string; name: string; date: string; order: string[]; pins: Array<[string, string]>; ties?: Array<[string, string]>; }
@@ -613,8 +614,9 @@ export default function WeeklyRanks() {
         data-testid={`wr-row-${t}`}>
         <td className="text-right pr-1 font-mono tabular-nums" data-testid={`wr-rank-${t}`}>{i + 1}</td>
         <td className="text-muted-foreground cursor-grab"><GripVertical className="w-3 h-3" /></td>
-        <td className="font-mono font-semibold py-1">
+        <td className="font-mono font-semibold py-1 whitespace-nowrap">
           {t}
+          <OpenInChartsButton ticker={t} source="Weekly Ranks" className="ml-1.5" testId={`wr-open-charts-${t}`} />
           {tier != null && <span className={`ml-1 text-[9px] px-1 rounded ${tierGap ? "text-amber-400 border border-amber-500/40" : "text-violet-300 bg-violet-500/15"}`} data-testid={`wr-tier-${t}`} title={tierGap ? "Tier not grouped — snap to group it" : `Tier ${tier + 1} (indifferent)`}>≈{tier + 1}{tierGap ? " gap" : ""}</span>}
           {inCycle && <span className="ml-1 text-[9px] text-rose-400" data-testid={`wr-badge-cycle-${t}`} title="In a contradiction cycle">⟳ contradiction</span>}
           {inConflict && <span className="ml-1 text-[9px] text-amber-400" data-testid={`wr-badge-conflict-${t}`} title="A pin is violated by this placement">⚠ conflict</span>}
@@ -1000,7 +1002,10 @@ export default function WeeklyRanks() {
                   <tbody>
                     {sortedMovers.map((m) => (
                       <tr key={m.ticker} className="border-t border-border/40" data-testid={`wr-mover-${m.ticker}`}>
-                        <td className="p-1.5 font-mono font-semibold">{m.ticker}</td>
+                        <td className="p-1.5 font-mono font-semibold whitespace-nowrap">
+                          {m.ticker}
+                          <OpenInChartsButton ticker={m.ticker} source="Weekly Ranks" className="ml-1.5" testId={`wr-mover-open-charts-${m.ticker}`} />
+                        </td>
                         <td className="p-1.5 text-muted-foreground truncate max-w-[240px]">{metaMap.get(m.ticker)?.name ?? ""}</td>
                         <td className="p-1.5 text-right font-mono text-muted-foreground">{m.from ?? "—"}</td>
                         <td className="p-1.5 text-right font-mono">{m.to}</td>

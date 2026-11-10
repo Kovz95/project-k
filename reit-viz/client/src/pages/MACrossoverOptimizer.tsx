@@ -13,6 +13,7 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey, stashAlertApply, useAlertApply } from "@/lib/alerts";
 import { MACROSS_EVAL_HANDOFF, MASLOPE_DEEP_HANDOFF, slopeFreqOf, type MaCrossEvalHandoff, type MaSlopeDeepHandoff } from "@/lib/maHandoff";
 import { useLocation } from "wouter";
@@ -158,6 +159,8 @@ const handoffFreqOf = (f: string): HandoffFreq =>
 const plottableTicker = (t: string | undefined | null): t is string => !!t && !t.includes("/") && !isBasketTicker(t);
 /** Plot opens the Charts research view — a ticker's price or a pair's A/B ratio; combined baskets have no chartable series. */
 const plotOkTicker = (t: string | undefined | null): t is string => !!t && !/BASKET:/i.test(t);
+/** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
+const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 
 /** Page settings a sweep config does not carry itself (they were fixed for the whole run). */
 interface MaCrossHandoffCtx {
@@ -2424,10 +2427,13 @@ export default function MACrossoverOptimizer() {
                     setGridShortSort((q) => (q.col === col ? { col, dir: q.dir === "desc" ? "asc" : "desc" } : { col, dir: col === "legA" || col === "legB" || col === "side" ? "asc" : "desc" }));
                   return (
                     <div key={t.ticker} className="mb-3 border border-border rounded overflow-hidden">
-                      <Hinted id={`grid-row-${t.ticker}`}><button className="w-full flex items-start justify-between px-3 py-2 bg-card hover:bg-accent text-left" onClick={() => setExpandedGridTicker(open ? null : t.ticker)} data-testid={`grid-row-${t.ticker}`}>
+                      <Hinted id={`grid-row-${t.ticker}`}><div role="button" tabIndex={0} aria-expanded={open} className="w-full flex items-start justify-between px-3 py-2 bg-card hover:bg-accent text-left cursor-pointer" onClick={() => setExpandedGridTicker(open ? null : t.ticker)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setExpandedGridTicker(open ? null : t.ticker); } }} data-testid={`grid-row-${t.ticker}`}>
                         <div className="flex flex-col gap-1">
                           <div className="flex items-center gap-3">
-                            <span className="text-xs font-bold font-mono text-foreground w-16">{t.ticker}</span>
+                            <span className="text-xs font-bold font-mono text-foreground min-w-16 whitespace-nowrap">
+                              {t.ticker}
+                              <OpenInChartsButton ticker={chartsSym(t.ticker)} source="MA Crossover" testId={`grid-open-charts-${t.ticker}`} className="ml-1.5" />
+                            </span>
                             <span className="text-[10px] text-muted-foreground">{t.name}</span>
                           </div>
                           {topLong && (
@@ -2454,7 +2460,7 @@ export default function MACrossoverOptimizer() {
                         <span className="text-[10px] font-mono text-muted-foreground self-center">
                           {open ? "▾" : "▸"} L:{longRows.length} S:{shortRows.length}
                         </span>
-                      </button></Hinted>
+                      </div></Hinted>
                       {open && (
                         <div className="overflow-x-auto bg-background">
                           {bullAll.length > 0 && (
@@ -2678,7 +2684,10 @@ export default function MACrossoverOptimizer() {
                               const detail = currentDetailFor(r.tr, screenCfg.label);
                               return (
                                 <tr key={r.tr.ticker} className="border-b border-border/10 hover:bg-white/5" data-testid={`ma-screen-row-${r.tr.ticker}`}>
-                                  <td className="px-2 py-1 font-bold text-foreground">{r.tr.ticker}</td>
+                                  <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">
+                                    {r.tr.ticker}
+                                    <OpenInChartsButton ticker={chartsSym(r.tr.ticker)} source="MA Crossover" testId={`ma-screen-open-charts-${r.tr.ticker}`} className="ml-1.5" />
+                                  </td>
                                   <td className="text-center px-2 py-1">
                                     <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${signalBadgeColor(r.sig ?? "None")}`}>{r.sig ?? "n/a"}</span>
                                   </td>
@@ -2801,7 +2810,14 @@ export default function MACrossoverOptimizer() {
                           const rowCls = expanded ? "bg-primary/10" : dir === "buy" ? "bg-emerald-600/10 hover:bg-emerald-600/15" : dir === "short" ? "bg-red-600/10 hover:bg-red-600/15" : "hover:bg-white/5";
                           return (
                             <tr key={`${tr.ticker}-${key}`} className={`${rowCls} cursor-pointer ${first ? "border-t border-border" : "border-t border-border/30"}`} onClick={() => setExpandedTicker(expanded ? null : tr.ticker)} data-testid={`row-${tr.ticker}-${key}`}>
-                              <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">{first ? tr.ticker : ""}</td>
+                              <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
+                                {first ? (
+                                  <>
+                                    {tr.ticker}
+                                    <OpenInChartsButton ticker={chartsSym(tr.ticker)} source="MA Crossover" testId={`ma-open-charts-${tr.ticker}`} className="ml-1.5" />
+                                  </>
+                                ) : ""}
+                              </td>
                               <td className="text-center px-2 py-1">
                                 {data ? (
                                   <div className="flex flex-col items-center justify-center gap-0.5">

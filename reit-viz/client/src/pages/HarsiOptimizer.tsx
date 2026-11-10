@@ -41,6 +41,7 @@ import {
   loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, harsiScreenFiring, type HarsiScreenSpec,
 } from "@/lib/harsiEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
@@ -109,6 +110,8 @@ function parseHarsiConfig(cfg: { kind: string; configKey: string; configLabel: s
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
+/** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
+const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -469,7 +472,10 @@ function HarsiRow({
         className="border-b border-border/50 hover:bg-accent/40 cursor-pointer"
         onClick={onToggle}
       >
-        <td className="px-3 py-1.5 font-mono font-semibold">{tr.ticker}</td>
+        <td className="px-3 py-1.5 font-mono font-semibold whitespace-nowrap">
+          {tr.ticker}
+          <OpenInChartsButton ticker={chartsSym(tr.ticker)} source="HARSI Optimizer" testId={`harsi-open-charts-${tr.ticker}`} className="ml-1.5" />
+        </td>
         <td className="px-2 py-1.5">
           <span
             className={
@@ -2610,7 +2616,10 @@ export default function HarsiOptimizer() {
                       if (!best) {
                         return (
                           <tr key={row.tr.ticker} className="border-b border-border/50">
-                            <td className="px-3 py-1.5 font-mono">{row.tr.ticker}</td>
+                            <td className="px-3 py-1.5 font-mono whitespace-nowrap">
+                              {row.tr.ticker}
+                              <OpenInChartsButton ticker={chartsSym(row.tr.ticker)} source="HARSI Optimizer" testId={`harsi-open-charts-${row.tr.ticker}`} className="ml-1.5" />
+                            </td>
                             <td
                               colSpan={14}
                               className="px-2 py-1.5 text-muted-foreground italic"

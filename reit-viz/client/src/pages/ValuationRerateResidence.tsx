@@ -36,6 +36,7 @@ import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { navigateToPairs } from "@/lib/navigateToPairs";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
   PAIR_RATIO_METRIC, ratioSeries, unorderedPairs, type PairBasis,
 } from "@/lib/pairValuation";
@@ -1019,8 +1020,14 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           <LineChart className="w-3.5 h-3.5" />
         </button>
       </td>
-      <td className={isPairRow && !pairMode ? `px-2 py-1 text-left font-semibold ${STICKY1} text-purple-300` : `px-2 py-1 text-left font-semibold ${STICKY1}`}
-        title={isPairRow && !pairMode ? `${row.meta.name} · A/B multiple ratio (fwd returns on the price ratio)` : `${row.meta.name} · ${row.meta.sector}`}>{row.meta.ticker}</td>
+      <td className={isPairRow && !pairMode ? `px-2 py-1 text-left font-semibold whitespace-nowrap ${STICKY1} text-purple-300` : `px-2 py-1 text-left font-semibold whitespace-nowrap ${STICKY1}`}
+        title={isPairRow && !pairMode ? `${row.meta.name} · A/B multiple ratio (fwd returns on the price ratio)` : `${row.meta.name} · ${row.meta.sector}`}>
+        {row.meta.ticker}
+        <OpenInChartsButton
+          ticker={isPairRow ? `${row.meta.legA!.toUpperCase()}/${row.meta.legB!.toUpperCase()}` : row.meta.ticker}
+          source="Rerate Residence" className="ml-1.5"
+          testId={`vrr-open-charts-${isPairRow ? `${row.meta.legA!.toUpperCase()}/${row.meta.legB!.toUpperCase()}` : row.meta.ticker}`} />
+      </td>
       {effMetricKeys.map((mk, i) => (
         <Fragment key={mk}>{renderMetricCells(row.meta, row.byMetric[mk], effMetrics[i])}</Fragment>
       ))}

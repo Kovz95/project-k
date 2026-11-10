@@ -19,6 +19,7 @@ import { ArrowUpDown } from "@/components/ui/icons";
 import { useGridColor, labelsOnFor, type LabelsMode } from "@/lib/gridPref";
 import { type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { multipleContext, multipleName, richCheap, ordinal, fmtX, lookbackLabel, ValuationStrip, type MultipleContext } from "@/components/AttributionValuation";
 import { WINDOW_OPTIONS, BASIS_FAMILIES, BASIS_PERIODS, getBasisDef, getStartIndex, loadBasisAlignedAny, resampleAlignedWeekly, buildRollingPath, type RollingPoint, type BasisMode, type BasisFamily, type BasisPeriod, type AlignedData, type AttributionRow } from "@/lib/attribution";
 
@@ -1314,7 +1315,7 @@ export function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolve
               return (
                 <tr key={r.id} data-testid={`attr-runs-row-${RUN_LETTERS[i]}`}>
                   <td className="pr-3"><span className="inline-block w-4 h-4 rounded text-center text-[10px] font-bold text-black leading-4" style={{ background: RUN_COLORS[i] }}>{RUN_LETTERS[i]}</span></td>
-                  <td className={`pr-3 ${differs("ticker") ? "font-bold" : ""}`} title={nameOf(r.ticker) ?? ""}>{displaySymbol(r.ticker) || "—"}{nameOf(r.ticker) && <span className="ml-1.5 font-normal text-muted-foreground inline-block max-w-[12rem] truncate align-bottom">{nameOf(r.ticker)}</span>}</td>
+                  <td className={`pr-3 ${differs("ticker") ? "font-bold" : ""}`} title={nameOf(r.ticker) ?? ""}>{displaySymbol(r.ticker) || "—"}<OpenInChartsButton ticker={r.ticker || null} label={r.ticker?.startsWith("BASKET:") ? displaySymbol(r.ticker) : undefined} source="Attribution" className="ml-1.5" testId={`attr-runs-open-charts-${r.ticker}-${RUN_LETTERS[i]}`} />{nameOf(r.ticker) && <span className="ml-1.5 font-normal text-muted-foreground inline-block max-w-[12rem] truncate align-bottom">{nameOf(r.ticker)}</span>}</td>
                   <td className={`pr-3 ${differs("basisMode") || differs("basisPeriod") ? "font-bold" : ""}`}>{basisTxt}</td>
                   <td className={`pr-3 ${differs("windowDays") || differs("freq") ? "font-bold" : ""}`}>{windowLabel(r.windowDays)}{r.freq !== "daily" ? ` · ${r.freq}` : ""}</td>
                   <td className="pr-3 text-muted-foreground">{s ? `${s.startDate} → ${s.endDate}` : res?.loading ? "loading…" : "—"}</td>
@@ -1445,7 +1446,10 @@ export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, t
           <tbody>
             {rows.map(row => (
               <tr key={row.ticker} className="border-b border-border/40 hover:bg-muted/20">
-                <td className="px-2 py-1 font-semibold">{row.ticker}</td>
+                <td className="px-2 py-1 font-semibold whitespace-nowrap">
+                  {row.ticker}
+                  <OpenInChartsButton ticker={row.ticker} source="Attribution" className="ml-1.5" testId={`attr-table-open-charts-${row.ticker}`} />
+                </td>
                 <td className="px-2 py-1 text-muted-foreground">{row.basis}</td>
                 <td className={`px-2 py-1 text-right font-mono ${colorForValue(row.totalPct)}`}>{fmtPct(row.totalPct)}</td>
                 <td className={`px-2 py-1 text-right font-mono ${colorForValue(row.multiplePct)}`}>{fmtPct(row.multiplePct)}</td>

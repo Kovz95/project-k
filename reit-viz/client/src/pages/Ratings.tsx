@@ -48,6 +48,7 @@ import RatingsBacktestModal from "@/components/RatingsBacktestModal";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
 import { RATINGS_METRICS, fetchRatingsRaw, fetchRatingsHistory, buildRatingsRows, ratingsFilterColumns, type RatingsRow } from "@/lib/ratingsEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -685,6 +686,7 @@ export default function Ratings() {
                             <LineChart className="w-3 h-3 text-primary flex-shrink-0" />
                           ) : null}
                           {r.ticker}
+                          <OpenInChartsButton ticker={r.ticker} source="Ratings" className="ml-1.5" testId={`ratings-open-charts-${r.ticker}`} />
                         </span>
                       </td>
                       <td className="px-2 py-1 text-muted-foreground truncate max-w-[180px]">

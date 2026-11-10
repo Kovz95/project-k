@@ -25,6 +25,7 @@ import { useGridColor } from "@/lib/gridPref";
 import { useRollAdjust } from "@/lib/useRollAdjust";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
   getStartIndex, loadBasisAlignedAny, buildCumulativePath, buildRollingPath, computeAttributionRow,
   resampleAlignedWeekly, getBasisDef,
@@ -796,7 +797,10 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
               const rc = richCheap(v.z);
               return (
                 <tr key={e.sym} className="hover:bg-muted/30 cursor-pointer" onClick={() => onOpenSingle(e.sym)} onMouseEnter={() => setHover(e.sym)} onMouseLeave={() => setHover(null)} title="Open in Single Ticker view" data-testid={`compare-val-row-${e.sym}`}>
-                  <td className="pr-3 font-mono font-bold" style={{ color: e.color }}>{e.name}</td>
+                  <td className="pr-3 font-mono font-bold whitespace-nowrap" style={{ color: e.color }}>
+                    {e.name}
+                    <OpenInChartsButton ticker={e.sym} label={e.sym.startsWith("BASKET:") ? e.name : undefined} source="Attribution" className="ml-1.5" testId={`compare-val-open-charts-${e.sym}`} />
+                  </td>
                   <td className="pr-3 text-muted-foreground">{v.name}</td>
                   <td className="pr-3 text-right font-bold">{fmtMult(v, v.now)}</td>
                   <td className="pr-3 text-right text-muted-foreground">{fmtMult(v, v.mean)}</td>

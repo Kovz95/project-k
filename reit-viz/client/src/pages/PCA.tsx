@@ -38,6 +38,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useQuery } from "@tanstack/react-query";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { inSelection, scopeLabel } from "@/lib/groupScope";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { GroupBlankNote } from "@/components/GroupScopeSlot";
@@ -405,11 +406,14 @@ function LoadingsHeatmap({
   numComponents,
   loadings,
   varianceExplained,
+  tickerRows = false,
 }: {
   rowLabels: string[];
   numComponents: number;
   loadings: number[][]; // variables × components
   varianceExplained: number[];
+  /** Rows are tickers (not fundamentals metrics) → open-in-Charts icon. */
+  tickerRows?: boolean;
 }) {
   const comps = Math.min(numComponents, varianceExplained.length);
   const rowsPager = usePagedRows(rowLabels);
@@ -438,6 +442,7 @@ function LoadingsHeatmap({
                 title={label}
               >
                 {label}
+                {tickerRows && <OpenInChartsButton ticker={label} source="PCA" testId={`pca-load-open-charts-${label}`} className="ml-1" />}
               </td>
               {Array.from({ length: comps }, (_, c) => {
                 const val = loadings[i]?.[c] ?? 0;
@@ -574,7 +579,7 @@ function ResidualTable({
               className={`cursor-pointer hover:bg-primary/10 ${r.ticker === selected ? "bg-primary/20" : ""}`}
               onClick={() => onSelect(r.ticker)}
             >
-              <td className="p-1 font-semibold">{r.ticker}</td>
+              <td className="p-1 font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="PCA" testId={`pca-resid-open-charts-${r.ticker}`} className="ml-1.5" /></td>
               <td
                 className="p-1 text-right"
                 style={{ color: Math.abs(r.residualZ) >= 2 ? "#f59e0b" : "#94a3b8" }}
@@ -1349,6 +1354,7 @@ export default function PCA() {
                     numComponents={result.numComponents}
                     loadings={result.pca.loadings}
                     varianceExplained={result.pca.varianceExplained}
+                    tickerRows={result.mode !== "fundamentals"}
                   />
                 </Panel>
               </div>

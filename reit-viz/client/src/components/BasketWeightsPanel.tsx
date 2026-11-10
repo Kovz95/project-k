@@ -10,6 +10,7 @@ import { fetchBasketWeights, type BasketWeightSchedule } from "@/lib/basketWeigh
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 
 export interface WeightsPanelBasket {
   tickers: string[];
@@ -244,7 +245,7 @@ export default function BasketWeightsPanel({ basket, asOf }: { basket: WeightsPa
                   title={notHeld ? "Not held on this date — no prices yet, or dropped after its prices stopped" : undefined}
                   data-testid={`basket-weights-row-${r.ticker}`}
                 >
-                  <td className="px-2 py-1 text-amber-300">{r.ticker}</td>
+                  <td className="px-2 py-1 text-amber-300 whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="Basket weights" testId={`basket-weights-open-charts-${r.ticker}`} className="ml-1.5" /></td>
                   <td className="px-2 py-1 text-right tabular-nums">{formatBasis(scheme, r.raw, held.length)}</td>
                   <td className={`px-2 py-1 text-[10px] ${src?.cls ?? "text-muted-foreground"}`} title={src?.tip}>
                     {notHeld ? "not held" : src?.label ?? "—"}

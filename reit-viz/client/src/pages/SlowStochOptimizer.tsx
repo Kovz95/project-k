@@ -69,6 +69,8 @@ function handoffFreq(f: string): "weekly" | "monthly" | undefined {
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
+/** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
+const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 
 // ── Types ──
 // Sweep kernel + its types now live in lib/slowStochSweep.ts so the worker
@@ -93,6 +95,7 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { fetchTickerSeries, fetchPairSeries, loadSlowStochSeries, slowStochFiring, type SeriesData } from "@/lib/slowStochEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 
 interface PriceContext {
@@ -1173,7 +1176,10 @@ export default function SlowStochOptimizer() {
                     if (!best) {
                       return (
                         <tr key={e.tr.ticker} className="border-b border-border/50">
-                          <td className="px-3 py-1.5 font-mono">{e.tr.ticker}</td>
+                          <td className="px-3 py-1.5 font-mono whitespace-nowrap">
+                            {e.tr.ticker}
+                            <OpenInChartsButton ticker={chartsSym(e.tr.ticker)} source="Slow Stochastic Optimizer" testId={`slowstoch-open-charts-${e.tr.ticker}`} className="ml-1.5" />
+                          </td>
                           <td colSpan={12} className="px-2 py-1.5 text-muted-foreground italic">No qualifying signals</td>
                         </tr>
                       );
@@ -1251,7 +1257,10 @@ function ResultRow({ er, best, expanded, onToggle, horizons, useBand, priceConte
   return (
     <React.Fragment>
       <tr className="border-b border-border/50 hover:bg-accent/40 cursor-pointer" onClick={onToggle}>
-        <td className="px-3 py-1.5 font-mono font-semibold">{tr.ticker}</td>
+        <td className="px-3 py-1.5 font-mono font-semibold whitespace-nowrap">
+          {tr.ticker}
+          <OpenInChartsButton ticker={chartsSym(tr.ticker)} source="Slow Stochastic Optimizer" testId={`slowstoch-open-charts-${tr.ticker}`} className="ml-1.5" />
+        </td>
         <td className="px-2 py-1.5">
           <span className={tr.currentSignal.startsWith("→ Buy") ? "text-emerald-400 font-semibold" : tr.currentSignal.startsWith("→ Sell") ? "text-rose-400 font-semibold" : "text-muted-foreground"}>
             {tr.currentSignal}

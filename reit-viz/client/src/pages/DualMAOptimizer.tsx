@@ -22,6 +22,7 @@ import { useFrequency } from "@/lib/useFrequency";
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { loadDualMaSeries, dualMaScreenRow } from "@/lib/dualMaEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertPresetKey } from "@/lib/alerts";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
@@ -105,6 +106,8 @@ const handoffFreqOf = (f: string): HandoffFreq =>
 const plottable = (t: string | undefined | null): t is string => !!t && !t.includes("/") && !isBasketTicker(t);
 /** Plot opens the Charts research view — a ticker's price or a pair's A/B ratio; combined baskets have no chartable series. */
 const plotOk = (t: string | undefined | null): t is string => !!t && !/BASKET:/i.test(t);
+/** Open-in-Charts symbol: pairs as upper-case "A/B"; combined baskets (named, no id) have none. */
+const chartsSym = (t: string | undefined | null): string | null => (!t || /BASKET:/i.test(t) ? null : t.includes("/") ? t.toUpperCase() : t);
 
 /** Bias MA + trigger MA lines — the two series the DualMA rule is read off. */
 function dualMaHandoff(p: DualMAParams, frequency: string): { indicators: HandoffIndicator[]; label: string } {
@@ -1031,8 +1034,9 @@ export default function DualMAOptimizer() {
                               className={`${expanded ? "bg-primary/10" : "hover:bg-white/5"} cursor-pointer border-b border-border/30`}
                               onClick={() => setExpandedTicker(expanded ? null : r.ticker)}
                             >
-                              <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">
+                              <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
                                 {r.ticker}
+                                <OpenInChartsButton ticker={chartsSym(r.ticker)} source="DualMA Optimizer" testId={`dualma-open-charts-${r.ticker}`} className="ml-1.5" />
                                 <span className="ml-1 text-[8px] text-muted-foreground">{expanded ? "▲" : "▼"}</span>
                               </td>
                               <td className="px-2 py-1 text-muted-foreground max-w-[200px] truncate">{paramsLabel(top.params)}</td>
@@ -1516,7 +1520,10 @@ export default function DualMAOptimizer() {
                         )}
                         {firingRows.map((r) => (
                           <tr key={r.ticker} className="border-b border-border/10 hover:bg-white/5" data-testid={`dualma-screen-row-${r.ticker}`}>
-                            <td className="px-2 py-1 font-bold text-foreground">{r.ticker}</td>
+                            <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">
+                              {r.ticker}
+                              <OpenInChartsButton ticker={chartsSym(r.ticker)} source="DualMA Optimizer" testId={`dualma-screen-open-charts-${r.ticker}`} className="ml-1.5" />
+                            </td>
                             <td className="px-2 py-1">
                               {r.lastEntry ? (
                                 <span className="inline-flex items-center gap-1">
