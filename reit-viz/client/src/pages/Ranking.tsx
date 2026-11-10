@@ -1,6 +1,7 @@
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -559,11 +560,11 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   const [newTemplateName, setNewTemplateName] = useState("");
   const [showSaveInput, setShowSaveInput] = useState(false);
 
+  // Row / ticker click: open the name as a temporary research view on Charts
+  // (the user's layout is parked; "Restore my layout" + "Back" come with it),
+  // the same hand-off as the row's chart icon.
   const navigateToChart = (ticker: string) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("ticker", ticker);
-    url.hash = "#/";
-    window.location.href = url.toString();
+    sendConfigToCharts({ ticker, label: `${ticker.toUpperCase()} · Ranking`, source: "Ranking", indicators: [] });
   };
 
   // ── In-memory fallback for static mode (no backend) ──
