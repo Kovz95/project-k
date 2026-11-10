@@ -160,6 +160,8 @@ export const MA_HINTS: HintCatalog = {
     does: "Sweep price crossing a single MA: Price Cross Above (buy) and Price Cross Below (sell).",
     read: "Grid: every even period from 2 to 200 for each MA type in scope.",
   },
+  "ma-eval-mid-period": { does: "Middle MA period for Price vs 3 MAs / MA Stack (Fast and Slow are the other two lines; all three use the MA Type)." },
+  "ma-eval-with-price": { does: "MA Stack only: also require price beyond all three MAs (above for the bullish stack, below for the bearish one) — the sweep's '+Px' variant." },
   "signal-type-triple_price": {
     does: "Sweep price against THREE MAs of one type: Price > 3 MAs (price closes above all three, buy) and Price < 3 MAs (closes below all three, sell).",
     read: "Grid: period triples 5/20/50, 10/20/50, 10/50/100, 10/50/200, 20/50/100, 20/50/200, 20/100/200, 50/100/200 for each MA type in scope (all three lines share the type).",

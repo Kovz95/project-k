@@ -140,6 +140,7 @@ import {
   type MaSweepPayload,
   type MaSweepResult,
 } from "@/lib/maSweep";
+import { tripleStateAt } from "@/lib/maSweep";
 import { createSweepPool } from "@/lib/sweepPool";
 import { runMaCrossItem, maSignalDirection, isFreshSignal, hasFreshInfo, dateRangeBounds, isoWeekKey, weeklyHighLow, weeklyClose, fetchTickerPriceData } from "@/lib/maCrossEngine";
 
@@ -468,6 +469,11 @@ export default function MACrossoverOptimizer() {
   const [evaluating, setEvaluating] = useState(false);
   const [evalFastPeriod, setEvalFastPeriod] = useState(50);
   const [evalSlowPeriod, setEvalSlowPeriod] = useState(200);
+  // Three-MA Evaluate types (Px > 3 MAs / MA Stack): fast = evalFastPeriod,
+  // slow = evalSlowPeriod, plus the middle line and the stack's "+Px" toggle.
+  const [evalMidPeriod, setEvalMidPeriod] = useState(100);
+  const [evalWithPrice, setEvalWithPrice] = useState(false);
+  const isTripleType = signalType === "triple_price" || signalType === "ma_stack";
   // Frequency-aware Evaluate defaults: an SMA(200) on MONTHLY bars needs
   // ~200 months of warmup (≈ the whole history) so 50/200 can never cross.
   // When the eval frequency switches and the periods still sit at the OLD
@@ -853,6 +859,20 @@ export default function MACrossoverOptimizer() {
           if (prevAbove !== null && above !== prevAbove && ((wantLong && above) || (!wantLong && !above))) signalIndices.push(i);
           prevAbove = above;
         }
+      } else if (signalType === "triple_price" || signalType === "ma_stack") {
+        // Same state machine as the Optimize sweep (lib/maSweep tripleStateAt):
+        // an entry is the state TURNING bullish (long) / bearish (short).
+        const A = maForWork(maType, evalFastPeriod);
+        const B = maForWork(maType, evalMidPeriod);
+        const C = maForWork(maType, evalSlowPeriod);
+        const start = Math.max(evalFastPeriod, evalMidPeriod, evalSlowPeriod) + 5;
+        let prev: number | null = null;
+        for (let i = start; i < workClose.length; i++) {
+          const st = tripleStateAt(signalType, evalWithPrice, workClose[i], A[i], B[i], C[i]);
+          if (st === null) continue;
+          if (prev !== null && st !== prev && ((wantLong && st === 1) || (!wantLong && st === -1))) signalIndices.push(i);
+          prev = st;
+        }
       } else if (signalType === "combo") {
         const aState = legState(legA);
         const bState = legState(legB);
@@ -983,7 +1003,7 @@ export default function MACrossoverOptimizer() {
     }
   }, [
     mode, pairTickerA, pairTickerB, selectedTicker, tickers, signalType, maType, evalSlowMaType,
-    evalFastPeriod, evalSlowPeriod, legA, legB, signalFamily, slopeLookback, targetReturn, minHold,
+    evalFastPeriod, evalSlowPeriod, evalMidPeriod, evalWithPrice, legA, legB, signalFamily, slopeLookback, targetReturn, minHold,
     evalSide, framaFC, framaSC, t3Vf, almaOffset, almaSigma, frequency, returnBasis, peerLevel,
     dateRange, indicatorSource, indicatorSourcePeriod, basketTickers, basketMode, baskets, inputSelection,
   ]);
@@ -994,12 +1014,16 @@ export default function MACrossoverOptimizer() {
         ? `${maType === evalSlowMaType ? `${maType} ${evalFastPeriod}/${evalSlowPeriod}` : `${maType}${evalFastPeriod}/${evalSlowMaType}${evalSlowPeriod}`} crossover [${evalSide}]`
         : signalType === "price_cross"
         ? `Price × ${maType}${evalFastPeriod} [${evalSide}]`
+        : signalType === "triple_price"
+        ? `Price vs ${maType} ${evalFastPeriod}/${evalMidPeriod}/${evalSlowPeriod} [${evalSide}]`
+        : signalType === "ma_stack"
+        ? `${maType} ${evalFastPeriod}/${evalMidPeriod}/${evalSlowPeriod} stack${evalWithPrice ? " +Px" : ""} [${evalSide}]`
         : signalType === "combo"
         ? `${legLabel(legA)} ∧ ${legLabel(legB)} [${evalSide}]`
         : signalType === "indicator_cross"
         ? `${indicatorLabel({ kind: indicatorSource, period: indicatorSourcePeriod })} × ${maType}${evalFastPeriod} ${FAMILY_LABELS[signalFamily]} [${evalSide}]`
         : `${maType}(${evalFastPeriod}) ${FAMILY_LABELS[signalFamily]} [${evalSide}]`,
-    [signalType, maType, evalSlowMaType, evalFastPeriod, evalSlowPeriod, legA, legB, signalFamily, evalSide, indicatorSource, indicatorSourcePeriod]
+    [signalType, maType, evalSlowMaType, evalFastPeriod, evalSlowPeriod, evalMidPeriod, evalWithPrice, legA, legB, signalFamily, evalSide, indicatorSource, indicatorSourcePeriod]
   );
   const tickerLabel = useMemo(
     () => (mode === "pair" ? `${pairTickerA || "A"}/${pairTickerB || "B"}` : mode === "single" ? selectedTicker || "—" : tickers[0]?.ticker || "—"),
@@ -1566,6 +1590,12 @@ export default function MACrossoverOptimizer() {
     } else if (c.signalType === "combo") {
       if (c.legA) setLegA(c.legA);
       if (c.legB) setLegB(c.legB);
+    } else if (c.signalType === "triple_price" || c.signalType === "ma_stack") {
+      if (c.maType) setMaType(c.maType);
+      if (c.fastPeriod > 0) setEvalFastPeriod(c.fastPeriod);
+      if (c.midPeriod > 0) setEvalMidPeriod(c.midPeriod);
+      if (c.slowPeriod > 0) setEvalSlowPeriod(c.slowPeriod);
+      setEvalWithPrice(!!c.withPrice);
     } else {
       if (c.maType) setMaType(c.maType);
       if (c.fastPeriod > 0) setEvalFastPeriod(c.fastPeriod);
@@ -1651,7 +1681,7 @@ export default function MACrossoverOptimizer() {
     setLocation("/ma-slope");
   };
 
-  const evalConfig = { signalType, maType, slowMaType: evalSlowMaType, fastPeriod: evalFastPeriod, slowPeriod: evalSlowPeriod, legA, legB };
+  const evalConfig = { signalType, maType, slowMaType: isTripleType ? maType : evalSlowMaType, fastPeriod: evalFastPeriod, midPeriod: evalMidPeriod, slowPeriod: evalSlowPeriod, withPrice: evalWithPrice, legA, legB };
   const evalPlotTicker = mode === "single" ? selectedTicker : mode === "basket" && basketMode === "stocks" ? basketTickers[0] ?? "" : "";
   const evalPlotKey = JSON.stringify([evalPlotTicker, evalConfig, handoffCtx, evalSide, setupLabel]);
   evalPlotKeyRef.current = evalPlotKey;
@@ -1797,6 +1827,8 @@ export default function MACrossoverOptimizer() {
                 >
                   <option value="crossover">MA Crossover</option>
                   <option value="price_cross">Price Cross MA</option>
+                  <option value="triple_price">Price vs 3 MAs</option>
+                  <option value="ma_stack">MA Stack (3 MAs)</option>
                   <option value="combo">Combo (A ∧ B)</option>
                   <option value="slope_curvature">Slope/Curvature</option>
                   <option value="indicator_cross">Indicator × MA</option>
@@ -1879,14 +1911,29 @@ export default function MACrossoverOptimizer() {
               )}
               {signalType !== "combo" && (
                 <div className="flex flex-col gap-0.5">
-                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">{signalType === "crossover" ? "Fast Period" : "Period"}</label>
+                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">{signalType === "crossover" || isTripleType ? "Fast Period" : "Period"}</label>
                   <Hinted id="ma-eval-fast-period"><input data-testid="ma-eval-fast-period" type="number" min={2} max={400} value={evalFastPeriod} onChange={(e) => setEvalFastPeriod(parseInt(e.target.value) || 50)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
                 </div>
               )}
-              {signalType === "crossover" && (
+              {isTripleType && (
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Mid Period</label>
+                  <Hinted id="ma-eval-mid-period"><input data-testid="ma-eval-mid-period" type="number" min={2} max={400} value={evalMidPeriod} onChange={(e) => setEvalMidPeriod(parseInt(e.target.value) || 100)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
+                </div>
+              )}
+              {(signalType === "crossover" || isTripleType) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Slow Period</label>
                   <Hinted id="ma-eval-slow-period"><input data-testid="ma-eval-slow-period" type="number" min={3} max={400} value={evalSlowPeriod} onChange={(e) => setEvalSlowPeriod(parseInt(e.target.value) || 200)} className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground w-[70px]" /></Hinted>
+                </div>
+              )}
+              {signalType === "ma_stack" && (
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Price</label>
+                  <Hinted id="ma-eval-with-price"><label className="flex items-center gap-1 text-[11px] font-mono h-[26px]">
+                    <input data-testid="ma-eval-with-price" type="checkbox" checked={evalWithPrice} onChange={(e) => setEvalWithPrice(e.target.checked)} />
+                    +Px
+                  </label></Hinted>
                 </div>
               )}
               {(signalType === "slope_curvature" || signalType === "indicator_cross") && (
