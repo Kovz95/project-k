@@ -1536,15 +1536,23 @@ export default function LevelsAndTrendlines() {
                 const lineRowsShown = cfTl.apply(lineRowsAll);
                 return (
                   <div key={item.ticker} className="border-t border-border">
-                    <Hinted id="lt-det-row" side="top"><button className="w-full grid grid-cols-[1fr_1fr_1fr_1fr_1fr_1fr_auto] gap-2 px-3 py-2 hover:bg-accent/30 text-left items-center" onClick={() => setExpandedTicker(isExpanded ? null : item.ticker)} data-testid={`lt-det-row-${item.ticker}`}>
-                      <span className="font-mono text-xs font-bold">{item.ticker}</span>
+                    {/* A div acting as the row button (not a <button>) so the Charts icon can sit inside it. */}
+                    <Hinted id="lt-det-row" side="top"><div role="button" tabIndex={0} aria-expanded={isExpanded}
+                      className="w-full grid grid-cols-[1fr_1fr_1fr_1fr_1fr_1fr_auto] gap-2 px-3 py-2 hover:bg-accent/30 text-left items-center cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                      onClick={() => setExpandedTicker(isExpanded ? null : item.ticker)}
+                      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setExpandedTicker(isExpanded ? null : item.ticker); } }}
+                      data-testid={`lt-det-row-${item.ticker}`}>
+                      <span className="font-mono text-xs font-bold whitespace-nowrap">
+                        {item.ticker}
+                        <OpenInChartsButton ticker={item.pairA && item.pairB ? `${String(item.pairA).toUpperCase()}/${String(item.pairB).toUpperCase()}` : item.ticker} source="Levels & Trendlines" testId={`lt-det-open-charts-${item.ticker}`} className="ml-1.5" />
+                      </span>
                       <span className="font-mono text-[11px]">${item.currentPrice.toFixed(2)}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">{item.totalLevels}{bestLevel ? ` · ${levelLabel(bestLevel)}` : ""}</span>
                       <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded w-fit" style={{ backgroundColor: scoreBg(bestLevel?.compositeScore ?? 0) }}>{bestLevel ? (bestLevel.compositeScore * 100).toFixed(1) : "—"}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">{item.totalLines}{bestLine ? ` · ${bestLine.kind === "resistance" ? "R" : "S"}` : ""}</span>
                       <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded w-fit" style={{ backgroundColor: scoreBg(bestLine?.compositeScore ?? 0) }}>{bestLine ? (bestLine.compositeScore * 100).toFixed(1) : "—"}</span>
                       <span className="text-[10px] font-mono text-muted-foreground w-6 text-center">{isExpanded ? "▾" : "▸"}</span>
-                    </button></Hinted>
+                    </div></Hinted>
 
                     {isExpanded && (
                       <div className="px-4 pb-3 bg-card/20 space-y-3">
