@@ -7,12 +7,15 @@ import { useMemo, useRef, useState } from "react";
 import { Loader2, Play, X } from "lucide-react";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import {
-  DECILE_HORIZONS, HARSI_DECILE_DEFAULTS,
-  type CellStat, type DecileMode, type DecileResult, type DecileTickerInput,
+  DECILE_HORIZONS, HARSI_DECILE_DEFAULTS, MIN_BLOCKS, trainTestCheck,
+  type CellStat, type DecileMode, type DecileResult, type DecileSplit, type DecileTickerInput,
 } from "@/lib/harsiDeciles";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 
-type Metric = "excess" | "mean" | "median" | "hit" | "n";
+type Metric = "excess" | "shrunk" | "mean" | "median" | "hit" | "n";
+const SPLIT_LABEL: Record<DecileSplit, string> = { all: "All", train: "Train", test: "Test" };
+/** Significance marks from the BH q-value. */
+const sigMark = (c: CellStat) => (c.q < 0.05 ? "••" : c.q < 0.1 ? "•" : "");
 const MODE_LABEL: Record<DecileMode, string> = { own: "Own-history deciles", fixed: "Fixed RSI levels" };
 const MODE_HINT: Record<DecileMode, string> = {
   own: "Each name's RSI ranked against its OWN past values (expanding window, ≥1y of history): D10 = top 10% for that stock.",
@@ -53,6 +56,9 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
   const [minN, setMinN] = useState(30);
   const [sel, setSel] = useState<{ mode: DecileMode; w: number; d: number } | null>(null);
   const [todayMode, setTodayMode] = useState<DecileMode>("own");
+  const [split, setSplit] = useState<DecileSplit>("all");
+  const [testStartIn, setTestStartIn] = useState("");
+  const [sigOnly, setSigOnly] = useState(false);
   const hi = DECILE_HORIZONS.findIndex((h) => h.label === horizon);
 
   const run = async () => {
@@ -91,7 +97,7 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
       const res = await new Promise<DecileResult>((resolve, reject) => {
         worker.onmessage = (e) => (e.data?.type === "result" ? resolve(e.data.result) : reject(new Error(e.data?.error ?? "worker failed")));
         worker.onerror = (e) => reject(new Error(e.message));
-        worker.postMessage({ type: "run", inputs, params: { startDate: startIso || undefined, endDate: endIso || undefined } });
+        worker.postMessage({ type: "run", inputs, params: { startDate: startIso || undefined, endDate: endIso || undefined, testStart: testStartIn || undefined } });
       }).finally(() => worker.terminate());
       setResult(res);
     } catch (e: any) {
@@ -102,19 +108,25 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
   };
 
   const valueOf = (c: CellStat, base: CellStat): number =>
-    metric === "excess" ? c.mean - base.mean : metric === "mean" ? c.mean : metric === "median" ? c.median : metric === "hit" ? c.hit - base.hit : c.n;
+    metric === "excess" ? c.mean - base.mean : metric === "shrunk" ? c.shrunk : metric === "mean" ? c.mean : metric === "median" ? c.median : metric === "hit" ? c.hit - base.hit : c.n;
+  const tip = (c: CellStat, base: CellStat) =>
+    `n ${c.n.toLocaleString()} · ${c.blocks} blocks (effective sample) · avg ${pct(c.mean)} (baseline ${pct(base.mean)}) · median ${pct(c.median)} · hit ${(c.hit * 100).toFixed(0)}%\n` +
+    (Number.isFinite(c.tc)
+      ? `clustered t ${c.tc.toFixed(2)} · q ${Number.isFinite(c.q) ? c.q.toFixed(3) : "—"} · shrunk excess ${pct(c.shrunk, 2)}`
+      : `too few blocks (< ${MIN_BLOCKS}) for a clustered t`) +
+    ` · naive t ${Number.isFinite(c.t) ? c.t.toFixed(1) : "—"}`;
 
   const Heatmap = ({ mode }: { mode: DecileMode }) => {
     if (!result || hi < 0) return null;
-    const g = result.grids[mode];
+    const g = result.grids[mode][split];
     const base = g.baseline[hi];
     const cells = g.cells[hi];
     const vals = cells.flat().filter((c) => c.n >= minN).map((c) => Math.abs(valueOf(c, base))).filter(Number.isFinite).sort((a, b) => a - b);
     const scale = metric === "n" ? 1 : Math.max(1e-6, vals[Math.floor(vals.length * 0.9)] ?? 0.01);
-    const show = (c: CellStat) => (metric === "n" ? String(c.n) : metric === "hit" ? `${(c.hit * 100).toFixed(0)}%` : pct(metric === "excess" ? c.mean - base.mean : metric === "median" ? c.median : c.mean));
+    const show = (c: CellStat) => (metric === "n" ? String(c.n) : metric === "hit" ? `${(c.hit * 100).toFixed(0)}%` : pct(metric === "excess" ? c.mean - base.mean : metric === "shrunk" ? c.shrunk : metric === "median" ? c.median : c.mean));
     const marg = (c: CellStat, key: string) => (
-      <td key={key} className="px-1 py-0.5 text-center text-[9px] font-mono text-muted-foreground border border-border/30" style={{ background: c.n >= minN && metric !== "n" ? cellColor(valueOf(c, base), scale) : undefined }} title={`n ${c.n} · avg ${pct(c.mean)} · hit ${(c.hit * 100).toFixed(0)}%`}>
-        {c.n >= minN ? show(c) : "·"}
+      <td key={key} className="px-1 py-0.5 text-center text-[9px] font-mono text-muted-foreground border border-border/30" style={{ background: c.n >= minN && metric !== "n" && metric !== "shrunk" ? cellColor(valueOf(c, base), scale) : undefined }} title={tip(c, base)}>
+        {c.n >= minN ? (metric === "shrunk" ? pct(c.mean - base.mean) : show(c)) : "·"}
       </td>
     );
     return (
@@ -136,7 +148,7 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
               <tr key={w}>
                 <th className="px-1 text-[9px] text-muted-foreground font-normal text-right whitespace-nowrap">{decLabel(mode, w)}</th>
                 {cells[w].map((c, d) => {
-                  const ok = c.n >= minN;
+                  const ok = c.n >= minN && (!sigOnly || c.q < 0.1);
                   const isSel = sel && sel.mode === mode && sel.w === w && sel.d === d;
                   return (
                     <td
@@ -144,10 +156,10 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
                       onClick={() => c.n > 0 && setSel({ mode, w, d })}
                       className={`w-12 h-7 text-center border border-border/30 ${c.n > 0 ? "cursor-pointer" : ""} ${isSel ? "outline outline-2 outline-primary" : ""}`}
                       style={{ background: ok && metric !== "n" ? cellColor(valueOf(c, base), scale) : undefined }}
-                      title={`Weekly ${decLabel(mode, w)} × daily ${decLabel(mode, d)} · ${horizon}\nn ${c.n} · avg ${pct(c.mean)} (baseline ${pct(base.mean)}) · median ${pct(c.median)} · hit ${(c.hit * 100).toFixed(0)}% · t ${Number.isFinite(c.t) ? c.t.toFixed(1) : "—"} (naive)`}
+                      title={`Weekly ${decLabel(mode, w)} × daily ${decLabel(mode, d)} · ${horizon} · ${SPLIT_LABEL[split]}\n${tip(c, base)}`}
                       data-testid={`hd-cell-${mode}-${w}-${d}`}
                     >
-                      {ok ? show(c) : c.n > 0 ? <span className="text-muted-foreground/50">{c.n}</span> : ""}
+                      {ok ? <>{show(c)}{sigMark(c) && <span className="text-[8px] align-super ml-px">{sigMark(c)}</span>}</> : c.n > 0 ? <span className="text-muted-foreground/50">{c.n}</span> : ""}
                     </td>
                   );
                 })}
@@ -167,7 +179,7 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
 
   const drill = useMemo(() => {
     if (!sel || !result || !dataRef.current) return null;
-    const flat = result.grids[sel.mode].obs[sel.w * 10 + sel.d] ?? [];
+    const flat = result.obs[sel.mode][sel.w * 10 + sel.d] ?? [];
     const days = DECILE_HORIZONS[hi]?.days ?? 21;
     const rows: { ticker: string; date: string; ret: number | null }[] = [];
     const perTicker = new Map<string, { n: number; sum: number }>();
@@ -187,7 +199,7 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
 
   const today = useMemo(() => {
     if (!result || hi < 0) return [];
-    const g = result.grids[todayMode];
+    const g = result.grids[todayMode].all;
     const base = g.baseline[hi];
     return result.current
       .map((c) => {
@@ -216,6 +228,7 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
         <span className="text-muted-foreground">show</span>
         <select value={metric} onChange={(e) => setMetric(e.target.value as Metric)} className="bg-background border border-border rounded px-1 py-0.5" data-testid="hd-metric">
           <option value="excess">Avg return − baseline</option>
+          <option value="shrunk">Shrunk excess (noise-adjusted)</option>
           <option value="mean">Avg return</option>
           <option value="median">Median return</option>
           <option value="hit">Hit rate − baseline</option>
@@ -223,6 +236,19 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
         </select>
         <label className="flex items-center gap-1 text-muted-foreground" title="Cells with fewer observations are greyed (just the count is shown)">
           min n <input type="number" min={1} value={minN} onChange={(e) => setMinN(Math.max(1, Number(e.target.value) || 1))} className="w-14 bg-background border border-border rounded px-1 py-0.5" data-testid="hd-min-n" />
+        </label>
+        <span className="text-muted-foreground">sample</span>
+        <span className="inline-flex rounded border border-border overflow-hidden">
+          {(["all", "train", "test"] as DecileSplit[]).map((sp) => (
+            <button key={sp} type="button" onClick={() => setSplit(sp)} data-testid={`hd-split-${sp}`}
+              className={`px-1.5 py-0.5 ${split === sp ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>{SPLIT_LABEL[sp]}</button>
+          ))}
+        </span>
+        <label className="flex items-center gap-1 text-muted-foreground" title="First day of the TEST period (re-run to apply). Blank = 60% of the date span.">
+          test from <input type="date" value={testStartIn} onChange={(e) => setTestStartIn(e.target.value)} className="bg-background border border-border rounded px-1 py-0.5" data-testid="hd-test-start" />
+        </label>
+        <label className="flex items-center gap-1 text-muted-foreground" title="Grey out cells whose false-discovery q ≥ 0.10">
+          <input type="checkbox" checked={sigOnly} onChange={(e) => setSigOnly(e.target.checked)} data-testid="hd-sig-only" /> significant only
         </label>
         <span className="text-[10px] text-muted-foreground">
           HARSI RSI {HARSI_DECILE_DEFAULTS.rsiLength} · candle {HARSI_DECILE_DEFAULTS.candleLength} · weekly = last completed week · {startIso || "start"} → {endIso || "today"}
@@ -239,13 +265,17 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
       {result && (
         <>
           <div className="text-[10px] font-mono text-muted-foreground" data-testid="hd-summary">
-            {result.nTickers} names · {result.nObs.toLocaleString()} name-days · baseline {horizon}: {pct(result.grids.own.baseline[hi]?.mean ?? NaN)} avg,{" "}
-            {((result.grids.own.baseline[hi]?.hit ?? NaN) * 100).toFixed(0)}% hit · click a cell for its dates and names
+            {result.nTickers} names · {result.nObs.toLocaleString()} name-days · {SPLIT_LABEL[split]}
+            {split !== "all" ? ` (${split === "train" ? "before" : "from"} ${result.testStart})` : ` · test from ${result.testStart}`} · baseline {horizon}:{" "}
+            {pct(result.grids.own[split].baseline[hi]?.mean ?? NaN)} avg, {((result.grids.own[split].baseline[hi]?.hit ?? NaN) * 100).toFixed(0)}% hit ·
+            {" "}• q &lt; 0.10, •• q &lt; 0.05 (false-discovery adjusted, clustered in calendar blocks of 2 × {horizon}) · click a cell for its dates and names
           </div>
           <div className="flex gap-6 flex-wrap">
             <Heatmap mode="own" />
             <Heatmap mode="fixed" />
           </div>
+
+          <TrainTest result={result} hi={hi} minN={minN} horizon={horizon} />
 
           {sel && drill && (
             <div className="border border-border rounded p-2" data-testid="hd-drill">
@@ -324,6 +354,60 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** Out-of-sample check: do the cells that looked good before the test date
+ *  still look good after it? Spearman ρ of cell excess (train vs test) and the
+ *  train's top / bottom cells (by shrunk excess) with their test results. */
+function TrainTest({ result, hi, minN, horizon }: { result: DecileResult; hi: number; minN: number; horizon: string }) {
+  const checks = (["own", "fixed"] as DecileMode[]).map((mode) => ({ mode, c: trainTestCheck(result, mode, hi, minN) }));
+  return (
+    <div className="border border-border rounded p-2" data-testid="hd-traintest">
+      <div className="text-[11px] font-mono mb-1">
+        <span className="font-bold">Train → test</span>
+        <span className="text-muted-foreground"> · cells chosen before {result.testStart}, scored from {result.testStart} on ({horizon}, excess vs each period's baseline, cells with ≥ {minN} obs in both)</span>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4">
+        {checks.map(({ mode, c }) => (
+          <div key={mode} className="text-[10px] font-mono" data-testid={`hd-traintest-${mode}`}>
+            <div className="mb-1">
+              <span className="font-bold">{MODE_LABEL[mode]}</span>
+              <span className="text-muted-foreground"> · rank correlation train vs test </span>
+              <span className={Number.isFinite(c.rho) ? (c.rho > 0.3 ? "text-emerald-400" : c.rho < 0 ? "text-rose-400" : "text-amber-300") : "text-muted-foreground"} data-testid={`hd-rho-${mode}`}>
+                ρ = {Number.isFinite(c.rho) ? c.rho.toFixed(2) : "—"}
+              </span>
+              <span className="text-muted-foreground"> over {c.nCells} cells</span>
+            </div>
+            <table className="w-full">
+              <thead className="text-muted-foreground"><tr><th className="text-left">Train's best / worst cells</th><th className="text-right">Train excess</th><th className="text-right">Test excess</th><th className="text-right">Test n</th></tr></thead>
+              <tbody>
+                {c.top.map((r) => (
+                  <tr key={`t${r.w}${r.d}`} className="border-t border-border/20">
+                    <td>▲ W {decLabel(mode, r.w)} × D {decLabel(mode, r.d)}</td>
+                    <td className="text-right">{pct(r.train)}</td>
+                    <td className={`text-right ${r.test >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct(r.test)}</td>
+                    <td className="text-right text-muted-foreground">{r.testN}</td>
+                  </tr>
+                ))}
+                {c.bottom.map((r) => (
+                  <tr key={`b${r.w}${r.d}`} className="border-t border-border/20">
+                    <td>▼ W {decLabel(mode, r.w)} × D {decLabel(mode, r.d)}</td>
+                    <td className="text-right">{pct(r.train)}</td>
+                    <td className={`text-right ${r.test >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct(r.test)}</td>
+                    <td className="text-right text-muted-foreground">{r.testN}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="mt-1 text-muted-foreground">
+              test excess: best 5 avg <span className={c.topTestAvg >= 0 ? "text-emerald-400" : "text-rose-400"}>{pct(c.topTestAvg)}</span>, worst 5 avg{" "}
+              <span className={c.bottomTestAvg >= 0 ? "text-emerald-400" : "text-rose-400"}>{pct(c.bottomTestAvg)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
