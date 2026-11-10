@@ -3,9 +3,15 @@
 Status: P0 DONE (644a174 — Range optimizer weekly-timeframe features). P1 DONE (5a4c5bf —
 HARSI Optimizer › MTF Deciles tab: engine lib/harsiDeciles + worker, both decile meanings side by
 side, marginals, baseline, Today panel, cell drill-down; prod-verified 2026-11-10). Already in P1
-beyond the plan's P1 scope: heatmap UI, Today panel, drill-down (from P2). Still open: P2 rest
-(GroupScope picker instead of the app universe, presets/workspace state, CSV), P3 stats hardening
-(effective n, date-clustered t, FDR, shrinkage, train/test), P4 extras. Owner decisions 2026-11-10: **both decile meanings side by side**
+beyond the plan's P1 scope: heatmap UI, Today panel, drill-down (from P2). P3 DONE (6e98ebd —
+cluster-robust t over calendar blocks of 2 × horizon pooled across names, Student-t p with
+blocks − 1 df, min 15 blocks; BH q per grid; empirical-Bayes shrinkage; all / train / test grids,
+test from 60% of the span or a chosen date; Train → test panel with Spearman ρ. Random-walk
+control: naive t flags 24–46 cells per grid, now 1 false discovery in 18 grids). Still open: P2
+rest (GroupScope picker instead of the app universe, presets/workspace state, CSV), P4 extras.
+First read (REITs, 72 names, 1M): no own-history cell passes q < 0.10; the weekly-bottom-decile
+row held up out of sample (train-best cells +1.9…+2.3% test excess, ρ = 0.26), 3M does not
+(ρ = −0.22). The default test window (from Feb 2020) includes the COVID crash/rebound. Owner decisions 2026-11-10: **both decile meanings side by side**
 (own-history A and fixed RSI levels B), **completed weeks only**, **HARSI defaults**
 (the app's / original HARSI defaults: RSI length 7, candle length 14, no candle smoothing), **start with P0** (Range optimizer weekly feature).
 Universe / return basis not specified → the page's existing scope and return settings.
