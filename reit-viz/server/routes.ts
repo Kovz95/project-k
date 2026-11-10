@@ -2460,7 +2460,7 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── GET /api/earnings-calendar — FUTURE earnings dates via FMP ─────────
-  // Returns [{ symbol, date (YYYY-MM-DD), time ("bmo"/"amc"/""), epsEstimated }]
+  // Returns [{ symbol, date (YYYY-MM-DD), time ("bmo"/"amc"/""), epsEstimated, confirmed }]
   // for the next ~90 days. FMP_API_KEY lives only in the prod environment;
   // without it (local dev) the route returns an empty list. Cached to disk
   // for 12h — the calendar moves slowly and FMP calls are metered.
@@ -2501,7 +2501,8 @@ export async function registerRoutes(server: Server, app: Express) {
           // Caches fetched via the legacy v3 endpoint miss the current day.
           cached.source === "stable" &&
           // v2: rebuilt without the old reschedule carry-forward (duplicate prints).
-          cached.v === 2
+          // v3: rows carry FMP's `confirmed` flag (company-confirmed vs projected).
+          cached.v === 3
         ) {
           return res.json(skipFilter ? cached.rows : filterToUniverse(cached.rows));
         }
@@ -2568,6 +2569,8 @@ export async function registerRoutes(server: Server, app: Express) {
           date: String(r.date).slice(0, 10),
           time: typeof r.time === "string" ? r.time : "",
           epsEstimated: Number.isFinite(r.epsEstimated) ? r.epsEstimated : null,
+          // FMP flag: true = company-confirmed date, false = FMP's projection.
+          confirmed: typeof r.confirmed === "boolean" ? r.confirmed : null,
         }))
         .filter((r: any) => {
           const k = `${r.symbol}|${r.date}`;
@@ -2594,7 +2597,7 @@ export async function registerRoutes(server: Server, app: Express) {
         }
       } catch { /* no previous cache */ }
       if (!chunkFailed) {
-        try { fs.writeFileSync(cacheFile, JSON.stringify({ fetchedAt: Date.now(), from, source: "stable", v: 2, rows })); } catch {}
+        try { fs.writeFileSync(cacheFile, JSON.stringify({ fetchedAt: Date.now(), from, source: "stable", v: 3, rows })); } catch {}
       }
       res.json(skipFilter ? rows : filterToUniverse(rows));
     } catch (e: any) {

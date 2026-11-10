@@ -17,6 +17,8 @@ import { Undo2 } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useEarningsNow } from "@/lib/earningsNow";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { basketSymbolOf } from "@/lib/basketMembers";
 import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers } from "@/lib/dataService";
@@ -159,15 +161,17 @@ export default function GlobalUniverseExplorer() {
     return set;
   }, [pastedTickers]);
 
-  // Next earnings date (FMP forward calendar) + days-until, per row. Dates
-  // further out are FMP projections rather than company-confirmed — noted in
-  // the cell tooltip.
+  // Next earnings date (FMP forward calendar) + days-until, per row, plus
+  // FMP's `confirmed` flag (company-confirmed vs FMP's projected date).
   const earnings = useEarningsNow(!loading && records.length > 0);
   const recordsWithEarnings = useMemo(
     () =>
       (records as any[]).map((r) => {
         const st = earnings.statusFor(String(r.ticker ?? ""));
-        return st ? { ...r, nextEarnings: st.date, earnDays: st.days, earnTime: st.time } : { ...r, nextEarnings: null, earnDays: null, earnTime: "" };
+        const earnStatus = st ? (st.confirmed === true ? "Confirmed" : st.confirmed === false ? "Projected" : "") : "";
+        return st
+          ? { ...r, nextEarnings: st.date, earnDays: st.days, earnTime: st.time, earnStatus }
+          : { ...r, nextEarnings: null, earnDays: null, earnTime: "", earnStatus };
       }),
     [records, earnings],
   );
@@ -208,6 +212,22 @@ export default function GlobalUniverseExplorer() {
   // Run on this group / Save as basket. Run carries the rule, so the group stays
   // live; Save stores exactly the rows on screen.
   const { data: workbookTickers } = useQuery({ queryKey: ["tickers"], queryFn: getTickers });
+  // Charts button: a name that is also in the workbook opens with its full
+  // workbook data; anything else opens as a Yahoo price chart.
+  const workbookSet = useMemo(
+    () => new Set((workbookTickers ?? []).map((t: any) => String(t?.ticker ?? t).toUpperCase())),
+    [workbookTickers],
+  );
+  const chartSymbolOf = useCallback(
+    (row: any): string | null => {
+      for (const k of [row.ticker, row.fdsTicker]) {
+        const u = String(k ?? "").toUpperCase();
+        if (u && workbookSet.has(u)) return u;
+      }
+      return basketSymbolOf(row);
+    },
+    [workbookSet],
+  );
   const groupPicked = useMemo(() => Object.values(classFilters).some((s) => (s as Set<string>).size > 0), [classFilters]);
   const groupSize = useMemo(
     () => (groupPicked ? applyClassFilters(records as any[], classFilters, "", new Set<string>()).length : 0),
@@ -257,6 +277,7 @@ export default function GlobalUniverseExplorer() {
       "dollarVolMM",
       "peFy2",
       "nextEarnings",
+      "earnStatus",
       "earnDays",
     ];
     const escape = (v: any) => {
@@ -514,7 +535,15 @@ export default function GlobalUniverseExplorer() {
                   key={`${row.ticker}-${row.fdsTicker}`}
                   className="hover:bg-accent/30 border-b border-border/40"
                 >
-                  <td className="px-2 py-1 font-bold text-foreground">{row.ticker}</td>
+                  <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">
+                    {row.ticker}
+                    <OpenInChartsButton
+                      ticker={chartSymbolOf(row)}
+                      source="Universe · Global"
+                      className="ml-1.5"
+                      testId={`gu-open-charts-${row.ticker}`}
+                    />
+                  </td>
                   <td
                     className="px-2 py-1 text-muted-foreground truncate max-w-[220px]"
                     title={row.name}
@@ -544,9 +573,33 @@ export default function GlobalUniverseExplorer() {
                   </td>
                   <td
                     className="px-2 py-1 whitespace-nowrap text-muted-foreground"
-                    title={row.nextEarnings ? `FMP calendar${row.earnTime === "bmo" ? " · pre-market" : row.earnTime === "amc" ? " · after close" : ""} — nearer dates are effectively confirmed, further-out ones are FMP's projection` : ""}
+                    title={row.nextEarnings
+                      ? `FMP calendar${row.earnTime === "bmo" ? " · pre-market" : row.earnTime === "amc" ? " · after close" : ""} — ${
+                          row.earnStatus === "Confirmed"
+                            ? "confirmed by the company"
+                            : row.earnStatus === "Projected"
+                              ? "FMP's projected date, not yet confirmed by the company"
+                              : "confirmation status unknown"
+                        }`
+                      : ""}
+                    data-testid={`gu-earn-${row.ticker}`}
+                    data-earn-status={row.earnStatus || undefined}
                   >
-                    {row.nextEarnings ?? "—"}
+                    {row.nextEarnings == null ? (
+                      "—"
+                    ) : row.earnStatus === "Confirmed" ? (
+                      <span className="text-foreground">
+                        {row.nextEarnings}
+                        <span className="ml-1 text-emerald-400 font-bold">✓</span>
+                      </span>
+                    ) : row.earnStatus === "Projected" ? (
+                      <span className="italic opacity-70">
+                        {row.nextEarnings}
+                        <span className="ml-1 not-italic text-[9px] uppercase tracking-wide">est</span>
+                      </span>
+                    ) : (
+                      row.nextEarnings
+                    )}
                   </td>
                   <td
                     className={`px-2 py-1 text-right font-mono tabular-nums ${

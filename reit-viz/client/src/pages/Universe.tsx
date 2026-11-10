@@ -38,6 +38,7 @@ import {
 import { excludeTicker, excludeTickersBulk, restoreExcludedTicker, restoreAllExcluded } from "@/lib/excludedTickers";
 import { fmtUsdMM, parseNumericFilter } from "@/lib/numericFilter";
 import { Undo2 } from "lucide-react";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -828,6 +829,12 @@ export default function Universe() {
                   </td>
                   <td className="py-1 px-2 font-mono font-bold text-foreground whitespace-nowrap">
                     {ticker.ticker}
+                    <OpenInChartsButton
+                      ticker={ticker.ticker}
+                      source="Universe · Workbook"
+                      className="ml-1.5"
+                      testId={`universe-open-charts-${ticker.ticker}`}
+                    />
                     {(() => {
                       const key = String(ticker.ticker).toUpperCase();
                       const delisted =

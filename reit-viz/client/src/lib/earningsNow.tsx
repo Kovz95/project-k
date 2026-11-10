@@ -11,9 +11,11 @@ export interface EarningsStatus {
   days: number;
   time: string; // "bmo" | "amc" | ""
   epsEstimated: number | null;
+  /** FMP flag: true = company-confirmed, false = FMP projection, null = unknown (older cache). */
+  confirmed: boolean | null;
 }
 
-interface CalRow { symbol: string; date: string; time: string; epsEstimated: number | null; tickers?: string[] }
+interface CalRow { symbol: string; date: string; time: string; epsEstimated: number | null; confirmed?: boolean | null; tickers?: string[] }
 
 let cache: CalRow[] | null = null;
 let inflight: Promise<CalRow[]> | null = null;
@@ -61,7 +63,7 @@ export function useEarningsNow(enabled: boolean): { statusFor: (ticker: string) 
     for (const r of rows) {
       if (r.date < today) continue;
       const days = Math.round((new Date(r.date + "T00:00:00Z").getTime() - todayMs) / 86400000);
-      const st: EarningsStatus = { date: r.date, days, time: r.time, epsEstimated: r.epsEstimated };
+      const st: EarningsStatus = { date: r.date, days, time: r.time, epsEstimated: r.epsEstimated, confirmed: typeof r.confirmed === "boolean" ? r.confirmed : null };
       put(r.symbol, st);
       for (const t of r.tickers ?? []) if (t.toUpperCase() !== r.symbol.toUpperCase()) put(t, st);
     }
@@ -87,6 +89,7 @@ export function EarningsChip({ ticker, status }: { ticker: string; status: Earni
   const when = status.time === "bmo" ? " (pre-market)" : status.time === "amc" ? " (after close)" : "";
   const title =
     `${ticker}: earnings ${status.days === 0 ? "TODAY" : `in ${status.days}d`} — ${status.date}${when}` +
+    (status.confirmed === true ? " · confirmed" : status.confirmed === false ? " · FMP projected (unconfirmed)" : "") +
     (status.epsEstimated !== null ? `, est EPS ${status.epsEstimated}` : "");
   return (
     <span
