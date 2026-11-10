@@ -26,7 +26,8 @@ import {
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { useGroupScope } from "@/lib/useGroupScope";
 import type { ScopeRow } from "@/lib/groupScope";
-import type { SavedScope } from "@/lib/scopeResolve";
+import { scopeSymbolOf, type SavedScope } from "@/lib/scopeResolve";
+import { MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { foreignModeLabel } from "@/lib/dataMode";
 import {
@@ -63,7 +64,7 @@ export default function Walls() {
   // short); the stored keys are the walls whose list is OPEN.
   const openLists = useCollapsedGroups("reit-viz:walls-open-name-lists");
   const listWallIds = walls
-    .filter((w) => w.source.kind === "list" || (w.source.kind === "pairs" && !w.source.basketId))
+    .filter((w) => w.source.kind === "list" || (w.source.kind === "pairs" && !w.source.basketId && !w.source.scope))
     .map((w) => w.id);
   const allListsOpen = openLists.allCollapsed(listWallIds);
 
@@ -213,13 +214,16 @@ function TileOverridesRow({ wall, tickers }: { wall: Wall; tickers: string[] }) 
 // from the shared ticker search (classification chips, Enter adds, the box
 // clears and stays open for the next), or pull a basket's members in.
 // Bulk paste stays available behind "Paste…".
-/** A group wall stores the rule, so its tiles follow the universe. */
-function WallGroupEditor({ wall, metas, tileCount, metric, onChange }: {
+/** A group wall stores the rule, so its tiles follow the universe. A group-
+ *  pairs wall (pairs source with `scope`) also gets `onMembers`: the group's
+ *  resolved names, largest first and capped at MAX_PAIR_LEGS, become the legs. */
+function WallGroupEditor({ wall, metas, tileCount, metric, onChange, onMembers }: {
   wall: Wall; metas: TickerMeta[]; tileCount: number; metric: string; onChange: (scope: SavedScope) => void;
+  onMembers?: (legs: string[]) => void;
 }) {
   const group = useGroupScope(metas as ScopeRow[], `wall-${wall.id}`);
   const { hydrate, serialize } = group;
-  const saved = wall.source.kind === "class" ? wall.source.scope : null;
+  const saved = wall.source.kind === "class" ? wall.source.scope : wall.source.kind === "pairs" ? wall.source.scope ?? null : null;
   useEffect(() => {
     // A wall's group is always built up from blank (it never shows every name).
     if (saved) hydrate({ ...saved, nations: saved.nations ?? [], exchanges: saved.exchanges ?? [], limit: saved.limit ?? null, manual: saved.manual ?? [], start: "blank" });
@@ -229,14 +233,35 @@ function WallGroupEditor({ wall, metas, tileCount, metric, onChange }: {
   }, []);
   // Skip the mount pass: that state is still empty and would wipe the saved group.
   const passes = useRef(0);
+  const canon = (x: SavedScope | null) => JSON.stringify([x?.source, x?.filters, x?.nations ?? [], x?.exchanges ?? [], x?.limit ?? null, x?.manual ?? []]);
   useEffect(() => {
     if (passes.current++ === 0) return;
     const s = serialize();
-    const canon = (x: SavedScope | null) => JSON.stringify([x?.source, x?.filters, x?.nations ?? [], x?.exchanges ?? [], x?.limit ?? null, x?.manual ?? []]);
     const next: SavedScope = { source: s.source, filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit, ...(s.manual.length ? { manual: s.manual } : {}) };
     if (canon(next) !== canon(saved)) onChange(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serialize]);
+  // Group pairs: publish the members as legs once the control shows exactly
+  // the stored group (so the mount pass and a half-applied edit never write)
+  // and the Global list has loaded (an empty pool would wipe the legs).
+  const pairsLegs = wall.source.kind === "pairs" ? wall.source.legs : null;
+  const ranked = useMemo(() => {
+    if (!onMembers) return { legs: [] as string[], total: 0 };
+    const seen = new Set<string>();
+    const syms = [...group.members]
+      .sort((a, b) => (Number(b.marketCapMM) || 0) - (Number(a.marketCapMM) || 0))
+      .map((r) => (scopeSymbolOf(r) ?? "").toUpperCase())
+      .filter((t) => t && !seen.has(t) && seen.add(t));
+    return { legs: syms.slice(0, MAX_PAIR_LEGS), total: syms.length };
+  }, [onMembers, group.members]);
+  useEffect(() => {
+    if (!onMembers || !pairsLegs || group.loading) return;
+    const s = serialize();
+    const now: SavedScope = { source: s.source, filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit, ...(s.manual.length ? { manual: s.manual } : {}) };
+    if (canon(now) !== canon(saved)) return;
+    if (ranked.legs.join(" ") !== pairsLegs.join(" ")) onMembers(ranked.legs);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ranked, group.loading, serialize, saved, pairsLegs]);
   // Switching source resets the start to that source's default; a wall stays blank.
   const { start, setStart } = group;
   useEffect(() => { if (start !== "blank") setStart("blank"); }, [start, setStart]);
@@ -245,6 +270,13 @@ function WallGroupEditor({ wall, metas, tileCount, metric, onChange }: {
     <div className="space-y-1" data-testid={`wall-group-${wall.id}`}>
       <GroupScopeControl scope={group} dailySessions={false} showStart={false} />
       {tileCount === 0 && <div className="text-[10px] text-muted-foreground">Pick a group or add names to fill this wall.</div>}
+      {onMembers && ranked.total > 0 && (
+        <div className={`text-[10px] ${ranked.total > MAX_PAIR_LEGS ? "text-yellow-400" : "text-muted-foreground"}`} data-testid={`wall-group-pairs-legs-${wall.id}`}>
+          {ranked.total > MAX_PAIR_LEGS
+            ? `${ranked.total.toLocaleString()} names in the group: pairing the largest ${MAX_PAIR_LEGS} by market cap (${(MAX_PAIR_LEGS * (MAX_PAIR_LEGS - 1) / 2).toLocaleString()} pairs). Narrow the group to pair them all.`
+            : `${ranked.total} names → ${(ranked.total * (ranked.total - 1) / 2).toLocaleString()} pairs (every unordered A/B).`}
+        </div>
+      )}
       {group.priceOnlyCount > 0 && !priceTile && (
         <div className="text-[10px] text-yellow-400" data-testid={`wall-group-metric-note-${wall.id}`}>
           Tiles show {metric}. The {group.priceOnlyCount.toLocaleString()} price-only names will be blank; use close to chart them.
@@ -366,7 +398,7 @@ function PairsSourceNote({ wall, pairCount, onRestore }: { wall: Wall; pairCount
     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground" data-testid={`wall-pairs-note-${wall.id}`}>
       <span>
         {pairCount} pair{pairCount === 1 ? "" : "s"} · each tile plots A ÷ B of the tile metric
-        {wall.source.basketId ? " · follows the basket's membership" : ""}.
+        {wall.source.basketId ? " · follows the basket's membership" : wall.source.scope ? " · follows the group" : ""}.
         Sort by metric ranks by the latest ratio.
       </span>
       {excluded.length > 0 && <span>removed:</span>}
@@ -392,12 +424,14 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
   const confirmReflow = (what: string) => !hasSlots || window.confirm(`${what} re-flows every page and clears your manual slot arrangement. Continue?`);
 
   const src = wall.source;
-  const sourceValue = src.kind === "basket" ? `basket:${src.id}` : src.kind === "pairs" ? (src.basketId ? `pairs-basket:${src.basketId}` : "pairs") : src.kind;
+  const sourceValue = src.kind === "basket" ? `basket:${src.id}` : src.kind === "pairs" ? (src.basketId ? `pairs-basket:${src.basketId}` : src.scope ? "pairs-class" : "pairs") : src.kind;
   const setSource = (v: string) => {
     if (!confirmReflow("Changing the source")) return;
     let source: WallSource;
     if (v === "universe") source = { kind: "universe" };
-    else if (v === "class") source = { kind: "class", scope: { source: "global", filters: {} } };
+    // Group <-> group pairs carry the group rule across.
+    else if (v === "class") source = { kind: "class", scope: src.kind === "pairs" && src.scope ? src.scope : { source: "global", filters: {} } };
+    else if (v === "pairs-class") source = { kind: "pairs", legs: [], scope: src.kind === "class" ? src.scope : src.kind === "pairs" && src.scope ? src.scope : { source: "global", filters: {} } };
     else if (v === "list") source = { kind: "list", tickers: src.kind === "pairs" ? src.legs.slice() : tickers.slice() };
     // Hand-picked pairs start from the names already on the wall (a list's
     // names, or the basket's when switching off basket pairs).
@@ -452,6 +486,7 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
             <option value="class">Group (any classification, Global Universe)</option>
             <optgroup label="Pairs — every A/B of a set of names (tile = A ÷ B of the tile metric)">
               <option value="pairs">Pairs · hand-picked names</option>
+              <option value="pairs-class">Pairs · group (any classification, Global Universe)</option>
               {listedBaskets(baskets, sourceValue.replace(/^pairs-basket:/, "")).map((b) => <option key={b.id} value={`pairs-basket:${b.id}`}>Pairs · {b.name} ({b.tickers.length} → {(b.tickers.length * (b.tickers.length - 1) / 2).toLocaleString()} pairs)</option>)}
             </optgroup>
           </select>
@@ -550,7 +585,12 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
       {wall.source.kind === "list" && (
         <WallListEditor wall={wall} tickers={wall.source.tickers} metas={metas} baskets={baskets} nameOf={nameOf} open={namesOpen} onToggle={onToggleNames} onChange={(t) => patch({ source: { kind: "list", tickers: t }, slots: undefined })} />
       )}
-      {src.kind === "pairs" && !src.basketId && (
+      {src.kind === "pairs" && src.scope && (
+        <WallGroupEditor wall={wall} metas={metas} tileCount={src.legs.length} metric={metric}
+          onChange={(scope) => patch({ source: { ...src, scope }, slots: undefined })}
+          onMembers={(legs) => patch({ source: { ...src, legs }, slots: undefined })} />
+      )}
+      {src.kind === "pairs" && !src.basketId && !src.scope && (
         <WallListEditor wall={wall} tickers={src.legs} metas={metas} baskets={baskets} nameOf={nameOf} open={namesOpen} onToggle={onToggleNames} onChange={(t) => patch({ source: { ...src, legs: t }, slots: undefined })} />
       )}
       {src.kind === "pairs" && <PairsSourceNote wall={wall} pairCount={tickers.length} onRestore={(k) => patch({ source: { ...src, excluded: (src.excluded ?? []).filter((x) => x !== k) }, slots: undefined })} />}

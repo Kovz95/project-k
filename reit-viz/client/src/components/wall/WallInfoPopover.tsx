@@ -8,7 +8,11 @@ import { summarizeIndicators } from "@/lib/walls";
 export function wallSourceLabel(wall: Wall, basketName?: string): string {
   if (wall.source.kind === "universe") return "Universe";
   if (wall.source.kind === "basket") return `Basket · ${basketName ?? wall.source.id}`;
-  if (wall.source.kind === "pairs") return wall.source.basketId ? `Pairs · basket ${basketName ?? wall.source.basketId}` : "Pairs · hand-picked names";
+  if (wall.source.kind === "pairs") {
+    if (wall.source.basketId) return `Pairs · basket ${basketName ?? wall.source.basketId}`;
+    if (wall.source.scope) return wall.source.scope.source === "global" ? "Pairs · group (Global Universe)" : "Pairs · group (workbook)";
+    return "Pairs · hand-picked names";
+  }
   if (wall.source.kind === "class") return wall.source.scope.source === "global" ? "Group · Global Universe" : "Group · workbook";
   return "Frozen list";
 }
@@ -53,7 +57,7 @@ export default function WallInfoPopover({ wall, tickers, basketName, onClose }: 
         )}
         {src.kind === "pairs" && (
           <p className="text-muted-foreground leading-snug">
-            Every A/B combination of {src.basketId ? "the basket's members (live)" : "the names picked on the Walls page"}. Each tile plots
+            Every A/B combination of {src.basketId ? "the basket's members (live)" : src.scope ? "the group's members (re-resolved on the Walls page)" : "the names picked on the Walls page"}. Each tile plots
             A's series ÷ B's series of the tile metric, matched by date. Removing a tile drops that pair only; restore it on the Walls page.
           </p>
         )}

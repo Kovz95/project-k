@@ -837,7 +837,7 @@ export default function WallPage() {
           <ChevronRight className="w-3 h-3" />
         </button>
         <button className="text-muted-foreground hover:text-foreground underline decoration-dotted underline-offset-2" onClick={() => setShowInfo((s) => !s)} title="Where these names come from" data-testid="wall-source">
-          {cols}×{rows} · {wallSourceLabel(wall, basketName)} · {allTickers.length} names
+          {cols}×{rows} · {wallSourceLabel(wall, basketName)} · {allTickers.length} {wall.source.kind === "pairs" ? "pairs" : "names"}
         </button>
         <span className="flex items-center gap-px" data-testid="wall-range">
           {WALL_RANGES.map((r) => (

@@ -27,7 +27,10 @@ export type WallSource =
   // Every A/B pair of a leg set — hand-picked `legs`, or (with `basketId`)
   // the basket's live membership. Tiles plot A ÷ B of the tile metric.
   // `excluded` = pair keys removed from the wall (the legs stay).
-  | { kind: "pairs"; legs: string[]; basketId?: string; excluded?: string[] }
+  // With `scope` the legs are a classification group's members: the Walls
+  // page re-resolves the rule and refreshes `legs` (the stored snapshot every
+  // other consumer reads), so the wall follows the group and the universe.
+  | { kind: "pairs"; legs: string[]; basketId?: string; excluded?: string[]; scope?: SavedScope }
   // A classification group, live: a rule, so it follows the universe.
   | { kind: "class"; scope: SavedScope };
 
@@ -371,6 +374,11 @@ export function addTickerToWall(wall: Wall, ticker: string, currentTickers: stri
     const src = wall.source;
     if (src.excluded?.includes(tk)) return { ...wall, source: { ...src, excluded: src.excluded.filter((k) => k !== tk) }, slots: undefined };
     if (src.basketId || src.legs.includes(tk)) return wall;
+    // Group pairs: the name joins the group's typed names, so re-resolving keeps it.
+    if (src.scope) {
+      const manual = [...new Set([...(src.scope.manual ?? []), tk])];
+      return { ...wall, source: { ...src, legs: [...src.legs, tk], scope: { ...src.scope, manual } }, slots: undefined };
+    }
     return { ...wall, source: { ...src, legs: [...src.legs, tk] }, slots: undefined };
   }
   if (currentTickers.includes(tk)) return wall;
