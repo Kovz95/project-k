@@ -1,6 +1,11 @@
 # HARSI RSI weekly × daily decile study — plan
 
-Status: P0 DONE (Range optimizer weekly-timeframe features; see §6). Next: P1. Owner decisions 2026-11-10: **both decile meanings side by side**
+Status: P0 DONE (644a174 — Range optimizer weekly-timeframe features). P1 DONE (5a4c5bf —
+HARSI Optimizer › MTF Deciles tab: engine lib/harsiDeciles + worker, both decile meanings side by
+side, marginals, baseline, Today panel, cell drill-down; prod-verified 2026-11-10). Already in P1
+beyond the plan's P1 scope: heatmap UI, Today panel, drill-down (from P2). Still open: P2 rest
+(GroupScope picker instead of the app universe, presets/workspace state, CSV), P3 stats hardening
+(effective n, date-clustered t, FDR, shrinkage, train/test), P4 extras. Owner decisions 2026-11-10: **both decile meanings side by side**
 (own-history A and fixed RSI levels B), **completed weeks only**, **HARSI defaults**
 (the app's / original HARSI defaults: RSI length 7, candle length 14, no candle smoothing), **start with P0** (Range optimizer weekly feature).
 Universe / return basis not specified → the page's existing scope and return settings.
