@@ -3,8 +3,15 @@
 // deciles and fixed RSI levels), with marginals, today's position of every
 // name, and a cell drill-down. Engine: lib/harsiDeciles (in a worker).
 // docs/harsi-decile-plan.md P1.
-import { useMemo, useRef, useState } from "react";
-import { Loader2, Play, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, Loader2, Play, X } from "lucide-react";
+import { normalizeDecilesCfg, type DecilesCfg } from "@/lib/harsiDecilesCfg";
+import { useGroupScope } from "@/lib/useGroupScope";
+import { GroupScopeControl } from "@/components/GroupScopeControl";
+import { scopeSymbolOf, type SavedScope } from "@/lib/scopeResolve";
+import type { ScopeRow } from "@/lib/groupScope";
+import { useBaskets } from "@/lib/useBaskets";
+import { listedBaskets } from "@/lib/autoBaskets";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import {
   DECILE_HORIZONS, HARSI_DECILE_DEFAULTS, MIN_BLOCKS, trainTestCheck,
@@ -40,10 +47,20 @@ const toIso = (v: unknown): string => {
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : "";
 };
 
-export default function HarsiDecilesView({ tickers, dateRange }: {
+export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: cfgIn, onCfg }: {
+  /** The app universe (scope "universe"). */
   tickers: { ticker: string; name?: string }[];
+  /** Every workbook name (the group picker's pool). */
+  allTickers: any[];
   dateRange: { start: unknown; end: unknown };
+  /** Settings held by the page (persisted, in workspaces and presets). */
+  cfg: DecilesCfg;
+  onCfg: (next: DecilesCfg) => void;
 }) {
+  const cfg = normalizeDecilesCfg(cfgIn);
+  const cfgRef = useRef(cfg);
+  cfgRef.current = cfg;
+  const patch = (p: Partial<DecilesCfg>) => onCfg({ ...cfgRef.current, ...p });
   const startIso = toIso(dateRange.start);
   const endIso = toIso(dateRange.end);
   const [running, setRunning] = useState(false);
@@ -51,20 +68,67 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DecileResult | null>(null);
   const dataRef = useRef<Inputs | null>(null);
-  const [horizon, setHorizon] = useState("1M");
-  const [metric, setMetric] = useState<Metric>("excess");
-  const [minN, setMinN] = useState(30);
+  const horizon = cfg.horizon;
+  const setHorizon = (v: string) => patch({ horizon: v });
+  const metric = cfg.metric as Metric;
+  const setMetric = (v: Metric) => patch({ metric: v });
+  const minN = cfg.minN;
+  const setMinN = (v: number) => patch({ minN: v });
   const [sel, setSel] = useState<{ mode: DecileMode; w: number; d: number } | null>(null);
-  const [todayMode, setTodayMode] = useState<DecileMode>("own");
-  const [split, setSplit] = useState<DecileSplit>("all");
-  const [testStartIn, setTestStartIn] = useState("");
-  const [sigOnly, setSigOnly] = useState(false);
+  const todayMode = cfg.todayMode as DecileMode;
+  const setTodayMode = (v: DecileMode) => patch({ todayMode: v });
+  const split = cfg.split as DecileSplit;
+  const setSplit = (v: DecileSplit) => patch({ split: v });
+  const testStartIn = cfg.testStart;
+  const setTestStartIn = (v: string) => patch({ testStart: v });
+  const sigOnly = cfg.sigOnly;
+  const setSigOnly = (v: boolean) => patch({ sigOnly: v });
+
+  // ── Scope: app universe, a classification group (any FactSet/BICS group,
+  //    workbook or Global, plus typed names), or a saved basket ──
+  const { baskets } = useBaskets();
+  const basketList = useMemo(() => listedBaskets(baskets as any[]), [baskets]);
+  const group = useGroupScope(allTickers as ScopeRow[], "hd-group");
+  const { hydrate: hydrateGroup, serialize: serializeGroup } = group;
+  useEffect(() => {
+    // The group always starts from blank, then the saved rule (once on mount).
+    const g = cfgRef.current.group;
+    hydrateGroup(g ? { ...g, nations: g.nations ?? [], exchanges: g.exchanges ?? [], limit: g.limit ?? null, manual: g.manual ?? [], start: "blank" } : { start: "blank" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const groupPasses = useRef(0);
+  useEffect(() => {
+    if (groupPasses.current++ === 0) return; // mount pass: state still empty
+    const sz = serializeGroup();
+    const next: SavedScope = { source: sz.source, filters: sz.filters as Record<string, string[]>, nations: sz.nations, exchanges: sz.exchanges, limit: sz.limit, ...(sz.manual.length ? { manual: sz.manual } : {}) };
+    if (JSON.stringify(next) !== JSON.stringify(cfgRef.current.group ?? null)) patch({ group: next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serializeGroup]);
+  const { start: groupStart, setStart: setGroupStart } = group;
+  useEffect(() => { if (groupStart !== "blank") setGroupStart("blank"); }, [groupStart, setGroupStart]);
+
+  const runList = useMemo((): { ticker: string; name?: string }[] => {
+    if (cfg.scope === "group") {
+      const seen = new Set<string>();
+      return group.members
+        .map((r: any) => ({ ticker: (scopeSymbolOf(r) ?? "").toUpperCase(), name: r.name }))
+        .filter((t) => t.ticker && !seen.has(t.ticker) && (seen.add(t.ticker), true));
+    }
+    if (cfg.scope === "basket") {
+      const b = basketList.find((x: any) => x.id === cfg.basketId);
+      return b ? (b.tickers as string[]).map((t) => ({ ticker: t, name: t })) : [];
+    }
+    return tickers;
+  }, [cfg.scope, cfg.basketId, group.members, basketList, tickers]);
+  const scopeLabel = cfg.scope === "group" ? "group" : cfg.scope === "basket" ? (basketList.find((x: any) => x.id === cfg.basketId)?.name ?? "basket") : "app universe";
   const hi = DECILE_HORIZONS.findIndex((h) => h.label === horizon);
 
+  const lastScopeRef = useRef("app universe");
   const run = async () => {
+    lastScopeRef.current = scopeLabel;
     setRunning(true); setError(null); setResult(null); setSel(null);
     try {
-      const list = tickers.slice();
+      const list = runList.slice();
       setProgress({ done: 0, total: list.length });
       const inputs: DecileTickerInput[] = [];
       const names = new Map<string, string>();
@@ -213,9 +277,25 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3" data-testid="hd-root">
       <div className="flex items-center gap-3 flex-wrap text-[11px] font-mono">
-        <button type="button" onClick={run} disabled={running || tickers.length === 0}
+        <span className="text-muted-foreground">scope</span>
+        <span className="inline-flex rounded border border-border overflow-hidden">
+          {(["universe", "group", "basket"] as const).map((k) => (
+            <button key={k} type="button" onClick={() => patch({ scope: k })} data-testid={`hd-scope-${k}`}
+              className={`px-1.5 py-0.5 ${cfg.scope === k ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>
+              {k === "universe" ? "App universe" : k === "group" ? "Group" : "Basket"}
+            </button>
+          ))}
+        </span>
+        {cfg.scope === "basket" && (
+          <select value={cfg.basketId ?? ""} onChange={(e) => patch({ basketId: e.target.value || undefined })}
+            className="bg-background border border-border rounded px-1 py-0.5" data-testid="hd-basket">
+            <option value="">Pick a basket…</option>
+            {basketList.map((b: any) => <option key={b.id} value={b.id}>{b.name} ({b.tickers.length})</option>)}
+          </select>
+        )}
+        <button type="button" onClick={run} disabled={running || runList.length === 0}
           className="inline-flex items-center gap-1 px-3 py-1 rounded bg-primary text-primary-foreground font-bold disabled:opacity-50" data-testid="hd-run">
-          {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />} Run on {tickers.length} names
+          {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />} Run on {runList.length} names
         </button>
         {progress && <span className="text-muted-foreground" data-testid="hd-progress">loading {progress.done}/{progress.total}…</span>}
         <span className="text-muted-foreground">horizon</span>
@@ -254,6 +334,12 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
           HARSI RSI {HARSI_DECILE_DEFAULTS.rsiLength} · candle {HARSI_DECILE_DEFAULTS.candleLength} · weekly = last completed week · {startIso || "start"} → {endIso || "today"}
         </span>
       </div>
+      {cfg.scope === "group" && (
+        <div data-testid="hd-group">
+          <GroupScopeControl scope={group} dailySessions={false} showStart={false} />
+          {runList.length === 0 && <div className="text-[10px] text-muted-foreground mt-1">Pick a group (any classification level, workbook or Global) or add names.</div>}
+        </div>
+      )}
       {error && <div className="text-rose-400 text-xs" data-testid="hd-error">{error}</div>}
       {!result && !running && (
         <div className="text-xs text-muted-foreground max-w-3xl">
@@ -265,10 +351,22 @@ export default function HarsiDecilesView({ tickers, dateRange }: {
       {result && (
         <>
           <div className="text-[10px] font-mono text-muted-foreground" data-testid="hd-summary">
-            {result.nTickers} names · {result.nObs.toLocaleString()} name-days · {SPLIT_LABEL[split]}
+            {result.nTickers} names ({lastScopeRef.current}) · {result.nObs.toLocaleString()} name-days · {SPLIT_LABEL[split]}
             {split !== "all" ? ` (${split === "train" ? "before" : "from"} ${result.testStart})` : ` · test from ${result.testStart}`} · baseline {horizon}:{" "}
             {pct(result.grids.own[split].baseline[hi]?.mean ?? NaN)} avg, {((result.grids.own[split].baseline[hi]?.hit ?? NaN) * 100).toFixed(0)}% hit ·
             {" "}• q &lt; 0.10, •• q &lt; 0.05 (false-discovery adjusted, clustered in calendar blocks of 2 × {horizon}) · click a cell for its dates and names
+          </div>
+          <div className="flex items-center gap-2 text-[10px] font-mono">
+            <button type="button" onClick={() => downloadGridCsv(result)} data-testid="hd-csv-grid"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
+              title="Every cell, marginal and baseline for both decile meanings × all / train / test × every horizon (long format)">
+              <Download className="w-3 h-3" /> Grid CSV
+            </button>
+            <button type="button" onClick={() => downloadTodayCsv(result, hi, horizon, minN)} data-testid="hd-csv-today"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
+              title="Every name's current RSIs and cells, with both cells' history at this horizon">
+              <Download className="w-3 h-3" /> Today CSV
+            </button>
           </div>
           <div className="flex gap-6 flex-wrap">
             <Heatmap mode="own" />
@@ -410,4 +508,63 @@ function TrainTest({ result, hi, minN, horizon }: { result: DecileResult; hi: nu
       </div>
     </div>
   );
+}
+
+// ── CSV export ──────────────────────────────────────────────────────────────
+
+const csvCell = (v: unknown) => {
+  if (v == null || (typeof v === "number" && !Number.isFinite(v))) return "";
+  const str = String(v);
+  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+};
+
+function downloadCsv(name: string, header: string[], rows: unknown[][]) {
+  // BOM so Excel reads the UTF-8 band labels ("60–70") correctly.
+  const text = "﻿" + [header.join(","), ...rows.map((r) => r.map(csvCell).join(","))].join("\n");
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+const r6 = (v: number) => (Number.isFinite(v) ? +v.toFixed(6) : NaN);
+
+/** Long format: mode, split, horizon, weekly, daily (ALL = marginal / baseline) + stats. */
+function downloadGridCsv(result: DecileResult) {
+  const header = ["decile_mode", "sample", "horizon", "weekly_decile", "daily_decile", "weekly_label", "daily_label", "n", "blocks", "avg_return", "median_return", "hit_rate", "baseline_avg", "excess", "shrunk_excess", "clustered_t", "p", "q", "naive_t"];
+  const rows: unknown[][] = [];
+  for (const mode of ["own", "fixed"] as DecileMode[])
+    for (const sp of ["all", "train", "test"] as DecileSplit[]) {
+      const g = result.grids[mode][sp];
+      result.horizons.forEach((h, hi) => {
+        const base = g.baseline[hi];
+        const line = (w: number | "ALL", d: number | "ALL", c: CellStat) => rows.push([
+          mode, sp, h, w === "ALL" ? "ALL" : w + 1, d === "ALL" ? "ALL" : d + 1,
+          w === "ALL" ? "ALL" : decLabel(mode, w), d === "ALL" ? "ALL" : decLabel(mode, d),
+          c.n, c.blocks, r6(c.mean), r6(c.median), r6(c.hit), r6(base.mean), r6(c.mean - base.mean), r6(c.shrunk), r6(c.tc), r6(c.p), r6(c.q), r6(c.t),
+        ]);
+        for (let w = 0; w < 10; w++) for (let d = 0; d < 10; d++) line(w, d, g.cells[hi][w][d]);
+        for (let w = 0; w < 10; w++) line(w, "ALL", g.rows[hi][w]);
+        for (let d = 0; d < 10; d++) line("ALL", d, g.cols[hi][d]);
+        line("ALL", "ALL", base);
+      });
+    }
+  downloadCsv(`harsi-mtf-deciles-grid-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
+}
+
+function downloadTodayCsv(result: DecileResult, hi: number, horizon: string, minN: number) {
+  const header = ["ticker", "date", "weekly_rsi", "daily_rsi", "own_weekly_decile", "own_daily_decile", `own_cell_n`, `own_cell_avg_${horizon}`, `own_cell_excess_${horizon}`, `own_cell_q_${horizon}`, "fixed_weekly_band", "fixed_daily_band", `fixed_cell_n`, `fixed_cell_avg_${horizon}`, `fixed_cell_excess_${horizon}`, `fixed_cell_q_${horizon}`];
+  const rows = result.current.map((c) => {
+    const part = (mode: DecileMode) => {
+      const pos = c[mode];
+      if (!pos) return ["", "", "", "", "", ""];
+      const g = result.grids[mode].all;
+      const cell = g.cells[hi][pos.w][pos.d], base = g.baseline[hi];
+      const ok = cell.n >= minN;
+      return [mode === "own" ? pos.w + 1 : decLabel(mode, pos.w), mode === "own" ? pos.d + 1 : decLabel(mode, pos.d), cell.n, ok ? r6(cell.mean) : "", ok ? r6(cell.mean - base.mean) : "", ok ? r6(cell.q) : ""];
+    };
+    return [c.ticker, c.date, c.wRsi == null ? "" : +c.wRsi.toFixed(2), c.dRsi == null ? "" : +c.dRsi.toFixed(2), ...part("own"), ...part("fixed")];
+  });
+  downloadCsv(`harsi-mtf-deciles-today-${horizon}-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
 }

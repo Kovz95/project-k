@@ -1,0 +1,51 @@
+// Settings of HARSI Optimizer › MTF Deciles (held by the page so they persist
+// across reloads and ride along in workspaces and presets). Kept tiny and
+// separate from the lazily-loaded view so the page can import it cheaply.
+import type { SavedScope } from "@/lib/scopeResolve";
+
+export type DecilesScopeKind = "universe" | "group" | "basket";
+
+export interface DecilesCfg {
+  horizon: string;
+  metric: "excess" | "shrunk" | "mean" | "median" | "hit" | "n";
+  minN: number;
+  split: "all" | "train" | "test";
+  /** First test day ("" = 60% of the date span). */
+  testStart: string;
+  sigOnly: boolean;
+  todayMode: "own" | "fixed";
+  scope: DecilesScopeKind;
+  basketId?: string;
+  /** Group rule (useGroupScope serialize) when scope = "group". */
+  group?: SavedScope | null;
+}
+
+export const DEFAULT_DECILES_CFG: DecilesCfg = {
+  horizon: "1M",
+  metric: "excess",
+  minN: 30,
+  split: "all",
+  testStart: "",
+  sigOnly: false,
+  todayMode: "own",
+  scope: "universe",
+  basketId: undefined,
+  group: null,
+};
+
+/** Merge a stored / restored object over the defaults, dropping junk. */
+export function normalizeDecilesCfg(v: any): DecilesCfg {
+  const o = v && typeof v === "object" ? v : {};
+  const out: DecilesCfg = { ...DEFAULT_DECILES_CFG };
+  if (typeof o.horizon === "string") out.horizon = o.horizon;
+  if (["excess", "shrunk", "mean", "median", "hit", "n"].includes(o.metric)) out.metric = o.metric;
+  if (typeof o.minN === "number" && o.minN >= 1) out.minN = o.minN;
+  if (o.split === "all" || o.split === "train" || o.split === "test") out.split = o.split;
+  if (typeof o.testStart === "string") out.testStart = o.testStart;
+  if (typeof o.sigOnly === "boolean") out.sigOnly = o.sigOnly;
+  if (o.todayMode === "own" || o.todayMode === "fixed") out.todayMode = o.todayMode;
+  if (o.scope === "universe" || o.scope === "group" || o.scope === "basket") out.scope = o.scope;
+  if (typeof o.basketId === "string") out.basketId = o.basketId;
+  if (o.group && typeof o.group === "object") out.group = o.group;
+  return out;
+}

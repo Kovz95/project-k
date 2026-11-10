@@ -48,6 +48,7 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { lazy, Suspense } from "react";
 // Weekly × daily HARSI RSI decile study (docs/harsi-decile-plan.md P1), lazy.
 const HarsiDecilesView = lazy(() => import("@/components/harsi/HarsiDecilesView"));
+import { DEFAULT_DECILES_CFG, normalizeDecilesCfg, type DecilesCfg } from "@/lib/harsiDecilesCfg";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
@@ -647,6 +648,8 @@ export default function HarsiOptimizer() {
   const [rankBy, setRankBy] = useState("composite");
   const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
   const [activeTab, setActiveTab] = useState("optimize");
+  // MTF Deciles tab settings (persisted; in workspaces and presets).
+  const [decilesCfg, setDecilesCfg] = usePersistedState<DecilesCfg>("harsi:deciles-cfg", DEFAULT_DECILES_CFG);
   const [evalSide, setEvalSide] = useState("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("harsi:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
@@ -1292,8 +1295,12 @@ export default function HarsiOptimizer() {
       pairCombo: pairComboPicker.serialize(),
       inputSelection,
       colFilters: cfResults.filters,
+      activeTab,
+      decilesCfg,
     }),
     [
+      activeTab,
+      decilesCfg,
       selectedTicker,
       pairTickerA,
       pairTickerB,
@@ -1373,14 +1380,17 @@ export default function HarsiOptimizer() {
         if (sel) setInputSelection(sel);
       }
       if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
+      if (state.activeTab === "optimize" || state.activeTab === "evaluate" || state.activeTab === "deciles") setActiveTab(state.activeTab);
+      if (state.decilesCfg) setDecilesCfg(normalizeDecilesCfg(state.decilesCfg));
     },
-    [setFrequency, setInputSelection, cfResults.setAll]
+    [setFrequency, setInputSelection, cfResults.setAll, setDecilesCfg]
   );
 
   // captureInputs / applyInputs for PresetBar (excludes per-run state)
   const captureInputs = useCallback(() => {
     const state = getWorkspaceState();
-    const { selectedTicker: _s, results: _r, expandedTicker: _e, runSort: _rs, ...rest } = state;
+    // Presets keep the deciles settings but not which tab is open.
+    const { selectedTicker: _s, results: _r, expandedTicker: _e, runSort: _rs, activeTab: _t, ...rest } = state;
     return rest;
   }, [getWorkspaceState]);
 
@@ -1681,7 +1691,13 @@ export default function HarsiOptimizer() {
 
       {activeTab === "deciles" ? (
         <Suspense fallback={<div className="p-4 text-xs text-muted-foreground">Loading…</div>}>
-          <HarsiDecilesView tickers={filteredByUniverse.map((t: any) => ({ ticker: t.ticker, name: t.name }))} dateRange={dateRange} />
+          <HarsiDecilesView
+            tickers={filteredByUniverse.map((t: any) => ({ ticker: t.ticker, name: t.name }))}
+            allTickers={allTickers}
+            dateRange={dateRange}
+            cfg={decilesCfg}
+            onCfg={setDecilesCfg}
+          />
         </Suspense>
       ) : activeTab === "evaluate" ? (
         <>
