@@ -1197,13 +1197,14 @@ export default function Oscillators() {
       pairTickerB,
       basketTickers,
       basketSourceId,
+      basketRunMode,
       evalResult,
       evalSide,
       universePin: universePin.serialize(),
     }),
     // `results` stays in the deps so a completed run changes the serialize identity and gets pushed to the workspace (the payload itself is the slim snapshot).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, basketSourceId, evalResult, evalSide, universePin.serialize]
+    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, basketSourceId, basketRunMode, evalResult, evalSide, universePin.serialize]
   );
 
   const applyInputs = useCallback((saved: any) => {
@@ -1234,6 +1235,7 @@ export default function Oscillators() {
     if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
     if (saved.evalResult !== undefined) { setEvalResult(saved.evalResult); setEvalRanKey(null); }
     if (saved.evalSide === "long" || saved.evalSide === "short") setEvalSide(saved.evalSide);
+    if (saved.basketRunMode === "stocks" || saved.basketRunMode === "combined") setBasketRunMode(saved.basketRunMode);
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
     if ("universePin" in saved) universePin.hydrate(saved.universePin);
   }, [cf.setAll, universePin.hydrate]);
