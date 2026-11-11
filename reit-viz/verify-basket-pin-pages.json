@@ -1,0 +1,11 @@
+[{"key":"range","route":"range-optimizer","modeBtn":"optimizer-mode-basket","bp":"range-basket","pin":"range-basket-pin","uniBtn":"optimizer-mode-pool"},
+{"key":"roc","route":"roc-optimizer","modeBtn":"optimizer-mode-basket","bp":"roc-basket","pin":"roc-basket-pin"},
+{"key":"rsi","route":"rsi-regime","modeBtn":"optimizer-mode-basket","bp":"rsi-basket","pin":"rsiregime-basket-pin"},
+{"key":"slowstoch","route":"slow-stoch-optimizer","modeBtn":"slowstoch-mode-basket","bp":"slowstoch-basket","pin":"slowstoch-basket-pin","uniBtn":"slowstoch-mode-universe"},
+{"key":"tva","route":"tva-optimizer","modeBtn":"optimizer-mode-basket","bp":"tva-basket","pin":"tva-basket-pin"},
+{"key":"combo","route":"combo-optimizer","modeBtn":"combo-mode-basket","bp":"combo-basket","pin":"combo-basket-pin","uniBtn":"combo-mode-universe"},
+{"key":"dualma","route":"dual-ma-optimizer","modeBtn":"dualma-mode-basket","bp":"dualma-basket","pin":"dualma-basket-pin","uniBtn":"dualma-mode-universe"},
+{"key":"harsi","route":"harsi-optimizer","modeBtn":"optimizer-mode-basket","bp":"harsi-basket","pin":"harsi-basket-pin"},
+{"key":"ma","route":"ma-crossover","modeBtn":"optimizer-mode-basket","bp":"ma-basket","pin":"ma-basket-pin"},
+{"key":"momentum","route":"momentum","modeBtn":"optimizer-mode-basket","bp":"momentum-basket","pin":"mom-basket-pin"},
+{"key":"osc","route":"oscillators","modeBtn":"optimizer-mode-basket","bp":"osc-basket","pin":"osc-basket-pin"}]
