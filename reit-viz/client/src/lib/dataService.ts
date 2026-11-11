@@ -2721,6 +2721,23 @@ function convertEventDate(d: string): string {
   return d; // already YYYY-MM-DD
 }
 
+/** A ticker's closes keyed by global date index (the axis getDates() returns) —
+ *  what the Performance tables price with. For Event Lab path charts. */
+export async function getCloseIndexMap(symbol: string): Promise<Map<number, number>> {
+  const raw = await getTickerRaw(symbol);
+  return raw?.close ? toIndexMap(raw.close) : new Map();
+}
+
+/** Event dates (YYYY-MM-DD) for one ticker and event type — the same lookup
+ *  getEventReturns uses (macro types share the __macro__ calendar). */
+export async function getEventDatesFor(ticker: string, eventType: EventType): Promise<string[]> {
+  const allEvents = await getEvents();
+  if (isMacroEvent(eventType)) return ((allEvents["__macro__"] || {})[eventType] || []).map((d: string) => (d.includes("/") ? convertEventDate(d) : d));
+  const ev = allEvents[ticker] || allEvents[ticker.toUpperCase()] || {};
+  const jsonKey = eventType === "ex_div" ? "ex_dividend" : eventType;
+  return (ev[jsonKey] || ev[eventType] || []).map(convertEventDate);
+}
+
 /** Fills a row's event count and per-window avg / win rate / median from a close
  *  series keyed by global date index. */
 function fillEventStats(

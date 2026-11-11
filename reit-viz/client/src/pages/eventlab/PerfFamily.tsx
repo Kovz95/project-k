@@ -3,7 +3,7 @@
 // client-side via dataService.getEventReturns (the server feed returned
 // eventCount 0 for every kind and carried no median).
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
-import { Fragment, useState, useMemo, useCallback, useRef } from "react";
+import { Fragment, useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -56,6 +56,9 @@ import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { usePersistedState } from "@/lib/persistedState";
 import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, compositeChartSymbol, type SeasonalSettings } from "./SeasonalSections";
 import { SeasonalRankSection, SEASONAL_RANK_DEFAULTS, type SeasonalRankCfg } from "./SeasonalRankSection";
+import { usePerfSparks, pathDetailFor, useSeasonalSparks, type Spark, type PerfPathView } from "@/lib/perfPathsData";
+import { Sparkline } from "@/components/perf/Sparkline";
+import { PathPanel } from "./PathPanel";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
@@ -289,8 +292,10 @@ const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret
 
 /** `data` = the visible rows (filters / rank / Show N applied); `scan` + `view`
  *  go into an alert's spec so the nightly run sees the same windows. */
-function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName }: {
+function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, showPaths = false }: {
   data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView;
+  /** Path sparkline column (each window's average path). */
+  showPaths?: boolean;
   /** Basket name → id, so basket rows can open as `BASKET:<id>` on Charts. */
   basketIdByName?: ReadonlyMap<string, string>;
   /** Composite (basket / pair) bars, for their in-window path charts. */
@@ -393,6 +398,8 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName }: 
       return sortAsc ? cmp : -cmp;
     });
   }, [baseWindows, cfUp.apply, sortKey, sortAsc]);
+  const upSparkItems = useMemo(() => (showPaths ? windows.slice(0, 400).map((r: any) => ({ key: `${r.ticker}|${r.window.startMMDD}|${r.window.calendarDays}`, row: r, startMMDD: r.window.startMMDD, days: r.window.calendarDays ?? 30 })) : []), [showPaths, windows]);
+  const upSparks = useSeasonalSparks(upSparkItems, barsByName, showPaths);
 
   const activeCount = windows.filter((w) => w.isActive).length;
   const upcomingCount = windows.filter((w) => !w.isActive && w.daysUntilStart > 0).length;
@@ -540,6 +547,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName }: 
                     {sortableTh("name", "Name", "text-left")}
                     {sortableTh("dir", "Dir", "text-left w-10")}
                     {sortableTh("window", "Window", "text-left")}
+                    {showPaths && <th className="px-1 py-1.5 text-[10px] font-medium text-muted-foreground text-left" title="Average path through the window across finished years (ends on Avg)" data-testid="upcoming-path-col">Path</th>}
                     {sortableTh("starts", "Starts", "text-right w-20")}
                     {sortableTh("now", "Now", "text-right w-16")}
                     {sortableTh("avg", "Avg", "text-right w-14")}
@@ -614,6 +622,17 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName }: 
                           {row.window.endLabel}
                         </span>
                       </td>
+                      {showPaths && (() => {
+                        const v = upSparks.get(`${row.ticker}|${row.window.startMMDD}|${row.window.calendarDays}`);
+                        const dd = row.window.calendarDays ?? 30;
+                        return (
+                          <td className="px-1 py-1">
+                            {v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" />
+                              : v === null ? <span className="text-[9px] text-muted-foreground">—</span>
+                              : <Sparkline values={v} invert={row.direction !== "bullish"} labelAt={(i) => `day ${Math.round((i / (v.length - 1)) * dd)}`} testId={`upcoming-spark-${row.ticker}-${idx}`} />}
+                          </td>
+                        );
+                      })()}
                       <td className="px-2 py-1 text-right font-mono tabular-nums whitespace-nowrap">
                         {row.isActive ? (
                           <span className="text-amber-400">{row.daysUntilEnd}d left</span>
@@ -669,7 +688,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName }: 
                     </tr>
                     {isOpen && (
                       <tr className="border-b border-border/40">
-                        <td colSpan={12} className="p-0">
+                        <td colSpan={13} className="p-0">
                           <SeasonalPathPanel
                             ticker={row.ticker}
                             name={row.name}
@@ -687,7 +706,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName }: 
                   })}
                   {windows.length === 0 && (
                     <tr>
-                      <td colSpan={12} className="text-center py-3 text-[11px] text-muted-foreground">
+                      <td colSpan={13} className="text-center py-3 text-[11px] text-muted-foreground">
                         No rows match the column filters.
                       </td>
                     </tr>
@@ -782,6 +801,9 @@ export default function PerfFamily() {
   // Seasonal Rank view settings (docs/seasonal-rank-plan.md) — saved with templates / workspaces.
   const [seasonalRank, setSeasonalRank] = useState<SeasonalRankCfg>(SEASONAL_RANK_DEFAULTS);
   const patchSeasonalRank = useCallback((p: Partial<SeasonalRankCfg>) => setSeasonalRank((c) => ({ ...c, ...p })), []);
+  // Path charts (docs/perf-path-charts-plan.md): sparkline column + per-cell detail panel.
+  const [showPaths, setShowPaths] = useState(true);
+  const [pathOpen, setPathOpen] = useState<{ ticker: string; key: string } | null>(null);
   const patchSeasonal = useCallback((p: Partial<SeasonalSettings>) => setSeasonal((s) => ({ ...s, ...p })), []);
   const seasonalScan = useMemo<SeasonalScanOpts>(() => ({
     minYears: seasonal.minYears, minDays: seasonal.minDays, maxDays: seasonal.maxDays,
@@ -895,8 +917,9 @@ export default function PerfFamily() {
       colFiltersSeasonalBull: cfBull.filters,
       colFiltersSeasonalBear: cfBear.filters,
       seasonalRank,
+      showPaths,
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, showPaths]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -915,6 +938,7 @@ export default function PerfFamily() {
       // Saved before the Scan settings section: only the length range existed.
       setSeasonal((s) => ({ ...s, minDays: state.seasonalMinDays ?? s.minDays, maxDays: state.seasonalMaxDays ?? s.maxDays }));
     }
+    if (typeof state.showPaths === "boolean") setShowPaths(state.showPaths);
     if (state.seasonalRank && typeof state.seasonalRank === "object") setSeasonalRank({ ...SEASONAL_RANK_DEFAULTS, ...state.seasonalRank });
     if (state.showBaskets !== undefined) setShowBaskets(state.showBaskets);
     if (state.pairDefs !== undefined) hydratePairSet(state.pairDefs);
@@ -1329,6 +1353,19 @@ export default function PerfFamily() {
     () => ({ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }),
     [basketRowData, pairRowData],
   );
+  const pathView: PerfPathView | null = viewMode === "periods" || viewMode === "seasonality" || viewMode === "monthly" || viewMode === "events" ? viewMode : null;
+  const pathOpts = useMemo(() => ({ customStart: customStart || undefined, customEnd: customEnd || undefined, eventType: eventType as EventType, barsByName: seasonalBarsByName }), [customStart, customEnd, eventType, seasonalBarsByName]);
+  // The first 400 rows in the current order (the table windows past 200).
+  const sparkRows = useMemo(() => (pathView ? (displayRows as any[]).slice(0, 400) : []), [pathView, displayRows]);
+  const sparks = usePerfSparks(viewMode, sparkRows, pathOpts, showPaths && !!pathView);
+  useEffect(() => { setPathOpen(null); }, [viewMode, eventType, customStart, customEnd]);
+  /** The cell key a row's sparkline opens on: the 12M (or custom) period, this quarter / month, or the event path. */
+  const defaultPathKey = (): string =>
+    viewMode === "periods" ? (customStart && customEnd ? "custom" : "12M")
+      : viewMode === "seasonality" ? `Q${Math.floor(new Date().getMonth() / 3) + 1}`
+      : viewMode === "monthly" ? MONTHLY_LABELS[new Date().getMonth()]
+      : "events";
+  const openPath = (ticker: string, key: string) => setPathOpen((cur) => (cur && cur.ticker === ticker && cur.key === key ? null : { ticker, key }));
   const loadPathsFor = useCallback(
     (row: SeasonalPatternRow, w: SeasonalWindow) => loadSeasonalPaths(row as any, w, seasonalBarsByName),
     [seasonalBarsByName],
@@ -1727,6 +1764,18 @@ export default function PerfFamily() {
                 </Select>
               </div>
             )}
+            {(pathView || viewMode === "seasonal-patterns" || viewMode === "seasonal-rank") && (
+              <Button
+                variant={showPaths ? "default" : "outline"}
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => setShowPaths((v) => !v)}
+                title="Show a small path chart in each row: the price path over the period the view analyses (click a cell for the full path)"
+                data-testid="perf-paths-toggle"
+              >
+                Paths
+              </Button>
+            )}
             <Button
               variant={showBaskets ? "default" : "outline"}
               size="sm"
@@ -1828,7 +1877,7 @@ export default function PerfFamily() {
               : "Loading..."}
           </div>
         ) : viewMode === "seasonal-rank" ? (
-          <SeasonalRankSection rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} cfg={seasonalRank} setCfg={patchSeasonalRank} />
+          <SeasonalRankSection rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank} />
         ) : viewMode === "seasonal-patterns" ? (
           <>
             {/* Sections: Scan settings → Upcoming → Top Bullish → Top Bearish.
@@ -1843,9 +1892,9 @@ export default function PerfFamily() {
                 onToggle={() => setSettingsCollapsed((c) => !c)}
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} />
-              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} />
-              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} showPaths={showPaths} />
+              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showPaths} barsByName={seasonalBarsByName} />
+              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showPaths} barsByName={seasonalBarsByName} />
               {displayRows.length === 0 && !isLoading && (
                 <div className="text-center py-8 text-muted-foreground text-xs">
                   {baseRows.length > 0 ? "No names match the ticker filters." : "No tickers match the current filters"}
@@ -1862,6 +1911,13 @@ export default function PerfFamily() {
             <thead className="sticky top-0 bg-card border-b border-border z-10">
               <tr>
                 {colHeader("ticker", "Ticker", "text-left sticky left-0 bg-card z-20")}
+                {showPaths && pathView && (
+                  <th className="px-1 py-1.5 text-left text-[10px] font-medium text-muted-foreground whitespace-nowrap" data-testid="perf-path-col"
+                    title={viewMode === "periods" ? "Price path over the last 12 months (or the custom range); ticks = where 1W / 1M / 3M / 6M start. Click for a period's path."
+                      : viewMode === "seasonality" ? "The average year, quarter by quarter (each quarter's average path, chained). Click a quarter cell for every year's path."
+                      : viewMode === "monthly" ? "The average year, month by month (each month's average path, chained). Click a month cell for every year's path."
+                      : "Average path around the event (−1M … +3M, day 0 marked). Click for every event's path."}>Path</th>
+                )}
                 {colHeader("name", "Name", "text-left")}
                 {viewMode === "periods" && (
                   <>
@@ -1916,9 +1972,11 @@ export default function PerfFamily() {
                   </tr>
                 );
                 const row = item.row;
+                const sp: Spark | null | undefined = sparks.get(row.ticker);
+                const pathKeys = viewMode === "periods" ? [...PERIOD_COLUMNS, ...(customStart && customEnd ? ["custom"] : [])] : viewMode === "seasonality" ? QUARTER_COLUMNS : viewMode === "monthly" ? MONTHLY_LABELS : ["events"];
                 return (
+                <Fragment key={row.ticker}>
                 <tr
-                  key={row.ticker}
                   className={`border-b border-border/50 hover:bg-accent/50 transition-colors ${idx % 2 === 0 ? "" : "bg-muted/20"}`}
                   data-testid={`perf-row-${row.ticker}`}
                 >
@@ -1930,6 +1988,23 @@ export default function PerfFamily() {
                       return <OpenInChartsButton ticker={sym} label={comp?.label} source="Event Lab · Performance" testId={`perf-open-charts-${row.ticker}`} className="ml-1.5" />;
                     })()}
                   </td>
+                  {showPaths && pathView && (
+                    <td className="px-1 py-1">
+                      {sp === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" />
+                        : sp === null ? <span className="inline-block w-[84px] text-[9px] text-muted-foreground">—</span>
+                        : sp.kind === "periods" ? <Sparkline values={sp.data.path} marks={sp.data.ticks.map((t) => ({ frac: t.frac, label: t.key }))} onClick={() => openPath(row.ticker, defaultPathKey())} testId={`perf-spark-${row.ticker}`}
+                            title={`12M ${sp.data.finals["12M"] != null ? sp.data.finals["12M"]!.toFixed(1) + "%" : "—"} · ticks: 6M · 3M · 1M · 1W starts`} />
+                        : sp.kind === "calendar" ? (() => {
+                            const cur = viewMode === "seasonality" ? Math.floor(new Date().getMonth() / 3) : new Date().getMonth();
+                            const seg = sp.data.segments[cur];
+                            return <Sparkline values={sp.data.path} highlight={seg ? [seg.from, seg.to] : undefined} marks={sp.data.segments.slice(1).map((g) => ({ frac: g.from, label: g.key }))}
+                              labelAt={(i) => { const f = i / Math.max(1, sp.data.path.length - 1); return sp.data.segments.find((g) => f >= g.from && f <= g.to)?.key ?? ""; }}
+                              onClick={() => openPath(row.ticker, defaultPathKey())} testId={`perf-spark-${row.ticker}`} title="Average year (chained average paths); the shaded span is now" />;
+                          })()
+                        : <Sparkline values={sp.mean} zeroFrac={sp.zero} labelAt={(i) => { const d = Math.round((i / (sp.mean.length - 1)) * 84) - 21; return `${d >= 0 ? "+" : ""}${d}d`; }}
+                            onClick={() => openPath(row.ticker, "events")} testId={`perf-spark-${row.ticker}`} title={`Average path around ${sp.n} events (−1M … +3M); amber = event day`} />}
+                    </td>
+                  )}
                   <td className="px-2 py-1.5 text-xs text-muted-foreground max-w-[200px] truncate" title={row.name}>{row.name}</td>
                   {viewMode === "periods" && (
                     <>
@@ -1937,12 +2012,12 @@ export default function PerfFamily() {
                         {row.lastClose !== null ? `$${row.lastClose.toFixed(2)}` : "-"}
                       </td>
                       {PERIOD_COLUMNS.map((col) => (
-                        <td key={col} className="px-2 py-1.5 text-right">
+                        <td key={col} className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, col)} data-testid={`perf-cell-${row.ticker}-${col}`}>
                           <ReturnCell value={periodStat === "end" ? row[col] : row[`${col}${periodStat === "max" ? "Max" : "Min"}`] ?? null} />
                         </td>
                       ))}
                       {customStart && customEnd && (
-                        <td className="px-2 py-1.5 text-right">
+                        <td className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, "custom")}>
                           <ReturnCell value={periodStat === "end" ? row.custom : row[`custom${periodStat === "max" ? "Max" : "Min"}`] ?? null} />
                         </td>
                       )}
@@ -1954,7 +2029,7 @@ export default function PerfFamily() {
                         {row.lastClose !== null ? `$${row.lastClose.toFixed(2)}` : "-"}
                       </td>
                       {QUARTER_COLUMNS.map((col) => (
-                        <td key={col} className="px-2 py-1.5 text-right">
+                        <td key={col} className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, col)} data-testid={`perf-cell-${row.ticker}-${col}`}>
                           <HeatCell value={row[col]} />
                         </td>
                       ))}
@@ -1963,7 +2038,7 @@ export default function PerfFamily() {
                   {viewMode === "monthly" && (
                     <>
                       {MONTHLY_LABELS.map((col: string, mi: number) => (
-                        <td key={col} className={`px-2 py-1.5 text-right ${mi === new Date().getMonth() ? "bg-primary/5" : ""}`}>
+                        <td key={col} className={`px-2 py-1.5 text-right cursor-pointer ${mi === new Date().getMonth() ? "bg-primary/5" : ""}`} onClick={() => openPath(row.ticker, col)} data-testid={`perf-cell-${row.ticker}-${col}`}>
                           {monthlyStat === "win" || monthlyStat === "hit" ? (
                             <WinRateCell value={row[`${col}${monthlyStat === "win" ? "Win" : "Hit"}`] ?? null} />
                           ) : (
@@ -1995,7 +2070,7 @@ export default function PerfFamily() {
                       {EVENT_WINDOWS_POST.map((w: number) => {
                         const val = row[eventStat]?.[w] ?? null;
                         return (
-                          <td key={w} className="px-2 py-1.5 text-right">
+                          <td key={w} className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, "events")} data-testid={`perf-cell-${row.ticker}-${w}`}>
                             {eventStat === "winRate" ? <ReturnCell value={val} suffix="%" /> : <HeatCell value={val} />}
                           </td>
                         );
@@ -2003,6 +2078,26 @@ export default function PerfFamily() {
                     </>
                   )}
                 </tr>
+                {pathOpen && pathOpen.ticker === row.ticker && pathView && (
+                  <tr className="border-b border-border" data-testid={`perf-path-row-${row.ticker}`}>
+                    <td colSpan={99} className="p-0">
+                      <PathPanel
+                        ticker={row.ticker}
+                        name={row.name}
+                        title={viewMode === "periods" ? (pathOpen.key === "custom" ? "Custom range" : `Last ${pathOpen.key}`) : viewMode === "events" ? `Around ${String(eventType).replace("_", "-")}` : pathOpen.key}
+                        subtitle={viewMode === "periods" ? "daily path, highest / lowest close marked" : viewMode === "events" ? "−1M … +3M trading days, rebased at the event close" : "every year's path through it"}
+                        queryKey={["/perf-path", viewMode, row.ticker, pathOpen.key, customStart, customEnd, eventType, row.isBasket || row.isPair ? "c" : row.priceOnly ? "y" : "w"]}
+                        load={() => pathDetailFor(pathView, row, pathOpen.key, pathOpts)}
+                        keys={viewMode === "events" ? undefined : pathKeys}
+                        activeKey={pathOpen.key}
+                        onKey={(k) => setPathOpen({ ticker: row.ticker, key: k })}
+                        onClose={() => setPathOpen(null)}
+                        tableNote={viewMode === "events" ? "Post-event points equal the table's +1D … +3M averages. A pre-event point is the move from the event back to that day; the table's −1D … −1M columns show the same move the other way round (past → event)." : viewMode === "periods" ? "The line ends on this period's table value; the Max / Min stats are the marked highest / lowest closes." : "The bold average ends exactly on this cell's table value."}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
                 );
               })}
               <SpacerRow height={w.padBottom} colSpan={99} />

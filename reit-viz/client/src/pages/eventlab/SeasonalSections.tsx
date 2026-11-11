@@ -9,6 +9,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
+import { Sparkline } from "@/components/perf/Sparkline";
+import { useSeasonalSparks, type BarsByName } from "@/lib/perfPathsData";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -302,8 +304,12 @@ export function compositeChartSymbol(
 }
 
 export function WindowsSection({
-  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths, basketIdByName,
+  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths, basketIdByName, showPaths = false, barsByName,
 }: {
+  /** Path sparkline column (docs/perf-path-charts-plan.md): each window's average path. */
+  showPaths?: boolean;
+  /** Composite bars (baskets / pairs) for their sparklines. */
+  barsByName?: BarsByName;
   /** Basket name → id, so basket rows can open as `BASKET:<id>` on Charts. */
   basketIdByName?: ReadonlyMap<string, string>;
   /** In-window path loader (PerfFamily loadSeasonalPaths: composites from bars, names from the server). */
@@ -416,7 +422,27 @@ export function WindowsSection({
   const tf = (k: string) => <ColumnFilterButton cf={cfTicker} columnKey={k} rows={tickerPool} />;
   const wf = (k: string) => <ColumnFilterButton cf={cfWin} columnKey={k} rows={pool} />;
 
-  const windowCells = (w: SeasonalWindow, isOpen = false) => (
+  // Average-path sparklines for the rendered windows.
+  const sparkItems = useMemo(() => {
+    if (!showPaths) return [];
+    const list = layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems.slice(0, FLAT_RENDER_CAP);
+    return list.slice(0, 600).map(({ row, w }) => ({ key: `${row.ticker}|${w.startMMDD}|${w.calendarDays}`, row: row as any, startMMDD: w.startMMDD, days: w.calendarDays ?? 30 }));
+  }, [showPaths, layout, tickerGroups, flatItems]);
+  const sparks = useSeasonalSparks(sparkItems, barsByName, showPaths);
+  const sparkCell = (row: SeasonalPatternRow, w: SeasonalWindow) => {
+    if (!showPaths) return null;
+    const v = sparks.get(`${row.ticker}|${w.startMMDD}|${w.calendarDays}`);
+    const days = w.calendarDays ?? 30;
+    return (
+      <td className="px-1 py-1">
+        {v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" />
+          : v === null ? <span className="text-[9px] text-muted-foreground">—</span>
+          : <Sparkline values={v} invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.length - 1)) * days)}`} testId={`seasonal-${side}-spark-${row.ticker}`} title="Average path through the window across finished years (ends on Avg)" />}
+      </td>
+    );
+  };
+
+  const windowCells = (w: SeasonalWindow, isOpen = false, row?: SeasonalPatternRow) => (
     <>
       <td className="px-1.5 py-1 text-xs whitespace-nowrap">
         <span className="text-muted-foreground mr-1 text-[9px]">{isOpen ? "▾" : "▸"}</span>
@@ -436,6 +462,7 @@ export function WindowsSection({
           </span>
         )}
       </td>
+      {row && sparkCell(row, w)}
       <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.calendarDays ?? "—"}</td>
       <td className="px-1.5 py-1 text-right"><HeatCell value={w.avgReturn} /></td>
       <td className="px-1.5 py-1 text-right"><HeatCell value={w.medianReturn} /></td>
@@ -452,7 +479,7 @@ export function WindowsSection({
     const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
     return (
       <tr className="border-b border-border/40">
-        <td colSpan={10} className="p-0">
+        <td colSpan={11} className="p-0">
           <SeasonalPathPanel
             ticker={row.ticker}
             name={row.name}
@@ -535,6 +562,7 @@ export function WindowsSection({
                 {th("name", "Name", "left", tf("name"))}
                 {th("yrs", "Yrs", "right", tf("yearsOfData"), "Sort by years of price history")}
                 {th("window", "Window", "left", wf("window"), "Sort by start date · filter by window text or start month")}
+                {showPaths && <th className="px-1 py-1 text-[10px] font-medium text-muted-foreground text-left" title="Average path through the window across finished years; its end = Avg. Click the row for the full chart." data-testid={`seasonal-${side}-path-col`}>Path</th>}
                 {th("days", "Days", "right", wf("days"), "Sort by window length (calendar days)")}
                 {th("avg", "Avg", "right", wf("avg"), "Average return over the window")}
                 {th("med", "Med", "right", wf("med"), "Median return over the window")}
@@ -569,7 +597,7 @@ export function WindowsSection({
                                   <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground align-top" rowSpan={ws.length}>{row.yearsOfData}</td>
                                 </>
                               )}
-                              {windowCells(w, isOpen)}
+                              {windowCells(w, isOpen, row)}
                             </tr>
                           );
                         })}
@@ -591,7 +619,7 @@ export function WindowsSection({
                           {tickerCell(row, undefined, i)}
                           <td className="px-2 py-1 text-xs text-muted-foreground truncate max-w-[180px]" title={row.name}>{row.name}</td>
                           <td className="px-2 py-1 text-right font-mono text-xs text-muted-foreground">{row.yearsOfData}</td>
-                          {windowCells(w, isOpen)}
+                          {windowCells(w, isOpen, row)}
                         </tr>
                         {isOpen && pathRow(row, w)}
                       </Fragment>

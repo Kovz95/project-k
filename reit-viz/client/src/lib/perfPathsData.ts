@@ -1,0 +1,143 @@
+// Path charts for Event Lab › Performance — data side (docs/perf-path-charts-plan.md P1).
+//
+// Every path is built in the browser from the same closes the tables price
+// with (shared/perfPaths reproduces the table rules, golden-tested):
+//   workbook names  → closes on the global date axis (getDates + the ticker's close map),
+//   price-only names → their Yahoo closes on their own calendar (as the group route does),
+//   baskets / pairs  → their composite bars (already loaded for the composite rows).
+import { useEffect, useRef, useState } from "react";
+import { getDates, getCloseIndexMap, getMetricSeries, getEventDatesFor, type EventType } from "@/lib/dataService";
+import {
+  periodsSpark, quarterSpark, monthSpark, eventDetail, seasonalSpark, periodDetail, quarterDetail, monthDetail, resample,
+  type PeriodsSpark, type CalendarSpark, type PathSet,
+} from "@shared/perfPaths";
+
+export interface PathSource { dates: string[]; c: Float64Array }
+export interface PathRowLike { ticker: string; isBasket?: boolean; isPair?: boolean; priceOnly?: boolean }
+export type BarsByName = Record<string, Array<{ date: string; close: number }>> | undefined;
+
+const srcCache = new Map<string, Promise<PathSource | null>>();
+function fromBars(bars: Array<{ date: string; close: number }>): PathSource {
+  return { dates: bars.map((b) => b.date), c: Float64Array.from(bars, (b) => (b.close > 0 ? b.close : NaN)) };
+}
+/** The closes a row's table cells were priced from. */
+export function pathSource(row: PathRowLike, barsByName?: BarsByName): Promise<PathSource | null> {
+  if (row.isBasket || row.isPair) {
+    const bars = barsByName?.[row.ticker];
+    return Promise.resolve(bars && bars.length > 2 ? fromBars(bars) : null);
+  }
+  const key = `${row.priceOnly ? "y" : "w"}|${row.ticker.toUpperCase()}`;
+  let p = srcCache.get(key);
+  if (!p) {
+    p = (async () => {
+      if (row.priceOnly) {
+        const pts = await getMetricSeries(row.ticker, "close");
+        const bars = pts.filter((q) => Number.isFinite(q.value) && q.value > 0).map((q) => ({ date: q.time.slice(0, 10), close: q.value }));
+        return bars.length > 2 ? fromBars(bars) : null;
+      }
+      const [dates, map] = await Promise.all([getDates(), getCloseIndexMap(row.ticker)]);
+      if (!map.size) return null;
+      const c = new Float64Array(dates.length).fill(NaN);
+      for (const [i, v] of map) if (i < dates.length && Number.isFinite(v) && v !== 0) c[i] = v;
+      return { dates, c };
+    })().catch(() => null);
+    srcCache.set(key, p);
+  }
+  return p;
+}
+
+export type PerfPathView = "periods" | "seasonality" | "monthly" | "events";
+export type Spark =
+  | { kind: "periods"; data: PeriodsSpark }
+  | { kind: "calendar"; data: CalendarSpark }
+  | { kind: "events"; mean: number[]; zero: number; n: number };
+
+export interface SparkOpts { customStart?: string; customEnd?: string; eventType?: EventType; barsByName?: BarsByName }
+
+async function sparkFor(view: PerfPathView, row: PathRowLike, o: SparkOpts): Promise<Spark | null> {
+  const src = await pathSource(row, o.barsByName);
+  if (!src) return null;
+  if (view === "periods") {
+    const d = periodsSpark(src.dates, src.c, 64, o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined);
+    return d ? { kind: "periods", data: d } : null;
+  }
+  if (view === "seasonality") return { kind: "calendar", data: quarterSpark(src.dates, src.c) };
+  if (view === "monthly") return { kind: "calendar", data: monthSpark(src.dates, src.c) };
+  if (!o.eventType) return null;
+  const evDates = await getEventDatesFor((row.isPair ? row.ticker.split("/")[0] : row.ticker), o.eventType);
+  const d = eventDetail(src.dates, src.c, evDates);
+  if (!d) return null;
+  // 85 bars → 43 points (day 0 stays a point: index 21 → 21 · 42 / 84 = 10.5 → kept as the zero marker fraction).
+  return { kind: "events", mean: resample(d.mean.map((v) => (Number.isFinite(v) ? v : 0)), 43), zero: d.zeroIndex! / (d.mean.length - 1), n: d.instances.length };
+}
+
+const yieldMain = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** Sparklines for the rows on screen, computed progressively (cached per row + settings). */
+export function usePerfSparks(view: string, rows: PathRowLike[], o: SparkOpts, enabled: boolean): Map<string, Spark | null> {
+  const cache = useRef(new Map<string, Spark | null>());
+  const [, bump] = useState(0);
+  const v = (["periods", "seasonality", "monthly", "events"] as const).includes(view as PerfPathView) ? (view as PerfPathView) : null;
+  const optKey = `${v}|${o.customStart ?? ""}|${o.customEnd ?? ""}|${o.eventType ?? ""}`;
+  const tickKey = rows.map((r) => r.ticker).join(",");
+  useEffect(() => {
+    if (!enabled || !v) return;
+    let cancelled = false;
+    void (async () => {
+      let since = 0;
+      for (const row of rows) {
+        if (cancelled) return;
+        const key = `${optKey}|${row.ticker}`;
+        if (cache.current.has(key)) continue;
+        cache.current.set(key, await sparkFor(v, row, o).catch(() => null));
+        if (++since % 12 === 0) { bump((n) => n + 1); await yieldMain(); }
+      }
+      if (!cancelled) bump((n) => n + 1);
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, optKey, tickKey, o.barsByName]);
+  // Re-read every render (the bump above drives it).
+  const m = new Map<string, Spark | null>();
+  for (const r of rows) { const s = cache.current.get(`${optKey}|${r.ticker}`); if (s !== undefined) m.set(r.ticker, s); }
+  return m;
+}
+
+/** The detail PathSet for one cell (key = "1M" / "Q2" / "Mar" / "events"). */
+export async function pathDetailFor(view: PerfPathView, row: PathRowLike, key: string, o: SparkOpts): Promise<PathSet | null> {
+  const src = await pathSource(row, o.barsByName);
+  if (!src) return null;
+  if (view === "periods") return periodDetail(src.dates, src.c, key, o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined);
+  if (view === "seasonality") return quarterDetail(src.dates, src.c, +key.replace("Q", ""));
+  if (view === "monthly") return monthDetail(src.dates, src.c, MONTH_INDEX[key] ?? 1);
+  if (!o.eventType) return null;
+  return eventDetail(src.dates, src.c, await getEventDatesFor(row.isPair ? row.ticker.split("/")[0] : row.ticker, o.eventType));
+}
+const MONTH_INDEX: Record<string, number> = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+
+/** Average-path sparklines for seasonal windows (Seasonal Patterns / Upcoming / Seasonal Rank rows). */
+export function useSeasonalSparks(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true): Map<string, number[] | null> {
+  const cache = useRef(new Map<string, number[] | null>());
+  const [, bump] = useState(0);
+  const sig = items.map((i) => i.key).join(",");
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void (async () => {
+      let since = 0;
+      for (const it of items) {
+        if (cancelled) return;
+        if (cache.current.has(it.key)) continue;
+        const src = await pathSource(it.row, barsByName);
+        cache.current.set(it.key, src ? seasonalSpark(src.dates, src.c, it.startMMDD, it.days) : null);
+        if (++since % 10 === 0) { bump((n) => n + 1); await yieldMain(); }
+      }
+      if (!cancelled) bump((n) => n + 1);
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, enabled, barsByName]);
+  const m = new Map<string, number[] | null>();
+  for (const it of items) { const s = cache.current.get(it.key); if (s !== undefined) m.set(it.key, s); }
+  return m;
+}

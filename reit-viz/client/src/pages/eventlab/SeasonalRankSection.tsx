@@ -20,6 +20,8 @@ import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { seasonalBars } from "@/lib/seasonalRankSeries";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
+import { Sparkline } from "@/components/perf/Sparkline";
+import { useSeasonalSparks, type BarsByName } from "@/lib/perfPathsData";
 import { checkWindowRelevance, seasonalStrength, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
 import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
@@ -98,6 +100,9 @@ interface SectionProps {
   pageRankBy: SeasonalRankBy;
   scanBusy?: boolean;
   loadPaths?: (row: SeasonalPatternRow, w: SeasonalWindow) => Promise<SeasonalPaths>;
+  /** Path sparklines (docs/perf-path-charts-plan.md) + composite bars for them. */
+  showPaths?: boolean;
+  barsByName?: BarsByName;
   cfg: SeasonalRankCfg;
   setCfg: (p: Partial<SeasonalRankCfg>) => void;
 }
@@ -132,7 +137,7 @@ interface WinPick { row: SeasonalPatternRow; w: SeasonalWindow; strength: number
 
 const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "Win %" };
 
-function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, cfg, setCfg }: SectionProps) {
+function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg }: SectionProps) {
   const rankBy: SeasonalRankBy = cfg.wRankBy === "page" ? pageRankBy : cfg.wRankBy;
   const today = useMemo(() => new Date(), []);
   const picks = useMemo(() => {
@@ -155,6 +160,8 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, cfg, setCfg 
     return out;
   }, [windowRows, rankBy, cfg.timing, cfg.soonDays, today]);
 
+  const sparkItems = useMemo(() => (showPaths ? (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].slice(0, 200).map((p) => ({ key: `${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`, row: p.row as any, startMMDD: p.w.startMMDD, days: p.w.calendarDays ?? 30 }))) : []), [showPaths, picks]);
+  const sparks = useSeasonalSparks(sparkItems, barsByName, showPaths);
   const [open, setOpen] = useState<string | null>(null);
   const timingLabel = cfg.timing === "any" ? "" : cfg.timing === "live" ? " · live" : ` · ≤${cfg.soonDays}d`;
   const toWeeklyRanks = () => {
@@ -181,7 +188,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, cfg, setCfg 
         <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length})</span></div>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground border-b border-border"><tr>
-            <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-left">Best window</th><th className="px-1.5 text-left">When</th>
+            <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-left">Best window</th>{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}<th className="px-1.5 text-left">When</th>
             <th className="px-1.5 text-right">Avg</th><th className="px-1.5 text-right">Med</th><th className="px-1.5 text-right" title="Side-aware: % of years on the window's side">Win</th><th className="px-1.5 text-right">t</th><th className="px-1.5 text-right">N</th>
             <th className="px-1.5 text-right" title="Live window: return from its start to the last close">Now</th><th className="px-1.5 text-right" title="Qualifying windows this stock has on this side">#W</th><th />
           </tr></thead>
@@ -195,6 +202,11 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, cfg, setCfg 
                     <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{i + 1}</td>
                     <td className="px-1.5 font-mono font-medium" title={p.row.name}>{p.row.ticker}</td>
                     <td className="px-1.5 whitespace-nowrap">{p.w.startLabel} → {p.w.endLabel} <span className="text-muted-foreground">({p.w.calendarDays ?? "?"}d)</span></td>
+                    {showPaths && (() => {
+                      const v = sparks.get(`${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`);
+                      const dd = p.w.calendarDays ?? 30;
+                      return <td className="px-1">{v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" /> : v === null ? <span className="text-[9px] text-muted-foreground">—</span> : <Sparkline values={v} invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.length - 1)) * dd)}`} testId={`srk-w-spark-${side}-${p.row.ticker}`} />}</td>;
+                    })()}
                     <td className="px-1.5 whitespace-nowrap">{p.status?.live ? <span className={bull ? "text-emerald-400" : "text-rose-400"}>live · {p.status.endsIn}d left</span> : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : <span className="text-muted-foreground">—</span>}</td>
                     <td className={`px-1.5 text-right font-mono ${tone(p.w.avgReturn)}`}>{pct(p.w.avgReturn, 1)}</td>
                     <td className="px-1.5 text-right font-mono">{pct(p.w.medianReturn ?? null, 1)}</td>
@@ -206,7 +218,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, cfg, setCfg 
                     <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} /></td>
                   </tr>
                   {isOpen && loadPaths && (
-                    <tr className="border-b border-border"><td colSpan={12} className="px-2 py-2 bg-card/30">
+                    <tr className="border-b border-border"><td colSpan={13} className="px-2 py-2 bg-card/30">
                       <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} onClose={() => setOpen(null)} />
                     </td></tr>
                   )}
