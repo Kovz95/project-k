@@ -409,3 +409,24 @@ Roughly in order of value for effort.
 6. **Start with all indicators, or a core set?** Recommended: ship the tab with about 15 common ones
    (RSI, MACD, MA distance, Bollinger %B, ATR, Stochastic, ADX, ROC, z-score, drawdown, and so on), then
    widen. Value comes sooner, and the matching rules get tested first.
+
+## Rank the group (2026-11-11)
+
+The user asked for an analog-based ranking: which names' current setups have historically been followed by the best returns.
+- **Section:** Analogs › **Rank the group** (`components/AnalogRank.tsx`, kernel `lib/analogRank.ts`, loader
+  `lib/analogRankLoad.ts`, worker tasks `rank` / `rankValidate`).
+- **How names are matched:** every name in a group scope gets the page's conditions matched around **its own**
+  readings today. That's the difference from Across peers, which reuses the anchor's fixed bands.
+- **Engine:** each row runs through `runAnalogs` (luck trials off). Rows equal the single-stock study on that name
+  (golden test), and prices load the study's way (`fetchTickerOHLCV`; Yahoo bars only for non-workbook names).
+- **Ranking:** by edge vs normal (default), median, mean, hit or t at the page's horizon, with a min-matches filter.
+  Name → open its study; Weekly Ranks / wall / CSV.
+- **Left out:** macro / workbook-metric conditions (each name would need its own feed).
+
+**Validate.** At each month-end, the ranking is rebuilt from bars up to that date only (golden test: later prices
+never change an earlier score) and tested with `runRankValidate`, next to a drift control (each name's ordinary-day
+mean up to the date).
+- **Golden test** (`scripts/test-analog-rank.ts`): a planted post-drop bounce is found at IC t 6.6 vs drift t 0.07,
+  and random walks show t 0.8.
+- **Local (ADC's subindustry, 15 names, RSI + % from MA, 3M, 33 month-ends):** analog score IC t 0.26 (no edge),
+  drift t 1.68.

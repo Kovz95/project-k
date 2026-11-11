@@ -4,12 +4,33 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["analogs", "setups"],
-  name: "Analogs", prefix: "analogs", files: ["client/src/pages/Analogs.tsx", "client/src/components/AnalogPeers.tsx", "client/src/components/AnalogRegime.tsx"],
+  name: "Analogs", prefix: "analogs", files: ["client/src/pages/Analogs.tsx", "client/src/components/AnalogPeers.tsx", "client/src/components/AnalogRegime.tsx", "client/src/components/AnalogRank.tsx"],
   // The stock picker and saved setups carry their own shared hints.
   exempt: ["analogs-ticker"],
 };
 
 export const ANALOGS_HINTS: HintCatalog = {
+  // ── Rank the group (lib/analogRank) ──
+  "analogs-rank-own": { does: "Rank the anchor stock's own subindustry." },
+  "analogs-rank-by": {
+    does: "What orders the list, at the horizon picked above: edge vs normal (mean after its matches minus its every-day mean), median or mean after, hit rate, or the t-stat.",
+    read: "Edge vs normal is the default: it asks whether looking like this today has meant a better-than-usual stretch for THIS stock, not just a stock that always goes up.",
+  },
+  "analogs-rank-min": { does: "Names with fewer finished past matches than this at the horizon are listed at the bottom, unranked." },
+  "analogs-rank-run": {
+    does: "Run the page's conditions on every name in the group, each matched around its own readings today, and rank them by what followed.",
+    note: "Macro and workbook-metric conditions are left out here; each name would need its own feed.",
+  },
+  "analogs-rank-cancel": { does: "Stop the run." },
+  "analogs-rank-study": { does: "Open this name's full analog study at the top of the page." },
+  "analogs-rank-weekly": { does: "Send the ranked names (best first) to Weekly Ranks as a new list." },
+  "analogs-rank-wall": { does: "Make a chart wall of the 12 best-ranked names." },
+  "analogs-rank-csv": { does: "Download the table, unranked names included." },
+  "analogs-rank-val-years": { does: "How many years of month-end rebalances the walk-forward covers." },
+  "analogs-rank-val-run": {
+    does: "Rebuild the ranking at each past month-end from the prices up to that date, and measure it against the next horizon's returns (IC, t, top-minus-bottom fifth).",
+    read: "The drift row ranks by each name's ordinary-day return instead; if the analog score doesn't beat it, the analogs add nothing over momentum.",
+  },
   "analogs-regime-series": {
     does: "Pick a macro series to split the results, and any peer run, into two regimes, or Off. Each regime is judged against ordinary days in that same regime.",
   },

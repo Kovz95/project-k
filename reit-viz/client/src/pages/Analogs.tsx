@@ -12,6 +12,7 @@ import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { AnalogPeers } from "@/components/AnalogPeers";
+import { AnalogRank } from "@/components/AnalogRank";
 import { AnalogRegimeControls, AnalogRegimeTable, DEFAULT_REGIME, loadRegime, type RegimeConfig } from "@/components/AnalogRegime";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
@@ -59,6 +60,8 @@ interface Config {
   pairB?: string;
   conditions: AnalogCondition[];
   peerScope?: unknown;
+  /** Analogs › Rank the group scope. */
+  rankScope?: unknown;
   regime?: RegimeConfig;
 }
 
@@ -480,6 +483,13 @@ export default function Analogs() {
         extra={extra} horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
         regime={regime} regimeName={regimeName} barTimes={barTimes}
       />}
+      {!pairB && (
+        <AnalogRank
+          ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} freq={cfg.freq} asOf={cfg.asOf}
+          horizons={horizons} hPick={hPick} savedScope={cfg.rankScope} onScopeChange={(s) => patch({ rankScope: s })}
+          onStudy={(t) => { patch({ ticker: t }); window.scrollTo?.({ top: 0 }); document.querySelector('[data-testid="analogs-page"]')?.scrollTo({ top: 0, behavior: "smooth" }); }}
+        />
+      )}
 
       {running && <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="analogs-running"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Finding past matches and testing them…</div>}
       {!running && !current && <div className="text-xs text-muted-foreground" data-testid="analogs-idle">{result ? "Settings changed. Press Run for new results." : "Press Run to find past matches."}</div>}

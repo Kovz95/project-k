@@ -10,6 +10,7 @@ import { analyzeName, makeShifts, poolRegime, summarizePool, type NameResult } f
 import { loadBars } from "@/lib/yahooBars";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import type { OhlcBar } from "@/lib/indicators";
+import { rankName, validateAnalogRank, type AnalogRankRow, type RankName } from "@/lib/analogRank";
 
 async function runPool(msg: any) {
   const { ids, bands, horizons, gap, trials, freq, asOf, origin, regime } = msg;
@@ -38,11 +39,26 @@ async function runPool(msg: any) {
   return summarizePool(results, [...report.missing.map((m) => labels.get(m) ?? m), ...short], horizons, split);
 }
 
+/** Analogs › Rank the group: each name on its own readings (bars loaded on the
+ *  main thread by lib/analogRankLoad, the study's loader). */
+function runRank(msg: any) {
+  const names = msg.names as RankName[];
+  const rows: AnalogRankRow[] = []; const short: string[] = [...(msg.missing ?? [])];
+  names.forEach((n, i) => { const r = rankName(n, msg.conditions, msg.horizons, msg.gap ?? 3); if (r) rows.push(r); else short.push(n.label); (self as any).postMessage({ type: "progress", done: i + 1, total: names.length }); });
+  return { rows, short };
+}
+function runRankValidate_(msg: any) {
+  return validateAnalogRank(msg.names as RankName[], msg.conditions, msg.cfg, (done, total) => (self as any).postMessage({ type: "progress", done, total }));
+}
+
 self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg) return;
   try {
-    const result = msg.type === "pool" ? await runPool(msg) : msg.type === "read" ? readToday(msg.bars, msg.conditions, msg.extra) : runAnalogs(msg.payload);
+    const result = msg.type === "pool" ? await runPool(msg)
+      : msg.type === "rank" ? runRank(msg)
+      : msg.type === "rankValidate" ? runRankValidate_(msg)
+      : msg.type === "read" ? readToday(msg.bars, msg.conditions, msg.extra) : runAnalogs(msg.payload);
     (self as any).postMessage({ type: "result", result });
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
