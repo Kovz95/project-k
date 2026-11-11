@@ -93,6 +93,7 @@ import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
 import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
 import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
 import { nextIid } from "@/lib/indicatorInstances";
+import { requestOverlaySource } from "@/lib/indicatorLines";
 import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
 import {
@@ -3321,6 +3322,14 @@ export default function ChartArea({
                   onDeleteFractalAll={handleDeleteFractalAll}
                   onCloseSubIndicator={(type) => handleCloseSubIndicator(pane.id, type)}
                   onToggleHideSubIndicator={(type) => handleToggleSubChartHidden(pane.id, type)}
+                  onRequestOverlay={(source) => {
+                    // "Apply indicator to this…": open the Indicators panel on
+                    // this pane with the overlay form preset to that sub-pane.
+                    requestOverlaySource(source);
+                    setIndicatorPaneId(pane.id);
+                    setShowIndicators(true);
+                    setShowCorrelation(false); setShowQuickAnalyze(false); setShowAttribution(false);
+                  }}
                   onSubTransformChange={(type, s) =>
                     setIndicatorsMap((prev) => ({
                       ...prev,

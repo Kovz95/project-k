@@ -124,6 +124,28 @@ export function pickSourceLine(
   return { data: src.first, label: src.lines[0]?.label };
 }
 
+// ── "Apply indicator to this…" handoff ─────────────────────────────────────
+// A sub-pane header asks the Indicators panel to open its overlay form with
+// this pane preselected as the source. The panel may not be mounted yet (the
+// host opens it in the same click), so the request is parked here AND
+// announced; IndicatorOverlays consumes it on mount or on the event.
+
+export const OVERLAY_SOURCE_EVENT = "reit-viz:overlay-source-request";
+export type OverlaySourceRequest = { source: string; at: number };
+let pendingRequest: OverlaySourceRequest | null = null;
+
+export function requestOverlaySource(source: string): void {
+  pendingRequest = { source, at: Date.now() };
+  try { window.dispatchEvent(new CustomEvent(OVERLAY_SOURCE_EVENT, { detail: pendingRequest })); } catch { /* SSR */ }
+}
+
+/** Take a parked request (stale after 10 s — a later panel open ignores it). */
+export function takeOverlaySourceRequest(): OverlaySourceRequest | null {
+  const r = pendingRequest;
+  pendingRequest = null;
+  return r && Date.now() - r.at < 10_000 ? r : null;
+}
+
 /** Change signature for the publish de-dupe (stops re-render ping-pong). */
 export function publishedSig(p: PublishedSource): string {
   const one = (d: LineData) =>

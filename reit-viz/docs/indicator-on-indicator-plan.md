@@ -4,8 +4,11 @@
 Examples: RSI on ADX, HARSI on ADX, Z-score on CCI, MACD on +DI, RSI on a
 Z-score of ADX.
 
-Status: **P0 DONE** 2026-11-11 (lib/indicatorLines.ts; verify-ind-on-ind.mjs
-19/19). Decisions: HARSI on a 1-line input allowed; chaining (P4) included;
+Status: **P0 DONE** 1b305d9, **P1 DONE** 2026-11-11 (lib/indicatorLines.ts;
+verify-ind-on-ind.mjs 32/32 local). P1 shipped: Line dropdown in the overlay
+form, editable line on overlay chips, sub-pane header "Apply indicator" button
+(Charts; walls/MiniChart have no button yet). Per-row "Apply" entries in the
+panel's indicator rows were skipped: the header button covers it. Decisions: HARSI on a 1-line input allowed; chaining (P4) included;
 legacy overlays keep their first line + a "use <main>" chip button; OHLC
 indicators on a 1-line input are tagged, not hidden.
 

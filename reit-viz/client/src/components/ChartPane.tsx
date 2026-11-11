@@ -79,7 +79,7 @@ import { GradientLinePrimitive } from "@/lib/gradientLinePrimitive";
 import { attachQuarterShading } from "@/lib/quarterShading";
 import { applyTransform } from "@/lib/transforms";
 import type { DataTransform } from "@/lib/transforms";
-import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown, LayoutGrid } from "lucide-react";
+import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown, LayoutGrid, Layers } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { MeasurePrimitive } from "@/lib/measurePrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
@@ -842,6 +842,10 @@ interface ChartPaneProps {
    *  ActiveIndicators.subTransforms (see withSubTransform). Omitted = the
    *  toggle still works but isn't saved. */
   onSubTransformChange?: (type: string, s: SubTransformSetting) => void;
+  /** Sub-pane header "Apply indicator to this…": the host opens the
+   *  Indicators panel's overlay form with this sub-pane as the source.
+   *  Omitted = no button. */
+  onRequestOverlay?: (source: string) => void;
   /** Header up/down arrows on a sub-pane: persist the pane's new sub-pane
    *  order (complete base-key list, top first → ActiveIndicators.subPaneOrder). */
   onReorderSubChart?: (order: string[]) => void;
@@ -1080,6 +1084,7 @@ function SubIndicatorChart({
   priceLinesVisible = true,
   isMaximized = false,
   onToggleMaximize,
+  onApplyOverlay,
   onClose,
   onHide,
   onReorder,
@@ -1133,6 +1138,8 @@ function SubIndicatorChart({
   priceLinesVisible?: boolean;
   isMaximized?: boolean;
   onToggleMaximize?: () => void;
+  /** "Apply indicator to this…" header button (non-overlay panes only). */
+  onApplyOverlay?: () => void;
   /** Remove this indicator from the pane (the ✕ button in the header). */
   onClose?: () => void;
   /** Temporarily hide this subplot (state kept — see hiddenSubCharts). */
@@ -2170,6 +2177,16 @@ function SubIndicatorChart({
             </button>
           </>
         )}
+        {onApplyOverlay && (
+          <button
+            className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            onClick={(e) => { e.stopPropagation(); onApplyOverlay(); }}
+            title={`Apply an indicator to ${label} (RSI, Z-score, MA, … computed on this line)`}
+            data-testid={`sub-indicator-${type}-apply`}
+          >
+            <Layers className="w-3 h-3" />
+          </button>
+        )}
         {onToggleMaximize && (
           <button
             className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
@@ -2252,6 +2269,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onCloseSubIndicator,
   onToggleHideSubIndicator,
   onSubTransformChange,
+  onRequestOverlay,
   onReorderSubChart,
   isActive,
   onChartReady,
@@ -6443,6 +6461,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               priceLinesVisible={priceLinesOn}
               isMaximized={isMax}
               onToggleMaximize={() => setMaxSub((cur) => (cur === st ? null : st))}
+              onApplyOverlay={onRequestOverlay && !st.startsWith("ovl:") ? () => onRequestOverlay(st) : undefined}
               onClose={onCloseSubIndicator ? () => {
                 setMaxSub((cur) => (cur === st ? null : cur));
                 onCloseSubIndicator(st);

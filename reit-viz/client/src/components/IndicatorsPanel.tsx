@@ -51,7 +51,10 @@ import {
   type InstanceParamSpec,
   parseSubChartKey,
 } from "@/lib/indicatorInstances";
-import { lineLabel, legacyLineMismatch, primaryLineKey } from "@/lib/indicatorLines";
+import {
+  lineLabel, legacyLineMismatch, primaryLineKey, indicatorOutputs,
+  OVERLAY_SOURCE_EVENT, takeOverlaySourceRequest,
+} from "@/lib/indicatorLines";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useIndicatorColors, type IndicatorColorKey } from "@/lib/indicatorColorsContext";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
@@ -2356,13 +2359,43 @@ export function IndicatorOverlays({
   const [macdSignal, setMacdSignal] = useState(9);
   const [acLag, setAcLag] = useState(1);
 
+  // Which output line of the source to compute on. Multi-line sources only
+  // (ADX: ADX / +DI / −DI); defaults to the main line whenever the source changes.
+  const sourceBase = source ? parseSubChartKey(source).baseId : "";
+  const sourceOutputs = sourceBase ? indicatorOutputs(sourceBase) : [];
+  const [line, setLine] = useState<string | undefined>(() => (sourceBase ? primaryLineKey(sourceBase) : undefined));
+  useEffect(() => { setLine(sourceBase ? primaryLineKey(sourceBase) : undefined); }, [sourceBase]);
+
+  // "Apply indicator to this…" from a sub-pane header: preselect that pane as
+  // the source, open this section and bring it into view.
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+  const onToggleRef = useRef(onToggle);
+  onToggleRef.current = onToggle;
+  useEffect(() => {
+    const apply = (r: { source: string } | null) => {
+      if (!r) return;
+      takeOverlaySourceRequest(); // consumed either way
+      setSource(r.source);
+      if (collapsedRef.current) onToggleRef.current();
+      setTimeout(() => { try { sectionRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }); } catch {} }, 150);
+    };
+    apply(takeOverlaySourceRequest());
+    const onReq = (e: Event) => apply((e as CustomEvent<{ source: string }>).detail);
+    window.addEventListener(OVERLAY_SOURCE_EVENT, onReq);
+    return () => window.removeEventListener(OVERLAY_SOURCE_EVENT, onReq);
+  }, []);
+
   const addOverlay = () => {
     if (!source) return;
+    // Multi-line sources compute on the chosen line (default: the MAIN line —
+    // ADX, not +DI). Single-line sources store none (first series).
+    const chosenLine = sourceOutputs.length > 1 ? (line ?? primaryLineKey(sourceBase)) : primaryLineKey(sourceBase);
     const overlay: IndicatorOverlay = {
       id: `${source}-${type}-${period}-${Date.now()}`,
       source,
-      // Multi-line sources compute on their MAIN line (ADX, not +DI).
-      ...(primaryLineKey(parseSubChartKey(source).baseId) ? { sourceLine: primaryLineKey(parseSubChartKey(source).baseId) } : {}),
+      ...(chosenLine ? { sourceLine: chosenLine } : {}),
       type,
       // Autocorr interprets `period` as the trailing window — nudge tiny
       // MA-style defaults up so window − lag has enough pairs to correlate.
@@ -2383,7 +2416,7 @@ export function IndicatorOverlays({
   };
 
   return (
-    <div className="border-t border-border pt-3">
+    <div className="border-t border-border pt-3" ref={sectionRef} data-testid="indicator-overlays-section">
       <SectionHeader
         title="Indicator Overlays"
         collapsed={collapsed}
@@ -2408,6 +2441,33 @@ export function IndicatorOverlays({
                   {(() => {
                     const base = parseSubChartKey(o.source).baseId;
                     const named = lineLabel(base, o.sourceLine);
+                    const outs = indicatorOutputs(base);
+                    // Named line on a multi-line source: editable in place.
+                    if (named && outs.length > 1 && !o.sourceLine!.includes(":")) {
+                      return (
+                        <Select
+                          value={o.sourceLine}
+                          onValueChange={(v) =>
+                            onChangeIndicators({
+                              ...activeIndicators,
+                              indicatorOverlays: overlays.map((x) => (x.id === o.id ? { ...x, sourceLine: v } : x)),
+                            })
+                          }
+                        >
+                          <Hinted id="shared-ind-ovl-line-edit" hint={indHint("shared-ind-ovl-line-edit", `Now: ${named}.`)}><SelectTrigger
+                            className="h-4 px-1 py-0 gap-0.5 text-[9px] border-input w-auto min-w-0"
+                            data-testid={`ovl-line-${o.id}`}
+                          >
+                            <span>· {named}</span>
+                          </SelectTrigger></Hinted>
+                          <SelectContent>
+                            {outs.map((l) => (
+                              <SelectItem key={l.key} value={l.key} className="text-[10px]">{l.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      );
+                    }
                     if (named) return <span data-testid={`ovl-line-${o.id}`}> · {named}</span>;
                     // Legacy overlay (no sourceLine) on a source whose first
                     // line isn't its main one — say which line it really uses.
@@ -2475,6 +2535,20 @@ export function IndicatorOverlays({
                   ))}
                 </SelectContent>
               </Select>
+              {sourceOutputs.length > 1 && (
+                <Select value={line ?? primaryLineKey(sourceBase)} onValueChange={setLine}>
+                  <Hinted id="shared-ind-ovl-line" hint={indHint("shared-ind-ovl-line", `${sourceLabel(source)} draws ${sourceOutputs.length} lines: ${sourceOutputs.map((l) => l.label).join(", ")}.`)}><SelectTrigger className="h-6 text-[10px]" data-testid="overlay-line-select">
+                    <SelectValue placeholder="Line" />
+                  </SelectTrigger></Hinted>
+                  <SelectContent>
+                    {sourceOutputs.map((l) => (
+                      <SelectItem key={l.key} value={l.key} className="text-[10px]">
+                        Line: {l.label}{l.key === primaryLineKey(sourceBase) ? " (main)" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
               <Select
                 value={type}
                 onValueChange={(t) => {

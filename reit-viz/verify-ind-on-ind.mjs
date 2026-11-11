@@ -56,11 +56,23 @@ const hoverPane = async () => { try { const b = await page.evaluate(() => { cons
 const chartReady = async () => page.evaluate(() => { const m = window.__chartsPanes; if (!m || !m.size) return false; for (const [, c] of m) for (const p of c.panes()) for (const s of p.getSeries()) { try { if (s.data && s.data().length > 100) return true; } catch {} } return false; });
 const subDom = () => page.evaluate(() => [...document.querySelectorAll('[data-testid^="sub-indicator-"]')].map((e) => e.getAttribute('data-testid')).filter((t) => !/-(transform-[a-z]+|resize|up|down|maximize|hide|close|readout)$/.test(t)));
 const search = async (q) => { await setControl('indicator-search', q).catch(() => {}); await settle(500); };
-const pickRadix = async (tid, re) => {
+// A click that lands while a previous Radix popover is still closing doesn't
+// open the next one — retry once.
+const addOverlay = async () => {
+  const before = await page.$$eval('[data-testid^="ovl-lookback-"], [data-testid="indicator-overlays-section"] span.rounded.bg-muted', (e) => e.length).catch(() => 0);
+  for (let i = 0; i < 2; i++) {
+    await settle(500); await hoverPane(); await click('add-overlay-btn'); await settle(2000);
+    const after = await page.$$eval('[data-testid^="ovl-lookback-"], [data-testid="indicator-overlays-section"] span.rounded.bg-muted', (e) => e.length).catch(() => 0);
+    if (after > before) return true;
+  }
+  return false;
+};
+const pickRadix = async (tid, re) => (await pickRadixOnce(tid, re)) ?? (await settle(600), await pickRadixOnce(tid, re));
+const pickRadixOnce = async (tid, re) => {
   await click(tid); await settle(500);
   for (const o of await page.$$('[role="option"]')) {
     const txt = (await o.evaluate((e) => e.textContent || '')).trim();
-    if (re.test(txt)) { const r = await o.boundingBox(); if (r) { await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(400); return txt; } }
+    if (re.test(txt)) { await o.evaluate((e) => e.scrollIntoView({ block: 'center' })); await settle(150); const r = await o.boundingBox(); if (r) { await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(400); return txt; } }
   }
   await page.keyboard.press('Escape'); return null;
 };
@@ -75,11 +87,26 @@ const seriesByTitle = (re) => page.evaluate((src) => {
   return out;
 }, re.source);
 const allTitles = () => page.evaluate(() => { const o = []; for (const c of window.__subCharts ?? []) for (const p of c.panes()) for (const x of p.getSeries()) { try { const t = x.options().title; if (t) o.push(t); } catch {} } return o; });
-// RSI of a series, computed by the app's own engine (in-page module import).
-const rsiOf = (data, period) => page.evaluate(async (d, n) => {
-  const m = await import('/src/lib/indicators.ts');
-  return m.computeRSI(d, n);
-}, data, period);
+// RSI of a series: the app's own engine via in-page module import under the
+// dev server; on prod (bundled, no /src) a verbatim copy of computeRSI.
+function rsiLocal(data, period) {
+  if (data.length < period + 1) return [];
+  const out = []; let g = 0, l = 0;
+  for (let i = 1; i <= period; i++) { const c = data[i].value - data[i - 1].value; if (c > 0) g += c; else l += Math.abs(c); }
+  g /= period; l /= period;
+  out.push({ time: data[period].time, value: l === 0 ? 100 : 100 - 100 / (1 + g / l) });
+  for (let i = period + 1; i < data.length; i++) {
+    const c = data[i].value - data[i - 1].value;
+    g = (g * (period - 1) + (c > 0 ? c : 0)) / period; l = (l * (period - 1) + (c < 0 ? -c : 0)) / period;
+    out.push({ time: data[i].time, value: l === 0 ? 100 : 100 - 100 / (1 + g / l) });
+  }
+  return out;
+}
+const rsiOf = async (data, period) => {
+  try {
+    return await page.evaluate(async (d, n) => (await import('/src/lib/indicators.ts')).computeRSI(d, n), data, period);
+  } catch { return rsiLocal(data, period); }
+};
 const lastDiff = (a, b) => (a.length && b.length ? Math.abs(a[a.length - 1].value - b[b.length - 1].value) : NaN);
 
 // ── boot ──
@@ -90,6 +117,18 @@ await waitUntil(chartReady, 90000, 'charts data');
 await click('toggle-indicators'); await settle(1200);
 
 // ── 1. ADX pane ──
+// Series titles are what this probe reads — force the toolbar Labels toggle
+// to "on" (prod can default to hover/off, which blanks every title).
+const ensureLabelsOn = async () => {
+  for (let i = 0; i < 3; i++) {
+    const m = await page.$eval(sel('toggle-axis-labels'), (e) => e.getAttribute('data-mode')).catch(() => 'on');
+    if (m === 'on') return true;
+    await page.click(sel('toggle-axis-labels')); await settle(700);
+  }
+  return false;
+};
+check(await ensureLabelsOn(), 'toolbar Labels forced on (titles readable)');
+
 phase = 'adx';
 await search('ADX');
 check(await has('toggle-adx'), 'ADX toggle found via search');
@@ -104,7 +143,7 @@ await openSection('Indicator Overlays', 'overlay-type-select');
 await pickRadix('overlay-type-select', /^RSI/i);
 const srcPicked = await pickRadix('overlay-source-select', /ADX/i);
 check(!!srcPicked, 'overlay source "ADX / DMI" selectable', srcPicked || '');
-await hoverPane(); await click('add-overlay-btn'); await settle(2000);
+await addOverlay();
 await tryWait(async () => (await seriesByTitle(/^RSI14 on /)).length > 0, 15000, 'ovl rsi');
 let ovl = (await seriesByTitle(/^RSI14 on /))[0];
 check(!!ovl && /ADX \/ DMI · ADX$/.test(ovl.title), 'RSI overlay pane title names the ADX line', ovl?.title || (await allTitles()).join(' | '));
@@ -117,7 +156,10 @@ if (ovl && adxLine && plusDi) {
   check(dA < 1e-6, 'RSI overlay == RSI(14) of the ADX line', `last ovl=${ovl.data.at(-1)?.value?.toFixed(4)} exp=${expAdx.at(-1)?.value?.toFixed(4)} diff=${dA}`);
   check(dP > 1e-3, 'RSI overlay is NOT RSI of +DI (old bug)', `diff vs +DI=${dP}`);
   check(ovl.data.length === expAdx.length, 'RSI overlay point count matches', `${ovl.data.length} vs ${expAdx.length}`);
-} else check(false, 'ADX/+DI/overlay series found', (await allTitles()).join(' | '));
+} else check(false, 'ADX/+DI/overlay series found', (await allTitles()).join(' | ') + ' · diag ' + JSON.stringify(await page.evaluate(() => {
+  const s = window.__subCharts; if (!s) return 'no __subCharts';
+  return [...s].map((c) => { try { return c.panes().map((p) => p.getSeries().map((x) => { try { return `${x.seriesType()}:${x.options().title}:${x.data().length}`; } catch (e) { return 'err ' + e.message; } })); } catch (e) { return 'chart err ' + e.message; } });
+})).slice(0, 600));
 const chipLine = await page.$$eval('[data-testid^="ovl-line-"]', (els) => els.filter((e) => !e.getAttribute('data-testid').startsWith('ovl-line-fix-')).map((e) => e.textContent.trim()));
 check(chipLine.some((t) => /ADX$/.test(t)), 'overlay chip shows "· ADX"', chipLine.join(','));
 check(!(await page.$('[data-testid^="ovl-line-fix-"]')), 'no legacy fix button on a new overlay');
@@ -126,7 +168,7 @@ check(!(await page.$('[data-testid^="ovl-line-fix-"]')), 'no legacy fix button o
 phase = 'in-pane';
 await pickRadix('overlay-type-select', /^EMA$/);
 await pickRadix('overlay-source-select', /ADX/i);
-await hoverPane(); await click('add-overlay-btn'); await settle(2000);
+await addOverlay();
 const ema = (await seriesByTitle(/^EMA\d+ on /))[0];
 check(!!ema && /ADX \/ DMI · ADX$/.test(ema.title), 'in-pane EMA overlay title names the ADX line', ema?.title || (await allTitles()).join(' | '));
 if (ema && adxLine) {
@@ -151,6 +193,7 @@ log('legacy: stripped', stripped, 'sourceLine field(s) from the serialized works
 if (stripped > 0) {
   await page.reload({ waitUntil: 'networkidle2', timeout: 90000 });
   await waitUntil(chartReady, 90000, 'charts data after reload');
+  await ensureLabelsOn();
   await tryWait(async () => (await seriesByTitle(/^RSI14 on /)).length > 0, 30000, 'ovl rsi after reload');
   await settle(1500);
   log('legacy diag:', JSON.stringify(await page.evaluate(async () => {
@@ -176,6 +219,55 @@ if (stripped > 0) {
   }
 } else check(false, 'found persisted overlay state in localStorage to simulate a legacy overlay');
 
+// ── P1-a. "Apply indicator to this…" header button opens the form preset ──
+phase = 'p1-apply';
+{
+  // Close the panel first so the request is consumed on (re)mount.
+  if (await has('overlay-type-select')) { await click('toggle-indicators').catch(() => {}); await settle(800); }
+  const applyBtn = await page.evaluate(() => [...document.querySelectorAll('[data-testid$="-apply"]')].map((e) => e.getAttribute('data-testid')).find((t) => /^sub-indicator-adx/.test(t)) || null);
+  check(!!applyBtn, 'ADX sub-pane header has an "Apply indicator" button', applyBtn || 'none');
+  const ovlApply = await page.evaluate(() => [...document.querySelectorAll('[data-testid$="-apply"]')].some((e) => /^sub-indicator-ovl:/.test(e.getAttribute('data-testid'))));
+  check(!ovlApply, 'overlay (ovl:) panes have no Apply button (no chaining yet)');
+  if (applyBtn) {
+    await page.click(sel(applyBtn)); await settle(1500);
+    const srcTxt = await page.$eval(sel('overlay-source-select'), (e) => e.textContent.trim()).catch(() => '');
+    check(/ADX/.test(srcTxt), 'form opens with ADX preselected as the source', srcTxt);
+    const lineTxt = await page.$eval(sel('overlay-line-select'), (e) => e.textContent.trim()).catch(() => '');
+    check(/ADX \(main\)/.test(lineTxt), 'Line dropdown shows, defaulting to "ADX (main)"', lineTxt || 'no overlay-line-select');
+    const inView = await page.$eval(sel('indicator-overlays-section'), (e) => { const r = e.getBoundingClientRect(); return r.top < window.innerHeight && r.bottom > 0; }).catch(() => false);
+    check(inView, 'Indicator Overlays section scrolled into view');
+  }
+}
+
+// ── P1-b. pick the +DI line explicitly ──
+phase = 'p1-line';
+{
+  const picked = await pickRadix('overlay-line-select', /\+DI/);
+  check(!!picked, 'Line dropdown lists +DI', picked || '');
+  const tp = await pickRadix('overlay-type-select', /^RSI/i); const tTxt = await page.$eval(sel('overlay-type-select'), (e) => e.textContent.trim()).catch(() => '?'); log('p1 type pick ->', tp, '| trigger:', tTxt);
+  await addOverlay();
+  const pl = (await seriesByTitle(/^RSI14 on .*· \+DI$/))[0];
+  const plusS = (await seriesByTitle(/^\+DI$/))[0];
+  check(!!pl, 'new RSI overlay on the +DI line renders, titled "· +DI"', (await allTitles()).filter((t) => /^RSI14 on/.test(t)).join(' | '));
+  if (pl && plusS) { const exp = await rsiOf(plusS.data, 14); check(lastDiff(pl.data, exp) < 1e-6, 'it equals RSI(14) of +DI', `diff=${lastDiff(pl.data, exp)}`); }
+}
+
+// ── P1-c. change an existing overlay's line from its chip ──
+phase = 'p1-chip';
+{
+  const chipIds = await page.$$eval('button[data-testid^="ovl-line-"]', (els) => els.filter((e) => !e.getAttribute('data-testid').startsWith('ovl-line-fix-')).map((e) => [e.getAttribute('data-testid'), e.textContent.trim()]));
+  const plusChip = chipIds.find(([, t]) => /\+DI/.test(t));
+  check(!!plusChip, 'the +DI overlay chip has an editable line control', JSON.stringify(chipIds));
+  if (plusChip) {
+    const got = await pickRadix(plusChip[0], /−DI/);
+    await settle(1800);
+    const mi = (await seriesByTitle(/^RSI14 on .*· −DI$/))[0];
+    const minusS = (await seriesByTitle(/^-DI$/))[0];
+    check(!!got && !!mi, 'chip switched the overlay to −DI (title "· −DI")', (await allTitles()).filter((t) => /^RSI14 on/.test(t)).join(' | '));
+    if (mi && minusS) { const exp = await rsiOf(minusS.data, 14); check(lastDiff(mi.data, exp) < 1e-6, 'it now equals RSI(14) of −DI', `diff=${lastDiff(mi.data, exp)}`); }
+  }
+}
+
 // ── 5. single-line source (RSI) unaffected ──
 phase = 'single';
 await openSection('Oscillators', 'toggle-rsi');
@@ -183,8 +275,9 @@ await hoverPane(); await ensureOn('toggle-rsi'); await settle(1200);
 await openSection('Indicator Overlays', 'overlay-type-select');
 await pickRadix('overlay-type-select', /^ROC/i);
 const rsiSrc = await pickRadix('overlay-source-select', /^RSI/i);
+check(!(await has('overlay-line-select')), 'no Line dropdown for a single-line source (RSI)');
 if (rsiSrc) {
-  await hoverPane(); await click('add-overlay-btn'); await settle(2000);
+  await addOverlay();
   const roc = (await seriesByTitle(/^ROC\d+ on RSI/))[0];
   check(!!roc && !/·/.test(roc.title), 'ROC on RSI: no line suffix for a single-line source', roc?.title || (await allTitles()).join(' | '));
 } else check(false, 'RSI selectable as an overlay source');
