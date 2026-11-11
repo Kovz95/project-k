@@ -75,6 +75,7 @@ import { Input } from "@/components/ui/input";
 import MetricPicker from "@/components/MetricPicker";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { PairBookPanel } from "@/components/pairRank/PairBookPanel";
 import { PRK_HINTS } from "@/lib/hints/pairRank"; // importing also registers the prk-* hint catalog (docs/control-hints-plan.md)
 import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
 
@@ -2019,7 +2020,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
       {/* Tabs */}
       <div className="flex items-center gap-1 px-3 py-1 border-b border-border flex-shrink-0">
-        {([["rank", "Ranking"], ["ratios", "Ratios"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Calls"], ["validate", "Validate"]] as [Tab, string][]).map(([t, label]) => (
+        {([["rank", "Ranking"], ["ratios", "Ratios"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Pair Book"], ["validate", "Validate"]] as [Tab, string][]).map(([t, label]) => (
           <Hinted key={t} id={`prk-tab-${t}`}><button onClick={() => setTab(t)} data-testid={`prk-tab-${t}`}
             className={`px-2.5 h-6 rounded text-xs ${tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>
             {label}{t === "logic" && derived && derived.census.cyclic > 0 ? ` (${derived.census.cyclic})` : ""}
@@ -2573,6 +2574,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           </div>
         )}
 
+        {result && derived && matrix && tab === "calls" && (
+          <PairBookPanel legs={result.legs} matrix={matrix} order={derived.order} tau={cfg.tau} confMin={effConfMin} specs={result.specs}
+            onDetail={(a, b) => setDetail({ a, b })} inWorkbook={(t) => workbookLegs.has(t)} />
+        )}
         {result && derived && matrix && tab === "calls" && (
           <div className="grid grid-cols-2 gap-3 p-3">
             <div className="border border-border rounded flex flex-col min-h-0" data-testid="prk-calls">

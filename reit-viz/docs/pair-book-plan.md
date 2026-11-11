@@ -1,6 +1,6 @@
 # Pair Book — ranking the pairs themselves on /pair-rank
 
-Status: **Phase 0 BUILT (uncommitted, 2026-09-29) — gate result in §8; Phase 1+ awaiting the user's call.**
+Status: **Phases 0–2 SHIPPED 2026-11-11 (user go: "build the pair book ranking"). Phase 3 (snapshot Δ) not built.** See §9.
 Written 2026-09-29. Builds on `docs/pair-rank-plan.md` (Pair Rank, fc0b842).
 
 ---
@@ -212,3 +212,22 @@ Read:
   (tNW -3.07; top-25 -2.68). Stretched REIT ratios kept going (pair-level
   momentum), and mostly via the names (implied -2.02, excess -0.18). With
   ~36 tests, treat as suggestive, not proven.
+
+---
+
+## 9 · Phases 1–2 shipped (2026-11-11)
+
+- `lib/pairBook.ts` (pure): `buildBook` (decided pairs oriented long ▸ short with
+  implied / excess / name ranks / order-agrees), `rankBook` (Direct / Excess /
+  Tradable + filters + greedy per-name cap), `pairTrade` (252-day return ρ, ratio
+  σ, AR(1) half-life reported ONLY when the Dickey-Fuller t ≤ −2.57 — a plain fit
+  finds ~40-day half-lives on random walks).
+- `components/pairRank/PairBookPanel.tsx` on the Calls tab, renamed **Pair Book**
+  (Strongest calls / Pullbacks / Weekly Ranks compare stay below it). Prices load
+  lazily (Tradable mode or ρ / half-life filters) via `lib/dislocRankLoad`; ADV via
+  `loadWorkbookAdv` only when min ADV is set. Half-life penalty auto-on when
+  reversion/value judges (or flipped trend judges) carry > 50% of voter weight.
+- Tests `scripts/test-pair-book.ts`; hints `prk-book-*`; probe verify-pair-book.mjs.
+- Local run (99 names, Fade the extreme): excess share 42%, 425 of 2,853 decided
+  calls go against the name order. §8 still stands: excess had no out-of-sample
+  edge — the panel says so in Excess mode.

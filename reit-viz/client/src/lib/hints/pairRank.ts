@@ -9,7 +9,7 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["pair-rank"],
-  name: "Pair Rank", prefix: "prk", files: ["client/src/pages/PairRank.tsx", "client/src/components/pairRank/JudgeBuilder.tsx"],
+  name: "Pair Rank", prefix: "prk", files: ["client/src/pages/PairRank.tsx", "client/src/components/pairRank/JudgeBuilder.tsx", "client/src/components/pairRank/PairBookPanel.tsx"],
   // Per-row / per-card buttons whose own text says it all.
   exempt: ["prk-row", "prk-cycle", "prk-card"],
 };
@@ -21,6 +21,25 @@ const CLASSIC_FINDING =
   "Validated 2026-11-04, W trend ▸ H fade under Confluence, 73 REITs / 2 y: 1M IC t ≈ −0.18; H alone (fade) −1.0. The pullback-entry framing has not paid on this universe. Keep testing, do not assume an edge.";
 
 export const PRK_HINTS: HintCatalog = {
+  // ── Pair Book (lib/pairBook, docs/pair-book-plan.md) ──
+  "prk-book-mode": {
+    does: "How the pair list is ordered. Direct: verdict strength × confidence. Excess: only the part of the verdict the name ranking can't express (pair-specific ideas). Tradable: Direct × return correlation × a half-life penalty for reversion runs.",
+    read: "When the excess share is near 0 the judge is transitive: Direct's top pairs are just rank #1 vs #N.",
+    note: "Pair-level excess had no out-of-sample edge on the 75-REIT walk-forward — read Excess as ideas to check, not signals.",
+  },
+  "prk-book-cap": { does: "The most times any one name can appear in the list (0 = no cap), so the top isn't one outlier against everyone." },
+  "prk-book-min-s": { does: "Hide pairs whose verdict is weaker than this." },
+  "prk-book-min-corr": { does: "Hide pairs whose legs' daily returns correlated less than this over the last year (loads prices)." },
+  "prk-book-max-hl": { does: "Hide pairs whose ratio half-life is longer than this many days, or that don't mean-revert at all (loads prices)." },
+  "prk-book-min-adv": { does: "Hide pairs whose less liquid leg trades less than this many $MM a day (90-day average)." },
+  "prk-book-disagree": { does: "Only calls that go against the name ranking: the long leg is ranked below the short leg." },
+  "prk-book-hl-penalty": {
+    does: "In Tradable mode, shrink the score of pairs whose ratio reverts slowly (half-life over 63 days) or not at all.",
+    read: "Auto turns it on when reversion or value judges carry most of the weight; for trend runs reversion speed doesn't matter.",
+  },
+  "prk-book-limit": { does: "How many pairs to list." },
+  "prk-book-csv": { does: "Download the listed pairs with every column." },
+  "prk-book-pair": { does: "Open the pair's ratio chart and judge detail." },
   // ── Scope ─────────────────────────────────────────────────────────────────
   "prk-add-input": {
     does: "Type a ticker and press Enter (or Add) to put an extra leg into the tournament beyond the basket scope.",
