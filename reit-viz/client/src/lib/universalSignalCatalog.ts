@@ -34,6 +34,7 @@ import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
 import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
 import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTemplate";
 import { harsiCellSeries, type HarsiCellSeries } from "@/lib/harsiDeciles";
+import { buildReturnTable, forecastSeries, calendarOnly, SR_DEFAULTS } from "@shared/seasonalRank";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
 // per bundle + kind, then each direction filters.
@@ -182,6 +183,9 @@ export interface CatalogSignal {
   paramPresets: ParamPreset[];
   /** Drill-through route for "refine in optimizer". */
   optimizerRoute?: string;
+  /** Reads the calendar (seasonality): needs real dates, so it stays off the
+   *  Pair Rank ratio judges (lib/pairRankCatalog), whose bundles carry synthetic dates. */
+  needsRealDates?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -223,6 +227,22 @@ function toBars(b: SeriesBundle): OhlcBar[] | null {
   }
   barsMemo.set(b, bars);
   return bars;
+}
+
+/** Seasonal-edge score per bar (shared/seasonalRank), memoised per bundle + span. */
+const seasonalMemo = new WeakMap<SeriesBundle, Map<number, (number | null)[]>>();
+function seasonalScores(b: SeriesBundle, days: number): (number | null)[] {
+  let m = seasonalMemo.get(b);
+  if (!m) { m = new Map(); seasonalMemo.set(b, m); }
+  let s = m.get(days);
+  if (!s) {
+    const bars = b.dates.map((date, i) => ({ date: date.slice(0, 10), close: b.closes[i] })).filter((x) => x.close > 0);
+    const dates = b.dates.map((d) => d.slice(0, 10));
+    const vals = bars.length > 300 ? forecastSeries(calendarOnly(buildReturnTable(bars, days)), dates, { ...SR_DEFAULTS, horizonDays: days }) : null;
+    s = dates.map((_, i) => (vals && Number.isFinite(vals[i]) ? vals[i] : null));
+    m.set(days, s);
+  }
+  return s;
 }
 
 /** Flat o=h=l=c bars from the bundle's closes — for the close-only quant
@@ -1052,6 +1072,32 @@ const technicalSignals: CatalogSignal[] = [
       { id: "fx_w20_d30", label: "Fixed: weekly RSI < 20 × daily RSI < 30", params: { mode: "fixed", side: "long", wLo: 0, wHi: 1, dLo: 0, dHi: 2 } },
     ],
     detect: harsiCellSignal,
+  },
+  {
+    // Seasonal edge (docs/seasonal-rank-plan.md S4): the point-in-time seasonal
+    // forecast of shared/seasonalRank — shrunk t of the same MM-DD span over
+    // PRIOR years only, calendar only (minus each year's average span, so drift
+    // doesn't count) — crossing into ≥ +thr (long) / ≤ −thr (short). The
+    // name's own return (the vs-peers score needs a peer set; it lives on
+    // Event Lab › Seasonal Rank and as the "… vs peers" metrics).
+    id: "tech.seasonal_edge",
+    family: "technical",
+    label: "Seasonal edge extreme",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    needsRealDates: true,
+    optimizerRoute: "/event-lab",
+    paramPresets: [
+      { id: "se1m_2", label: "1M span, |score| ≥ 2", params: { days: 30, thr: 2 } },
+      { id: "se3m_2", label: "3M span, |score| ≥ 2", params: { days: 91, thr: 2 } },
+      { id: "se1m_15", label: "1M span, |score| ≥ 1.5", params: { days: 30, thr: 1.5 } },
+    ],
+    detect: (b, p, dir) => {
+      const scores = seasonalScores(b, Number(p.days));
+      const thr = Number(p.thr);
+      return detectCrossings(scores, dir === "long" ? (v) => v >= thr : (v) => v <= -thr);
+    },
   },
 ];
 

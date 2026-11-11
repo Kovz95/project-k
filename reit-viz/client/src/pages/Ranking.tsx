@@ -228,6 +228,16 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
     sortDir: "desc",
     sparklineLookback: 1260,
   },
+  // Seasonal Rank (docs/seasonal-rank-plan.md): point-in-time seasonal edge
+  // (prior years only, vs subindustry peers) with momentum and value for context.
+  // Validate tests it month-end by month-end like any composite.
+  {
+    label: "Seasonal",
+    metrics: ["Seasonal edge 1M vs peers", "Seasonal edge 3M vs peers", "Seasonal avg return 1M", "3M Price Chg%", "P/FFO FY2"],
+    metricDirections: { "P/FFO FY2": -1 },
+    sortCol: "sub:val::Seasonal edge 1M vs peers",
+    sortDir: "desc",
+  },
 ];
 
 const REVISION_METRICS = [

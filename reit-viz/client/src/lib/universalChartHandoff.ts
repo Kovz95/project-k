@@ -88,6 +88,9 @@ export function universalChartConfig(signalId: string, presetId: string, subject
     // HARSI has no chart renderer (see chartIndicatorHandoff) — price pane + entry markers.
     case "tech.harsi_mtf_cell":
       return { indicators: [] };
+    // Seasonal edge: price + entry markers; the score itself is the "Seasonal edge <H>" metric.
+    case "tech.seasonal_edge":
+      return { indicators: [] };
     case "tech.williams_r":
       return { indicators: [{ kind: "registry", id: "williamsr", params: { period: num(p.period, 14) } }] };
 

@@ -1,0 +1,464 @@
+// Seasonal Rank view (Event Lab › Performance › Seasonal Rank) —
+// docs/seasonal-rank-plan.md S2/S3.
+//
+// Ranks the page's scope by a point-in-time seasonal forecast: the same MM-DD
+// span (as-of date → +H) over PRIOR years only, scored as a shrunk t-stat of
+// the return minus its peers' (shared/seasonalRank). Validate walks that score
+// forward (lib/rankValidate) next to two placebos — a calendar-shuffled score
+// and the whole pipeline on random walks — and, optionally, the scan's mined
+// windows in and out of sample.
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Download, ChevronDown, ChevronRight, LayoutGrid as WallIcon, ListOrdered, Play, Square } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Hinted } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { createWallFromTickers } from "@/lib/walls";
+import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
+import { seasonalBars } from "@/lib/seasonalRankSeries";
+import { SeasonalPathPanel } from "./SeasonalPathPanel";
+import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
+import type { SeasonalPatternRow, SeasonalWindow } from "@/lib/seasonalWindows";
+import { seasonalWindowPaths } from "@shared/seasonalScan";
+import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
+import {
+  rankSeasonal, validateSeasonal, packBars, SR_VALIDATE_DEFAULTS,
+  type SRInput, type SRRankResult, type SRRow, type SRValidateCfg, type SRValidateResult,
+} from "@/lib/seasonalRankRun";
+import type { RankValidateResult } from "@/lib/rankValidate";
+
+export type PeerLevel = "scope" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
+export interface SeasonalRankCfg {
+  horizon: SRHorizonKey;
+  peers: boolean;
+  peerLevel: PeerLevel;
+  /** Subtract each year's average span return: seasonality without drift. */
+  calendarOnly: boolean;
+  lookback: number;
+  minYears: number;
+  shrinkK: number;
+  /** "" = latest data date. */
+  asOf: string;
+  showN: number;
+  valYears: number;
+  valWithin: boolean;
+  valMined: boolean;
+}
+export const SEASONAL_RANK_DEFAULTS: SeasonalRankCfg = {
+  horizon: "1M", peers: true, peerLevel: "subindustry", calendarOnly: true, lookback: 0, minYears: SR_DEFAULTS.minYears, shrinkK: SR_DEFAULTS.shrinkK,
+  asOf: "", showN: 0, valYears: 8, valWithin: false, valMined: false,
+};
+const PEER_LEVELS: Array<{ v: PeerLevel; label: string }> = [
+  { v: "subindustry", label: "Subindustry" }, { v: "industry", label: "Industry" }, { v: "industryGroup", label: "Industry group" },
+  { v: "subsector", label: "Subsector" }, { v: "sector", label: "Sector" }, { v: "scope", label: "Whole scope" },
+];
+
+const fmt = (v: number | null | undefined, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(d));
+const pct = (v: number | null | undefined, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+const tone = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+
+/** Run on the worker; fall back inline if the worker can't start. */
+function runWorker<T>(type: "rank" | "validate", payload: unknown, onStage: (s: string) => void, inline: () => T, signal: { cancelled: boolean; terminate?: () => void }): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let w: Worker;
+    try { w = new Worker(new URL("../../workers/seasonalRank.worker.ts", import.meta.url), { type: "module" }); }
+    catch { try { resolve(inline()); } catch (e) { reject(e); } return; }
+    signal.terminate = () => { w.terminate(); reject(new Error("cancelled")); };
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "stage") onStage(m.stage);
+      else if (m.type === "result") { w.terminate(); resolve(m.result as T); }
+      else if (m.type === "error") { w.terminate(); reject(new Error(m.error)); }
+    };
+    w.onerror = () => { w.terminate(); try { resolve(inline()); } catch (e) { reject(e); } };
+    w.postMessage({ type, payload });
+  });
+}
+
+type SortKey = "rank" | "ticker" | "name" | "group" | "score" | "exp" | "raw" | "median" | "win" | "t" | "n" | "live" | "next";
+
+export function SeasonalRankSection({ rows, scanRows, cfg, setCfg, filterBar }: {
+  /** The page's scope rows (ticker, name, classification fields). */
+  rows: any[];
+  /** Seasonal Patterns scan rows (for the live / upcoming window columns), when loaded. */
+  scanRows?: SeasonalPatternRow[];
+  cfg: SeasonalRankCfg;
+  setCfg: (p: Partial<SeasonalRankCfg>) => void;
+  filterBar?: React.ReactNode;
+}) {
+  const tickers = useMemo(() => [...new Set(rows.filter((r) => !r.isBasket && !r.isPair).map((r) => String(r.ticker)))], [rows]);
+  const rowBy = useMemo(() => new Map(rows.map((r) => [String(r.ticker), r])), [rows]);
+  const h = srHorizon(cfg.horizon);
+
+  // ── Load closes (cached per name in lib/seasonalRankSeries) ──
+  const [bars, setBars] = useState<Map<string, SRBar[]>>(new Map());
+  const [loadProg, setLoadProg] = useState<[number, number] | null>(null);
+  const tickKey = tickers.join(",");
+  useEffect(() => {
+    let cancelled = false;
+    const out = new Map<string, SRBar[]>();
+    let i = 0, done = 0;
+    setLoadProg([0, tickers.length]);
+    const lane = async () => {
+      for (;;) {
+        const k = i++; if (k >= tickers.length || cancelled) return;
+        const b = await seasonalBars(tickers[k]); if (b.length > 300) out.set(tickers[k], b);
+        done++; if (done % 5 === 0 || done === tickers.length) setLoadProg([done, tickers.length]);
+      }
+    };
+    void Promise.all(Array.from({ length: 8 }, lane)).then(() => { if (!cancelled) { setBars(out); setLoadProg(null); } });
+    return () => { cancelled = true; };
+  }, [tickKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const input = useMemo<SRInput | null>(() => {
+    const names = tickers.filter((t) => bars.has(t));
+    if (names.length < 2) return null;
+    const ids = new Map<string, number>();
+    const groups = names.map((t) => {
+      if (cfg.peerLevel === "scope") return 0;
+      const g = String(rowBy.get(t)?.[cfg.peerLevel] ?? "");
+      if (!g) return -1;
+      if (!ids.has(g)) ids.set(g, ids.size);
+      return ids.get(g)!;
+    });
+    return { names, bars: names.map((t) => bars.get(t)!), groups, opts: { horizonDays: h.days, minYears: cfg.minYears, lookback: cfg.lookback, shrinkK: cfg.shrinkK }, peers: cfg.peers, minPeers: 3, calendarOnly: cfg.calendarOnly };
+  }, [tickers, bars, rowBy, cfg.peerLevel, cfg.peers, cfg.calendarOnly, cfg.minYears, cfg.lookback, cfg.shrinkK, h.days]);
+
+  // ── Rank ──
+  const [res, setRes] = useState<SRRankResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!input) { setRes(null); return; }
+    const sig = { cancelled: false } as { cancelled: boolean; terminate?: () => void };
+    setBusy(true); setErr(null);
+    const packed = { ...input, bars: input.bars.map(packBars) };
+    runWorker<SRRankResult>("rank", { input: packed, asOf: cfg.asOf || undefined }, () => {}, () => rankSeasonal(input, cfg.asOf || undefined), sig)
+      .then((r) => { if (!sig.cancelled) setRes(r); })
+      .catch((e) => { if (!sig.cancelled && e.message !== "cancelled") setErr(String(e.message ?? e)); })
+      .finally(() => { if (!sig.cancelled) setBusy(false); });
+    return () => { sig.cancelled = true; sig.terminate?.(); };
+  }, [input, cfg.asOf]);
+
+  // Live / upcoming scan windows per name (from the Seasonal Patterns scan, when loaded).
+  const liveBy = useMemo(() => {
+    const m = new Map<string, { live: number; liveT: number; liveLabel: string; next: number }>();
+    if (!scanRows || !res) return m;
+    const asDoy = doyIndex(res.asOf);
+    for (const r of scanRows) {
+      let live = 0, liveT = 0, liveLabel = "", next = 0;
+      for (const w of [...(r.bullish ?? []), ...(r.bearish ?? [])] as SeasonalWindow[]) {
+        const sd = doyIndex(`2000-${w.startMMDD}`);
+        const into = (asDoy - sd + 366) % 366;
+        const len = w.calendarDays ?? 30;
+        if (into < len) { live += Math.sign(w.avgReturn); if (Math.abs(w.tStat) > Math.abs(liveT)) { liveT = w.tStat; liveLabel = `${w.startLabel} → ${w.endLabel}`; } }
+        else if ((sd - asDoy + 366) % 366 <= 14) next += Math.sign(w.avgReturn);
+      }
+      m.set(r.ticker, { live, liveT, liveLabel, next });
+    }
+    return m;
+  }, [scanRows, res]);
+
+  interface View { r: SRRow; ticker: string; name: string; group: string; chosen: SRRow["raw"]; exp: number; rank: number }
+  const view = useMemo<View[]>(() => {
+    if (!res) return [];
+    const list = res.rows.map((r) => {
+      const meta = rowBy.get(r.name);
+      const chosen = r.adj;
+      return { r, ticker: r.name, name: String(meta?.name ?? ""), group: cfg.peerLevel === "scope" ? "scope" : String(meta?.[cfg.peerLevel] ?? ""), chosen, exp: chosen.mean, rank: 0 };
+    });
+    const ordered = [...list].sort((a, b) => (b.r.score ?? -Infinity) - (a.r.score ?? -Infinity));
+    ordered.forEach((v, i) => { v.rank = v.r.score === null ? 0 : i + 1; });
+    return list;
+  }, [res, rowBy, cfg.peerLevel]);
+
+  const filterCols = useMemo<FilterColumn<View>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (v) => v.ticker },
+    { key: "name", type: "text", label: "Name", get: (v) => v.name },
+    { key: "group", type: "cat", label: "Peer group", get: (v) => v.group || "(none)" },
+    { key: "score", type: "num", label: "Score (shrunk t)", get: (v) => v.r.score },
+    { key: "exp", type: "num", label: "Exp. %", get: (v) => v.exp },
+    { key: "raw", type: "num", label: "Raw avg %", get: (v) => v.r.raw.mean },
+    { key: "median", type: "num", label: "Median %", get: (v) => v.chosen.median },
+    { key: "win", type: "num", label: "Win %", get: (v) => v.chosen.win },
+    { key: "t", type: "num", label: "t", get: (v) => v.chosen.t },
+    { key: "n", type: "num", label: "Years", get: (v) => v.chosen.n },
+    { key: "live", type: "num", label: "Live scan windows (+bull / −bear)", get: (v) => liveBy.get(v.ticker)?.live ?? null },
+    { key: "next", type: "num", label: "Windows starting ≤ 14d (+bull / −bear)", get: (v) => liveBy.get(v.ticker)?.next ?? null },
+  ], [liveBy]);
+  const cf = useColumnFilters(filterCols, { persistKey: "perf-seasonal-rank" });
+
+  const [sortKey, setSortKey] = useState<SortKey>("rank");
+  const [sortAsc, setSortAsc] = useState(true);
+  const sortVal = (v: View, k: SortKey): number | string | null => {
+    switch (k) {
+      case "rank": return v.rank || null;
+      case "ticker": return v.ticker; case "name": return v.name; case "group": return v.group;
+      case "score": return v.r.score; case "exp": return Number.isFinite(v.exp) ? v.exp : null; case "raw": return Number.isFinite(v.r.raw.mean) ? v.r.raw.mean : null;
+      case "median": return Number.isFinite(v.chosen.median) ? v.chosen.median : null; case "win": return Number.isFinite(v.chosen.win) ? v.chosen.win : null;
+      case "t": return Number.isFinite(v.chosen.t) ? v.chosen.t : null; case "n": return v.chosen.n;
+      case "live": return liveBy.get(v.ticker)?.live ?? null; case "next": return liveBy.get(v.ticker)?.next ?? null;
+    }
+  };
+  const shown = useMemo(() => {
+    const f = cf.apply(view);
+    const s = [...f].sort((a, b) => {
+      const x = sortVal(a, sortKey), y = sortVal(b, sortKey);
+      if (x === null && y === null) return 0; if (x === null) return 1; if (y === null) return -1; // nulls sink either way
+      const c = typeof x === "string" ? x.localeCompare(String(y)) : (x as number) - (y as number);
+      return sortAsc ? c : -c;
+    });
+    return cfg.showN > 0 ? s.slice(0, cfg.showN) : s;
+  }, [view, cf, sortKey, sortAsc, cfg.showN, liveBy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [open, setOpen] = useState<string | null>(null);
+
+  // ── Validate ──
+  const [val, setVal] = useState<SRValidateResult | null>(null);
+  const [valStage, setValStage] = useState<string | null>(null);
+  const [valErr, setValErr] = useState<string | null>(null);
+  const valSig = useRef<{ cancelled: boolean; terminate?: () => void } | null>(null);
+  const runValidate = () => {
+    if (!input) return;
+    const vcfg: SRValidateCfg = { ...SR_VALIDATE_DEFAULTS, years: cfg.valYears, withinGroups: cfg.valWithin && cfg.peerLevel !== "scope", mined: cfg.valMined };
+    const sig = { cancelled: false } as { cancelled: boolean; terminate?: () => void };
+    valSig.current = sig;
+    setVal(null); setValErr(null); setValStage("starting");
+    runWorker<SRValidateResult>("validate", { input: { ...input, bars: input.bars.map(packBars) }, cfg: vcfg }, (s) => setValStage(s), () => validateSeasonal(input, vcfg), sig)
+      .then((r) => { if (!sig.cancelled) setVal(r); })
+      .catch((e) => { if (!sig.cancelled && e.message !== "cancelled") setValErr(String(e.message ?? e)); })
+      .finally(() => { if (!sig.cancelled) setValStage(null); });
+  };
+  const cancelValidate = () => { valSig.current && (valSig.current.cancelled = true); valSig.current?.terminate?.(); setValStage(null); };
+  useEffect(() => { setVal(null); }, [input]);
+
+  // ── Hand-offs ──
+  const ranked = useMemo(() => view.filter((v) => v.r.score !== null).sort((a, b) => b.r.score! - a.r.score!), [view]);
+  const label = `Seasonal ${h.key}${cfg.peers ? " vs peers" : ""}${cfg.calendarOnly ? " (calendar)" : ""}`;
+  const toWeeklyRanks = () => { const order = ranked.map((v) => v.ticker); stashWeeklyRanksImport({ name: `${label} · ${res?.asOf ?? ""}`, legs: order, order, pins: [], note: "Event Lab › Seasonal Rank" }); };
+  const toWall = () => { createWallFromTickers(`${label} · top`, ranked.slice(0, Math.min(12, ranked.length)).map((v) => v.ticker)); window.location.hash = "#/walls"; };
+  const csv = () => {
+    const head = ["rank", "ticker", "name", "group", "score", "exp_pct", "raw_avg_pct", "median_pct", "win_pct", "t", "years", "live_windows", "next_windows"];
+    const lines = shown.map((v) => [v.rank || "", v.ticker, JSON.stringify(v.name), JSON.stringify(v.group), fmt(v.r.score, 4), fmt(v.exp, 4), fmt(v.r.raw.mean, 4), fmt(v.chosen.median, 4), fmt(v.chosen.win, 2), fmt(v.chosen.t, 4), v.chosen.n, liveBy.get(v.ticker)?.live ?? "", liveBy.get(v.ticker)?.next ?? ""].join(","));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `seasonal_rank_${h.key}_${res?.asOf ?? ""}.csv`; a.click();
+  };
+
+  // Score distribution (so a top score of 0.4 doesn't read as a signal).
+  const hist = useMemo(() => {
+    const s = view.map((v) => v.r.score).filter((x): x is number => x !== null && Number.isFinite(x));
+    const bins = new Array(16).fill(0); // −4 … +4 in 0.5 steps
+    for (const x of s) bins[Math.max(0, Math.min(15, Math.floor((x + 4) / 0.5)))]++;
+    return { bins, n: s.length, strong: s.filter((x) => Math.abs(x) >= 2).length };
+  }, [view]);
+
+  const spanLabel = res ? `${mmddOfDoy(doyIndex(res.asOf))} → +${res.horizonDays}d` : "";
+  const th = (k: SortKey, text: string, cls = "text-right", title?: string) => (
+    <th className={`px-1.5 py-1 font-medium whitespace-nowrap ${cls}`} title={title}>
+      <span className="inline-flex items-center gap-0.5">
+        <button className="hover:text-foreground" onClick={() => { if (sortKey === k) setSortAsc(!sortAsc); else { setSortKey(k); setSortAsc(k === "rank" || k === "ticker" || k === "name" || k === "group"); } }} data-testid={`srk-sort-${k}`}>
+          {text}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+        </button>
+        {k !== "rank" && <ColumnFilterButton cf={cf} columnKey={k} rows={view} />}
+      </span>
+    </th>
+  );
+
+  return (
+    <div data-testid="seasonal-rank-view" className="text-xs">
+      {/* Controls */}
+      <div className="flex items-center gap-2 flex-wrap px-3 py-1.5 border-b border-border bg-card/40">
+        <span className="font-semibold">Seasonal Rank</span>
+        <Hinted id="srk-horizon"><div className="flex items-center bg-muted rounded p-0.5" data-testid="srk-horizon">
+          {SR_HORIZONS.map((x) => (
+            <button key={x.key} onClick={() => setCfg({ horizon: x.key })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.horizon === x.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`srk-horizon-${x.key}`}>{x.key}</button>
+          ))}
+        </div></Hinted>
+        <Hinted id="srk-peers"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={cfg.peers} onChange={(e) => setCfg({ peers: e.target.checked })} data-testid="srk-peers" /> vs peers</label></Hinted>
+        {cfg.peers && (
+          <Hinted id="srk-peer-level"><select value={cfg.peerLevel} onChange={(e) => setCfg({ peerLevel: e.target.value as PeerLevel })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="srk-peer-level">
+            {PEER_LEVELS.map((p) => <option key={p.v} value={p.v}>{p.label}</option>)}
+          </select></Hinted>
+        )}
+        <Hinted id="srk-calendar"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={cfg.calendarOnly} onChange={(e) => setCfg({ calendarOnly: e.target.checked })} data-testid="srk-calendar" /> calendar only</label></Hinted>
+        <Hinted id="srk-asof"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">as of
+          <Input type="date" value={cfg.asOf} onChange={(e) => setCfg({ asOf: e.target.value })} className="h-6 w-[130px] text-[11px]" data-testid="srk-asof" />
+          {cfg.asOf && <button className="text-[10px] underline" onClick={() => setCfg({ asOf: "" })} data-testid="srk-asof-latest">latest</button>}
+        </label></Hinted>
+        <Hinted id="srk-lookback"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">last
+          <Input type="number" min={0} max={40} value={cfg.lookback} onChange={(e) => setCfg({ lookback: Math.max(0, Math.round(+e.target.value || 0)) })} className="h-6 w-12 text-[11px]" data-testid="srk-lookback" />yrs (0 = all)</label></Hinted>
+        <Hinted id="srk-min-years"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">min
+          <Input type="number" min={3} max={30} value={cfg.minYears} onChange={(e) => setCfg({ minYears: Math.max(3, Math.round(+e.target.value || 5)) })} className="h-6 w-12 text-[11px]" data-testid="srk-min-years" />yrs</label></Hinted>
+        <Hinted id="srk-shrink"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">shrink k
+          <Input type="number" min={0} max={50} value={cfg.shrinkK} onChange={(e) => setCfg({ shrinkK: Math.max(0, +e.target.value || 0) })} className="h-6 w-12 text-[11px]" data-testid="srk-shrink" /></label></Hinted>
+        <Hinted id="srk-show-n"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">show
+          <Input type="number" min={0} value={cfg.showN} onChange={(e) => setCfg({ showN: Math.max(0, Math.round(+e.target.value || 0)) })} className="h-6 w-12 text-[11px]" data-testid="srk-show-n" />(0 = all)</label></Hinted>
+        {(busy || loadProg) && <span className="flex items-center gap-1 text-muted-foreground" data-testid="srk-busy"><Loader2 className="w-3 h-3 animate-spin" />{loadProg ? `loading prices ${loadProg[0]}/${loadProg[1]}` : "ranking…"}</span>}
+        <div className="ml-auto flex items-center gap-1">
+          <Hinted id="srk-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWeeklyRanks} data-testid="srk-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>
+          <Hinted id="srk-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWall} data-testid="srk-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>
+          <Hinted id="srk-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!shown.length} onClick={csv} data-testid="srk-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
+        </div>
+      </div>
+
+      {/* What the score is + the distribution */}
+      {res && (
+        <div className="flex items-center gap-3 flex-wrap px-3 py-1 border-b border-border text-[11px] text-muted-foreground" data-testid="srk-meta">
+          <span>Span <b className="text-foreground">{spanLabel}</b> as of {res.asOf} · each name scored on <b className="text-foreground">prior years only</b> ({res.firstYear}–{(+res.asOf.slice(0, 4)) - 1}){res.peers ? ` · return minus its ${PEER_LEVELS.find((p) => p.v === cfg.peerLevel)?.label.toLowerCase()} peers (self excluded, ≥ 3)` : " · own return"}{res.calendarOnly ? " · minus each year's average span (calendar only)" : ""} · score = t × √(n / (n + {cfg.shrinkK}))</span>
+          <span className="flex items-center gap-1" title="Score distribution across the scope, −4 … +4. |score| ≥ 2 is roughly the bar for one name; with many names a few will clear it by chance.">
+            <svg width="96" height="18" data-testid="srk-hist">
+              {hist.bins.map((c, i) => { const mx = Math.max(1, ...hist.bins); const hgt = (c / mx) * 16; return <rect key={i} x={i * 6} y={18 - hgt} width={5} height={hgt} fill={i < 4 ? "#f43f5e" : i >= 12 ? "#34d399" : "#64748b"} />; })}
+            </svg>
+            <span data-testid="srk-strong">{hist.strong} of {hist.n} with |score| ≥ 2</span>
+          </span>
+        </div>
+      )}
+      {err && <div className="px-3 py-1 text-rose-400 text-[11px]">{err}</div>}
+      {filterBar}
+      <ColumnFilterBar cf={cf} shown={shown.length} total={view.length} className="px-3 py-1 border-b border-border bg-card/30" />
+
+      <table className="w-full text-xs" data-testid="srk-table">
+        <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground">
+          <tr>
+            {th("rank", "#", "text-right")}
+            {th("ticker", "Ticker", "text-left")}
+            {th("name", "Name", "text-left")}
+            {th("group", "Peer group", "text-left")}
+            {th("score", "Score", "text-right", "Shrunk t-stat of the span's prior-years return (excess vs peers when on). Higher = better seasonal edge for the next span.")}
+            {th("exp", cfg.peers || cfg.calendarOnly ? "Exp. (adj.)" : "Exp. %", "text-right", "Average prior-years value of the score basis: the span's return, minus the peer mean ('vs peers') and minus that year's average span ('calendar only')")}
+            {th("raw", "Raw avg %", "text-right", "The name's own average return over the span, before peers")}
+            {th("median", "Median %")}
+            {th("win", "Win %", "text-right", "Side-aware: % of years on the average's side (the Seasonal Patterns rule)")}
+            {th("t", "t")}
+            {th("n", "Years")}
+            {th("live", "Live", "text-right", "Seasonal Patterns windows open on the as-of date: + bullish / − bearish (net), strongest named on hover")}
+            {th("next", "Next ≤14d", "text-right", "Windows starting within 14 days: + bullish / − bearish (net)")}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((v) => {
+            const lv = liveBy.get(v.ticker);
+            const isOpen = open === v.ticker;
+            return (
+              <Fragment key={v.ticker}>
+                <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${isOpen ? "bg-muted/40" : ""}`} onClick={() => setOpen(isOpen ? null : v.ticker)} data-testid={`srk-row-${v.ticker}`}>
+                  <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{v.rank || "—"}</td>
+                  <td className="px-1.5 font-mono font-medium"><span className="inline-flex items-center gap-1">{isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}{v.ticker}</span></td>
+                  <td className="px-1.5 truncate max-w-[220px] text-muted-foreground">{v.name}</td>
+                  <td className="px-1.5 truncate max-w-[160px] text-muted-foreground">{v.group || "—"}</td>
+                  <td className={`px-1.5 text-right font-mono font-semibold ${tone(v.r.score)}`} data-testid={`srk-score-${v.ticker}`}>{fmt(v.r.score)}</td>
+                  <td className={`px-1.5 text-right font-mono ${tone(v.exp)}`}>{pct(v.exp)}</td>
+                  <td className={`px-1.5 text-right font-mono ${tone(v.r.raw.mean)}`}>{pct(v.r.raw.mean)}</td>
+                  <td className="px-1.5 text-right font-mono">{pct(v.chosen.median)}</td>
+                  <td className="px-1.5 text-right font-mono">{fmt(v.chosen.win, 0)}</td>
+                  <td className="px-1.5 text-right font-mono">{fmt(v.chosen.t)}</td>
+                  <td className="px-1.5 text-right font-mono">{v.chosen.n || "—"}</td>
+                  <td className={`px-1.5 text-right font-mono ${tone(lv?.live)}`} title={lv?.liveLabel ? `strongest live: ${lv.liveLabel} (t ${lv.liveT.toFixed(2)})` : undefined}>{lv ? (lv.live > 0 ? `+${lv.live}` : lv.live) : "—"}</td>
+                  <td className={`px-1.5 text-right font-mono ${tone(lv?.next)}`}>{lv ? (lv.next > 0 ? `+${lv.next}` : lv.next) : "—"}</td>
+                  <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={v.ticker} source="Event Lab · Seasonal Rank" testId={`srk-chart-${v.ticker}`} /></td>
+                </tr>
+                {isOpen && res && (
+                  <tr className="border-b border-border"><td colSpan={14} className="px-3 py-2 bg-card/30">
+                    <RowDetail v={v} asOf={res.asOf} days={res.horizonDays} adjusted={res.peers || res.calendarOnly} bars={bars.get(v.ticker) ?? []} onClose={() => setOpen(null)} />
+                  </td></tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+      {!busy && !loadProg && res && shown.length === 0 && <div className="text-center py-6 text-muted-foreground">No names match the filters.</div>}
+      {!busy && !loadProg && !input && <div className="text-center py-6 text-muted-foreground" data-testid="srk-empty">Need at least 2 names with ≥ 300 daily closes in scope.</div>}
+
+      {/* Validate */}
+      <div className="border-t border-border px-3 py-2 space-y-1.5" data-testid="srk-validate">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-semibold">Validate</span>
+          <span className="text-muted-foreground text-[11px]">walk the score forward: month-end rebalances, forward 1M / 3M returns, IC (Spearman) with Newey-West t, top-minus-bottom fifth</span>
+          <Hinted id="srk-val-years"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">years
+            <Input type="number" min={2} max={20} value={cfg.valYears} onChange={(e) => setCfg({ valYears: Math.max(2, Math.min(20, Math.round(+e.target.value || 8))) })} className="h-6 w-12 text-[11px]" data-testid="srk-val-years" /></label></Hinted>
+          <Hinted id="srk-val-within"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={cfg.valWithin} disabled={cfg.peerLevel === "scope"} onChange={(e) => setCfg({ valWithin: e.target.checked })} data-testid="srk-val-within" /> within peer groups</label></Hinted>
+          <Hinted id="srk-val-mined"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={cfg.valMined} onChange={(e) => setCfg({ valMined: e.target.checked })} data-testid="srk-val-mined" /> + mined windows (in vs out of sample, slower)</label></Hinted>
+          {valStage
+            ? <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={cancelValidate} data-testid="srk-val-cancel"><Square className="w-3 h-3 mr-1" />Cancel ({valStage}…)</Button>
+            : <Hinted id="srk-val-run"><Button size="sm" className="h-6 px-2 text-[11px]" disabled={!input} onClick={runValidate} data-testid="srk-val-run"><Play className="w-3 h-3 mr-1" />Run</Button></Hinted>}
+        </div>
+        {valErr && <div className="text-rose-400 text-[11px]">{valErr}</div>}
+        {val && <ValidateCard val={val} />}
+      </div>
+    </div>
+  );
+}
+
+function RowDetail({ v, asOf, days, adjusted, bars, onClose }: { v: { ticker: string; name: string; r: SRRow; chosen: SRRow["raw"] }; asOf: string; days: number; adjusted: boolean; bars: SRBar[]; onClose: () => void }) {
+  const st = v.chosen;
+  const years = st.years ?? [], rets = st.rets ?? [];
+  const mx = Math.max(1e-9, ...rets.map(Math.abs));
+  const startMMDD = mmddOfDoy(doyIndex(asOf));
+  const w: SeasonalWindow = {
+    startMMDD, endMMDD: mmddOfDoy((doyIndex(asOf) + days) % 366),
+    startLabel: new Date(asOf + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
+    endLabel: `+${days}d`, avgReturn: v.r.raw.mean, winRate: v.r.raw.win, years: v.r.raw.n, tStat: v.r.raw.t, calendarDays: days, medianReturn: v.r.raw.median,
+  };
+  return (
+    <div className="space-y-2" data-testid={`srk-detail-${v.ticker}`}>
+      <div className="text-[11px] text-muted-foreground">Prior-year values of the span{adjusted ? " (adjusted: minus peers / the year's average span, per the settings)" : " (own return)"} — what the score is built from:</div>
+      <div className="flex items-end gap-1 h-20" data-testid={`srk-years-${v.ticker}`}>
+        {rets.map((r, i) => (
+          <div key={i} className="flex flex-col items-center justify-end h-full" title={`${years[i]}: ${r.toFixed(2)}%`}>
+            <div style={{ height: `${(Math.abs(r) / mx) * 60}px` }} className={`w-3 ${r >= 0 ? "bg-emerald-500/70" : "bg-rose-500/70"}`} />
+            <span className="text-[8px] text-muted-foreground">{String(years[i]).slice(2)}</span>
+          </div>
+        ))}
+      </div>
+      {bars.length > 300 && (
+        <SeasonalPathPanel ticker={v.ticker} name={v.name} window={w} direction={v.r.raw.mean >= 0 ? "bullish" : "bearish"}
+          load={async () => { const { years: ys, asOf: ao, returnFor } = barsReturnFor(bars); return seasonalWindowPaths(ys, returnFor, startMMDD, days, ao); }}
+          onClose={onClose} />
+      )}
+    </div>
+  );
+}
+
+function ValidateCard({ val }: { val: SRValidateResult }) {
+  const lines: Array<{ key: string; label: string; r?: RankValidateResult; note: string }> = [
+    { key: "real", label: "Seasonal score", r: val.real, note: "the ranking above, rebuilt at each month-end from prior years only" },
+    { key: "placebo", label: "Calendar placebo", r: val.placebo, note: "same returns, each year's calendar rotated at random — any 'edge' here is noise" },
+    { key: "rw", label: "Random walks", r: val.randomWalk, note: "the whole pipeline on simulated prices with each name's volatility" },
+    { key: "mined-oos", label: "Mined windows · out of sample", r: val.minedOOS, note: "Seasonal Patterns' best windows found on prior years only" },
+    { key: "mined-is", label: "Mined windows · in sample", r: val.minedIS, note: "the same scan seeing every year — the look-ahead the tables imply" },
+  ];
+  const hs = val.real.summaries;
+  const realT = hs[0]?.icT ?? null, placT = val.placebo?.summaries[0]?.icT ?? null;
+  const verdict = realT === null ? "Not enough rebalance dates to judge." :
+    Math.abs(realT) >= 2 && (placT === null || Math.abs(placT) < 2) ? `The seasonal score ranks this scope at ${hs[0].label} (IC t ${realT.toFixed(2)}) and the placebo doesn't — an edge worth using.`
+      : Math.abs(realT) >= 2 ? `IC t ${realT.toFixed(2)}, but the placebo also clears 2 (t ${placT!.toFixed(2)}): the 'edge' is not specific to the calendar.`
+      : `No usable edge: ${hs[0].label} IC t ${realT.toFixed(2)} (|t| < 2). Seasonality doesn't rank this scope on this test.`;
+  return (
+    <div className="space-y-1" data-testid="srk-val-result">
+      <div className="text-[11px]" data-testid="srk-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{val.names} names · {val.real.rows.length} rebalances · {(val.ms / 1000).toFixed(1)}s</span></div>
+      <table className="text-[11px]" data-testid="srk-val-table">
+        <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Score</th>{hs.map((x) => <Fragment key={x.h}><th className="pr-2 text-right">IC {x.label}</th><th className="pr-2 text-right">t</th><th className="pr-2 text-right">IC&gt;0</th><th className="pr-3 text-right">Q1−Q5 {x.label}</th></Fragment>)}<th className="text-left">What it is</th></tr></thead>
+        <tbody>
+          {lines.filter((l) => l.r).map((l) => (
+            <tr key={l.key} className="border-t border-border/40" data-testid={`srk-val-${l.key}`}>
+              <td className="pr-3 py-0.5 font-medium whitespace-nowrap">{l.label}</td>
+              {l.r!.summaries.map((s) => (
+                <Fragment key={s.h}>
+                  <td className="pr-2 text-right font-mono">{fmt(s.icMean, 3)}</td>
+                  <td className={`pr-2 text-right font-mono ${s.icT !== null && Math.abs(s.icT) >= 2 ? "font-bold" : ""}`}>{fmt(s.icT)}</td>
+                  <td className="pr-2 text-right font-mono">{s.icHit === null ? "—" : `${Math.round(s.icHit * 100)}%`}</td>
+                  <td className="pr-3 text-right font-mono">{s.lsMean === null ? "—" : pct(s.lsMean * 100)}</td>
+                </Fragment>
+              ))}
+              <td className="text-muted-foreground">{l.note}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="text-[10px] text-muted-foreground">3M horizons on monthly rebalances overlap, so their t uses Newey-West lags and still reads optimistic. Bold = |t| ≥ 2.</div>
+    </div>
+  );
+}

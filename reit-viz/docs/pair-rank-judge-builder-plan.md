@@ -273,3 +273,12 @@ local 5210 → 5001 data, 99 names / 4,851 pairs): 30/30 checks.
 - Per-leg OHLC run: 29 s; ADX(A) − ADX(B) votes.
 - Validate: 93 s, with per-member rows for builder judges.
 - Charts hand-off opens the builder pre-filled. No page errors.
+
+**Prod (bc6234f, deploy run 43055213719):** the same probe ran read-only against `https://45.63.20.126` (pref /
+alert / workspace writes blocked; single mode, daily, because prod had restored a ladder whose rungs use
+presets). 72 names / 2,556 pairs; all steps pass (the Charts hand-off step is dev-only).
+- Run: 25 s.
+- Validate with builder judges: 49 s.
+- Per-leg OHLC run: 35 s; `ADX / DMI 14 −39.09 → −1`.
+- No page errors.
+Probes: scratchpad `verify-judge-builder.mjs` and `verify-legs-prod.mjs`.

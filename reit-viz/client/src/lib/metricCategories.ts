@@ -13,6 +13,7 @@ import { isMetricBackedInUniverse } from "@/lib/dataService";
 import { fundamentalInfo, catalogCategoryLabel, catalogGroupOrder, getShowTransforms, ttmEligible } from "@/lib/metricCatalog";
 import { transformVariants, parseTransformName } from "@shared/fundamentalTransforms";
 import { REPORTED_DERIVED_NAMES } from "@shared/derivedMetrics";
+import { SEASONAL_METRIC_NAMES } from "@shared/seasonalRank";
 
 // Display order of categories. Anything a rule emits that isn't here (shouldn't
 // happen) is appended after, before "Other".
@@ -35,6 +36,7 @@ export const CATEGORY_ORDER = [
   "Insurance",
   "Dividends",
   "Price Performance",
+  "Seasonality",
   "Ratings & Sentiment",
   "Volatility",
   "Other",
@@ -56,6 +58,8 @@ export const DERIVED_METRICS = [
   // Dividend yield − Treasury tenor (lib/divSpreadSeries) — the retired
   // /spread page as a metric (docs/dividend-spread-embed-plan.md).
   "Dividend Yield − 10Y Treasury", "Dividend Yield − 2Y Treasury",
+  // Seasonal-rank point-in-time forecasts (lib/seasonalRankSeries, docs/seasonal-rank-plan.md).
+  ...SEASONAL_METRIC_NAMES,
   // Guidance vs consensus frozen at each issuance/revision print
   "FFO Guidance @Issue vs Cons%", "AFFO Guidance @Issue vs Cons%",
   "EBITDA Guidance @Issue vs Cons%", "EPS Guidance @Issue vs Cons%",
@@ -90,6 +94,7 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Volume & Liquidity", (m) => /\bvolume\b|avg daily/i.test(m)],
   ["Ratings & Sentiment", (m) => /ratings|\bbull\b|\bbear\b|short interest|^si /i.test(m)],
   ["Volatility", (m) => /^hv\b|^hvol\b/i.test(m)],
+  ["Seasonality", (m) => /^seasonal (edge|avg return|win %) /i.test(m)],
   ["Price Performance", (m) => /price chg|off 52wk|52wk (high|low)/i.test(m)],
   ["Growth", (m) => /growth/i.test(m)],
   ["Guidance", (m) => /guidance/i.test(m)],

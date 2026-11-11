@@ -16,7 +16,7 @@ export const CATALOG_JUDGE_PREFIX = "catalog:";
  *  that need OHLC / volume stay out — a pair has no bar of its own. */
 export function catalogJudgeCandidates(): CatalogSignal[] {
   return UNIVERSAL_SIGNAL_CATALOG.filter(
-    (s) => s.mode === "single" && !s.costly && !s.requires.ohlc && !s.requires.volume && !s.requires.valuation
+    (s) => s.mode === "single" && !s.costly && !s.needsRealDates && !s.requires.ohlc && !s.requires.volume && !s.requires.valuation
       && s.family !== "fundamental",
   );
 }

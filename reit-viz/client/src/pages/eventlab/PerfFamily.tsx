@@ -55,6 +55,7 @@ import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type S
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { usePersistedState } from "@/lib/persistedState";
 import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, compositeChartSymbol, type SeasonalSettings } from "./SeasonalSections";
+import { SeasonalRankSection, SEASONAL_RANK_DEFAULTS, type SeasonalRankCfg } from "./SeasonalRankSection";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
@@ -778,6 +779,9 @@ export default function PerfFamily() {
   const [eventStat, setEventStat] = useState("avg");
   // Seasonal Patterns scan + view settings (Scan settings section).
   const [seasonal, setSeasonal] = useState<SeasonalSettings>(SEASONAL_SETTINGS_DEFAULTS);
+  // Seasonal Rank view settings (docs/seasonal-rank-plan.md) — saved with templates / workspaces.
+  const [seasonalRank, setSeasonalRank] = useState<SeasonalRankCfg>(SEASONAL_RANK_DEFAULTS);
+  const patchSeasonalRank = useCallback((p: Partial<SeasonalRankCfg>) => setSeasonalRank((c) => ({ ...c, ...p })), []);
   const patchSeasonal = useCallback((p: Partial<SeasonalSettings>) => setSeasonal((s) => ({ ...s, ...p })), []);
   const seasonalScan = useMemo<SeasonalScanOpts>(() => ({
     minYears: seasonal.minYears, minDays: seasonal.minDays, maxDays: seasonal.maxDays,
@@ -890,8 +894,9 @@ export default function PerfFamily() {
       colFiltersSeasonal: cfSeasonal.filters,
       colFiltersSeasonalBull: cfBull.filters,
       colFiltersSeasonalBear: cfBear.filters,
+      seasonalRank,
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -910,6 +915,7 @@ export default function PerfFamily() {
       // Saved before the Scan settings section: only the length range existed.
       setSeasonal((s) => ({ ...s, minDays: state.seasonalMinDays ?? s.minDays, maxDays: state.seasonalMaxDays ?? s.maxDays }));
     }
+    if (state.seasonalRank && typeof state.seasonalRank === "object") setSeasonalRank({ ...SEASONAL_RANK_DEFAULTS, ...state.seasonalRank });
     if (state.showBaskets !== undefined) setShowBaskets(state.showBaskets);
     if (state.pairDefs !== undefined) hydratePairSet(state.pairDefs);
     if (typeof state.pairsOnly === "boolean") setPairsOnly(state.pairsOnly);
@@ -952,7 +958,7 @@ export default function PerfFamily() {
   const group = useGroupScope(groupWorkbook, "perf");
   const { hydrate: hydrateGroup } = group;
   const groupView: PerfGroupView | null =
-    viewMode === "periods" || viewMode === "seasonality" ? "periods" : viewMode === "monthly" ? "monthly" : viewMode === "seasonal-patterns" ? "seasonal" : null;
+    viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" ? "periods" : viewMode === "monthly" ? "monthly" : viewMode === "seasonal-patterns" ? "seasonal" : null;
   const groupPriceOnly = useMemo(() => {
     // Exact saved list: every pinned name the workbook rows lack loads from Yahoo
     // (global-group listings resolved from the group's whole pool).
@@ -1014,7 +1020,8 @@ export default function PerfFamily() {
     queryFn: () => fetchSeasonalPatterns(seasonalScan.minYears, seasonalScan.minDays, seasonalScan.maxDays, {
       steps: seasonalScan.steps, grid: seasonalScan.grid, top: seasonalScan.top, distinct: seasonalScan.distinct,
     }),
-    enabled: viewMode === "seasonal-patterns",
+    // The Seasonal Rank view reads the scan too (its Live / Next columns).
+    enabled: viewMode === "seasonal-patterns" || viewMode === "seasonal-rank",
   });
 
   // Basket composite rows (periods/seasonality + monthly views)
@@ -1113,7 +1120,7 @@ export default function PerfFamily() {
   });
 
   const isLoading =
-    viewMode === "periods" || viewMode === "seasonality"
+    viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank"
       ? perfLoading
       : viewMode === "monthly"
       ? monthlyLoading
@@ -1124,7 +1131,7 @@ export default function PerfFamily() {
   // ── Filtered & sorted rows ──
   // Base (pre-filter) pool for the current view — feeds Country/Exchange options.
   const geoBasePool = useMemo<any[]>(() => {
-    if (viewMode === "periods" || viewMode === "seasonality") return perfData || [];
+    if (viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank") return perfData || [];
     if (viewMode === "monthly") return monthlyData || [];
     if (viewMode === "seasonal-patterns") return seasonalData || [];
     return eventData || [];
@@ -1148,7 +1155,7 @@ export default function PerfFamily() {
     if (!s) return;
     const { viewMode: vm, monthlyStat: ms, periodStat: ps, ...rest } = s;
     hydrateState(rest);
-    if (!openedFromAlertRef.current && ["periods", "seasonality", "monthly", "events", "seasonal-patterns"].includes(vm)) setViewMode(vm);
+    if (!openedFromAlertRef.current && ["periods", "seasonality", "monthly", "events", "seasonal-patterns", "seasonal-rank"].includes(vm)) setViewMode(vm);
     if (ms === "avg" || ms === "win" || ms === "rel" || ms === "hit") setMonthlyStat(ms);
     if (ps === "end" || ps === "max" || ps === "min") setPeriodStat(ps);
     if (typeof s.searchText === "string") setSearchText(s.searchText);
@@ -1480,6 +1487,7 @@ export default function PerfFamily() {
     { key: "monthly", label: "Monthly" },
     { key: "events", label: "Event Returns" },
     { key: "seasonal-patterns", label: "Seasonal Patterns" },
+    { key: "seasonal-rank", label: "Seasonal Rank" },
   ];
 
   const totalRowCount =
@@ -1802,6 +1810,8 @@ export default function PerfFamily() {
               ? "Detecting seasonal patterns (this may take a moment)..."
               : "Loading..."}
           </div>
+        ) : viewMode === "seasonal-rank" ? (
+          <SeasonalRankSection rows={baseRows} scanRows={seasonalData} cfg={seasonalRank} setCfg={patchSeasonalRank} />
         ) : viewMode === "seasonal-patterns" ? (
           <>
             {/* Sections: Scan settings → Upcoming → Top Bullish → Top Bearish.

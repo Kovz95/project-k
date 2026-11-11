@@ -8,7 +8,7 @@
 // uses (5+ years of history), fetched lazily (only when a scan has results)
 // and cached for the session. Significance gate: |t| ≥ 2 — roughly the 95%
 // band the Performance tab's own windows are ranked by.
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchSeasonalPatterns } from "@/lib/fetchPerfData";
 
@@ -111,17 +111,30 @@ export function useSeasonalNow(enabled: boolean): { statusFor: (ticker: string) 
 
 /** Tiny inline chip: green = bullish window, red = bearish; solid = active now, hollow = starting soon. */
 export function SeasonalChip({ ticker, status }: { ticker: string; status: SeasonalStatus | null }) {
+  const [edge, setEdge] = useState<number | null | undefined>(undefined);
   if (!status) return null;
   const { dir, startsInDays, window: w } = status;
+  // The point-in-time seasonal score (shared/seasonalRank), fetched on first hover only.
+  const loadEdge = () => {
+    if (edge !== undefined) return;
+    setEdge(null);
+    void import("@/lib/seasonalRankSeries").then(async (m) => {
+      let pts = await m.seasonalMetricSeries(ticker, "Seasonal edge 1M vs peers");
+      if (!pts.length) pts = await m.seasonalMetricSeries(ticker, "Seasonal edge 1M");
+      setEdge(pts.length ? pts[pts.length - 1].value : null);
+    }).catch(() => setEdge(null));
+  };
   const active = startsInDays === 0;
   const color = dir === "bull" ? "text-emerald-400 border-emerald-500/50" : "text-red-400 border-red-500/50";
   const fill = active ? (dir === "bull" ? "bg-emerald-500/20" : "bg-red-500/20") : "bg-transparent";
   const title =
     `${ticker}: seasonally ${dir === "bull" ? "BULLISH" : "BEARISH"} ${w.startLabel}–${w.endLabel}` +
     ` (avg ${w.avgReturn >= 0 ? "+" : ""}${w.avgReturn.toFixed(1)}%, win ${w.winRate.toFixed(0)}%, t ${w.tStat.toFixed(1)}, ${w.years}y)` +
-    (active ? " — window ACTIVE now" : ` — starts in ${startsInDays}d`);
+    (active ? " — window ACTIVE now" : ` — starts in ${startsInDays}d`) +
+    (edge === undefined ? "" : edge === null ? " · seasonal edge 1M: n/a" : ` · seasonal edge 1M vs peers: ${edge >= 0 ? "+" : ""}${edge.toFixed(2)} (prior years only; Event Lab › Seasonal Rank)`);
   return (
     <span
+      onMouseEnter={loadEdge}
       className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-sm border text-[8px] font-bold leading-none align-middle cursor-help ${color} ${fill}`}
       title={title}
       data-testid={`seasonal-chip-${ticker}`}

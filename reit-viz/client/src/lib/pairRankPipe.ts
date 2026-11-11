@@ -536,6 +536,11 @@ export const STARTER_JUDGES: StarterJudge[] = [
     note: "Per leg on each name's own OHLC bars: prefers the more strongly trending name (level rule on the ADX gap, ±20 = full vote).",
     pipe: { source: { metric: null, mode: "legs", ohlc: true }, steps: [{ ind: "adx", params: { period: 14 }, line: "adx" }], use: "vote", rule: { kind: "level", mid: 0, scale: 20 } },
   },
+  {
+    id: "seasonalLegs", label: "Seasonal edge A − B (1M, vs peers)", sign: 1,
+    note: "Per leg: each name's point-in-time seasonal edge (Event Lab › Seasonal Rank — prior years only, vs subindustry peers); prefers the leg with the better seasonal setup (a 3-point gap = full vote).",
+    pipe: { source: { metric: "Seasonal edge 1M vs peers", mode: "legs" }, steps: [], use: "vote", rule: { kind: "level", mid: 0, scale: 3 } },
+  },
 ];
 
 /** A sensible default rule for an indicator's final line. */
