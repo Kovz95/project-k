@@ -8,7 +8,7 @@
 // Tradable = Direct × clip(corr, 0, 1) × half-life penalty (reversion judges).
 // A per-name cap keeps the top of the list from being one outlier vs everyone.
 // Pure (the page loads prices / ADV).
-import type { VerdictMatrix, VerdictDecomposition } from "@/lib/pairRank";
+import { decomposeVerdicts, type VerdictMatrix, type VerdictDecomposition } from "@/lib/pairRank";
 
 export type BookMode = "direct" | "excess" | "tradable";
 export const BOOK_MODES: Array<{ v: BookMode; label: string; hint: string }> = [
@@ -130,4 +130,47 @@ export function rankBook(rows: BookRow[], n: number, mode: BookMode, f: BookFilt
     used[r.long]++; used[r.short]++; out.push(r);
   }
   return out;
+}
+
+// ─── Continuity (plan Phase 3): the top pairs saved with each daily snapshot ──
+
+/** Top pairs saved with a Pair Rank snapshot: "LONG>SHORT" keys, best first. d = by Direct, e = by Excess. */
+export interface BookSnap { d: string[]; e?: string[] }
+export const BOOK_SNAP_K = 50;
+/** Excess needs the decomposition; skip it on very large runs (main thread). */
+export const BOOK_SNAP_MAX_EXCESS_N = 300;
+export const pairKeyOf = (legs: string[], r: { long: number; short: number }) => `${legs[r.long]}>${legs[r.short]}`;
+
+/** Which snapshot list a sort mode compares against (Tradable reweights Direct, so it compares with Direct's list). */
+export const snapListFor = (mode: BookMode): "d" | "e" => (mode === "excess" ? "e" : "d");
+
+/** Uncapped ranking by the snapshot basis — what gets saved, and what today's rows are compared with. */
+export function basisRanks(rows: BookRow[], legs: string[], basis: "d" | "e"): Map<string, number> {
+  const val = (r: BookRow) => (basis === "d" ? r.direct : r.excessScore);
+  const ok = basis === "e" ? rows.filter((r) => r.excessScore > 0) : rows.slice();
+  ok.sort((a, b) => val(b) - val(a) || b.direct - a.direct);
+  return new Map(ok.map((r, i) => [pairKeyOf(legs, r), i + 1]));
+}
+
+export function bookSnapshot(m: VerdictMatrix, legs: string[], tau: number, confMin: number, K = BOOK_SNAP_K): BookSnap {
+  const withExcess = m.n <= BOOK_SNAP_MAX_EXCESS_N;
+  const dec: VerdictDecomposition = withExcess ? decomposeVerdicts(m, confMin)
+    : { u: new Float64Array(m.n), implied: new Float32Array(m.n * m.n), excess: new Float32Array(m.n * m.n), excessShare: null };
+  const rows = buildBook(m, dec, Array.from({ length: m.n }, (_, i) => i), { tau, confMin, reversion: false });
+  const top = (b: "d" | "e") => [...basisRanks(rows, legs, b).entries()].filter(([, r]) => r <= K).map(([k]) => k);
+  return withExcess ? { d: top("d"), e: top("e") } : { d: top("d") };
+}
+
+export interface BookDiff {
+  /** Pair key → change in rank (+ = moved up), or "new" (in today's top K, not in the snapshot's list). Only for today's top K. */
+  delta: Map<string, number | "new">;
+  /** In the snapshot's list, out of today's top K: current rank (null = no longer a decided call in this direction). */
+  dropped: Array<{ key: string; was: number; now: number | null }>;
+}
+export function diffBook(curr: Map<string, number>, prior: string[], K = BOOK_SNAP_K): BookDiff {
+  const was = new Map(prior.map((k, i) => [k, i + 1]));
+  const delta = new Map<string, number | "new">();
+  for (const [k, r] of curr) if (r <= K) { const w = was.get(k); delta.set(k, w == null ? "new" : w - r); }
+  const dropped = prior.map((k, i) => ({ key: k, was: i + 1, now: curr.get(k) ?? null })).filter((x) => x.now == null || x.now > K);
+  return { delta, dropped };
 }

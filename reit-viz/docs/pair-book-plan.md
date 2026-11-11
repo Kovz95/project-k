@@ -1,6 +1,6 @@
 # Pair Book — ranking the pairs themselves on /pair-rank
 
-Status: **Phases 0–2 SHIPPED 2026-11-11 (user go: "build the pair book ranking"). Phase 3 (snapshot Δ) not built.** See §9.
+Status: **ALL PHASES SHIPPED 2026-11-11** (0–2 in 9c01d49, 3 snapshots right after). See §9–10.
 Written 2026-09-29. Builds on `docs/pair-rank-plan.md` (Pair Rank, fc0b842).
 
 ---
@@ -231,3 +231,17 @@ Read:
 - Local run (99 names, Fade the extreme): excess share 42%, 425 of 2,853 decided
   calls go against the name order. §8 still stands: excess had no out-of-sample
   edge — the panel says so in Excess mode.
+
+## 10 · Phase 3 shipped (2026-11-11)
+
+- Each run's daily snapshot (`reit-viz:pair-rank:snapshots`, server pref) now carries
+  `book: { d, e? }` — the top 50 "LONG>SHORT" keys by Direct and by Excess (uncapped).
+  Excess is skipped above 300 names (main-thread decomposition). Pair lists are kept
+  on the latest 30 snapshots per scope+judge only (the 90-snapshot cap still applies
+  to name ranks), so the pref stays small.
+- Pair Book: Δ column (uncapped rank change on the mode's list; Tradable uses the
+  Direct list), NEW badge, "only new" filter, "N dropped" list (with current rank or
+  "no call"), and its own "Δ vs" snapshot picker (shares compareId with Ranking).
+- Kernel: `bookSnapshot`, `basisRanks`, `diffBook`, `snapListFor` in lib/pairBook;
+  test 5 in scripts/test-pair-book.ts. Probe verify-pair-book-snap.mjs doctors a
+  "yesterday" snapshot via request interception (no prefs writes).

@@ -1,5 +1,5 @@
 // Golden tests for Pair Rank › Pair Book (lib/pairBook). Run: npx tsx scripts/test-pair-book.ts
-import { buildBook, rankBook, pairTrade, type BookFilters } from "../client/src/lib/pairBook";
+import { buildBook, rankBook, pairTrade, bookSnapshot, basisRanks, diffBook, type BookFilters } from "../client/src/lib/pairBook";
 import { decomposeVerdicts, type VerdictMatrix } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -68,6 +68,29 @@ console.log("4. tradability");
   const m = matrix(2, (i, j) => (i === 0 ? 0.6 : -0.6));
   const rows = buildBook(m, decomposeVerdicts(m, 0), [0, 1], { tau: 0.1, confMin: 0, reversion: true, trade: new Map([[1, t]]) });
   check(Math.abs(rows[0].tradable - rows[0].direct * Math.min(1, t.corr!) * Math.max(0.25, Math.min(1, 63 / t.halfLife!))) < 1e-9, "Tradable = Direct × corr × half-life penalty");
+}
+
+console.log("5. snapshots: top pairs saved, NEW / moved / dropped");
+{
+  const legs = Array.from({ length: n }, (_, i) => `T${i}`);
+  const m1 = matrix(n, (i, j) => Math.tanh(u[i] - u[j]));
+  const snap = bookSnapshot(m1, legs, 0.05, 0, 5);
+  check(snap.d.length === 5 && snap.d[0] === "T0>T7", `Direct list saved best first (${snap.d.join(" ")})`);
+  check(Array.isArray(snap.e), "Excess list saved on small runs");
+  // Next day T5 and T2 swap places in the name order.
+  const u2 = u.slice(); [u2[2], u2[5]] = [u2[5], u2[2]];
+  const m2 = matrix(n, (i, j) => Math.tanh(u2[i] - u2[j]));
+  const rows2 = buildBook(m2, decomposeVerdicts(m2, 0), order, { tau: 0.05, confMin: 0, reversion: false });
+  const curr = basisRanks(rows2, legs, "d");
+  const diff = diffBook(curr, snap.d, 5);
+  const today = [...curr.entries()].filter(([, r]) => r <= 5).map(([k]) => k);
+  check(today.every((k) => diff.delta.has(k)) && diff.delta.size === 5, "every pair in today's top 5 gets a Δ");
+  check(today.filter((k) => !snap.d.includes(k)).every((k) => diff.delta.get(k) === "new"), `pairs not in yesterday's list are NEW (${today.filter((k) => diff.delta.get(k) === "new").join(" ")})`);
+  check(diff.dropped.every((x) => !today.includes(x.key)) && diff.dropped.length === today.filter((k) => !snap.d.includes(k)).length, `dropped = yesterday's pairs out of today's top 5 (${diff.dropped.map((x) => `${x.key} #${x.was}→${x.now ?? "—"}`).join(" ")})`);
+  const same = diffBook(basisRanks(buildBook(m1, decomposeVerdicts(m1, 0), order, { tau: 0.05, confMin: 0, reversion: false }), legs, "d"), snap.d, 5);
+  check([...same.delta.values()].every((v) => v === 0) && same.dropped.length === 0, "unchanged matrix → every Δ 0, nothing dropped");
+  const big = bookSnapshot(matrix(310, (i, j) => Math.tanh((j - i) / 100)), Array.from({ length: 310 }, (_, i) => `B${i}`), 0.05, 0, 5);
+  check(big.e === undefined && big.d.length === 5, "very large runs skip the Excess list");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

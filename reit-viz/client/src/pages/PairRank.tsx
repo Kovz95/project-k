@@ -76,6 +76,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { PairBookPanel } from "@/components/pairRank/PairBookPanel";
+import { bookSnapshot, type BookSnap } from "@/lib/pairBook";
 import { PRK_HINTS } from "@/lib/hints/pairRank"; // importing also registers the prk-* hint catalog (docs/control-hints-plan.md)
 import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
 
@@ -211,7 +212,7 @@ interface RunResult {
 }
 
 /** `ranks` = within-group rank per name (within-pairing runs only; older snapshots fall back to position in `order`). */
-interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; ranks?: Record<string, number>; /** Pooled individual rank (within runs). */ pooled?: Record<string, number>; }
+interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; ranks?: Record<string, number>; /** Pooled individual rank (within runs). */ pooled?: Record<string, number>; /** Pair Book top pairs (lib/pairBook BookSnap); kept on the latest 30 per key. */ book?: BookSnap; }
 
 type Tab = "rank" | "ratios" | "matrix" | "logic" | "calls" | "validate";
 const TAB_KEYS: Tab[] = ["rank", "ratios", "matrix", "logic", "calls", "validate"];
@@ -881,10 +882,12 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           id: `ps-${Date.now().toString(36)}`, date: todayStr(), key, presetLabel, order: order.map((i) => usable[i]), scores: order.map((i) => scores[i]),
           ranks: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.groupRank[i]])) : undefined,
           pooled: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.pooledRank[i]])) : undefined,
+          book: (() => { try { return bookSnapshot(m, usable, cfg.tau, effConfMin); } catch { return undefined; } })(),
         };
         setSnapshots((prev) => {
           const others = prev.filter((s) => !(s.key === key && s.date === snap.date));
-          const mine = [...others.filter((s) => s.key === key), snap].sort((a, b) => a.date.localeCompare(b.date)).slice(-90);
+          const mine = [...others.filter((s) => s.key === key), snap].sort((a, b) => a.date.localeCompare(b.date)).slice(-90)
+            .map((s, i, arr) => (i < arr.length - 30 && s.book ? { ...s, book: undefined } : s));
           return [...others.filter((s) => s.key !== key), ...mine];
         });
       };
@@ -2576,7 +2579,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
         {result && derived && matrix && tab === "calls" && (
           <PairBookPanel legs={result.legs} matrix={matrix} order={derived.order} tau={cfg.tau} confMin={effConfMin} specs={result.specs}
-            onDetail={(a, b) => setDetail({ a, b })} inWorkbook={(t) => workbookLegs.has(t)} />
+            onDetail={(a, b) => setDetail({ a, b })} inWorkbook={(t) => workbookLegs.has(t)}
+            prior={compareSnap ? { date: compareSnap.date, book: compareSnap.book } : null}
+            snaps={mySnaps.filter((x) => x.date < result.ranAt.slice(0, 10)).map((x) => ({ id: x.id, date: x.date })).reverse()} compareId={compareId} onCompare={setCompareId} />
         )}
         {result && derived && matrix && tab === "calls" && (
           <div className="grid grid-cols-2 gap-3 p-3">
