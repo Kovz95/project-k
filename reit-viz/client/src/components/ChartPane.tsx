@@ -71,6 +71,7 @@ import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib
 import {
   tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, lineLabel, legacyLineMismatch,
   isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars,
+  isOverlaySource, sourceBaseId, overlayDepth, MAX_OVERLAY_DEPTH,
   type PublishedSource,
 } from "@/lib/indicatorLines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -360,13 +361,25 @@ export function subChartSourceLabel(type: string): string {
     : base === "ha" ? "HA" : (getIndicatorDef(base)?.label ?? base);
 }
 
-/** Header/badge label for a pane-overlay ("MACD(12,26,9) on RSI"). */
-export function overlayPaneLabel(o: IndicatorOverlay): string {
-  const base = parseSubChartKey(o.source).baseId;
+/** Label of an overlay SOURCE key: a sub-pane ("ADX / DMI") or, when chained,
+ *  the source overlay's own label ("Z 63 on ADX / DMI · ADX"). */
+export function sourceLabelOf(source: string, overlays?: readonly IndicatorOverlay[], depth = 0): string {
+  if (isOverlaySource(source)) {
+    const src = overlays?.find((x) => `ovl:${x.id}` === source);
+    return src && depth < MAX_OVERLAY_DEPTH ? overlayPaneLabel(src, overlays, depth + 1) : "overlay";
+  }
+  return subChartSourceLabel(source);
+}
+
+/** Header/badge label for a pane-overlay ("MACD(12,26,9) on RSI"). Pass the
+ *  pane's overlay list so chained sources label as their chain. */
+export function overlayPaneLabel(o: IndicatorOverlay, overlays?: readonly IndicatorOverlay[], depth = 0): string {
+  const base = sourceBaseId(o.source, overlays ?? []);
   // Name the line on multi-line sources. A legacy overlay (no sourceLine)
   // computes on the FIRST line — say so ("on ADX / DMI · +DI").
   const line = lineLabel(base, o.sourceLine) ?? (o.sourceLine ? undefined : legacyLineMismatch(base)?.legacy.label);
-  const src = line ? `${subChartSourceLabel(o.source)} · ${line}` : subChartSourceLabel(o.source);
+  const srcName = sourceLabelOf(o.source, overlays, depth);
+  const src = line ? `${srcName} · ${line}` : srcName;
   const reg = regOverlayDef(o.type);
   if (reg) return `${reg.label} on ${src}${regOverlayTag(reg)}`;
   if (o.type === "macd") return `MACD(${o.period},${o.slow ?? 26},${o.signal ?? 9}) on ${src}`;
@@ -1309,7 +1322,8 @@ function SubIndicatorChart({
       const o = overlayDef;
       const src = (sourceData ?? []).filter((d) => typeof d.value === "number" && Number.isFinite(d.value));
       if (src.length > 5) {
-        const srcLabel = sourceLineLabel ? `${subChartSourceLabel(o.source)} · ${sourceLineLabel}` : subChartSourceLabel(o.source);
+        const srcName = sourceLabelOf(o.source, activeIndicators.indicatorOverlays);
+        const srcLabel = sourceLineLabel ? `${srcName} · ${sourceLineLabel}` : srcName;
         const addL = (
           data: { time: any; value: number }[],
           title: string,
@@ -1344,9 +1358,14 @@ function SubIndicatorChart({
                 value: d.value,
                 color: d.value >= 0 ? (IC as any).macd_histogram_pos ?? "#22c55e" : (IC as any).macd_histogram_neg ?? "#ef4444",
               })));
+              tagLine(hist, "hist", "Histogram");
+              extraLineSeries.push(hist);
             }
-            addL(mc.macdLine, `MACD on ${srcLabel}`, IC.macd_line);
-            addL(mc.signalLine, `Signal`, IC.macd_signal, { crosshairMarkerVisible: false });
+            // Tagged so a chained overlay can pick MACD / Signal / Histogram.
+            const mLine = addL(mc.macdLine, `MACD on ${srcLabel}`, IC.macd_line);
+            if (mLine) tagLine(mLine, "macd", "MACD");
+            const sLine = addL(mc.signalLine, `Signal`, IC.macd_signal, { crosshairMarkerVisible: false });
+            if (sLine) tagLine(sLine, "signal", "Signal");
             refSpan(mc.macdLine, 0);
           } else if (o.type === "rsi") {
             const rs = computeRSI(src as any, o.period);
@@ -1784,7 +1803,8 @@ function SubIndicatorChart({
     // to derived "ovl:" panes below.
     const ownLines: PublishedSource = {
       first: firstSubSeries ? seriesPoints(firstSubSeries) : [],
-      lines: type.startsWith("ovl:") ? [] : collectLines([...subSeriesList, ...extraLineSeries]),
+      // Overlay panes publish too — they can be a chained source (P4).
+      lines: collectLines([...subSeriesList, ...extraLineSeries]),
     };
     if (paneOverlays.length > 0 && firstSubSeries) {
       {
@@ -2111,7 +2131,7 @@ function SubIndicatorChart({
 
     // Publish this pane's primary displayed series so derived overlay panes
     // (autocorr/MACD/... ON this indicator) compute from exactly what's shown.
-    if (onPrimaryData && !type.startsWith("ovl:")) {
+    if (onPrimaryData) {
       try { onPrimaryData(type, ownLines); } catch {}
     }
 
@@ -2158,7 +2178,7 @@ function SubIndicatorChart({
   // panes of the same indicator read apart at a glance; multi-instance merged
   // panes fall back to the base name.
   const baseId = parseSubChartKey(type).baseId;
-  const label = type.startsWith("ovl:") && overlayDef ? overlayPaneLabel(overlayDef)
+  const label = type.startsWith("ovl:") && overlayDef ? overlayPaneLabel(overlayDef, activeIndicators.indicatorOverlays)
     : indKey && instances.length === 1 ? instanceLabel(indKey, instances[0])
     : baseId === "rsi" ? "RSI" : baseId === "macd" ? "MACD" : baseId === "ha" ? "Heikin-Ashi"
     : baseId === "atr" ? "ATR" : baseId === "roc" ? "ROC" : baseId === "stochastic" ? "Stochastic"
@@ -5999,11 +6019,19 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     const paneOverlayDefs = (activeIndicators.indicatorOverlays ?? []).filter((o) => PANE_OVERLAY_TYPES.has(o.type));
     if (paneOverlayDefs.length > 0) {
       const interleaved: SubPaneDesc[] = [];
+      // Each overlay pane sits right under its source; chained overlays
+      // (source "ovl:<id>") under THAT overlay pane, depth-capped.
+      const pushOverlaysOf = (key: string, depth: number) => {
+        if (depth > MAX_OVERLAY_DEPTH) return;
+        for (const o of paneOverlayDefs) {
+          if (o.source !== key) continue;
+          interleaved.push({ subKey: `ovl:${o.id}`, baseId: "", instances: EMPTY_INSTANCES });
+          pushOverlaysOf(`ovl:${o.id}`, depth + 1);
+        }
+      };
       for (const d of descs) {
         interleaved.push(d);
-        for (const o of paneOverlayDefs) {
-          if (o.source === d.subKey) interleaved.push({ subKey: `ovl:${o.id}`, baseId: "", instances: EMPTY_INSTANCES });
-        }
+        pushOverlaysOf(d.subKey, 1);
       }
       return interleaved;
     }
@@ -6489,7 +6517,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               overlayDef={ovlDef}
               sourceData={ovlPick?.data as { time: Time; value: number }[] | undefined}
               sourceLineLabel={ovlSrc && ovlSrc.lines.length > 1 ? ovlPick?.label : undefined}
-              onPrimaryData={st.startsWith("ovl:") ? undefined : handleSubPrimaryData}
+              onPrimaryData={handleSubPrimaryData}
               transformSetting={activeIndicators.subTransforms?.[st]}
               onTransformSetting={onSubTransformChange ? (s) => onSubTransformChange(st, s) : undefined}
               closeData={subCloseData}
@@ -6504,7 +6532,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               priceLinesVisible={priceLinesOn}
               isMaximized={isMax}
               onToggleMaximize={() => setMaxSub((cur) => (cur === st ? null : st))}
-              onApplyOverlay={onRequestOverlay && !st.startsWith("ovl:") ? () => onRequestOverlay(st) : undefined}
+              onApplyOverlay={onRequestOverlay && (!ovlDef || overlayDepth(ovlDef, activeIndicators.indicatorOverlays ?? []) < MAX_OVERLAY_DEPTH)
+                ? () => onRequestOverlay(st) : undefined}
               onClose={onCloseSubIndicator ? () => {
                 setMaxSub((cur) => (cur === st ? null : cur));
                 onCloseSubIndicator(st);

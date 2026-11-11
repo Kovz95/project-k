@@ -19,7 +19,7 @@ import type { ActiveIndicators, MaLine, MaKey } from "@/components/ChartPane";
 import { getInstances, setInstances, paneGroups, subChartKeyFor, parseSubChartKey, effGroup, instanceLabel, effectiveFreq, freqSuffix, makeFreqSourceCache, type IndicatorInstance, type FreqSourceCache } from "@/lib/indicatorInstances";
 import {
   tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, type PublishedSource,
-  isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars,
+  isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars, withoutOverlay,
 } from "@/lib/indicatorLines";
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -27,7 +27,7 @@ import { downsampleSeries } from "@/lib/chartFrequency";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
-import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, buildLookbackEntries, lookbackEntriesForInstance } from "@/components/ChartPane";
+import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, sourceLabelOf, buildLookbackEntries, lookbackEntriesForInstance } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
@@ -415,7 +415,7 @@ function stripReg(t: string): string {
 function pairsSubChartLabel(type: string, indicators: ActiveIndicators): string {
   if (type.startsWith("ovl:")) {
     const o = (indicators.indicatorOverlays ?? []).find((x) => `ovl:${x.id}` === type);
-    return o ? overlayPaneLabel(o) : type;
+    return o ? overlayPaneLabel(o, indicators.indicatorOverlays) : type;
   }
   const { baseId, group } = parseSubChartKey(stripReg(type));
   const insts = getInstances(indicators, baseId).filter((i) => effGroup(i) === group);
@@ -473,12 +473,18 @@ function getActiveSubPanes(indicators: ActiveIndicators): PairsSubPaneDesc[] {
   const paneOvls = (indicators.indicatorOverlays ?? []).filter((o) => PANE_OVERLAY_TYPES.has(o.type));
   if (paneOvls.length > 0) {
     const interleaved: PairsSubPaneDesc[] = [];
+    // Chained overlays (source "ovl:<id>") slot in under their source overlay.
+    const pushOverlaysOf = (key: string, depth: number) => {
+      if (depth > 3) return;
+      for (const o of paneOvls) {
+        if (o.source !== key) continue;
+        interleaved.push({ subKey: `ovl:${o.id}`, baseId: "", instances: [] });
+        pushOverlaysOf(`ovl:${o.id}`, depth + 1);
+      }
+    };
     for (const d of out) {
       interleaved.push(d);
-      const src = stripReg(d.subKey);
-      for (const o of paneOvls) {
-        if (o.source === src) interleaved.push({ subKey: `ovl:${o.id}`, baseId: "", instances: [] });
-      }
+      pushOverlaysOf(stripReg(d.subKey), 1);
     }
     return interleaved;
   }
@@ -660,12 +666,14 @@ function PairsSubIndicatorChart({
       const o = overlayDef;
       const src = (sourceData ?? []).filter((d) => Number.isFinite(d.value));
       if (src.length > 5) {
-        const srcLabel = sourceLineLabel ? `${subChartSourceLabel(o.source)} · ${sourceLineLabel}` : subChartSourceLabel(o.source);
+        const srcName = sourceLabelOf(o.source, activeIndicators.indicatorOverlays);
+        const srcLabel = sourceLineLabel ? `${srcName} · ${sourceLineLabel}` : srcName;
         const addL = (data: { time: any; value: number }[], title: string, color: string, opts: Record<string, unknown> = {}) => {
           if (!data?.length) return null;
           const s = chart.addSeries(LineSeries, { color, lineWidth: 1, title, priceLineVisible: false, ...opts });
           s.setData(data.map((d) => ({ time: d.time as Time, value: d.value })));
           if (!firstSeries && title) firstSeries = s;
+          if (title) drawnSeries.push(s); // publishable for chained overlays
           return s;
         };
         const dotted = (pts: { time: any; value: number }[], color = "rgba(255,255,255,0.15)") =>
@@ -724,7 +732,11 @@ function PairsSubIndicatorChart({
                   chart,
                   colors: IC as unknown as Record<string, string>,
                   baseLabel: ` on ${srcLabel}${regOverlayTag(def)}`,
-                  register: (s) => { if (!firstSeries) firstSeries = s; },
+                  register: (s, lineKey) => {
+                    if (lineKey) tagLine(s, lineKey, def.outputs?.find((x) => x.key === lineKey)?.label);
+                    drawnSeries.push(s);
+                    if (!firstSeries) firstSeries = s;
+                  },
                   refLine: (lvl, color, first, last) => { dotted([{ time: first, value: lvl }, { time: last, value: lvl }], color); },
                 },
                 lineBars(src) as any,
@@ -1090,7 +1102,7 @@ function PairsSubIndicatorChart({
     try { applySubChartTransform(chart, subTransform, subTransformWindow); } catch {}
 
     // Publish this pane's primary displayed series for derived overlay panes.
-    if (onPrimaryData && !type.startsWith("ovl:")) {
+    if (onPrimaryData) {
       try {
         onPrimaryData(type.startsWith("reg:") ? type.slice(4) : type, {
           first: firstSeries ? seriesPoints(firstSeries) : [],
@@ -1252,7 +1264,7 @@ function PairsSubIndicatorChart({
     return () => ro.disconnect();
   });
 
-  const label = pairsSubChartLabel(type, activeIndicators) || (overlayDef ? overlayPaneLabel(overlayDef) : type);
+  const label = pairsSubChartLabel(type, activeIndicators) || (overlayDef ? overlayPaneLabel(overlayDef, activeIndicators.indicatorOverlays) : type);
   const defaultH = type === "ha" ? 100 : SUB_CHART_HEIGHT;
 
   return (
@@ -2362,7 +2374,7 @@ export function MiniChart({
     let next = { ...activeIndicators };
     if (t.startsWith("ovl:")) {
       const oid = t.slice(4);
-      next.indicatorOverlays = (next.indicatorOverlays ?? []).filter((o) => o.id !== oid);
+      next.indicatorOverlays = withoutOverlay(next.indicatorOverlays ?? [], oid);
       if (!next.indicatorOverlays.length) delete next.indicatorOverlays;
     } else {
       const { baseId, group } = parseSubChartKey(stripReg(t));
@@ -2526,7 +2538,7 @@ export function MiniChart({
               overlayDef={ovlDef}
               sourceData={ovlPick?.data as DataPoint[] | undefined}
               sourceLineLabel={ovlSrc && ovlSrc.lines.length > 1 ? ovlPick?.label : undefined}
-              onPrimaryData={sc.startsWith("ovl:") ? undefined : handleSubPrimaryData}
+              onPrimaryData={handleSubPrimaryData}
               lookbackEntries={pairsSubLookback[sc]}
               isMaximized={isMaxSub}
               onToggleMaximize={() => setMaxSub((cur) => (cur === sc ? null : sc))}

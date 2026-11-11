@@ -88,8 +88,8 @@ export function indicatorBadges(ind?: ActiveIndicators, opts: BadgeOpts = {}): I
   // own sub-chart pane (hide/show like any subplot); same-domain overlays
   // (MAs, Bollinger, …) stay plain badges.
   for (const o of ind.indicatorOverlays ?? []) {
-    if (PANE_OVERLAY_TYPES.has(o.type)) sub(overlayPaneLabel(o), `ovl:${o.id}`);
-    else out.push({ label: overlayPaneLabel(o), del: { kind: "ovl", id: o.id } });
+    if (PANE_OVERLAY_TYPES.has(o.type)) sub(overlayPaneLabel(o, ind.indicatorOverlays), `ovl:${o.id}`);
+    else out.push({ label: overlayPaneLabel(o, ind.indicatorOverlays), del: { kind: "ovl", id: o.id } });
   }
   return out;
 }

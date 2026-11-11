@@ -20,6 +20,7 @@
 import type { ActiveIndicators } from "@/components/ChartPane";
 import type { OhlcBar } from "./indicators";
 import { getIndicatorDef, resampleIndicatorBars, type RegistryIndicatorState } from "./indicatorRegistry";
+import { withoutOverlay } from "./indicatorLines";
 
 export type InstFreq = "chart" | "weekly" | "monthly";
 
@@ -371,7 +372,8 @@ export function deleteIndicatorBadge(ind: ActiveIndicators, del: BadgeDel): Acti
       // source subKey, so parseSubChartKey must not see them.
       if (del.key.startsWith("ovl:")) {
         const id = del.key.slice(4);
-        const overlays = ((ind as { indicatorOverlays?: { id: string }[] }).indicatorOverlays ?? []).filter((o) => o.id !== id);
+        // Chained overlays built on this one go with it (lib/indicatorLines).
+        const overlays = withoutOverlay((ind as { indicatorOverlays?: { id: string; source: string; type: string }[] }).indicatorOverlays ?? [], id);
         const next = { ...ind, indicatorOverlays: overlays.length ? overlays : undefined } as ActiveIndicators;
         return purgeHiddenKey(next, del.key);
       }

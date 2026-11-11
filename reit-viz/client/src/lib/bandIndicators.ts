@@ -10,7 +10,7 @@
 import { LineSeries, LineStyle } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, Time, LineWidth } from "lightweight-charts";
 import type { ActiveIndicators, MaLine, MaKey } from "@/components/ChartPane";
-import { getMaLines, PANE_OVERLAY_TYPES, subChartSourceLabel } from "@/components/ChartPane";
+import { getMaLines, PANE_OVERLAY_TYPES, subChartSourceLabel, sourceLabelOf } from "@/components/ChartPane";
 import { computeMaByType, type MaType } from "@/lib/maEngine";
 import { ALL_REGISTRY_INDICATORS, resolveParams, resampleIndicatorBars } from "@/lib/indicatorRegistry";
 import { getInstances, effGroup, subChartKeyFor, type IndicatorInstance } from "@/lib/indicatorInstances";
@@ -39,7 +39,7 @@ import {
 import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
 import {
   tagLine, collectLines, seriesPoints, pickSourceLine, isRegOverlayType, regOverlayDef, regOverlayTag,
-  regOverlayParams, lineBars, type PublishedLine,
+  regOverlayParams, lineBars, overlayDepth, type PublishedLine,
 } from "@/lib/indicatorLines";
 
 export function renderBandIndicators(
@@ -632,7 +632,13 @@ export function renderBandIndicators(
       const paneOverlays = activeIndicators.indicatorOverlays ?? [];
       if (paneOverlays.length > 0 && subValues.size > 0) {
         const OVERLAY_PALETTE = ["#38bdf8", "#f472b6", "#facc15", "#4ade80", "#c084fc", "#fb923c"];
-        paneOverlays.forEach((o, oi) => {
+        // Chained overlays (source "ovl:<id>") render after their source:
+        // process by chain depth so each source is in subValues first.
+        const ordered = paneOverlays
+          .map((o, oi) => ({ o, oi, depth: overlayDepth(o, paneOverlays) }))
+          .filter((x) => Number.isFinite(x.depth))
+          .sort((a, b) => a.depth - b.depth);
+        ordered.forEach(({ o, oi }) => {
           const srcEntry = subValues.get(o.source);
           if (!srcEntry) return;
           // The overlay's chosen line (sourceLine); absent = first line (legacy).
@@ -640,9 +646,11 @@ export function renderBandIndicators(
           const srcData = ((pick?.data ?? []) as { time: Time; value: number }[]).filter((d) => Number.isFinite(d.value));
           if (srcData.length <= 5) return;
           const color = OVERLAY_PALETTE[oi % OVERLAY_PALETTE.length];
-          const srcLabel = srcEntry.lines.length > 1 && pick?.label
-            ? `${subChartSourceLabel(o.source)} · ${pick.label}`
-            : subChartSourceLabel(o.source);
+          const srcName = sourceLabelOf(o.source, paneOverlays);
+          const srcLabel = srcEntry.lines.length > 1 && pick?.label ? `${srcName} · ${pick.label}` : srcName;
+          // This overlay's own titled/tagged series — published under
+          // "ovl:<id>" so a chained overlay can use it as its source.
+          const ovlSeries: ISeriesApi<any>[] = [];
           const addL = (
             lineData: { time: Time; value: number }[] | undefined,
             lineTitle: string,
@@ -656,6 +664,7 @@ export function renderBandIndicators(
             });
             s.setData(lineData.map((d) => ({ time: d.time as Time, value: d.value })));
             register(s);
+            if (lineTitle) ovlSeries.push(s);
             return s;
           };
           try {
@@ -724,7 +733,10 @@ export function renderBandIndicators(
                       chart: bandChart,
                       colors: INDICATOR_COLORS as unknown as Record<string, string>,
                       baseLabel: ` on ${srcLabel}${regOverlayTag(def)}`,
-                      register: () => {},
+                      register: (s, lineKey) => {
+                        if (lineKey) tagLine(s, lineKey, def.outputs?.find((x) => x.key === lineKey)?.label);
+                        ovlSeries.push(s);
+                      },
                       refLine: (lvl, c, first, last) => {
                         addB([{ time: first as Time, value: lvl }, { time: last as Time, value: lvl }], "", { color: c, lineStyle: LineStyle.Dotted, crosshairMarkerVisible: false });
                       },
@@ -736,6 +748,14 @@ export function renderBandIndicators(
               }
               if (anchor) {
                 (anchor as ISeriesApi<"Line">).priceScale().applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } });
+              }
+              // Publish this overlay band as a source for chained overlays.
+              if (ovlSeries.length) {
+                subValues.set(`ovl:${o.id}`, {
+                  data: seriesPoints(ovlSeries[0]) as { time: Time; value: number }[],
+                  scaleId,
+                  lines: collectLines(ovlSeries),
+                });
               }
             } else {
               // Same-domain overlay — draw into the source's band.

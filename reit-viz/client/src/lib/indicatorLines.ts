@@ -170,6 +170,74 @@ export function regOverlayParams(def: IndicatorDef, params: Record<string, numbe
   return resolveParams(def, { enabled: true, params: params ?? {} });
 }
 
+// ── Chaining (P4): an overlay pane ("ovl:<id>") can itself be a source ─────
+// RSI on a Z-score of ADX = overlay B { source: "ovl:<A.id>" } on overlay A
+// { source: "adx" }. Depth 1 = on a plain indicator; capped at MAX_OVERLAY_DEPTH.
+
+export const MAX_OVERLAY_DEPTH = 3;
+type OvlLike = { id: string; source: string; type: string };
+
+export function isOverlaySource(source: string): boolean {
+  return source.startsWith("ovl:");
+}
+
+function findOverlay<T extends OvlLike>(source: string, overlays: readonly T[]): T | undefined {
+  const id = source.slice("ovl:".length);
+  return overlays.find((o) => o.id === id);
+}
+
+/** Chain depth of an overlay (1 = on an indicator). A broken/cyclic chain
+ *  returns Infinity so callers treat it as unusable. */
+export function overlayDepth(o: OvlLike, overlays: readonly OvlLike[]): number {
+  let d = 1;
+  let cur: OvlLike | undefined = o;
+  const seen = new Set<string>();
+  while (cur && isOverlaySource(cur.source)) {
+    if (seen.has(cur.id)) return Infinity;
+    seen.add(cur.id);
+    cur = findOverlay(cur.source, overlays);
+    if (!cur) return Infinity;
+    d++;
+  }
+  return d;
+}
+
+/** Ids of every overlay built (directly or transitively) on overlay `id`. */
+export function overlayDescendants(id: string, overlays: readonly OvlLike[]): Set<string> {
+  const out = new Set<string>();
+  let frontier = [id];
+  while (frontier.length) {
+    const next: string[] = [];
+    for (const o of overlays) {
+      if (out.has(o.id) || !isOverlaySource(o.source)) continue;
+      if (frontier.includes(o.source.slice("ovl:".length))) { out.add(o.id); next.push(o.id); }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+/** Remove an overlay AND everything chained on it (a dependent would have
+ *  no source left). */
+export function withoutOverlay<T extends OvlLike>(overlays: readonly T[], id: string): T[] {
+  const drop = overlayDescendants(id, overlays);
+  drop.add(id);
+  return overlays.filter((o) => !drop.has(o.id));
+}
+
+/** Base indicator id whose output lines a source key carries: a sub-pane
+ *  key → its base ("adx#i2" → "adx"); an overlay pane → the overlay's
+ *  indicator (reg:harsi → "harsi", macd → "macd", rsi → "rsi"). */
+export function sourceBaseId(source: string, overlays: readonly OvlLike[]): string {
+  if (isOverlaySource(source)) {
+    const o = findOverlay(source, overlays);
+    if (!o) return "";
+    return isRegOverlayType(o.type) ? o.type.slice(REG_OVERLAY_PREFIX.length) : o.type;
+  }
+  const h = source.indexOf("#");
+  return h < 0 ? source : source.slice(0, h);
+}
+
 // ── "Apply indicator to this…" handoff ─────────────────────────────────────
 // A sub-pane header asks the Indicators panel to open its overlay form with
 // this pane preselected as the source. The panel may not be mounted yet (the

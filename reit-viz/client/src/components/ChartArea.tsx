@@ -93,7 +93,7 @@ import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
 import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
 import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
 import { nextIid } from "@/lib/indicatorInstances";
-import { requestOverlaySource } from "@/lib/indicatorLines";
+import { requestOverlaySource, withoutOverlay } from "@/lib/indicatorLines";
 import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
 import {
@@ -1558,7 +1558,8 @@ export default function ChartArea({
       // Derived overlay panes ("ovl:<id>") map back to their overlay entry.
       if (type.startsWith("ovl:")) {
         const id = type.slice("ovl:".length);
-        next.indicatorOverlays = (next.indicatorOverlays ?? []).filter((o) => o.id !== id);
+        // Also drops overlays chained on this one (they'd have no source).
+        next.indicatorOverlays = withoutOverlay(next.indicatorOverlays ?? [], id);
         if (!next.indicatorOverlays.length) delete next.indicatorOverlays;
         if (next.hiddenSubCharts?.includes(type)) {
           next.hiddenSubCharts = next.hiddenSubCharts.filter((t) => t !== type);

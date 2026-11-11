@@ -18,7 +18,7 @@ import {
   SelectSeparator,
   SelectGroup,
 } from "@/components/ui/select";
-import { indicatorPeriods, getMaLines, setMaLines, buildLookbackEntries, setAllLookbackOff, lookbackWindowsForInstance, PANE_OVERLAY_TYPES } from "./ChartPane";
+import { indicatorPeriods, getMaLines, setMaLines, buildLookbackEntries, setAllLookbackOff, lookbackWindowsForInstance, PANE_OVERLAY_TYPES, overlayPaneLabel } from "./ChartPane";
 import type { ActiveIndicators, IndicatorOverlay, MaLine, MaKey } from "./ChartPane";
 import { FindBestMAPanel } from "./FindBestMAPanel";
 import type { BadgeOpts } from "@/components/IndicatorChips";
@@ -58,6 +58,7 @@ import {
   lineLabel, legacyLineMismatch, primaryLineKey, indicatorOutputs,
   OVERLAY_SOURCE_EVENT, takeOverlaySourceRequest,
   REG_OVERLAY_PREFIX, regOverlayDef, regOverlayTargets, regOverlayTag, regOverlayParams,
+  sourceBaseId, overlayDepth, withoutOverlay, MAX_OVERLAY_DEPTH,
 } from "@/lib/indicatorLines";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useIndicatorColors, type IndicatorColorKey } from "@/lib/indicatorColorsContext";
@@ -2342,8 +2343,17 @@ export function IndicatorOverlays({
       availableSources.push(subChartKeyFor(def.id, g.group));
     }
   }
+  // Chaining: overlay panes are sources too, up to MAX_OVERLAY_DEPTH levels
+  // ("RSI on Z-score on ADX" = depth 2).
+  for (const o of overlays) {
+    if (PANE_OVERLAY_TYPES.has(o.type) && overlayDepth(o, overlays) < MAX_OVERLAY_DEPTH) availableSources.push(`ovl:${o.id}`);
+  }
 
   const sourceLabel = (s: string) => {
+    if (s.startsWith("ovl:")) {
+      const o = overlays.find((x) => `ovl:${x.id}` === s);
+      return o ? `↳ ${overlayPaneLabel(o, overlays)}` : s;
+    }
     const hash = s.indexOf("#");
     const baseId = hash < 0 ? s : s.slice(0, hash);
     const base = INDICATOR_OVERLAY_LABELS[baseId] ?? getIndicatorDef(baseId)?.label ?? baseId;
@@ -2365,7 +2375,7 @@ export function IndicatorOverlays({
 
   // Which output line of the source to compute on. Multi-line sources only
   // (ADX: ADX / +DI / −DI); defaults to the main line whenever the source changes.
-  const sourceBase = source ? parseSubChartKey(source).baseId : "";
+  const sourceBase = source ? sourceBaseId(source, overlays) : "";
   const sourceOutputs = sourceBase ? indicatorOutputs(sourceBase) : [];
   const [line, setLine] = useState<string | undefined>(() => (sourceBase ? primaryLineKey(sourceBase) : undefined));
   useEffect(() => { setLine(sourceBase ? primaryLineKey(sourceBase) : undefined); }, [sourceBase]);
@@ -2424,7 +2434,8 @@ export function IndicatorOverlays({
   const removeOverlay = (id: string) => {
     onChangeIndicators({
       ...activeIndicators,
-      indicatorOverlays: overlays.filter((x) => x.id !== id),
+      // Overlays chained on this one go too (they'd have no source).
+      indicatorOverlays: withoutOverlay(overlays, id),
     });
   };
 
@@ -2456,7 +2467,7 @@ export function IndicatorOverlays({
                   {(o.type === "bollinger" || o.type === "meanband") && o.mult !== undefined ? ` ${o.mult}σ` : ""} on{" "}
                   {sourceLabel(o.source)}
                   {(() => {
-                    const base = parseSubChartKey(o.source).baseId;
+                    const base = sourceBaseId(o.source, overlays);
                     const named = lineLabel(base, o.sourceLine);
                     const outs = indicatorOutputs(base);
                     // Named line on a multi-line source: editable in place.

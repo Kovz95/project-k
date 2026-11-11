@@ -238,7 +238,7 @@ phase = 'p1-apply';
   const applyBtn = await page.evaluate(() => [...document.querySelectorAll('[data-testid$="-apply"]')].map((e) => e.getAttribute('data-testid')).find((t) => /^sub-indicator-adx/.test(t)) || null);
   check(!!applyBtn, 'ADX sub-pane header has an "Apply indicator" button', applyBtn || 'none');
   const ovlApply = await page.evaluate(() => [...document.querySelectorAll('[data-testid$="-apply"]')].some((e) => /^sub-indicator-ovl:/.test(e.getAttribute('data-testid'))));
-  check(!ovlApply, 'overlay (ovl:) panes have no Apply button (no chaining yet)');
+  check(ovlApply, 'overlay (ovl:) panes also get an Apply button (chaining, P4)');
   if (applyBtn) {
     await page.click(sel(applyBtn)); await settle(1500);
     const srcTxt = await page.$eval(sel('overlay-source-select'), (e) => e.textContent.trim()).catch(() => '');
@@ -386,6 +386,74 @@ await openSection('Indicator Overlays', 'overlay-type-select');
   check(regChips.some((t) => /^HARSI/.test(t)) && regChips.some((t) => /^CCI 10/.test(t)), 'overlay chips show registry labels', regChips.join(' | '));
 }
 
+// ── P4. chaining: RSI on a Z-score of ADX, depth cap, cascade remove ──
+phase = 'p4-chain';
+{
+  const chipIdsNow = () => page.$$eval('[data-testid^="ovl-lookback-"]', (els) => els.map((e) => e.getAttribute('data-testid').slice('ovl-lookback-'.length)));
+  // Level 1: Z 63 on ADX.
+  await pickRadix('overlay-type-select', /^Z-Score \(own pane\)/);
+  await setControl('overlay-custom-period', 63); await settle(300);
+  await pickRadix('overlay-source-select', /^ADX/);
+  check(await addOverlay(), 'P4 level 1: Z 63 on ADX added');
+  await tryWait(async () => (await seriesByTitle(/^Z 63 on ADX \/ DMI · ADX$/)).length > 0, 15000, 'z on adx');
+  const z = (await seriesByTitle(/^Z 63 on ADX \/ DMI · ADX$/))[0];
+  check(!!z, 'P4 level 1 pane renders', (await allTitles()).filter((t) => /^Z /.test(t)).join(' | '));
+
+  // Level 2: RSI on that Z pane.
+  await pickRadix('overlay-type-select', /^RSI/);
+  await setControl('overlay-custom-period', 14); await settle(300);
+  const src2 = await pickRadix('overlay-source-select', /^↳ Z 63 on ADX/);
+  check(!!src2, 'P4 source list offers the Z overlay pane ("↳ Z 63 on ADX …")', src2 || '');
+  check(await addOverlay(), 'P4 level 2: RSI on the Z pane added');
+  await tryWait(async () => (await seriesByTitle(/^RSI14 on Z 63 on ADX/)).length > 0, 15000, 'rsi on z');
+  const r2 = (await seriesByTitle(/^RSI14 on Z 63 on ADX \/ DMI · ADX$/))[0];
+  check(!!r2, 'P4 level 2 title chains: "RSI14 on Z 63 on ADX / DMI · ADX"', (await allTitles()).filter((t) => /on Z 63/.test(t)).join(' | '));
+  if (r2 && z) { const exp = await rsiOf(z.data, 14); check(lastDiff(r2.data, exp) < 1e-6, 'P4 level 2 == RSI(14) of the Z-score line', `diff=${lastDiff(r2.data, exp)}`); }
+
+  // Level 3: ROC on the RSI-on-Z pane (allowed: source depth 2 < 3).
+  await pickRadix('overlay-type-select', /^ROC/);
+  const src3 = await pickRadix('overlay-source-select', /^↳ RSI14 on Z 63/);
+  check(!!src3, 'P4 depth-2 pane offered as a source', src3 || '');
+  check(await addOverlay(), 'P4 level 3: ROC on RSI on Z added');
+  await tryWait(async () => (await seriesByTitle(/^ROC14 on RSI14 on Z 63/)).length > 0, 15000, 'roc on rsi on z');
+  check((await seriesByTitle(/^ROC14 on RSI14 on Z 63 on ADX/)).length > 0, 'P4 level 3 pane renders', (await allTitles()).filter((t) => /^ROC14 on RSI14/.test(t)).join(' | '));
+
+  // Depth cap: the level-3 pane is NOT offered as a source; no Apply button on it.
+  await click('overlay-source-select'); await settle(500);
+  const srcOpts = await page.$$eval('[role="option"]', (els) => els.map((e) => e.textContent.trim()));
+  await page.keyboard.press('Escape'); await settle(300);
+  check(!srcOpts.some((t) => /^↳ ROC14 on RSI14/.test(t)), 'P4 depth cap: level-3 pane not offered as a source', srcOpts.filter((t) => t.startsWith('↳')).join(' | '));
+  const applyIds = await page.evaluate(() => [...document.querySelectorAll('[data-testid$="-apply"]')].map((e) => e.getAttribute('data-testid')));
+  const ovlApply = applyIds.filter((t) => t.startsWith('sub-indicator-ovl:'));
+  check(ovlApply.length >= 1, 'P4 overlay panes below the cap have an Apply button', `${ovlApply.length}`);
+  check(!ovlApply.some((t) => /roc-14/.test(t) && /rsi-14/.test(t) && /zscore/.test(t)), 'P4 the level-3 pane has no Apply button', ovlApply.join(','));
+
+  // Chained source with several lines: HARSI-on-ADX pane → Line picker lists HARSI's lines.
+  await pickRadix('overlay-type-select', /^Z-Score \(own pane\)/);
+  const hsrc = await pickRadix('overlay-source-select', /^↳ HARSI \(Heikin-Ashi RSI\) on ADX/);
+  if (hsrc) {
+    await settle(400);
+    const lt = await page.$eval(sel('overlay-line-select'), (e) => e.textContent.trim()).catch(() => '');
+    check(/HARSI RSI \(main\)/.test(lt), 'P4 chained HARSI source: Line picker defaults to "HARSI RSI (main)"', lt || 'no line select');
+    await pickRadix('overlay-line-select', /%K/);
+    check(await addOverlay(), 'P4 Z on HARSI-on-ADX %K added');
+    await tryWait(async () => (await seriesByTitle(/^Z 63 on HARSI .* · %K$/)).length > 0, 15000, 'z on harsi k');
+    check((await seriesByTitle(/^Z 63 on HARSI .* · %K$/)).length > 0, 'P4 Z on the HARSI pane\'s %K line renders, titled "· %K"', (await allTitles()).filter((t) => /^Z 63 on HARSI/.test(t)).join(' | '));
+  } else check(false, 'P4 HARSI-on-ADX pane offered as a source');
+
+  // Cascade: removing the Z overlay removes RSI-on-Z and ROC-on-RSI-on-Z too.
+  const before = await chipIdsNow();
+  const zId = before.find((id) => /zscore-63/.test(id) && !/ovl:/.test(id) && /^adx/.test(id));
+  if (zId) {
+    const removeBtn = await page.evaluateHandle((id) => document.querySelector(`[data-testid="ovl-lookback-${id}"]`)?.parentElement?.querySelector('button:last-of-type'), zId);
+    await hoverPane(); await removeBtn.asElement()?.click(); await settle(2000);
+    const after = await chipIdsNow();
+    const gone = before.filter((id) => !after.includes(id));
+    check(gone.length === 3 && gone.every((id) => id === zId || id.includes(zId)), 'P4 removing Z also removes its 2 chained overlays', `removed ${gone.length}: ${gone.join(' , ')}`);
+    check((await seriesByTitle(/on Z 63 on ADX/)).length === 0, 'P4 chained panes are gone from the chart');
+  } else check(false, 'P4 found the Z-on-ADX chip to remove', before.join(' , '));
+}
+
 // ── Band hosts (Macro / Levels): lib/bandIndicators module probe ──
 // Real LWC chart on a detached div, synthetic series. Covers the registry
 // register self-recursion fix (ADX used to draw +DI only), sourceLine, and
@@ -417,6 +485,7 @@ phase = 'band';
           { id: 'b2', source: 'adx', type: 'rsi', period: 14 },
           { id: 'b3', source: 'adx', sourceLine: 'adx', type: 'reg:harsi', period: 14 },
           { id: 'b4', source: 'adx', sourceLine: 'adx', type: 'zscore', period: 63 },
+          { id: 'b5', source: 'ovl:b4', type: 'rsi', period: 14 },
         ],
       }, (s) => { try { const t = s.options().title; if (t) titles.push(t); } catch {} });
       chart.remove(); div.remove();
@@ -431,6 +500,7 @@ phase = 'band';
     check(t.includes('RSI14 on ADX / DMI · +DI'), 'band host: legacy overlay keeps the first line (+DI)');
     check(t.some((x) => /^HARSI 14 on ADX \/ DMI · ADX \(1-line input\)$/.test(x)), 'band host: reg:harsi overlay renders, tagged');
     check(t.includes('Z 63 on ADX / DMI · ADX'), 'band host: Z-score overlay now renders (was a no-op there)');
+    check(t.includes('RSI14 on Z 63 on ADX / DMI · ADX'), 'band host: chained overlay (RSI on the Z band) renders');
   }
 }
 

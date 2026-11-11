@@ -12,7 +12,14 @@ indresp / trendtemplate / harsimtf (need price); params editor; tagged
 "(1-line input)" unless worksOnCloseOnly. Band hosts (lib/bandIndicators):
 fixed a self-recursive `register` that broke every registry band after its
 first series, added sourceLine + zscore/pctrank + reg: overlays there.
-Next: P4 (chaining). P1 shipped: Line dropdown in the overlay
+**P4 DONE** 2026-11-11 (verify-ind-on-ind.mjs 74/74 local): overlay panes
+publish their lines and are offered as sources ("↳ Z 63 on ADX / DMI · ADX"),
+labels chain, depth cap 3 (MAX_OVERLAY_DEPTH; no Apply button / no source
+entry at the cap), removing an overlay removes its chained dependents
+(withoutOverlay at all 4 removal sites), chained panes slot under their
+source pane (Charts + MiniChart), band hosts process overlays in chain order.
+New overlays can't form cycles (a source must already exist); a malformed
+cycle renders nothing (overlayDepth = Infinity). P1 shipped: Line dropdown in the overlay
 form, editable line on overlay chips, sub-pane header "Apply indicator" button
 (Charts; walls/MiniChart have no button yet). Per-row "Apply" entries in the
 panel's indicator rows were skipped: the header button covers it. Decisions: HARSI on a 1-line input allowed; chaining (P4) included;
