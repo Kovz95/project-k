@@ -9,8 +9,8 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 export const HINT_PAGE: HintPageSpec = {
   routes: ["universal-screener"],
   name: "Universal Screener",
-  prefix: ["uhs", "universal"],
-  files: ["client/src/pages/UniversalScreener.tsx"],
+  prefix: ["uhs", "universal", "sr"],
+  files: ["client/src/pages/UniversalScreener.tsx", "client/src/components/SignalRankPanel.tsx"],
 };
 
 const countBy = (f: SignalFamily) => UNIVERSAL_SIGNAL_CATALOG.filter((s) => s.family === f).length;
@@ -26,6 +26,31 @@ const CROSS_VS_EVENT =
 const COOLDOWN_NOTE = `Before scoring, a signal within ${D.cooldown} bars (daily; ${W.cooldown} weekly, ${M.cooldown} monthly) of the previous accepted one is dropped, so one episode is one trade.`;
 
 export const UHS_HINTS: HintCatalog = {
+  // ── Live Signal Rank (lib/signalRank, components/SignalRankPanel) ──
+  "uhs-view-rank": {
+    does: "Rank stocks that have a live signal today by how the pick-the-best-live-signal strategy has done on that stock walk-forward.",
+    read: "The library views pick each setup's stats on all history; this view only ever uses trades that had finished by each decision date.",
+  },
+  "sr-h": { does: "How long each pick is held: training trades and walk-forward outcomes are the return over this many bars." },
+  "sr-liveBars": { does: "A signal counts as live when it fired within this many bars of the decision date (today, or a past month-end)." },
+  "sr-minOcc": { does: "Fewest finished training trades a signal setting needs before it can be picked." },
+  "sr-maxPerYear": { does: "Drop signal settings that fire more often than this per year: a signal that is live most of the time isn't an event, and would win the pick by default." },
+  "sr-minT": { does: "Least training t-stat for a live signal to be picked. Among those that clear it, the highest t wins." },
+  "sr-min-rec": {
+    does: "Fewest finished walk-forward picks a stock needs before it gets a score (fewer = greyed out, unranked).",
+    note: "Ranking by in-sample t ignores this — it's the control, not a walk-forward score.",
+  },
+  "sr-by": { does: "What orders the list: the walk-forward record (expected = mean shrunk for few picks, mean, hit rate, t) or, as a control, the pick's in-sample training t." },
+  "sr-run": {
+    does: "For every stock in scope: detect every enabled technical/event signal setting, then walk month-end by month-end picking the best live one from trades finished by then.",
+    note: "Only price/volume signals are used — all 44 are causal (scripts/audit-signal-causality.ts); valuation and fundamental signals are left out.",
+  },
+  "sr-cancel": { does: "Stop the run." },
+  "sr-csv": { does: "Download today's ranked list with every column." },
+  "sr-val-years": {
+    does: "How many years of month-ends Validate covers. It reuses the run — no recompute.",
+    read: "Two controls: acting on every pick (does picking the best live signal pay at all?) and ranking by in-sample t (does the walk-forward record beat what an optimizer would rank by?).",
+  },
   // ── Universe ──────────────────────────────────────────────────────────────
   "uhs-universe-mode": {
     does: "Which names are screened.",

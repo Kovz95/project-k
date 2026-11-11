@@ -8,6 +8,7 @@
 // Evaluation runs through the shared buildBacktestResult kernel via
 // lib/universalSweep; signal definitions live in lib/universalSignalCatalog.
 
+import { SignalRankPanel } from "@/components/SignalRankPanel";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { API_BASE } from "@/lib/queryClient";
@@ -745,7 +746,7 @@ export default function UniversalScreener() {
   };
 
   // ── View + sort ────────────────────────────────────────────────────────────
-  const [view, setView] = useState<"firing" | "library">("firing");
+  const [view, setView] = useState<"firing" | "library" | "rank">("firing");
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [signalPickerOpen, setSignalPickerOpen] = useState(false);
   const sort = useTableSort<QualifiedSetup>("hitRate", "desc", "desc", "universal-screener");
@@ -772,7 +773,7 @@ export default function UniversalScreener() {
   }), [settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, view, sort.sortKey, sort.sortDir, universePin.serialize]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
-    if (s.view === "firing" || s.view === "library") setView(s.view);
+    if (s.view === "firing" || s.view === "library" || s.view === "rank") setView(s.view);
     if (typeof s.sortKey === "string") sort.setSort(s.sortKey, s.sortDir === "asc" ? "asc" : "desc");
     if (skipScreenRestoreOnce.current) { skipScreenRestoreOnce.current = false; return; }
     if (s.settings && typeof s.settings === "object") {
@@ -1339,6 +1340,10 @@ export default function UniversalScreener() {
             className={`px-2 py-0.5 text-[10px] font-mono ${view === "library" ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>
             Full library ({rows.length})
           </button></Hinted>
+          <Hinted id="uhs-view-rank"><button type="button" onClick={() => setView("rank")} data-testid="uhs-view-rank"
+            className={`px-2 py-0.5 text-[10px] font-mono ${view === "rank" ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>
+            Live Signal Rank
+          </button></Hinted>
         </div>
         {lastRunAt && (
           <Hinted id="uhs-staleness"><span className="text-[10px] text-muted-foreground" data-testid="uhs-staleness">
@@ -1354,6 +1359,8 @@ export default function UniversalScreener() {
         )}
       </div>
 
+      {view === "rank" && <SignalRankPanel tickers={universeTickers} minYears={settings.minYearsData} enabledSignalIds={resolvedSettings.enabledSignalIds} />}
+      {view !== "rank" && <>
       <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto" ref={win.scrollRef}>
         {baseRows.length === 0 ? (
@@ -1492,6 +1499,7 @@ export default function UniversalScreener() {
           </table>
         )}
       </div>
+      </>}
     </div>
   );
 }

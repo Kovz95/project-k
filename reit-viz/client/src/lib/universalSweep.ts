@@ -207,7 +207,7 @@ function truncateBundle(b: SeriesBundle, asOf: string, minBars: number): SeriesB
   return { ...b, dates: b.dates.slice(0, n), closes: b.closes.slice(0, n), opens: cut(b.opens), highs: cut(b.highs), lows: cut(b.lows), volumes: cut(b.volumes), benchCloses: cut(b.benchCloses), valuation, pair };
 }
 
-async function buildSingleBundle(
+export async function buildSingleBundle(
   ticker: string,
   minBars: number,
   valuationMetrics: string[] = [],
