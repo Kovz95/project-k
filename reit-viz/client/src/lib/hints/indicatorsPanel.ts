@@ -80,6 +80,10 @@ export const IND_HINTS: HintCatalog = {
     does: "Which line of the source indicator the overlay computes on, for indicators that draw several (ADX / DMI: ADX, +DI, −DI; MACD: MACD, Signal, Histogram).",
     read: "Defaults to the main line. Only shown when the source has more than one line.",
   },
+  "shared-ind-ovl-reg-param": {
+    does: "Setting of the indicator being applied to the source line — same meaning as on the indicator's own row.",
+    read: "Blank/unchanged = the indicator's default.",
+  },
   "shared-ind-ovl-line-edit": {
     does: "Switch the line this overlay computes on (e.g. from ADX to +DI) without re-adding it.",
   },

@@ -16,7 +16,7 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1600, height: 1100 });
 const errs = []; let phase = 'boot';
 page.on('pageerror', (e) => errs.push(`[${phase}] PAGEERROR: ` + String(e.stack || e).slice(0, 300)));
-page.on('console', (m) => { if (m.type() === 'error' && !/ERR_BLOCKED_BY_CLIENT|ERR_FAILED|net::|Failed to load resource/.test(m.text())) errs.push(`[${phase}] CONSOLE: ` + m.text().slice(0, 240)); });
+page.on('console', (m) => { if (m.type() === 'error' && !/ERR_BLOCKED_BY_CLIENT|ERR_FAILED|net::|Failed to load resource|Failed to load module script/.test(m.text())) errs.push(`[${phase}] CONSOLE: ` + m.text().slice(0, 240)); });
 // Resource 404s are logged separately (the baked 5001 container lacks some routes).
 const notFound = new Set();
 page.on('response', (r) => { if (r.status() === 404) notFound.add(r.url().replace(/\?.*$/, '')); });
@@ -72,7 +72,18 @@ const pickRadixOnce = async (tid, re) => {
   await click(tid); await settle(500);
   for (const o of await page.$$('[role="option"]')) {
     const txt = (await o.evaluate((e) => e.textContent || '')).trim();
-    if (re.test(txt)) { await o.evaluate((e) => e.scrollIntoView({ block: 'center' })); await settle(150); const r = await o.boundingBox(); if (r) { await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(400); return txt; } }
+    if (re.test(txt)) {
+      await o.evaluate((e) => e.scrollIntoView({ block: 'center' })); await settle(250);
+      const r = await o.boundingBox();
+      if (!r) continue;
+      // The list can still be scrolling — make sure the point is ON this option.
+      const onIt = await o.evaluate((e, x, y) => e.contains(document.elementFromPoint(x, y)), r.x + r.width / 2, r.y + r.height / 2);
+      if (!onIt) { await page.keyboard.press('Escape'); await settle(300); return null; }
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(400);
+      // Confirm the trigger now shows the choice.
+      const now = await page.$eval(sel(tid), (e) => e.textContent.trim()).catch(() => '');
+      return re.test(now.replace(/^·\s*/, '')) || re.test(now) ? txt : null;
+    }
   }
   await page.keyboard.press('Escape'); return null;
 };
@@ -281,6 +292,147 @@ if (rsiSrc) {
   const roc = (await seriesByTitle(/^ROC\d+ on RSI/))[0];
   check(!!roc && !/·/.test(roc.title), 'ROC on RSI: no line suffix for a single-line source', roc?.title || (await allTitles()).join(' | '));
 } else check(false, 'RSI selectable as an overlay source');
+
+// Series types of the sub-chart holding a series whose title matches.
+const chartTypesWith = (re) => page.evaluate((src) => {
+  const rx = new RegExp(src);
+  for (const c of window.__subCharts ?? []) {
+    const ss = []; for (const p of c.panes()) for (const x of p.getSeries()) { let t = ''; try { t = x.options().title || ''; } catch {} ss.push({ type: x.seriesType(), title: t, n: x.data().length }); }
+    if (ss.some((s) => rx.test(s.title))) return ss;
+  }
+  return null;
+}, re.source);
+// harsiCompute via in-page module import (dev server only; prod is bundled).
+const harsiOf = (closes, highs, lows, params) => page.evaluate(async (c, h, l, p) => {
+  const [hm, rm] = await Promise.all([import('/src/lib/harsi.ts'), import('/src/lib/indicatorRegistry.ts')]);
+  return hm.harsiCompute(c, h, l, rm.harsiOptsFromParams(p)).rsi;
+}, closes, highs, lows, params).catch(() => null);
+const HARSI_P = { rsiLength: 14, candleSmoothing: 1, rsiSmoothed: 1, stochLength: 14, smoothK: 3, smoothD: 3, stochFit: 80, ob: 20 };
+
+// ── P2. HARSI as a Charts indicator ──
+phase = 'p2-harsi';
+await search('HARSI');
+check(await has('toggle-harsi'), 'HARSI toggle found via indicator search');
+if (await has('toggle-harsi')) {
+  await hoverPane(); await ensureOn('toggle-harsi');
+  check(await tryWait(async () => (await subDom()).some((t) => /^sub-indicator-harsi(#|$)/.test(t)), 15000, 'harsi pane'), 'HARSI sub-pane mounted', (await subDom()).join(','));
+  await settle(1200);
+  const types = await chartTypesWith(/^HARSI 14$/);
+  check(!!types, 'HARSI pane has the "HARSI 14" RSI line', (await allTitles()).filter((t) => /HARSI|%K|%D/.test(t)).join(' | '));
+  if (types) {
+    check(types.some((s) => s.type === 'Candlestick' && s.n > 100), 'HARSI pane draws Heikin-Ashi candles', types.map((s) => `${s.type}:${s.title}(${s.n})`).join(' | '));
+    check(['%K', '%D'].every((t) => types.some((s) => s.title === t)), 'HARSI pane draws %K and %D');
+    check(types.filter((s) => s.type === 'Line' && s.n === 2).length >= 3, 'HARSI pane has 0 / ±20 reference lines');
+  }
+  // Parity with lib/harsi on the pane's OHLC (main candlestick series).
+  const ohlc = await page.evaluate(() => { for (const [, c] of window.__chartsPanes ?? []) for (const p of c.panes()) for (const s of p.getSeries()) { try { if (s.seriesType() === 'Candlestick' && s.data().length > 100) return s.data().map((d) => ({ time: d.time, o: d.open, h: d.high, l: d.low, c: d.close })); } catch {} } return null; });
+  const line = (await seriesByTitle(/^HARSI 14$/))[0];
+  if (ohlc && line) {
+    const exp = await harsiOf(ohlc.map((b) => b.c), ohlc.map((b) => b.h), ohlc.map((b) => b.l), HARSI_P);
+    if (exp) {
+      const lastExp = [...exp].reverse().find((v) => v !== null);
+      const d = Math.abs(line.data.at(-1).value - lastExp);
+      check(d < 1e-6, 'HARSI line == lib/harsi harsiCompute().rsi (optimizer/screens engine)', `chart=${line.data.at(-1).value.toFixed(4)} engine=${lastExp?.toFixed(4)}`);
+    } else log('INFO: HARSI engine parity skipped (no /src modules on a bundled build)');
+  } else log('INFO: HARSI parity skipped — no candlestick main series', !!ohlc, !!line);
+}
+await search('');
+
+// ── P3. any registry indicator as an overlay target ──
+phase = 'p3-reg';
+await openSection('Indicator Overlays', 'overlay-type-select');
+{
+  // HARSI on the ADX line → own pane, tagged "(1-line input)".
+  const tp = await pickRadix('overlay-type-select', /^HARSI \(Heikin-Ashi RSI\)/);
+  check(!!tp && /1-line input/.test(tp), 'type list offers HARSI, tagged "(1-line input)"', tp || '');
+  check(await has('overlay-reg-params'), 'registry target shows its params editor');
+  check(await has('overlay-reg-param-rsiLength'), 'HARSI params editor has RSI length');
+  await pickRadix('overlay-source-select', /ADX/i);
+  check(await addOverlay(), 'HARSI-on-ADX overlay added');
+  await tryWait(async () => (await seriesByTitle(/^HARSI 14 on ADX/)).length > 0, 15000, 'harsi on adx');
+  const ho = (await seriesByTitle(/^HARSI 14 on ADX/))[0];
+  check(!!ho && /HARSI 14 on ADX \/ DMI · ADX \(1-line input\)$/.test(ho.title), 'HARSI-on-ADX pane title names line + tag', ho?.title || (await allTitles()).filter((t) => /on ADX/.test(t)).join(' | '));
+  const hoTypes = await chartTypesWith(/^HARSI 14 on ADX/);
+  check(!!hoTypes && hoTypes.some((s) => s.type === 'Candlestick' && s.n > 100), 'HARSI-on-ADX draws HA candles', hoTypes ? hoTypes.map((s) => `${s.type}(${s.n})`).join(',') : '');
+  const adx3 = (await seriesByTitle(/^ADX 14$/))[0];
+  if (ho && adx3) {
+    const v = adx3.data.map((d) => d.value);
+    const exp = await harsiOf(v, v, v, HARSI_P);
+    if (exp) {
+      const lastExp = [...exp].reverse().find((x) => x !== null);
+      check(Math.abs(ho.data.at(-1).value - lastExp) < 1e-6, 'HARSI-on-ADX == harsiCompute(ADX, ADX, ADX).rsi', `chart=${ho.data.at(-1).value.toFixed(4)} engine=${lastExp?.toFixed(4)}`);
+    } else log('INFO: HARSI-on-ADX parity skipped (bundled build)');
+  }
+
+  // CCI (OHLC indicator) on ADX with an edited param → title uses the param.
+  await pickRadix('overlay-type-select', /^CCI \(1-line input\)/);
+  await setControl('overlay-reg-param-period', 10); await settle(400);
+  await pickRadix('overlay-source-select', /ADX/i);
+  check(await addOverlay(), 'CCI-on-ADX overlay added');
+  await settle(1500);
+  const cci = (await seriesByTitle(/^CCI 10 on ADX/))[0];
+  check(!!cci, 'CCI-on-ADX uses the edited period (title "CCI 10 on …")', (await allTitles()).filter((t) => /^CCI/.test(t)).join(' | '));
+
+  // Close-only indicator: no tag.
+  const er = await pickRadix('overlay-type-select', /^Efficiency Ratio/);
+  check(!!er && !/1-line input/.test(er), 'close-only targets carry no "(1-line input)" tag', er || '');
+  await pickRadix('overlay-source-select', /ADX/i);
+  await addOverlay(); await settle(1500);
+  const erS = (await seriesByTitle(/^ER 20 on ADX/))[0];
+  check(!!erS && !/1-line input/.test(erS.title), 'Efficiency Ratio on ADX renders, untagged', erS?.title || (await allTitles()).filter((t) => /^ER/.test(t)).join(' | '));
+
+  // Chip shows the registry label.
+  const regChips = await page.$$eval('[data-testid^="ovl-chip-reg-"]', (els) => els.map((e) => e.textContent.trim()));
+  check(regChips.some((t) => /^HARSI/.test(t)) && regChips.some((t) => /^CCI 10/.test(t)), 'overlay chips show registry labels', regChips.join(' | '));
+}
+
+// ── Band hosts (Macro / Levels): lib/bandIndicators module probe ──
+// Real LWC chart on a detached div, synthetic series. Covers the registry
+// register self-recursion fix (ADX used to draw +DI only), sourceLine, and
+// reg: overlays. Dev server only (needs /src modules).
+phase = 'band';
+{
+  const r = await page.evaluate(async () => {
+    try {
+      const { renderBandIndicators } = await import('/src/lib/bandIndicators.ts');
+      // Minimal fake IChartApi: series keep their options + data; any other
+      // method is a no-op returning a chainable stub.
+      const stub = () => new Proxy(function () {}, { get: (_, k) => (k === 'then' ? undefined : stub()), apply: () => stub() });
+      const mkSeries = (opts) => {
+        let d = []; let o = { ...opts };
+        return new Proxy({}, { get: (_, k) => ({
+          setData: (x) => { d = x; }, data: () => d, options: () => o,
+          applyOptions: (x) => { o = { ...o, ...x }; }, seriesType: () => 'Line',
+        })[k] ?? stub() });
+      };
+      const chart = new Proxy({}, { get: (_, k) => (k === 'addSeries' ? (_kind, opts) => mkSeries(opts) : k === 'remove' ? () => {} : stub()) });
+      const div = { remove() {} };
+      const data = []; let v = 100; const d0 = Date.UTC(2020, 0, 1);
+      for (let i = 0; i < 500; i++) { v *= 1 + Math.sin(i / 9) * 0.01 + ((i * 7919) % 13 - 6) / 900; data.push({ time: new Date(d0 + i * 864e5).toISOString().slice(0, 10), value: v }); }
+      const titles = [];
+      renderBandIndicators(chart, data, {
+        registry: { adx: { enabled: true } },
+        indicatorOverlays: [
+          { id: 'b1', source: 'adx', sourceLine: 'adx', type: 'rsi', period: 14 },
+          { id: 'b2', source: 'adx', type: 'rsi', period: 14 },
+          { id: 'b3', source: 'adx', sourceLine: 'adx', type: 'reg:harsi', period: 14 },
+          { id: 'b4', source: 'adx', sourceLine: 'adx', type: 'zscore', period: 63 },
+        ],
+      }, (s) => { try { const t = s.options().title; if (t) titles.push(t); } catch {} });
+      chart.remove(); div.remove();
+      return { titles };
+    } catch (e) { return { err: String(e) }; }
+  });
+  if (r.err && /Failed to fetch dynamically imported module|import/.test(r.err)) log('INFO: band-host module probe skipped (bundled build)');
+  else {
+    const t = r.titles ?? [];
+    check(['+DI', '-DI', 'ADX 14'].every((x) => t.includes(x)), 'band host: ADX draws all three lines (register self-recursion fixed)', t.join(' | ') || r.err);
+    check(t.includes('RSI14 on ADX / DMI · ADX'), 'band host: RSI overlay with sourceLine uses the ADX line');
+    check(t.includes('RSI14 on ADX / DMI · +DI'), 'band host: legacy overlay keeps the first line (+DI)');
+    check(t.some((x) => /^HARSI 14 on ADX \/ DMI · ADX \(1-line input\)$/.test(x)), 'band host: reg:harsi overlay renders, tagged');
+    check(t.includes('Z 63 on ADX / DMI · ADX'), 'band host: Z-score overlay now renders (was a no-op there)');
+  }
+}
 
 if (notFound.size) log('404s (info):', [...notFound].slice(0, 8).join(', '));
 check(errs.length === 0, 'no page errors', errs.slice(0, 5).join(' || '));

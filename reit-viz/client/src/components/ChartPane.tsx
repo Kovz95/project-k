@@ -70,6 +70,7 @@ import {
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
 import {
   tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, lineLabel, legacyLineMismatch,
+  isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars,
   type PublishedSource,
 } from "@/lib/indicatorLines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -323,13 +324,32 @@ export interface IndicatorOverlay {
   lag?: number;
   /** Hide this overlay's hover lookback-window line on its source sub-chart. */
   lookbackOff?: boolean;
+  /** Params of a registry-target overlay (type "reg:<defId>"); absent keys
+   *  fall back to the def's defaults. */
+  params?: Record<string, number>;
 }
 
 /** Overlay types that render as their OWN sub-chart pane (indicator-on-
  *  indicator whose value domain differs from the source — MACD/RSI/ROC/
  *  Autocorr of RSI etc.) instead of a squeezed bottom band on the source
  *  pane. Their sub-chart type id is "ovl:<overlay id>". */
-export const PANE_OVERLAY_TYPES = new Set(["rsi", "roc", "macd", "autocorr", "zscore", "pctrank"]);
+const PANE_OVERLAY_BASE = new Set(["rsi", "roc", "macd", "autocorr", "zscore", "pctrank"]);
+/** `.has(type)` — the hand-coded own-pane types plus every registry target
+ *  ("reg:<defId>", lib/indicatorLines). Not iterable: test with .has only. */
+export const PANE_OVERLAY_TYPES = {
+  has: (type: string): boolean => PANE_OVERLAY_BASE.has(type) || isRegOverlayType(type),
+};
+
+/** Lookback window (source bars) of a registry-target overlay: the def's own
+ *  lookback, else its period/window param. 0 = none. */
+export function regOverlayLookbackBars(o: IndicatorOverlay): number {
+  const def = regOverlayDef(o.type);
+  if (!def) return 0;
+  const p = regOverlayParams(def, o.params);
+  const lb = def.lookback ? def.lookback(p) : (p.period ?? p.window ?? null);
+  const list = (Array.isArray(lb) ? lb : [lb]).map((x) => (typeof x === "number" ? x : x?.bars ?? 0));
+  return Math.max(0, ...list.filter((n) => Number.isFinite(n)));
+}
 
 /** Short display label for a sub-chart type (built-in or registry id).
  *  Instance-group keys ("rsi#i2") label by their base indicator. */
@@ -347,6 +367,8 @@ export function overlayPaneLabel(o: IndicatorOverlay): string {
   // computes on the FIRST line — say so ("on ADX / DMI · +DI").
   const line = lineLabel(base, o.sourceLine) ?? (o.sourceLine ? undefined : legacyLineMismatch(base)?.legacy.label);
   const src = line ? `${subChartSourceLabel(o.source)} · ${line}` : subChartSourceLabel(o.source);
+  const reg = regOverlayDef(o.type);
+  if (reg) return `${reg.label} on ${src}${regOverlayTag(reg)}`;
   if (o.type === "macd") return `MACD(${o.period},${o.slow ?? 26},${o.signal ?? 9}) on ${src}`;
   if (o.type === "autocorr") return `AC(lag ${Math.max(1, o.lag ?? 1)}, w${o.period}) on ${src}`;
   if (o.type === "zscore") return `Z ${o.period} on ${src}`;
@@ -1355,6 +1377,26 @@ function SubIndicatorChart({
             refSpan(pr, 50);
             refSpan(pr, 90, IC.pctrank_ref);
             refSpan(pr, 10, IC.pctrank_ref);
+          } else if (isRegOverlayType(o.type)) {
+            // Any registry sub-pane indicator ON this line (bars o=h=l=c).
+            const def = regOverlayDef(o.type);
+            if (def?.renderPane) {
+              def.renderPane(
+                {
+                  chart,
+                  colors: IC as unknown as Record<string, string>,
+                  baseLabel: ` on ${srcLabel}${regOverlayTag(def)}`,
+                  register: (s, lineKey) => {
+                    if (lineKey) tagLine(s, lineKey, def.outputs?.find((x) => x.key === lineKey)?.label);
+                    subSeriesList.push(s);
+                    if (!firstSubSeries) firstSubSeries = s;
+                  },
+                  refLine: (lvl, color, first, last) => { dotted([{ time: first, value: lvl }, { time: last, value: lvl }], color); },
+                },
+                lineBars(src) as OhlcBar[],
+                regOverlayParams(def, o.params),
+              );
+            }
           }
           chart.timeScale().fitContent();
         } catch {}
@@ -6024,7 +6066,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // RSI's trailing window renders on the RSI pane).
     for (const o of activeIndicators.indicatorOverlays ?? []) {
       if (!PANE_OVERLAY_TYPES.has(o.type) || o.lookbackOff) continue;
-      const bars = o.type === "macd" ? (o.slow ?? 26) : o.period;
+      const bars = isRegOverlayType(o.type) ? regOverlayLookbackBars(o) : o.type === "macd" ? (o.slow ?? 26) : o.period;
       if (!(bars > 1)) continue;
       // RSI sources may be resampled (weekly/monthly RSI on a daily chart) —
       // scale the window into chart bars like the registry autocorr does. The
@@ -6034,7 +6076,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       const mult = srcFreq === "weekly" || srcFreq === "monthly"
         ? chartBarsPerIndicatorBar((chartConfig as { frequency?: string }).frequency, srcFreq)
         : 1;
-      const color = o.type === "autocorr" ? ((IC as Record<string, string>).autocorr_line ?? "#e879f9")
+      const color = isRegOverlayType(o.type) ? ((IC as Record<string, string>)[regOverlayDef(o.type)?.colorKeys[0] ?? ""] ?? IC.roc)
+        : o.type === "autocorr" ? ((IC as Record<string, string>).autocorr_line ?? "#e879f9")
         : o.type === "macd" ? IC.macd_line
         : o.type === "rsi" ? IC.rsi_line
         : o.type === "zscore" ? (IC.zscore_line ?? "#38bdf8")

@@ -36,6 +36,11 @@ import {
   computeOBV,
   rollingAutocorrOfSeries,
 } from "@/lib/indicators";
+import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
+import {
+  tagLine, collectLines, seriesPoints, pickSourceLine, isRegOverlayType, regOverlayDef, regOverlayTag,
+  regOverlayParams, lineBars, type PublishedLine,
+} from "@/lib/indicatorLines";
 
 export function renderBandIndicators(
   chart: IChartApi,
@@ -69,11 +74,13 @@ export function renderBandIndicators(
       // sub-band records its primary line (first instance of a group wins,
       // Charts parity) plus the price-scale band it draws on, keyed by the
       // same sub-chart key the panel's Indicator Overlays section uses.
-      const subValues = new Map<string, { data: { time: Time; value: number }[]; scaleId: string }>();
-      const captureSub = (baseId: string, inst: IndicatorInstance, scaleId: string, data: { time: Time; value: number }[]) => {
+      const subValues = new Map<string, { data: { time: Time; value: number }[]; scaleId: string; lines: PublishedLine[] }>();
+      const captureSub = (baseId: string, inst: IndicatorInstance, scaleId: string, data: { time: Time; value: number }[], lines: PublishedLine[] = []) => {
         const sk = subChartKeyFor(baseId, effGroup(inst));
-        if (!subValues.has(sk)) subValues.set(sk, { data, scaleId });
+        if (!subValues.has(sk)) subValues.set(sk, { data, scaleId, lines });
       };
+      const asLines = (spec: [string, string, { time: unknown; value: number }[]][]): PublishedLine[] =>
+        spec.filter(([, , d]) => d.length).map(([key, label, d]) => ({ key, label, data: d as PublishedLine["data"] }));
       const instNum = (inst: IndicatorInstance, key: string, dflt: number): number => {
         const v = inst.params[key];
         const nv = Array.isArray(v) ? v[0] : v;
@@ -197,7 +204,8 @@ export function renderBandIndicators(
           });
           ml.setData(macd.macdLine.map(d => ({ time: d.time as Time, value: d.value })));
           register(ml);
-          captureSub("macd", inst, "macd", macd.macdLine.map(d => ({ time: d.time as Time, value: d.value })));
+          captureSub("macd", inst, "macd", macd.macdLine.map(d => ({ time: d.time as Time, value: d.value })),
+            asLines([["macd", "MACD", macd.macdLine], ["signal", "Signal", macd.signalLine], ["hist", "Histogram", macd.histogram]]));
 
           const sl = chart.addSeries(LineSeries, {
             color: INDICATOR_COLORS.macd_signal,
@@ -437,7 +445,8 @@ export function renderBandIndicators(
           });
           kLine.setData(stoch.k.map(d => ({ time: d.time as Time, value: d.value })));
           register(kLine);
-          captureSub("stochastic", inst, "stoch", stoch.k.map(d => ({ time: d.time as Time, value: d.value })));
+          captureSub("stochastic", inst, "stoch", stoch.k.map(d => ({ time: d.time as Time, value: d.value })),
+            asLines([["k", "%K", stoch.k], ["d", "%D", stoch.d]]));
 
           const dLine = chart.addSeries(LineSeries, {
             color: INDICATOR_COLORS.stoch_d,
@@ -552,11 +561,20 @@ export function renderBandIndicators(
             if (def.renderTarget === "pane" && groupHidden(def.id, inst)) continue;
             const defBars = barsAt(inst.freq);
             const p = resolveParams(def, { enabled: true, params: inst.params });
-            const register = (s: ISeriesApi<any>) => { register(s); };
+            // Was `const register = (s) => { register(s); }` — the const
+            // shadowed the host's register and called ITSELF, so every registry
+            // band threw (swallowed below) after its first series: ADX drew
+            // +DI only and registry sources never reached the overlay map.
+            const drawn: ISeriesApi<any>[] = [];
+            const regRegister = (s: ISeriesApi<any>, lineKey?: string) => {
+              if (lineKey) tagLine(s, lineKey, def.outputs?.find((o) => o.key === lineKey)?.label);
+              drawn.push(s);
+              register(s);
+            };
             try {
               if (def.renderTarget === "overlay" && def.renderOverlay) {
                 def.renderOverlay(
-                  { chart, colors: INDICATOR_COLORS as unknown as Record<string, string>, baseLabel: "", register,
+                  { chart, colors: INDICATOR_COLORS as unknown as Record<string, string>, baseLabel: "", register: regRegister,
                     ...(def.components?.length ? { hiddenParts: new Set(inst.hiddenParts ?? []) } : {}) },
                   defBars, p,
                 );
@@ -579,7 +597,7 @@ export function renderBandIndicators(
                     chart: paneChart,
                     colors: INDICATOR_COLORS as unknown as Record<string, string>,
                     baseLabel: "",
-                    register,
+                    register: regRegister,
                     refLine: (level, color, first, last) => {
                       const rl = chart.addSeries(LineSeries, {
                         color, lineWidth: 1, lineStyle: LineStyle.Dotted, title: "",
@@ -594,12 +612,10 @@ export function renderBandIndicators(
                 );
                 if (anchor) {
                   (anchor as ISeriesApi<any>).priceScale().applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } });
-                  // Register the band's primary line for indicator-on-indicator overlays.
+                  // Register the band's first line (legacy overlay source) AND
+                  // every output line (overlays with a sourceLine).
                   try {
-                    const aData = ((anchor as ISeriesApi<any>).data() as { time: Time; value?: number; close?: number }[])
-                      .map((d) => ({ time: d.time, value: (typeof d.value === "number" ? d.value : d.close) as number }))
-                      .filter((d) => typeof d.value === "number" && Number.isFinite(d.value));
-                    captureSub(def.id, inst, scaleId, aData);
+                    captureSub(def.id, inst, scaleId, seriesPoints(anchor as ISeriesApi<any>) as { time: Time; value: number }[], collectLines(drawn));
                   } catch {}
                 }
               }
@@ -619,10 +635,14 @@ export function renderBandIndicators(
         paneOverlays.forEach((o, oi) => {
           const srcEntry = subValues.get(o.source);
           if (!srcEntry) return;
-          const srcData = srcEntry.data.filter((d) => Number.isFinite(d.value));
+          // The overlay's chosen line (sourceLine); absent = first line (legacy).
+          const pick = pickSourceLine({ first: srcEntry.data, lines: srcEntry.lines }, o.sourceLine);
+          const srcData = ((pick?.data ?? []) as { time: Time; value: number }[]).filter((d) => Number.isFinite(d.value));
           if (srcData.length <= 5) return;
           const color = OVERLAY_PALETTE[oi % OVERLAY_PALETTE.length];
-          const srcLabel = subChartSourceLabel(o.source);
+          const srcLabel = srcEntry.lines.length > 1 && pick?.label
+            ? `${subChartSourceLabel(o.source)} · ${pick.label}`
+            : subChartSourceLabel(o.source);
           const addL = (
             lineData: { time: Time; value: number }[] | undefined,
             lineTitle: string,
@@ -679,6 +699,40 @@ export function renderBandIndicators(
                 refSpan(ac, 0);
                 refSpan(ac, th);
                 refSpan(ac, -th);
+              } else if (o.type === "zscore") {
+                const z = rollingZScoreOfSeries(srcData as { time: string; value: number }[], o.period) as { time: Time; value: number }[];
+                addB(z, `Z ${o.period} on ${srcLabel}`);
+                refSpan(z, 0); refSpan(z, 2); refSpan(z, -2);
+              } else if (o.type === "pctrank") {
+                const pr = rollingPercentileOfSeries(srcData as { time: string; value: number }[], o.period) as { time: Time; value: number }[];
+                addB(pr, `PctRank ${o.period} on ${srcLabel}`);
+                refSpan(pr, 50); refSpan(pr, 90); refSpan(pr, 10);
+              } else if (isRegOverlayType(o.type)) {
+                // Any registry sub-pane indicator ON the line, in its own band.
+                const def = regOverlayDef(o.type);
+                if (def?.renderPane) {
+                  const bandChart = {
+                    addSeries: (kind: any, opts: any) => {
+                      const s = chart.addSeries(kind, { ...opts, priceScaleId: scaleId, priceLineVisible: false, lastValueVisible: false });
+                      if (!anchor) anchor = s as ISeriesApi<"Line">;
+                      register(s);
+                      return s;
+                    },
+                  } as unknown as IChartApi;
+                  def.renderPane(
+                    {
+                      chart: bandChart,
+                      colors: INDICATOR_COLORS as unknown as Record<string, string>,
+                      baseLabel: ` on ${srcLabel}${regOverlayTag(def)}`,
+                      register: () => {},
+                      refLine: (lvl, c, first, last) => {
+                        addB([{ time: first as Time, value: lvl }, { time: last as Time, value: lvl }], "", { color: c, lineStyle: LineStyle.Dotted, crosshairMarkerVisible: false });
+                      },
+                    },
+                    lineBars(srcData) as OhlcBar[],
+                    regOverlayParams(def, o.params),
+                  );
+                }
               }
               if (anchor) {
                 (anchor as ISeriesApi<"Line">).priceScale().applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } });

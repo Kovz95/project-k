@@ -17,13 +17,14 @@
 // predate this registry and have richer UX. New indicators go here.
 // ─────────────────────────────────────────────────────────────────────────
 
-import { LineSeries, LineStyle, LineType, HistogramSeries, createSeriesMarkers, type IChartApi, type ISeriesApi, type Time, type SeriesMarker } from "lightweight-charts";
+import { LineSeries, LineStyle, LineType, HistogramSeries, CandlestickSeries, createSeriesMarkers, type IChartApi, type ISeriesApi, type Time, type SeriesMarker } from "lightweight-charts";
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
 import { harsiCellSeries } from "./harsiDeciles";
+import { harsiCompute } from "./harsi";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
 import {
   RESPONSE_SOURCES,
@@ -2221,6 +2222,98 @@ const TREND_TEMPLATE: IndicatorDef = {
 // (0–10 → 1, …, 90–100 → 10). Needs DAILY bars (weekly bars are built from
 // them); on weekly/monthly bars it draws nothing — the weekly-from-daily split
 // is the whole point.
+// ─────────────────────────────────────────────────────────────────────────
+// HARSI — Heikin-Ashi RSI (lib/harsi harsiCompute, the same engine as the
+// HARSI optimizer / screens / alerts). Lines: HARSI RSI (centred ±stochFit),
+// %K, %D; candles = Heikin-Ashi candles of the HARSI RSI line (TradingView
+// HARSI look: open = prior RSI, close = RSI, HA-smoothed).
+// ─────────────────────────────────────────────────────────────────────────
+
+/** Heikin-Ashi candles of a single line (o = prev value, c = value). */
+export function haCandlesOfLine(pts: { time: string; value: number }[]): { time: string; open: number; high: number; low: number; close: number }[] {
+  const out: { time: string; open: number; high: number; low: number; close: number }[] = [];
+  let pO = NaN, pC = NaN;
+  for (let i = 1; i < pts.length; i++) {
+    const o = pts[i - 1].value, c = pts[i].value;
+    const h = Math.max(o, c), l = Math.min(o, c);
+    const haC = (o + h + l + c) / 4;
+    const haO = Number.isFinite(pO) ? (pO + pC) / 2 : (o + c) / 2;
+    out.push({ time: pts[i].time, open: haO, high: Math.max(h, haO, haC), low: Math.min(l, haO, haC), close: haC });
+    pO = haO; pC = haC;
+  }
+  return out;
+}
+
+/** HARSI params → harsiCompute options (shared with the parity probe). */
+export function harsiOptsFromParams(p: Record<string, number>): Record<string, number | boolean> {
+  return {
+    candleLength: p.rsiLength, candleSmoothing: p.candleSmoothing, rsiLength: p.rsiLength,
+    rsiSmoothed: p.rsiSmoothed >= 1, stochLength: p.stochLength, smoothK: p.smoothK, smoothD: p.smoothD, stochFit: p.stochFit,
+  };
+}
+
+const HARSI: IndicatorDef = {
+  id: "harsi",
+  label: "HARSI (Heikin-Ashi RSI)",
+  category: "Oscillators",
+  renderTarget: "pane",
+  params: [
+    { key: "rsiLength", label: "RSI length", default: 14, min: 2, max: 100 },
+    { key: "candleSmoothing", label: "Candle smoothing", default: 1, min: 1, max: 50 },
+    { key: "rsiSmoothed", label: "RSI", default: 1, min: 0, max: 1, options: [{ value: 1, label: "Wilder (smoothed)" }, { value: 0, label: "Simple" }] },
+    { key: "stochLength", label: "Stoch length", default: 14, min: 2, max: 100 },
+    { key: "smoothK", label: "%K smooth", default: 3, min: 1, max: 20 },
+    { key: "smoothD", label: "%D smooth", default: 3, min: 1, max: 20 },
+    { key: "stochFit", label: "Scale (±)", default: 80, min: 10, max: 100 },
+    { key: "ob", label: "OB/OS level (±)", default: 20, min: 0, max: 100 },
+  ],
+  colorKeys: ["harsi_up", "harsi_dn", "harsi_rsi", "harsi_k", "harsi_d", "harsi_ref"],
+  outputs: [
+    { key: "rsi", label: "HARSI RSI" }, { key: "k", label: "%K" }, { key: "d", label: "%D" }, { key: "ha", label: "HA close" },
+  ],
+  primaryOutput: "rsi",
+  components: [
+    { key: "candles", label: "Candles", colorKey: "harsi_up" },
+    { key: "rsi", label: "RSI line", colorKey: "harsi_rsi" },
+    { key: "k", label: "%K", colorKey: "harsi_k" },
+    { key: "d", label: "%D", colorKey: "harsi_d" },
+  ],
+  lookback: (p) => p.rsiLength,
+  renderPane: (ctx, bars, p) => {
+    const out = harsiCompute(bars.map((b) => b.close), bars.map((b) => b.high), bars.map((b) => b.low), harsiOptsFromParams(p));
+    const pick = (arr: (number | null)[] | undefined) => {
+      const pts: { time: string; value: number }[] = [];
+      (arr ?? []).forEach((v, i) => { if (v !== null && Number.isFinite(v)) pts.push({ time: bars[i].time, value: v }); });
+      return pts;
+    };
+    const rsi = pick(out.rsi), k = pick(out.stochK), d = pick(out.stochD);
+    if (!rsi.length) return;
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    if (!hidden.has("candles")) {
+      const ha = haCandlesOfLine(rsi);
+      const cs = ctx.chart.addSeries(CandlestickSeries, {
+        upColor: ctx.colors.harsi_up, downColor: ctx.colors.harsi_dn, borderVisible: false,
+        wickUpColor: ctx.colors.harsi_up, wickDownColor: ctx.colors.harsi_dn,
+        title: "", priceLineVisible: false, lastValueVisible: false,
+      });
+      cs.setData(ha as any);
+      ctx.register(cs, "ha");
+    }
+    const add = (pts: { time: string; value: number }[], colorKey: string, title: string, key: string, width = 1) => {
+      if (!pts.length || hidden.has(key)) return;
+      const s = ctx.chart.addSeries(LineSeries, { color: ctx.colors[colorKey], lineWidth: width as any, title });
+      s.setData(asLine(pts));
+      ctx.register(s, key);
+    };
+    add(rsi, "harsi_rsi", `HARSI ${p.rsiLength}${ctx.baseLabel}`, "rsi", 2);
+    add(k, "harsi_k", "%K", "k");
+    add(d, "harsi_d", "%D", "d");
+    const f = rsi[0].time, l = rsi[rsi.length - 1].time;
+    ctx.refLine(0, "rgba(255,255,255,0.15)", f, l);
+    if (p.ob > 0) { ctx.refLine(p.ob, ctx.colors.harsi_ref, f, l); ctx.refLine(-p.ob, ctx.colors.harsi_ref, f, l); }
+  },
+};
+
 const HARSI_MTF: IndicatorDef = {
   id: "harsimtf",
   label: "HARSI MTF deciles",
@@ -2321,7 +2414,7 @@ const HARSI_MTF: IndicatorDef = {
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
-  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI_MTF,
+  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI, HARSI_MTF,
 ];
 export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];

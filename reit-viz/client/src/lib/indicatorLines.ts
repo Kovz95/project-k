@@ -13,7 +13,8 @@
  *    Saved overlays from before this change keep rendering exactly as before.
  *    New overlays store the def's primary line explicitly.
  */
-import { getIndicatorDef } from "./indicatorRegistry";
+import { getIndicatorDef, resolveParams, PANE_INDICATORS, type IndicatorDef } from "./indicatorRegistry";
+import type { OhlcBar } from "./indicators";
 
 export type LineData = { time: any; value: number }[];
 export type PublishedLine = { key: string; label: string; data: LineData };
@@ -122,6 +123,51 @@ export function pickSourceLine(
     if (hit) return { data: hit.data, label: hit.label };
   }
   return { data: src.first, label: src.lines[0]?.label };
+}
+
+// ── Registry indicators as overlay targets (type "reg:<defId>") ────────────
+// Any sub-pane registry indicator can run ON another indicator's line: the
+// line becomes bars with open = high = low = close, then def.renderPane draws
+// into the overlay's own pane. Indicators that read real highs/lows (ADX,
+// Stoch, HARSI, …) still run, tagged "(1-line input)" so they aren't mistaken
+// for the price-based version.
+
+export const REG_OVERLAY_PREFIX = "reg:";
+/** Defs that need the PRICE series itself, not any line: response analogs
+ *  (price legs), the Minervini template (price vs MAs), HARSI MTF (resamples
+ *  daily price bars into weekly). */
+const REG_OVERLAY_EXCLUDE = new Set(["indresp", "trendtemplate", "harsimtf"]);
+
+export function isRegOverlayType(type: string): boolean {
+  return type.startsWith(REG_OVERLAY_PREFIX);
+}
+
+export function regOverlayDef(type: string): IndicatorDef | undefined {
+  if (!isRegOverlayType(type)) return undefined;
+  const def = getIndicatorDef(type.slice(REG_OVERLAY_PREFIX.length));
+  return def && def.renderTarget === "pane" && def.renderPane && !REG_OVERLAY_EXCLUDE.has(def.id) ? def : undefined;
+}
+
+/** Registry defs offered as overlay targets, in panel order. */
+export function regOverlayTargets(): IndicatorDef[] {
+  return PANE_INDICATORS.filter((d) => d.renderPane && !REG_OVERLAY_EXCLUDE.has(d.id));
+}
+
+/** Title suffix for an indicator that expects real high/low data. */
+export function regOverlayTag(def: IndicatorDef): string {
+  return def.worksOnCloseOnly ? "" : " (1-line input)";
+}
+
+/** A source line as bars (open = high = low = close). */
+export function lineBars(src: LineData): OhlcBar[] {
+  return src
+    .filter((d) => typeof d.value === "number" && Number.isFinite(d.value))
+    .map((d) => ({ time: d.time, open: d.value, high: d.value, low: d.value, close: d.value }));
+}
+
+/** Effective params of a reg overlay (stored overrides, else def defaults). */
+export function regOverlayParams(def: IndicatorDef, params: Record<string, number> | undefined): Record<string, number> {
+  return resolveParams(def, { enabled: true, params: params ?? {} });
 }
 
 // ── "Apply indicator to this…" handoff ─────────────────────────────────────

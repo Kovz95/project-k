@@ -258,4 +258,11 @@ export const INDICATOR_COLORS = {
   harsimtf_wrsi: 'rgba(245, 158, 11, 0.55)',
   harsimtf_drsi: 'rgba(56, 189, 248, 0.55)',
   harsimtf_guide: 'rgba(148, 163, 184, 0.5)',
+  // HARSI (Heikin-Ashi RSI) — pane
+  harsi_up: '#26a69a',
+  harsi_dn: '#ef5350',
+  harsi_rsi: '#e2e8f0',
+  harsi_k: '#38bdf8',
+  harsi_d: '#f59e0b',
+  harsi_ref: 'rgba(148, 163, 184, 0.35)',
 };

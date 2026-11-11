@@ -17,7 +17,10 @@ import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import type { ActiveIndicators, MaLine, MaKey } from "@/components/ChartPane";
 import { getInstances, setInstances, paneGroups, subChartKeyFor, parseSubChartKey, effGroup, instanceLabel, effectiveFreq, freqSuffix, makeFreqSourceCache, type IndicatorInstance, type FreqSourceCache } from "@/lib/indicatorInstances";
-import { tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, type PublishedSource } from "@/lib/indicatorLines";
+import {
+  tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, type PublishedSource,
+  isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars,
+} from "@/lib/indicatorLines";
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { downsampleSeries } from "@/lib/chartFrequency";
@@ -712,6 +715,22 @@ function PairsSubIndicatorChart({
             refSpan(pr, 50);
             refSpan(pr, 90, (IC as any).pctrank_ref);
             refSpan(pr, 10, (IC as any).pctrank_ref);
+          } else if (isRegOverlayType(o.type)) {
+            // Any registry sub-pane indicator ON this line (Charts parity).
+            const def = regOverlayDef(o.type);
+            if (def?.renderPane) {
+              def.renderPane(
+                {
+                  chart,
+                  colors: IC as unknown as Record<string, string>,
+                  baseLabel: ` on ${srcLabel}${regOverlayTag(def)}`,
+                  register: (s) => { if (!firstSeries) firstSeries = s; },
+                  refLine: (lvl, color, first, last) => { dotted([{ time: first, value: lvl }, { time: last, value: lvl }], color); },
+                },
+                lineBars(src) as any,
+                regOverlayParams(def, o.params),
+              );
+            }
           }
           chart.timeScale().fitContent();
         } catch {}

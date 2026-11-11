@@ -4,8 +4,15 @@
 Examples: RSI on ADX, HARSI on ADX, Z-score on CCI, MACD on +DI, RSI on a
 Z-score of ADX.
 
-Status: **P0 DONE** 1b305d9, **P1 DONE** 2026-11-11 (lib/indicatorLines.ts;
-verify-ind-on-ind.mjs 32/32 local). P1 shipped: Line dropdown in the overlay
+Status: **P0 DONE** 1b305d9, **P1 DONE** fb29340, **P2 + P3 DONE** 2026-11-11
+(verify-ind-on-ind.mjs 56/56 local). P2: registry def `harsi` (lib/harsi
+engine, parity-checked), lines HARSI RSI / %K / %D + HA candles of the RSI
+line. P3: overlay type `reg:<defId>` for every sub-pane registry def except
+indresp / trendtemplate / harsimtf (need price); params editor; tagged
+"(1-line input)" unless worksOnCloseOnly. Band hosts (lib/bandIndicators):
+fixed a self-recursive `register` that broke every registry band after its
+first series, added sourceLine + zscore/pctrank + reg: overlays there.
+Next: P4 (chaining). P1 shipped: Line dropdown in the overlay
 form, editable line on overlay chips, sub-pane header "Apply indicator" button
 (Charts; walls/MiniChart have no button yet). Per-row "Apply" entries in the
 panel's indicator rows were skipped: the header button covers it. Decisions: HARSI on a 1-line input allowed; chaining (P4) included;

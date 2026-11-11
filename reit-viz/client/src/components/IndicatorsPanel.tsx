@@ -14,6 +14,9 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SelectLabel,
+  SelectSeparator,
+  SelectGroup,
 } from "@/components/ui/select";
 import { indicatorPeriods, getMaLines, setMaLines, buildLookbackEntries, setAllLookbackOff, lookbackWindowsForInstance, PANE_OVERLAY_TYPES } from "./ChartPane";
 import type { ActiveIndicators, IndicatorOverlay, MaLine, MaKey } from "./ChartPane";
@@ -54,6 +57,7 @@ import {
 import {
   lineLabel, legacyLineMismatch, primaryLineKey, indicatorOutputs,
   OVERLAY_SOURCE_EVENT, takeOverlaySourceRequest,
+  REG_OVERLAY_PREFIX, regOverlayDef, regOverlayTargets, regOverlayTag, regOverlayParams,
 } from "@/lib/indicatorLines";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useIndicatorColors, type IndicatorColorKey } from "@/lib/indicatorColorsContext";
@@ -2387,6 +2391,10 @@ export function IndicatorOverlays({
     return () => window.removeEventListener(OVERLAY_SOURCE_EVENT, onReq);
   }, []);
 
+  // Registry-target overlay ("reg:<defId>"): its own params editor.
+  const regDef = regOverlayDef(type);
+  const [regParams, setRegParams] = useState<Record<string, number>>({});
+
   const addOverlay = () => {
     if (!source) return;
     // Multi-line sources compute on the chosen line (default: the MAIN line —
@@ -2399,7 +2407,12 @@ export function IndicatorOverlays({
       type,
       // Autocorr interprets `period` as the trailing window — nudge tiny
       // MA-style defaults up so window − lag has enough pairs to correlate.
-      period: type === "autocorr" ? Math.max(period, acLag + 10) : period,
+      // Registry targets keep their params in `params`; `period` mirrors the
+      // main window param for labels / ids only.
+      period: regDef
+        ? (() => { const rp = regOverlayParams(regDef, regParams); return rp.period ?? rp.window ?? rp[regDef.params[0]?.key ?? ""] ?? 0; })()
+        : type === "autocorr" ? Math.max(period, acLag + 10) : period,
+      ...(regDef ? { params: { ...regParams } } : {}),
       ...(type === "bollinger" || type === "meanband" ? { mult: bbMult } : {}),
       ...(type === "stochastic" ? { d: dSmooth } : {}),
       ...(type === "macd" ? { slow: macdSlow, signal: macdSignal } : {}),
@@ -2432,10 +2445,14 @@ export function IndicatorOverlays({
                   key={o.id}
                   className="flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground"
                 >
+                  {regOverlayDef(o.type) ? (
+                    <span data-testid={`ovl-chip-reg-${o.id}`}>{regOverlayDef(o.type)!.label}{o.period ? ` ${o.period}` : ""}</span>
+                  ) : (<>
                   {o.type.toUpperCase()}({o.period}
                   {o.type === "macd" ? `,${o.slow ?? 26},${o.signal ?? 9}` : ""}
                   {o.type === "stochastic" ? `,${o.d ?? 3}` : ""}
                   {o.type === "autocorr" ? `,lag ${o.lag ?? 1}` : ""})
+                  </>)}
                   {(o.type === "bollinger" || o.type === "meanband") && o.mult !== undefined ? ` ${o.mult}σ` : ""} on{" "}
                   {sourceLabel(o.source)}
                   {(() => {
@@ -2553,12 +2570,13 @@ export function IndicatorOverlays({
                 value={type}
                 onValueChange={(t) => {
                   setType(t);
+                  setRegParams({});
                   // Switching between short (RSI/MA) and long (Z/percentile)
                   // lookback families: snap to that family's default window.
                   if (!overlayPeriodPresets(t).includes(period)) setPeriod(t === "zscore" || t === "pctrank" ? 63 : 14);
                 }}
               >
-                <Hinted id="shared-ind-ovl-type" hint={indHint("shared-ind-ovl-type", `Selected: ${OVERLAY_TYPES.find((t) => t.value === type)?.label ?? type}.`)}><SelectTrigger className="h-6 text-[10px]" data-testid="overlay-type-select">
+                <Hinted id="shared-ind-ovl-type" hint={indHint("shared-ind-ovl-type", `Selected: ${regDef ? `${regDef.label} (own pane)` : OVERLAY_TYPES.find((t) => t.value === type)?.label ?? type}.`)}><SelectTrigger className="h-6 text-[10px]" data-testid="overlay-type-select">
                   <SelectValue placeholder="Type" />
                 </SelectTrigger></Hinted>
                 <SelectContent>
@@ -2567,9 +2585,59 @@ export function IndicatorOverlays({
                       {t.label}
                     </SelectItem>
                   ))}
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel className="text-[9px] uppercase tracking-wide text-muted-foreground">Any indicator (own pane)</SelectLabel>
+                    {regOverlayTargets().map((d) => (
+                      <SelectItem key={d.id} value={`${REG_OVERLAY_PREFIX}${d.id}`} className="text-[10px]">
+                        {d.label}{regOverlayTag(d)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
-              <div className="flex items-center gap-1">
+              {regDef && (
+                <div className="space-y-1" data-testid="overlay-reg-params">
+                  {regDef.params.map((pr) => {
+                    const cur = regParams[pr.key] ?? pr.default;
+                    return (
+                      <div key={pr.key} className="flex items-center gap-1">
+                        <span className="text-[9px] text-muted-foreground flex-1 truncate">{pr.label}</span>
+                        {pr.options ? (
+                          <Hinted id="shared-ind-ovl-reg-param" hint={indHint("shared-ind-ovl-reg-param", `${pr.label}: ${pr.options.find((o) => o.value === cur)?.label ?? cur}.`)}><select
+                            value={cur}
+                            onChange={(e) => setRegParams((prev) => ({ ...prev, [pr.key]: Number(e.target.value) }))}
+                            className="h-5 text-[9px] bg-background border border-input rounded px-1"
+                            data-testid={`overlay-reg-param-${pr.key}`}
+                          >
+                            {pr.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select></Hinted>
+                        ) : (
+                          <Hinted id="shared-ind-ovl-reg-param" hint={indHint("shared-ind-ovl-reg-param", `${pr.label}: ${cur} (default ${pr.default}).`)}><Input
+                            type="number"
+                            min={pr.min}
+                            max={pr.max}
+                            step={pr.step ?? 1}
+                            value={cur}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v >= pr.min && v <= pr.max) setRegParams((prev) => ({ ...prev, [pr.key]: v }));
+                            }}
+                            className="h-5 w-14 text-[9px] px-1"
+                            data-testid={`overlay-reg-param-${pr.key}`}
+                          /></Hinted>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!regDef.worksOnCloseOnly && (
+                    <div className="text-[9px] text-amber-500/90">
+                      Uses high/low data — on an indicator line it gets high = low = close, so it reads as a close-only variant.
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className={`flex items-center gap-1 ${regDef ? "hidden" : ""}`}>
                 {overlayPeriodPresets(type).map((p) => (
                   <Hinted key={p} id="shared-ind-ovl-period" hint={indHint("shared-ind-ovl-period", `${p} bars${period === p ? " (current)" : ""}.`)}><Button
                     size="sm"
