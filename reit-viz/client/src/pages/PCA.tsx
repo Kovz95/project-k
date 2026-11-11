@@ -37,6 +37,7 @@ import { getTickers } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useQuery } from "@tanstack/react-query";
 import { useGroupScope } from "@/lib/useGroupScope";
+import { PcaResidRankPanel } from "@/components/PcaResidRankPanel";
 import { inSelection, scopeLabel } from "@/lib/groupScope";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useBasketOutsiders } from "@/lib/basketMembers";
@@ -1402,6 +1403,7 @@ export default function PCA() {
             </div>
           </div>
         )}
+        <div className="mt-3" data-testid="prr-host"><PcaResidRankPanel tickers={universeTickers} /></div>
       </div>
     </div>
   );
