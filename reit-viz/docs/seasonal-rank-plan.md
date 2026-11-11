@@ -202,3 +202,30 @@ honesty check one click away.
   - Validate: 2.9 s. Mined windows: 55 s.
   - No page errors.
 - `verify-seasonal-legs.mjs`: the per-leg starter loads exactly the metric (PLD −1.6304 both ways).
+
+## 7. Windows mode (2026-11-11, user follow-up)
+
+> "but how is it ranking? i just wanted to take the top windows and then rank them: these are the top stocks
+> based on the criteria and the seasonality patterns"
+
+The Seasonal Rank tab now opens in **From Seasonal Patterns windows** mode (`WindowsRank`). The point-in-time
+forecast + Validate is the second mode.
+- **Which windows:** each stock's windows exactly as Seasonal Patterns shows them (scan settings, per-side window
+  filters, min |t|, Show N: `visibleSeasonalRows` with the page's `seasonalView`). Price-only scope names get their
+  own seasonal group scan.
+- **Timing filter:** any window / live now / live or starting within N days (the Upcoming panel's
+  `checkWindowRelevance`).
+- **Ranking:** each stock by its BEST qualifying window under the rank-by stat (Seasonal Patterns' setting by default,
+  or t / Avg / Median / Win). Bullish and bearish lists side by side.
+- **Rows:** window, when (live · Nd left / in Nd), avg, median, win, t, N, now %, # qualifying windows. Row click → the
+  window's path chart (same loader as the Seasonal Patterns tables).
+- **Hand-offs:** Weekly Ranks (best bullish first, best bearish last), wall, CSV.
+- **Caveat line** under the controls: these are in-sample windows; picked on prior years only they ranked at IC t ≈ 0.7.
+
+Local probe: 77 bullish / 29 bearish stocks ranked, ordered by best-window t (top: PECO Nov 1 → Dec 1, t 6.96).
+"Live or ≤ 14d" leaves only live / soon windows, rank by Avg reorders, and row click opens the path chart.
+
+Prod (7798b33): the forecast mode passed on current data. The headless profile restored the saved scope
+(Subindustry = Retail Equity REITs, 10 names).
+- Validate: real IC t 0.19.
+- Mined windows: out of sample t −0.78, in sample t 1.16.

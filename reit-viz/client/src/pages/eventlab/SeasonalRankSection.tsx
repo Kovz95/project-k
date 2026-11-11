@@ -20,8 +20,8 @@ import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { seasonalBars } from "@/lib/seasonalRankSeries";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
-import type { SeasonalPatternRow, SeasonalWindow } from "@/lib/seasonalWindows";
-import { seasonalWindowPaths } from "@shared/seasonalScan";
+import { checkWindowRelevance, seasonalStrength, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
+import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
 import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
 import {
   rankSeasonal, validateSeasonal, packBars, SR_VALIDATE_DEFAULTS,
@@ -30,7 +30,17 @@ import {
 import type { RankValidateResult } from "@/lib/rankValidate";
 
 export type PeerLevel = "scope" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
+export type RankMode = "windows" | "forecast";
+export type WindowTiming = "any" | "live" | "soon";
 export interface SeasonalRankCfg {
+  /** windows = rank stocks by their Seasonal Patterns windows (the page's criteria);
+   *  forecast = the point-in-time seasonal score with Validate. */
+  mode: RankMode;
+  timing: WindowTiming;
+  /** "soon" = live, or starting within this many days. */
+  soonDays: number;
+  /** "page" = the Seasonal Patterns rank-by setting. */
+  wRankBy: "page" | SeasonalRankBy;
   horizon: SRHorizonKey;
   peers: boolean;
   peerLevel: PeerLevel;
@@ -47,6 +57,7 @@ export interface SeasonalRankCfg {
   valMined: boolean;
 }
 export const SEASONAL_RANK_DEFAULTS: SeasonalRankCfg = {
+  mode: "windows", timing: "any", soonDays: 14, wRankBy: "page",
   horizon: "1M", peers: true, peerLevel: "subindustry", calendarOnly: true, lookback: 0, minYears: SR_DEFAULTS.minYears, shrinkK: SR_DEFAULTS.shrinkK,
   asOf: "", showN: 0, valYears: 8, valWithin: false, valMined: false,
 };
@@ -79,7 +90,168 @@ function runWorker<T>(type: "rank" | "validate", payload: unknown, onStage: (s: 
 
 type SortKey = "rank" | "ticker" | "name" | "group" | "score" | "exp" | "raw" | "median" | "win" | "t" | "n" | "live" | "next";
 
-export function SeasonalRankSection({ rows, scanRows, cfg, setCfg, filterBar }: {
+interface SectionProps {
+  rows: any[];
+  scanRows?: SeasonalPatternRow[];
+  /** The scope's rows with each side cut to the windows Seasonal Patterns shows. */
+  windowRows?: SeasonalPatternRow[];
+  pageRankBy: SeasonalRankBy;
+  scanBusy?: boolean;
+  loadPaths?: (row: SeasonalPatternRow, w: SeasonalWindow) => Promise<SeasonalPaths>;
+  cfg: SeasonalRankCfg;
+  setCfg: (p: Partial<SeasonalRankCfg>) => void;
+}
+
+/** Event Lab › Performance › Seasonal Rank: two ways to rank. */
+export function SeasonalRankSection(props: SectionProps) {
+  const { cfg, setCfg } = props;
+  return (
+    <div data-testid="seasonal-rank-view" className="text-xs">
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card">
+        <span className="font-semibold">Seasonal Rank</span>
+        <Hinted id="srk-mode"><div className="flex items-center bg-muted rounded p-0.5" data-testid="srk-mode">
+          {([["windows", "From Seasonal Patterns windows"], ["forecast", "Point-in-time forecast + Validate"]] as const).map(([k, l]) => (
+            <button key={k} onClick={() => setCfg({ mode: k })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.mode === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`srk-mode-${k}`}>{l}</button>
+          ))}
+        </div></Hinted>
+      </div>
+      {cfg.mode === "windows"
+        ? <WindowsRank {...props} />
+        : <ForecastRank rows={props.rows} scanRows={props.scanRows} cfg={cfg} setCfg={setCfg} />}
+    </div>
+  );
+}
+
+// ─── Windows mode ─────────────────────────────────────────────────────────────
+// Every stock's windows exactly as Seasonal Patterns shows them (scan settings,
+// window filters, min |t|, rank-by, Show N), optionally only those live now /
+// starting soon; each stock ranked by its BEST such window, bullish and
+// bearish lists apart.
+
+interface WinPick { row: SeasonalPatternRow; w: SeasonalWindow; strength: number; count: number; status: { live: boolean; startsIn: number; endsIn: number } | null }
+
+const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "Win %" };
+
+function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, cfg, setCfg }: SectionProps) {
+  const rankBy: SeasonalRankBy = cfg.wRankBy === "page" ? pageRankBy : cfg.wRankBy;
+  const today = useMemo(() => new Date(), []);
+  const picks = useMemo(() => {
+    const out: Record<SeasonalSide, WinPick[]> = { bull: [], bear: [] };
+    for (const row of windowRows ?? []) {
+      for (const side of ["bull", "bear"] as SeasonalSide[]) {
+        const list = (side === "bull" ? row.bullish : row.bearish) ?? [];
+        const qual = list.map((w) => {
+          const rel = checkWindowRelevance(w, today, cfg.timing === "soon" ? cfg.soonDays : 366);
+          const status = rel ? { live: rel.isActive, startsIn: rel.daysUntilStart, endsIn: rel.daysUntilEnd } : null;
+          return { w, status };
+        }).filter(({ status }) => cfg.timing === "any" || (!!status && (status.live || (cfg.timing === "soon" && status.startsIn >= 0 && status.startsIn <= cfg.soonDays))));
+        if (!qual.length) continue;
+        let best = qual[0], bestS = seasonalStrength(qual[0].w, side, rankBy);
+        for (const q of qual) { const st = seasonalStrength(q.w, side, rankBy); if (st > bestS) { best = q; bestS = st; } }
+        out[side].push({ row, w: best.w, strength: bestS, count: qual.length, status: best.status });
+      }
+    }
+    for (const side of ["bull", "bear"] as SeasonalSide[]) out[side].sort((a, b) => b.strength - a.strength || Math.abs(b.w.tStat) - Math.abs(a.w.tStat));
+    return out;
+  }, [windowRows, rankBy, cfg.timing, cfg.soonDays, today]);
+
+  const [open, setOpen] = useState<string | null>(null);
+  const timingLabel = cfg.timing === "any" ? "" : cfg.timing === "live" ? " · live" : ` · ≤${cfg.soonDays}d`;
+  const toWeeklyRanks = () => {
+    const bullT = picks.bull.map((p) => p.row.ticker);
+    const bearT = [...picks.bear].reverse().map((p) => p.row.ticker).filter((t) => !bullT.includes(t));
+    const order = [...bullT, ...bearT];
+    stashWeeklyRanksImport({ name: `Seasonal windows · ${RANK_BY_LABEL[rankBy]}${timingLabel}`, legs: order, order, pins: [], note: "Event Lab › Seasonal Rank (windows): best bullish first, best bearish last" });
+  };
+  const csv = () => {
+    const head = ["side", "rank", "ticker", "name", "window", "when", "avg_pct", "median_pct", "win_pct", "t", "years", "now_pct", "qualifying_windows"];
+    const lines = (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].map((p, i) => [
+      side, i + 1, p.row.ticker, JSON.stringify(p.row.name ?? ""), JSON.stringify(`${p.w.startLabel} → ${p.w.endLabel}`),
+      p.status?.live ? `live ${p.status.endsIn}d left` : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : "",
+      p.w.avgReturn.toFixed(3), p.w.medianReturn === undefined ? "" : p.w.medianReturn.toFixed(3), p.w.winRate.toFixed(1), p.w.tStat.toFixed(3), p.w.years, p.w.current?.ret ?? "", p.count,
+    ].join(",")));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "seasonal_windows_rank.csv"; a.click();
+  };
+
+  const table = (side: SeasonalSide) => {
+    const list = picks[side];
+    const bull = side === "bull";
+    return (
+      <div className="min-w-0" data-testid={`srk-w-${side}`}>
+        <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length})</span></div>
+        <table className="w-full text-xs">
+          <thead className="text-muted-foreground border-b border-border"><tr>
+            <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-left">Best window</th><th className="px-1.5 text-left">When</th>
+            <th className="px-1.5 text-right">Avg</th><th className="px-1.5 text-right">Med</th><th className="px-1.5 text-right" title="Side-aware: % of years on the window's side">Win</th><th className="px-1.5 text-right">t</th><th className="px-1.5 text-right">N</th>
+            <th className="px-1.5 text-right" title="Live window: return from its start to the last close">Now</th><th className="px-1.5 text-right" title="Qualifying windows this stock has on this side">#W</th><th />
+          </tr></thead>
+          <tbody>
+            {list.map((p, i) => {
+              const key = `${side}:${p.row.ticker}`;
+              const isOpen = open === key;
+              return (
+                <Fragment key={key}>
+                  <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${isOpen ? "bg-muted/40" : ""}`} onClick={() => setOpen(isOpen ? null : key)} data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
+                    <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{i + 1}</td>
+                    <td className="px-1.5 font-mono font-medium" title={p.row.name}>{p.row.ticker}</td>
+                    <td className="px-1.5 whitespace-nowrap">{p.w.startLabel} → {p.w.endLabel} <span className="text-muted-foreground">({p.w.calendarDays ?? "?"}d)</span></td>
+                    <td className="px-1.5 whitespace-nowrap">{p.status?.live ? <span className={bull ? "text-emerald-400" : "text-rose-400"}>live · {p.status.endsIn}d left</span> : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : <span className="text-muted-foreground">—</span>}</td>
+                    <td className={`px-1.5 text-right font-mono ${tone(p.w.avgReturn)}`}>{pct(p.w.avgReturn, 1)}</td>
+                    <td className="px-1.5 text-right font-mono">{pct(p.w.medianReturn ?? null, 1)}</td>
+                    <td className="px-1.5 text-right font-mono">{fmt(p.w.winRate, 0)}</td>
+                    <td className="px-1.5 text-right font-mono font-semibold">{fmt(p.w.tStat)}</td>
+                    <td className="px-1.5 text-right font-mono">{p.w.years}</td>
+                    <td className={`px-1.5 text-right font-mono ${tone(p.w.current?.ret ?? null)}`}>{p.w.current ? pct(p.w.current.ret, 1) : "—"}</td>
+                    <td className="px-1.5 text-right font-mono text-muted-foreground">{p.count}</td>
+                    <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} /></td>
+                  </tr>
+                  {isOpen && loadPaths && (
+                    <tr className="border-b border-border"><td colSpan={12} className="px-2 py-2 bg-card/30">
+                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} onClose={() => setOpen(null)} />
+                    </td></tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+        {!list.length && <div className="px-3 py-3 text-muted-foreground text-[11px]">No stock has a qualifying {bull ? "bullish" : "bearish"} window{cfg.timing === "any" ? "" : " with this timing"}.</div>}
+      </div>
+    );
+  };
+
+  return (
+    <div data-testid="srk-windows">
+      <div className="flex items-center gap-2 flex-wrap px-3 py-1.5 border-b border-border bg-card/40">
+        <span className="text-[11px] text-muted-foreground">Each stock ranked by its best window from <b className="text-foreground">Seasonal Patterns</b>, using that view's scan settings, window filters, min |t| and Show N.</span>
+        <Hinted id="srk-timing"><select value={cfg.timing} onChange={(e) => setCfg({ timing: e.target.value as WindowTiming })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="srk-timing">
+          <option value="any">any window</option>
+          <option value="live">live now</option>
+          <option value="soon">live or starting soon</option>
+        </select></Hinted>
+        {cfg.timing === "soon" && <Hinted id="srk-soon-days"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">within<Input type="number" min={1} max={120} value={cfg.soonDays} onChange={(e) => setCfg({ soonDays: Math.max(1, Math.min(120, Math.round(+e.target.value || 14))) })} className="h-6 w-14 text-[11px]" data-testid="srk-soon-days" />days</label></Hinted>}
+        <Hinted id="srk-w-rankby"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">rank by
+          <select value={cfg.wRankBy} onChange={(e) => setCfg({ wRankBy: e.target.value as SeasonalRankCfg["wRankBy"] })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="srk-w-rankby">
+            <option value="page">as Seasonal Patterns ({RANK_BY_LABEL[pageRankBy]})</option>
+            {(Object.keys(RANK_BY_LABEL) as SeasonalRankBy[]).map((k) => <option key={k} value={k}>{RANK_BY_LABEL[k]}</option>)}
+          </select></label></Hinted>
+        {scanBusy && <span className="flex items-center gap-1 text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin" />scanning…</span>}
+        <div className="ml-auto flex items-center gap-1">
+          <Hinted id="srk-w-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length && !picks.bear.length} onClick={toWeeklyRanks} data-testid="srk-w-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>
+          <Hinted id="srk-w-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length} onClick={() => { createWallFromTickers("Seasonal windows · top bullish", picks.bull.slice(0, 12).map((p) => p.row.ticker)); window.location.hash = "#/walls"; }} data-testid="srk-w-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>
+          <Hinted id="srk-w-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length && !picks.bear.length} onClick={csv} data-testid="srk-w-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
+        </div>
+      </div>
+      <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at IC t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-3">
+        {table("bull")}
+        {table("bear")}
+      </div>
+    </div>
+  );
+}
+
+function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar }: {
   /** The page's scope rows (ticker, name, classification fields). */
   rows: any[];
   /** Seasonal Patterns scan rows (for the live / upcoming window columns), when loaded. */
@@ -266,10 +438,9 @@ export function SeasonalRankSection({ rows, scanRows, cfg, setCfg, filterBar }: 
   );
 
   return (
-    <div data-testid="seasonal-rank-view" className="text-xs">
+    <div data-testid="srk-forecast" className="text-xs">
       {/* Controls */}
       <div className="flex items-center gap-2 flex-wrap px-3 py-1.5 border-b border-border bg-card/40">
-        <span className="font-semibold">Seasonal Rank</span>
         <Hinted id="srk-horizon"><div className="flex items-center bg-muted rounded p-0.5" data-testid="srk-horizon">
           {SR_HORIZONS.map((x) => (
             <button key={x.key} onClick={() => setCfg({ horizon: x.key })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.horizon === x.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`srk-horizon-${x.key}`}>{x.key}</button>

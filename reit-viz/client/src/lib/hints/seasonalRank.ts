@@ -10,6 +10,26 @@ export const HINT_PAGE: HintPageSpec = {
 };
 
 export const SRK_HINTS: HintCatalog = {
+  "srk-mode": {
+    does: "From Seasonal Patterns windows: rank stocks by their best window from the Seasonal Patterns view, with its criteria. Point-in-time forecast: a fixed span from today, scored on prior years only, with Validate.",
+  },
+  "srk-windows": { does: "Stocks ranked by their best Seasonal Patterns window — bullish and bearish lists side by side." },
+  "srk-forecast": { does: "The point-in-time seasonal score and its walk-forward test." },
+  "srk-timing": {
+    does: "Which windows count: any window, only windows open today, or windows open today / starting within N days.",
+    read: "\"Live or starting soon\" is the tradeable list: what the patterns say about the next few weeks.",
+  },
+  "srk-soon-days": { does: "How far ahead a window may start and still count." },
+  "srk-w-rankby": { does: "The window stat that picks each stock's best window and orders the list: t-stat, Avg %, Median % or Win % (default: the Seasonal Patterns setting)." },
+  "srk-w-bull": { does: "Stocks with a qualifying bullish window, strongest first. Click a row for that window's path in every year." },
+  "srk-w-bear": { does: "Stocks with a qualifying bearish window, strongest first (most negative avg / t; Win % = % of years down)." },
+  "srk-w-weekly": { does: "Send the list to Weekly Ranks: best bullish first, best bearish last." },
+  "srk-w-wall": { does: "Make a chart wall of the 12 strongest bullish names." },
+  "srk-w-csv": { does: "Download both lists with every column." },
+  "srk-w-caveat": {
+    does: "The windows come from a scan of every year, so their stats are in-sample.",
+    read: "Validated 2026-11-11 on the REIT universe: chosen on prior years only, the best windows ranked at IC t ≈ 0.7 (no edge); with every year visible they look like t ≈ 5.9.",
+  },
   "srk-horizon": {
     does: "The span every name is scored on: from the as-of date's month-day forward 2 weeks, 1, 2 or 3 months.",
     read: "Each name's score uses the SAME span in prior years only, so it is what you could have known on that date.",

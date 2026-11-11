@@ -1307,6 +1307,23 @@ export default function PerfFamily() {
     () => (viewMode === "seasonal-patterns" ? visibleSeasonalRows(displayRows as SeasonalPatternRow[], seasonalView) : []),
     [viewMode, displayRows, seasonalView],
   );
+  // Seasonal Rank › Windows: the same visible windows (scan settings, window
+  // filters, min |t|, rank-by, Show N) for the scope's names — workbook rows from
+  // the scan, price-only scope names scanned on their own.
+  const { data: rankGroupSeasonal } = useQuery({
+    queryKey: ["/perf-group-rank-seasonal", groupPriceOnly.map((m) => m.ticker).join(","), seasonalScanKey],
+    enabled: viewMode === "seasonal-rank" && groupPriceOnly.length > 0,
+    staleTime: 10 * 60 * 1000,
+    queryFn: () => loadPerfGroupRows("seasonal", groupPriceOnly, { ...seasonalScan }),
+  });
+  const rankWindowRows = useMemo<SeasonalPatternRow[]>(() => {
+    if (viewMode !== "seasonal-rank") return [];
+    const scope = new Set(baseRows.map((r: any) => String(r.ticker)));
+    const fromScan = (seasonalData ?? []).filter((r: any) => scope.has(String(r.ticker)));
+    const have = new Set(fromScan.map((r: any) => String(r.ticker)));
+    const priceOnly = ((rankGroupSeasonal?.rows ?? []) as SeasonalPatternRow[]).filter((r) => !have.has(r.ticker));
+    return visibleSeasonalRows([...fromScan, ...priceOnly] as SeasonalPatternRow[], seasonalView);
+  }, [viewMode, baseRows, seasonalData, rankGroupSeasonal, seasonalView]);
   // Composite bars (baskets + pairs) for the in-window path charts.
   const seasonalBarsByName = useMemo(
     () => ({ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }),
@@ -1811,7 +1828,7 @@ export default function PerfFamily() {
               : "Loading..."}
           </div>
         ) : viewMode === "seasonal-rank" ? (
-          <SeasonalRankSection rows={baseRows} scanRows={seasonalData} cfg={seasonalRank} setCfg={patchSeasonalRank} />
+          <SeasonalRankSection rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} cfg={seasonalRank} setCfg={patchSeasonalRank} />
         ) : viewMode === "seasonal-patterns" ? (
           <>
             {/* Sections: Scan settings → Upcoming → Top Bullish → Top Bearish.
