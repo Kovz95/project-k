@@ -229,3 +229,19 @@ Prod (7798b33): the forecast mode passed on current data. The headless profile r
 (Subindustry = Retail Equity REITs, 10 names).
 - Validate: real IC t 0.19.
 - Mined windows: out of sample t −0.78, in sample t 1.16.
+
+## 8. Pairs (2026-11-11)
+
+Seasonal Rank has a **Stocks / Pairs** switch (`srk-subject`). Pairs = the Performance page's pair set (toolbar
+**Pairs**: legs, a basket or a group → every A/B pair), whose ratios are already scanned for seasonal windows with
+the page's settings (`pairRowData.seasonal`, composite pricing).
+- **Windows mode** ranks each pair ratio by its best visible window (bullish = A has tended to beat B over that
+  window). Path panels come from the pair's own bars.
+- **Forecast mode** scores each pair's ratio bars point-in-time (calendar only; **peers forced off**, since a ratio is
+  already relative). Validate runs on the ratios.
+- Weekly Ranks / wall hand-offs are stock-only (walls take whole leg sets, not a pair list); CSV and Open-in-Charts
+  (A/B) remain.
+
+Local probe (`verify-srk-pairs.mjs`, legs O ADC NNN EPRT SPG KIM → 15 pairs): all pass.
+- Windows: 11 bullish / 8 bearish pairs; top O/NNN Jan 1 → Jan 31, t 3.93; the path panel loads.
+- Forecast: 15 pairs scored. Validate: IC t 0.66 (no edge).

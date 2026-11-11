@@ -13,6 +13,12 @@ export const SRK_HINTS: HintCatalog = {
   "srk-mode": {
     does: "From Seasonal Patterns windows: rank stocks by their best window from the Seasonal Patterns view, with its criteria. Point-in-time forecast: a fixed span from today, scored on prior years only, with Validate.",
   },
+  "srk-subject": {
+    does: "Rank the scope's stocks, or the pair set's A/B ratios (set with the toolbar's Pairs button). A bullish pair = A has tended to beat B over that window.",
+    note: "Pairs: peers are off (a ratio is already one name against another); Weekly Ranks and wall hand-offs are for stocks only.",
+  },
+  "srk-pairs-empty": { does: "Shown until a pair set is picked with the toolbar's Pairs button." },
+  "srk-pairs-busy": { does: "The pair ratios' seasonal scan is still running." },
   "srk-windows": { does: "Stocks ranked by their best Seasonal Patterns window — bullish and bearish lists side by side." },
   "srk-forecast": { does: "The point-in-time seasonal score and its walk-forward test." },
   "srk-timing": {

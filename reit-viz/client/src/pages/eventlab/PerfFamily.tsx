@@ -1348,6 +1348,11 @@ export default function PerfFamily() {
     const priceOnly = ((rankGroupSeasonal?.rows ?? []) as SeasonalPatternRow[]).filter((r) => !have.has(r.ticker));
     return visibleSeasonalRows([...fromScan, ...priceOnly] as SeasonalPatternRow[], seasonalView);
   }, [viewMode, baseRows, seasonalData, rankGroupSeasonal, seasonalView]);
+  // Seasonal Rank › Pairs: the pair set's rows, cut to the same visible windows.
+  const rankPairRows = useMemo<SeasonalPatternRow[]>(
+    () => (viewMode === "seasonal-rank" && pairRowData?.seasonal ? visibleSeasonalRows(pairRowData.seasonal as SeasonalPatternRow[], seasonalView) : []),
+    [viewMode, pairRowData, seasonalView],
+  );
   // Composite bars (baskets + pairs) for the in-window path charts.
   const seasonalBarsByName = useMemo(
     () => ({ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }),
@@ -1877,7 +1882,8 @@ export default function PerfFamily() {
               : "Loading..."}
           </div>
         ) : viewMode === "seasonal-rank" ? (
-          <SeasonalRankSection rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank} />
+          <SeasonalRankSection rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank}
+            pairRows={rankPairRows} pairBars={pairRowData?.barsByName} pairCount={pairDefs.length} pairsBusy={pairsComputing} />
         ) : viewMode === "seasonal-patterns" ? (
           <>
             {/* Sections: Scan settings → Upcoming → Top Bullish → Top Bearish.

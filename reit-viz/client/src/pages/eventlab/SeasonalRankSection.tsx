@@ -34,7 +34,10 @@ import type { RankValidateResult } from "@/lib/rankValidate";
 export type PeerLevel = "scope" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 export type RankMode = "windows" | "forecast";
 export type WindowTiming = "any" | "live" | "soon";
+export type RankSubject = "stocks" | "pairs";
 export interface SeasonalRankCfg {
+  /** What gets ranked: the scope's stocks, or the page's pair set (A/B ratios). */
+  subject: RankSubject;
   /** windows = rank stocks by their Seasonal Patterns windows (the page's criteria);
    *  forecast = the point-in-time seasonal score with Validate. */
   mode: RankMode;
@@ -59,7 +62,7 @@ export interface SeasonalRankCfg {
   valMined: boolean;
 }
 export const SEASONAL_RANK_DEFAULTS: SeasonalRankCfg = {
-  mode: "windows", timing: "any", soonDays: 14, wRankBy: "page",
+  subject: "stocks", mode: "windows", timing: "any", soonDays: 14, wRankBy: "page",
   horizon: "1M", peers: true, peerLevel: "subindustry", calendarOnly: true, lookback: 0, minYears: SR_DEFAULTS.minYears, shrinkK: SR_DEFAULTS.shrinkK,
   asOf: "", showN: 0, valYears: 8, valWithin: false, valMined: false,
 };
@@ -100,6 +103,11 @@ interface SectionProps {
   pageRankBy: SeasonalRankBy;
   scanBusy?: boolean;
   loadPaths?: (row: SeasonalPatternRow, w: SeasonalWindow) => Promise<SeasonalPaths>;
+  /** The page's pair set: pair rows cut to their visible windows, their ratio bars, size, busy. */
+  pairRows?: SeasonalPatternRow[];
+  pairBars?: Record<string, Array<{ date: string; close: number }>>;
+  pairCount?: number;
+  pairsBusy?: boolean;
   /** Path sparklines (docs/perf-path-charts-plan.md) + composite bars for them. */
   showPaths?: boolean;
   barsByName?: BarsByName;
@@ -110,19 +118,31 @@ interface SectionProps {
 /** Event Lab › Performance › Seasonal Rank: two ways to rank. */
 export function SeasonalRankSection(props: SectionProps) {
   const { cfg, setCfg } = props;
+  const pairsMode = cfg.subject === "pairs";
   return (
     <div data-testid="seasonal-rank-view" className="text-xs">
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card">
         <span className="font-semibold">Seasonal Rank</span>
+        <Hinted id="srk-subject"><div className="flex items-center bg-muted rounded p-0.5" data-testid="srk-subject">
+          {([["stocks", "Stocks"], ["pairs", `Pairs${props.pairCount ? ` (${props.pairCount.toLocaleString()})` : ""}`]] as const).map(([k, l]) => (
+            <button key={k} onClick={() => setCfg({ subject: k })} className={`px-2 py-0.5 rounded text-[11px] ${(cfg.subject ?? "stocks") === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`srk-subject-${k}`}>{l}</button>
+          ))}
+        </div></Hinted>
         <Hinted id="srk-mode"><div className="flex items-center bg-muted rounded p-0.5" data-testid="srk-mode">
           {([["windows", "From Seasonal Patterns windows"], ["forecast", "Point-in-time forecast + Validate"]] as const).map(([k, l]) => (
             <button key={k} onClick={() => setCfg({ mode: k })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.mode === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`srk-mode-${k}`}>{l}</button>
           ))}
         </div></Hinted>
       </div>
-      {cfg.mode === "windows"
-        ? <WindowsRank {...props} />
-        : <ForecastRank rows={props.rows} scanRows={props.scanRows} cfg={cfg} setCfg={setCfg} />}
+      {pairsMode && !props.pairCount ? (
+        <div className="px-3 py-4 text-[11px] text-muted-foreground" data-testid="srk-pairs-empty">
+          No pair set yet. Use the <b className="text-foreground">Pairs</b> button in the toolbar to pick legs (or a basket / group); every A/B pair of them is scanned for seasonal windows and ranked here.
+        </div>
+      ) : pairsMode && props.pairsBusy && !(props.pairRows?.length) ? (
+        <div className="px-3 py-4 text-[11px] text-muted-foreground flex items-center gap-1" data-testid="srk-pairs-busy"><Loader2 className="w-3 h-3 animate-spin" />Scanning {props.pairCount?.toLocaleString()} pair ratios…</div>
+      ) : cfg.mode === "windows"
+        ? <WindowsRank {...props} windowRows={pairsMode ? props.pairRows : props.windowRows} pairsMode={pairsMode} />
+        : <ForecastRank rows={props.rows} scanRows={pairsMode ? props.pairRows : props.scanRows} cfg={cfg} setCfg={setCfg} pairBars={pairsMode ? props.pairBars : undefined} />}
     </div>
   );
 }
@@ -137,7 +157,7 @@ interface WinPick { row: SeasonalPatternRow; w: SeasonalWindow; strength: number
 
 const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "Win %" };
 
-function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg }: SectionProps) {
+function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false }: SectionProps & { pairsMode?: boolean }) {
   const rankBy: SeasonalRankBy = cfg.wRankBy === "page" ? pageRankBy : cfg.wRankBy;
   const today = useMemo(() => new Date(), []);
   const picks = useMemo(() => {
@@ -185,10 +205,10 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
     const bull = side === "bull";
     return (
       <div className="min-w-0" data-testid={`srk-w-${side}`}>
-        <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length})</span></div>
+        <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length})</span></div>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground border-b border-border"><tr>
-            <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-left">Best window</th>{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}<th className="px-1.5 text-left">When</th>
+            <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">{pairsMode ? "Pair" : "Ticker"}</th><th className="px-1.5 text-left">Best window</th>{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}<th className="px-1.5 text-left">When</th>
             <th className="px-1.5 text-right">Avg</th><th className="px-1.5 text-right">Med</th><th className="px-1.5 text-right" title="Side-aware: % of years on the window's side">Win</th><th className="px-1.5 text-right">t</th><th className="px-1.5 text-right">N</th>
             <th className="px-1.5 text-right" title="Live window: return from its start to the last close">Now</th><th className="px-1.5 text-right" title="Qualifying windows this stock has on this side">#W</th><th />
           </tr></thead>
@@ -235,7 +255,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
   return (
     <div data-testid="srk-windows">
       <div className="flex items-center gap-2 flex-wrap px-3 py-1.5 border-b border-border bg-card/40">
-        <span className="text-[11px] text-muted-foreground">Each stock ranked by its best window from <b className="text-foreground">Seasonal Patterns</b>, using that view's scan settings, window filters, min |t| and Show N.</span>
+        <span className="text-[11px] text-muted-foreground">Each {pairsMode ? "pair ratio (A ÷ B)" : "stock"} ranked by its best window from <b className="text-foreground">Seasonal Patterns</b>, using that view's scan settings, window filters, min |t| and Show N.</span>
         <Hinted id="srk-timing"><select value={cfg.timing} onChange={(e) => setCfg({ timing: e.target.value as WindowTiming })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="srk-timing">
           <option value="any">any window</option>
           <option value="live">live now</option>
@@ -249,8 +269,8 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
           </select></label></Hinted>
         {scanBusy && <span className="flex items-center gap-1 text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin" />scanning…</span>}
         <div className="ml-auto flex items-center gap-1">
-          <Hinted id="srk-w-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length && !picks.bear.length} onClick={toWeeklyRanks} data-testid="srk-w-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>
-          <Hinted id="srk-w-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length} onClick={() => { createWallFromTickers("Seasonal windows · top bullish", picks.bull.slice(0, 12).map((p) => p.row.ticker)); window.location.hash = "#/walls"; }} data-testid="srk-w-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>
+          {!pairsMode && <Hinted id="srk-w-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length && !picks.bear.length} onClick={toWeeklyRanks} data-testid="srk-w-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>}
+          {!pairsMode && <Hinted id="srk-w-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length} onClick={() => { createWallFromTickers("Seasonal windows · top bullish", picks.bull.slice(0, 12).map((p) => p.row.ticker)); window.location.hash = "#/walls"; }} data-testid="srk-w-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>}
           <Hinted id="srk-w-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length && !picks.bear.length} onClick={csv} data-testid="srk-w-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
         </div>
       </div>
@@ -263,7 +283,9 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
   );
 }
 
-function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar }: {
+function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
+  /** Pairs mode: each pair's ratio bars (A ÷ B); the scope's stocks are ignored and peers are off. */
+  pairBars?: Record<string, Array<{ date: string; close: number }>>;
   /** The page's scope rows (ticker, name, classification fields). */
   rows: any[];
   /** Seasonal Patterns scan rows (for the live / upcoming window columns), when loaded. */
@@ -272,7 +294,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar }: {
   setCfg: (p: Partial<SeasonalRankCfg>) => void;
   filterBar?: React.ReactNode;
 }) {
-  const tickers = useMemo(() => [...new Set(rows.filter((r) => !r.isBasket && !r.isPair).map((r) => String(r.ticker)))], [rows]);
+  const pairs = !!pairBars;
+  const tickers = useMemo(() => (pairBars ? Object.keys(pairBars).filter((k) => (pairBars[k]?.length ?? 0) > 300).sort() : [...new Set(rows.filter((r) => !r.isBasket && !r.isPair).map((r) => String(r.ticker)))]), [rows, pairBars]);
   const rowBy = useMemo(() => new Map(rows.map((r) => [String(r.ticker), r])), [rows]);
   const h = srHorizon(cfg.horizon);
 
@@ -281,6 +304,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar }: {
   const [loadProg, setLoadProg] = useState<[number, number] | null>(null);
   const tickKey = tickers.join(",");
   useEffect(() => {
+    if (pairBars) { setBars(new Map(tickers.map((t) => [t, pairBars[t].filter((b) => b.close > 0)]))); setLoadProg(null); return; }
     let cancelled = false;
     const out = new Map<string, SRBar[]>();
     let i = 0, done = 0;
@@ -294,21 +318,22 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar }: {
     };
     void Promise.all(Array.from({ length: 8 }, lane)).then(() => { if (!cancelled) { setBars(out); setLoadProg(null); } });
     return () => { cancelled = true; };
-  }, [tickKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tickKey, pairBars]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const input = useMemo<SRInput | null>(() => {
     const names = tickers.filter((t) => bars.has(t));
     if (names.length < 2) return null;
     const ids = new Map<string, number>();
     const groups = names.map((t) => {
+      if (pairs) return -1;
       if (cfg.peerLevel === "scope") return 0;
       const g = String(rowBy.get(t)?.[cfg.peerLevel] ?? "");
       if (!g) return -1;
       if (!ids.has(g)) ids.set(g, ids.size);
       return ids.get(g)!;
     });
-    return { names, bars: names.map((t) => bars.get(t)!), groups, opts: { horizonDays: h.days, minYears: cfg.minYears, lookback: cfg.lookback, shrinkK: cfg.shrinkK }, peers: cfg.peers, minPeers: 3, calendarOnly: cfg.calendarOnly };
-  }, [tickers, bars, rowBy, cfg.peerLevel, cfg.peers, cfg.calendarOnly, cfg.minYears, cfg.lookback, cfg.shrinkK, h.days]);
+    return { names, bars: names.map((t) => bars.get(t)!), groups, opts: { horizonDays: h.days, minYears: cfg.minYears, lookback: cfg.lookback, shrinkK: cfg.shrinkK }, peers: pairs ? false : cfg.peers, minPeers: 3, calendarOnly: cfg.calendarOnly };
+  }, [tickers, bars, rowBy, cfg.peerLevel, cfg.peers, cfg.calendarOnly, cfg.minYears, cfg.lookback, cfg.shrinkK, h.days, pairs]);
 
   // ── Rank ──
   const [res, setRes] = useState<SRRankResult | null>(null);
@@ -458,8 +483,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar }: {
             <button key={x.key} onClick={() => setCfg({ horizon: x.key })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.horizon === x.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`srk-horizon-${x.key}`}>{x.key}</button>
           ))}
         </div></Hinted>
-        <Hinted id="srk-peers"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={cfg.peers} onChange={(e) => setCfg({ peers: e.target.checked })} data-testid="srk-peers" /> vs peers</label></Hinted>
-        {cfg.peers && (
+        <Hinted id="srk-peers"><label className={`flex items-center gap-1 text-[11px] ${pairs ? "opacity-50" : ""}`} title={pairs ? "A pair ratio is already one name against another, so peers are off" : undefined}><input type="checkbox" checked={!pairs && cfg.peers} disabled={pairs} onChange={(e) => setCfg({ peers: e.target.checked })} data-testid="srk-peers" /> vs peers</label></Hinted>
+        {cfg.peers && !pairs && (
           <Hinted id="srk-peer-level"><select value={cfg.peerLevel} onChange={(e) => setCfg({ peerLevel: e.target.value as PeerLevel })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="srk-peer-level">
             {PEER_LEVELS.map((p) => <option key={p.v} value={p.v}>{p.label}</option>)}
           </select></Hinted>
@@ -479,8 +504,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar }: {
           <Input type="number" min={0} value={cfg.showN} onChange={(e) => setCfg({ showN: Math.max(0, Math.round(+e.target.value || 0)) })} className="h-6 w-12 text-[11px]" data-testid="srk-show-n" />(0 = all)</label></Hinted>
         {(busy || loadProg) && <span className="flex items-center gap-1 text-muted-foreground" data-testid="srk-busy"><Loader2 className="w-3 h-3 animate-spin" />{loadProg ? `loading prices ${loadProg[0]}/${loadProg[1]}` : "ranking…"}</span>}
         <div className="ml-auto flex items-center gap-1">
-          <Hinted id="srk-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWeeklyRanks} data-testid="srk-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>
-          <Hinted id="srk-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWall} data-testid="srk-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>
+          {!pairs && <Hinted id="srk-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWeeklyRanks} data-testid="srk-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>}
+          {!pairs && <Hinted id="srk-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWall} data-testid="srk-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>}
           <Hinted id="srk-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!shown.length} onClick={csv} data-testid="srk-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
         </div>
       </div>
