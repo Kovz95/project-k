@@ -28,6 +28,8 @@ import { useRunResultsState } from "@/lib/runResultsState";
 import { createSweepPool } from "@/lib/sweepPool";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -287,6 +289,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // ── Scope ────────────────────────────────────────────────────────────────
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-rank");
+  // A template's exact saved leg set (lib/universePin); pairs are all combos of it.
+  const universePin = useUniversePin();
   const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
   const scopedMeta = useMemo(
     () => (tickersMetaAll ?? []).filter((m) => (!universeTickers || universeTickers.has(m.ticker)) && basketScope.inScope(m.ticker)),
@@ -314,16 +318,23 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const metaMap = useMemo(() => {
     const m = new Map<string, any>((tickersMetaAll ?? []).map((x) => [x.ticker, x]));
     for (const g of groupRows) if (!m.has(g.label)) m.set(g.label, g.row);
+    // Pinned legs that left the group still classify for within-group pairing.
+    if (universePin.exact) for (const r of group.pool) { const l = r.inWorkbook ? r.ticker : scopeLabel(r); if (!m.has(l)) m.set(l, r); }
     return m;
-  }, [tickersMetaAll, groupRows]);
+  }, [tickersMetaAll, groupRows, universePin.exact, group.pool]);
   const workbookLegs = useMemo(() => new Set((tickersMetaAll ?? []).map((x) => x.ticker)), [tickersMetaAll]);
   const [legEdits, setLegEdits] = usePersistedState<{ extras: string[]; removed: string[] }>(LEGS_KEY, { extras: [], removed: [] });
   const [addText, setAddText] = useState("");
-  const legsAll = useMemo(() => {
+  const liveLegsAll = useMemo(() => {
     const removed = new Set(legEdits.removed);
     const picked = global ? groupRows.map((g) => g.label) : [...filtered.map((t) => t.ticker), ...groupRows.map((g) => g.label)];
     return uniq([...picked, ...legEdits.extras]).filter((t) => !removed.has(t)).sort();
   }, [filtered, legEdits, global, groupRows]);
+  // Exact saved list: legs run on price like typed extras, so every saved name is a leg.
+  const legsAll = useMemo(
+    () => (universePin.exact && universePin.tickers ? uniq([...universePin.tickers]).sort() : liveLegsAll),
+    [universePin.exact, universePin.tickers, liveLegsAll],
+  );
 
   // ── Config ───────────────────────────────────────────────────────────────
   const [cfgRaw, setCfg] = usePersistedState<PairRankConfig>(CFG_KEY, DEFAULT_CFG);
@@ -1451,8 +1462,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     callsColFilters: cfCalls.filters,
     callMin,
     callMax,
+    universePin: universePin.serialize(),
   }), [basketScope.basketId, classFilters, legEdits, cfg, showJudgeEditor, compareId, compareWr, valYears, valAll,
-    detailIndicators, tab, sort.sortKey, sort.sortDir, grpCollapse.collapsed, cf.filters, cfCalls.filters, callMin, callMax]);
+    detailIndicators, tab, sort.sortKey, sort.sortDir, grpCollapse.collapsed, cf.filters, cfCalls.filters, callMin, callMax, universePin.serialize]);
   const { setBasketId: setPrBasketId } = basketScope;
   const { setSort: setPrSort } = sort;
   const { toggle: togglePrGroup } = grpCollapse;
@@ -1482,7 +1494,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (s.callsColFilters !== undefined) cfCalls.setAll(s.callsColFilters);
     if (typeof s.callMin === "number" && Number.isFinite(s.callMin)) setCallMin(s.callMin);
     if (typeof s.callMax === "number" && Number.isFinite(s.callMax)) setCallMax(s.callMax);
-  }, [setPrBasketId, setClassFilters, setLegEdits, setCfg, setValYears, setValAll, setDetailIndicators, setPrSort, togglePrGroup, cf.setAll, cfCalls.setAll]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [setPrBasketId, setClassFilters, setLegEdits, setCfg, setValYears, setValAll, setDetailIndicators, setPrSort, togglePrGroup, cf.setAll, cfCalls.setAll, universePin.hydrate]);
   useWorkspaceTab("pair-rank", serializePairRank, restorePairRank);
   // Declared after the restore so the alias wins; re-runs per entrance (the instance
   // survives hash navigation between /pair-rank and /pair-ratios).
@@ -1718,6 +1731,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             testIdPrefix="prk-presets"
             capture={() => ({ cfg, legEdits, colFilters: cf.filters, callsColFilters: cfCalls.filters })}
             apply={(c: any) => { if (c?.cfg) setCfg({ ...DEFAULT_CFG, ...c.cfg }); if (c?.legEdits) setLegEdits({ extras: c.legEdits.extras ?? [], removed: c.legEdits.removed ?? [] }); if (c?.colFilters !== undefined) cf.setAll(c.colFilters); if (c?.callsColFilters !== undefined) cfCalls.setAll(c.callsColFilters); }}
+            universe={() => legsAll}
+            pin={universePin}
           />
         </div>
       </div>
@@ -1727,6 +1742,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         {global ? <GroupScopeControl scope={group} pairs={!within} dailySessions={cfg.mode === "single" && cfg.freq === "daily"} /> : <SourceToggle scope={group} />}
       </div>
       {!global && <ClassFilterRow filters={classFilters} onChange={setClassFilters} options={classOptions} testIdPrefix="prk" />}
+      {universePin.state && (
+        <div className="flex-shrink-0 px-3 py-1 border-b border-border">
+          <UniversePinBanner pin={universePin} liveTickers={liveLegsAll} testIdPrefix="prk-pin" />
+        </div>
+      )}
 
       {/* Judge editor */}
       {showJudgeEditor && (

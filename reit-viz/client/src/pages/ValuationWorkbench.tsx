@@ -20,6 +20,8 @@ import GridProminenceToggle from "@/components/GridProminenceToggle";
 import { cycleLabelsMode, labelsModeLabel, labelsModeTitle, normalizeLabelsMode, type LabelsMode } from "@/lib/gridPref";
 import ClassificationFilters, { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useColumnFilters } from "@/lib/columnFilters";
 import AttributionCompare from "@/components/AttributionCompare";
@@ -73,6 +75,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   const [clfSearch, setClfSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const geo = useGeoFilter(filteredTickersList, "attr-geo");
+  // A template's exact saved run list (lib/universePin): the lens scope, or the basket on the Basket lens.
+  const universePin = useUniversePin();
   // Basket mode
   const { baskets } = useBaskets();
   const [basketId, setBasketId] = useState("");
@@ -211,10 +215,12 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   const serializeWorkspace = useCallback(() => ({
     ...captureState(),
     chartHeights, fitCharts, showValuation, showAxisLabels, indicatorPaneId,
-  }), [captureState, chartHeights, fitCharts, showValuation, showAxisLabels, indicatorPaneId]);
+    universePin: universePin.serialize(),
+  }), [captureState, chartHeights, fitCharts, showValuation, showAxisLabels, indicatorPaneId, universePin.serialize]);
   const restoreWorkspace = useCallback((c: any) => {
     applyState(c);
     if (!c || typeof c !== "object") return;
+    if ("universePin" in c) universePin.hydrate(c.universePin);
     if (isValidChartHeights(c.chartHeights)) {
       const h = [...c.chartHeights];
       setChartHeights(h);
@@ -235,7 +241,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
       try { localStorage.setItem("reit-viz:attr-axis-labels", m === "hover" ? "hover" : m ? "1" : "0"); } catch {}
     }
     if (typeof c.indicatorPaneId === "string") setIndicatorPaneId(c.indicatorPaneId);
-  }, [applyState]);
+  }, [applyState, universePin.hydrate]);
 
   useWorkspaceTab("attribution", serializeWorkspace, restoreWorkspace);
   // Alias entrances (/attribution, /premium-discount): declared AFTER the
@@ -327,15 +333,25 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   useEffect(() => { loadSingle(); }, [loadSingle]);
 
   // Universe list after classification + geo filters (drives the table mode).
-  const filteredUniverseTickers = useMemo(() => {
+  const liveUniverseTickers = useMemo(() => {
     let rows = applyClassFilters(filteredTickersList, classFilters, clfSearch, manualTickers);
     rows = geo.filterByGeo(rows);
     return rows.map((t: any) => t.ticker as string);
   }, [filteredTickersList, classFilters, clfSearch, manualTickers, geo.filterByGeo]);
+  const poolTickers = useMemo(() => filteredTickersList.map((t: any) => t.ticker as string), [filteredTickersList]);
+  const filteredUniverseTickers = useMemo(
+    () => (universePin.exact ? universePin.pick(poolTickers, (t) => t) : liveUniverseTickers),
+    [universePin.exact, universePin.pick, poolTickers, liveUniverseTickers],
+  );
 
   const inLensScope = useMemo(() => new Set(filteredUniverseTickers), [filteredUniverseTickers]);
 
   const activeBasket = useMemo(() => baskets.find(b => b.id === basketId) ?? null, [baskets, basketId]);
+  // Basket lens run list: the basket's members, or a template's exact saved list.
+  const basketRunTickers = useMemo(
+    () => (universePin.exact && universePin.tickers ? universePin.tickers : activeBasket?.tickers ?? null),
+    [universePin.exact, universePin.tickers, activeBasket],
+  );
 
   // Run attribution over an arbitrary ticker list (universe table or basket members).
   const cancelRef = useRef({ cancelled: false });
@@ -370,9 +386,9 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   // Basket mode: recompute automatically whenever the basket or settings change.
   useEffect(() => {
     if (mode !== "basket") return;
-    if (!activeBasket || activeBasket.tickers.length === 0) { setTableRows([]); return; }
-    runTable(activeBasket.tickers);
-  }, [mode, activeBasket, runTable]);
+    if (!basketRunTickers || basketRunTickers.length === 0) { setTableRows([]); return; }
+    runTable(basketRunTickers);
+  }, [mode, basketRunTickers, runTable]);
 
   // Equal-weight aggregate across the computed rows (basket summary strip).
   // Column filters on top of the computed rows (tableRows = baseRows).
@@ -501,6 +517,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             testIdPrefix="attr-presets"
             capture={captureState}
             apply={applyState}
+            universe={() => (mode === "basket" ? basketRunTickers ?? [] : filteredUniverseTickers)}
+            pin={universePin}
           />}
           {/* One valuation-context block: the subject's multiple vs its trailing
               history, on every lens (Single shows the full strip in its own header). */}
@@ -746,6 +764,13 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             testIdPrefix="attr"
             extraFilters={geo.geoFilterUI}
           />
+        </div>
+      )}
+      {mode !== "pd" && universePin.state && (
+        <div className="px-3 py-1 border-b border-border flex-shrink-0">
+          {mode === "basket"
+            ? <UniversePinBanner pin={universePin} liveTickers={activeBasket?.tickers ?? []} testIdPrefix="attr-pin" />
+            : <UniversePinBanner pin={universePin} liveTickers={liveUniverseTickers} available={poolTickers} testIdPrefix="attr-pin" />}
         </div>
       )}
 

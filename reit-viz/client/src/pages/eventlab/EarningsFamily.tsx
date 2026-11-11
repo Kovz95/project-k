@@ -30,6 +30,8 @@ import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { navigateToTicker } from "@/lib/navigateToTicker";
@@ -177,7 +179,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   // Global group: price-only names carry their listing and read prints from FMP.
   const group = useGroupScope(universeNarrowed as any[], "earnings");
   const { hydrate: hydrateGroup } = group;
-  const scoped = useMemo(() => {
+  const liveScoped = useMemo(() => {
     if (group.source !== "global") {
       const extra = basketOutsiders(basketScope.members, allTickers as any[]).map((t) => ({ ticker: t, name: t, priceOnly: true }));
       return extra.length ? ([...scopedWorkbook, ...extra] as unknown as TickerMeta[]) : scopedWorkbook;
@@ -189,6 +191,26 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     }
     return out as TickerMeta[];
   }, [group.source, group.members, scopedWorkbook, basketScope.members, allTickers]);
+  // A template's exact saved list replaces the live definition (lib/universePin).
+  // Pool = every workbook name + basket outsiders + the global group's whole pool.
+  const universePin = useUniversePin();
+  const scopePool = useMemo(() => {
+    const out: any[] = [...(allTickers as any[])];
+    for (const t of basketOutsiders(basketScope.members, allTickers as any[])) out.push({ ticker: t, name: t, priceOnly: true });
+    if (group.source === "global") {
+      for (const m of group.pool) {
+        const sym = basketSymbolOf(m);
+        if (sym) out.push({ ...m, ticker: sym, priceOnly: !m.inWorkbook });
+      }
+    }
+    return out as TickerMeta[];
+  }, [allTickers, basketScope.members, group.source, group.pool]);
+  const scoped = useMemo(
+    () => (universePin.exact ? universePin.pick(scopePool, (t) => t.ticker) : liveScoped),
+    [universePin.exact, universePin.pick, scopePool, liveScoped],
+  );
+  const liveScopedTickers = useMemo(() => liveScoped.map((t) => t.ticker), [liveScoped]);
+  const poolTickers = useMemo(() => scopePool.map((t) => t.ticker), [scopePool]);
 
   // ── Pairs: the Screen's pair set, the Playbook's "relative to" name ──
   const pairSet = usePairSet("event-lab:earnings");
@@ -471,7 +493,8 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     view, settings, ticker, vsTicker, pairSet: pairSet.state, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], groupScope: group.serialize(),
     geoNations: [...geo.state.nations], geoExchanges: [...geo.state.exchanges], basketId: basketScope.basketId,
     colFiltersMatched: cfMatched.filters, colFiltersScreen: cfScreen.filters,
-  }), [view, settings, ticker, vsTicker, pairSet.state, classFilters, search, manualTickers, group.serialize, geo.state.nations, geo.state.exchanges, basketScope.basketId, cfMatched.filters, cfScreen.filters]);
+    universePin: universePin.serialize(),
+  }), [view, settings, ticker, vsTicker, pairSet.state, classFilters, search, manualTickers, group.serialize, geo.state.nations, geo.state.exchanges, basketScope.basketId, cfMatched.filters, cfScreen.filters, universePin.serialize]);
   const restoreWorkspace = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     if (c.view === "playbook" || c.view === "screen") setView(c.view);
@@ -488,14 +511,15 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     if (c.basketId !== undefined) basketScope.setBasketId(String(c.basketId ?? ""));
     if (c.colFiltersMatched !== undefined) cfMatched.setAll(c.colFiltersMatched);
     if (c.colFiltersScreen !== undefined) cfScreen.setAll(c.colFiltersScreen);
-  }, [geo.setNations, geo.setExchanges, basketScope.setBasketId, cfMatched.setAll, cfScreen.setAll, hydratePairSet, hydrateGroup]);
+    if ("universePin" in c) universePin.hydrate(c.universePin);
+  }, [geo.setNations, geo.setExchanges, basketScope.setBasketId, cfMatched.setAll, cfScreen.setAll, hydratePairSet, hydrateGroup, universePin.hydrate]);
   useWorkspaceTab("earnings-reaction", serializeWorkspace, restoreWorkspace);
   const serializeRows = useCallback(() => ({ rows: running ? [] : rows, lastRunAsOf }), [rows, running, lastRunAsOf]);
   const hydrateRows = useCallback((s: any) => { if (Array.isArray(s?.rows)) setRows(s.rows); if (typeof s?.lastRunAsOf === "string") setLastRunAsOf(s.lastRunAsOf); }, []);
   useWorkspaceState("earnings-reaction", serializeRows, hydrateRows, { resultFields: ["rows"] });
 
-  const presetConfig = () => ({ settings, pairSet: pairSet.state, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], basketId: basketScope.basketId });
-  const applyPreset = (c: any) => { if (c?.pairSet !== undefined) hydratePairSet(c.pairSet); if (c?.settings) setSettings({ ...DEFAULTS, ...c.settings }); if (c?.classFilters) setClassFilters(deserializeClassFilters(c.classFilters)); if (typeof c?.search === "string") setSearch(c.search); if (Array.isArray(c?.manualTickers)) setManualTickers(new Set(c.manualTickers)); if (c?.basketId !== undefined) basketScope.setBasketId(String(c.basketId ?? "")); };
+  const presetConfig = () => ({ settings, pairSet: pairSet.state, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], basketId: basketScope.basketId, groupScope: group.serialize() });
+  const applyPreset = (c: any) => { if (c?.groupScope) hydrateGroup(c.groupScope); if (c?.pairSet !== undefined) hydratePairSet(c.pairSet); if (c?.settings) setSettings({ ...DEFAULTS, ...c.settings }); if (c?.classFilters) setClassFilters(deserializeClassFilters(c.classFilters)); if (typeof c?.search === "string") setSearch(c.search); if (Array.isArray(c?.manualTickers)) setManualTickers(new Set(c.manualTickers)); if (c?.basketId !== undefined) basketScope.setBasketId(String(c.basketId ?? "")); };
 
   const poolBlocked = view === "playbook" ? !!effVs : pairMode;
   const st = analysis?.summary.stats.find((s) => s.horizon === settings.primaryH);
@@ -515,7 +539,8 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
         </div>
         <span className="text-[10px] text-muted-foreground">How a name moved after prints like the current one — reaction-day band, run-up, drift, surprise (Street revision on the workbook consensus, any metric); 7 / 14 / 20-day paths vs. its own print history.</span>
         <div className="ml-auto flex items-center gap-2">
-          <PagePresets storageKey="reit-viz:earnings-reaction:presets" label="Templates" testIdPrefix="earnings-presets" capture={presetConfig} apply={applyPreset} />
+          <PagePresets storageKey="reit-viz:earnings-reaction:presets" label="Templates" testIdPrefix="earnings-presets" capture={presetConfig} apply={applyPreset}
+            universe={() => (pairMode ? [] : scoped.map((t) => t.ticker))} pin={universePin} />
         </div>
       </div>
 
@@ -708,6 +733,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               </select>
             )}
           </div>
+          {universePin.state && !pairMode && (
+            <UniversePinBanner pin={universePin} liveTickers={liveScopedTickers} available={poolTickers} testIdPrefix="earnings-pin" />
+          )}
           {group.source === "global" && group.priceOnlyCount > 0 && settings.surpriseBasis !== "fmp" && (
             <div className="text-[10px] text-yellow-400" data-testid="earnings-group-basis-note">
               The {group.priceOnlyCount.toLocaleString()} price-only names use FMP's EPS beat as their surprise. They have no consensus or reported data here.

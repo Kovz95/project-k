@@ -44,6 +44,8 @@ import ClassificationFilters from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
@@ -59,7 +61,7 @@ import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupBlankNote, GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { loadPerfGroupRows, type PerfGroupView } from "@/lib/perfGroupRows";
-import { basketOutsiders } from "@/lib/basketMembers";
+import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
 /** Windows the server keeps per side for the page's filters to pick from. */
 const SEASONAL_POOL = 30;
@@ -759,6 +761,8 @@ function HeatCell({ value }: { value: number | null }) {
 export default function PerfFamily() {
   const { universeTickers } = useAppContext();
   const basketScope = useBasketScope("reit-viz:basket-scope:performance");
+  // A template's exact saved list replaces the live definition (lib/universePin).
+  const universePin = useUniversePin();
 
   // Opened from a Seasonality alert: land on the view whose panel applies it.
   const openedFromAlertRef = useRef(peekAlertApply(SEASONAL_ALERT_KEY));
@@ -949,12 +953,30 @@ export default function PerfFamily() {
   const { hydrate: hydrateGroup } = group;
   const groupView: PerfGroupView | null =
     viewMode === "periods" || viewMode === "seasonality" ? "periods" : viewMode === "monthly" ? "monthly" : viewMode === "seasonal-patterns" ? "seasonal" : null;
-  const groupPriceOnly = useMemo(
-    () => (group.source === "global"
+  const groupPriceOnly = useMemo(() => {
+    // Exact saved list: every pinned name the workbook rows lack loads from Yahoo
+    // (global-group listings resolved from the group's whole pool).
+    if (universePin.set) {
+      if (!perfData) return [];
+      const wb = new Set(perfData.map((r: any) => String(r.ticker).toUpperCase()));
+      const seen = new Set<string>();
+      const out: any[] = [];
+      if (group.source === "global") {
+        for (const m of group.pool) {
+          if (m.inWorkbook) continue;
+          const sym = basketSymbolOf(m)?.toUpperCase();
+          if (!sym || !universePin.set.has(sym) || wb.has(sym) || seen.has(sym)) continue;
+          seen.add(sym);
+          out.push(m);
+        }
+      }
+      for (const t of universePin.set) if (!wb.has(t) && !seen.has(t)) out.push({ ticker: t, name: t });
+      return out;
+    }
+    return group.source === "global"
       ? group.members.filter((m) => !m.inWorkbook)
-      : basketOutsiders(basketScope.members, perfData ?? []).map((t) => ({ ticker: t, name: t }))),
-    [group.source, group.members, basketScope.members, perfData],
-  );
+      : basketOutsiders(basketScope.members, perfData ?? []).map((t) => ({ ticker: t, name: t }));
+  }, [group.source, group.members, group.pool, basketScope.members, perfData, universePin.set]);
   const groupAbort = useRef<AbortController | null>(null);
   const { data: groupRows, isFetching: groupFetching } = useQuery({
     queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalScanKey],
@@ -1118,7 +1140,8 @@ export default function PerfFamily() {
     geoExchanges: [...geo.state.exchanges],
     basketId: basketScope.basketId,
     groupScope: group.serialize(),
-  }), [serializeState, searchText, geo.state.nations, geo.state.exchanges, basketScope.basketId, group.serialize]);
+    universePin: universePin.serialize(),
+  }), [serializeState, searchText, geo.state.nations, geo.state.exchanges, basketScope.basketId, group.serialize, universePin.serialize]);
   const { setNations: setPerfGeoNations, setExchanges: setPerfGeoExchanges } = geo;
   const { setBasketId: setPerfBasketId } = basketScope;
   const restorePerfWs = useCallback((s: any) => {
@@ -1133,17 +1156,15 @@ export default function PerfFamily() {
     if (Array.isArray(s.geoExchanges)) setPerfGeoExchanges(new Set(s.geoExchanges));
     if (typeof s.basketId === "string") setPerfBasketId(s.basketId);
     hydrateGroup(s.groupScope);
-  }, [hydrateState, setPerfGeoNations, setPerfGeoExchanges, setPerfBasketId, hydrateGroup]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [hydrateState, setPerfGeoNations, setPerfGeoExchanges, setPerfBasketId, hydrateGroup, universePin.hydrate]);
   useWorkspaceTab("event-lab:perf", serializePerfWs, restorePerfWs);
 
   // Rows after page-level filters (universe / basket scope / classification /
-  // geo / search) — the pool the column filters run on.
-  const baseRows = useMemo(() => {
-    let rows: any[] = [];
-    if (viewMode === "periods" || viewMode === "seasonality") rows = perfData || [];
-    else if (viewMode === "monthly") rows = monthlyData || [];
-    else if (viewMode === "seasonal-patterns") rows = seasonalData || [];
-    else rows = eventData || [];
+  // geo / search) — the pool the column filters run on (baseRows below).
+  // Ticker rows under the live definition (universe / basket / group / filters / search).
+  const liveTickerRows = useMemo(() => {
+    let rows: any[] = geoBasePool;
 
     // Global group: workbook members keep their server rows, the rest come from Yahoo.
     if (group.source === "global") {
@@ -1162,6 +1183,34 @@ export default function PerfFamily() {
       // A basket's names outside the workbook still get price rows.
       if (groupView && groupRows) rows = [...rows, ...groupRows.rows];
     }
+
+    return geo.filterByGeo(filterPerformanceData(rows, filters, searchText, manualTickers));
+  }, [geoBasePool, filters, searchText, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, group.source, group.members, groupView, groupRows]);
+  // Exact saved list: the pinned names from every row the view has (workbook + Yahoo price rows).
+  const tickerPoolRows = useMemo(
+    () => (groupView && groupRows ? [...geoBasePool, ...groupRows.rows] : geoBasePool),
+    [geoBasePool, groupView, groupRows],
+  );
+  const tickerRows = useMemo(
+    () => (universePin.exact ? universePin.pick(tickerPoolRows, (r: any) => r.ticker) : liveTickerRows),
+    [universePin.exact, universePin.pick, tickerPoolRows, liveTickerRows],
+  );
+  // While exact, the fetched price rows are the pinned names, so the live list's
+  // price-only names come from the live definition instead (for the banner diff).
+  const liveTickerList = useMemo(() => {
+    const rows = liveTickerRows.map((r: any) => String(r.ticker));
+    if (!universePin.exact) return rows;
+    const wbOnly = liveTickerRows.filter((r: any) => !r.priceOnly).map((r: any) => String(r.ticker));
+    const priceOnly = group.source === "global"
+      ? group.members.filter((m) => !m.inWorkbook).map((m) => basketSymbolOf(m)).filter((t): t is string => !!t)
+      : basketOutsiders(basketScope.members, perfData ?? []);
+    return [...wbOnly, ...priceOnly];
+  }, [liveTickerRows, universePin.exact, group.source, group.members, basketScope.members, perfData]);
+  const poolTickerList = useMemo(() => tickerPoolRows.map((r: any) => String(r.ticker)), [tickerPoolRows]);
+
+  const baseRows = useMemo(() => {
+    // Global group: no composite / pair rows (unchanged behaviour).
+    if (group.source === "global") return tickerRows;
 
     // Basket composite rows: bypass universe/classification/geo filters
     // (baskets aren't tickers), but respect the free-text search.
@@ -1187,8 +1236,8 @@ export default function PerfFamily() {
     }
 
     if (pairsOnly && pairDefs.length) return basketExtras.filter((r: any) => r.isPair);
-    return [...geo.filterByGeo(filterPerformanceData(rows, filters, searchText, manualTickers)), ...basketExtras];
-  }, [perfData, monthlyData, eventData, seasonalData, viewMode, filters, searchText, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly, group.source, group.members, groupView, groupRows]);
+    return [...tickerRows, ...basketExtras];
+  }, [tickerRows, viewMode, searchText, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly, group.source]);
 
   const activeCf = viewMode === "seasonal-patterns" ? cfSeasonal : cfMain;
   const displayRows = useMemo(() => {
@@ -1451,8 +1500,16 @@ export default function PerfFamily() {
             storageKey="reit-viz:performance:presets"
             label="Templates"
             testIdPrefix="perf-presets"
-            capture={serializeState}
-            apply={(cfg) => { if (cfg) hydrateState(cfg); }}
+            capture={() => ({ ...serializeState(), basketId: basketScope.basketId, groupScope: group.serialize() })}
+            apply={(cfg) => {
+              if (!cfg) return;
+              hydrateState(cfg);
+              // Older templates have no scope: leave the current basket / group alone.
+              if (typeof cfg.basketId === "string") setPerfBasketId(cfg.basketId);
+              if (cfg.groupScope) hydrateGroup(cfg.groupScope);
+            }}
+            universe={() => tickerRows.map((r: any) => r.ticker)}
+            pin={universePin}
           />
           {/* View tabs */}
           <div className="flex items-center bg-muted rounded p-0.5">
@@ -1730,6 +1787,9 @@ export default function PerfFamily() {
             Event returns need workbook event dates, so the {groupPriceOnly.length.toLocaleString()} price-only names aren't shown in this view.
           </div>
         ))}
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveTickerList} available={poolTickerList} testIdPrefix="perf-pin" />
+        )}
       </div>
 
       {/* ── Content ── */}

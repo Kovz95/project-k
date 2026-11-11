@@ -48,6 +48,8 @@ import { AddGroupButton } from "@/components/GroupRunButton";
 import { fetchPairsScreen } from "@/lib/pairsScreenFetch";
 import { SAVE_ROWS } from "@/lib/pairsScreenerMath";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import {
@@ -768,6 +770,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     setManualTickers: setUniverseManualTickers,
   } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:screener");
+  const universePin = useUniversePin();
   const [showUniverseFilter, setShowUniverseFilter] = useState(true);
 
   const [conditions, setConditions] = useState<ScreenerCondition[]>([newCondition()]);
@@ -882,7 +885,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   const onGlobal = group.source === "global";
   // A basket's outside names run on price; the group's filters apply to them too.
   const basketOutside = useBasketOutsiders(basketScope.members, allTickers, group.pool);
-  const scopedTickers = useMemo<(TickerMeta & { priceOnly?: boolean })[]>(() => {
+  // The universe under the live definition (app universe / group, basket, geo, outsiders).
+  const liveScopedTickers = useMemo<(TickerMeta & { priceOnly?: boolean })[]>(() => {
     if (onGlobal) {
       const inBasket = (m: ScopeRow) => basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
       return [...group.rowsWithBasket(!!basketScope.members).filter(inBasket), ...inSelection(basketOutside, group.selection)].map(toListingRow) as any[];
@@ -893,6 +897,20 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     if (basketScope.members) base = base.filter((t) => basketScope.inScope(t.ticker));
     return [...geo.filterByGeo(base), ...geo.filterByGeo(basketOutside as any[]).map(toListingRow)] as any[];
   }, [allTickers, universeTickers, basketScope.members, basketScope.inScope, geo.filterByGeo, onGlobal, group.members, group.rowsWithBasket, group.selection, basketOutside]);
+  // Broadest rows before any scope narrowing: a template's exact saved list picks from these.
+  const scopePool = useMemo<(TickerMeta & { priceOnly?: boolean })[]>(
+    () => (onGlobal
+      ? [...group.pool, ...basketOutside].map(toListingRow)
+      : [...allTickers, ...(basketOutside as any[]).map(toListingRow)]) as any[],
+    [onGlobal, group.pool, basketOutside, allTickers],
+  );
+  // A template's exact saved list replaces the live definition (lib/universePin).
+  const scopedTickers = useMemo(
+    () => (universePin.exact ? universePin.pick(scopePool, (t) => t.ticker) : liveScopedTickers),
+    [universePin.exact, universePin.pick, scopePool, liveScopedTickers],
+  );
+  const liveScopeTickerList = useMemo(() => liveScopedTickers.map((t) => t.ticker), [liveScopedTickers]);
+  const scopePoolTickers = useMemo(() => scopePool.map((t) => t.ticker), [scopePool]);
 
   // "Pair Combo" mode: explicit leg set → all leg combinations (shared picker,
   // same as the optimizers). The mode previously had no render branch at all.
@@ -996,7 +1014,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     colFilters: cf.filters,
     pairsColFilters: cfPairs.filters,
     asOf,
-  }), [asOf, conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras, cf.filters, cfPairs.filters]);
+    universePin: universePin.serialize(),
+  }), [universePin.serialize, asOf, conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras, cf.filters, cfPairs.filters]);
 
   const restore = useCallback((saved: any) => {
     if (!saved) return;
@@ -1063,7 +1082,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
     if (saved.pairsColFilters !== undefined) cfPairs.setAll(saved.pairsColFilters);
     if (typeof saved.asOf === "string") { setAsOf(saved.asOf); setLastRunAsOf(saved.asOf); }
-  }, [cf.setAll, cfPairs.setAll, group.hydrate]);
+    if ("universePin" in saved) universePin.hydrate(saved.universePin);
+  }, [cf.setAll, cfPairs.setAll, group.hydrate, universePin.hydrate]);
 
   useWorkspaceTab("screener", serialize, restore);
   // Alias entrance (/pair-screener): declared after the restore so it wins; re-runs per
@@ -1786,6 +1806,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
           testIdPrefix="screener-presets"
           capture={() => { const { results: _r, hasRun: _h, ...cfg } = serialize() as any; return cfg; }}
           apply={restore}
+          universe={screenMode !== "coint" ? () => scopedTickers.map((t) => t.ticker) : undefined}
+          pin={screenMode !== "coint" ? universePin : undefined}
         />
 
         {/* Basket scope + universe filter toggle: the single / pairs modes' scope controls
@@ -1896,6 +1918,12 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             testIdPrefix="screener-universe"
             extraFilters={geo.geoFilterUI}
           />}
+        </div>
+      )}
+
+      {universePin.state && screenMode !== "coint" && (
+        <div className="px-3 pt-1.5 shrink-0">
+          <UniversePinBanner pin={universePin} liveTickers={liveScopeTickerList} available={scopePoolTickers} testIdPrefix="screener-pin" />
         </div>
       )}
 

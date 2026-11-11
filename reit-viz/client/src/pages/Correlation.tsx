@@ -34,6 +34,8 @@ import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislo
 import { groupHistoryLabel, runGroupDislocationScan, type GroupScanReport } from "@/lib/dislocGroupScan";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useUniversePin, isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type PinMode } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 const DISLOC_ALERT_KEY = "page:disloc";
 import type { DislocationScanResult, DislocationRow, IdioRow, ScanTF, ScanMode } from "@/lib/correlationDislocationScan";
@@ -861,6 +863,8 @@ interface DislocPreset {
   /** Column-header filters on the results tables (named presets only). */
   colFilters?: ColumnFilterState;
   idioColFilters?: ColumnFilterState;
+  /** Exact names the scan ran on when saved (lib/universePin); absent on older presets. */
+  universe?: TemplateUniverse;
 }
 /** Scans up to this many pairs may run on the page. It's where the scan used to stop. */
 const MAIN_THREAD_SCAN_PAIRS = 8000;
@@ -1038,6 +1042,9 @@ function DislocationScanPanel({
 
   // ── Scope: source, classification levels, geography, typed names ──
   const group = useGroupScope(universeMeta, "disloc");
+  // A preset's exact saved name list (lib/universePin); scopeTickersRef feeds savePreset (scopeTickers is computed below).
+  const universePin = useUniversePin();
+  const scopeTickersRef = useRef<string[]>([]);
   const restoreScope = group.hydrate;
   const applyScopeConfig = useCallback((c: Partial<DislocPreset>) => {
     restoreScope({
@@ -1050,6 +1057,7 @@ function DislocationScanPanel({
     });
   }, [restoreScope]);
   useEffect(() => { if (last) applyScopeConfig(last); }, [last, applyScopeConfig]);
+  useEffect(() => { if (last && "universePin" in last) universePin.hydrate((last as any).universePin); }, [last, universePin.hydrate]);
 
   // Persist the live configuration (and feed the named presets)
   const currentConfig = useCallback((): Omit<DislocPreset, "id" | "name"> => ({
@@ -1087,24 +1095,27 @@ function DislocationScanPanel({
         if (typeof srvLast.anchorTh === "string") setAnchorTh(srvLast.anchorTh);
         if (typeof srvLast.minBase === "string") setMinBase(srvLast.minBase);
         applyScopeConfig(srvLast);
+        if ("universePin" in srvLast) universePin.hydrate((srvLast as any).universePin);
       }
       dislocHydratedRef.current = true;
     });
     return () => { cancelled = true; };
-  }, [applyScopeConfig]);
+  }, [applyScopeConfig, universePin.hydrate]);
   useEffect(() => {
     if (!dislocHydratedRef.current) return;
-    saveServerPref(DISLOC_LAST_KEY, currentConfig(), 800);
-  }, [currentConfig]);
+    saveServerPref(DISLOC_LAST_KEY, { ...currentConfig(), universePin: universePin.serialize() }, 800);
+  }, [currentConfig, universePin.serialize]);
   const savePreset = useCallback(() => {
     const name = presetName.trim() || `Preset ${presets.length + 1}`;
-    const p: DislocPreset = { id: `dp-${Date.now()}`, name, ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters };
+    const p: DislocPreset = { id: `dp-${Date.now()}`, name, ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters, universe: makeTemplateUniverse(scopeTickersRef.current) };
     const next = [...presets.filter((x) => x.name !== name), p];
     setPresets(next);
     persistDislocPresets(next);
     setPresetName("");
   }, [presetName, presets, currentConfig, pairCf.filters, idioCf.filters]);
-  const applyPreset = useCallback((p: DislocPreset) => {
+  const [choosingPreset, setChoosingPreset] = useState<string | null>(null);
+  // pinMode: how to use the saved list; omitted (palette / alert hand-off) = live, kept for the diff banner.
+  const applyPreset = useCallback((p: DislocPreset, pinMode?: PinMode) => {
     if (["crossTF", "breakdown", "spreadZ", "recoupling", "idio"].includes(p.mode)) setMode(p.mode);
     setScope(p.scope === "basket" ? "basket" : "universe");
     if (typeof p.basketId === "string") setBasketId(p.basketId);
@@ -1115,8 +1126,11 @@ function DislocationScanPanel({
     applyScopeConfig(p);
     if (p.colFilters !== undefined) pairCf.setAll(p.colFilters);
     if (p.idioColFilters !== undefined) idioCf.setAll(p.idioColFilters);
+    if (isTemplateUniverse(p.universe)) universePin.use(p.name, p.universe, pinMode ?? "live");
+    else universePin.clear();
+    setChoosingPreset(null);
     setPresetsOpen(false);
-  }, [pairCf.setAll, idioCf.setAll, applyScopeConfig]);
+  }, [pairCf.setAll, idioCf.setAll, applyScopeConfig, universePin.use, universePin.clear]);
   useAlertApply(DISLOC_ALERT_KEY, applyPreset);
   const deletePreset = useCallback((id: string) => {
     setPresets((prev) => {
@@ -1141,7 +1155,7 @@ function DislocationScanPanel({
 
   const wbSet = useMemo(() => new Set(allMeta.map((m) => m.ticker.toUpperCase())), [allMeta]);
   const { metas: globalMetas } = useGlobalUniverse();
-  const scopeMeta = useMemo<ScanName[]>(() => {
+  const liveScopeMeta = useMemo<ScanName[]>(() => {
     if (scope === "basket") {
       const b = baskets.find((x) => x.id === basketId);
       if (!b) return [];
@@ -1164,7 +1178,20 @@ function DislocationScanPanel({
       inWorkbook: !!m.inWorkbook,
     }));
   }, [scope, basketId, baskets, group.members, allMeta, globalMetas]);
+  // Broadest pool for the saved list: the live scope plus the whole group pool,
+  // so names that have since left the basket / filters come back.
+  const pinPool = useMemo<ScanName[]>(() => [
+    ...liveScopeMeta,
+    ...group.pool.map((m) => ({ ticker: m.inWorkbook ? m.ticker : scopeLabel(m), subindustry: m.subindustry, inWorkbook: !!m.inWorkbook })),
+  ], [liveScopeMeta, group.pool]);
+  const scopeMeta = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (m) => m.ticker) : liveScopeMeta),
+    [universePin.exact, universePin.pick, pinPool, liveScopeMeta],
+  );
+  const pinLiveTickers = useMemo(() => liveScopeMeta.map((m) => m.ticker), [liveScopeMeta]);
+  const pinPoolTickers = useMemo(() => pinPool.map((m) => m.ticker), [pinPool]);
   const scopeTickers = useMemo(() => scopeMeta.map((m) => m.ticker), [scopeMeta]);
+  scopeTickersRef.current = scopeTickers;
   const pairCount = (scopeTickers.length * (scopeTickers.length - 1)) / 2;
   // Workers take any name outside the workbook and anything big. The rest stays
   // on the original path, hourly bars included, so those scans can't change.
@@ -1413,15 +1440,35 @@ function DislocationScanPanel({
               ) : (
                 <div className="space-y-0.5 max-h-56 overflow-y-auto">
                   {presets.map((p) => (
-                    <div key={p.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
+                    <div key={p.id} className="flex flex-wrap items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                       <Hinted id={`disloc-preset-apply-${p.name.replace(/\s+/g, "-")}`} hint={corrHint("disloc-preset-apply", { read: `${p.mode} · z≥${p.zTh} · window ${p.window_}` })}><button
                         className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary font-mono"
-                        onClick={() => applyPreset(p)}
+                        onClick={() => (isTemplateUniverse(p.universe) ? setChoosingPreset((c) => (c === p.id ? null : p.id)) : applyPreset(p))}
                         data-testid={`disloc-preset-apply-${p.name.replace(/\s+/g, "-")}`}
                       >
-                        {p.name}
+                        {p.name}{isTemplateUniverse(p.universe) ? <span className="text-muted-foreground"> · {p.universe.tickers.length} names</span> : null}
                       </button></Hinted>
                       <span className="text-[9px] text-muted-foreground/50">{SCAN_MODES.find((m) => m.value === p.mode)?.label ?? p.mode}</span>
+                      {choosingPreset === p.id && isTemplateUniverse(p.universe) && (
+                        <span className="flex items-center gap-1 w-full">
+                          <button
+                            className="h-5 px-1.5 text-[9px] rounded border border-border hover:bg-accent"
+                            onClick={() => applyPreset(p, "live")}
+                            title="Rebuild the scope from the saved basket / filters, picking up names added or removed since."
+                            data-testid="disloc-preset-apply-live"
+                          >
+                            As defined (live)
+                          </button>
+                          <button
+                            className="h-5 px-1.5 text-[9px] rounded border border-border hover:bg-accent"
+                            onClick={() => applyPreset(p, "exact")}
+                            title="Scan exactly the names this preset scanned when saved."
+                            data-testid="disloc-preset-apply-exact"
+                          >
+                            Exact saved list ({p.universe.tickers.length})
+                          </button>
+                        </span>
+                      )}
                       <Hinted id="disloc-preset-delete"><button
                         className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                         onClick={() => deletePreset(p.id)}
@@ -1490,6 +1537,11 @@ function DislocationScanPanel({
       {scope === "universe" && (
         <div className="flex-shrink-0 border-b border-border/40 px-3 py-1.5 bg-card/20" data-testid="disloc-filters">
           <GroupScopeControl scope={group} pairs={mode !== "idio"} />
+        </div>
+      )}
+      {universePin.state && (
+        <div className="flex-shrink-0 border-b border-border/40 px-3 py-1.5">
+          <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="disloc-pin" />
         </div>
       )}
 

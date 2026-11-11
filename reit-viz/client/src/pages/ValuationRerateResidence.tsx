@@ -56,6 +56,8 @@ import { ArrowUp, ArrowDown, ArrowUpDown, Info, LineChart, X, ChevronLeft, Downl
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { HistorySparkline } from "@/components/valuation/HistorySparkline";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import {
   computeReturns, computeReturnDist, computeLevelDist, buildPeerData, scoreOwnHistory,
   SmallMultiplesView, OverlayView, BoxView, PeerView, RegimeStrip, fmtRetPct,
@@ -368,6 +370,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const tickerKey = useMemo(() => tickers.map((t) => t.ticker).sort().join(","), [tickers]);
   const geo = useGeoFilter(tickers, "vrr-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:val-rerate-residence");
+  const universePin = useUniversePin();
 
   const classChoices = useMemo(() => classFilterChoices(tickers, classFilters), [tickers, classFilters]);
   const classNoMatch = useMemo(
@@ -415,7 +418,8 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   });
 
   // Pairs: every name in scope forms the legs (pairs grow as n²).
-  const pairLegs = useMemo(() => {
+  // The universe under the live definition (class / geo / basket / search).
+  const liveLegs = useMemo(() => {
     const q = search.trim().toUpperCase();
     return tickers
       .filter((t) => matchesClassFilters(t, classFilters))
@@ -424,6 +428,13 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
       .filter((t) => !q || t.ticker.includes(q) || t.name.toUpperCase().includes(q))
       .sort((a, b) => a.ticker.localeCompare(b.ticker));
   }, [tickers, classFilters, geo.matchesGeo, basketScope.members, search]);
+  // A template's exact saved list replaces the live definition (lib/universePin).
+  const pairLegs = useMemo(
+    () => (universePin.exact ? universePin.pick(tickers, (t) => t.ticker).sort((a, b) => a.ticker.localeCompare(b.ticker)) : liveLegs),
+    [universePin.exact, universePin.pick, tickers, liveLegs],
+  );
+  const liveLegTickers = useMemo(() => liveLegs.map((t) => t.ticker), [liveLegs]);
+  const poolTickers = useMemo(() => tickers.map((t) => t.ticker), [tickers]);
   const pairMetricKey = metricKeys[0];
   const pairLegKey = useMemo(() => pairLegs.map((t) => t.ticker).join(","), [pairLegs]);
   const pairCount = (pairLegs.length * (pairLegs.length - 1)) / 2;
@@ -646,10 +657,11 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
+    universePin: universePin.serialize(),
   }), [metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
     showLevel, showTails, showRerate, showResidence, view, bins, distBasis, peerGroup,
     groupBy, search, pairMode, pairBasis, customPairs, classFiltersRaw,
-    sortCol, sortMetric, sortDir, detailIndicators, basketScope.basketId, geo.state.nations, geo.state.exchanges, cf.filters]);
+    sortCol, sortMetric, sortDir, detailIndicators, basketScope.basketId, geo.state.nations, geo.state.exchanges, cf.filters, universePin.serialize]);
   const restoreVrr = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
@@ -684,9 +696,10 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
     if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
   }, [setMetricKeys, setPctMove, setLevelMode, setIndMaType, setIndMaPeriod, setIndBasis, setLookbackDays, setBasis,
     setHorizon, setShowLevel, setShowTails, setView, setBins, setDistBasis, setPeerGroup, setShowRerate, setShowResidence, setGroupBy, setPairMode, setPairBasis, setCustomPairs, setClassFilters,
-    setDetailIndicators, basketScope.setBasketId, geo.setNations, geo.setExchanges, cf.setAll]);
+    setDetailIndicators, basketScope.setBasketId, geo.setNations, geo.setExchanges, cf.setAll, universePin.hydrate]);
   useWorkspaceTab("val-rerate", serializeVrr, restoreVrr);
   useAlertApply("page:val-rerate", restoreVrr);
   // Alias entrances (/valuation, /distributions): declared AFTER the workspace
@@ -701,16 +714,19 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   // filters on top; then sort → visible; grouping runs on `visible`.
   const baseRows = useMemo(() => {
     const q = search.trim().toUpperCase();
+    const pinSet = universePin.set;
     let r = pairMode
       ? rows.slice()
       // Pinned pair rows bypass the universe filters (they're explicit picks).
-      : [...customPairRows, ...rows.filter((x) =>
-          matchesClassFilters(x.meta, classFilters)
-          && geo.matchesGeo(x.meta.ticker)
-          && basketScope.inScope(x.meta.ticker))];
-    if (q) r = r.filter((x) => x.meta.ticker.includes(q) || x.meta.name.toUpperCase().includes(q));
+      : [...customPairRows, ...rows.filter((x) => pinSet
+          // A template's exact saved list replaces the live definition.
+          ? pinSet.has(x.meta.ticker.toUpperCase())
+          : matchesClassFilters(x.meta, classFilters)
+            && geo.matchesGeo(x.meta.ticker)
+            && basketScope.inScope(x.meta.ticker))];
+    if (q && !(pinSet && !pairMode)) r = r.filter((x) => x.meta.ticker.includes(q) || x.meta.name.toUpperCase().includes(q));
     return r;
-  }, [rows, customPairRows, search, classFilters, geo.matchesGeo, basketScope.members, pairMode]);
+  }, [rows, customPairRows, search, classFilters, geo.matchesGeo, basketScope.members, pairMode, universePin.set]);
 
   const visible = useMemo(() => {
     const r = cf.apply(baseRows).slice().sort((a, b) => {
@@ -1378,7 +1394,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           className="h-6 px-2 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80">
           Valuation view
         </button>
-        <PagePresets storageKey="reit-viz:vrr:presets" label="Templates" testIdPrefix="vrr-presets" capture={() => serializeVrr()} apply={(c) => restoreVrr(c)} />
+        <PagePresets storageKey="reit-viz:vrr:presets" label="Templates" testIdPrefix="vrr-presets" capture={() => serializeVrr()} apply={(c) => restoreVrr(c)} universe={() => pairLegs.map((t) => t.ticker)} pin={universePin} />
         <button type="button" onClick={exportCsv} data-testid="vrr-export"
           className="h-6 px-2 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80 inline-flex items-center gap-1">
           <Download className="w-3 h-3" /> CSV
@@ -1402,6 +1418,11 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           />
         )}
       </div>
+      {universePin.state && (
+        <div className="px-3 pt-1.5 flex-shrink-0">
+          <UniversePinBanner pin={universePin} liveTickers={liveLegTickers} available={poolTickers} testIdPrefix="vrr-pin" />
+        </div>
+      )}
       {view !== "table" ? (
       <div className="flex-1 overflow-auto flex flex-col min-h-0" data-testid="vrr-dist-view">
         {isLoading && <div className="px-3 py-6 text-center text-muted-foreground text-xs">Computing re-rate + residence across the universe…</div>}

@@ -26,6 +26,8 @@ import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { DATE_PRESETS, getDateRangeFromPreset, dateRangeAsOf } from "@/lib/datePresets";
 import DateInput from "@/components/DateInput";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { SkippedNames } from "@/components/SkippedNames";
 import { Hinted } from "@/components/Hinted";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
@@ -135,10 +137,22 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
   const basketOutside = useBasketOutsiders(basketScope.members, workbook, group.pool);
   const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
   const [search, setSearch] = useState("");
-  const universe = useMemo(
+  const liveUniverse = useMemo(
     () => scopeTargets(group.rowsWithBasket(!!basketScope.members), { inScope: basketScope.inScope, manual: group.manual, search, extras: basketExtras }),
     [group.members, group.rowsWithBasket, group.manual, search, basketScope.inScope, basketScope.members, basketExtras],
   );
+  // A template's exact saved list replaces the live definition (lib/universePin); pool = every row the scope could reach.
+  const universePin = useUniversePin();
+  const poolTargets = useMemo(
+    () => scopeTargets([...group.pool, ...basketOutside, ...(workbook as ScopeRow[])], { inScope: () => true, manual: new Set() }),
+    [group.pool, basketOutside, workbook],
+  );
+  const universe = useMemo(
+    () => (universePin.exact ? universePin.pick(poolTargets, (t) => t.ticker) : liveUniverse),
+    [universePin.exact, universePin.pick, poolTargets, liveUniverse],
+  );
+  const liveUniverseTickers = useMemo(() => liveUniverse.map((t) => t.ticker), [liveUniverse]);
+  const poolTickers = useMemo(() => poolTargets.map((t) => t.ticker), [poolTargets]);
   const combo = usePairComboPicker(workbook, s.scope === "combos", "gap-analysis");
   const nameOf = useMemo(() => new Map(workbook.map((t) => [t.ticker.toUpperCase(), t.name])), [workbook]);
 
@@ -294,7 +308,8 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
   // ── Persistence: workspace + presets ──
   const capture = useCallback(() => ({
     settings: s, view: v, groupScope: group.serialize(), combo: combo.serialize(), basketId: basketScope.basketId, search,
-  }), [s, v, group.serialize, combo.serialize, basketScope.basketId, search]);
+    universePin: universePin.serialize(),
+  }), [s, v, group.serialize, combo.serialize, basketScope.basketId, search, universePin.serialize]);
   const apply = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     if (c.settings && typeof c.settings === "object") setSettings({ ...DEFAULT_SETTINGS, ...c.settings });
@@ -303,7 +318,8 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
     if (c.combo) combo.hydrate(c.combo);
     if (typeof c.basketId === "string") basketScope.setBasketId(c.basketId);
     if (typeof c.search === "string") setSearch(c.search);
-  }, [setSettings, setView, group.hydrate, combo.hydrate, basketScope.setBasketId]);
+    if ("universePin" in c) universePin.hydrate(c.universePin);
+  }, [setSettings, setView, group.hydrate, combo.hydrate, basketScope.setBasketId, universePin.hydrate]);
   useWorkspaceTab("gap-analysis", capture, apply);
 
   const inputCls = "text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground";
@@ -324,7 +340,8 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
             </p>
           </div>
           {tab !== "open" && (
-            <PagePresets storageKey="reit-viz:gap-analysis:presets" capture={capture} apply={apply} testIdPrefix="gapan-presets" />
+            <PagePresets storageKey="reit-viz:gap-analysis:presets" capture={capture} apply={apply} testIdPrefix="gapan-presets"
+              universe={() => (s.scope === "universe" ? universe.map((t) => t.ticker) : [])} pin={universePin} />
           )}
         </div>
 
@@ -481,6 +498,9 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
             )}
           </div>
 
+          {universePin.state && s.scope === "universe" && (
+            <UniversePinBanner pin={universePin} liveTickers={liveUniverseTickers} available={poolTickers} testIdPrefix="gapan-pin" />
+          )}
           {runError && <div className="text-[11px] text-rose-400" data-testid="gapan-error">{runError}</div>}
           {runInfo && !running && (
             <div className="text-[10px] text-muted-foreground" data-testid="gapan-run-info">

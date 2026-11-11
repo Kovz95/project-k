@@ -48,6 +48,8 @@ import {
 } from "@/lib/mtfEngine";
 import { Play, Loader2, Layers, LineChart, ChevronDown, ChevronRight, Flame } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
@@ -176,12 +178,23 @@ export default function MTFSetups() {
   const combo = usePairComboPicker(workbookTickers, scope === "combos", "mtf-setups");
 
   const basketScope = useBasketScope("reit-viz:basket-scope:mtf-setups");
+  const universePin = useUniversePin();
   const basketOutside = useBasketOutsiders(basketScope.members, workbookTickers, group.pool);
   const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
-  const universeTickers = useMemo(() => {
+  // Universe scope under the live definition (group, basket, outsiders).
+  const liveUniverseTickers = useMemo(() => {
     if (scope !== "universe") return [];
     return scopeTargets(group.rowsWithBasket(!!basketScope.members), { inScope: basketScope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase());
   }, [scope, group.members, group.rowsWithBasket, group.manual, basketScope.members, basketScope.inScope, basketExtras]);
+  // Broadest names (whole group pool + basket outsiders): a template's exact saved list picks from these.
+  const universePoolTickers = useMemo(() => {
+    if (scope !== "universe") return [];
+    return scopeTargets(group.pool, { inScope: () => true, manual: new Set<string>(), extras: basketOutside }).map((t) => t.ticker.toUpperCase());
+  }, [scope, group.pool, basketOutside]);
+  const universeTickers = useMemo(
+    () => (universePin.exact ? universePin.pick(universePoolTickers, (t) => t) : liveUniverseTickers),
+    [universePin.exact, universePin.pick, universePoolTickers, liveUniverseTickers],
+  );
 
   const scanTargets = useMemo<ScanTarget[]>(() => {
     switch (scope) {
@@ -536,8 +549,9 @@ export default function MTFSetups() {
       groupScope: group.serialize(),
       combo: combo.serialize(),
       colFilters: cf.filters,
+      universePin: universePin.serialize(),
     }),
-    [ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, group.serialize, combo, cf.filters],
+    [universePin.serialize, ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, group.serialize, combo, cf.filters],
   );
   const hydrate = useCallback((s: any) => {
     if (typeof s?.ticker === "string" && s.ticker) setTicker(s.ticker);
@@ -562,7 +576,8 @@ export default function MTFSetups() {
     else if (s?.classFilters) group.hydrate({ source: "workbook", filters: s.classFilters });
     if (s?.combo) combo.hydrate(s.combo);
     if (s?.colFilters !== undefined) cf.setAll(s.colFilters);
-  }, [combo.hydrate, cf.setAll, group.hydrate]);
+    if (s && typeof s === "object" && "universePin" in s) universePin.hydrate(s.universePin);
+  }, [combo.hydrate, cf.setAll, group.hydrate, universePin.hydrate]);
   useWorkspaceState("mtf-setups", serialize, hydrate);
 
   // ── Saved workspace: same controls + geo/basket scope + table sort (scan
@@ -578,7 +593,8 @@ export default function MTFSetups() {
     sortKey: sort.sortKey,
     sortDir: sort.sortDir,
     asOf,
-  }), [asOf, ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, group.serialize, comboSerialize, cf.filters, basketScope.basketId, sort.sortKey, sort.sortDir]);
+    universePin: universePin.serialize(),
+  }), [universePin.serialize, asOf, ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, group.serialize, comboSerialize, cf.filters, basketScope.basketId, sort.sortKey, sort.sortDir]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     hydrate(s);
@@ -607,6 +623,8 @@ export default function MTFSetups() {
             capture={serialize}
             apply={hydrate}
             testIdPrefix="mtf-presets"
+            universe={() => (scope === "universe" ? universeTickers : null)}
+            pin={universePin}
           />
           <span className="text-[10px] text-muted-foreground">
             Cross-timeframe confluence: which hourly/daily/weekly/monthly condition combos predicted moves, and what's on right now.
@@ -742,6 +760,9 @@ export default function MTFSetups() {
               <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
               <span className="text-[10px] text-muted-foreground font-mono">{universeTickers.length} tickers match</span>
             </div>
+            {universePin.state && (
+              <UniversePinBanner pin={universePin} liveTickers={liveUniverseTickers} available={universePoolTickers} testIdPrefix="mtf-pin" />
+            )}
           </div>
         )}
         {scope === "list" && (

@@ -30,6 +30,8 @@ import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { scanGapsItem, MIN_BARS, type GapRow } from "@/lib/gapFillEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -88,12 +90,25 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
   const group = useGroupScope(universeNarrowed as ScopeRow[], "gapfill");
   // Optional basket scope on top of the group filters (no-op when unset).
   const basketScope = useBasketScope("reit-viz:basket-scope:gap-fill");
+  const universePin = useUniversePin();
   const basketOutside = useBasketOutsiders(basketScope.members, allTickers, group.pool);
   const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
-  const scanPool = useMemo(
+  // Scan targets under the live definition (group, basket, search, outsiders).
+  const liveScanPool = useMemo(
     () => scopeTargets(group.rowsWithBasket(!!basketScope.members), { inScope: basketScope.inScope, manual: group.manual, search, extras: basketExtras }),
     [group.members, group.rowsWithBasket, group.manual, search, basketScope.members, basketExtras],
   );
+  // Broadest targets (whole group pool + basket outsiders): a template's exact saved list picks from these.
+  const fullPool = useMemo(
+    () => scopeTargets(group.pool, { inScope: () => true, manual: new Set<string>(), extras: basketOutside }),
+    [group.pool, basketOutside],
+  );
+  const scanPool = useMemo(
+    () => (universePin.exact ? universePin.pick(fullPool, (t) => t.ticker) : liveScanPool),
+    [universePin.exact, universePin.pick, fullPool, liveScanPool],
+  );
+  const liveScanTickers = useMemo(() => liveScanPool.map((t) => t.ticker), [liveScanPool]);
+  const fullPoolTickers = useMemo(() => fullPool.map((t) => t.ticker), [fullPool]);
 
   // ── Scan config
   const [datePreset, setDatePreset] = useState("1y");
@@ -125,8 +140,9 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
       colFilters: cf.filters,
       rows: sessionRows(results, MAX_SESSION_ROWS),
       skipped,
+      universePin: universePin.serialize(),
     }),
-    [group.serialize, search, datePreset, asOf, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
+    [universePin.serialize, group.serialize, search, datePreset, asOf, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -142,7 +158,8 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
-  }, [cf.setAll, group.hydrate]);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
+  }, [cf.setAll, group.hydrate, universePin.hydrate]);
   useWorkspaceState("gap-fill", serializeState, hydrateState);
 
   // ── Run
@@ -320,6 +337,8 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
             capture={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}
             apply={hydrateState}
             testIdPrefix="gapfill-presets"
+            universe={() => scanPool.map((t) => t.ticker)}
+            pin={universePin}
           />
         </div>
 
@@ -331,6 +350,9 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
           <BasketPriceOnlyNote scope={basketScope} count={basketExtras.length} />
           {(search || basketScope.basketId) && (<span className="text-[10px] text-muted-foreground" data-testid="gapfill-pool-count">{scanPool.length} of {group.members.length} after search and basket</span>)}
         </div>
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveScanTickers} available={fullPoolTickers} testIdPrefix="gapfill-pin" />
+        )}
 
         {/* Scan config */}
         <div className="flex flex-wrap items-end gap-3 border border-border rounded p-2 bg-card/40">

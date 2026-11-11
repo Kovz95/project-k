@@ -61,6 +61,8 @@ import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "
 const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 const LOAD_LANES = 8;
 import { P as PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import {
@@ -696,7 +698,20 @@ export default function HarsiOptimizer() {
     runMode === "pairCombo",
     "harsi-pc"
   );
-  const universeTicks = classFilter.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const universeTicks = pinnedUniverse;
 
   useEffect(() => {
     getTickers().then((tickers) => {
@@ -1297,6 +1312,7 @@ export default function HarsiOptimizer() {
       colFilters: cfResults.filters,
       activeTab,
       decilesCfg,
+      universePin: universePin.serialize(),
     }),
     [
       activeTab,
@@ -1324,6 +1340,7 @@ export default function HarsiOptimizer() {
       pairComboPicker,
       inputSelection,
       cfResults.filters,
+      universePin.serialize,
     ]
   );
 
@@ -1382,8 +1399,9 @@ export default function HarsiOptimizer() {
       if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
       if (state.activeTab === "optimize" || state.activeTab === "evaluate" || state.activeTab === "deciles") setActiveTab(state.activeTab);
       if (state.decilesCfg) setDecilesCfg(normalizeDecilesCfg(state.decilesCfg));
+      if ("universePin" in state) universePin.hydrate(state.universePin);
     },
-    [setFrequency, setInputSelection, cfResults.setAll, setDecilesCfg]
+    [setFrequency, setInputSelection, cfResults.setAll, setDecilesCfg, universePin.hydrate]
   );
 
   // captureInputs / applyInputs for PresetBar (excludes per-run state)
@@ -1685,7 +1703,7 @@ export default function HarsiOptimizer() {
           /></Hinted>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} />
+          <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
         </div>
       </div>
 
@@ -2106,7 +2124,7 @@ export default function HarsiOptimizer() {
               <span className="text-[11px] text-muted-foreground">
                 Heikin Ashi RSI · {SIGNAL_KIND_LABELS[signalKind]}
               </span>
-              <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} />
+              <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
             </div>
 
             {/* Optimize toolbar */}
@@ -2217,6 +2235,11 @@ export default function HarsiOptimizer() {
                     <div className="flex-1">{classFilter.classFilterUI}</div>
                   </div>
                   {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
+                </div>
+              )}
+              {runMode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="harsi-pin" />
                 </div>
               )}
 

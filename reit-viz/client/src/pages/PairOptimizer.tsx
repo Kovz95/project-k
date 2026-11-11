@@ -30,6 +30,8 @@ import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/dataService";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -150,6 +152,19 @@ export default function PairOptimizer() {
     },
     [clfPool, clfSource, clfStart, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, geo.hasActiveGeo, basketScope.members, basketScope.inScope, basketExtras]
   );
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...scanFilteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, scanFilteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : scanFilteredTickers),
+    [universePin.exact, universePin.pick, pinPool, scanFilteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => scanFilteredTickers.map((t: any) => t.ticker), [scanFilteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   // Display label for pair legs: basket legs show the basket's name.
   const dispTicker = useCallback((tk: string) => basketDisplayName(tk, baskets as any[]), [baskets]);
 
@@ -173,7 +188,7 @@ export default function PairOptimizer() {
   ], [dispTicker, returnMode]);
   const cf = useColumnFilters(resultColumns, { persistKey: "pair-opt-results" });
 
-  const effectiveTickers = mode === "scan" ? scanFilteredTickers : filteredTickers;
+  const effectiveTickers = mode === "scan" ? pinnedUniverse : filteredTickers;
   const [availableMetrics, setAvailableMetrics] = useState<string[]>(DEFAULT_METRICS);
   const pairOptCommon = useMemo(() => [{ category: "Common", metrics: availableMetrics.filter((m) => !/\(Default\)$/.test(m)) }], [availableMetrics]);
 
@@ -264,8 +279,9 @@ export default function PairOptimizer() {
       geoNations: [...geo.state.nations],
       geoExchanges: [...geo.state.exchanges],
       basketId: basketScope.basketId,
+      universePin: universePin.serialize(),
     };
-  }, [serializeState, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
+  }, [serializeState, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, universePin.serialize]);
   const restoreWorkspace = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     const { results: _r, expandedPair: _e, ...settings } = state;
@@ -276,14 +292,16 @@ export default function PairOptimizer() {
     if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
     if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
     if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
-  }, [hydrateState, geo.setNations, geo.setExchanges, basketScope.setBasketId]);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
+  }, [hydrateState, geo.setNations, geo.setExchanges, basketScope.setBasketId, universePin.hydrate]);
   useWorkspaceTab("pair-optimizer", serializeWorkspace, restoreWorkspace);
 
-  // Presets capture settings only — not the pair legs, results, or view state.
+  // Presets capture settings + the scan universe definition (class/geo/basket filters),
+  // not the pair legs, results, view state or the page's saved-list pin.
   const captureForPreset = useCallback(() => {
-    const { tickerA: _a, tickerB: _b, results: _r, expandedPair: _e, sortBy: _s, ...rest } = serializeState() as any;
+    const { tickerA: _a, tickerB: _b, results: _r, expandedPair: _e, sortBy: _s, universePin: _p, ...rest } = serializeWorkspace() as any;
     return rest;
-  }, [serializeState]);
+  }, [serializeWorkspace]);
 
   // ── Run pair analysis ──
   const runAnalysis = useCallback(async (
@@ -490,7 +508,7 @@ export default function PairOptimizer() {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <PresetBar kind="pair" captureInputs={captureForPreset} applyInputs={hydrateState} />
+      <PresetBar kind="pair" captureInputs={captureForPreset} applyInputs={restoreWorkspace} universe={() => (mode === "scan" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
       {/* ── Header ── */}
       <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
         <div className="flex items-center gap-4 flex-wrap">
@@ -571,6 +589,11 @@ export default function PairOptimizer() {
                   </>
                 }
               />
+              {mode === "scan" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="pair-opt-pin" />
+                </div>
+              )}
             </div>
           )}
 

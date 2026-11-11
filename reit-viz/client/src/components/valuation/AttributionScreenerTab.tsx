@@ -42,6 +42,8 @@ import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -227,7 +229,14 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
   // ── Scope (shared; owned by pages/ValuationScreener). Snapshots / presets still
   // carry classFilters / search / manual names and restore them into the shared scope.
   const { allTickers, filteredPool, classFilters, setClassFilters, search, setSearch, manualTickers, setManualTickers, geo, basketScope } = scope;
-  const targets = useMemo(() => filteredPool.map((t: TickerMeta) => t.ticker), [filteredPool]);
+  // A template's exact saved list replaces the shared scope, taken from the whole workbook (lib/universePin).
+  const universePin = useUniversePin();
+  const liveTargets = useMemo(() => filteredPool.map((t: TickerMeta) => t.ticker), [filteredPool]);
+  const poolTickers = useMemo(() => allTickers.map((t: TickerMeta) => t.ticker), [allTickers]);
+  const targets = useMemo(
+    () => (universePin.exact ? universePin.pick(poolTickers, (t) => t) : liveTargets),
+    [universePin.exact, universePin.pick, poolTickers, liveTargets],
+  );
   const metaByTicker = useMemo(() => new Map(allTickers.map((t) => [t.ticker, t])), [allTickers]);
 
   // ── Config
@@ -313,7 +322,8 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
     ...configState(),
     screenRows, screenMaxDate,
     study: slimStudy(study), studyParams, studyLabel,
-  }), [configState, screenRows, screenMaxDate, study, studyParams, studyLabel]);
+    universePin: universePin.serialize(),
+  }), [configState, screenRows, screenMaxDate, study, studyParams, studyLabel, universePin.serialize]);
   const hydrateSession = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     hydrateConfig(s);
@@ -322,7 +332,8 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
     if (s.study && typeof s.study === "object" && Array.isArray(s.study.horizons)) setStudy(s.study);
     if (s.studyParams && typeof s.studyParams === "object") setStudyParams(s.studyParams);
     if (typeof s.studyLabel === "string") setStudyLabel(s.studyLabel);
-  }, [hydrateConfig]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [hydrateConfig, universePin.hydrate]);
   useWorkspaceState("attribution-screener", serializeSession, hydrateSession);
 
   const serializeWorkspace = useCallback(() => ({
@@ -330,14 +341,16 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
     basketId: basketScope.basketId,
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
-  }), [configState, basketScope.basketId, geo.state.nations, geo.state.exchanges]);
+    universePin: universePin.serialize(),
+  }), [configState, basketScope.basketId, geo.state.nations, geo.state.exchanges, universePin.serialize]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     hydrateConfig(s);
     if (typeof s.basketId === "string") basketScope.setBasketId(s.basketId);
     if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations.filter((x: any) => typeof x === "string")));
     if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges.filter((x: any) => typeof x === "string")));
-  }, [hydrateConfig, basketScope.setBasketId, geo.setNations, geo.setExchanges]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [hydrateConfig, basketScope.setBasketId, geo.setNations, geo.setExchanges, universePin.hydrate]);
   useWorkspaceTab("attribution-screener", serializeWorkspace, restoreWorkspace);
 
   // ── Load series into the engine
@@ -561,6 +574,8 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
             capture={configState}
             apply={hydrateConfig}
             testIdPrefix="ascr-presets"
+            universe={() => targets}
+            pin={universePin}
           />
           <AlertMeButton
             screenId="attribution-screener"
@@ -570,7 +585,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
             getSpec={() => {
               if (!targets.length) return { error: "No names in scope." };
               // A plain basket scope follows the basket; any narrowing keeps today's names.
-              const live = !!basketScope.basketId && !!basketScope.members && targets.length === basketScope.members.size;
+              const live = !universePin.exact && !!basketScope.basketId && !!basketScope.members && targets.length === basketScope.members.size;
               return {
                 spec: {
                   targets, universe: live ? { kind: "basket", id: basketScope.basketId } : { kind: "list" },
@@ -675,6 +690,9 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
           {computing && <span className="text-sky-300">computing…</span>}
         </div>
         {error && <div className="text-[11px] text-rose-400" data-testid="ascr-error">{error}</div>}
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveTargets} available={poolTickers} testIdPrefix="ascr-pin" />
+        )}
 
         {/* Tabs */}
         <div className="flex rounded border border-border overflow-hidden w-fit">

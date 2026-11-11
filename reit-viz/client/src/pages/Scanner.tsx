@@ -43,6 +43,8 @@ import { forEachBounded, scopeSymbol, sessionRows } from "@/lib/boundedRun";
 import { runScannerPairs } from "@/lib/scannerPairsRun";
 import { runScannerReplay } from "@/lib/scannerReplayRun";
 import { REPLAY_MIN_SINGLES, REPLAY_STEPS } from "@/lib/scannerReplay";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { ScannerReplay, type ReplayRun } from "@/components/ScannerReplay";
 import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 
@@ -490,6 +492,7 @@ export default function Scanner() {
   const [classField, setClassField] = useState("industry");
   const workbookRows = useMemo(() => (allTickers ?? []) as ScopeRow[], [allTickers]);
   const group = useGroupScope(workbookRows, "scanner");
+  const universePin = useUniversePin();
   const [skipped, setSkipped] = useState<SkippedName[]>([]);
   const [scanMode, setScanMode] = useState<ScanMode>("singles");
   const [scanning, setScanning] = useState(false);
@@ -569,7 +572,8 @@ export default function Scanner() {
     universeMode, selectedBasket, classField, groupScope: group.serialize(), scanMode, singleSort, pairSort,
     minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf,
     colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
-  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
+    universePin: universePin.serialize(),
+  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters, universePin.serialize]);
   /** Saved scope, or the single level + value saved before the group scope. */
   const restoreGroup = useCallback((c: any) => {
     if (c?.groupScope) group.hydrate(c.groupScope);
@@ -596,14 +600,15 @@ export default function Scanner() {
     if (REPLAY_STEPS.some((x) => x.bars === c.replayStepPairs)) setReplayStepPairs(c.replayStepPairs);
     if (c.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
     if (c.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
-  }, [singlesCf.setAll, pairsCf.setAll, restoreGroup]);
+    if ("universePin" in c) universePin.hydrate(c.universePin);
+  }, [singlesCf.setAll, pairsCf.setAll, restoreGroup, universePin.hydrate]);
   useWorkspaceTab("scanner", serializeWorkspace, restoreWorkspace);
 
   // A group run needs a choice: without one this would be the whole source.
   const groupPicked = hasScopeFilters(group.selection) || group.manual.size > 0;
 
-  // Active universe
-  const activeTickers = useMemo<string[]>(() => {
+  // Universe under the live definition (workbook / basket / group).
+  const liveTickers = useMemo<string[]>(() => {
     if (!allTickers) return [];
     if (universeMode === "basket") {
       const b = baskets.find(b => b.id === selectedBasket);
@@ -614,6 +619,22 @@ export default function Scanner() {
     }
     return allTickers.map((t: any) => t.ticker);
   }, [allTickers, universeMode, selectedBasket, baskets, groupPicked, group.members]);
+  // Broadest pool: workbook + group source + every basket's names (so names that
+  // have since left a basket / group come back under a template's exact list).
+  const poolTickers = useMemo<string[]>(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const add = (t: string | null | undefined) => { if (t && !seen.has(t.toUpperCase())) { seen.add(t.toUpperCase()); out.push(t); } };
+    for (const t of (allTickers ?? []) as any[]) add(t.ticker);
+    for (const r of group.pool) add(scopeSymbol(r));
+    for (const b of baskets) for (const t of b.tickers) add(t);
+    return out;
+  }, [allTickers, group.pool, baskets]);
+  // Active universe: a template's exact saved list replaces the live definition (lib/universePin).
+  const activeTickers = useMemo<string[]>(
+    () => (universePin.exact ? universePin.pick(poolTickers, (t) => t) : liveTickers),
+    [universePin.exact, universePin.pick, poolTickers, liveTickers],
+  );
 
   const pairCount = scanMode === "singles" ? activeTickers.length : Math.max(0, activeTickers.length * (activeTickers.length - 1) / 2);
 
@@ -632,9 +653,10 @@ export default function Scanner() {
   // Group names with no workbook record load on their own calendar.
   const priceOnly = useMemo(() => {
     const s = new Set<string>();
-    if (universeMode === "classification") for (const r of group.members) if (!r.inWorkbook) s.add(scopeSymbol(r));
+    if (universePin.exact) { for (const r of group.pool) if (!r.inWorkbook) s.add(scopeSymbol(r)); }
+    else if (universeMode === "classification") for (const r of group.members) if (!r.inWorkbook) s.add(scopeSymbol(r));
     return s;
-  }, [universeMode, group.members]);
+  }, [universeMode, group.members, group.pool, universePin.exact]);
 
   async function runScan() {
     if (activeTickers.length < 2 && scanMode === "pairs") { setError("Need at least 2 tickers in the universe to scan pairs."); return; }
@@ -786,6 +808,8 @@ export default function Scanner() {
               if (c?.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
               if (c?.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
             }}
+            universe={() => activeTickers}
+            pin={universePin}
           />
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -822,6 +846,9 @@ export default function Scanner() {
             {activeTickers.length === 0 && <span className="ml-2 text-rose-400">{universeMode === "basket" ? "— pick a basket above" : universeMode === "classification" ? "— pick a group below" : "— workbook is empty"}</span>}
             {scanMode === "pairs" && activeTickers.length === 1 && <span className="ml-2 text-amber-400">— need 2+ tickers for pairs</span>}
           </span>
+          {universePin.state && (
+            <UniversePinBanner pin={universePin} liveTickers={liveTickers} available={poolTickers} testIdPrefix="scanner-pin" className="basis-full" />
+          )}
           <label className="flex items-center gap-1 text-[10px] text-muted-foreground ml-1" title="As of: every close series is cut after this date before the signals and buckets are computed, so the scan ranks what it would have that day (drill-downs and the Pairs hand-off follow). Empty = latest. Nightly alerts can't take it.">
             As of
             <DateInput className="h-6 w-28 text-[11px] px-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="scanner-asof" />
@@ -847,7 +874,7 @@ export default function Scanner() {
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 // A Global group stays live: the alert follows it. Otherwise the names are frozen.
-                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" ? alertUniverseOfScope(group.serialize()) : { kind: "list" } },
+                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" } },
                 summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).${scanMode === "pairs" ? ` Pairs need ${pairRule.minN}+ samples, ${pairRule.minTradeHit}%+ worked and a ${pairRule.minMovePct}%+ move; the strongest ${pairRule.top} are kept.` : ""}`,
               };
             }}

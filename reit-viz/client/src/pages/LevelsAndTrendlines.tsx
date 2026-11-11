@@ -43,7 +43,7 @@ import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { SkippedNames } from "@/components/SkippedNames";
-import { forEachBounded, pairCountOf, pairsOf, scopeTargets, sessionRows } from "@/lib/boundedRun";
+import { forEachBounded, pairCountOf, pairsOf, scopeSymbol, scopeTargets, sessionRows } from "@/lib/boundedRun";
 import { displaySymbolOf } from "@shared/priceSymbol";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -71,6 +71,8 @@ import {
   LineStyle,
 } from "lightweight-charts";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
 import { LEVELS_SIGNALS } from "@/lib/universalHandoff";
 import { pairKeyOf } from "@/lib/seedPane";
@@ -437,6 +439,9 @@ export default function LevelsAndTrendlines() {
     [allTickers, universeTickers],
   );
   const group = useGroupScope(universeWorkbook as ScopeRow[], "cs-universe-filter");
+  // A template's exact saved list (lib/universePin): replaces the universe /
+  // basket run list, or the pair-combo legs. Single and Pair are one name.
+  const universePin = useUniversePin();
 
   const [datePreset, setDatePreset] = useState("3y");
   const [dateRange, setDateRange] = useState(() => getDateRangeFromPreset("3y"));
@@ -665,7 +670,7 @@ export default function LevelsAndTrendlines() {
 
   const pcGeo = useGeoFilter(pcSource === "global" ? universeMetas : allTickers, "cs-paircombo-filter-geo");
 
-  const pcLegs = useMemo(() => {
+  const livePcLegs = useMemo(() => {
     if (source !== "pairCombo") return [];
     const noFilters =
       (pcFilters.economy.size + pcFilters.sector.size + pcFilters.subsector.size + pcFilters.industryGroup.size + pcFilters.industry.size + pcFilters.subindustry.size + pcManualTickers.size + (pcClassSearch.trim().length > 0 ? 1 : 0) === 0) && !pcGeo.hasActiveGeo;
@@ -675,10 +680,15 @@ export default function LevelsAndTrendlines() {
     // Listings, not row ids: the leg names are what the table shows.
     return [...new Set<string>(rows.map((t: any) => (pcSource === "global" ? displaySymbolOf(t) : t.ticker).toUpperCase()))];
   }, [source, allTickers, universeMetas, pcSource, pcFilters, pcClassSearch, pcManualTickers, pcGeo.filterByGeo, pcGeo.hasActiveGeo]);
+  const pinnable = source === "universe" || source === "basket" || source === "pairCombo";
+  const pcLegs = useMemo(
+    () => (source === "pairCombo" && universePin.exact && universePin.tickers ? universePin.tickers.map((t) => t.toUpperCase()) : livePcLegs),
+    [source, universePin.exact, universePin.tickers, livePcLegs],
+  );
 
   const pcPairCount = pairCountOf(pcLegs.length);
 
-  const tickerList = useMemo<TickerMeta[]>(() => {
+  const liveTickerList = useMemo<TickerMeta[]>(() => {
     if (source === "single") {
       const raw = (singleTicker || "").trim();
       // BASKET:<id> composite leg — keep the id's original case.
@@ -712,6 +722,22 @@ export default function LevelsAndTrendlines() {
     }
     return scopeTargets(group.members, { inScope: () => true, manual: group.manual });
   }, [source, basketId, singleTicker, pairTickerA, pairTickerB, getBasket, group.members, group.manual, allTickers, baskets]);
+  // Exact saved list: every saved name runs on price; rows come from the workbook
+  // or the group pool when they hold it (same fallback as basket extras).
+  const tickerList = useMemo<TickerMeta[]>(() => {
+    if (!universePin.exact || !universePin.tickers || (source !== "universe" && source !== "basket")) return liveTickerList;
+    const byUp = new Map<string, TickerMeta>();
+    for (const t of allTickers) byUp.set(t.ticker.toUpperCase(), t);
+    for (const m of group.pool) {
+      const sym = scopeSymbol(m);
+      if (!byUp.has(sym.toUpperCase())) byUp.set(sym.toUpperCase(), { ticker: sym, name: m.name || sym });
+    }
+    return universePin.tickers.map((t) => byUp.get(t.toUpperCase()) ?? { ticker: t.toUpperCase(), name: t.toUpperCase() });
+  }, [universePin.exact, universePin.tickers, source, liveTickerList, allTickers, group.pool]);
+  const liveRunTickers = useMemo(
+    () => (source === "pairCombo" ? livePcLegs : liveTickerList.map((t) => t.ticker)),
+    [source, livePcLegs, liveTickerList],
+  );
   const queuedCount = source === "pairCombo" ? pcPairCount : tickerList.length;
   const iterRunItems = useCallback(function* (): Generator<TickerMeta> {
     if (source !== "pairCombo") { yield* tickerList; return; }
@@ -730,6 +756,8 @@ export default function LevelsAndTrendlines() {
   const levelsOnly = scanHorizontal && !scanMA && !scanFib && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns && !scanMacdSr;
   const macdSrOnly = scanMacdSr && !anyLevelScan && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns;
   const alertUniverse = useMemo<AlertUniverse>(() => {
+    // An exact saved list is a frozen list by definition.
+    if (universePin.exact && pinnable) return { kind: "list" };
     if (source === "basket" && basketId && getBasket(basketId)) return { kind: "basket", id: basketId };
     if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter && group.source === "workbook"
       && group.nations.size === 0 && group.exchanges.size === 0 && group.manual.size === 0 && group.limit == null) {
@@ -747,7 +775,7 @@ export default function LevelsAndTrendlines() {
       return { kind: "pairCombo", filters: serializeClassFilters(pcFilters), search: pcClassSearch, manualTickers: Array.from(pcManualTickers), source: pcSource === "global" ? "global" : "workbook", maxPairs: Number.MAX_SAFE_INTEGER };
     }
     return { kind: "list" };
-  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId, pcGeo.hasActiveGeo, pcLegs.length, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.source, group.nations, group.exchanges, group.manual, group.limit, group.selection, group.filters, group.serialize]);
+  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId, pcGeo.hasActiveGeo, pcLegs.length, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.source, group.nations, group.exchanges, group.manual, group.limit, group.selection, group.filters, group.serialize, universePin.exact, pinnable]);
   const scopeLabel = useMemo(() => {
     if (source === "basket") return getBasket(basketId)?.name ?? "basket";
     if (source === "single") return tickerList[0]?.ticker ?? "name";
@@ -774,6 +802,7 @@ export default function LevelsAndTrendlines() {
         },
         pcClassSearch, pcManualTickersSer: Array.from(pcManualTickers), pcSource,
         groupScope: group.serialize(),
+        universePin: universePin.serialize(),
         datePreset, dateRange, asOfDate, timeframe,
         scanHorizontal, scanMA, scanFib, scanTrendlines,
         scanMacdSr, macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule,
@@ -789,7 +818,7 @@ export default function LevelsAndTrendlines() {
         colFiltersDet: cfDet.filters, colFiltersSr: cfSr.filters, colFiltersTl: cfTl.filters, colFiltersCross: cfCross.filters,
       };
     },
-    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.serialize, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
+    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.serialize, universePin.serialize, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -815,6 +844,7 @@ export default function LevelsAndTrendlines() {
     if (Array.isArray(state.pcManualTickersSer)) setPcManualTickers(new Set(state.pcManualTickersSer));
     if (typeof state.pcSource === "string") setPcSource(state.pcSource);
     if (state.groupScope) group.hydrate(state.groupScope);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
     if (typeof state.datePreset === "string") setDatePreset(state.datePreset);
     if (state.dateRange) setDateRange(state.dateRange);
     if (typeof state.asOfDate === "string") setAsOfDate(state.asOfDate);
@@ -873,7 +903,7 @@ export default function LevelsAndTrendlines() {
     if (state.colFiltersSr !== undefined) cfSr.setAll(state.colFiltersSr);
     if (state.colFiltersTl !== undefined) cfTl.setAll(state.colFiltersTl);
     if (state.colFiltersCross !== undefined) cfCross.setAll(state.colFiltersCross);
-  }, [cfDet.setAll, cfSr.setAll, cfTl.setAll, cfCross.setAll, group.hydrate]);
+  }, [cfDet.setAll, cfSr.setAll, cfTl.setAll, cfCross.setAll, group.hydrate, universePin.hydrate]);
 
   useWorkspaceState("levels-trendlines", serializeState, hydrateState);
 
@@ -1292,7 +1322,8 @@ export default function LevelsAndTrendlines() {
           <div className="ml-auto flex items-center gap-2">
             <BacktestInUniversalButton signalIds={LEVELS_SIGNALS} from="Levels & Trendlines" testId="levels-backtest-universal"
               title="Backtest the breakout events in the Universal Hit-Rate screener: key trendline and support/resistance breaks (the same lines as this page and Charts' Main lines), chart-pattern, Donchian and channel breakouts — detected walk-forward, no lookahead" />
-            <PagePresets storageKey="reit-viz:levels:presets" capture={serializeWorkspace} apply={restoreWorkspace} testIdPrefix="levels-presets" />
+            <PagePresets storageKey="reit-viz:levels:presets" capture={serializeWorkspace} apply={restoreWorkspace} testIdPrefix="levels-presets"
+              universe={() => (source === "pairCombo" ? pcLegs : source === "universe" || source === "basket" ? tickerList.map((t) => t.ticker) : [])} pin={universePin} />
             <GridProminenceToggle />
             <Hinted id="levels-watch-trendlines"><button
               type="button"
@@ -1368,6 +1399,10 @@ export default function LevelsAndTrendlines() {
             )}
           </div>
         </div>
+
+        {universePin.state && pinnable && (
+          <UniversePinBanner pin={universePin} liveTickers={liveRunTickers} testIdPrefix="levels-pin" />
+        )}
 
         {/* Methods + per-method config */}
         <div className="border border-border rounded p-2 bg-card/40 space-y-2">

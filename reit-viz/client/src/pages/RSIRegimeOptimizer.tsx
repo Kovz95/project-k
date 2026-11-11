@@ -55,6 +55,8 @@ import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -257,7 +259,20 @@ export default function RSIRegimeOptimizer() {
     "rsiregime-clf"
   );
   const pairComboPicker = usePairComboPicker(allTickers, runMode === "pairCombo", "rsi-pc");
-  const universeTicks = classFilter.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const universeTicks = pinnedUniverse;
   const { frequency, setFrequency, frequencyUI } = useFrequency("rsiregime", "daily", running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
     runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
@@ -782,6 +797,7 @@ export default function RSIRegimeOptimizer() {
       pairCombo: pairComboPicker.serialize(),
       inputSelection,
       colFilters: cfResults.filters,
+      universePin: universePin.serialize(),
     }),
     [
       selectedTicker,
@@ -802,6 +818,7 @@ export default function RSIRegimeOptimizer() {
       pairComboPicker,
       inputSelection,
       cfResults.filters,
+      universePin.serialize,
     ]
   );
 
@@ -848,8 +865,9 @@ export default function RSIRegimeOptimizer() {
         if (sel) setInputSelection(sel);
       }
       if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
+      if ("universePin" in state) universePin.hydrate(state.universePin);
     },
-    [setFrequency, setInputSelection, cfResults.setAll]
+    [setFrequency, setInputSelection, cfResults.setAll, universePin.hydrate]
   );
 
   useWorkspaceTab("rsi-regime-optimizer", getWorkspaceState, restoreWorkspaceState);
@@ -1382,7 +1400,7 @@ export default function RSIRegimeOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="rsi-regime" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} />
+          <PresetBar kind="rsi-regime" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
 
           {/* Optimize toolbar */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
@@ -1542,6 +1560,11 @@ export default function RSIRegimeOptimizer() {
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
                   {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
+                </div>
+              )}
+              {runMode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="rsiregime-pin" />
                 </div>
               )}
 

@@ -43,6 +43,8 @@ import { HORIZONS, ALL_CROSS_KINDS, median, atlScanItem, atlColumns, pct100, typ
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -145,6 +147,7 @@ export default function AutoTrendlineBacktest() {
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState<"daily" | "weekly" | "monthly">("daily");
   const pairCombo = usePairComboPicker(allTickers, scopeMode === "pairCombo", "atl-paircombo");
+  const universePin = useUniversePin();
   const [minSignals, setMinSignals] = useState(5);
   const [minBars, setMinBars] = useState(252);
   const [enabledKinds, setEnabledKinds] = useState<Set<CrossKind>>(
@@ -196,7 +199,8 @@ export default function AutoTrendlineBacktest() {
     liveMaxBars,
     inputSelection,
     colFilters: cf.filters,
-  }), [n, sweepMode, nList, scopeMode, singleTicker, pairTickerA, pairTickerB, basketTickers, pairCombo, timeframe, minSignals, minBars, enabledKinds, primaryHorizon, sortKey, sortDir, liveOnly, liveMaxBars, inputSelection, cf.filters]);
+    universePin: universePin.serialize(),
+  }), [n, sweepMode, nList, scopeMode, singleTicker, pairTickerA, pairTickerB, basketTickers, pairCombo, timeframe, minSignals, minBars, enabledKinds, primaryHorizon, sortKey, sortDir, liveOnly, liveMaxBars, inputSelection, cf.filters, universePin.serialize]);
 
   const hydrateState = useCallback((state: any) => {
     try {
@@ -231,8 +235,9 @@ export default function AutoTrendlineBacktest() {
         if (sel) setInputSelection(sel);
       }
       if (state?.colFilters !== undefined) cf.setAll(state.colFilters);
+      if (state && "universePin" in state) universePin.hydrate(state.universePin);
     } catch {}
-  }, [pairCombo, setInputSelection, cf.setAll]);
+  }, [pairCombo, setInputSelection, cf.setAll, universePin.hydrate]);
 
   useWorkspaceState("auto-trendline-backtest", serializeState, hydrateState);
   // Saved workspaces: same settings snapshot (run rows stay in localStorage).
@@ -245,11 +250,24 @@ export default function AutoTrendlineBacktest() {
     [universeTickers, allTickers],
   );
   const classFilter = useOptimizerClassFilter(universeBase, scopeMode === "universe", "atl-clf");
+  // Universe-scope pool for a template's exact saved list: the whole workbook plus
+  // the group's current (Global) hits. Saved names outside it show as unavailable.
+  const universePool = useMemo<TickerMeta[]>(() => {
+    const seen = new Set(allTickers.map((t) => t.ticker.toUpperCase()));
+    const extra = (classFilter.filteredTickers as TickerMeta[]).filter((t) => !seen.has(t.ticker.toUpperCase()));
+    return extra.length ? [...allTickers, ...extra] : allTickers;
+  }, [allTickers, classFilter.filteredTickers]);
+  const universeRows = useMemo<TickerMeta[]>(
+    () => (universePin.exact ? universePin.pick(universePool, (t) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, universePool, classFilter.filteredTickers],
+  );
+  const liveUniverseTickers = useMemo(() => (classFilter.filteredTickers as TickerMeta[]).map((t) => t.ticker), [classFilter.filteredTickers]);
+  const universePoolTickers = useMemo(() => universePool.map((t) => t.ticker), [universePool]);
   const priceOnly = useMemo(() => {
     const s = new Set<string>();
-    for (const t of classFilter.filteredTickers) if (t.priceOnly) s.add(t.ticker);
+    for (const t of universeRows as any[]) if (t.priceOnly) s.add(t.ticker);
     return s;
-  }, [classFilter.filteredTickers]);
+  }, [universeRows]);
 
   // ── Derived ticker list ──
   const tickerList = useMemo<TickerMeta[]>(() => {
@@ -285,8 +303,8 @@ export default function AutoTrendlineBacktest() {
         .filter(Boolean)
         .map((t) => allTickers.find((u) => u.ticker === t) || { ticker: t, name: t });
     }
-    return classFilter.filteredTickers;
-  }, [scopeMode, singleTicker, pairTickerA, pairTickerB, pairCombo.pairs, basketTickers, classFilter.filteredTickers, allTickers, baskets]);
+    return universeRows;
+  }, [scopeMode, singleTicker, pairTickerA, pairTickerB, pairCombo.pairs, basketTickers, universeRows, allTickers, baskets]);
 
   const nValues = useMemo(
     () => (sweepMode ? parseNList(nList) : [n]),
@@ -575,7 +593,8 @@ export default function AutoTrendlineBacktest() {
                 {sweepMode ? ` × ${nValues.length} n` : ""})
               </Button>
             )}
-            <PagePresets storageKey="reit-viz:auto-trendline:presets" capture={serializeState} apply={hydrateState} testIdPrefix="atl-presets" />
+            <PagePresets storageKey="reit-viz:auto-trendline:presets" capture={serializeState} apply={hydrateState} testIdPrefix="atl-presets"
+              universe={() => (scopeMode === "universe" ? universeRows.map((t) => t.ticker) : [])} pin={universePin} />
             {!running && (
               <AlertMeButton
                 screenId="auto-trendline"
@@ -952,6 +971,12 @@ export default function AutoTrendlineBacktest() {
           <div className="mt-2 flex flex-col gap-1">
             {classFilter.universeSourceUI}
             {classFilter.classFilterUI}
+          </div>
+        )}
+
+        {scopeMode === "universe" && universePin.state && (
+          <div className="mt-2">
+            <UniversePinBanner pin={universePin} liveTickers={liveUniverseTickers} available={universePoolTickers} testIdPrefix="atl-pin" />
           </div>
         )}
 

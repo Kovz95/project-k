@@ -44,6 +44,8 @@ import { hintText } from "@/lib/hints/types";
 import DateInput from "@/components/DateInput";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import {
@@ -226,6 +228,7 @@ export default function ComboOptimizer() {
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [runMode, setRunMode] = useState<"single" | "universe" | "pair" | "pairCombo" | "basket">("single");
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
   const [basketMode, setBasketMode] = useState<"stocks" | "combined">("stocks");
   const { baskets } = useBaskets();
@@ -304,12 +307,13 @@ export default function ComboOptimizer() {
       frequency,
       inputSelection,
       colFilters: { results: cfResults.filters, screen: cfScreen.filters },
+      universePin: universePin.serialize(),
     };
     return full;
   }, [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, horizon,
       direction, maxFilters, targetReturn, minSignals, minLift, minHold, topN, view, evalDirection,
       evalTriggerKey, evalFilterKeys, results, expandedTicker, evalResult, frequency, inputSelection,
-      cfResults.filters, cfScreen.filters]);
+      cfResults.filters, cfScreen.filters, universePin.serialize]);
 
   // captureInputsForPreset: strip ephemeral state before saving preset
   const captureInputsForPreset = useCallback(() => {
@@ -374,6 +378,7 @@ export default function ComboOptimizer() {
       if (state.colFilters.results !== undefined) cfResults.setAll(state.colFilters.results);
       if (state.colFilters.screen !== undefined) cfScreen.setAll(state.colFilters.screen);
     }
+    if ("universePin" in state) universePin.hydrate(state.universePin);
   }
 
   useWorkspaceTab("combo-optimizer", captureInputs, applyInputs);
@@ -391,7 +396,19 @@ export default function ComboOptimizer() {
   const pairCombo   = usePairComboPicker(filteredAllTickers.map((t: any) => t.ticker), runMode === "pairCombo", "combo-pc");
   pairComboPickerRef.current = pairCombo;
 
-  const visibleTickers = classFilter.filteredTickers;
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(tickers.map((t: any) => t.ticker));
+    return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [tickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const visibleTickers = pinnedUniverse;
 
   // Load tickers on mount
   useEffect(() => {
@@ -1111,7 +1128,7 @@ export default function ComboOptimizer() {
       {/* ── OPTIMIZE VIEW ──────────────────────────────────────────────────── */}
       {view === "optimize" ? (
         <>
-          <PresetBar kind="combo" captureInputs={captureInputsForPreset} applyInputs={applyInputs} />
+          <PresetBar kind="combo" captureInputs={captureInputsForPreset} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
 
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
@@ -1181,6 +1198,11 @@ export default function ComboOptimizer() {
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
                   {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
+                </div>
+              )}
+              {runMode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="combo-pin" />
                 </div>
               )}
 

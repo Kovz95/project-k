@@ -36,6 +36,8 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
@@ -463,9 +465,19 @@ export default function MaSlope() {
 
   const basketOutside = useBasketOutsiders(scope.members, workbook, group.pool);
   const basketExtras = useMemo(() => inSelection(basketOutside, group.selection), [basketOutside, group.selection]);
-  const universe = useMemo(
+  const liveUniverse = useMemo(
     () => scopeTargets(group.rowsWithBasket(!!scope.members), { inScope: scope.inScope, manual: group.manual, extras: basketExtras }).map((t) => t.ticker.toUpperCase()),
     [group.members, group.rowsWithBasket, group.manual, scope.inScope, scope.members, basketExtras],
+  );
+  // A template's exact saved list replaces the live definition (lib/universePin); pool = every row the scope could reach.
+  const universePin = useUniversePin();
+  const poolTickers = useMemo(
+    () => scopeTargets([...group.pool, ...basketOutside, ...(workbook as ScopeRow[])], { inScope: () => true, manual: new Set() }).map((t) => t.ticker.toUpperCase()),
+    [group.pool, basketOutside, workbook],
+  );
+  const universe = useMemo(
+    () => (universePin.exact ? universePin.pick(poolTickers, (t) => t) : liveUniverse),
+    [universePin.exact, universePin.pick, poolTickers, liveUniverse],
   );
 
   const targets = useMemo<string[]>(() => {
@@ -544,7 +556,7 @@ export default function MaSlope() {
       ? { kind: "fixed", params: { ...det, maType: settings.fixedType, period: settings.fixedPeriod } }
       : { kind: "auto", types: settings.autoTypes, periods: settings.autoPeriods, baseParams: det };
     const narrowed = group.source === "global" || hasScopeFilters(group.selection) || group.manual.size > 0 || group.limit != null;
-    const live = scanScope === "universe" && !!scope.basketId && !narrowed;
+    const live = scanScope === "universe" && !!scope.basketId && !narrowed && !universePin.exact;
     return {
       spec: {
         targets, universe: live ? { kind: "basket", id: scope.basketId } : { kind: "list" },
@@ -930,8 +942,9 @@ export default function MaSlope() {
     scanSortDir: sort.sortDir,
     ddSide,
     ddSelectedKey,
+    universePin: universePin.serialize(),
   }), [settings, primaryH, tab, ddTicker, combo.serialize, group.serialize, scope.basketId,
-    cfScan.filters, cfConfigs.filters, cfEvents.filters, freshOnly, sort.sortKey, sort.sortDir, ddSide, ddSelectedKey]);
+    cfScan.filters, cfConfigs.filters, cfEvents.filters, freshOnly, sort.sortKey, sort.sortDir, ddSide, ddSelectedKey, universePin.serialize]);
   const restoreWorkspace = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     if (c.settings && typeof c.settings === "object") {
@@ -959,10 +972,11 @@ export default function MaSlope() {
     if (typeof c.scanSortKey === "string" && (c.scanSortDir === "asc" || c.scanSortDir === "desc")) sort.setSort(c.scanSortKey, c.scanSortDir);
     if (c.ddSide === "up" || c.ddSide === "down" || c.ddSide === "curvUp" || c.ddSide === "curvDown") setDdSide(c.ddSide);
     if (c.ddSelectedKey === null || typeof c.ddSelectedKey === "string") setDdSelectedKey(c.ddSelectedKey);
+    if ("universePin" in c) universePin.hydrate(c.universePin);
     // Deferred so it lands after the freq-change effect resets primaryH to the
     // frequency default (same as the Templates apply). No auto-run here.
     setTimeout(() => { if (Number.isFinite(c.primaryH)) setPrimaryH(c.primaryH); }, 0);
-  }, [combo.hydrate, restoreGroup, scope.setBasketId, setDdTicker, cfScan.setAll, cfConfigs.setAll, cfEvents.setAll, sort.setSort]);
+  }, [combo.hydrate, restoreGroup, scope.setBasketId, setDdTicker, cfScan.setAll, cfConfigs.setAll, cfEvents.setAll, sort.setSort, universePin.hydrate]);
   useWorkspaceTab("ma-slope", serializeWorkspace, restoreWorkspace);
 
   const eventRowsAll = useMemo(() => (selectedStudy ? [...selectedStudy.events].reverse() : []), [selectedStudy]);
@@ -996,6 +1010,8 @@ export default function MaSlope() {
             label="Templates"
             testIdPrefix="ma-slope-presets"
             capture={captureTemplate}
+            universe={() => (scanScope === "universe" ? universe : [])}
+            pin={universePin}
             apply={(c) => {
               if (c?.settings && typeof c.settings === "object") {
                 const def = defaultSettings();
@@ -1232,6 +1248,9 @@ export default function MaSlope() {
         {tab === "scan" && scanScope === "universe" && (
           <div className="flex flex-col gap-1 text-[11px]" data-testid="ma-slope-universe-filters">
             <GroupScopeControl scope={group} dailySessions={false} />
+            {universePin.state && (
+              <UniversePinBanner pin={universePin} liveTickers={liveUniverse} available={poolTickers} testIdPrefix="ma-slope-pin" />
+            )}
             {universe.length !== group.members.length && (
               <span className="text-[10px] text-muted-foreground font-mono">{universe.length} of {group.members.length} in the basket</span>
             )}

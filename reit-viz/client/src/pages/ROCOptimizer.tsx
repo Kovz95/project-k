@@ -12,6 +12,8 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { BasketPicker } from "@/components/BasketPicker";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import DateInput from "@/components/DateInput";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
@@ -544,7 +546,20 @@ export default function ROCOptimizer() {
     mode === "pairCombo",
     "roc-pc"
   );
-  const classFilteredTickers = classFilterState.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(tickers.map((t: any) => t.ticker));
+    return [...tickers, ...classFilterState.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [tickers, classFilterState.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilterState.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilterState.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilterState.filteredTickers.map((t: any) => t.ticker), [classFilterState.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const classFilteredTickers = pinnedUniverse;
   const { frequency, setFrequency, frequencyUI } = useFrequency("roc", "daily", running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
     mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
@@ -1357,6 +1372,7 @@ export default function ROCOptimizer() {
       colFiltersMain: cfMain.filters,
       colFiltersGridLong: cfGridLong.filters,
       colFiltersGridShort: cfGridShort.filters,
+      universePin: universePin.serialize(),
     }),
     [
       selectedTicker,
@@ -1394,6 +1410,7 @@ export default function ROCOptimizer() {
       cfMain.filters,
       cfGridLong.filters,
       cfGridShort.filters,
+      universePin.serialize,
     ]
   );
 
@@ -1465,8 +1482,9 @@ export default function ROCOptimizer() {
       if (data.colFiltersMain !== undefined) cfMain.setAll(data.colFiltersMain);
       if (data.colFiltersGridLong !== undefined) cfGridLong.setAll(data.colFiltersGridLong);
       if (data.colFiltersGridShort !== undefined) cfGridShort.setAll(data.colFiltersGridShort);
+      if ("universePin" in data) universePin.hydrate(data.universePin);
     },
-    [pairComboState, cfMain.setAll, cfGridLong.setAll, cfGridShort.setAll]
+    [pairComboState, cfMain.setAll, cfGridLong.setAll, cfGridShort.setAll, universePin.hydrate]
   );
 
   useWorkspaceTab("roc-optimizer", captureInputs, applyInputs);
@@ -2042,7 +2060,7 @@ export default function ROCOptimizer() {
       ) : (
         <>
           {/* PresetBar */}
-          <PresetBar kind="roc" captureInputs={captureInputsForPreset} applyInputs={applyInputsFromPreset} />
+          <PresetBar kind="roc" captureInputs={captureInputsForPreset} applyInputs={applyInputsFromPreset} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
 
           {/* Optimize controls */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
@@ -2322,6 +2340,11 @@ export default function ROCOptimizer() {
                   {classFilterState.universeSourceUI}
                   {classFilterState.classFilterUI}
                   {classFilterState.runNote({ running, results: gridRunRef.current ? gridResults : results, stopped: cancelRef.current, input: inputSelection })}
+                </div>
+              )}
+              {mode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="roc-pin" />
                 </div>
               )}
 

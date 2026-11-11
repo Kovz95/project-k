@@ -50,6 +50,8 @@ import {
   Card, CardContent, CardHeader, CardTitle
 } from "@/components/ui/card";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { ChevronRight, ChevronDown, Play, Download, Plus, Minus, Activity } from "lucide-react";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import {
@@ -723,7 +725,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   // Global group for the cross-section. The picker lists stay on the workbook.
   const group = useGroupScope(filteredTickers as any[], "study");
   const { hydrate: hydrateGroup } = group;
-  const crossTickers = useMemo<RunConfig["tickers"]>(() => {
+  const liveCrossTickers = useMemo<RunConfig["tickers"]>(() => {
     if (group.source !== "global") {
       const wb = filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name }));
       return [...wb, ...basketOutsiders(basketScope.members, allTickers as any[]).map((t) => ({ ticker: t, name: t, priceOnly: true }))];
@@ -735,6 +737,26 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     }
     return out;
   }, [group.source, group.members, filteredTickers, basketScope.members, allTickers]);
+  // A template's exact saved list replaces the live cross-section (lib/universePin).
+  // Pool = every workbook name + basket outsiders + the global group's whole pool.
+  const universePin = useUniversePin();
+  const crossPool = useMemo<RunConfig["tickers"]>(() => {
+    const out: RunConfig["tickers"] = (allTickers as any[]).map((t) => ({ ticker: t.ticker, name: t.name }));
+    for (const t of basketOutsiders(basketScope.members, allTickers as any[])) out.push({ ticker: t, name: t, priceOnly: true });
+    if (group.source === "global") {
+      for (const m of group.pool) {
+        const sym = basketSymbolOf(m);
+        if (sym) out.push({ ticker: sym, name: m.name ?? "", priceOnly: !m.inWorkbook });
+      }
+    }
+    return out;
+  }, [allTickers, basketScope.members, group.source, group.pool]);
+  const crossTickers = useMemo<RunConfig["tickers"]>(
+    () => (universePin.exact ? universePin.pick(crossPool, (t) => t.ticker) : liveCrossTickers),
+    [universePin.exact, universePin.pick, crossPool, liveCrossTickers],
+  );
+  const liveCrossSyms = useMemo(() => liveCrossTickers.map((t) => t.ticker), [liveCrossTickers]);
+  const crossPoolSyms = useMemo(() => crossPool.map((t) => t.ticker), [crossPool]);
   const [groupLoad, setGroupLoad] = useState<{ total: number; loaded: number; missing: string[]; skippedWhy: string | null; stopped?: boolean } | null>(null);
   // Groups belong to the cross-section, so a hand-off must land there.
   useEffect(() => { if (group.source === "global") setMode("cross"); }, [group.source]);
@@ -1115,8 +1137,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     colFiltersPairsEvents: cfPairsEvents.filters,
     colFiltersCrossEvents: cfCrossEvents.filters,
     colFiltersCross: cfCross.filters,
+    universePin: universePin.serialize(),
   }), [mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents, pairSet.state,
-    basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters, group.serialize]);
+    basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters, group.serialize, universePin.serialize]);
   const { setBasketId: setStudyBasketId } = basketScope;
   const restoreStudy = useCallback((s: any) => {
     if (!s) return;
@@ -1146,7 +1169,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     if (s.colFiltersPairsEvents !== undefined) cfPairsEvents.setAll(s.colFiltersPairsEvents);
     if (s.colFiltersCrossEvents !== undefined) cfCrossEvents.setAll(s.colFiltersCrossEvents);
     if (s.colFiltersCross !== undefined) cfCross.setAll(s.colFiltersCross);
-  }, [preset, setStudyBasketId, hydratePairSet, cfSingleEvents.setAll, cfPairsEvents.setAll, cfCrossEvents.setAll, cfCross.setAll]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [preset, setStudyBasketId, hydratePairSet, cfSingleEvents.setAll, cfPairsEvents.setAll, cfCrossEvents.setAll, cfCross.setAll, universePin.hydrate]);
   useWorkspaceTab("event-lab:study", serializeStudy, restoreStudy);
   const filteredCrossResults = useMemo(() => (crossResults ? cfCross.apply(crossResults) : null), [crossResults, cfCross.apply]);
 
@@ -1307,6 +1331,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                 if (typeof c?.basketId === "string") setStudyBasketId(c.basketId);
                 if (c?.groupScope) hydrateGroup(c.groupScope);
               }}
+              universe={() => (mode === "cross" ? crossTickers.map((t) => t.ticker) : [])}
+              pin={universePin}
             />
           </CardTitle>
         </CardHeader>
@@ -1457,6 +1483,10 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               )}
             </div>
           </div>
+
+          {universePin.state && mode === "cross" && (
+            <UniversePinBanner pin={universePin} liveTickers={liveCrossSyms} available={crossPoolSyms} testIdPrefix="study-pin" />
+          )}
 
           {/* Conditions builder */}
           <div className="flex flex-col gap-2">

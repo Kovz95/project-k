@@ -74,6 +74,8 @@ import { useAlertApply } from "@/lib/alerts";
 import { UNIVERSAL_SIGNALS_HANDOFF, type UniversalSignalsHandoff } from "@/lib/universalHandoff";
 import { UHS_HINTS } from "@/lib/hints/universalScreener";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { useUniversePin, isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type PinMode } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 
 type UniverseMode = "all" | "classification" | "basket" | "global";
 
@@ -110,6 +112,8 @@ interface SavedScreen {
   geoExchanges: string[];
   /** Results-table column filters (lib/columnFilters); absent on older saves. */
   colFilters?: ColumnFilterState;
+  /** Exact tickers the screen ran on when saved (lib/universePin); absent on older saves. */
+  universe?: TemplateUniverse;
 }
 
 // Results-table column filters — keys match the SortHeader/sort accessor keys.
@@ -286,7 +290,8 @@ export default function UniversalScreener() {
   );
 
   const blankGlobal = universeMode === "global" && globalStart === "blank" && !globalDimVal;
-  const universeTickers = useMemo(() => {
+  const universePin = useUniversePin(); // saved screen's exact ticker list (lib/universePin)
+  const liveUniverseTickers = useMemo(() => {
     if (!clfActive) return blankGlobal ? [] : baseUniverseTickers;
     const metaBy = new Map<string, any>();
     for (const m of workbookTickers) metaBy.set(String(m.ticker).toUpperCase(), m);
@@ -299,6 +304,15 @@ export default function UniversalScreener() {
     const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool), { blank: blankGlobal, geoActive: geo.hasActiveGeo }));
     return filtered.map((m: any) => m.ticker);
   }, [baseUniverseTickers, clfActive, blankGlobal, geo.hasActiveGeo, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  // Exact mode runs the saved list as-is; live mode keeps the definition above.
+  const universeTickers = universePin.tickers ?? liveUniverseTickers;
+  const pinAvailable = useMemo(() => {
+    const out = new Set<string>();
+    for (const t of workbookTickers) out.add(String(t.ticker));
+    for (const m of globalMetas as any[]) out.add(String(m.ticker));
+    for (const m of globalPool) out.add(String(m.ticker));
+    return [...out];
+  }, [workbookTickers, globalMetas, globalPool]);
   const scopeRows = useMemo<ListingRow[]>(() => {
     if (universeMode !== "global") return [];
     const by = new Map(globalPool.map((m) => [m.ticker, m] as const));
@@ -428,14 +442,17 @@ export default function UniversalScreener() {
       geoNations: Array.from(geo.state.nations),
       geoExchanges: Array.from(geo.state.exchanges),
       colFilters: cf.filters,
+      universe: makeTemplateUniverse(universeTickers),
     };
     const next = [...savedScreens.filter((s) => s.name !== name), snap];
     setSavedScreens(next);
     persistSavedScreens(next);
     setScreenName("");
-  }, [screenName, savedScreens, settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  }, [screenName, savedScreens, settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, universeTickers]);
 
-  const applyScreen = useCallback((s: SavedScreen) => {
+  const [choosingScreen, setChoosingScreen] = useState<string | null>(null);
+  // mode: how to use the saved list; omitted (command-palette hand-off) = live, kept for the diff banner.
+  const applyScreen = useCallback((s: SavedScreen, mode?: PinMode) => {
     setSettings(migrateBarModeKnobs({ ...DEFAULT_SWEEP_SETTINGS, ...s.settings }));
     setUniverseMode(s.universeMode);
     setClassifyDim(visibleClassKey(s.classifyDim));
@@ -450,8 +467,11 @@ export default function UniversalScreener() {
     geo.setNations(new Set(Array.isArray(s.geoNations) ? s.geoNations : []));
     geo.setExchanges(new Set(Array.isArray(s.geoExchanges) ? s.geoExchanges : []));
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+    if (isTemplateUniverse(s.universe)) universePin.use(s.name, s.universe, mode ?? "live");
+    else universePin.clear();
+    setChoosingScreen(null);
     setScreensOpen(false);
-  }, [geo, cf.setAll]);
+  }, [geo, cf.setAll, universePin.use, universePin.clear]);
 
   const deleteScreen = useCallback((id: string) => {
     setSavedScreens((prev) => {
@@ -748,7 +768,8 @@ export default function UniversalScreener() {
     view,
     sortKey: sort.sortKey,
     sortDir: sort.sortDir,
-  }), [settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, view, sort.sortKey, sort.sortDir]);
+    universePin: universePin.serialize(),
+  }), [settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, view, sort.sortKey, sort.sortDir, universePin.serialize]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     if (s.view === "firing" || s.view === "library") setView(s.view);
@@ -771,7 +792,8 @@ export default function UniversalScreener() {
     if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
     if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
-  }, [sort.setSort, geo.setNations, geo.setExchanges, cf.setAll]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [sort.setSort, geo.setNations, geo.setExchanges, cf.setAll, universePin.hydrate]);
   useWorkspaceTab("universal-screener", serializeWorkspace, restoreWorkspace);
   // Runs after the mount-time restore above: the skip only ever applies to it.
   useEffect(() => { skipScreenRestoreOnce.current = false; }, []);
@@ -937,6 +959,10 @@ export default function UniversalScreener() {
           testIdPrefix="uhs-clf"
           tickerPoolOverride={universeMode === "global" ? globalPool : undefined}
         />
+
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveUniverseTickers} available={pinAvailable} testIdPrefix="uhs-pin" />
+        )}
 
         {universeMode === "global" && (
           <div className="space-y-0.5" data-testid="uhs-global-notes">
@@ -1193,15 +1219,37 @@ export default function UniversalScreener() {
                 ) : (
                   <div className="space-y-0.5 max-h-56 overflow-y-auto">
                     {savedScreens.map((s) => (
-                      <div key={s.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
+                      <div key={s.id} className="flex flex-wrap items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                         <Hinted id="uhs-screen-apply" className="flex-1 min-w-0" span hint={{ ...UHS_HINTS["uhs-screen-apply"], read: `${s.universeMode} · ${s.settings?.mode ?? ""} · ${(s.settings?.families ?? []).join("/")}` }}><button
                           type="button"
                           className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary font-mono"
-                          onClick={() => applyScreen(s)}
+                          onClick={() => (isTemplateUniverse(s.universe) ? setChoosingScreen((c) => (c === s.id ? null : s.id)) : applyScreen(s))}
                           data-testid={`uhs-screen-apply-${s.name.replace(/\s+/g, "-")}`}
                         >
-                          {s.name}
+                          {s.name}{isTemplateUniverse(s.universe) ? <span className="text-muted-foreground"> · {s.universe.tickers.length} names</span> : null}
                         </button></Hinted>
+                        {choosingScreen === s.id && isTemplateUniverse(s.universe) && (
+                          <span className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              className="h-5 px-1.5 text-[9px] rounded border border-border hover:bg-accent"
+                              onClick={() => applyScreen(s, "live")}
+                              title="Rebuild the universe from the saved scope / filters, picking up names added or removed since."
+                              data-testid="uhs-screen-apply-live"
+                            >
+                              As defined (live)
+                            </button>
+                            <button
+                              type="button"
+                              className="h-5 px-1.5 text-[9px] rounded border border-border hover:bg-accent"
+                              onClick={() => applyScreen(s, "exact")}
+                              title="Run on exactly the tickers this screen ran on when saved."
+                              data-testid="uhs-screen-apply-exact"
+                            >
+                              Exact saved list ({s.universe.tickers.length})
+                            </button>
+                          </span>
+                        )}
                         <Hinted id="uhs-screen-delete"><button
                           type="button"
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"

@@ -42,6 +42,8 @@ import {
   type ScreenerConfig, type ScreenerHit, type PatternItemSource,
 } from "@/lib/patternScreenEngine";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import DateInput from "@/components/DateInput";
 import { cutLoadedItemAsOf } from "@/lib/patternScreenEngine";
@@ -186,12 +188,14 @@ export default function PatternScreener() {
   const clfPool = useMemo(() => (clfSource === "global" ? globalMetas : (allTickers as any[])), [clfSource, globalMetas, allTickers]);
   const geo = useGeoFilter(clfPool, "ps-clf-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:pattern-screener");
+  const universePin = useUniversePin();
   const basketOutside = useBasketOutsiders(basketScope.members, allTickers, clfPool);
   const basketExtras = useMemo(
     () => geo.filterByGeo(applyClassFilters(basketOutside as any[], clfFilters, clfSearch, new Set())),
     [basketOutside, clfFilters, clfSearch, geo.filterByGeo]
   );
-  const universeFilteredTickers = useMemo(
+  // Universe scope under the live definition (filters, geo, basket, outsiders).
+  const liveUniverseTickers = useMemo(
     () => [
       ...geo.filterByGeo(applyClassFilters(clfPool, clfFilters, clfSearch, clfManualTickers, { blank: clfSource === "global" && clfStart === "blank" && !basketScope.members, geoActive: geo.hasActiveGeo }))
         .filter((t: any) => basketScope.inScope(t.ticker) || (!!t.fdsTicker && basketScope.inScope(t.fdsTicker))),
@@ -199,6 +203,14 @@ export default function PatternScreener() {
     ],
     [clfPool, clfSource, clfStart, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, geo.hasActiveGeo, basketScope.members, basketScope.inScope, basketExtras]
   );
+  // Broadest rows before narrowing: a template's exact saved list picks from these (lib/universePin).
+  const universePool = useMemo(() => [...clfPool, ...(basketOutside as any[])], [clfPool, basketOutside]);
+  const universeFilteredTickers = useMemo(
+    () => (universePin.exact ? universePin.pick(universePool, (t: any) => t.ticker) : liveUniverseTickers),
+    [universePin.exact, universePin.pick, universePool, liveUniverseTickers],
+  );
+  const liveUniverseTickerList = useMemo(() => liveUniverseTickers.map((t: any) => t.ticker as string), [liveUniverseTickers]);
+  const universePoolTickers = useMemo(() => universePool.map((t: any) => t.ticker as string), [universePool]);
 
   // Restored from localStorage on mount; persisted whole (every ScreenerHit
   // field, geom included — the Charts hand-off seeds from it) once per run.
@@ -394,7 +406,8 @@ export default function PatternScreener() {
     sortColumn, sortDir,
     asOf,
     colFilters: cf.filters,
-  }), [scope, displayMode, config, asOf, singleTicker, pairTickerA, pairTickerB, selectedBasketId, pairComboHook.serialize, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, sortColumn, sortDir, cf.filters]);
+    universePin: universePin.serialize(),
+  }), [universePin.serialize, scope, displayMode, config, asOf, singleTicker, pairTickerA, pairTickerB, selectedBasketId, pairComboHook.serialize, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, sortColumn, sortDir, cf.filters]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     if (["single", "universe", "pair", "pairCombo", "basket"].includes(s.scope)) setScope(s.scope);
@@ -415,7 +428,8 @@ export default function PatternScreener() {
     if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
     if (typeof s.asOf === "string") setAsOf(s.asOf);
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
-  }, [pairComboHook.hydrate, geo.setNations, geo.setExchanges, basketScope.setBasketId, cf.setAll]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [pairComboHook.hydrate, geo.setNations, geo.setExchanges, basketScope.setBasketId, cf.setAll, universePin.hydrate]);
   useWorkspaceTab("pattern-screener", serializeWorkspace, restoreWorkspace);
 
   const sortedHits = useMemo(() => {
@@ -540,13 +554,27 @@ export default function PatternScreener() {
             title="Backtest chart-pattern breakouts in the Universal Hit-Rate screener. Universal uses a different pattern detector from this page's (18 patterns, walk-forward), so the patterns it finds will differ" />
           <PagePresets
             storageKey="reit-viz:pattern-screener:presets"
-            capture={() => ({ ...config, colFilters: cf.filters })}
+            capture={() => {
+              // Detector config (flat, as older templates) + how the universe was defined.
+              const ws = serializeWorkspace() as any;
+              const scopeDef = {
+                scope: ws.scope, singleTicker: ws.singleTicker, pairTickerA: ws.pairTickerA, pairTickerB: ws.pairTickerB,
+                selectedBasketId: ws.selectedBasketId, pairCombo: ws.pairCombo, clfFilters: ws.clfFilters, clfSearch: ws.clfSearch,
+                clfManualTickers: ws.clfManualTickers, geoNations: ws.geoNations, geoExchanges: ws.geoExchanges, basketScopeId: ws.basketScopeId,
+              };
+              return { ...config, colFilters: cf.filters, scopeDef };
+            }}
             apply={(cfg) => {
-              const { colFilters, ...rest } = (cfg ?? {}) as any;
+              const { colFilters, scopeDef, ...rest } = (cfg ?? {}) as any;
               setConfig((prev) => ({ ...prev, ...rest }));
               if (colFilters !== undefined) cf.setAll(colFilters);
+              // Older templates have no scopeDef: leave the current universe alone.
+              if (scopeDef && typeof scopeDef === "object") restoreWorkspace(scopeDef);
             }}
             testIdPrefix="pattern-presets"
+            // Saved list = the Universe scope's names; applying it exact switches to that scope.
+            universe={() => (scope === "universe" ? universeFilteredTickers.map((t: any) => t.ticker) : null)}
+            pin={{ ...universePin, use: (n, u, m) => { universePin.use(n, u, m); if (m === "exact") setScope("universe"); } }}
           />
           <AlertMeButton
             screenId="pattern-screener"
@@ -642,6 +670,9 @@ export default function PatternScreener() {
                 <div className="text-[11px] text-muted-foreground">
                   {universeFilteredTickers.length} tickers selected
                 </div>
+                {universePin.state && (
+                  <UniversePinBanner pin={universePin} liveTickers={liveUniverseTickerList} available={universePoolTickers} testIdPrefix="pattern-pin" />
+                )}
               </div>
             )}
             {scope === "pair" && (

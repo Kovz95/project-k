@@ -35,6 +35,8 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { usePersistedState } from "@/lib/persistedState";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
@@ -208,6 +210,7 @@ export default function LiquidityCapacity() {
   );
   const geo = useGeoFilter(basePool, "liqcap-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:liquidity-capacity");
+  const universePin = useUniversePin();
   const filteredPool = useMemo(
     () => geo.filterByGeo(applyClassFilters(basePool, classFilters, search, manualTickers, { blank: isGlobal && scopeStart === "blank" && !basketScope.members, geoActive: geo.hasActiveGeo }))
       // A basket may hold row ids or listings, so a global row matches on either.
@@ -223,16 +226,33 @@ export default function LiquidityCapacity() {
     () => geo.filterByGeo(applyClassFilters(basketOutside as any[], classFilters, search, new Set())).map(toListingRow),
     [basketOutside, classFilters, search, geo.filterByGeo],
   );
-  const poolMeta = useMemo(() => {
+  const offUniverseRow = (up: string) => ({ ticker: up, name: up, economy: "", sector: "(off-universe)", subsector: "", industryGroup: "", industry: "", subindustry: "", metrics: [] } as any);
+  const livePoolMeta = useMemo(() => {
     const byTicker = new Map([...filteredPool, ...basketExtras].map((t: any) => [String(t.ticker).toUpperCase(), t]));
     for (const m of manualTickers) {
       const up = m.toUpperCase();
       if (!byTicker.has(up)) {
-        byTicker.set(up, { ticker: up, name: up, economy: "", sector: "(off-universe)", subsector: "", industryGroup: "", industry: "", subindustry: "", metrics: [] } as any);
+        byTicker.set(up, offUniverseRow(up));
       }
     }
     return Array.from(byTicker.values());
   }, [filteredPool, basketExtras, manualTickers]);
+  // Broadest pool (source rows + basket outsiders + typed off-universe names) for
+  // a template's exact saved list (lib/universePin).
+  const allPoolMeta = useMemo(() => {
+    const byTicker = new Map([...basePool, ...basketOutside.map(toListingRow)].map((t: any) => [String(t.ticker).toUpperCase(), t]));
+    for (const m of manualTickers) {
+      const up = m.toUpperCase();
+      if (!byTicker.has(up)) byTicker.set(up, offUniverseRow(up));
+    }
+    return Array.from(byTicker.values());
+  }, [basePool, basketOutside, manualTickers]);
+  const poolMeta = useMemo(
+    () => (universePin.exact ? universePin.pick(allPoolMeta, (t: any) => t.ticker) : livePoolMeta),
+    [universePin.exact, universePin.pick, allPoolMeta, livePoolMeta],
+  );
+  const liveTickers = useMemo(() => livePoolMeta.map((t: any) => String(t.ticker)), [livePoolMeta]);
+  const poolTickers = useMemo(() => allPoolMeta.map((t: any) => String(t.ticker)), [allPoolMeta]);
 
   // ── Config (sticky across visits)
   const [storedCfg, setStoredCfg] = usePersistedState<CapacityConfig>(
@@ -290,8 +310,8 @@ export default function LiquidityCapacity() {
 
   // ── Workspace + presets participation (config only; rows recompute live)
   const serializeState = useCallback(
-    () => ({ cfg, groupBy, source, scopeStart, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], colFilters: cf.filters, pairsColFilters: cfPairs.filters }),
-    [cfg, groupBy, source, scopeStart, classFilters, search, manualTickers, cf.filters, cfPairs.filters],
+    () => ({ cfg, groupBy, source, scopeStart, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], colFilters: cf.filters, pairsColFilters: cfPairs.filters, universePin: universePin.serialize() }),
+    [cfg, groupBy, source, scopeStart, classFilters, search, manualTickers, cf.filters, cfPairs.filters, universePin.serialize],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -305,7 +325,8 @@ export default function LiquidityCapacity() {
     if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers.filter((t: any) => typeof t === "string")));
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     if (state.pairsColFilters !== undefined) cfPairs.setAll(state.pairsColFilters);
-  }, [setStoredCfg, setGroupBy, setSource, cf.setAll, cfPairs.setAll]);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
+  }, [setStoredCfg, setGroupBy, setSource, cf.setAll, cfPairs.setAll, universePin.hydrate]);
   useWorkspaceState("liquidity-capacity", serializeState, hydrateState);
 
   // ── ADV load (server-cached; auto-fires as the pool changes). In global mode
@@ -712,21 +733,18 @@ export default function LiquidityCapacity() {
           </div>
           <PagePresets
             storageKey="reit-viz:liquidity-capacity:presets"
-            capture={() => ({ cfg, groupBy, source, scopeStart, pageView, pairCfg, colFilters: cf.filters, pairsColFilters: cfPairs.filters })}
-            apply={(s: any) => {
-              if (s?.cfg) setStoredCfg(sanitizeConfig(s.cfg));
-              if (s?.colFilters !== undefined) cf.setAll(s.colFilters);
-              if (s?.pairsColFilters !== undefined) cfPairs.setAll(s.pairsColFilters);
-              if (s?.groupBy) setGroupBy(s.groupBy);
-              if (s?.source === "workbook" || s?.source === "global") setSource(s.source);
-              const presetStart = restoredScopeStart(s);
-              if (presetStart) setScopeStart(presetStart);
-              if (s?.pageView === "names" || s?.pageView === "pairs") setPageView(s.pageView);
-              if (s?.pairCfg) setStoredPairCfg(sanitizePairCfg(s.pairCfg));
-            }}
+            // The workspace snapshot = settings + the universe definition (class filters, search,
+            // typed names, basket, geo); PagePresets strips the page's universePin from it.
+            capture={serializeWorkspace}
+            apply={(s: any) => { if (s && typeof s === "object") restoreWorkspace(s); }}
             testIdPrefix="liqcap-presets"
+            universe={() => poolMeta.map((t: any) => String(t.ticker))}
+            pin={universePin}
           />
         </div>
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveTickers} available={poolTickers} testIdPrefix="liqcap-pin" />
+        )}
 
         {/* Universe source + scoping filters */}
         <div className="flex items-center gap-1.5 flex-wrap">

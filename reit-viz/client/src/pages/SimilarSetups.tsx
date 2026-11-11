@@ -40,6 +40,8 @@ import type { Basket } from "@/lib/baskets";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1438,6 +1440,7 @@ export default function SimilarSetups() {
     [workbookTickers]
   );
   const pairComboCtx = usePairComboPicker(tickerList, mode === "pairCombo", "ss-pc");
+  const universePin = useUniversePin();
 
   // Keep pairCombo anchor in sync
   React.useEffect(() => {
@@ -1481,8 +1484,8 @@ export default function SimilarSetups() {
   const geoPool = classSource === "global" ? globalPool : workbookTickers;
   const geo = useGeoFilter(geoPool as any[], "ss-class-geo");
 
-  // Industry ticker list
-  const industryRows = React.useMemo<ListingRow[]>(() => {
+  // Industry ticker list under the live definition (source, class filters, search, typed names, geo).
+  const liveIndustryRows = React.useMemo<ListingRow[]>(() => {
     if (mode !== "industry") return [];
     const hasFilters =
       classFilters.economy.size +
@@ -1504,7 +1507,15 @@ export default function SimilarSetups() {
       )
     );
   }, [mode, workbookTickers, globalPool, classSource, classFilters, industrySearch, manualTickers, geo.filterByGeo]);
+  // A template's exact saved list replaces the live definition (lib/universePin), taken from the source's whole pool.
+  const industryPool = (classSource === "global" ? globalPool : workbookTickers) as ListingRow[];
+  const industryRows = React.useMemo<ListingRow[]>(
+    () => (mode === "industry" && universePin.exact ? universePin.pick(industryPool, (r) => r.ticker) : liveIndustryRows),
+    [mode, universePin.exact, universePin.pick, industryPool, liveIndustryRows],
+  );
   const industryTickers = React.useMemo(() => industryRows.map((r) => r.ticker), [industryRows]);
+  const liveIndustryTickers = React.useMemo(() => liveIndustryRows.map((r) => r.ticker), [liveIndustryRows]);
+  const industryPoolTickers = React.useMemo(() => industryPool.map((r) => r.ticker), [industryPool]);
 
   const industryLabel = React.useMemo(() => {
     if (mode !== "industry") return "";
@@ -1939,7 +1950,8 @@ export default function SimilarSetups() {
     pairCombo: pairComboSerialize(),
     colFilters: { matches: matchCf.filters, perTicker: perTickerCf.filters, consensus: consensusCf.filters },
     perTickerSort, matchSort,
-  }), [mode, singleTicker, typedPair, pairA, pairB, basketSymbol, classSource, industrySearch, classFilters, manualTickers, geo.state.nations, geo.state.exchanges, nNeighbors, exclusion, lookbackBars, enabledFeatures, algo, dtwWindow, kernelH, regimeK, consensusMode, consensusPresets, perTickerMode, pairComboSerialize, matchCf.filters, perTickerCf.filters, consensusCf.filters, perTickerSort, matchSort]);
+    universePin: universePin.serialize(),
+  }), [mode, singleTicker, typedPair, pairA, pairB, basketSymbol, classSource, industrySearch, classFilters, manualTickers, geo.state.nations, geo.state.exchanges, nNeighbors, exclusion, lookbackBars, enabledFeatures, algo, dtwWindow, kernelH, regimeK, consensusMode, consensusPresets, perTickerMode, pairComboSerialize, matchCf.filters, perTickerCf.filters, consensusCf.filters, perTickerSort, matchSort, universePin.serialize]);
   const restoreWorkspace = React.useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     const skipSubject = tickerHandoffAtMount.current;
@@ -1992,7 +2004,8 @@ export default function SimilarSetups() {
     const okSort = (s: any) => s && typeof s.key === "string" && (s.dir === "asc" || s.dir === "desc");
     if (okSort(c.perTickerSort)) setPerTickerSort({ key: c.perTickerSort.key, dir: c.perTickerSort.dir });
     if (okSort(c.matchSort)) setMatchSort({ key: c.matchSort.key, dir: c.matchSort.dir });
-  }, [geo.setNations, geo.setExchanges, pairComboHydrate, matchCf.setAll, perTickerCf.setAll, consensusCf.setAll]);
+    if ("universePin" in c) universePin.hydrate(c.universePin);
+  }, [geo.setNations, geo.setExchanges, pairComboHydrate, matchCf.setAll, perTickerCf.setAll, consensusCf.setAll, universePin.hydrate]);
   useWorkspaceTab("similar-setups", serializeWorkspace, restoreWorkspace);
   // Runs after the mount-time restore above: the hand-off skip only applies to it.
   React.useEffect(() => { tickerHandoffAtMount.current = false; }, []);
@@ -2119,6 +2132,8 @@ export default function SimilarSetups() {
               if (c.colFilters.consensus) consensusCf.setAll(c.colFilters.consensus);
             }
           }}
+          universe={() => (mode === "industry" ? industryTickers : [])}
+          pin={universePin}
         />
         {!consensusMode && mainResult && (
           <span className="text-[10px] font-mono text-muted-foreground">
@@ -2254,6 +2269,9 @@ export default function SimilarSetups() {
               onSourceChange={setClassSource}
               extraFilters={geo.geoFilterUI}
             />
+            {universePin.state && (
+              <UniversePinBanner pin={universePin} liveTickers={liveIndustryTickers} available={industryPoolTickers} testIdPrefix="similar-pin" />
+            )}
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-mono text-muted-foreground">
                 {industryTickers.length === 0

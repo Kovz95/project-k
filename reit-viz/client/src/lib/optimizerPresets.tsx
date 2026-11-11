@@ -43,6 +43,8 @@ const STORE_KEYS: string[] = [
   "pair",
 ];
 
+import type { TemplateUniverse } from "@/lib/universePin";
+
 export interface Preset {
   id: string;
   optimizer: string;
@@ -52,6 +54,8 @@ export interface Preset {
   updatedAt: number;
   /** Data mode it was saved in (absent = before data modes = Bloomberg). */
   dataMode?: string;
+  /** Exact tickers the page was running on at save (lib/universePin). */
+  universe?: TemplateUniverse;
 }
 
 export type PresetStore = Record<string, Preset[]>;
@@ -63,7 +67,7 @@ export const EMPTY_STORE: PresetStore = Object.fromEntries(
 
 export interface UseOptimizerPresetsReturn {
   presets: Preset[];
-  addPreset: (name: string, inputs: Record<string, unknown>) => Preset;
+  addPreset: (name: string, inputs: Record<string, unknown>, universe?: TemplateUniverse) => Preset;
   updatePreset: (id: string, patch: Partial<Pick<Preset, "name" | "inputs">>) => void;
   deletePreset: (id: string) => void;
   getPreset: (id: string) => Preset | undefined;
@@ -71,7 +75,7 @@ export interface UseOptimizerPresetsReturn {
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
-function createPreset(optimizer: string, name: string, inputs: Record<string, unknown>): Preset {
+function createPreset(optimizer: string, name: string, inputs: Record<string, unknown>, universe?: TemplateUniverse): Preset {
   const now = Date.now();
   return {
     id:
@@ -84,6 +88,7 @@ function createPreset(optimizer: string, name: string, inputs: Record<string, un
     createdAt: now,
     updatedAt: now,
     dataMode: BOOT_DATA_MODE,
+    ...(universe ? { universe } : {}),
   };
 }
 
@@ -165,7 +170,7 @@ if (typeof window !== "undefined") void hydrateFromServer();
 
 interface OptimizerPresetsContextValue {
   store: PresetStore;
-  addPreset: (kind: string, name: string, inputs: Record<string, unknown>) => Preset;
+  addPreset: (kind: string, name: string, inputs: Record<string, unknown>, universe?: TemplateUniverse) => Preset;
   updatePreset: (id: string, patch: Partial<Pick<Preset, "name" | "inputs">>) => void;
   deletePreset: (id: string) => void;
   getPreset: (id: string) => Preset | undefined;
@@ -173,7 +178,7 @@ interface OptimizerPresetsContextValue {
 
 const OptimizerPresetsContext = createContext<OptimizerPresetsContextValue>({
   store: EMPTY_STORE,
-  addPreset: (kind, name, inputs) => createPreset(kind, name, inputs),
+  addPreset: (kind, name, inputs, universe) => createPreset(kind, name, inputs, universe),
   updatePreset: () => {},
   deletePreset: () => {},
   getPreset: () => undefined,
@@ -217,9 +222,9 @@ export function OptimizerPresetsProvider({ children }: { children: ReactNode }) 
   );
 
   const addPreset = useCallback(
-    (kind: string, name: string, inputs: Record<string, unknown>): Preset => {
+    (kind: string, name: string, inputs: Record<string, unknown>, universe?: TemplateUniverse): Preset => {
       const deduped = uniqueName(kind, name.trim());
-      const preset = createPreset(kind, deduped, inputs);
+      const preset = createPreset(kind, deduped, inputs, universe);
       setStore((prev) => {
         const kindPresets = [...(prev[kind] ?? []), preset].sort((a, b) =>
           a.name.localeCompare(b.name)
@@ -304,7 +309,7 @@ export function useOptimizerPresets(kind: string): UseOptimizerPresetsReturn {
   const presets = ctx.store[kind] ?? [];
 
   const addPreset = useCallback(
-    (name: string, inputs: Record<string, unknown>): Preset => ctx.addPreset(kind, name, inputs),
+    (name: string, inputs: Record<string, unknown>, universe?: TemplateUniverse): Preset => ctx.addPreset(kind, name, inputs, universe),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ctx, kind]
   );

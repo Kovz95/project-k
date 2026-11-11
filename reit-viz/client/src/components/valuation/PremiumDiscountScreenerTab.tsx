@@ -46,6 +46,8 @@ const PDS_VAL_COMMON = [{ category: "Common", metrics: VALUATION_METRICS.map((m)
 const PDS_GROWTH_COMMON = [{ category: "Common", metrics: GROWTH_METRICS.map((m) => m.id) }];
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 
 function verdictScore(verdict: string): number {
   if (verdict === "Attractive") return 2;
@@ -77,6 +79,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
   // ── Scope (shared; owned by pages/ValuationScreener)
   const { allTickers, filteredPool, classFilters, setClassFilters, search: classSearch, setSearch: setClassSearch, manualTickers, setManualTickers, geo } = scope;
   const loading = !scope.loaded;
+  const universePin = useUniversePin();
   const [peerDimension, setPeerDimension] = useState("subindustry");
   const [valuationMetricSel, setValuationMetricSel] = useState(valuationMetric);
   const [growthMetricSel, setGrowthMetricSel] = useState(growthMetric);
@@ -119,7 +122,8 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
-  }), [peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, searchText, sortState, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+    universePin: universePin.serialize(),
+  }), [peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, searchText, sortState, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, universePin.serialize]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     if (typeof s.peerDimension === "string") setPeerDimension(s.peerDimension);
@@ -135,7 +139,8 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
     if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
     if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
-  }, [geo.setNations, geo.setExchanges, cf.setAll]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [geo.setNations, geo.setExchanges, cf.setAll, universePin.hydrate]);
   useWorkspaceTab("pd-screener", serializeWorkspace, restoreWorkspace);
 
   useEffect(() => {
@@ -154,8 +159,14 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
   );
 
 
-  // The screen runs on the shared scope (basket scope included).
-  const universeTickers = useMemo(() => filteredPool.map((t: any) => t.ticker as string), [filteredPool]);
+  // The screen runs on the shared scope (basket scope included), or on a template's
+  // exact saved list taken from the whole workbook (lib/universePin).
+  const liveTickers = useMemo(() => filteredPool.map((t: any) => t.ticker as string), [filteredPool]);
+  const poolTickers = useMemo(() => allTickers.map((t: any) => t.ticker as string), [allTickers]);
+  const universeTickers = useMemo(
+    () => (universePin.exact ? universePin.pick(poolTickers, (t) => t) : liveTickers),
+    [universePin.exact, universePin.pick, poolTickers, liveTickers],
+  );
 
 
   async function runScreen() {
@@ -275,6 +286,8 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
               if (cfg?.colFilters !== undefined) cf.setAll(cfg.colFilters);
             }}
             testIdPrefix="pdscreener-presets"
+            universe={() => universeTickers}
+            pin={universePin}
           />
           <div className="h-5 w-px bg-border" />
           <span className="text-muted-foreground">Valuation</span>
@@ -377,6 +390,11 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
           )}
           {errorMsg && <span className="text-rose-400">{errorMsg}</span>}
         </div>
+        {universePin.state && (
+          <div className="px-3 pb-2">
+            <UniversePinBanner pin={universePin} liveTickers={liveTickers} available={poolTickers} testIdPrefix="pdscreener-pin" />
+          </div>
+        )}
         {results.length > 0 && (
           <div className="px-3 pb-2 flex items-center gap-2 flex-wrap text-[11px] border-t border-border/50 pt-2">
             <span className="text-muted-foreground">Verdict</span>

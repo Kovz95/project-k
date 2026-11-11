@@ -44,6 +44,8 @@ import DateInput from "@/components/DateInput";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { Button } from "@/components/ui/button";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -330,7 +332,20 @@ export default function ZScoreOptimizer() {
     [allTickers, universeSet]
   );
   const classFilter = useOptimizerClassFilter(tickers, mode === "universe", "zs-clf");
-  const filteredTickers = classFilter.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const filteredTickers = pinnedUniverse;
   // Price-only names have no multiples, so Global starts on close. Back in
   // Workbook the metric this replaced returns.
   const autoMetricRef = useRef<string | null>(null);
@@ -984,7 +999,8 @@ export default function ZScoreOptimizer() {
     colFiltersResults: cfResults.filters,
     colFiltersHeatmap: cfHeatmap.filters,
     colFiltersWindows: cfWindows.filters,
-  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker, cfScreen.filters, cfResults.filters, cfHeatmap.filters, cfWindows.filters]);
+    universePin: universePin.serialize(),
+  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker, cfScreen.filters, cfResults.filters, cfHeatmap.filters, cfWindows.filters, universePin.serialize]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -1014,7 +1030,8 @@ export default function ZScoreOptimizer() {
     if (saved.colFiltersResults !== undefined) cfResults.setAll(saved.colFiltersResults);
     if (saved.colFiltersHeatmap !== undefined) cfHeatmap.setAll(saved.colFiltersHeatmap);
     if (saved.colFiltersWindows !== undefined) cfWindows.setAll(saved.colFiltersWindows);
-  }, [setFrequency, setResults, setBasketMode, pairComboPicker, cfScreen.setAll, cfResults.setAll, cfHeatmap.setAll, cfWindows.setAll]);
+    if ("universePin" in saved) universePin.hydrate(saved.universePin);
+  }, [setFrequency, setResults, setBasketMode, pairComboPicker, cfScreen.setAll, cfResults.setAll, cfHeatmap.setAll, cfWindows.setAll, universePin.hydrate]);
 
   useWorkspaceTab("z-optimizer", serializeState, hydrateState);
 
@@ -1325,7 +1342,7 @@ export default function ZScoreOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="zscore" captureInputs={captureForPreset} applyInputs={hydrateState} />
+          <PresetBar kind="zscore" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
               <div>
@@ -1433,6 +1450,11 @@ export default function ZScoreOptimizer() {
                     </div>
                   )}
                   {classFilter.runNote({ running, results, stopped: abortRef.current, metric: selectedMetric === "close" ? undefined : selectedMetric })}
+                </div>
+              )}
+              {mode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="zs-pin" />
                 </div>
               )}
               {mode === "single" && (

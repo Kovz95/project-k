@@ -14,6 +14,8 @@ import { useLocation } from "wouter";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { filterTickersByClassification } from "@/lib/classificationFilters";
@@ -51,6 +53,7 @@ export function PairsCointegrationScreener() {
   const [, navigateTo] = useLocation();
   const workspaceState = useWorkspaceTab as any;
   const { metas } = useGlobalUniverse();
+  const universePin = useUniversePin();
 
   const [model, setModel] = useState<"ols" | "ratio">("ols");
   const [scope, setScope] = useState<"universe" | "pairCombo">("universe");
@@ -109,8 +112,9 @@ export function PairsCointegrationScreener() {
     stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir,
     colFilters: cf.filters,
     asOf,
+    universePin: universePin.serialize(),
     allResults: resultsForSave,
-  }), [model, scope, source, asOf, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
+  }), [universePin.serialize, model, scope, source, asOf, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state) return;
@@ -146,7 +150,8 @@ export function PairsCointegrationScreener() {
     if (state.sortDir) setSortDir(state.sortDir);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     if (Array.isArray(state.allResults)) setAllResults(state.allResults);
-  }, [cf.setAll]);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
+  }, [cf.setAll, universePin.hydrate]);
 
   const universeSignatureVal = universeSignature as any;
   (useWorkspaceTab as any)("pair-screener", getWorkspaceState, restoreWorkspaceState, { universeSig: universeSignatureVal, resultFields: ["allResults"] });
@@ -166,11 +171,23 @@ export function PairsCointegrationScreener() {
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-screener");
   // A selected basket's names outside the workbook run too, price-only.
   const basketOutside = useBasketOutsiders(basketScope.members, allTickers as any[], (source === "global" ? metas : filteredTickersList) as any[]);
-  const tickerList = useMemo(() => {
+  // Leg set under the live definition (universe / pair-combo filters, basket, outsiders).
+  const liveTickerList = useMemo(() => {
     const base: string[] = scope === "pairCombo" || source === "global" ? pairComboTickers : filteredTickersList.map((t: any) => t.ticker);
     const kept = base.filter((t) => basketScope.inScope(t));
     return [...new Set([...kept, ...basketOutside.map((m) => scopeLabel(m).toUpperCase())])];
   }, [scope, source, pairComboTickers, filteredTickersList, basketOutside, basketScope.members, basketScope.inScope]);
+  // Broadest leg pool (workbook names, the global listings on Global, basket outsiders):
+  // a template's exact saved list picks its legs from these (lib/universePin).
+  const legPool = useMemo(() => [...new Set<string>([
+    ...(allTickers as any[]).map((t: any) => String(t.ticker).toUpperCase()),
+    ...(source === "global" ? (metas as any[]).map((m: any) => scopeLabel(m).toUpperCase()) : []),
+    ...basketOutside.map((m) => scopeLabel(m).toUpperCase()),
+  ])], [allTickers, source, metas, basketOutside]);
+  const tickerList = useMemo(
+    () => (universePin.exact ? universePin.pick(legPool, (t) => t) : liveTickerList),
+    [universePin.exact, universePin.pick, legPool, liveTickerList],
+  );
 
   const totalPairs = useMemo(() => {
     const n = tickerList.length;
@@ -297,6 +314,8 @@ export function PairsCointegrationScreener() {
           testIdPrefix="pairscreener-presets"
           capture={() => { const { allResults: _r, ...cfg } = getWorkspaceState() as any; return cfg; }}
           apply={restoreWorkspaceState}
+          universe={() => tickerList}
+          pin={universePin}
         />
 
         <TooltipProvider delayDuration={200}>
@@ -411,6 +430,12 @@ export function PairsCointegrationScreener() {
               : <>{pairComboTickers.length} legs → <span className="text-cyan-400 font-bold">{totalPairs.toLocaleString()}</span> unordered pairs (A/B == B/A)</>
             }
           </span>
+        </div>
+      )}
+
+      {universePin.state && (
+        <div className="px-3 pt-1.5 flex-shrink-0">
+          <UniversePinBanner pin={universePin} liveTickers={liveTickerList} available={legPool} testIdPrefix="pairscreener-pin" />
         </div>
       )}
 

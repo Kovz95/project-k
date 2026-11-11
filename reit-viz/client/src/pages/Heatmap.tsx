@@ -70,6 +70,8 @@ import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_M
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { REPORTED_KPI_COLUMNS } from "@/lib/reportedTemplates";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 
 // Built-in template: the headline reported KPIs as columns (every covered
 // company, period chip per cell), sorted by the first one so covered names
@@ -126,6 +128,7 @@ export default function Heatmap() {
   const fundPeriods = useFundamentalPeriods();
   const { data: axisDates } = useQuery({ queryKey: ["heatmap-dates"], queryFn: getDates, staleTime: Infinity });
   const basketScope = useBasketScope("reit-viz:basket-scope:heatmap");
+  const universePin = useUniversePin();
   const [viewMode, setViewMode] = useState<ViewMode>("metrics");
   const [search, setSearch] = useState("");
   const [sortCol, setSortCol] = useState("pffo_fy2");
@@ -194,7 +197,8 @@ export default function Heatmap() {
     colFilters: cf.filters,
     extraCols,
     basketId: basketScope.basketId,
-  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters, extraCols, matrixScopeSerialize, basketScope.basketId]);
+    universePin: universePin.serialize(),
+  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters, extraCols, matrixScopeSerialize, basketScope.basketId, universePin.serialize]);
 
   const restoreHeatmap = useCallback((state: any) => {
     // Whitelist: the render branches are "matrix" and "metrics", so an unknown value
@@ -222,7 +226,8 @@ export default function Heatmap() {
     if (Array.isArray(state.extraCols)) setExtraCols(state.extraCols.filter((c: any) => c && typeof c.metric === "string" && typeof c.key === "string"));
     // Older saves have no basketId: leave the current basket scope alone.
     if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
-  }, [cf.setAll, setExtraCols, basketScope.setBasketId]);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
+  }, [cf.setAll, setExtraCols, basketScope.setBasketId, universePin.hydrate]);
 
   useWorkspaceTab("heatmap", serializeHeatmap, restoreHeatmap);
   useAlertApply("page:heatmap", restoreHeatmap);
@@ -258,15 +263,24 @@ export default function Heatmap() {
   const geo = useGeoFilter(enrichedRows, "heatmap-geo");
 
   // Filter — page-level filters (baseRows), then per-column filters on top (filtered).
-  const baseRows = useMemo(() => {
+  // The universe under the live definition (app universe, basket, class/geo filters, typed names).
+  const liveScopeRows = useMemo(() => {
     let base = enrichedRows;
     if (universeTickers) base = base.filter(r => universeTickers.has(r.ticker));
     if (basketScope.members) base = base.filter(r => basketScope.inScope(r.ticker));
-    let out = geo.filterByGeo(applyClassFilters(base, classFilters, search, manualTickers));
+    return geo.filterByGeo(applyClassFilters(base, classFilters, search, manualTickers));
+  }, [enrichedRows, classFilters, search, manualTickers, universeTickers, basketScope.members, geo.filterByGeo]);
+  // A template's exact saved list replaces the live definition (lib/universePin).
+  const scopeRows = useMemo(
+    () => (universePin.exact ? universePin.pick(enrichedRows, (r) => r.ticker) : liveScopeRows),
+    [universePin.exact, universePin.pick, enrichedRows, liveScopeRows],
+  );
+  const liveScopeTickers = useMemo(() => liveScopeRows.map((r) => r.ticker), [liveScopeRows]);
+  const poolTickers = useMemo(() => enrichedRows.map((r) => r.ticker), [enrichedRows]);
+  const baseRows = useMemo(() => {
     // Dislocation filter: keep only names with a strong enough single-metric signal.
-    if (minZ > 0) out = out.filter(r => r.maxAbsZ >= minZ);
-    return out;
-  }, [enrichedRows, classFilters, search, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, minZ]);
+    return minZ > 0 ? scopeRows.filter(r => r.maxAbsZ >= minZ) : scopeRows;
+  }, [scopeRows, minZ]);
   const filtered = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
 
   // Sort
@@ -854,6 +868,8 @@ export default function Heatmap() {
           // a template / preset column whose metric no loaded name backs is dropped (a new universe or no fundamentals yet)
           apply={(cfg) => { if (cfg) restoreHeatmap({ ...cfg, extraCols: Array.isArray(cfg.extraCols) ? cfg.extraCols.filter((c: any) => c && !isMetricUnavailable(c.metric)) : cfg.extraCols }); }}
           builtins={[REPORTED_KPI_TEMPLATE]}
+          universe={() => scopeRows.map((r) => r.ticker)}
+          pin={universePin}
         />
 
         {/* View mode: metrics table vs pairwise ratio-dislocation matrix */}
@@ -1049,6 +1065,12 @@ export default function Heatmap() {
           CSV
         </Button>
       </div>
+
+      {universePin.state && viewMode === "metrics" && (
+        <div className="px-3 pt-1.5 flex-shrink-0">
+          <UniversePinBanner pin={universePin} liveTickers={liveScopeTickers} available={poolTickers} testIdPrefix="heatmap-pin" />
+        </div>
+      )}
 
       {/* As-of replay banner */}
       {asOfOffset > 0 && (

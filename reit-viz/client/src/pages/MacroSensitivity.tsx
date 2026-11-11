@@ -22,6 +22,8 @@ import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { createSweepPool } from "@/lib/sweepPool";
@@ -151,6 +153,7 @@ export default function MacroSensitivity() {
   );
   const geo = useGeoFilter(universeNarrowed, "msens-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:macro-sens");
+  const universePin = useUniversePin();
   const filteredPool = useMemo(
     () => geo.filterByGeo(applyClassFilters(universeNarrowed as any[], classFilters, search, manualTickers))
       .filter((t: TickerMeta) => basketScope.inScope(t.ticker)),
@@ -180,13 +183,19 @@ export default function MacroSensitivity() {
     for (const n of basketExtras) if (!m.has(n.label)) m.set(n.label, n.row);
     return m;
   }, [allTickers, groupNames, basketExtras]);
-  const targets = useMemo(() => {
+  const liveTargets = useMemo(() => {
     const out: string[] = global ? groupNames.map((n) => n.label) : filteredPool.map((t: TickerMeta) => t.ticker);
     const have = new Set(out);
     for (const n of basketExtras) if (!have.has(n.label)) { out.push(n.label); have.add(n.label); }
     for (const s of extraList) if (!have.has(s)) { out.push(s); have.add(s); }
     return out;
   }, [filteredPool, extraList, global, groupNames, basketExtras]);
+  // A template's exact saved list replaces the live definition (lib/universePin).
+  // Targets are plain symbols run on price, so every saved name can run.
+  const targets = useMemo(
+    () => (universePin.exact && universePin.tickers ? universePin.tickers : liveTargets),
+    [universePin.exact, universePin.tickers, liveTargets],
+  );
 
   // ── Config
   const [factorSource, setFactorSource] = useState<FactorSource>("macro");
@@ -241,13 +250,14 @@ export default function MacroSensitivity() {
       lag, rollWindow, regimeWindow, groupField,
       colFilters: cf.filters,
       groupScope: group.serialize(),
+      universePin: universePin.serialize(),
       // A global run can be thousands of rows, too many for session storage.
       rows: global ? [] : results,
       skipped,
       runMeta,
     }),
     [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
-     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, results, skipped, runMeta, group.serialize, global],
+     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, results, skipped, runMeta, group.serialize, global, universePin.serialize],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -272,7 +282,8 @@ export default function MacroSensitivity() {
     if (state.runMeta && typeof state.runMeta === "object") setRunMeta(state.runMeta);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     group.hydrate(state.groupScope);
-  }, [cf.setAll, group.hydrate]);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
+  }, [cf.setAll, group.hydrate, universePin.hydrate]);
   useWorkspaceState("macro-sensitivity", serializeState, hydrateState);
 
   // ── Saved-workspace snapshot (settings only — run results are too large and
@@ -288,12 +299,13 @@ export default function MacroSensitivity() {
       colFilters: cf.filters,
       groupScope: group.serialize(),
       basketId: basketScope.basketId,
+      universePin: universePin.serialize(),
       geoNations: [...geo.state.nations],
       geoExchanges: [...geo.state.exchanges],
     }),
     [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
      marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, basketScope.basketId, group.serialize,
-     geo.state.nations, geo.state.exchanges],
+     geo.state.nations, geo.state.exchanges, universePin.serialize],
   );
   const restoreWorkspace = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -470,6 +482,8 @@ export default function MacroSensitivity() {
             capture={() => { const { rows, skipped: sk, runMeta: rm, ...c } = serializeState() as any; return c; }}
             apply={hydrateState}
             testIdPrefix="msens-presets"
+            universe={() => targets}
+            pin={universePin}
           />
         </div>
 
@@ -626,6 +640,10 @@ export default function MacroSensitivity() {
             </button>
           ))}
         </div>
+
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveTargets} testIdPrefix="msens-pin" />
+        )}
 
         {runError && <div className="text-[11px] text-rose-400" data-testid="msens-error">{runError}</div>}
 

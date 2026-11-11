@@ -50,6 +50,8 @@ import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
@@ -281,7 +283,20 @@ export default function MomentumOptimizer() {
   );
   const classFilter = useOptimizerClassFilter(filteredByUniverse, runMode === "universe", "mom-clf");
   const pairComboPicker = usePairComboPicker(filteredByUniverse, runMode === "pairCombo", "mom-pc");
-  const filteredTickers = classFilter.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(tickers.map((t: any) => t.ticker));
+    return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [tickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const filteredTickers = pinnedUniverse;
   // Revision signals read estimates, which price-only names don't have.
   const revisionBlocked = classFilter.isGlobal;
   useEffect(() => {
@@ -1009,9 +1024,10 @@ export default function MomentumOptimizer() {
     inputSelection,
     colFilters: cf.filters,
     colFiltersScreen: cfScreen.filters,
+    universePin: universePin.serialize(),
   }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, targetReturn,
       selectedRevMetric, momThreshold, revThreshold, runMode, results, expandedTicker, sortBy,
-      returnMode, bandMin, bandMax, frequency, pairComboPicker, inputSelection, cf.filters, cfScreen.filters]);
+      returnMode, bandMin, bandMax, frequency, pairComboPicker, inputSelection, cf.filters, cfScreen.filters, universePin.serialize]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -1045,7 +1061,8 @@ export default function MomentumOptimizer() {
     }
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
     if (saved.colFiltersScreen !== undefined) cfScreen.setAll(saved.colFiltersScreen);
-  }, [pairComboPicker, setResults, setFrequency, setInputSelection, setBasketMode, cf.setAll, cfScreen.setAll]);
+    if ("universePin" in saved) universePin.hydrate(saved.universePin);
+  }, [pairComboPicker, setResults, setFrequency, setInputSelection, setBasketMode, cf.setAll, cfScreen.setAll, universePin.hydrate]);
 
   useWorkspaceTab("momentum-optimizer", serializeState, hydrateState);
 
@@ -1482,7 +1499,7 @@ export default function MomentumOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="momentum" captureInputs={captureForPreset} applyInputs={hydrateState} />
+          <PresetBar kind="momentum" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
 
           {/* Optimize toolbar */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
@@ -1579,6 +1596,11 @@ export default function MomentumOptimizer() {
                     </div>
                   )}
                   {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
+                </div>
+              )}
+              {runMode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="mom-pin" />
                 </div>
               )}
               {runMode === "single" && (

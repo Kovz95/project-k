@@ -28,6 +28,8 @@ import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import CartesianGrid from "@/components/CartesianGrid";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
@@ -289,6 +291,19 @@ export default function DualMAOptimizer() {
     [tickers, universeTickers]
   );
   const classFilter = useOptimizerClassFilter(filteredTickers, mode === "universe", "dualma-clf");
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(tickers.map((t: any) => t.ticker));
+    return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [tickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const pairComboPicker = usePairComboPicker(filteredTickers.map(t => t.ticker), mode === "pairCombo", "dualma-pc");
   const { frequency, setFrequency, frequencyUI } = useFrequency("dualma", "daily", running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
@@ -331,6 +346,7 @@ export default function DualMAOptimizer() {
       frequency, pairCombo: pairComboPicker.serialize(),
       inputSelection,
       colFilters: { results: cfResults.filters, topK: cfTopK.filters, trades: cfTrades.filters, screen: cfScreen.filters },
+      universePin: universePin.serialize(),
     }),
     [
       selectedTicker, pairTickerA, pairTickerB,
@@ -339,7 +355,7 @@ export default function DualMAOptimizer() {
       biasMAType, biasLen, triggerMAType, triggerLen,
       slopeMethod, slopeLookback, slopeMinPct, allowShort,
       frequency, pairComboPicker, inputSelection,
-      cfResults.filters, cfTopK.filters, cfTrades.filters, cfScreen.filters,
+      cfResults.filters, cfTopK.filters, cfTrades.filters, cfScreen.filters, universePin.serialize,
     ]
   );
 
@@ -384,8 +400,9 @@ export default function DualMAOptimizer() {
         if (cfs.trades !== undefined) cfTrades.setAll(cfs.trades);
         if (cfs.screen !== undefined) cfScreen.setAll(cfs.screen);
       }
+      if ("universePin" in saved) universePin.hydrate(saved.universePin);
     },
-    [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll, cfTopK.setAll, cfTrades.setAll, cfScreen.setAll]
+    [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll, cfTopK.setAll, cfTrades.setAll, cfScreen.setAll, universePin.hydrate]
   );
 
   useWorkspaceTab("dual-ma-optimizer", serializeState, hydrateState);
@@ -425,7 +442,7 @@ export default function DualMAOptimizer() {
         tickerList = basketTickers.map(t => filteredTickers.find(m => m.ticker.toUpperCase() === t.toUpperCase()) ?? { ticker: t, name: t });
       }
     } else {
-      tickerList = classFilter.filteredTickers;
+      tickerList = pinnedUniverse;
     }
 
     if (tickerList.length === 0) { setRunning(false); return; }
@@ -513,7 +530,7 @@ export default function DualMAOptimizer() {
     flush();
     persistResults(slots.filter(Boolean) as any);
     setRunning(false);
-  }, [filteredTickers, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets, mode, gridSize, topK, frequency, dateRange, pairComboPicker.pairs, classFilter.filteredTickers, inputSelection]);
+  }, [filteredTickers, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets, mode, gridSize, topK, frequency, dateRange, pairComboPicker.pairs, pinnedUniverse, inputSelection]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleEvaluate = useCallback(async () => {
@@ -600,7 +617,7 @@ export default function DualMAOptimizer() {
   // have no per-ticker series to screen.
   const screenScope = useMemo((): { list: Array<{ ticker: string; name: string }>; label: string } | null => {
     const meta = (t: any): { ticker: string; name: string } => ({ ticker: t.ticker, name: t.name ?? t.ticker });
-    if (mode === "universe") return { list: classFilter.filteredTickers.map(meta), label: "universe" };
+    if (mode === "universe") return { list: pinnedUniverse.map(meta), label: "universe" };
     if (mode === "basket" && basketMode === "stocks")
       return { list: basketTickers.map((t) => { const m = filteredTickers.find((x) => x.ticker.toUpperCase() === t.toUpperCase()); return m ? meta(m) : { ticker: t, name: t }; }), label: "basket" };
     if (mode === "single") {
@@ -608,7 +625,7 @@ export default function DualMAOptimizer() {
       return t ? { list: [meta(t)], label: t.ticker } : null;
     }
     return null;
-  }, [mode, basketMode, basketTickers, filteredTickers, selectedTicker, classFilter.filteredTickers]);
+  }, [mode, basketMode, basketTickers, filteredTickers, selectedTicker, pinnedUniverse]);
   const screenUnavailable = screenScope ? null : "Screen needs a ticker scope (Single / Universe / Basket stock-by-stock) — pair and combined-basket runs have no per-ticker series";
 
   const loadTickerSeries = useCallback((ticker: string) => loadDualMaSeries(ticker, { inputSelection, dateRange, frequency: frequency as string }), [inputSelection, dateRange, frequency]);
@@ -784,7 +801,7 @@ export default function DualMAOptimizer() {
       {/* Optimize tab */}
       {activeTab === "optimize" && (
         <>
-          <PresetBar kind="dualma" captureInputs={captureForPreset} applyInputs={hydrateState} />
+          <PresetBar kind="dualma" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-start gap-4 flex-wrap">
               {/* Grid Size */}
@@ -910,6 +927,11 @@ export default function DualMAOptimizer() {
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
                   {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
+                </div>
+              )}
+              {mode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="dualma-pin" />
                 </div>
               )}
 

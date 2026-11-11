@@ -7,6 +7,7 @@ import { OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { takeAlertApply, alertPresetKey } from "@/lib/alerts";
 import { Hinted } from "@/components/Hinted";
 import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
+import { isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type UniversePin } from "@/lib/universePin";
 
 const EPHEMERAL_KEYS = new Set([
   "selectedTicker",
@@ -37,9 +38,13 @@ interface PresetBarProps {
   kind: string;
   captureInputs: () => Record<string, unknown>;
   applyInputs: (inputs: Record<string, unknown>) => void;
+  /** The tickers the page's screen/sweep is running on right now; saved with each preset. */
+  universe?: () => readonly (string | null | undefined)[] | null | undefined;
+  /** The page's saved-list pin; with it, applying a preset that has a saved list offers live vs exact. */
+  pin?: UniversePin;
 }
 
-function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
+function PresetBar({ kind, captureInputs, applyInputs, universe, pin }: PresetBarProps) {
   const presetsHook = useOptimizerPresets(kind);
   const presets = presetsHook.presets ?? [];
   const { addPreset, updatePreset, deletePreset } = presetsHook;
@@ -81,25 +86,40 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
 
   const selectedPreset = presets.find((p: any) => p.id === selectedId);
 
-  const handleApply = useCallback(() => {
+  const savedUniverse: TemplateUniverse | null = selectedPreset && isTemplateUniverse((selectedPreset as any).universe) ? (selectedPreset as any).universe : null;
+  const [choosing, setChoosing] = useState(false);
+  useEffect(() => { setChoosing(false); }, [selectedId]);
+  const applyWith = useCallback((mode: "live" | "exact" | null) => {
     if (selectedPreset) {
       applyInputs(selectedPreset.inputs);
+      if (pin) {
+        const u = (selectedPreset as any).universe;
+        if (mode && isTemplateUniverse(u)) pin.use(selectedPreset.name, u, mode);
+        else pin.clear();
+      }
+      setChoosing(false);
       setAppliedLabel(selectedPreset.name);
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
       flashTimerRef.current = setTimeout(() => setAppliedLabel(null), 2000);
     }
-  }, [selectedPreset, applyInputs]);
+  }, [selectedPreset, applyInputs, pin]);
+  const handleApply = useCallback(() => {
+    if (savedUniverse && pin) setChoosing((c) => !c);
+    else applyWith(null);
+  }, [savedUniverse, pin, applyWith]);
 
   const handleSaveNew = useCallback(() => {
     const name = newName.trim();
     if (!name) return;
     const raw = captureInputs();
-    const cleaned = stripEphemeral(raw);
-    const saved = addPreset(name, cleaned);
+    const { universePin: _pin, ...cleaned } = stripEphemeral(raw) as Record<string, unknown>;
+    let snap: TemplateUniverse | undefined;
+    try { snap = universe ? makeTemplateUniverse(universe()) : undefined; } catch { snap = undefined; }
+    const saved = addPreset(name, cleaned, snap);
     setSelectedId(saved.id);
     setSavingNew(false);
     setNewName("");
-  }, [newName, captureInputs, addPreset]);
+  }, [newName, captureInputs, addPreset, universe]);
 
   const handleSaveNewKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -168,7 +188,7 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
         <option value="">{hasPresets ? "— select preset —" : "No presets saved"}</option>
         {shownPresets.map((p: any) => (
           <option key={p.id} value={p.id}>
-            {p.name}{foreignModeLabel(p.dataMode) ? ` · ${foreignModeLabel(p.dataMode)}` : ""}
+            {p.name}{isTemplateUniverse(p.universe) ? ` · ${p.universe.tickers.length} names` : ""}{foreignModeLabel(p.dataMode) ? ` · ${foreignModeLabel(p.dataMode)}` : ""}
           </option>
         ))}
       </select></Hinted>
@@ -181,6 +201,26 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
       >
         Apply
       </button></Hinted>
+      {choosing && savedUniverse && (
+        <span className="inline-flex gap-1 shrink-0" data-testid="shared-preset-choose">
+          <button
+            className="text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background hover:bg-accent hover:text-primary"
+            onClick={() => applyWith("live")}
+            title="Rebuild the universe from the saved basket / group / filters, picking up names added or removed since."
+            data-testid="shared-preset-live"
+          >
+            As defined (live)
+          </button>
+          <button
+            className="text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background hover:bg-accent hover:text-primary"
+            onClick={() => applyWith("exact")}
+            title="Run on exactly the tickers the page had when this preset was saved."
+            data-testid="shared-preset-exact"
+          >
+            Exact saved list ({savedUniverse.tickers.length})
+          </button>
+        </span>
+      )}
       {appliedLabel && (
         <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 animate-in fade-in shrink-0">
           Applied: {appliedLabel}

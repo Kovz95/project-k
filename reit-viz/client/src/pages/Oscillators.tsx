@@ -36,6 +36,8 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { PairSeriesDetailOverlay } from "@/components/pairs/PairDetailCharts";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import DateInput from "@/components/DateInput";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -328,6 +330,19 @@ export default function Oscillators() {
   );
 
   const classFilter = useOptimizerClassFilter(filteredAllTickers, mode === "universe", "osc-clf");
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const pairComboPicker = usePairComboPicker(
     filteredAllTickers.map((e) => e.ticker),
     mode === "pairCombo",
@@ -402,7 +417,7 @@ export default function Oscillators() {
         pairB: n.b,
       }));
     } else {
-      tickerList = classFilter.filteredTickers;
+      tickerList = pinnedUniverse;
     }
     const combinedBasket =
       mode === "basket" && basketRunMode === "combined" ? No(basketTickers, basketsDef) : null;
@@ -904,7 +919,7 @@ export default function Oscillators() {
     setIsRunning(false);
   }, [
     rank.clear, rank.finish,
-    classFilter.filteredTickers,
+    pinnedUniverse,
     filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, mode, subMode, stochSignalMode,
     targetReturn, returnMode, bandMin, bandMax, minHold, frequency, dateRange, basketTickers,
     basketRunMode, basketsDef,
@@ -1178,10 +1193,11 @@ export default function Oscillators() {
       basketTickers,
       evalResult,
       evalSide,
+      universePin: universePin.serialize(),
     }),
     // `results` stays in the deps so a completed run changes the serialize identity and gets pushed to the workspace (the payload itself is the slim snapshot).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide]
+    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide, universePin.serialize]
   );
 
   const applyInputs = useCallback((saved: any) => {
@@ -1212,7 +1228,8 @@ export default function Oscillators() {
     if (saved.evalResult !== undefined) { setEvalResult(saved.evalResult); setEvalRanKey(null); }
     if (saved.evalSide === "long" || saved.evalSide === "short") setEvalSide(saved.evalSide);
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
-  }, [cf.setAll]);
+    if ("universePin" in saved) universePin.hydrate(saved.universePin);
+  }, [cf.setAll, universePin.hydrate]);
 
   (useWorkspaceTab as any)("oscillators", captureInputs, applyInputs);
 
@@ -1622,7 +1639,7 @@ export default function Oscillators() {
         </>
       ) : (
         <>
-          <PresetBar kind="osc" captureInputs={presetCaptureInputs} applyInputs={presetApplyInputs} />
+          <PresetBar kind="osc" captureInputs={presetCaptureInputs} applyInputs={presetApplyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
               <div>
@@ -1769,6 +1786,11 @@ export default function Oscillators() {
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
                   {classFilter.runNote({ running: isRunning, results, stopped: cancelRef.current })}
+                </div>
+              )}
+              {mode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="osc-pin" />
                 </div>
               )}
               {mode === "single" && (

@@ -44,6 +44,8 @@ import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { P as PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -269,6 +271,19 @@ export default function SlowStochOptimizer() {
     [tickers, universeTickers]
   );
   const classFilter = useOptimizerClassFilter(filteredTickers, mode === "universe", "slowstoch-clf");
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(tickers.map((t: any) => t.ticker));
+    return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [tickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const pairComboPicker = usePairComboPicker(filteredTickers.map(t => t.ticker), mode === "pairCombo", "slowstoch-pc");
 
   useEffect(() => {
@@ -306,7 +321,8 @@ export default function SlowStochOptimizer() {
     frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax,
     minHold, results: persistedSnapshot(), expandedTicker, runSort, pairCombo: pairComboPicker.serialize(),
     inputSelection, basketMode, colFilters: cfResults.filters,
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode, cfResults.filters]);
+    universePin: universePin.serialize(),
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode, cfResults.filters, universePin.serialize]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -334,7 +350,8 @@ export default function SlowStochOptimizer() {
     }
     if (saved.basketMode === "stocks" || saved.basketMode === "combined") setBasketMode(saved.basketMode);
     if (saved.colFilters !== undefined) cfResults.setAll(saved.colFilters);
-  }, [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll]);
+    if ("universePin" in saved) universePin.hydrate(saved.universePin);
+  }, [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll, universePin.hydrate]);
 
   useWorkspaceTab("slow-stoch-optimizer", serializeState, hydrateState);
 
@@ -370,7 +387,7 @@ export default function SlowStochOptimizer() {
       if (pairComboPicker.pairs.length === 0) return { tickerList: [], basketObj: null };
       tickerList = pairComboPicker.pairs.map((p: any) => ({ ticker: p.label, name: p.label, pairA: p.a, pairB: p.b }));
     } else {
-      tickerList = classFilter.filteredTickers;
+      tickerList = pinnedUniverse;
     }
     const basketObj = mode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, baskets) : null;
     return { tickerList, basketObj };
@@ -473,7 +490,7 @@ export default function SlowStochOptimizer() {
     if (screen) setScreenFiring(new Map(firingMap));
     setRunningConfig(null);
     setRunning(false);
-  }, [rank.clear, rank.finish, inputSelection, mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, classFilter.filteredTickers, combosCount]);
+  }, [rank.clear, rank.finish, inputSelection, mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, pinnedUniverse, combosCount]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   // ── Research → Charts / Screen hand-offs ──
@@ -778,7 +795,7 @@ export default function SlowStochOptimizer() {
           /></Hinted>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} />
+          <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
         </div>
       </div>
 
@@ -921,7 +938,7 @@ export default function SlowStochOptimizer() {
           {/* Toolbar */}
           <div className="flex items-center justify-between gap-3 px-4 py-1 border-b border-border flex-shrink-0">
             <span className="text-[11px] text-muted-foreground">Slow Stochastic · {SIGNAL_KIND_LABELS[signalKind]}</span>
-            <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} />
+            <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
           </div>
 
           {/* Controls */}
@@ -983,6 +1000,11 @@ export default function SlowStochOptimizer() {
                   <div className="flex-1">{classFilter.classFilterUI}</div>
                 </div>
                 {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
+              </div>
+            )}
+            {mode === "universe" && universePin.state && (
+              <div className="w-full">
+                <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="slowstoch-pin" />
               </div>
             )}
 

@@ -14,6 +14,8 @@ import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey, stashAlertApply, useAlertApply } from "@/lib/alerts";
@@ -514,7 +516,20 @@ export default function MACrossoverOptimizer() {
     mode === "pairCombo",
     "ma-pc"
   );
-  const filteredUniverse = classFilter.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const filteredUniverse = pinnedUniverse;
 
   useEffect(() => {
     getTickers().then((t) => {
@@ -1280,6 +1295,7 @@ export default function MACrossoverOptimizer() {
       colFiltersScreen: cfScreen.filters,
       colFiltersGridLong: cfGridLong.filters,
       colFiltersGridShort: cfGridShort.filters,
+      universePin: universePin.serialize(),
     }),
     [
       selectedTicker, targetReturn, signalType, maType, mode, results, expandedTicker, sortBy, runSort,
@@ -1287,7 +1303,7 @@ export default function MACrossoverOptimizer() {
       expandedGridTicker, frequency, signalFamily, slopeLookback, returnBasis, peerLevel, framaFC,
       framaSC, t3Vf, almaOffset, almaSigma, optimizerMaScope, pairTickerA, pairTickerB, basketTickers,
       basketMode, indicatorSource, indicatorSourcePeriod, inputSelection,
-      cf.filters, cfScreen.filters, cfGridLong.filters, cfGridShort.filters,
+      cf.filters, cfScreen.filters, cfGridLong.filters, cfGridShort.filters, universePin.serialize,
     ]
   );
 
@@ -1341,8 +1357,9 @@ export default function MACrossoverOptimizer() {
       if (s.colFiltersScreen !== undefined) cfScreen.setAll(s.colFiltersScreen);
       if (s.colFiltersGridLong !== undefined) cfGridLong.setAll(s.colFiltersGridLong);
       if (s.colFiltersGridShort !== undefined) cfGridShort.setAll(s.colFiltersGridShort);
+      if ("universePin" in s) universePin.hydrate(s.universePin);
     },
-    [setInputSelection, pairCombo, setResults, setGridResults, setBasketMode, cf.setAll, cfScreen.setAll, cfGridLong.setAll, cfGridShort.setAll]
+    [setInputSelection, pairCombo, setResults, setGridResults, setBasketMode, cf.setAll, cfScreen.setAll, cfGridLong.setAll, cfGridShort.setAll, universePin.hydrate]
   );
 
   useWorkspaceTab("ma-crossover-optimizer", captureState, restoreState);
@@ -2075,7 +2092,7 @@ export default function MACrossoverOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="ma" captureInputs={capturePresetInputs} applyInputs={applyPresetInputs} />
+          <PresetBar kind="ma" captureInputs={capturePresetInputs} applyInputs={applyPresetInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
               <div>
@@ -2340,6 +2357,11 @@ export default function MACrossoverOptimizer() {
                   {classFilter.universeSourceUI}
                   {classFilter.classFilterUI}
                   {classFilter.runNote({ running, results: gridRunRef.current ? gridResults : results, stopped: abortRef.current, input: inputSelection })}
+                </div>
+              )}
+              {mode === "universe" && universePin.state && (
+                <div className="w-full">
+                  <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="ma-pin" />
                 </div>
               )}
               {mode === "single" && (

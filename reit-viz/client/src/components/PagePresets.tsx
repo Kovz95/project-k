@@ -17,6 +17,7 @@ import { foreignModeLabel } from "@/lib/dataMode";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { Hinted } from "@/components/Hinted";
 import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
+import { isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type UniversePin } from "@/lib/universePin";
 
 export interface PagePreset {
   id: string;
@@ -24,6 +25,8 @@ export interface PagePreset {
   config: any;
   /** Data mode it was saved in (absent = before data modes = Bloomberg). */
   dataMode?: string;
+  /** Exact tickers the page was running on at save (absent on older saves / pages without a universe). */
+  universe?: TemplateUniverse;
 }
 
 function loadLocal(storageKey: string): PagePreset[] {
@@ -50,6 +53,8 @@ export function PagePresets({
   testIdPrefix = "presets",
   className = "",
   builtins = [],
+  universe,
+  pin,
 }: {
   /** prefs-KV key, e.g. "reit-viz:mtf-setups:presets". */
   storageKey: string;
@@ -60,10 +65,16 @@ export function PagePresets({
   className?: string;
   /** Ready-made templates listed above the saved presets (not editable, not saved). */
   builtins?: BuiltinPreset[];
+  /** The tickers the page is running on right now; saved with each template. */
+  universe?: () => readonly (string | null | undefined)[] | null | undefined;
+  /** The page's saved-list pin; with it, applying a template that has a saved list offers live vs exact. */
+  pin?: UniversePin;
 }) {
   const [presets, setPresets] = useState<PagePreset[]>(() => loadLocal(storageKey));
   const [name, setName] = useState("");
   const [open, setOpen] = useState(false);
+  /** Template whose "live vs exact" choice is showing. */
+  const [choosing, setChoosing] = useState<string | null>(null);
   const modeFilter = useModeItemFilter();
   const shown = presets.filter((p) => modeFilter.keep(p.dataMode));
 
@@ -89,10 +100,23 @@ export function PagePresets({
     const nm = name.trim() || `Preset ${presets.length + 1}`;
     let config: any;
     try { config = capture(); } catch { return; }
-    const next = [...presets.filter((p) => p.name !== nm), { id: `pp-${Date.now()}`, name: nm, config, dataMode: BOOT_DATA_MODE }];
+    // The pin is page state, not part of a template's definition.
+    if (config && typeof config === "object" && "universePin" in config) { const { universePin: _p, ...rest } = config; config = rest; }
+    let snap: TemplateUniverse | undefined;
+    try { snap = universe ? makeTemplateUniverse(universe()) : undefined; } catch { snap = undefined; }
+    const next = [...presets.filter((p) => p.name !== nm), { id: `pp-${Date.now()}`, name: nm, config, dataMode: BOOT_DATA_MODE, ...(snap ? { universe: snap } : {}) }];
     setPresets(next);
     saveServerPref(storageKey, next);
     setName("");
+  };
+  const applyPreset = (p: PagePreset, mode: "live" | "exact" | null) => {
+    apply(p.config);
+    if (pin) {
+      if (mode && isTemplateUniverse(p.universe)) pin.use(p.name, p.universe, mode);
+      else pin.clear();
+    }
+    setChoosing(null);
+    setOpen(false);
   };
   const remove = (id: string) => {
     const next = presets.filter((p) => p.id !== id);
@@ -129,7 +153,7 @@ export function PagePresets({
             {builtins.map((b) => (
               <Hinted key={b.name} id="shared-pagepresets-builtin" hint={b.title ? { ...SHARED_WIDGET_HINTS["shared-pagepresets-builtin"], read: b.title } : undefined} side="right"><button
                 className="w-full text-left truncate px-1 py-0.5 rounded hover:bg-accent hover:text-primary text-[11px]"
-                onClick={() => { apply(b.config); setOpen(false); }}
+                onClick={() => { apply(b.config); pin?.clear(); setOpen(false); }}
                 data-testid={`${testIdPrefix}-builtin-${b.name.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}`}
               >
                 {b.name}
@@ -143,14 +167,18 @@ export function PagePresets({
           </div>
         ) : (
           <div className="space-y-0.5 max-h-64 overflow-y-auto">
-            {shown.map((p) => (
-              <div key={p.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
-                <Hinted id="shared-pagepresets-apply" hint={{ ...SHARED_WIDGET_HINTS["shared-pagepresets-apply"], read: `Applies "${p.name}".` }} side="right"><button
+            {shown.map((p) => {
+              const saved = isTemplateUniverse(p.universe) ? p.universe : null;
+              return (
+              <div key={p.id}>
+              <div className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
+                <Hinted id="shared-pagepresets-apply" hint={{ ...SHARED_WIDGET_HINTS["shared-pagepresets-apply"], read: saved && pin ? `Applies "${p.name}" — choose its live definition or its exact saved list of ${saved.tickers.length} names.` : `Applies "${p.name}".` }} side="right"><button
                   className="flex-1 min-w-0 text-left [overflow-wrap:anywhere] hover:text-primary"
-                  onClick={() => { apply(p.config); setOpen(false); }}
+                  onClick={() => { if (saved && pin) setChoosing((c) => (c === p.id ? null : p.id)); else applyPreset(p, null); }}
                   data-testid={`${testIdPrefix}-apply-${p.name}`}
                 >
                   {p.name}
+                  {saved && <span className="ml-1 text-[10px] text-muted-foreground" data-testid={`${testIdPrefix}-count-${p.name}`}>· {saved.tickers.length} names</span>}
                 </button></Hinted>
                 <ModeChip mode={p.dataMode} testId={`${testIdPrefix}-mode-${p.name}`} />
                 <Hinted id="shared-pagepresets-delete" hint={{ ...SHARED_WIDGET_HINTS["shared-pagepresets-delete"], read: `Deletes "${p.name}".` }} side="right"><button
@@ -162,7 +190,29 @@ export function PagePresets({
                   <X className="w-3 h-3" />
                 </button></Hinted>
               </div>
-            ))}
+              {choosing === p.id && saved && (
+                <div className="flex gap-1 pl-3 pr-1 pb-1" data-testid={`${testIdPrefix}-choose-${p.name}`}>
+                  <button
+                    className="flex-1 rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-accent hover:text-primary text-left"
+                    onClick={() => applyPreset(p, "live")}
+                    title="Rebuild the universe from the saved basket / group / filters — picks up names added or removed since."
+                    data-testid={`${testIdPrefix}-live-${p.name}`}
+                  >
+                    As defined (live)
+                  </button>
+                  <button
+                    className="flex-1 rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-accent hover:text-primary text-left"
+                    onClick={() => applyPreset(p, "exact")}
+                    title="Run on exactly the tickers the page had when this template was saved."
+                    data-testid={`${testIdPrefix}-exact-${p.name}`}
+                  >
+                    Exact saved list ({saved.tickers.length})
+                  </button>
+                </div>
+              )}
+              </div>
+              );
+            })}
           </div>
         )}
         <OtherModeToggle count={presets.filter((p) => foreignModeLabel(p.dataMode)).length} className="pt-1 border-t border-border" />

@@ -21,6 +21,8 @@ import { RunSkipNote } from "@/components/RunSkipNote";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
@@ -1414,7 +1416,20 @@ export default function RangeOptimizer() {
 
   // Class filter (pool mode)
   const classFilter = useOptimizerClassFilter(filteredByUniverse, mode === "pool", "range-clf");
-  const poolTickers = classFilter.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const poolTickers = pinnedUniverse;
 
   // Pair combo
   const pairCombo = usePairComboPicker(
@@ -1579,6 +1594,7 @@ export default function RangeOptimizer() {
       inputSelection,
       colFiltersLong: cfLongBands.filters,
       colFiltersShort: cfShortBands.filters,
+      universePin: universePin.serialize(),
     }),
     [
       mode,
@@ -1602,6 +1618,7 @@ export default function RangeOptimizer() {
       inputSelection,
       cfLongBands.filters,
       cfShortBands.filters,
+      universePin.serialize,
     ]
   );
 
@@ -1665,8 +1682,9 @@ export default function RangeOptimizer() {
       }
       if (saved.colFiltersLong !== undefined) cfLongBands.setAll(saved.colFiltersLong);
       if (saved.colFiltersShort !== undefined) cfShortBands.setAll(saved.colFiltersShort);
+      if ("universePin" in saved) universePin.hydrate(saved.universePin);
     },
-    [setFrequency, setInputSelection, setBasketMode, pairCombo, cfLongBands.setAll, cfShortBands.setAll]
+    [setFrequency, setInputSelection, setBasketMode, pairCombo, cfLongBands.setAll, cfShortBands.setAll, universePin.hydrate]
   );
 
   useWorkspaceTab("range-optimizer", captureInputs, applyInputs);
@@ -2149,6 +2167,8 @@ export default function RangeOptimizer() {
         kind="range"
         captureInputs={() => captureInputs()}
         applyInputs={(s: any) => applyInputs(s)}
+        universe={() => (mode === "pool" ? runPoolTickers.map((t: any) => t.ticker) : null)}
+        pin={universePin}
       />
 
       {/* Mode selector */}
@@ -2200,6 +2220,11 @@ export default function RangeOptimizer() {
           {classFilter.universeSourceUI}
           {classFilter.classFilterUI}
           <RunSkipNote running={isRunning} attempted={runPoolTickers} results={poolDone} testId="range-clf-skipped" />
+        </div>
+      )}
+      {mode === "pool" && universePin.state && (
+        <div className="w-full">
+          <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="range-pin" />
         </div>
       )}
 

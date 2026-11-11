@@ -42,6 +42,8 @@ import "@/lib/hints/tvaOptimizer"; // registers the control-hint catalog
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -227,7 +229,20 @@ export default function TVAOptimizer() {
 
   const classFilter = useOptimizerClassFilter(filteredAllTickers, runMode === "universe", "tva-clf");
   const pairComboPicker = usePairComboPicker(filteredAllTickers.map(e => e.ticker), runMode === "pairCombo", "tva-pc");
-  const filteredTickers = classFilter.filteredTickers;
+  const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
+  // Template saved-list pin: exact mode runs the saved names, taken from the
+  // broadest pool so names that have since left the filter come back.
+  const pinPool = useMemo(() => {
+    const seen = new Set(allTickers.map((t: any) => t.ticker));
+    return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
+  }, [allTickers, classFilter.filteredTickers]);
+  const pinnedUniverse = useMemo(
+    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+  );
+  const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
+  const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
+  const filteredTickers = pinnedUniverse;
 
   const { frequency, frequencyUI, setFrequency } = useFrequency("tva", "daily", running);
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
@@ -265,7 +280,8 @@ export default function TVAOptimizer() {
     expandedRows: [...expandedRows],
     colFilters: cfResults.filters,
     colFiltersConfigs: cfConfigs.filters,
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, includeDivergence, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows, cfResults.filters, cfConfigs.filters]);
+    universePin: universePin.serialize(),
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, includeDivergence, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows, cfResults.filters, cfConfigs.filters, universePin.serialize]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -295,7 +311,8 @@ export default function TVAOptimizer() {
     if (Array.isArray(state.expandedRows)) setExpandedRows(new Set(state.expandedRows.filter((t: any) => typeof t === "string")));
     if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
     if (state.colFiltersConfigs !== undefined) cfConfigs.setAll(state.colFiltersConfigs);
-  }, [pairComboPicker, setBasketMode, setFrequency, setInputSelection, cfResults.setAll, cfConfigs.setAll]);
+    if ("universePin" in state) universePin.hydrate(state.universePin);
+  }, [pairComboPicker, setBasketMode, setFrequency, setInputSelection, cfResults.setAll, cfConfigs.setAll, universePin.hydrate]);
 
   useWorkspaceTab("tva-optimizer", getWorkspaceState, restoreWorkspaceState);
 
@@ -953,7 +970,7 @@ export default function TVAOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="tva" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} />
+          <PresetBar kind="tva" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
 
           {/* Optimize header */}
           <div className="px-4 py-2 border-b border-border flex items-center justify-between bg-card/30 flex-shrink-0">
@@ -987,6 +1004,11 @@ export default function TVAOptimizer() {
                 {classFilter.universeSourceUI}
                 {classFilter.classFilterUI}
                 {classFilter.runNote({ running, results, stopped: cancelRef.current, input: inputSelection })}
+              </div>
+            )}
+            {runMode === "universe" && universePin.state && (
+              <div className="w-full">
+                <UniversePinBanner pin={universePin} liveTickers={pinLiveTickers} available={pinPoolTickers} testIdPrefix="tva-pin" />
               </div>
             )}
 

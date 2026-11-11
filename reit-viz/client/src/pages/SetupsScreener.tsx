@@ -40,6 +40,8 @@ import {
 import { Play as PlayIcon } from "@/lib/icons";
 import { Sparkles, Zap, Loader2, X, AlertCircle, SortAsc, SortDesc } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -111,6 +113,7 @@ export default function SetupsScreener() {
   const [classifyDim, setClassifyDim] = useState("sector");
   const [classifyVal, setClassifyVal] = useState("");
   const [basketId, setBasketId] = useState("");
+  const universePin = useUniversePin();
   const { metas: globalMetas, loading: globalLoading, error: globalError } = useGlobalUniverse();
   const [globalDim, setGlobalDim] = useState("sector");
   const [globalDimVal, setGlobalDimVal] = useState("");
@@ -239,7 +242,8 @@ export default function SetupsScreener() {
   );
 
   const blankGlobal = universeMode === "global" && globalStart === "blank" && !globalDimVal;
-  const universeTickers = useMemo(() => {
+  // Universe under the live definition (mode, basket / class value, class + geo filters, typed names).
+  const liveUniverseTickers = useMemo(() => {
     if (!clfActive) return blankGlobal ? [] : baseUniverseTickers;
     const metaBy = new Map<string, any>();
     for (const m of workbookTickers) metaBy.set(String(m.ticker).toUpperCase(), m);
@@ -249,6 +253,9 @@ export default function SetupsScreener() {
     const filtered = geo.filterByGeo(applyClassFilters(metas as any[], classFilters, classSearch, manualToListing(manualTickers, globalPool), { blank: blankGlobal, geoActive: geo.hasActiveGeo }));
     return filtered.map((m: any) => m.ticker);
   }, [baseUniverseTickers, clfActive, blankGlobal, geo.hasActiveGeo, workbookTickers, globalMetas, globalPool, classFilters, classSearch, manualTickers, geo.filterByGeo]);
+  // A template's exact saved list replaces the live definition (lib/universePin). The run
+  // takes plain symbols, so the saved list runs as-is.
+  const universeTickers = universePin.tickers ?? liveUniverseTickers;
   const scopeRows = useMemo<ListingRow[]>(() => {
     if (universeMode !== "global") return [];
     const by = new Map(globalPool.map((m) => [m.ticker, m] as const));
@@ -326,7 +333,8 @@ export default function SetupsScreener() {
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
-  }), [asOf, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+    universePin: universePin.serialize(),
+  }), [universePin.serialize, asOf, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
@@ -357,7 +365,8 @@ export default function SetupsScreener() {
     if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
     if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
-  }, [geo.setNations, geo.setExchanges, cf.setAll]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [geo.setNations, geo.setExchanges, cf.setAll, universePin.hydrate]);
   useWorkspaceTab("setups-screener", serializeWorkspace, restoreWorkspace);
   const filteredResults = useMemo(() => cf.apply(resultsWithComposite), [cf.apply, resultsWithComposite]);
 
@@ -469,6 +478,8 @@ export default function SetupsScreener() {
             if (cfg?.colFilters !== undefined) cf.setAll(cfg.colFilters);
           }}
           testIdPrefix="setups-presets"
+          universe={() => universeTickers}
+          pin={universePin}
         />
         {isRunning && (
           <span className="text-[10px] font-mono text-muted-foreground flex items-center gap-1">
@@ -484,6 +495,12 @@ export default function SetupsScreener() {
           horizon: <span className="text-foreground">{selectedHorizon}</span> · {(algoMeta as Record<string, { label: string }>)[algo]?.label} · {consensusMode ? <span className="text-amber-300">consensus ({consensusPresets.size} presets)</span> : <>features {enabledFeatures.size}</>}
         </span>
       </div>
+
+      {universePin.state && (
+        <div className="px-3 pt-1.5">
+          <UniversePinBanner pin={universePin} liveTickers={liveUniverseTickers} testIdPrefix="setups-pin" />
+        </div>
+      )}
 
       {/* Controls bar */}
       <div className="px-3 py-2 border-b border-border bg-card/60 flex items-center gap-3 flex-wrap">

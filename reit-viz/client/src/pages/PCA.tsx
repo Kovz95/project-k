@@ -68,6 +68,8 @@ import {
   type ResidualRow,
 } from "@/lib/pca";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 
 // ── Constants ──
 
@@ -687,6 +689,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
 export default function PCA() {
   const { filteredTickersList } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:pca");
+  const universePin = useUniversePin();
 
   const [mode, setMode] = usePersistedState<PcaMode>("pca.mode", "factors");
   const [minObs, setMinObs] = usePersistedState<number>("pca.minObs", 120);
@@ -740,8 +743,9 @@ export default function PCA() {
     residSortKey, residSortDir, residColFilters: residCf.filters,
     basketId: basketScope.basketId,
     groupScope: scopeSerialize(),
+    universePin: universePin.serialize(),
   }), [mode, minObs, numComponents, standardizeMode, kClusters, selectedMetrics, pcX, pcY, residualTicker, maximized,
-    residSortKey, residSortDir, residCf.filters, basketScope.basketId, scopeSerialize]);
+    residSortKey, residSortDir, residCf.filters, basketScope.basketId, scopeSerialize, universePin.serialize]);
   const { setBasketId: setPcaBasketId } = basketScope;
   const restorePca = useCallback((s: any) => {
     if (!s) return;
@@ -761,7 +765,8 @@ export default function PCA() {
     if (s.residColFilters !== undefined) residCf.setAll(s.residColFilters);
     if (typeof s.basketId === "string") setPcaBasketId(s.basketId);
     scopeHydrate(s.groupScope);
-  }, [setMode, setMinObs, setNumComponents, setStandardizeMode, setKClusters, setSelectedMetrics, setPcX, setPcY, residCf.setAll, setPcaBasketId, scopeHydrate]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [setMode, setMinObs, setNumComponents, setStandardizeMode, setKClusters, setSelectedMetrics, setPcX, setPcY, residCf.setAll, setPcaBasketId, scopeHydrate, universePin.hydrate]);
   useWorkspaceTab("pca", serializePca, restorePca);
 
   // Discover which candidate fundamentals the workbook actually carries.
@@ -788,7 +793,7 @@ export default function PCA() {
   // doesn't hold still run, on price.
   const { data: allBook = [] } = useQuery<{ ticker: string }[]>({ queryKey: ["tickers-list"], queryFn: async () => (await import("@/lib/dataService")).getTickers() });
   const basketOutside = useBasketOutsiders(basketScope.members, allBook, group.pool);
-  const scopeNames = useMemo(() => {
+  const liveScopeNames = useMemo(() => {
     const inBasket = (m: { ticker: string; fdsTicker?: string }) =>
       basketScope.inScope(m.ticker) || (!!m.fdsTicker && basketScope.inScope(m.fdsTicker));
     const out = group.rowsWithBasket(!!basketScope.members).filter(inBasket).map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), inWorkbook: !!m.inWorkbook, row: m }));
@@ -798,6 +803,21 @@ export default function PCA() {
     }
     return out;
   }, [group.members, group.rowsWithBasket, group.selection, basketScope.members, basketScope.inScope, basketOutside]);
+  // Broadest name pool (group pool + basket outsiders) for a template's exact saved list.
+  const poolNames = useMemo(() => {
+    const out = group.pool.map((m) => ({ label: m.inWorkbook ? m.ticker : scopeLabel(m), inWorkbook: !!m.inWorkbook, row: m }));
+    const have = new Set(out.map((n) => n.label.toUpperCase()));
+    for (const m of basketOutside) {
+      if (!have.has(scopeLabel(m).toUpperCase())) { out.push({ label: scopeLabel(m), inWorkbook: false, row: m }); have.add(scopeLabel(m).toUpperCase()); }
+    }
+    return out;
+  }, [group.pool, basketOutside]);
+  const scopeNames = useMemo(
+    () => (universePin.exact ? universePin.pick(poolNames, (n) => n.label) : liveScopeNames),
+    [universePin.exact, universePin.pick, poolNames, liveScopeNames],
+  );
+  const liveScopeLabels = useMemo(() => liveScopeNames.map((n) => n.label), [liveScopeNames]);
+  const poolLabels = useMemo(() => poolNames.map((n) => n.label), [poolNames]);
   const universeTickers = useMemo(() => scopeNames.filter((n) => n.inWorkbook).map((n) => n.label), [scopeNames]);
   const global = group.source === "global";
   // Anything beyond a workbook-sized run goes to the worker.
@@ -1045,7 +1065,7 @@ export default function PCA() {
         >
           <HelpCircle className="w-3.5 h-3.5" />
         </button>
-        <PagePresets storageKey="reit-viz:pca:presets" capture={serializePca} apply={restorePca} testIdPrefix="pca-presets" />
+        <PagePresets storageKey="reit-viz:pca:presets" capture={serializePca} apply={restorePca} testIdPrefix="pca-presets" universe={() => scopeNames.map((n) => n.label)} pin={universePin} />
         <div className="flex gap-px">
           {MODES.map((m) => (
             <button
@@ -1212,6 +1232,9 @@ export default function PCA() {
 
       {/* Body */}
       <div className="flex-1 min-h-0 overflow-auto p-2">
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveScopeLabels} available={poolLabels} testIdPrefix="pca-pin" className="mb-2" />
+        )}
         {error && (
           <div className="m-2 p-3 rounded border border-red-500/40 bg-red-500/10 text-red-300 text-xs font-mono">
             {error}

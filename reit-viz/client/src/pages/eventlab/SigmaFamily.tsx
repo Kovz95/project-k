@@ -2,6 +2,8 @@
 // Original: reconstructed from recovered-bundle/SigmaMove-BeLjHH1_.js on 2026-06-11
 import React from "react";
 import { PagePresets } from "@/components/PagePresets";
+import { useUniversePin } from "@/lib/universePin";
+import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useAppContext } from "@/lib/appContext";
 import { getTickerEvents } from "@/lib/dataService";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
@@ -882,12 +884,14 @@ export default function SigmaFamily({ onOpenStudy }: {
   const [manualTickers, setManualTickers] = React.useState<Set<string>>(new Set());
   const geo = useGeoFilter(tickerList as any[], "sigma-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:sigma-move");
+  // A template's exact saved list replaces the live definition (lib/universePin).
+  const universePin = useUniversePin();
   // Global group: workbook members keep their rows; the rest ride the custom-ticker
   // path, loaded in bulk.
   const group = useGroupScope(tickerList as any[], "sigma");
   const { hydrate: hydrateGroup } = group;
   const groupGlobal = group.source === "global";
-  const groupPriceOnly = React.useMemo(() => {
+  const livePriceOnly = React.useMemo(() => {
     if (!groupGlobal) {
       return basketOutsiders(basketScope.members, tickerList as any[]).map((t) => ({ sym: t, name: t, sector: "", subindustry: "" }));
     }
@@ -899,6 +903,27 @@ export default function SigmaFamily({ onOpenStudy }: {
     }
     return out;
   }, [groupGlobal, group.members, basketScope.members, tickerList]);
+  // Exact saved list: every pinned name outside the workbook loads on the bulk
+  // path (global-group listings resolved from the group's whole pool).
+  const groupPriceOnly = React.useMemo(() => {
+    const pinned = universePin.set;
+    if (!pinned) return livePriceOnly;
+    if (!(tickerList as any[]).length) return [];
+    const wb = new Set((tickerList as any[]).map((t) => String(t.ticker).toUpperCase()));
+    const seen = new Set<string>();
+    const out: { sym: string; name: string; sector: string; subindustry: string }[] = [];
+    if (groupGlobal) {
+      for (const m of group.pool) {
+        if (m.inWorkbook) continue;
+        const sym = basketSymbolOf(m)?.toUpperCase();
+        if (!sym || !pinned.has(sym) || wb.has(sym) || seen.has(sym)) continue;
+        seen.add(sym);
+        out.push({ sym, name: m.name ?? sym, sector: m.sector ?? "", subindustry: m.subindustry ?? "" });
+      }
+    }
+    for (const t of pinned) if (!wb.has(t) && !seen.has(t)) out.push({ sym: t, name: t, sector: "", subindustry: "" });
+    return out;
+  }, [universePin.set, livePriceOnly, tickerList, groupGlobal, group.pool]);
   const [groupLoad, setGroupLoad] = React.useState<{ loaded: number; missing: string[]; loading: boolean; stopped?: boolean } | null>(null);
   const groupStop = React.useRef(false);
 
@@ -1853,20 +1878,33 @@ export default function SigmaFamily({ onOpenStudy }: {
 
   // Working subset (classification + geo + manual pins) — the tickers that show
   // in every mode. Applied to already-built rows so filter changes are instant.
-  const allowedTickers = React.useMemo(() => {
+  // Live definition's names (no custom tickers / pairs) — also the template snapshot source.
+  const liveScopeTickers = React.useMemo(() => {
+    if (groupGlobal) return [...group.members.filter((m) => m.inWorkbook).map((m) => String(m.ticker)), ...livePriceOnly.map((g) => g.sym)];
     let r = applyClassFilters(tickerList as any[], classFilters, "", manualTickers);
     r = geo.filterByGeo(r as any[]);
     r = (r as any[]).filter((t) => basketScope.inScope(t.ticker));
-    const set = groupGlobal
-      ? new Set<string>([...group.members.filter((m) => m.inWorkbook).map((m) => String(m.ticker)), ...groupPriceOnly.map((g) => g.sym)])
-      : new Set([...(r as any[]).map((t) => t.ticker), ...groupPriceOnly.map((g) => g.sym)]);
+    return [...(r as any[]).map((t) => t.ticker as string), ...livePriceOnly.map((g) => g.sym)];
+  }, [tickerList, classFilters, manualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope, groupGlobal, group.members, livePriceOnly]);
+  // Every name the page can load (workbook + price-only path) — the exact list picks from it.
+  const pinPoolTickers = React.useMemo(
+    () => [...(tickerList as any[]).map((t) => String(t.ticker)), ...groupPriceOnly.map((g) => g.sym)],
+    [tickerList, groupPriceOnly],
+  );
+  const scopeTickers = React.useMemo(
+    () => (universePin.exact ? universePin.pick(pinPoolTickers, (t) => t) : liveScopeTickers),
+    [universePin.exact, universePin.pick, pinPoolTickers, liveScopeTickers],
+  );
+  const loadedTickers = React.useMemo(() => liveRows.map((r) => r.ticker), [liveRows]);
+  const allowedTickers = React.useMemo(() => {
+    const set = new Set<string>(scopeTickers);
     // User-added custom tickers always show — they were pinned explicitly and
     // have no workbook classification for the filters to act on.
     for (const t of customTickers) set.add(t.toUpperCase());
     // Same for user-added pair-ratio rows ("A/B", stored uppercased).
     for (const p of customPairs) set.add(p);
     return set;
-  }, [tickerList, classFilters, manualTickers, geo.filterByGeo, customTickers, customPairs, basketScope.members, basketScope.inScope, groupGlobal, group.members, groupPriceOnly]);
+  }, [scopeTickers, customTickers, customPairs]);
 
   // Period-mode rows: most-recent trailing-window return in σ units, from the
   // historical closes already loaded for the live rows (no live quotes needed).
@@ -1979,9 +2017,10 @@ export default function SigmaFamily({ onOpenStudy }: {
     periodColFilters: periodCf.filters,
     earningsColFilters: earningsCf.filters,
     analogCfg,
+    universePin: universePin.serialize(),
   }), [mode, freq, lookbackDays, horizonN, periodWindow, classFilters, manualTickers, geo.state.nations, geo.state.exchanges,
     basketScope.basketId, group.serialize, customTickers, pairSet.state, selectedTicker, distLookback, showDistributions, showIndices,
-    activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters, analogCfg]);
+    activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters, analogCfg, universePin.serialize]);
   const { setNations: setSigmaGeoNations, setExchanges: setSigmaGeoExchanges } = geo;
   const { setBasketId: setSigmaBasketId } = basketScope;
   const restoreSigma = React.useCallback((s: any) => {
@@ -2023,7 +2062,8 @@ export default function SigmaFamily({ onOpenStudy }: {
         excludeEarnings: ac.excludeEarnings === "none" || ac.excludeEarnings === "pm1d" ? ac.excludeEarnings : prev.excludeEarnings,
       }));
     }
-  }, [setSigmaGeoNations, setSigmaGeoExchanges, setSigmaBasketId, liveCf.setAll, periodCf.setAll, earningsCf.setAll]);
+    if ("universePin" in s) universePin.hydrate(s.universePin);
+  }, [setSigmaGeoNations, setSigmaGeoExchanges, setSigmaBasketId, liveCf.setAll, periodCf.setAll, earningsCf.setAll, universePin.hydrate]);
   useWorkspaceTab("event-lab:sigma", serializeSigma, restoreSigma);
 
   // ── Past-moves analogs: compute for every live row whose σ-move is known and
@@ -2368,6 +2408,9 @@ export default function SigmaFamily({ onOpenStudy }: {
               lookbackDays, horizonN, mode, freq, periodWindow, distLookback, showDistributions,
               classFilters: serializeClassFilters(classFilters),
               colFilters: { live: liveCf.filters, period: periodCf.filters, earnings: earningsCf.filters },
+              manualTickers: [...manualTickers],
+              basketId: basketScope.basketId,
+              groupScope: group.serialize(),
             })}
             apply={(cfg) => {
               if (typeof cfg?.lookbackDays === "number") setLookbackDays(cfg.lookbackDays);
@@ -2378,6 +2421,10 @@ export default function SigmaFamily({ onOpenStudy }: {
               if (typeof cfg?.distLookback === "number") setDistLookback(cfg.distLookback);
               if (typeof cfg?.showDistributions === "boolean") setShowDistributions(cfg.showDistributions);
               if (cfg?.classFilters) setClassFilters(deserializeClassFilters(cfg.classFilters));
+              // Older templates have no scope: leave the current names / basket / group alone.
+              if (Array.isArray(cfg?.manualTickers)) setManualTickers(new Set(cfg.manualTickers));
+              if (typeof cfg?.basketId === "string") setSigmaBasketId(cfg.basketId);
+              if (cfg?.groupScope) hydrateGroup(cfg.groupScope);
               if (cfg?.colFilters && typeof cfg.colFilters === "object") {
                 if (cfg.colFilters.live) liveCf.setAll(cfg.colFilters.live);
                 if (cfg.colFilters.period) periodCf.setAll(cfg.colFilters.period);
@@ -2385,6 +2432,8 @@ export default function SigmaFamily({ onOpenStudy }: {
               }
             }}
             testIdPrefix="sigma-presets"
+            universe={() => scopeTickers}
+            pin={universePin}
           />
           <div className="flex flex-col">
             <h1 className="text-sm font-bold uppercase tracking-wider">Sigma Snapshot</h1>
@@ -2935,6 +2984,9 @@ export default function SigmaFamily({ onOpenStudy }: {
         </GroupScopeSlot>
         {groupLoad && (
           <GroupRunNote loaded={groupLoad.loaded} total={groupPriceOnly.length} missing={groupLoad.missing} loading={groupLoad.loading} stopped={groupLoad.stopped} onCancel={() => { groupStop.current = true; }} testId="sigma-group-report" />
+        )}
+        {universePin.state && (
+          <UniversePinBanner pin={universePin} liveTickers={liveScopeTickers} available={loadedTickers} testIdPrefix="sigma-pin" />
         )}
       </div>
 
