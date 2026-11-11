@@ -39,6 +39,7 @@ import { u as useGlobalUniverse } from "@/lib/globalUniverse";
 import { filterTickersByClassification } from "@/lib/filterTickersByClassification";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useGroupScope } from "@/lib/useGroupScope";
+import { LevelRankPanel } from "@/components/LevelRankPanel";
 import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
@@ -54,7 +55,7 @@ import GridProminenceToggle from "@/components/GridProminenceToggle";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
-import { Anchor, TrendingUp } from "lucide-react";
+import { Anchor, ChevronDown, ChevronRight, TrendingUp } from "lucide-react";
 import DateInput from "@/components/DateInput";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, KEY_DEFAULTS, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
@@ -443,6 +444,7 @@ export default function LevelsAndTrendlines() {
   // basket run list, or the pair-combo legs. Single and Pair are one name.
   const universePin = useUniversePin();
 
+  const [showLevelRank, setShowLevelRank] = useState(false);
   const [datePreset, setDatePreset] = useState("3y");
   const [dateRange, setDateRange] = useState(() => getDateRangeFromPreset("3y"));
   // "As of": run the detectors on the bars up to this date (the preset's span
@@ -734,6 +736,8 @@ export default function LevelsAndTrendlines() {
     }
     return universePin.tickers.map((t) => byUp.get(t.toUpperCase()) ?? { ticker: t.toUpperCase(), name: t.toUpperCase() });
   }, [universePin.exact, universePin.tickers, source, liveTickerList, allTickers, group.pool]);
+  /** Level Proximity Rank runs on single names in scope (pair rows are skipped). */
+  const levelRankTickers = useMemo(() => [...new Set(tickerList.filter((t: any) => !t.pairA && !String(t.ticker).includes("/")).map((t) => t.ticker))], [tickerList]);
   const liveRunTickers = useMemo(
     () => (source === "pairCombo" ? livePcLegs : liveTickerList.map((t) => t.ticker)),
     [source, livePcLegs, liveTickerList],
@@ -1525,6 +1529,15 @@ export default function LevelsAndTrendlines() {
 
         {/* Progress */}
         {running && (<div className="text-[10px] text-muted-foreground">Scanning {progress.current} / {progress.total}…</div>)}
+
+        {/* ── Level Proximity Rank (lib/levelRank) ── */}
+        <div className="border border-border rounded" data-testid="lr-section">
+          <Hinted id="lr-toggle"><button type="button" onClick={() => setShowLevelRank((v) => !v)} className="w-full flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-left hover:bg-muted/40" data-testid="lr-toggle">
+            {showLevelRank ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />} Level Proximity Rank
+            <span className="font-normal text-[10px] text-muted-foreground">— every stock in scope by distance to its nearest support / resistance</span>
+          </button></Hinted>
+          {showLevelRank && <div className="px-2 pb-2"><LevelRankPanel tickers={levelRankTickers} /></div>}
+        </div>
 
         {/* ── Detector results ── */}
         <div className="border border-border rounded">

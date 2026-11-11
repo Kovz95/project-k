@@ -12,14 +12,28 @@ const MIN_BARS = 100;
 export const HINT_PAGE: HintPageSpec = {
   routes: ["levels"],
   name: "Levels & Trendlines",
-  prefix: ["cs", "tl", "sr", "lt", "levels", "macdsr"],
-  files: ["client/src/pages/LevelsAndTrendlines.tsx"],
+  prefix: ["cs", "tl", "sr", "lt", "levels", "macdsr", "lr"],
+  files: ["client/src/pages/LevelsAndTrendlines.tsx", "client/src/components/LevelRankPanel.tsx"],
 };
 
 const BREAK_RULE = `A break is a close at least Break % beyond the line (default ${KEY_DEFAULTS.breakPct * 100} %); price must then clear the line by the same margin before it can break back, so a close wobbling around a line is one break, not a stream of them.`;
 const SR_SCORE = "Level score = 0.3 × min(touches ÷ 10, 1) + 0.3 × bounce rate + 0.2 × hold rate + 0.2 × recency (1 − days since last touch ÷ 365), shown ×100.";
 
 export const LEVELS_HINTS: HintCatalog = {
+  // ── Level Proximity Rank (lib/levelRank, components/LevelRankPanel) ──
+  "lr-toggle": { does: "Show the Level Proximity Rank: every single stock in the current scope by distance to its nearest key support below and resistance above." },
+  "lr-kind": {
+    does: "Which level sources count: key S/R (pivot clusters), unbroken key trendlines projected to today, Fibonacci retracements of the last 252 bars' swing, and unfilled gaps of at least 1% (the fill price).",
+    read: "Levels further than 15% from the close are ignored.",
+  },
+  "lr-h": { does: "Validate horizon: the forward return each month-end's level reading is tested against (adjusted closes)." },
+  "lr-years": { does: "Years of month-ends Validate re-detects levels for. Each month-end runs the detectors on the bars up to that date only, so it scales the run time." },
+  "lr-run": { does: "Load OHLC for every single stock in scope, detect today's levels, and re-detect them point-in-time at each past month-end for Validate." },
+  "lr-cancel": { does: "Stop the run." },
+  "lr-list-support": { does: "List stocks by distance to the nearest level below, closest first.", read: "Distance is in ATR(14), so 1.0 means one typical day's range away. Kinds shows which sources agree within half an ATR (×N = how many levels)." },
+  "lr-list-resistance": { does: "List stocks by distance to the nearest level above, closest first." },
+  "lr-max-atr": { does: "Only stocks within this many ATRs of the level (blank = all)." },
+  "lr-csv": { does: "Download the listed stocks with both sides' levels, distances and sources." },
   // ── Header ────────────────────────────────────────────────────────────────
   "levels-indicators-toggle": {
     does: "Open the shared Indicators panel for the merged chart of the expanded result row (bands, MAs, Trendlines v2, Fractal Trendlines, patterns off).",
