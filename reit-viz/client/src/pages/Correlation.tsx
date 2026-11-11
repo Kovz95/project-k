@@ -31,6 +31,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
 import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislocationScan";
+import { DislocRankPanel } from "@/components/DislocRankPanel";
 import { groupHistoryLabel, runGroupDislocationScan, type GroupScanReport } from "@/lib/dislocGroupScan";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -1769,6 +1770,9 @@ function DislocationScanPanel({
               )}
             </div>
           </div>
+        )}
+        {result && !scanning && result.mode !== "idio" && result.rows.length > 0 && (
+          <DislocRankPanel rows={filteredRows} scopeMeta={scopeMeta} onPin={onPin} />
         )}
       </div>
 

@@ -13,7 +13,7 @@ export const HINT_PAGE: HintPageSpec = {
     "corr", "uni", "disloc", "driver", "matrix", "hrp", "acf", "tab",
     "toggle-corr-chart", "methodology-toggle", "run-driver-scan", "run-disloc-scan", "group-matrix",
   ],
-  files: ["client/src/pages/Correlation.tsx", "client/src/components/GroupMatrixView.tsx"],
+  files: ["client/src/pages/Correlation.tsx", "client/src/components/GroupMatrixView.tsx", "client/src/components/DislocRankPanel.tsx"],
   // Shared components mounted under this page's prefixes (phase T5 catalogs):
   // the matrix metric picker is `MetricPicker`, not a page control.
   exempt: ["uni-corr-metric"],
@@ -28,6 +28,27 @@ const SENS_LINE =
   "Sensitivity (β units): the Macro Sensitivity convention — stocks as % returns, yield-type macro as percentage-point changes, other macro as % changes, so β reads as % per +100bp or % per +1%.";
 
 export const CORR_HINTS: HintCatalog = {
+  // ── Disloc › Reversion rank (lib/dislocRank) ──
+  "disloc-rank": {
+    does: "Reversion-rank settings: the |z| a spread counts as stretched at, the trailing window its z is measured over, when it counts as reverted, and the fewest past episodes a pair needs to be ranked.",
+    read: "z here is trailing (what you'd have seen at the time), not the scan's full-history spread z.",
+  },
+  "disloc-rank-h": { does: "How long each fade is held: the outcome of a past episode is the spread change over this many trading days." },
+  "disloc-rank-by": {
+    does: "What orders the list: expected fade (mean return shrunk for few episodes), mean fade, hit rate, how often the spread actually reverted, or the t-stat.",
+  },
+  "disloc-rank-run": {
+    does: "Rank the scan's pairs (after the column filters) by how fading this pair's past dislocations on today's side played out.",
+    note: "A correlation breakdown is itself evidence against reversion — the Scan column keeps that context next to the track record.",
+  },
+  "disloc-rank-cancel": { does: "Stop the run." },
+  "disloc-rank-csv": { does: "Download the ranked pairs with every column." },
+  "disloc-rank-pin": { does: "Open this pair in the Pairwise tab." },
+  "disloc-rank-val-years": { does: "How many years of month-ends the walk-forward covers." },
+  "disloc-rank-val-run": {
+    does: "At each month-end, score every pair in scope that is stretched that day from its episodes finished by then, and compare with the fade return over the next horizon.",
+    read: "Two controls: fading every stretched pair (does fading pay at all here?) and ranking by |z| alone (do bigger stretches revert more?). The track record earns its place only if it beats both.",
+  },
   // ── Shell ─────────────────────────────────────────────────────────────────
   "corr-sidebar-expand": { does: "Reopen the sidebar with the tab switcher and the active tab's controls." },
   "corr-sidebar-collapse": {
