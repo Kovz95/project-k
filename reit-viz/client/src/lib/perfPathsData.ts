@@ -9,22 +9,33 @@ import { useEffect, useRef, useState } from "react";
 import { getDates, getCloseIndexMap, getMetricSeries, getEventDatesFor, type EventType } from "@/lib/dataService";
 import {
   periodsSpark, quarterSpark, monthSpark, eventDetail, seasonalSpark, periodDetail, quarterDetail, monthDetail, resample,
+  periodsSparkComposite, periodDetailComposite, calendarDetailComposite, quarterSparkComposite, monthSparkComposite, seasonalSparkComposite,
+  QUARTER_POINTS, MONTH_POINTS,
   type PeriodsSpark, type CalendarSpark, type PathSet,
 } from "@shared/perfPaths";
 
-export interface PathSource { dates: string[]; c: Float64Array }
+/** Closes on a date axis + which table's pricing rules apply ("composite" = basket / pair rows, priced client-side). */
+export interface PathSource { dates: string[]; c: Float64Array; rules: "server" | "composite"; bars?: Array<{ date: string; close: number }> }
 export interface PathRowLike { ticker: string; isBasket?: boolean; isPair?: boolean; priceOnly?: boolean }
 export type BarsByName = Record<string, Array<{ date: string; close: number }>> | undefined;
 
 const srcCache = new Map<string, Promise<PathSource | null>>();
-function fromBars(bars: Array<{ date: string; close: number }>): PathSource {
-  return { dates: bars.map((b) => b.date), c: Float64Array.from(bars, (b) => (b.close > 0 ? b.close : NaN)) };
+function fromBars(bars: Array<{ date: string; close: number }>, rules: PathSource["rules"]): PathSource {
+  return { dates: bars.map((b) => b.date), c: Float64Array.from(bars, (b) => (b.close > 0 ? b.close : NaN)), rules, bars };
+}
+/** Composite bars on the global date axis — how getPairEventReturns prices pair events. */
+async function onGlobalAxis(bars: Array<{ date: string; close: number }>): Promise<{ dates: string[]; c: Float64Array }> {
+  const dates = await getDates();
+  const idx = new Map(dates.map((d, i) => [d, i] as [string, number]));
+  const c = new Float64Array(dates.length).fill(NaN);
+  for (const b of bars) { const i = idx.get(b.date); if (i !== undefined && b.close > 0) c[i] = b.close; }
+  return { dates, c };
 }
 /** The closes a row's table cells were priced from. */
 export function pathSource(row: PathRowLike, barsByName?: BarsByName): Promise<PathSource | null> {
   if (row.isBasket || row.isPair) {
     const bars = barsByName?.[row.ticker];
-    return Promise.resolve(bars && bars.length > 2 ? fromBars(bars) : null);
+    return Promise.resolve(bars && bars.length > 2 ? fromBars(bars, "composite") : null);
   }
   const key = `${row.priceOnly ? "y" : "w"}|${row.ticker.toUpperCase()}`;
   let p = srcCache.get(key);
@@ -33,13 +44,13 @@ export function pathSource(row: PathRowLike, barsByName?: BarsByName): Promise<P
       if (row.priceOnly) {
         const pts = await getMetricSeries(row.ticker, "close");
         const bars = pts.filter((q) => Number.isFinite(q.value) && q.value > 0).map((q) => ({ date: q.time.slice(0, 10), close: q.value }));
-        return bars.length > 2 ? fromBars(bars) : null;
+        return bars.length > 2 ? fromBars(bars, "server") : null;
       }
       const [dates, map] = await Promise.all([getDates(), getCloseIndexMap(row.ticker)]);
       if (!map.size) return null;
       const c = new Float64Array(dates.length).fill(NaN);
       for (const [i, v] of map) if (i < dates.length && Number.isFinite(v) && v !== 0) c[i] = v;
-      return { dates, c };
+      return { dates, c, rules: "server" as const };
     })().catch(() => null);
     srcCache.set(key, p);
   }
@@ -57,15 +68,18 @@ export interface SparkOpts { customStart?: string; customEnd?: string; eventType
 async function sparkFor(view: PerfPathView, row: PathRowLike, o: SparkOpts): Promise<Spark | null> {
   const src = await pathSource(row, o.barsByName);
   if (!src) return null;
+  const comp = src.rules === "composite";
+  const custom = o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined;
   if (view === "periods") {
-    const d = periodsSpark(src.dates, src.c, 64, o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined);
+    const d = comp ? periodsSparkComposite(src.dates, src.c, 64, custom) : periodsSpark(src.dates, src.c, 64, custom);
     return d ? { kind: "periods", data: d } : null;
   }
-  if (view === "seasonality") return { kind: "calendar", data: quarterSpark(src.dates, src.c) };
-  if (view === "monthly") return { kind: "calendar", data: monthSpark(src.dates, src.c) };
+  if (view === "seasonality") return { kind: "calendar", data: comp ? quarterSparkComposite(src.dates, src.c) : quarterSpark(src.dates, src.c) };
+  if (view === "monthly") return { kind: "calendar", data: comp ? monthSparkComposite(src.dates, src.c) : monthSpark(src.dates, src.c) };
   if (!o.eventType) return null;
   const evDates = await getEventDatesFor((row.isPair ? row.ticker.split("/")[0] : row.ticker), o.eventType);
-  const d = eventDetail(src.dates, src.c, evDates);
+  const ax = comp && src.bars ? await onGlobalAxis(src.bars) : src;
+  const d = eventDetail(ax.dates, ax.c, evDates);
   if (!d) return null;
   // 85 bars → 43 points (day 0 stays a point: index 21 → 21 · 42 / 84 = 10.5 → kept as the zero marker fraction).
   return { kind: "events", mean: resample(d.mean.map((v) => (Number.isFinite(v) ? v : 0)), 43), zero: d.zeroIndex! / (d.mean.length - 1), n: d.instances.length };
@@ -107,11 +121,14 @@ export function usePerfSparks(view: string, rows: PathRowLike[], o: SparkOpts, e
 export async function pathDetailFor(view: PerfPathView, row: PathRowLike, key: string, o: SparkOpts): Promise<PathSet | null> {
   const src = await pathSource(row, o.barsByName);
   if (!src) return null;
-  if (view === "periods") return periodDetail(src.dates, src.c, key, o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined);
-  if (view === "seasonality") return quarterDetail(src.dates, src.c, +key.replace("Q", ""));
-  if (view === "monthly") return monthDetail(src.dates, src.c, MONTH_INDEX[key] ?? 1);
+  const comp = src.rules === "composite";
+  const custom = o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined;
+  if (view === "periods") return comp ? periodDetailComposite(src.dates, src.c, key, custom) : periodDetail(src.dates, src.c, key, custom);
+  if (view === "seasonality") { const q = +key.replace("Q", ""); return comp ? calendarDetailComposite(src.dates, src.c, "quarter", q, QUARTER_POINTS) : quarterDetail(src.dates, src.c, q); }
+  if (view === "monthly") { const m = MONTH_INDEX[key] ?? 1; return comp ? calendarDetailComposite(src.dates, src.c, "month", m, MONTH_POINTS) : monthDetail(src.dates, src.c, m); }
   if (!o.eventType) return null;
-  return eventDetail(src.dates, src.c, await getEventDatesFor(row.isPair ? row.ticker.split("/")[0] : row.ticker, o.eventType));
+  const ax = comp && src.bars ? await onGlobalAxis(src.bars) : src;
+  return eventDetail(ax.dates, ax.c, await getEventDatesFor(row.isPair ? row.ticker.split("/")[0] : row.ticker, o.eventType));
 }
 const MONTH_INDEX: Record<string, number> = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 
@@ -129,7 +146,7 @@ export function useSeasonalSparks(items: Array<{ key: string; row: PathRowLike; 
         if (cancelled) return;
         if (cache.current.has(it.key)) continue;
         const src = await pathSource(it.row, barsByName);
-        cache.current.set(it.key, src ? seasonalSpark(src.dates, src.c, it.startMMDD, it.days) : null);
+        cache.current.set(it.key, src ? (src.rules === "composite" ? seasonalSparkComposite : seasonalSpark)(src.dates, src.c, it.startMMDD, it.days) : null);
         if (++since % 10 === 0) { bump((n) => n + 1); await yieldMain(); }
       }
       if (!cancelled) bump((n) => n + 1);

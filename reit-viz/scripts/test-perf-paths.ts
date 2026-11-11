@@ -6,6 +6,7 @@
 import {
   periodsSpark, periodDetail, quarterDetail, monthDetail, quarterSpark, monthSpark, eventDetail, seasonalSpark,
   serverSeasonalPricing, resample, PERIOD_KEYS, EVENT_PRE,
+  periodsSparkComposite, periodDetailComposite, calendarDetailComposite, quarterSparkComposite, monthSparkComposite, seasonalSparkComposite, compositeSeasonalPricing,
 } from "../shared/perfPaths";
 import { periodStartDate } from "../shared/periodStart";
 import { scanSeasonalWindows, SEASONAL_SCAN_DEFAULTS } from "../shared/seasonalScan";
@@ -125,6 +126,39 @@ console.log("6. resample keeps the ends");
   const v = [0, 1, 4, 2, 7, 3];
   const r5 = resample(v, 4), r20 = resample(v, 20);
   check(r5[0] === 0 && r5[3] === 3 && r20[0] === 0 && r20[19] === 3, "first and last points exact at any length");
+}
+
+console.log("7. Composite rows (baskets / pairs): the client's composite pricing");
+{
+  // Dense composite bars (a pair ratio / basket index).
+  const bars = dates.map((d, i) => ({ date: d, close: Number.isFinite(c[i]) ? c[i] : NaN })).filter((b) => Number.isFinite(b.close));
+  const bd = bars.map((b) => b.date), bc = Float64Array.from(bars, (b) => b.close);
+  // PerfFamily copies.
+  const firstAt = (iso: string) => { let lo = 0, hi = bars.length - 1, ans = -1; while (lo <= hi) { const mid = (lo + hi) >> 1; if (bars[mid].date >= iso) { ans = mid; hi = mid - 1; } else lo = mid + 1; } return ans; };
+  const barRet = (f: number, t: number) => (f < 0 || t <= f || t >= bars.length ? null : (bars[t].close / bars[f].close - 1) * 100);
+  const sub = (iso: string, d: number) => { const x = new Date(iso + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() - d); return x.toISOString().slice(0, 10); };
+  const last = bars.length - 1;
+  const sp = periodsSparkComposite(bd, bc)!;
+  let worst = 0;
+  for (const [k, d] of Object.entries({ "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365 })) worst = Math.max(worst, Math.abs((sp.finals[k] ?? NaN) - (barRet(firstAt(sub(bars[last].date, d)), last) ?? NaN)));
+  check(worst < 1e-9 && Math.abs(sp.path[sp.path.length - 1] - (sp.finals["12M"] ?? NaN)) < 1e-9, `periods: composite finals = basketPerfRow (worst ${worst.toExponential(1)})`);
+  const cs = { from: "2016-05-02", to: "2017-03-10" };
+  let ti = firstAt(cs.to); if (ti < 0) ti = last; else if (bars[ti].date > cs.to) ti--;
+  check(Math.abs((periodDetailComposite(bd, bc, "custom", cs)!.instances[0].final) - (barRet(firstAt(cs.from), ti) ?? NaN)) < 1e-9, "custom range: composite detail end = basketPerfRow custom");
+  const qr: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] }; const mr: Record<number, number[]> = {};
+  for (let i = 0; i < bars.length;) { const y = bars[i].date.slice(0, 4), q = Math.floor((+bars[i].date.slice(5, 7) - 1) / 3) + 1; let j = i; while (j + 1 < bars.length && bars[j + 1].date.slice(0, 4) === y && Math.floor((+bars[j + 1].date.slice(5, 7) - 1) / 3) + 1 === q) j++; const r = barRet(i, j); if (r !== null) qr[q].push(r); i = j + 1; }
+  for (let i = 0; i < bars.length;) { const ym = bars[i].date.slice(0, 7); let j = i; while (j + 1 < bars.length && bars[j + 1].date.slice(0, 7) === ym) j++; const r = barRet(i, j); if (r !== null) (mr[+ym.slice(5, 7)] ||= []).push(r); i = j + 1; }
+  const avg = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
+  let wq = 0, wm = 0;
+  const qsC = quarterSparkComposite(bd, bc), msC = monthSparkComposite(bd, bc);
+  for (const q of [1, 2, 3, 4]) { const d = calendarDetailComposite(bd, bc, "quarter", q, 32)!; wq = Math.max(wq, Math.abs(d.mean[d.mean.length - 1] - avg(qr[q])), Math.abs((qsC.segments[q - 1].final ?? NaN) - avg(qr[q]))); }
+  for (let m = 1; m <= 12; m++) { const d = calendarDetailComposite(bd, bc, "month", m, 22)!; wm = Math.max(wm, Math.abs(d.mean[d.mean.length - 1] - avg(mr[m])), Math.abs((msC.segments[m - 1].final ?? NaN) - avg(mr[m]))); }
+  check(wq < 1e-9, `quarters: composite means = basketPerfRow Q1–Q4 (worst ${wq.toExponential(1)})`);
+  check(wm < 1e-9, `months: composite means = basketMonthlyRow (worst ${wm.toExponential(1)})`);
+  const { years, asOf, returnFor } = compositeSeasonalPricing(bd, bc);
+  const scan = scanSeasonalWindows(years, returnFor, { ...SEASONAL_SCAN_DEFAULTS, top: 8 }, asOf);
+  let ws = 0; for (const w of [...scan.bullish, ...scan.bearish]) { const p = seasonalSparkComposite(bd, bc, w.startMMDD, w.calendarDays)!; ws = Math.max(ws, Math.abs(p[p.length - 1] - w.avgReturn)); }
+  check(ws < 1e-9, `seasonal: composite window paths end on the composite scan's Avg (worst ${ws.toExponential(1)})`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

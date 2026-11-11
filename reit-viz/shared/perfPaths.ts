@@ -276,3 +276,96 @@ export function seasonalSpark(dates: readonly string[], c: Float64Array, startMM
   return resample(meanPath(paths.years.map((y) => y.points)), n);
 }
 export { isoAddDays };
+
+// ── Composite rows (baskets / pairs): the client's composite pricing ────────
+// PerfFamily basketPerfRow / basketMonthlyRow / basketSeasonalRow price composite
+// bars differently from the server tables:
+//   periods  — first bar on/after (last date − 7 / 30 / 91 / 182 / 365 days) → last bar;
+//              custom — first bar on/after the start → last bar on/before the end;
+//   quarters / months — first bar INSIDE the period → its last bar;
+//   seasonal — first bar on/after each date, start within 7 days (shared/seasonalRank.barsReturnFor).
+// Bars are dense (every index has a close), so a path is just closes ÷ the start close.
+const COMPOSITE_DAYS: Record<string, number> = { "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365 };
+function firstAtOrAfter(dates: readonly string[], iso: string): number {
+  let lo = 0, hi = dates.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (dates[mid] >= iso) { ans = mid; hi = mid - 1; } else lo = mid + 1; }
+  return ans;
+}
+const subDays = (iso: string, d: number) => isoAddDays(iso, -d);
+function denseCum(c: Float64Array, from: number, to: number): number[] | null {
+  if (from < 0 || to <= from || to >= c.length || !(c[from] > 0) || !(c[to] > 0)) return null;
+  const out: number[] = []; let last = c[from];
+  for (let i = from; i <= to; i++) { if (Number.isFinite(c[i]) && c[i] > 0) last = c[i]; out.push((last / c[from] - 1) * 100); }
+  out[out.length - 1] = (c[to] / c[from] - 1) * 100;
+  return out;
+}
+function compositeRange(dates: readonly string[], key: string, custom?: { from: string; to: string }): [number, number] | null {
+  const last = dates.length - 1; if (last < 1) return null;
+  if (key === "custom" && custom) {
+    const f = firstAtOrAfter(dates, custom.from); let t = firstAtOrAfter(dates, custom.to);
+    if (t < 0) t = last; else if (dates[t] > custom.to) t--;
+    return [f, t];
+  }
+  return [firstAtOrAfter(dates, subDays(dates[last], COMPOSITE_DAYS[key] ?? 365)), last];
+}
+export function periodsSparkComposite(dates: readonly string[], c: Float64Array, n = 64, custom?: { from: string; to: string }): PeriodsSpark | null {
+  const finals: Record<string, number | null> = {};
+  for (const k of PERIOD_KEYS) { const r = compositeRange(dates, k); const p = r ? denseCum(c, r[0], r[1]) : null; finals[k] = p ? p[p.length - 1] : null; }
+  const main = custom ? compositeRange(dates, "custom", custom) : compositeRange(dates, "12M");
+  if (!main) return null;
+  const p = denseCum(c, main[0], main[1]); if (!p) return null;
+  if (custom) finals.custom = p[p.length - 1];
+  const span = Math.max(1, main[1] - main[0]);
+  const ticks = custom ? [] : PERIOD_KEYS.slice(0, 4).map((k) => ({ key: k, frac: Math.max(0, ((compositeRange(dates, k)?.[0] ?? main[0]) - main[0]) / span) }));
+  return { path: resample(p, n), ticks, finals };
+}
+export function periodDetailComposite(dates: readonly string[], c: Float64Array, key: string, custom?: { from: string; to: string }): PathSet | null {
+  const r = compositeRange(dates, key, custom); if (!r) return null;
+  const p = denseCum(c, r[0], r[1]); if (!p) return null;
+  let iMax = 0, iMin = 0; for (let i = 1; i < p.length; i++) { if (p[i] > p[iMax]) iMax = i; if (p[i] < p[iMin]) iMin = i; }
+  return { title: key === "custom" ? "Custom range" : `Last ${key}`, xLabels: p.map((_, i) => dates[r[0] + i]), instances: [{ label: key, points: p, final: p[p.length - 1] }], mean: p, marks: [{ index: iMax, label: "max" }, { index: iMin, label: "min" }] };
+}
+/** Consecutive runs of bars sharing a period key ("2019-Q2" / "2019-05"). */
+function runs(dates: readonly string[], keyOf: (d: string) => string): Array<{ key: string; i: number; j: number }> {
+  const out: Array<{ key: string; i: number; j: number }> = [];
+  for (let i = 0; i < dates.length;) { const k = keyOf(dates[i]); let j = i; while (j + 1 < dates.length && keyOf(dates[j + 1]) === k) j++; out.push({ key: k, i, j }); i = j + 1; }
+  return out;
+}
+const qKey = (d: string) => `${d.slice(0, 4)}-Q${Math.floor((+d.slice(5, 7) - 1) / 3) + 1}`;
+export function calendarDetailComposite(dates: readonly string[], c: Float64Array, unit: "quarter" | "month", which: number, n: number): PathSet | null {
+  const keyOf = unit === "quarter" ? qKey : (d: string) => d.slice(0, 7);
+  const want = (k: string) => (unit === "quarter" ? k.endsWith(`Q${which}`) : +k.slice(5, 7) === which);
+  const all = runs(dates, keyOf); const lastKey = all[all.length - 1]?.key;
+  const inst: PathInstance[] = [];
+  for (const r of all) {
+    if (!want(r.key)) continue;
+    const p = denseCum(c, r.i, r.j); if (!p) continue;
+    inst.push({ label: r.key.slice(0, 4), points: resample(p, n), final: p[p.length - 1], live: r.key === lastKey });
+  }
+  if (!inst.length) return null;
+  const label = unit === "quarter" ? `Q${which}` : MONTHS[which - 1];
+  return { title: label, xLabels: Array.from({ length: n }, (_, k) => `${Math.round((k / (n - 1)) * 100)}% of ${label}`), instances: inst, mean: meanPath(inst.map((i) => i.points)) };
+}
+export function quarterSparkComposite(dates: readonly string[], c: Float64Array): CalendarSpark {
+  return chain([1, 2, 3, 4].map((q) => ({ key: `Q${q}`, mean: calendarDetailComposite(dates, c, "quarter", q, 12)?.mean ?? null })), 12);
+}
+export function monthSparkComposite(dates: readonly string[], c: Float64Array): CalendarSpark {
+  return chain(MONTHS.map((k, i) => ({ key: k, mean: calendarDetailComposite(dates, c, "month", i + 1, 6)?.mean ?? null })), 6);
+}
+/** Composite seasonal pricing (PerfFamily barsSeasonalPricing). */
+export function compositeSeasonalPricing(dates: readonly string[], c: Float64Array): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
+  const years = [...new Set(dates.map((d) => +d.slice(0, 4)))].sort((a, b) => a - b);
+  const returnFor = (s: string, e: string): number | null => {
+    const si = firstAtOrAfter(dates, s), ei = firstAtOrAfter(dates, e);
+    if (si < 0 || ei < 0 || ei <= si || dates[si] > isoAddDays(s, 7)) return null;
+    const a = c[si], b = c[ei];
+    return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
+  };
+  return { years, asOf: dates[dates.length - 1] ?? "", returnFor };
+}
+export function seasonalSparkComposite(dates: readonly string[], c: Float64Array, startMMDD: string, days: number, n = 40): number[] | null {
+  const { years, asOf, returnFor } = compositeSeasonalPricing(dates, c);
+  const paths = seasonalWindowPaths(years, returnFor, startMMDD, days, asOf);
+  if (!paths.years.length) return null;
+  return resample(meanPath(paths.years.map((y) => y.points)), n);
+}
