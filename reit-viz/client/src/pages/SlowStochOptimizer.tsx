@@ -45,6 +45,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { P as PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
@@ -176,6 +177,8 @@ export default function SlowStochOptimizer() {
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = useState("stocks");
   const { baskets } = useBaskets();
   const [signalKind, setSignalKind] = useState<SignalKind>("kd_cross_in_zone");
@@ -279,9 +282,11 @@ export default function SlowStochOptimizer() {
     return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [tickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && mode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, mode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: mode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const pairComboPicker = usePairComboPicker(filteredTickers.map(t => t.ticker), mode === "pairCombo", "slowstoch-pc");
@@ -317,12 +322,12 @@ export default function SlowStochOptimizer() {
 
   // ── Workspace state ──
   const serializeState = useCallback(() => ({
-    selectedTicker, pairTickerA, pairTickerB, basketTickers, mode,
+    selectedTicker, pairTickerA, pairTickerB, basketTickers, basketSourceId, mode,
     frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax,
     minHold, results: persistedSnapshot(), expandedTicker, runSort, pairCombo: pairComboPicker.serialize(),
     inputSelection, basketMode, colFilters: cfResults.filters,
     universePin: universePin.serialize(),
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode, cfResults.filters, universePin.serialize]);
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode, cfResults.filters, universePin.serialize, basketSourceId]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -332,6 +337,7 @@ export default function SlowStochOptimizer() {
     if (saved.pairTickerA) setPairTickerA(saved.pairTickerA);
     if (saved.pairTickerB) setPairTickerB(saved.pairTickerB);
     if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((t: any) => typeof t === "string"));
+    if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
     if (saved.frequency === "daily" || saved.frequency === "weekly" || saved.frequency === "monthly" || saved.frequency === "weekly_on_daily" || saved.frequency === "monthly_on_daily") setFrequency(saved.frequency);
     else if ((saved.timeframe === "weekly" && saved.frequency === undefined) || (saved.barInterval === "weekly" && saved.frequency === undefined)) setFrequency("weekly");
     if (ALL_SIGNAL_KINDS.includes(saved.signalKind)) setSignalKind(saved.signalKind);
@@ -795,7 +801,7 @@ export default function SlowStochOptimizer() {
           /></Hinted>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
         </div>
       </div>
 
@@ -938,7 +944,7 @@ export default function SlowStochOptimizer() {
           {/* Toolbar */}
           <div className="flex items-center justify-between gap-3 px-4 py-1 border-b border-border flex-shrink-0">
             <span className="text-[11px] text-muted-foreground">Slow Stochastic · {SIGNAL_KIND_LABELS[signalKind]}</span>
-            <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+            <PresetBar kind="slowstoch" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
           </div>
 
           {/* Controls */}
@@ -969,7 +975,8 @@ export default function SlowStochOptimizer() {
 
             {mode === "basket" && (
               <div className="flex flex-col gap-2">
-                <BasketPicker tickers={filteredTickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="slowstoch-basket" />
+                <BasketPicker tickers={filteredTickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="slowstoch-basket" sourceId={basketSourceId} onSourceChange={setBasketSourceId} />
+                {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="slowstoch-basket-pin" />}
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                   <div className="flex gap-px" data-testid="slowstoch-basket-mode">

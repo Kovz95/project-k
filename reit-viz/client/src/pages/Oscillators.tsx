@@ -37,6 +37,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { PairSeriesDetailOverlay } from "@/components/pairs/PairDetailCharts";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import DateInput from "@/components/DateInput";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
@@ -262,6 +263,8 @@ export default function Oscillators() {
   };
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketRunMode, setBasketRunMode] = useState("stocks");
   const { baskets: basketsDef } = (useBaskets as any)();
   const [isRunning, setIsRunning] = useState(false);
@@ -338,9 +341,11 @@ export default function Oscillators() {
     return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [allTickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && mode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, mode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: mode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const pairComboPicker = usePairComboPicker(
@@ -1191,13 +1196,14 @@ export default function Oscillators() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       evalResult,
       evalSide,
       universePin: universePin.serialize(),
     }),
     // `results` stays in the deps so a completed run changes the serialize identity and gets pushed to the workspace (the payload itself is the slim snapshot).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide, universePin.serialize]
+    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, basketSourceId, evalResult, evalSide, universePin.serialize]
   );
 
   const applyInputs = useCallback((saved: any) => {
@@ -1225,6 +1231,7 @@ export default function Oscillators() {
     if (saved.pairTickerA) setPairTickerA(saved.pairTickerA);
     if (saved.pairTickerB) setPairTickerB(saved.pairTickerB);
     if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((s: any) => typeof s === "string"));
+    if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
     if (saved.evalResult !== undefined) { setEvalResult(saved.evalResult); setEvalRanKey(null); }
     if (saved.evalSide === "long" || saved.evalSide === "short") setEvalSide(saved.evalSide);
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
@@ -1639,7 +1646,7 @@ export default function Oscillators() {
         </>
       ) : (
         <>
-          <PresetBar kind="osc" captureInputs={presetCaptureInputs} applyInputs={presetApplyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="osc" captureInputs={presetCaptureInputs} applyInputs={presetApplyInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
               <div>
@@ -1844,7 +1851,10 @@ export default function Oscillators() {
                     onChange={setBasketTickers}
                     disabled={isRunning}
                     testIdPrefix="osc-basket"
+                    sourceId={basketSourceId}
+                    onSourceChange={setBasketSourceId}
                   />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="osc-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="osc-basket-mode">

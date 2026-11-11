@@ -13,6 +13,7 @@ import { BasketPicker } from "@/components/BasketPicker";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import DateInput from "@/components/DateInput";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
@@ -484,6 +485,8 @@ export default function ROCOptimizer() {
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = usePersistedState<"stocks" | "combined">("roc-basket-mode", "stocks");
   const { baskets: userBaskets } = useBaskets();
   const [running, setRunning] = useState(false);
@@ -554,9 +557,11 @@ export default function ROCOptimizer() {
     return [...tickers, ...classFilterState.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [tickers, classFilterState.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilterState.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilterState.filteredTickers],
+    () => (universePin.exact && mode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilterState.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilterState.filteredTickers, mode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: mode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilterState.filteredTickers.map((t: any) => t.ticker), [classFilterState.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const classFilteredTickers = pinnedUniverse;
@@ -1366,6 +1371,7 @@ export default function ROCOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       pairCombo: pairComboState.serialize(),
       inputSelection,
@@ -1404,6 +1410,7 @@ export default function ROCOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       pairComboState,
       inputSelection,
@@ -1454,6 +1461,7 @@ export default function ROCOptimizer() {
       if (typeof data.pairTickerB === "string") setPairTickerB(data.pairTickerB);
       if (Array.isArray(data.basketTickers))
         setBasketTickers(data.basketTickers.filter((t: any) => typeof t === "string"));
+      if (typeof data.basketSourceId === "string") setBasketSourceId(data.basketSourceId);
       if (data.basketMode === "stocks" || data.basketMode === "combined")
         setBasketMode(data.basketMode);
       if (Array.isArray(data.results)) setResults(data.results);
@@ -2060,7 +2068,7 @@ export default function ROCOptimizer() {
       ) : (
         <>
           {/* PresetBar */}
-          <PresetBar kind="roc" captureInputs={captureInputsForPreset} applyInputs={applyInputsFromPreset} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="roc" captureInputs={captureInputsForPreset} applyInputs={applyInputsFromPreset} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize controls */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
@@ -2418,7 +2426,10 @@ export default function ROCOptimizer() {
                     onChange={setBasketTickers}
                     disabled={running}
                     testIdPrefix="roc-basket"
+                    sourceId={basketSourceId}
+                    onSourceChange={setBasketSourceId}
                   />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="roc-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Basket Run Mode

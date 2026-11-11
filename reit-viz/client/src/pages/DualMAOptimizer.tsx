@@ -29,6 +29,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import CartesianGrid from "@/components/CartesianGrid";
@@ -234,6 +235,8 @@ export default function DualMAOptimizer() {
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = useState("stocks");
   const { baskets } = useBaskets();
   const tickerSetRef = useRef(false);
@@ -299,9 +302,11 @@ export default function DualMAOptimizer() {
     return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [tickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && mode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, mode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: mode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const pairComboPicker = usePairComboPicker(filteredTickers.map(t => t.ticker), mode === "pairCombo", "dualma-pc");
@@ -337,7 +342,7 @@ export default function DualMAOptimizer() {
   const serializeState = useCallback(
     () => ({
       selectedTicker, pairTickerA, pairTickerB,
-      basketTickers, basketMode, mode, gridSize, results: persistedSnapshot(),
+      basketTickers, basketSourceId, basketMode, mode, gridSize, results: persistedSnapshot(),
       expandedTicker, sortKey, sortAsc, evalTicker,
       evalBiasMAType: biasMAType, evalBiasLen: biasLen,
       evalTriggerMAType: triggerMAType, evalTriggerLen: triggerLen,
@@ -350,7 +355,7 @@ export default function DualMAOptimizer() {
     }),
     [
       selectedTicker, pairTickerA, pairTickerB,
-      basketTickers, basketMode, mode, gridSize, results,
+      basketTickers, basketSourceId, basketMode, mode, gridSize, results,
       expandedTicker, sortKey, sortAsc, evalTicker,
       biasMAType, biasLen, triggerMAType, triggerLen,
       slopeMethod, slopeLookback, slopeMinPct, allowShort,
@@ -373,6 +378,7 @@ export default function DualMAOptimizer() {
       if (saved.gridSize === "quick" || saved.gridSize === "standard" || saved.gridSize === "deep") setGridSize(saved.gridSize);
       if (saved.pairCombo) pairComboPicker.hydrate(saved.pairCombo);
       if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((t: any) => typeof t === "string"));
+      if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
       if (saved.basketMode === "stocks" || saved.basketMode === "combined") setBasketMode(saved.basketMode);
       if (Array.isArray(saved.results)) setResults(saved.results);
       if (saved.expandedTicker !== undefined) setExpandedTicker(saved.expandedTicker);
@@ -801,7 +807,7 @@ export default function DualMAOptimizer() {
       {/* Optimize tab */}
       {activeTab === "optimize" && (
         <>
-          <PresetBar kind="dualma" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="dualma" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-start gap-4 flex-wrap">
               {/* Grid Size */}
@@ -899,7 +905,10 @@ export default function DualMAOptimizer() {
                     onChange={setBasketTickers}
                     disabled={running}
                     testIdPrefix="dualma-basket"
+                    sourceId={basketSourceId}
+                    onSourceChange={setBasketSourceId}
                   />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="dualma-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="dualma-basket-mode">

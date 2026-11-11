@@ -22,6 +22,7 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
@@ -1424,8 +1425,8 @@ export default function RangeOptimizer() {
     return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [allTickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && mode === "pool" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, mode],
   );
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
@@ -1443,6 +1444,10 @@ export default function RangeOptimizer() {
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: mode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const [basketMode, setBasketMode] = usePersistedState<"stocks" | "combined">(
     "range-basket-mode",
     "stocks"
@@ -1578,6 +1583,7 @@ export default function RangeOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       indicators,
       selectedIds: Array.from(selectedIds),
@@ -1602,6 +1608,7 @@ export default function RangeOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       indicators,
       selectedIds,
@@ -1640,6 +1647,7 @@ export default function RangeOptimizer() {
       if (Array.isArray(saved.basketTickers)) {
         setBasketTickers(saved.basketTickers.filter((t: any) => typeof t === "string"));
       }
+      if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
       if (saved.basketMode === "stocks" || saved.basketMode === "combined") {
         setBasketMode(saved.basketMode);
       }
@@ -2167,7 +2175,7 @@ export default function RangeOptimizer() {
         kind="range"
         captureInputs={() => captureInputs()}
         applyInputs={(s: any) => applyInputs(s)}
-        universe={() => (mode === "pool" ? runPoolTickers.map((t: any) => t.ticker) : null)}
+        universe={() => (mode === "pool" ? runPoolTickers.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)}
         pin={universePin}
       />
 
@@ -2298,7 +2306,10 @@ export default function RangeOptimizer() {
               onChange={setBasketTickers}
               disabled={isRunning}
               testIdPrefix="range-basket"
+              sourceId={basketSourceId}
+              onSourceChange={setBasketSourceId}
             />
+            {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="range-basket-pin" />}
             <div className="flex flex-col gap-0.5">
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                 Basket Run Mode

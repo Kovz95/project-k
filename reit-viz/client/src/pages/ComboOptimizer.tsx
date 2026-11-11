@@ -45,6 +45,7 @@ import DateInput from "@/components/DateInput";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
@@ -230,6 +231,8 @@ export default function ComboOptimizer() {
   const [runMode, setRunMode] = useState<"single" | "universe" | "pair" | "pairCombo" | "basket">("single");
   const universePin = useUniversePin(); // template saved-list pin (lib/universePin)
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = useState<"stocks" | "combined">("stocks");
   const { baskets } = useBaskets();
   const [horizon, setHorizon] = useState<"1M" | "2M" | "3M" | "6M">("3M");
@@ -287,6 +290,7 @@ export default function ComboOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       mode: runMode,
       horizon,
@@ -313,7 +317,7 @@ export default function ComboOptimizer() {
   }, [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, horizon,
       direction, maxFilters, targetReturn, minSignals, minLift, minHold, topN, view, evalDirection,
       evalTriggerKey, evalFilterKeys, results, expandedTicker, evalResult, frequency, inputSelection,
-      cfResults.filters, cfScreen.filters, universePin.serialize]);
+      cfResults.filters, cfScreen.filters, universePin.serialize, basketSourceId]);
 
   // captureInputsForPreset: strip ephemeral state before saving preset
   const captureInputsForPreset = useCallback(() => {
@@ -349,6 +353,7 @@ export default function ComboOptimizer() {
     if (["single", "universe", "pair", "pairCombo", "basket"].includes(state.mode)) setRunMode(state.mode);
     if (pairComboPickerRef.current?.hydrate && state.pairCombo) pairComboPickerRef.current.hydrate(state.pairCombo);
     if (Array.isArray(state.basketTickers)) setBasketTickers(state.basketTickers.filter((t: any) => typeof t === "string"));
+    if (typeof state.basketSourceId === "string") setBasketSourceId(state.basketSourceId);
     if (state.basketMode === "stocks" || state.basketMode === "combined") setBasketMode(state.basketMode);
     if (["1M", "2M", "3M", "6M"].includes(state.horizon)) setHorizon(state.horizon);
     if (["both", "buy", "sell"].includes(state.direction)) setDirection(state.direction);
@@ -403,9 +408,11 @@ export default function ComboOptimizer() {
     return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [tickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && runMode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, runMode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: runMode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const visibleTickers = pinnedUniverse;
@@ -1128,7 +1135,7 @@ export default function ComboOptimizer() {
       {/* ── OPTIMIZE VIEW ──────────────────────────────────────────────────── */}
       {view === "optimize" ? (
         <>
-          <PresetBar kind="combo" captureInputs={captureInputsForPreset} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="combo" captureInputs={captureInputsForPreset} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
@@ -1253,7 +1260,10 @@ export default function ComboOptimizer() {
                     onChange={setBasketTickers}
                     disabled={running}
                     testIdPrefix="combo-basket"
+                    sourceId={basketSourceId}
+                    onSourceChange={setBasketSourceId}
                   />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="combo-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="combo-basket-mode">

@@ -51,6 +51,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
@@ -236,6 +237,8 @@ export default function MomentumOptimizer() {
   const [minHold, setMinHold] = useState(0);
   const [runMode, setRunMode] = useState<RunMode>("single");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = usePersistedState("momentum-basket-mode", "stocks");
   const { baskets } = useBaskets();
   const [pairTickerA, setPairTickerA] = useState("");
@@ -291,9 +294,11 @@ export default function MomentumOptimizer() {
     return [...tickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [tickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && runMode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, runMode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: runMode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const filteredTickers = pinnedUniverse;
@@ -1007,6 +1012,7 @@ export default function MomentumOptimizer() {
     pairTickerA,
     pairTickerB,
     basketTickers,
+    basketSourceId,
     basketMode,
     targetReturn,
     selectedRevMetric,
@@ -1027,7 +1033,7 @@ export default function MomentumOptimizer() {
     universePin: universePin.serialize(),
   }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, targetReturn,
       selectedRevMetric, momThreshold, revThreshold, runMode, results, expandedTicker, sortBy,
-      returnMode, bandMin, bandMax, frequency, pairComboPicker, inputSelection, cf.filters, cfScreen.filters, universePin.serialize]);
+      returnMode, bandMin, bandMax, frequency, pairComboPicker, inputSelection, cf.filters, cfScreen.filters, universePin.serialize, basketSourceId]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -1038,6 +1044,7 @@ export default function MomentumOptimizer() {
         saved.mode === "pairCombo" || saved.mode === "basket") setRunMode(saved.mode);
     if (saved.pairCombo) pairComboPicker.hydrate(saved.pairCombo);
     if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((t: any) => typeof t === "string"));
+    if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
     if (saved.basketMode === "stocks" || saved.basketMode === "combined") setBasketMode(saved.basketMode);
     if (typeof saved.targetReturn === "number") setTargetReturn(saved.targetReturn);
     if (saved.returnMode) setReturnMode(saved.returnMode);
@@ -1499,7 +1506,7 @@ export default function MomentumOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="momentum" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="momentum" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize toolbar */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
@@ -1559,7 +1566,8 @@ export default function MomentumOptimizer() {
               )}
               {runMode === "basket" && (
                 <div className="flex flex-col gap-2">
-                  <BasketPicker tickers={filteredByUniverse} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="momentum-basket" />
+                  <BasketPicker tickers={filteredByUniverse} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="momentum-basket" sourceId={basketSourceId} onSourceChange={setBasketSourceId} />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="mom-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="momentum-basket-mode">

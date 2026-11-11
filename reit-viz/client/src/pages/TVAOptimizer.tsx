@@ -43,6 +43,7 @@ import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -161,6 +162,8 @@ export default function TVAOptimizer() {
   const [pairTickerB, setPairTickerB] = useState("");
   const [runMode, setRunMode] = useState<"single" | "universe" | "pair" | "pairCombo" | "basket">("single");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = usePersistedState<"stocks" | "combined">("tva-basket-mode", "stocks");
   const { baskets } = useBaskets();
   const [running, setRunning] = useState(false);
@@ -237,9 +240,11 @@ export default function TVAOptimizer() {
     return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [allTickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && runMode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, runMode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: runMode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const filteredTickers = pinnedUniverse;
@@ -266,6 +271,7 @@ export default function TVAOptimizer() {
     pairTickerA,
     pairTickerB,
     basketTickers,
+    basketSourceId,
     basketMode,
     mode: runMode,
     frequency,
@@ -281,7 +287,7 @@ export default function TVAOptimizer() {
     colFilters: cfResults.filters,
     colFiltersConfigs: cfConfigs.filters,
     universePin: universePin.serialize(),
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, includeDivergence, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows, cfResults.filters, cfConfigs.filters, universePin.serialize]);
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, includeDivergence, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows, cfResults.filters, cfConfigs.filters, universePin.serialize, basketSourceId]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -295,6 +301,7 @@ export default function TVAOptimizer() {
     if (state.mode === "single" || state.mode === "universe" || state.mode === "pair" || state.mode === "pairCombo" || state.mode === "basket") setRunMode(state.mode);
     if (state.pairCombo) pairComboPicker.hydrate(state.pairCombo);
     if (Array.isArray(state.basketTickers)) setBasketTickers(state.basketTickers.filter((t: any) => typeof t === "string"));
+    if (typeof state.basketSourceId === "string") setBasketSourceId(state.basketSourceId);
     if (state.basketMode === "stocks" || state.basketMode === "combined") setBasketMode(state.basketMode);
     if (state.frequency === "daily" || state.frequency === "weekly" || state.frequency === "monthly" || state.frequency === "weekly_on_daily" || state.frequency === "monthly_on_daily") setFrequency(state.frequency as any);
     else if (state.timeframe === "weekly") setFrequency("weekly");
@@ -970,7 +977,7 @@ export default function TVAOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="tva" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="tva" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize header */}
           <div className="px-4 py-2 border-b border-border flex items-center justify-between bg-card/30 flex-shrink-0">
@@ -1042,7 +1049,8 @@ export default function TVAOptimizer() {
 
             {runMode === "basket" && (
               <div className="flex flex-col gap-2">
-                <BasketPicker tickers={filteredAllTickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="tva-basket" />
+                <BasketPicker tickers={filteredAllTickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="tva-basket" sourceId={basketSourceId} onSourceChange={setBasketSourceId} />
+                {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="tva-basket-pin" />}
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                   <div className="flex gap-px" data-testid="tva-basket-mode">

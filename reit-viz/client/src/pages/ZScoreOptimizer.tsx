@@ -45,6 +45,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { Button } from "@/components/ui/button";
@@ -282,6 +283,8 @@ export default function ZScoreOptimizer() {
   const [selectedTicker, setSelectedTicker] = useState("");
   const [mode, setMode] = useState<string>("single");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = usePersistedState("zscore-basket-mode", "stocks");
   const { baskets } = useBaskets();
   const [pairTickerA, setPairTickerA] = useState("");
@@ -340,12 +343,14 @@ export default function ZScoreOptimizer() {
     return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [allTickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && mode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, mode],
   );
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const filteredTickers = pinnedUniverse;
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: mode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   // Price-only names have no multiples, so Global starts on close. Back in
   // Workbook the metric this replaced returns.
   const autoMetricRef = useRef<string | null>(null);
@@ -981,6 +986,7 @@ export default function ZScoreOptimizer() {
     pairTickerA,
     pairTickerB,
     basketTickers,
+    basketSourceId,
     basketMode,
     mode,
     buyThreshold,
@@ -1000,7 +1006,7 @@ export default function ZScoreOptimizer() {
     colFiltersHeatmap: cfHeatmap.filters,
     colFiltersWindows: cfWindows.filters,
     universePin: universePin.serialize(),
-  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker, cfScreen.filters, cfResults.filters, cfHeatmap.filters, cfWindows.filters, universePin.serialize]);
+  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker, cfScreen.filters, cfResults.filters, cfHeatmap.filters, cfWindows.filters, universePin.serialize, basketSourceId]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -1013,6 +1019,7 @@ export default function ZScoreOptimizer() {
     if (saved.mode === "single" || saved.mode === "universe" || saved.mode === "pair" || saved.mode === "pairCombo" || saved.mode === "basket") setMode(saved.mode);
     if (saved.pairCombo) pairComboPicker.hydrate(saved.pairCombo);
     if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((t: any) => typeof t === "string"));
+    if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
     if (saved.basketMode === "stocks" || saved.basketMode === "combined") setBasketMode(saved.basketMode);
     if (typeof saved.buyThreshold === "number") setBuyThreshold(saved.buyThreshold);
     if (typeof saved.sellThreshold === "number") setSellThreshold(saved.sellThreshold);
@@ -1342,7 +1349,7 @@ export default function ZScoreOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="zscore" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="zscore" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
               <div>
@@ -1420,7 +1427,8 @@ export default function ZScoreOptimizer() {
               )}
               {mode === "basket" && (
                 <div className="flex flex-col gap-2">
-                  <BasketPicker tickers={tickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="zscore-basket" />
+                  <BasketPicker tickers={tickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="zscore-basket" sourceId={basketSourceId} onSourceChange={setBasketSourceId} />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="zs-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="zscore-basket-mode">

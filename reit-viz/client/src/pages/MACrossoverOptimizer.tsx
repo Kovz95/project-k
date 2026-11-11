@@ -15,6 +15,7 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -423,6 +424,8 @@ export default function MACrossoverOptimizer() {
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = usePersistedState<string>("macross-basket-mode", "stocks");
   const { baskets } = useBaskets();
   const [running, setRunning] = useState(false);
@@ -524,9 +527,11 @@ export default function MACrossoverOptimizer() {
     return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [allTickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && mode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, mode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: mode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const filteredUniverse = pinnedUniverse;
@@ -1287,6 +1292,7 @@ export default function MACrossoverOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       indicatorSource,
       indicatorSourcePeriod,
@@ -1303,7 +1309,7 @@ export default function MACrossoverOptimizer() {
       expandedGridTicker, frequency, signalFamily, slopeLookback, returnBasis, peerLevel, framaFC,
       framaSC, t3Vf, almaOffset, almaSigma, optimizerMaScope, pairTickerA, pairTickerB, basketTickers,
       basketMode, indicatorSource, indicatorSourcePeriod, inputSelection,
-      cf.filters, cfScreen.filters, cfGridLong.filters, cfGridShort.filters, universePin.serialize,
+      cf.filters, cfScreen.filters, cfGridLong.filters, cfGridShort.filters, universePin.serialize, basketSourceId,
     ]
   );
 
@@ -1346,6 +1352,7 @@ export default function MACrossoverOptimizer() {
       if (typeof s.almaSigma === "number" && s.almaSigma > 0) setAlmaSigma(s.almaSigma);
       if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);
       if (Array.isArray(s.basketTickers)) setBasketTickers(s.basketTickers.filter((x: any) => typeof x === "string"));
+      if (typeof s.basketSourceId === "string") setBasketSourceId(s.basketSourceId);
       if (s.basketMode === "stocks" || s.basketMode === "combined") setBasketMode(s.basketMode);
       if (s.indicatorSource === "price" || s.indicatorSource === "roc" || s.indicatorSource === "rsi" || s.indicatorSource === "momentum") setIndicatorSource(s.indicatorSource);
       if (typeof s.indicatorSourcePeriod === "number" && s.indicatorSourcePeriod >= 1) setIndicatorSourcePeriod(s.indicatorSourcePeriod);
@@ -1774,7 +1781,7 @@ export default function MACrossoverOptimizer() {
               </div>
               {mode === "basket" && (
                 <div className="flex flex-col gap-2">
-                  <BasketPicker tickers={tickers} value={basketTickers} onChange={setBasketTickers} disabled={evaluating} testIdPrefix="ma-eval-basket" />
+                  <BasketPicker tickers={tickers} value={basketTickers} onChange={setBasketTickers} disabled={evaluating} testIdPrefix="ma-eval-basket" sourceId={basketSourceId} onSourceChange={setBasketSourceId} />
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="ma-eval-basket-mode">
@@ -2092,7 +2099,7 @@ export default function MACrossoverOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="ma" captureInputs={capturePresetInputs} applyInputs={applyPresetInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="ma" captureInputs={capturePresetInputs} applyInputs={applyPresetInputs} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
               <div>
@@ -2388,7 +2395,8 @@ export default function MACrossoverOptimizer() {
               )}
               {mode === "basket" && (
                 <div className="flex flex-col gap-2">
-                  <BasketPicker tickers={tickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="ma-basket" />
+                  <BasketPicker tickers={tickers} value={basketTickers} onChange={setBasketTickers} disabled={running} testIdPrefix="ma-basket" sourceId={basketSourceId} onSourceChange={setBasketSourceId} />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="ma-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket Run Mode</label>
                     <div className="flex gap-px" data-testid="ma-basket-mode">

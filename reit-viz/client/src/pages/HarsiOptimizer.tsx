@@ -62,6 +62,7 @@ const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 const LOAD_LANES = 8;
 import { P as PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
@@ -600,6 +601,8 @@ export default function HarsiOptimizer() {
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = useState("stocks");
   const { baskets } = useBaskets();
   const [signalKind, setSignalKind] = useState("rsi_threshold");
@@ -706,9 +709,11 @@ export default function HarsiOptimizer() {
     return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [allTickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && runMode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, runMode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: runMode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const universeTicks = pinnedUniverse;
@@ -1291,6 +1296,7 @@ export default function HarsiOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       mode: runMode,
       frequency,
@@ -1321,6 +1327,7 @@ export default function HarsiOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       runMode,
       frequency,
@@ -1364,6 +1371,7 @@ export default function HarsiOptimizer() {
       if (state.pairTickerB) setPairTickerB(state.pairTickerB);
       if (Array.isArray(state.basketTickers))
         setBasketTickers(state.basketTickers.filter((t: any) => typeof t === "string"));
+      if (typeof state.basketSourceId === "string") setBasketSourceId(state.basketSourceId);
       if (state.basketMode === "stocks" || state.basketMode === "combined")
         setBasketMode(state.basketMode);
       if (
@@ -1703,7 +1711,7 @@ export default function HarsiOptimizer() {
           /></Hinted>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
         </div>
       </div>
 
@@ -2124,7 +2132,7 @@ export default function HarsiOptimizer() {
               <span className="text-[11px] text-muted-foreground">
                 Heikin Ashi RSI · {SIGNAL_KIND_LABELS[signalKind]}
               </span>
-              <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+              <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
             </div>
 
             {/* Optimize toolbar */}
@@ -2191,7 +2199,10 @@ export default function HarsiOptimizer() {
                     onChange={setBasketTickers}
                     disabled={running}
                     testIdPrefix="harsi-basket"
+                    sourceId={basketSourceId}
+                    onSourceChange={setBasketSourceId}
                   />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="harsi-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Basket Run Mode

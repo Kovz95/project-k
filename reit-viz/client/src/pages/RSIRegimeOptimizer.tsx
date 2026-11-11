@@ -56,6 +56,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
+import { useBasketModePin } from "@/lib/basketModePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -196,6 +197,8 @@ export default function RSIRegimeOptimizer() {
   const [signalMode, setSignalMode] = useState("zone");
   const [runMode, setRunMode] = useState("single");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
+  /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
+  const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = usePersistedState("rsi-basket-mode", "stocks");
   const { baskets } = useBaskets();
   const [pairTickerA, setPairTickerA] = useState("");
@@ -267,9 +270,11 @@ export default function RSIRegimeOptimizer() {
     return [...allTickers, ...classFilter.filteredTickers.filter((t: any) => !seen.has(t.ticker))];
   }, [allTickers, classFilter.filteredTickers]);
   const pinnedUniverse = useMemo(
-    () => (universePin.exact ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
-    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers],
+    () => (universePin.exact && runMode === "universe" ? universePin.pick(pinPool, (t: any) => t.ticker) : classFilter.filteredTickers),
+    [universePin.exact, universePin.pick, pinPool, classFilter.filteredTickers, runMode],
   );
+  // Basket mode: a preset's saved list vs the linked basket's current members (lib/basketModePin).
+  const basketPin = useBasketModePin({ active: runMode === "basket", pin: universePin, basketTickers, setBasketTickers, sourceId: basketSourceId });
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const universeTicks = pinnedUniverse;
@@ -783,6 +788,7 @@ export default function RSIRegimeOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       targetReturn,
       signalMode,
@@ -804,6 +810,7 @@ export default function RSIRegimeOptimizer() {
       pairTickerA,
       pairTickerB,
       basketTickers,
+      basketSourceId,
       basketMode,
       targetReturn,
       signalMode,
@@ -842,6 +849,7 @@ export default function RSIRegimeOptimizer() {
       if (state.pairCombo) pairComboPicker.hydrate(state.pairCombo);
       if (Array.isArray(state.basketTickers))
         setBasketTickers(state.basketTickers.filter((t: any) => typeof t === "string"));
+      if (typeof state.basketSourceId === "string") setBasketSourceId(state.basketSourceId);
       if (state.basketMode === "stocks" || state.basketMode === "combined")
         setBasketMode(state.basketMode);
       if (typeof state.targetReturn === "number") setTargetReturn(state.targetReturn);
@@ -1400,7 +1408,7 @@ export default function RSIRegimeOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="rsi-regime" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : null)} pin={universePin} />
+          <PresetBar kind="rsi-regime" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize toolbar */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
@@ -1520,7 +1528,10 @@ export default function RSIRegimeOptimizer() {
                     onChange={setBasketTickers}
                     disabled={running}
                     testIdPrefix="rsi-basket"
+                    sourceId={basketSourceId}
+                    onSourceChange={setBasketSourceId}
                   />
+                  {universePin.state && <UniversePinBanner pin={universePin} liveTickers={basketPin.liveTickers} testIdPrefix="rsiregime-basket-pin" />}
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Basket Run Mode

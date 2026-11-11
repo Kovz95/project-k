@@ -20,6 +20,10 @@ interface BasketPickerProps {
   label?: string;
   maxTickers?: number;
   testIdPrefix?: string;
+  /** Saved basket the list was loaded from ("" = hand-built). Lets a preset re-read
+   *  that basket's current members ("As defined (live)"). Editing the list by hand unlinks it. */
+  sourceId?: string;
+  onSourceChange?: (id: string) => void;
 }
 
 function BasketPicker({
@@ -30,7 +34,14 @@ function BasketPicker({
   label = "Basket",
   maxTickers = 50,
   testIdPrefix = "basket",
+  sourceId = "",
+  onSourceChange,
 }: BasketPickerProps) {
+  // Any hand edit unlinks the list from the saved basket it was loaded from.
+  const editList = (next: string[]) => {
+    onChange(next);
+    if (sourceId) onSourceChange?.("");
+  };
   const [inputValue, setInputValue] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
@@ -82,18 +93,18 @@ function BasketPicker({
     if (!normalized) return;
     if (value.length >= maxTickers) return;
     if (value.some((t) => t.toUpperCase() === normalized)) return;
-    onChange([...value, normalized]);
+    editList([...value, normalized]);
   };
 
   const addMultipleTickers = (raw: string) => {
     const parts = raw.split(/[\s,;\n\t]+/).map((t) => t.trim()).filter(Boolean);
     if (parts.length === 0) return;
     const merged = dedupeUpperTickers([...value, ...parts]).slice(0, maxTickers);
-    onChange(merged);
+    editList(merged);
   };
 
   const removeTicker = (index: number) => {
-    onChange(value.filter((_, i) => i !== index));
+    editList(value.filter((_, i) => i !== index));
   };
 
   const commitInput = (raw: string) => {
@@ -129,7 +140,7 @@ function BasketPicker({
         ? commitInput(filteredTickers[highlightIndex].ticker)
         : commitInput(inputValue);
     } else if (e.key === "Backspace" && !inputValue) {
-      if (value.length > 0) onChange(value.slice(0, -1));
+      if (value.length > 0) editList(value.slice(0, -1));
     } else if (e.key === "Escape") {
       setDropdownOpen(false);
     }
@@ -151,8 +162,10 @@ function BasketPicker({
     const existing = baskets.find((b: any) => b.name === name);
     if (existing) {
       updateBasket(existing.id, { tickers: deduped });
+      onSourceChange?.(existing.id);
     } else {
-      addBasket(name, deduped, { weighting: "equal", rebalance: "none" });
+      const created = addBasket(name, deduped, { weighting: "equal", rebalance: "none" });
+      if (created?.id) onSourceChange?.(created.id);
     }
     setBasketName("");
     setPanelMode(null);
@@ -162,6 +175,7 @@ function BasketPicker({
     const basket = sortedBaskets.find((b) => b.id === id);
     if (basket) {
       onChange(dedupeUpperTickers(basket.tickers).slice(0, maxTickers));
+      onSourceChange?.(basket.id);
       setPanelMode(null);
     }
   };
@@ -177,6 +191,11 @@ function BasketPicker({
           <span className="opacity-60">
             ({value.length}/{maxTickers})
           </span>
+          {sourceId && baskets.find((b: any) => b.id === sourceId) && (
+            <span className="ml-1 normal-case tracking-normal text-primary" title="Loaded from this saved basket; presets re-read its current members in live mode. Editing the list unlinks it." data-testid={`${testIdPrefix}-source`}>
+              · from {baskets.find((b: any) => b.id === sourceId)!.name}
+            </span>
+          )}
         </label>
         <div className="flex items-center gap-1">
           <Hinted id="shared-basketpicker-load"><button
@@ -201,7 +220,7 @@ function BasketPicker({
             <Hinted id="shared-basketpicker-clear"><button
               type="button"
               className="text-[9px] font-mono text-muted-foreground hover:text-foreground border border-border rounded px-1 py-0.5"
-              onClick={() => onChange([])}
+              onClick={() => editList([])}
               disabled={disabled}
               data-testid={`${testIdPrefix}-clear-btn`}
             >
