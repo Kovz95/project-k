@@ -49,7 +49,9 @@ import {
   setBadgeChrome,
   type IndicatorInstance,
   type InstanceParamSpec,
+  parseSubChartKey,
 } from "@/lib/indicatorInstances";
+import { lineLabel, legacyLineMismatch, primaryLineKey } from "@/lib/indicatorLines";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useIndicatorColors, type IndicatorColorKey } from "@/lib/indicatorColorsContext";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
@@ -2359,6 +2361,8 @@ export function IndicatorOverlays({
     const overlay: IndicatorOverlay = {
       id: `${source}-${type}-${period}-${Date.now()}`,
       source,
+      // Multi-line sources compute on their MAIN line (ADX, not +DI).
+      ...(primaryLineKey(parseSubChartKey(source).baseId) ? { sourceLine: primaryLineKey(parseSubChartKey(source).baseId) } : {}),
       type,
       // Autocorr interprets `period` as the trailing window — nudge tiny
       // MA-style defaults up so window − lag has enough pairs to correlate.
@@ -2401,6 +2405,33 @@ export function IndicatorOverlays({
                   {o.type === "autocorr" ? `,lag ${o.lag ?? 1}` : ""})
                   {(o.type === "bollinger" || o.type === "meanband") && o.mult !== undefined ? ` ${o.mult}σ` : ""} on{" "}
                   {sourceLabel(o.source)}
+                  {(() => {
+                    const base = parseSubChartKey(o.source).baseId;
+                    const named = lineLabel(base, o.sourceLine);
+                    if (named) return <span data-testid={`ovl-line-${o.id}`}> · {named}</span>;
+                    // Legacy overlay (no sourceLine) on a source whose first
+                    // line isn't its main one — say which line it really uses.
+                    const mm = o.sourceLine ? null : legacyLineMismatch(base);
+                    if (!mm) return null;
+                    return (
+                      <>
+                        <span data-testid={`ovl-line-${o.id}`}> · {mm.legacy.label}</span>
+                        <Hinted id="shared-ind-ovl-line-fix" hint={indHint("shared-ind-ovl-line-fix", `Switch to ${mm.primary.label}.`)}><button
+                          type="button"
+                          onClick={() =>
+                            onChangeIndicators({
+                              ...activeIndicators,
+                              indicatorOverlays: overlays.map((x) => (x.id === o.id ? { ...x, sourceLine: mm.primary.key } : x)),
+                            })
+                          }
+                          className="px-0.5 rounded border border-amber-500/60 text-amber-500 hover:bg-amber-500/10"
+                          data-testid={`ovl-line-fix-${o.id}`}
+                        >
+                          use {mm.primary.label}
+                        </button></Hinted>
+                      </>
+                    );
+                  })()}
                   {PANE_OVERLAY_TYPES.has(o.type) && (
                     <Hinted id="shared-ind-ovl-lookback" hint={indHint("shared-ind-ovl-lookback", `${o.lookbackOff ? "Hidden" : "Shown"} now — window ${o.period} bars on ${sourceLabel(o.source)}.`)}><button
                       type="button"

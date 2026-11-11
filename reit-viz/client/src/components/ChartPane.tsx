@@ -68,6 +68,10 @@ import {
   seriesChromeOverride,
 } from "@/lib/indicatorInstances";
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import {
+  tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, lineLabel, legacyLineMismatch,
+  type PublishedSource,
+} from "@/lib/indicatorLines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { downsampleSeries, downsampleOhlc } from "@/lib/chartFrequency";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
@@ -299,6 +303,11 @@ function seriesPriceFormat(unitMetric: string | null, scaleRelative: boolean): a
 export interface IndicatorOverlay {
   id: string;
   source: string;
+  /** Which output line of the source pane to compute on ("adx", "plus",
+   *  "signal", …; lib/indicatorLines). ABSENT = the source's first plotted
+   *  series — legacy behaviour, kept so saved overlays render unchanged.
+   *  New overlays always store the source's primary line. */
+  sourceLine?: string;
   type: string;
   /** MA/Bollinger/mean period; Stoch %K period; MACD fast period. */
   period: number;
@@ -333,7 +342,11 @@ export function subChartSourceLabel(type: string): string {
 
 /** Header/badge label for a pane-overlay ("MACD(12,26,9) on RSI"). */
 export function overlayPaneLabel(o: IndicatorOverlay): string {
-  const src = subChartSourceLabel(o.source);
+  const base = parseSubChartKey(o.source).baseId;
+  // Name the line on multi-line sources. A legacy overlay (no sourceLine)
+  // computes on the FIRST line — say so ("on ADX / DMI · +DI").
+  const line = lineLabel(base, o.sourceLine) ?? (o.sourceLine ? undefined : legacyLineMismatch(base)?.legacy.label);
+  const src = line ? `${subChartSourceLabel(o.source)} · ${line}` : subChartSourceLabel(o.source);
   if (o.type === "macd") return `MACD(${o.period},${o.slow ?? 26},${o.signal ?? 9}) on ${src}`;
   if (o.type === "autocorr") return `AC(lag ${Math.max(1, o.lag ?? 1)}, w${o.period}) on ${src}`;
   if (o.type === "zscore") return `Z ${o.period} on ${src}`;
@@ -1078,6 +1091,7 @@ function SubIndicatorChart({
   frequency,
   overlayDef,
   sourceData,
+  sourceLineLabel,
   onPrimaryData,
   transformSetting,
   onTransformSetting,
@@ -1138,12 +1152,14 @@ function SubIndicatorChart({
   /** Set when type = "ovl:<id>": this pane renders the overlay indicator
    *  (MACD/RSI/ROC/Autocorr) computed ON `sourceData`. */
   overlayDef?: IndicatorOverlay | null;
-  /** The source sub-chart's primary displayed series (published upward via
-   *  onPrimaryData by the source pane). */
+  /** The source sub-chart line this overlay computes on (resolved by the
+   *  parent from what the source pane published — see pickSourceLine). */
   sourceData?: { time: Time; value: number }[];
-  /** Non-ovl panes publish their first plotted series here so derived
-   *  overlay panes can compute from exactly what's displayed. */
-  onPrimaryData?: (type: string, data: { time: Time; value: number }[]) => void;
+  /** Label of that line when the source has several ("ADX", "+DI"). */
+  sourceLineLabel?: string;
+  /** Non-ovl panes publish their first plotted series AND every output line
+   *  here so derived overlay panes compute from exactly what's displayed. */
+  onPrimaryData?: (type: string, data: PublishedSource) => void;
   /** Saved header transform (ActiveIndicators.subTransforms[type]). */
   transformSetting?: SubTransformSetting;
   /** Persist a header transform change; omitted = local, unsaved state. */
@@ -1216,6 +1232,9 @@ function SubIndicatorChart({
       try { chart.panes()[0]?.attachPrimitive(new MinorGridPrimitive(gridMinorColor) as never); } catch { /* ignore */ }
     }
     let firstSubSeries: any = null;
+    // Tagged output series that aren't in subSeriesList (MACD histogram) but
+    // can still be an overlay's source line (see lib/indicatorLines).
+    const extraLineSeries: any[] = [];
     // Collect all named series in this sub-chart for value extraction
     const subSeriesList: any[] = [];
     subSeriesRef.current = subSeriesList;
@@ -1261,7 +1280,7 @@ function SubIndicatorChart({
       const o = overlayDef;
       const src = (sourceData ?? []).filter((d) => typeof d.value === "number" && Number.isFinite(d.value));
       if (src.length > 5) {
-        const srcLabel = subChartSourceLabel(o.source);
+        const srcLabel = sourceLineLabel ? `${subChartSourceLabel(o.source)} · ${sourceLineLabel}` : subChartSourceLabel(o.source);
         const addL = (
           data: { time: any; value: number }[],
           title: string,
@@ -1411,6 +1430,8 @@ function SubIndicatorChart({
             value: d.value,
             color: d.value >= 0 ? (IC as any).macd_histogram_pos ?? "#22c55e" : (IC as any).macd_histogram_neg ?? "#ef4444",
           })));
+          tagLine(hist, "hist", "Histogram");
+          extraLineSeries.push(hist);
         }
         const sfx = freqSuffix(eff);
         const ml = chart.addSeries(LineSeries, {
@@ -1419,6 +1440,7 @@ function SubIndicatorChart({
           title: `MACD${sfx ? ` ${sfx}` : ""}${baseLabel}`,
         });
         ml.setData(macd.macdLine);
+        tagLine(ml, `${instLinePrefix(ii, inst.iid)}macd`, "MACD");
         applyInstChrome(ml, inst);
         subSeriesList.push(ml);
         if (!firstSubSeries) firstSubSeries = ml;
@@ -1430,6 +1452,7 @@ function SubIndicatorChart({
           crosshairMarkerVisible: false,
         });
         sl.setData(macd.signalLine);
+        tagLine(sl, `${instLinePrefix(ii, inst.iid)}signal`, "Signal");
         applyInstChrome(sl, inst);
         subSeriesList.push(sl);
         if (!zeroSpan.length) zeroSpan = macd.macdLine as any;
@@ -1556,6 +1579,7 @@ function SubIndicatorChart({
           title: `%K(${kPeriod})${sfx}${baseLabel}`,
         });
         kLine.setData(stoch.k);
+        tagLine(kLine, `${instLinePrefix(ii, inst.iid)}k`, "%K");
         applyInstChrome(kLine, inst);
         subSeriesList.push(kLine);
         if (!firstSubSeries) firstSubSeries = kLine;
@@ -1568,6 +1592,7 @@ function SubIndicatorChart({
             crosshairMarkerVisible: false,
           });
           dLine.setData(stoch.d);
+          tagLine(dLine, `${instLinePrefix(ii, inst.iid)}d`, "%D");
           applyInstChrome(dLine, inst);
           subSeriesList.push(dLine);
         }
@@ -1671,7 +1696,13 @@ function SubIndicatorChart({
               chart,
               colors,
               baseLabel: instLabel,
-              register: (s) => {
+              register: (s, lineKey) => {
+                if (lineKey) {
+                  // Instance / multi-value prefixes keep keys unique in a merged pane.
+                  const vpre = iv !== null && iv !== instValues[0] ? `${iv}:` : "";
+                  tagLine(s, `${instLinePrefix(instIdx, inst.iid)}${vpre}${lineKey}`,
+                    regDef.outputs?.find((o) => o.key === lineKey)?.label);
+                }
                 applyInstChrome(s, inst);
                 subSeriesList.push(s);
                 if (!firstSubSeries) firstSubSeries = s;
@@ -1699,19 +1730,23 @@ function SubIndicatorChart({
     const paneOverlays = (activeIndicators.indicatorOverlays ?? []).filter(
       (o) => o.source === type && !PANE_OVERLAY_TYPES.has(o.type),
     );
+    // Every output line this pane drew, BEFORE in-pane overlays add theirs —
+    // overlays here pick one via sourceLine, and the same set is published
+    // to derived "ovl:" panes below.
+    const ownLines: PublishedSource = {
+      first: firstSubSeries ? seriesPoints(firstSubSeries) : [],
+      lines: type.startsWith("ovl:") ? [] : collectLines([...subSeriesList, ...extraLineSeries]),
+    };
     if (paneOverlays.length > 0 && firstSubSeries) {
-      let srcData: { time: Time; value: number }[] = [];
-      try {
-        srcData = ((firstSubSeries as ISeriesApi<any>).data() as any[])
-          .map((d) => ({ time: d.time, value: typeof d.value === "number" ? d.value : d.close }))
-          .filter((d) => typeof d.value === "number" && Number.isFinite(d.value));
-      } catch {}
-      if (srcData.length > 5) {
+      {
         const OVERLAY_PALETTE = ["#38bdf8", "#f472b6", "#facc15", "#4ade80", "#c084fc", "#fb923c"];
-        const srcLabel = type === "rsi" ? "RSI" : type === "roc" ? "ROC" : type === "atr" ? "ATR"
-          : type === "stochastic" ? "Stoch" : type === "obv" ? "OBV" : type === "macd" ? "MACD"
-          : type === "ha" ? "HA" : (getIndicatorDef(type)?.label ?? type);
+        // Pane keys can carry an instance group ("adx#i1") — label by base id.
+        const baseSrcLabel = subChartSourceLabel(type);
         paneOverlays.forEach((o, oi) => {
+          const pick = pickSourceLine(ownLines, o.sourceLine);
+          const srcData = (pick?.data ?? []) as { time: Time; value: number }[];
+          if (srcData.length <= 5) return;
+          const srcLabel = ownLines.lines.length > 1 && pick?.label ? `${baseSrcLabel} · ${pick.label}` : baseSrcLabel;
           const color = OVERLAY_PALETTE[oi % OVERLAY_PALETTE.length];
           const addLine = (data: { time: any; value: number }[], title: string, opts: Record<string, unknown> = {}) => {
             if (!data?.length) return null;
@@ -2028,14 +2063,7 @@ function SubIndicatorChart({
     // Publish this pane's primary displayed series so derived overlay panes
     // (autocorr/MACD/... ON this indicator) compute from exactly what's shown.
     if (onPrimaryData && !type.startsWith("ovl:")) {
-      try {
-        const d = firstSubSeries
-          ? ((firstSubSeries as ISeriesApi<any>).data() as any[])
-              .map((p) => ({ time: p.time, value: typeof p.value === "number" ? p.value : p.close }))
-              .filter((p) => typeof p.value === "number" && Number.isFinite(p.value))
-          : [];
-        onPrimaryData(type, d);
-      } catch {}
+      try { onPrimaryData(type, ownLines); } catch {}
     }
 
     // Verification hook (mirrors Pairs' window.__pairsCharts): sub-charts
@@ -2049,7 +2077,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
+  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow]);
 
   // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
   // runs after the creation effect (definition order) so a fresh chart gets
@@ -6020,13 +6048,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // Source sub-charts publish their primary displayed series here; derived
   // overlay panes ("ovl:<id>") read it. The version bump re-renders so the
   // overlay pane picks up fresh data; the signature check stops ping-pong.
-  const subPrimaryRef = useRef(new Map<string, { time: Time; value: number }[]>());
+  const subPrimaryRef = useRef(new Map<string, PublishedSource>());
   const [, setSubPrimaryVer] = useState(0);
-  const handleSubPrimaryData = useCallback((t: string, data: { time: Time; value: number }[]) => {
-    const sig = (d: { time: Time; value: number }[]) =>
-      d.length ? `${d.length}:${String(d[0].time)}:${String(d[d.length - 1].time)}:${d[d.length - 1].value}` : "0";
+  const handleSubPrimaryData = useCallback((t: string, data: PublishedSource) => {
     const prev = subPrimaryRef.current.get(t);
-    if (prev && sig(prev) === sig(data)) return;
+    if (prev && publishedSig(prev) === publishedSig(data)) return;
     subPrimaryRef.current.set(t, data);
     setSubPrimaryVer((v) => v + 1);
   }, []);
@@ -6390,6 +6416,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         const ovlDef = st.startsWith("ovl:")
           ? (activeIndicators.indicatorOverlays ?? []).find((o) => `ovl:${o.id}` === st) ?? null
           : null;
+        const ovlSrc = ovlDef ? subPrimaryRef.current.get(ovlDef.source) : undefined;
+        const ovlPick = ovlDef ? pickSourceLine(ovlSrc, ovlDef.sourceLine) : undefined;
         return (
           <div key={st} className={hidden ? "hidden" : "contents"}>
             <SubIndicatorChart
@@ -6398,7 +6426,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               instances={desc.instances}
               freqSources={freqSources}
               overlayDef={ovlDef}
-              sourceData={ovlDef ? subPrimaryRef.current.get(ovlDef.source) : undefined}
+              sourceData={ovlPick?.data as { time: Time; value: number }[] | undefined}
+              sourceLineLabel={ovlSrc && ovlSrc.lines.length > 1 ? ovlPick?.label : undefined}
               onPrimaryData={st.startsWith("ovl:") ? undefined : handleSubPrimaryData}
               transformSetting={activeIndicators.subTransforms?.[st]}
               onTransformSetting={onSubTransformChange ? (s) => onSubTransformChange(st, s) : undefined}

@@ -76,6 +76,10 @@ export const IND_HINTS: HintCatalog = {
     does: "Hide or show this overlay's hover lookback-window line, drawn on the source indicator's sub-pane.",
     read: "Only overlay types with a window of their own (RSI, ROC, MACD, autocorrelation, Z-score, percentile rank) have this button.",
   },
+  "shared-ind-ovl-line-fix": {
+    does: "This overlay was saved before you could choose a line, so it computes on the source's FIRST line (e.g. +DI on ADX / DMI). Click to switch it to the main line (ADX).",
+    read: "New overlays already use the main line. Leaving it as-is keeps the old result.",
+  },
 
   // ── Indicator Sets ───────────────────────────────────────────────────────
   "shared-ind-set-name": {

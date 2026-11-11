@@ -170,8 +170,10 @@ export type PaneRenderCtx = {
   chart: IChartApi;
   colors: Colors;
   baseLabel: string;
-  /** Track a drawn series for crosshair readout + value sync (first = anchor). */
-  register: (s: ISeriesApi<any>) => void;
+  /** Track a drawn series for crosshair readout + value sync (first = anchor).
+   *  `lineKey` names the output line so overlays can target it (see
+   *  IndicatorDef.outputs / lib/indicatorLines). */
+  register: (s: ISeriesApi<any>, lineKey?: string) => void;
   /** Draw a flat dotted reference line (e.g. overbought/oversold levels). */
   refLine: (level: number, color: string, first: string, last: string) => void;
   /** Component keys the user has hidden (see IndicatorDef.components). */
@@ -199,6 +201,12 @@ export type IndicatorDef = {
    *  (ratio/derived series) feed synthesized o=h=l=c bars instead of skipping. */
   worksOnCloseOnly?: boolean;
   params: IndicatorParam[];
+  /** Named output lines of a MULTI-line pane indicator (ADX: +DI, −DI, ADX),
+   *  in draw order. Keys match the `lineKey` passed to ctx.register. Lets an
+   *  indicator overlay pick which line it computes on. */
+  outputs?: { key: string; label: string }[];
+  /** The output a new overlay uses by default (absent = first output). */
+  primaryOutput?: string;
   /** Color keys this indicator reads from chartColors — for docs/discoverability. */
   colorKeys: string[];
   renderPane?: (ctx: PaneRenderCtx, bars: OhlcBar[], p: Record<string, number>) => void;
@@ -277,18 +285,20 @@ const ADX: IndicatorDef = {
   renderTarget: "pane",
   params: [{ key: "period", label: "Period", default: 14, min: 2, max: 100 }],
   colorKeys: ["adx_adx", "adx_plus", "adx_minus", "adx_ref"],
+  outputs: [{ key: "plus", label: "+DI" }, { key: "minus", label: "−DI" }, { key: "adx", label: "ADX" }],
+  primaryOutput: "adx",
   renderPane: (ctx, bars, p) => {
     const { adx, plusDI, minusDI } = computeADX(bars, p.period);
     if (plusDI.length === 0 && adx.length === 0) return;
-    const add = (data: { time: string; value: number }[], color: string, title: string, width = 1) => {
+    const add = (data: { time: string; value: number }[], color: string, title: string, key: string, width = 1) => {
       if (data.length === 0) return;
       const s = ctx.chart.addSeries(LineSeries, { color, lineWidth: width as any, title });
       s.setData(asLine(data));
-      ctx.register(s);
+      ctx.register(s, key);
     };
-    add(plusDI, ctx.colors.adx_plus, "+DI");
-    add(minusDI, ctx.colors.adx_minus, "-DI");
-    add(adx, ctx.colors.adx_adx, `ADX ${p.period}${ctx.baseLabel}`, 2);
+    add(plusDI, ctx.colors.adx_plus, "+DI", "plus");
+    add(minusDI, ctx.colors.adx_minus, "-DI", "minus");
+    add(adx, ctx.colors.adx_adx, `ADX ${p.period}${ctx.baseLabel}`, "adx", 2);
     const ref = adx.length ? adx : plusDI;
     if (ref.length >= 2) ctx.refLine(25, ctx.colors.adx_ref, ref[0].time, ref[ref.length - 1].time);
   },
@@ -362,6 +372,7 @@ const SLOW_STOCH: IndicatorDef = {
     { key: "slowing", label: "Slow", default: 3, min: 1, max: 20 },
   ],
   colorKeys: ["slowstoch_k", "slowstoch_d", "slowstoch_ref"],
+  outputs: [{ key: "k", label: "Slow %K" }, { key: "d", label: "%D" }],
   renderPane: (ctx, bars, p) => {
     const { k, d } = computeSlowStochastic(bars, p.kPeriod, p.dPeriod, p.slowing ?? 3);
     if (!k.length) return;
@@ -371,7 +382,7 @@ const SLOW_STOCH: IndicatorDef = {
       title: `Slow %K ${p.kPeriod}${ctx.baseLabel}`,
     });
     kS.setData(asLine(k));
-    ctx.register(kS);
+    ctx.register(kS, "k");
     const dS = ctx.chart.addSeries(LineSeries, {
       color: ctx.colors.slowstoch_d,
       lineWidth: 1,
@@ -379,7 +390,7 @@ const SLOW_STOCH: IndicatorDef = {
       crosshairMarkerVisible: false,
     });
     dS.setData(asLine(d));
-    ctx.register(dS);
+    ctx.register(dS, "d");
     ctx.refLine(80, ctx.colors.slowstoch_ref, k[0].time, k[k.length - 1].time);
     ctx.refLine(20, ctx.colors.slowstoch_ref, k[0].time, k[k.length - 1].time);
   },
@@ -434,6 +445,7 @@ const AROON: IndicatorDef = {
   renderTarget: "pane",
   params: [{ key: "period", label: "Period", default: 14, min: 2, max: 200 }],
   colorKeys: ["aroon_up", "aroon_down", "aroon_ref"],
+  outputs: [{ key: "up", label: "Aroon Up" }, { key: "down", label: "Aroon Down" }],
   renderPane: (ctx, bars, p) => {
     const { up, down } = computeAroon(bars, p.period);
     if (!up.length) return;
@@ -443,7 +455,7 @@ const AROON: IndicatorDef = {
       title: `Aroon Up ${p.period}${ctx.baseLabel}`,
     });
     upS.setData(asLine(up));
-    ctx.register(upS);
+    ctx.register(upS, "up");
     const dnS = ctx.chart.addSeries(LineSeries, {
       color: ctx.colors.aroon_down,
       lineWidth: 1,
@@ -451,7 +463,7 @@ const AROON: IndicatorDef = {
       crosshairMarkerVisible: false,
     });
     dnS.setData(asLine(down));
-    ctx.register(dnS);
+    ctx.register(dnS, "down");
     ctx.refLine(70, ctx.colors.aroon_ref, up[0].time, up[up.length - 1].time);
     ctx.refLine(30, ctx.colors.aroon_ref, up[0].time, up[up.length - 1].time);
   },
@@ -1331,21 +1343,25 @@ const PRPCTL: IndicatorDef = {
     ...SMOOTH_PARAMS,
   ],
   colorKeys: ["prpctl_rank", "prpctl_src", "prpctl_upper", "prpctl_mid", "prpctl_lower", "prpctl_ref"],
+  outputs: [
+    { key: "rank", label: "PctRank" }, { key: "upper", label: "Upper %ile" }, { key: "mid", label: "Mid %ile" },
+    { key: "lower", label: "Lower %ile" }, { key: "src", label: "Source (norm)" },
+  ],
   renderPane: (ctx, bars, p) => {
     const r = computePercentRankBands(bars, p.window, p.upperPct, p.midPct, p.lowerPct, p.method >= 1 ? "nearest" : "linear", smoothOf(p));
     if (!r.pr.length) return;
-    const add = (data: { time: string; value: number }[], colorKey: string, title: string, width = 1) => {
+    const add = (data: { time: string; value: number }[], colorKey: string, title: string, key: string, width = 1) => {
       if (!data.length) return;
       const s = ctx.chart.addSeries(LineSeries, { color: ctx.colors[colorKey], lineWidth: width as any, title });
       s.setData(asLine(data));
-      ctx.register(s);
+      ctx.register(s, key);
     };
     // Percent rank first = crosshair/value-sync anchor; bands + source share the axis (normalized 0-100).
-    add(r.pr, "prpctl_rank", `PctRank ${p.window}${ctx.baseLabel}`, 2);
-    add(r.hiN, "prpctl_upper", `P${p.upperPct}`);
-    add(r.midN, "prpctl_mid", `P${p.midPct}`);
-    add(r.loN, "prpctl_lower", `P${p.lowerPct}`);
-    add(r.srcN, "prpctl_src", "Source (norm)");
+    add(r.pr, "prpctl_rank", `PctRank ${p.window}${ctx.baseLabel}`, "rank", 2);
+    add(r.hiN, "prpctl_upper", `P${p.upperPct}`, "upper");
+    add(r.midN, "prpctl_mid", `P${p.midPct}`, "mid");
+    add(r.loN, "prpctl_lower", `P${p.lowerPct}`, "lower");
+    add(r.srcN, "prpctl_src", "Source (norm)", "src");
     const f = String(r.pr[0].time), l = String(r.pr[r.pr.length - 1].time);
     ctx.refLine(p.upperPct, ctx.colors.prpctl_ref, f, l);
     ctx.refLine(p.midPct, "rgba(255,255,255,0.15)", f, l);
@@ -1487,6 +1503,7 @@ const REG_SLOPE: IndicatorDef = {
   worksOnCloseOnly: true,
   params: [{ key: "window", label: "Window", default: 63, min: 10, max: 1008, defaultByFrequency: { weekly: 26, monthly: 12 } }],
   colorKeys: ["regslope_line", "regslope_r2"],
+  outputs: [{ key: "slope", label: "Slope" }, { key: "r2", label: "R²" }],
   renderPane: (ctx, bars, p) => {
     const { slope, r2 } = computeRegSlope(bars, p.window);
     if (!slope.length) return;
@@ -1496,7 +1513,7 @@ const REG_SLOPE: IndicatorDef = {
       title: `Slope ${p.window} (ann.%)${ctx.baseLabel}`,
     });
     s.setData(asLine(slope as { time: string; value: number }[]));
-    ctx.register(s);
+    ctx.register(s, "slope");
     ctx.refLine(0, "rgba(255,255,255,0.15)", String(slope[0].time), String(slope[slope.length - 1].time));
     // R² rides its own hidden bottom band (0–1 vs slope's % scale).
     const rs = ctx.chart.addSeries(LineSeries, {
@@ -1508,7 +1525,7 @@ const REG_SLOPE: IndicatorDef = {
       lastValueVisible: false,
     });
     rs.setData(asLine(r2 as { time: string; value: number }[]));
-    ctx.register(rs);
+    ctx.register(rs, "r2");
     try {
       rs.priceScale().applyOptions({ scaleMargins: { top: 0.72, bottom: 0.02 }, visible: false });
     } catch { /* scale may not exist yet */ }
@@ -1560,16 +1577,17 @@ const VORTEX: IndicatorDef = {
   worksOnCloseOnly: true,
   params: [{ key: "period", label: "Period", default: 14, min: 2, max: 200, defaultByFrequency: { weekly: 10, monthly: 8 } }],
   colorKeys: ["vortex_plus", "vortex_minus", "vortex_ref"],
+  outputs: [{ key: "plus", label: "VI+" }, { key: "minus", label: "VI−" }],
   renderPane: (ctx, bars, p) => {
     const { plus, minus } = computeVortex(bars, p.period);
     if (!plus.length) return;
-    const add = (data: { time: string; value: number }[], colorKey: string, title: string) => {
+    const add = (data: { time: string; value: number }[], colorKey: string, title: string, key: string) => {
       const s = ctx.chart.addSeries(LineSeries, { color: ctx.colors[colorKey], lineWidth: 1, title });
       s.setData(asLine(data));
-      ctx.register(s);
+      ctx.register(s, key);
     };
-    add(plus, "vortex_plus", `VI+ ${p.period}${ctx.baseLabel}`);
-    add(minus, "vortex_minus", "VI−");
+    add(plus, "vortex_plus", `VI+ ${p.period}${ctx.baseLabel}`, "plus");
+    add(minus, "vortex_minus", "VI−", "minus");
     ctx.refLine(1, ctx.colors.vortex_ref, String(plus[0].time), String(plus[plus.length - 1].time));
   },
 };
