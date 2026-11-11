@@ -9,7 +9,7 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["pair-rank"],
-  name: "Pair Rank", prefix: "prk", files: ["client/src/pages/PairRank.tsx"],
+  name: "Pair Rank", prefix: "prk", files: ["client/src/pages/PairRank.tsx", "client/src/components/pairRank/JudgeBuilder.tsx"],
   // Per-row / per-card buttons whose own text says it all.
   exempt: ["prk-row", "prk-cycle", "prk-card"],
 };
@@ -172,6 +172,55 @@ export const PRK_HINTS: HintCatalog = {
     read: "Then set its series, weight, sign, veto and parameters in the row.",
     note: "Gates (statistical / trend / vol) never vote; they scale the confidence of the voters they target.",
   },
+  // ── Custom Judge Builder (docs/pair-rank-judge-builder-plan.md) ──────────
+  "prk-judge-build": {
+    does: "Open the Judge Builder: pick a source (the basis or any metric, as A/B, A − B or per leg), chain up to three Charts indicators (indicator on indicator), and choose how the final line votes.",
+    read: "The builder shows whether the judge can pick a leg (directional) or only measures strength, and previews it on a sample pair.",
+  },
+  "prk-judge-starter": {
+    does: "Add a ready-made builder judge (percentile 80/20 fade, RSI-of-ADX gate, HARSI-of-ADX gate, RSI-of-ADX × +DI/−DI, ADX(A) − ADX(B) on real OHLC) or one you saved to My judges.",
+  },
+  "prk-judge-edit": { does: "Reopen this custom judge in the builder; saving replaces it in place and keeps its weight, gate target and veto." },
+  "prk-judge-preset": { does: "Load one of the screener signal's own presets into the parameter boxes (window, thresholds…). Every number stays editable afterwards." },
+  "prk-judge-lean": {
+    does: "What this custom judge reads: dir = flips when A/B becomes B/A (can pick a leg); strength = reads the same both ways (ADX-like, use it as a gate or × a direction); mixed = only the flipping part is kept.",
+  },
+  "prk-judge-source": { does: "The series this custom judge's indicators run on. Change it in the builder." },
+  "prk-jb-start": { does: "Start from a starter judge or one of My judges, then edit it." },
+  "prk-jb-close": { does: "Close the builder without changing the composite." },
+  "prk-jb-metric": { does: "The series the indicators run on: the run's basis, or any metric." },
+  "prk-jb-mode": {
+    does: "A/B ratio: the indicators run on the ratio line (as a Charts ratio pane draws it). A − B spread: on the difference (for yields, growth rates). Per leg: on each name's own series, and the judge scores the gap f(A) − f(B).",
+    note: "Per leg is exactly antisymmetric and is the only mode where ADX / ATR / HARSI can read real highs and lows.",
+  },
+  "prk-jb-ohlc": { does: "Per leg on price: run the first indicator on each name's real OHLC bars instead of a close-only line." },
+  "prk-jb-ind": { does: "The indicator for this step: any Charts indicator or built-in (RSI, MACD, Stochastic, ROC, moving averages, Bollinger, ATR). Each step runs on the line chosen in the step above it." },
+  "prk-jb-line": { does: "Which output line of this indicator feeds the next step / the rule (ADX: +DI, −DI or ADX; MACD: line, signal or histogram)." },
+  "prk-jb-freq": { does: "Per leg only: compute this step on weekly or monthly bars; values hold flat until the next period closes (no look-ahead)." },
+  "prk-jb-param": { does: "Every parameter of this indicator, same ranges as on Charts." },
+  "prk-jb-step-add": { does: "Apply another indicator to this step's line (up to three steps — the same chaining depth as Charts)." },
+  "prk-jb-step-remove": { does: "Remove this step; the next step then runs on the line above it." },
+  "prk-jb-use": {
+    does: "Vote: a rule turns the final line into a vote for A or B. Gate: the line scales the other voters' confidence (it never votes). Strength × direction: strength from this line times the side a directional line favours.",
+  },
+  "prk-jb-rule": { does: "How the final line becomes a vote: level vs a midpoint, zone (above hi / below lo), a cross through hi / lo, its percentile or z-score in its own history, its slope, or line A vs line B." },
+  "prk-jb-r-a": { does: "Line A of the last step (or its input)." },
+  "prk-jb-r-b": { does: "Line B of the last step (or its input); the vote is tanh((A − B) ÷ the gap's RMS)." },
+  "prk-jb-sign": { does: "+ ride: a high reading prefers A. − fade: a high reading prefers B (e.g. percentile above 80 → prefer the cheap leg)." },
+  "prk-jb-when": { does: "Whether the gate / strength is on above or below the level, with a soft ramp of ± soft around it." },
+  "prk-jb-dir": { does: "The side the strength is credited to: ratio momentum over N bars, or one line of a step against another (e.g. +DI above −DI → prefer A)." },
+  "prk-jb-dir-step": { does: "Which step's lines decide the direction." },
+  "prk-jb-dir-a": { does: "The line that must be above for A to be preferred." },
+  "prk-jb-dir-b": { does: "The line (or a fixed level) it is compared with." },
+  "prk-jb-make-gate": { does: "Turn this strength-only judge into a gate: it scales the other voters instead of voting." },
+  "prk-jb-make-dir": { does: "Keep the strength reading but credit it to the side a directional line favours." },
+  "prk-jb-pair": { does: "The sample pair the preview draws (default: the last run's top vs bottom name)." },
+  "prk-jb-pair-a": { does: "Sample leg A." },
+  "prk-jb-pair-b": { does: "Sample leg B." },
+  "prk-jb-name": { does: "Optional name; shown on the judge row and used for My judges." },
+  "prk-jb-lib-save": { does: "Save this judge to My judges (server-side, shared across devices). Composites keep their own copy, so editing or deleting a saved judge never changes a saved composite." },
+  "prk-jb-lib-delete": { does: "Remove this name from My judges." },
+  "prk-jb-save": { does: "Add the judge to the composite (or update the one being edited)." },
   "prk-judge-series": {
     does: "The pair series this judge scores: the run's basis, or its own metric (ratio A/B or spread A−B).",
     read: "One composite can mix price momentum with a valuation ratio and a growth spread.",

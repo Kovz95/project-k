@@ -18,13 +18,16 @@
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "value" | "estimates" | "event" | "regime" | "catalog";
+// Type-only (erased): the builder pipe definition lives in lib/pairRankPipe.
+import type { IndicatorPipe } from "./pairRankPipe";
+
+export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "value" | "estimates" | "event" | "regime" | "catalog" | "custom";
 export const JUDGE_FAMILY_LABELS: Record<JudgeFamily, string> = {
-  trend: "Trend", reversion: "Reversion", breakout: "Breakout", oscillator: "Oscillator", value: "Relative value", estimates: "Estimates", event: "Events & flow", regime: "Gates (confidence)", catalog: "Screener catalog",
+  trend: "Trend", reversion: "Reversion", breakout: "Breakout", oscillator: "Oscillator", value: "Relative value", estimates: "Estimates", event: "Events & flow", regime: "Gates (confidence)", catalog: "Screener catalog", custom: "Custom (builder)",
 };
 /** Which voters a gate scales: every member, or one family. */
 export type GateTarget = "all" | JudgeFamily;
-export const GATE_TARGETS: GateTarget[] = ["all", "trend", "reversion", "breakout", "oscillator", "value", "estimates", "event", "catalog"];
+export const GATE_TARGETS: GateTarget[] = ["all", "trend", "reversion", "breakout", "oscillator", "value", "estimates", "event", "catalog", "custom"];
 
 /** Client-derived event series (lib/eventSeries.ts): the latest earnings reaction
  *  (prior close → reaction close, %) decayed by bars since, per name. */
@@ -67,6 +70,10 @@ export interface JudgeDef {
   defaultGateTo?: GateTarget;
   /** Which sign the judge's natural reading implies (+1 = prefers numerator when s>0). */
   score: (x: Float64Array, p: Record<string, number>) => JudgeResult;
+  /** Optional fast path (builder judges, lib/pairRankPipe): the readings "as of"
+   *  bars `ts` of the full series from ONE pass — must equal score(x[0..t]) for
+   *  each t. Used by the walk-forward on bar-native frequencies. */
+  scoreAt?: (x: Float64Array, ts: number[]) => JudgeResult[];
 }
 
 /** One member of a composite judge. */
@@ -87,6 +94,8 @@ export interface JudgeSpec {
   gateTo?: GateTarget;
   /** Voters only (plan C3): a veto voter that opposes the composite's sign by ≥ voteTau zeroes the verdict. */
   veto?: boolean;
+  /** Custom builder judge (docs/pair-rank-judge-builder-plan.md): id = "pipe:<hash of this pipe>". */
+  pipe?: IndicatorPipe;
 }
 
 
@@ -847,6 +856,8 @@ export function scoreSeries(
   /** Combination rule (plan C3); absent = confidence-weighted mean. rankMean is applied
    *  as a post-pass over the assembled parts (rankMeanFromParts) — here it scores as mean. */
   combine?: CombineCfg,
+  /** Readings already computed for this bar (walk-forward fast path); undefined = score now. */
+  pre?: Array<JudgeResult | undefined>,
 ): { s: number; conf: number; parts: number[]; why: string } {
   const defs = specs.map((sp) => getJudge(sp.id, extra));
   // Gates (confidence modifiers, plan C2) first: each yields g ∈ [0,1] from its
@@ -857,10 +868,10 @@ export function scoreSeries(
     const def = defs[k];
     if (!def || def.kind !== "gate") return;
     const to = spec.gateTo ?? def.defaultGateTo ?? "all";
-    const tag = spec.series ? ` @ ${judgeSeriesKey(spec.series)}` : "";
+    const tag = spec.series && !spec.pipe ? ` @ ${judgeSeriesKey(spec.series)}` : "";
     const own = xBySpec?.[k];
     if (own === null) { gates.push({ g: 0, to }); gateWhy.push(`${def.label} gate${tag} → ${to} ×0: no / too-short series`); return; }
-    const r = def.score(own ?? x, { ...def.defaults, ...(spec.params ?? {}) });
+    const r = pre?.[k] ?? def.score(own ?? x, { ...def.defaults, ...(spec.params ?? {}) });
     const g = Number.isFinite(r.conf) ? clamp(r.conf, 0, 1) : 0;
     gates.push({ g, to });
     gateWhy.push(`${def.label} gate${tag} → ${to} ×${r2(g)}: ${r.why}`);
@@ -876,9 +887,9 @@ export function scoreSeries(
     wall += w;
     if (!def || w === 0) { parts.push(0); return; }
     const own = xBySpec?.[k];
-    const tag = spec.series ? ` @ ${judgeSeriesKey(spec.series)}` : "";
+    const tag = spec.series && !spec.pipe ? ` @ ${judgeSeriesKey(spec.series)}` : "";
     if (own === null) { parts.push(0); whys.push(`${def.label}${tag} [conf 0%]: no / too-short series for this pair`); return; }
-    const r = def.score(own ?? x, { ...def.defaults, ...(spec.params ?? {}) });
+    const r = pre?.[k] ?? def.score(own ?? x, { ...def.defaults, ...(spec.params ?? {}) });
     const sv = spec.sign * (Number.isFinite(r.s) ? clamp(r.s, -1, 1) : 0);
     parts.push(sv);
     const cv = (Number.isFinite(r.conf) ? clamp(r.conf, 0, 1) : 0) * gateFor(def.family);
@@ -1899,6 +1910,8 @@ export interface ValidatePayload {
   /** Also return the per-judge parts per date (per-member walk-forward). */
   keepParts?: boolean;
   combine?: CombineCfg;
+  /** Tests: force the per-date re-score even when a judge offers scoreAt. */
+  noFastPath?: boolean;
 }
 
 export interface ValidateResult {
@@ -1926,6 +1939,9 @@ export function scorePairsAtDates(
   extra?: Record<string, JudgeDef>,
   onProgress?: (done: number) => void,
 ): ValidateResult {
+  if (!payload.noFastPath && periodKeys(payload.dates, payload.freq) === null && payload.specs.some((sp) => getJudge(sp.id, extra)?.scoreAt)) {
+    return scorePairsAtDatesFast(payload, extra, onProgress);
+  }
   const P = pairCount(payload.n);
   const s: Float32Array[] = [], conf: Float32Array[] = [], parts: Float32Array[] = [];
   payload.endIdxs.forEach((endIdx, k) => {
@@ -1934,6 +1950,70 @@ export function scorePairsAtDates(
     onProgress?.(k + 1);
   });
   return { endIdxs: payload.endIdxs, s, conf, ...(payload.keepParts ? { parts } : {}) };
+}
+
+/** Aligned log-ratio over the whole axis plus prefix counts: cnt[e] = aligned
+ *  bars in [0, e), so the series "as of" endIdx e is x[0 .. cnt[e]) exactly
+ *  (bar-native frequencies only — no period collapsing). */
+function alignedWithCounts(a: Float64Array, b: Float64Array): { x: Float64Array; cnt: Int32Array } {
+  const n = a.length; const x = new Float64Array(n); const cnt = new Int32Array(n + 1); let len = 0;
+  for (let t = 0; t < n; t++) {
+    const av = a[t], bv = b[t];
+    if (Number.isFinite(av) && Number.isFinite(bv)) x[len++] = av - bv;
+    cnt[t + 1] = len;
+  }
+  return { x: x.subarray(0, len), cnt };
+}
+
+/** Walk-forward with judges that offer scoreAt: pairs outer, each such judge
+ *  reads every rebalance date from one full-history pass; the rest re-score the
+ *  prefix as usual. Equals the per-date path exactly (golden test). */
+function scorePairsAtDatesFast(payload: ValidatePayload, extra: Record<string, JudgeDef> | undefined, onProgress?: (done: number) => void): ValidateResult {
+  const { specs, n, minBars, endIdxs } = payload;
+  const P = pairCount(n), K = specs.length, D = endIdxs.length;
+  const defs = specs.map((sp) => getJudge(sp.id, extra));
+  const s = endIdxs.map(() => new Float32Array(P)), conf = endIdxs.map(() => new Float32Array(P));
+  const parts = payload.keepParts ? endIdxs.map(() => new Float32Array(P * K)) : [];
+  const specKey = specs.map((sp) => (sp.series ? judgeSeriesKey(sp.series) : ""));
+  const extraKeys = [...new Set(specKey.filter(Boolean))];
+  let i = 0, j = 1, reported = 0;
+  for (let p = 0; p < P; p++) {
+    const base = alignedWithCounts(payload.series[i], payload.series[j]);
+    const own = new Map<string, { x: Float64Array; cnt: Int32Array } | null>();
+    for (const k of extraKeys) { const pnl = payload.panels?.[k]; own.set(k, pnl ? alignedWithCounts(pnl[i], pnl[j]) : null); }
+    // Fast judges: one pass over the full series, read at each date's last bar.
+    const pre: Array<Array<JudgeResult | undefined> | null> = specs.map(() => null);
+    for (let k = 0; k < K; k++) {
+      const def = defs[k]; if (!def?.scoreAt) continue;
+      const src = specKey[k] ? own.get(specKey[k]) : base;
+      if (!src) continue;
+      const want: number[] = [], at: number[] = [];
+      endIdxs.forEach((e, d) => { const l = src.cnt[e]; if (l >= minBars) { want.push(l - 1); at.push(d); } });
+      if (!want.length) continue;
+      const got = def.scoreAt(src.x, want);
+      const arr: Array<JudgeResult | undefined> = new Array(D).fill(undefined);
+      at.forEach((d, q) => { arr[d] = got[q]; });
+      pre[k] = arr;
+    }
+    for (let d = 0; d < D; d++) {
+      const e = endIdxs[d]; const len = base.cnt[e];
+      if (len < minBars) continue;
+      let xBySpec: Array<Float64Array | null | undefined> | undefined;
+      if (extraKeys.length) {
+        const xByKey = new Map<string, Float64Array | null>();
+        for (const k of extraKeys) { const o = own.get(k); const l = o ? o.cnt[e] : 0; xByKey.set(k, o && l >= minBars ? o.x.subarray(0, l) : null); }
+        xBySpec = specKey.map((k) => (k ? xByKey.get(k) ?? null : undefined));
+      }
+      const preD = pre.map((a) => (a ? a[d] : undefined));
+      const r = scoreSeries(base.x.subarray(0, len), specs, extra, xBySpec, payload.combine, preD);
+      s[d][p] = r.s; conf[d][p] = r.conf;
+      if (payload.keepParts) for (let k = 0; k < K; k++) parts[d][p * K + k] = r.parts[k];
+    }
+    const done = Math.floor((D * (p + 1)) / P);
+    if (onProgress && done > reported) { reported = done; onProgress(done); }
+    j++; if (j >= n) { i++; j = i + 1; }
+  }
+  return { endIdxs: endIdxs.slice(), s, conf, ...(payload.keepParts ? { parts } : {}) };
 }
 
 /** Within-group validation: per-group results (each scored on a sub-panel that

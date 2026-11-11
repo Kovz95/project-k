@@ -22,6 +22,22 @@ import {
 } from "@/lib/indicatorInstances";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Eye, EyeOff, X, MoreVertical, Trash2 } from "lucide-react";
+import { overlayChainToPipe, paneIndicatorToPipe, stashBuilderPipe } from "@/lib/pairRankChartsHandoff";
+
+/** Chip menu item: send this sub-pane indicator (or indicator-on-indicator
+ *  chain) to the Pair Rank Judge Builder. Rendered only while the menu is open,
+ *  so the indicator catalog is built on demand. */
+function UseAsPairRankJudge({ subChart, ind, className }: { subChart: string; ind: ActiveIndicators; className: string }) {
+  const res = subChart.startsWith("ovl:") ? overlayChainToPipe(subChart.slice(4), ind) : paneIndicatorToPipe(subChart, ind);
+  if (!res.pipe) return null;
+  const pipe = res.pipe;
+  return (
+    <button type="button" className={className} data-testid="chip-pair-rank" title="Open this indicator (and the chain it runs on) in the Pair Rank Judge Builder, scored on every pair's ratio"
+      onClick={() => stashBuilderPipe(pipe)}>
+      Use as Pair Rank judge…
+    </button>
+  );
+}
 
 export interface IndicatorBadge {
   label: string;
@@ -208,6 +224,7 @@ export function IndicatorChipsRow({
                       {chrome.priceLineOff ? "Show price line" : "Hide price line"}
                     </button>
                   )}
+                  {b.subChart && ind && <UseAsPairRankJudge subChart={b.subChart} ind={ind} className={entry} />}
                   {onDelete && (
                     <button type="button" className={`${entry} text-destructive hover:text-destructive`} data-testid="chip-delete"
                       onClick={() => onDelete(b.del!)}>

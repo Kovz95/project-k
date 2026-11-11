@@ -7,6 +7,8 @@ import { getMetricSeries, type TimeValue } from "@/lib/dataService";
 import { loadPairSeries, hourlyBasisOk, HOURLY_BASIS_NOTE } from "@/lib/pairRankSeries";
 import { loadServerPref } from "@/lib/serverPrefs";
 import { catalogJudges, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
+import { pipeJudgesFor, resolvePipeSpecs, isLegPipeMetric, PIPE_JUDGE_PREFIX, type IndicatorPipe } from "@/lib/pairRankPipe";
+import { loadLegPipeCloses } from "@/lib/pairRankPipeLoad";
 import {
   buildPanel, pairCount, scorePairChunk, applyOverrides, aggregate, aggregateGrouped, orderByScore, judgeHash, scopeHash,
   partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN, basisKey, distinctJudgeSeries, judgeSeriesKey, extraPanelsFor,
@@ -40,8 +42,10 @@ export interface PairRankOrderResult {
   groups?: Array<{ label: string; order: string[]; scores: number[] }>;
 }
 
-export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, specs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
+export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, savedSpecs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
   const spread = cfg.basisMode === "spread";
+  // Builder judges re-derive their series for this run, exactly as the page does.
+  const specs = resolvePipeSpecs(savedSpecs, cfg.basis, spread ? "spread" : "ratio");
   // Ladder (L4): one tournament per rung, combined top-down — same kernel as the page.
   const lad: LadderCfg | null = cfg.ladder && sortRungs(cfg.ladder.rungs).length >= 2 ? { ...cfg.ladder, rungs: sortRungs(cfg.ladder.rungs) } : null;
   const rungs: Frequency[] = lad ? lad.rungs : [cfg.freq ?? "daily"];
@@ -68,7 +72,16 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
   // Judges with their own series (plan C0): one closes map per distinct (metric, mode), across every rung's judges.
   const allSpecs = rungs.flatMap((f) => rungSpecs(lad, f, specs));
   const extraCloses = new Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>();
+  const legPipes = new Map<string, IndicatorPipe>();
+  for (const sp of allSpecs) if (sp.pipe && sp.series && isLegPipeMetric(sp.series.metric)) legPipes.set(sp.series.metric, sp.pipe);
+  const loadPlain = async (syms: string[], metric: string) => {
+    const m = new Map<string, TimeValue[]>();
+    for (const leg of syms) { try { m.set(leg, (await getMetricSeries(leg, metric)).filter((p) => Number.isFinite(p.value))); } catch { /* skip leg */ } }
+    return m;
+  };
   for (const sr of distinctJudgeSeries(allSpecs)) {
+    const lp = isLegPipeMetric(sr.metric) ? legPipes.get(sr.metric) : undefined;
+    if (lp) { extraCloses.set(judgeSeriesKey(sr), { series: sr, closes: await loadLegPipeCloses(legs, lp, { basis: cfg.basis, loadSeries: loadPlain }) }); continue; }
     const m = new Map<string, TimeValue[]>();
     for (const leg of legs) {
       try { m.set(leg, (await getMetricSeries(leg, sr.metric)).filter((p) => Number.isFinite(p.value) && (sr.mode === "spread" || p.value > 0))); } catch { /* skip leg */ }
@@ -95,7 +108,7 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
     groups = [{ label: "", idx: usable.map((_, i) => i) }];
   }
   const n = usable.length;
-  const extra = allSpecs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+  const extra = allSpecs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX) || s.id.startsWith(PIPE_JUDGE_PREFIX)) ? { ...catalogJudges(), ...pipeJudgesFor(allSpecs) } : undefined;
   const effConfMin = within ? Math.max(cfg.confMin, WITHIN_CONF_MIN) : cfg.confMin;
   const today = new Date().toISOString().slice(0, 10);
   const panelsD = closesD ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesD, !spread)) : null;

@@ -21,6 +21,31 @@ export function catalogJudgeCandidates(): CatalogSignal[] {
   );
 }
 
+/** The signal's numeric params of one preset (strings stay fixed from preset 0). */
+export function catalogPresetParams(sig: CatalogSignal, idx = 0): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(sig.paramPresets[idx]?.params ?? {})) if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+  return out;
+}
+
+/** The catalog signal behind a `catalog:` judge id. */
+export function catalogSignalOf(judgeId: string): CatalogSignal | undefined {
+  if (!judgeId.startsWith(CATALOG_JUDGE_PREFIX)) return undefined;
+  const id = judgeId.slice(CATALOG_JUDGE_PREFIX.length);
+  return UNIVERSAL_SIGNAL_CATALOG.find((s) => s.id === id);
+}
+
+// Synthetic weekday dates for the ratio bundle (the aligned pair series carries none).
+let dateMemo: string[] = [];
+function judgeDates(n: number): string[] {
+  if (dateMemo.length < n) {
+    const out: string[] = []; const d0 = Date.UTC(1990, 0, 1);
+    for (let day = 0; out.length < Math.max(n, 4096); day++) { const dt = new Date(d0 + day * 86400000); const w = dt.getUTCDay(); if (w !== 0 && w !== 6) out.push(dt.toISOString().slice(0, 10)); }
+    dateMemo = out;
+  }
+  return dateMemo.slice(0, n);
+}
+
 function makeJudge(sig: CatalogSignal): JudgeDef {
   const preset = sig.paramPresets[0];
   return {
@@ -28,14 +53,18 @@ function makeJudge(sig: CatalogSignal): JudgeDef {
     label: sig.label,
     family: "catalog",
     describe: `Screener signal "${sig.label}" on the A/B ratio — last long fire votes +, last short fire votes −, decayed (τ bars).`,
-    defaults: { tau: 10 },
+    // Every numeric signal param is editable (builder plan §3.4); defaults = the first preset, as before.
+    defaults: { tau: 10, ...catalogPresetParams(sig, 0) },
     score(x, p) {
       const n = x.length;
       const closes = new Array<number>(n);
       for (let i = 0; i < n; i++) closes[i] = Math.exp(x[i]);
-      const dates = new Array<string>(n).fill("");
+      // Unique dates: signals that align by date (alignToBars) collapsed every
+      // bar onto one key when these were all "" — and never fired.
+      const dates = judgeDates(n);
       const bundle: SeriesBundle = { subject: "pair", dates, closes };
-      const params = preset?.params ?? {};
+      const params: Record<string, number | string> = { ...(preset?.params ?? {}) };
+      for (const [k, v] of Object.entries(p)) if (k !== "tau" && typeof v === "number" && Number.isFinite(v)) params[k] = v;
       const decay = (idx: number[]) => {
         if (!idx.length) return 0;
         const last = idx[idx.length - 1];

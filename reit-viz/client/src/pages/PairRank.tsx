@@ -43,7 +43,11 @@ import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
 import { stashWeeklyRanksImport, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
-import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
+import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX, catalogSignalOf, catalogPresetParams } from "@/lib/pairRankCatalog";
+import { pipeJudgesFor, isLegPipeMetric, pipeSpec, resolvePipeSpecs, sourceLabel, STARTER_JUDGES, type IndicatorPipe, type PipeJudgeDef } from "@/lib/pairRankPipe";
+import { loadLegPipeCloses } from "@/lib/pairRankPipeLoad";
+import { takeBuilderPipe, PAIR_RANK_BUILDER_EVENT } from "@/lib/pairRankChartsHandoff";
+import { JudgeBuilder, type SavedJudge, type PreviewData } from "@/components/pairRank/JudgeBuilder";
 import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, pairAt, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
@@ -89,11 +93,20 @@ const GROUP_SCOPE_KEY = "reit-viz:pair-rank:group-scope-v1";
 const NON_PRICE_FAMILIES = new Set<string>(["value", "estimates", "event"]);
 const CFG_KEY = "reit-viz:pair-rank:config-v1";
 const LEGS_KEY = "reit-viz:pair-rank:legs-v1";
+/** Extra judges a set of specs needs: the screener catalog + their builder pipes (lib/pairRankPipe). */
+function judgeExtras(specs: JudgeSpec[]): Record<string, import("@/lib/pairRank").JudgeDef> {
+  return { ...catalogJudges(), ...pipeJudgesFor(specs) };
+}
+const basisLabelOf = (basis: string): string => (basis === "close" ? "price" : basis);
+const needsExtras = (specs: JudgeSpec[]): boolean => specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX) || s.id.startsWith("pipe:"));
+
 const RESULTS_KEY = "reit-viz:pair-rank:results-v1";
 const OVERRIDES_KEY = "reit-viz:pair-rank:overrides";
 const SNAPSHOTS_KEY = "reit-viz:pair-rank:snapshots";
 /** Named custom composites (judges + combine rule), a server-pref library shared across scopes and devices (composite plan C6). */
 const COMPOSITES_KEY = "reit-viz:pair-rank:composites";
+/** Custom builder judges library (docs/pair-rank-judge-builder-plan.md §3.5). Composites store copies. */
+const JUDGES_LIB_KEY = "reit-viz:pair-rank:judges";
 interface SavedComposite { id: string; name: string; specs: JudgeSpec[]; combine?: CombineCfg; savedAt: string; }
 const WR_LISTS_KEY = "reit-viz:weekly-ranks:lists";
 
@@ -379,7 +392,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const P = within && scope.partition ? groupPairCount(scope.partition.groups) : pairCount(legs.length);
   const canRun = (within ? groupCount >= 1 : legs.length >= 3) && (cfg.mode !== "ladder" || sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs).length >= 2);
   const preset = getPreset(cfg.presetId);
-  const activeSpecs: JudgeSpec[] = cfg.presetId === "custom" ? cfg.customSpecs : (preset?.specs ?? JUDGE_PRESETS[0].specs);
+  const rawSpecs: JudgeSpec[] = cfg.presetId === "custom" ? cfg.customSpecs : (preset?.specs ?? JUDGE_PRESETS[0].specs);
   const presetLabel = cfg.presetId === "custom" ? "Custom composite" : (preset?.label ?? "");
   const [showJudgeEditor, setShowJudgeEditor] = useState(false);
   const choosePreset = (id: string) => {
@@ -389,6 +402,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   };
   // Ratio vs spread: auto = spread for %-type metrics (yields, growth, margins — any sign), ratio otherwise.
   const effBasisMode: BasisMode = cfg.basisMode === "ratio" || cfg.basisMode === "spread" ? cfg.basisMode : isPercentMetric(cfg.basis) ? "spread" : "ratio";
+  // Builder judges re-derive their own series for this run (run basis in another ratio/spread mode, a metric, per-leg panels).
+  const activeSpecs: JudgeSpec[] = useMemo(() => resolvePipeSpecs(rawSpecs, cfg.basis, effBasisMode), [rawSpecs, cfg.basis, effBasisMode]);
   const combineCfg: CombineCfg = { ...DEFAULT_COMBINE, ...(cfg.combine ?? {}) };
   /** Ladder in play (≥ 2 distinct rungs, top first) or null in single mode. */
   const effLadder: LadderCfg | null = useMemo(() => {
@@ -403,7 +418,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // Price-only legs have no multiples, estimates or event data, so a run that
   // needs them would rank those names on nothing. Say so rather than run.
   const priceGate = useMemo(() => {
-    const cat = catalogJudges();
+    const cat = judgeExtras(activeSpecs);
     const needs = activeSpecs.map((s) => getJudge(s.id, cat)).filter((j) => j && NON_PRICE_FAMILIES.has(j.family)).map((j) => j!.label);
     if (cfg.basis !== "close") return `Price-only names have no "${cfg.basis}". Set the basis to close or use Workbook.`;
     return needs.length ? `Price-only names can't be judged on ${[...new Set(needs)].join(", ")}. Pick a price judge or use Workbook.` : null;
@@ -524,11 +539,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // in within mode. Unavailable on slimmed results (n > 90 drops the parts).
   const judgeRanks = useMemo(() => {
     if (!result || !result.parts || result.parts.length !== pairCount(result.n) * result.specs.length) return null;
-    const cat = catalogJudges();
+    const cat = judgeExtras(result.specs);
     // Gates never vote (their parts are 0) — only the voters get a column.
     const voters = result.specs.map((sp, k) => ({ sp, k })).filter(({ sp }) => !isGateSpec(sp, cat));
     if (voters.length < 2) return null;
-    const labels = voters.map(({ sp }) => { const def = getJudge(sp.id, cat); return { label: def?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign }; });
+    const labels = voters.map(({ sp }) => { const def = getJudge(sp.id, cat); return { label: def?.label ?? sp.id, series: sp.pipe ? sourceLabel(sp.pipe, basisLabelOf(cfg.basis)) : sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign }; });
     const rank: number[][] = voters.map(({ k }) => {
       const m = memberMatrix(result.n, result.parts!, result.specs.length, k, result.conf);
       if (result.groups) {
@@ -603,6 +618,13 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   /** A bulk run's panels: legs stay typed here and reach the charts one at a time. */
   const bulkPanelsRef = useRef<{ panels: Panel[]; at: Map<string, [number, number]>; log: boolean } | null>(null);
   const judgeSeries = useMemo(() => distinctJudgeSeries(effLadder ? effLadder.rungs.flatMap((f) => rungSpecs(effLadder, f, activeSpecs)) : activeSpecs), [activeSpecs, effLadder]);
+  /** Per-leg builder pipes by their panel key (lib/pairRankPipe.legPipeKey). */
+  const legPipes = useMemo(() => {
+    const m = new Map<string, IndicatorPipe>();
+    for (const sp of effLadder ? effLadder.rungs.flatMap((f) => rungSpecs(effLadder, f, activeSpecs)) : activeSpecs) if (sp.pipe && sp.series && isLegPipeMetric(sp.series.metric)) m.set(sp.series.metric, sp.pipe);
+    return m;
+  }, [activeSpecs, effLadder]);
+  const cfgRef = useRef(cfg); cfgRef.current = cfg;
   const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void, mode: BasisMode = "ratio", cache: Map<string, TimeValue[]> = closesRef.current, freq: Frequency = "daily") => {
     const map = new Map<string, TimeValue[]>();
     const cacheKey = `${basis}|${mode}|${freq}`;
@@ -653,13 +675,27 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     for (const sr of judgeSeries) {
       const key = judgeSeriesKey(sr);
       const prev = extraClosesRef.current.get(key)?.closes ?? new Map<string, TimeValue[]>();
+      if (isLegPipeMetric(sr.metric)) {
+        // Per-leg builder judge: each name's own indicator line (steps on its bars), scored as A − B.
+        const pipe = legPipes.get(sr.metric);
+        const basis = cfgRef.current.basis;
+        const cached = (prev as any).__basis === basis && syms.every((s) => prev.has(s));
+        const closes = cached ? prev : pipe ? await loadLegPipeCloses(syms, pipe, {
+          basis, onProgress: (d) => onProgress(offset + d), isCancelled: () => cancelRef.current,
+          loadSeries: (ss, metric) => loadCloses(ss, metric, () => { /* progress counted per leg below */ }, "spread", new Map()),
+        }) : new Map<string, TimeValue[]>();
+        (closes as any).__basis = basis;
+        out.set(key, { series: sr, closes });
+        offset += syms.length;
+        continue;
+      }
       const closes = await loadCloses(syms, sr.metric, (d) => onProgress(offset + d), sr.mode, prev);
       out.set(key, { series: sr, closes });
       offset += syms.length;
     }
     extraClosesRef.current = out;
     return out;
-  }, [judgeSeries, loadCloses]);
+  }, [judgeSeries, loadCloses, legPipes]);
 
   const run = useCallback(async () => {
     if (!canRun) { setNote(cfg.mode === "ladder" && !effLadder ? "Pick at least two rungs for a ladder." : within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope."); return; }
@@ -724,7 +760,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       // Plan L4: a rung may score with its own preset (e.g. W trend + H pullback); the top rung's judges are the result's.
       const specsFor = (f: Frequency) => rungSpecs(effLadder, f, activeSpecs);
       const specs = specsFor(rungs[0]);
-      const extra = rungs.flatMap(specsFor).some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+      const extra = needsExtras(rungs.flatMap(specsFor)) ? judgeExtras(rungs.flatMap(specsFor)) : undefined;
       const scorers = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
       pool = scorers;
       // One sub-panel per group PER FEED; jobs are per-group × per-rung pair ranges sized so the pool stays busy.
@@ -956,7 +992,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     // The H rung scores as-of the same dates on its own axis: every bar of the as-of session in, the next session out.
     const endIdxsH = panelH ? endIdxs.map((e) => hourlyEndIdxFor(panelH.dates, panel.dates[e - 1])) : null;
     const specsFor = (f: Frequency) => rungSpecs(lad, f, activeSpecs);
-    const extra = rungs.flatMap(specsFor).some((sp) => sp.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+    const extra = needsExtras(rungs.flatMap(specsFor)) ? judgeExtras(rungs.flatMap(specsFor)) : undefined;
     const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
     const entries: ValidationEntry[] = [];
     const t0 = performance.now();
@@ -1076,7 +1112,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         for (const set of sets) {
           if (valCancelRef.current) break;
           const t0 = performance.now();
-          const extra = set.specs.some((sp) => sp.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+          const extra = needsExtras(set.specs) ? judgeExtras(set.specs) : undefined;
           // Jobs = group × round-robin slice of the rebalance dates, pulled by
           // pool.size lanes. All-pairs mode is the single group over every leg
           // (one panel copy per worker, as before). Within mode scores each
@@ -1117,11 +1153,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           const wf = walkForwardEval(panel, merged, cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal);
           const pw = pairWalkForwardEval(panel, merged, cal.horizons, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP, cal);
           // Per-member walk-forward: each judge's own votes (from the kept parts), same aggregation — which member carries the signal.
-          const cat = catalogJudges();
+          const cat = judgeExtras(set.specs);
           const voterSpecs = set.specs.map((sp, k) => ({ sp, k })).filter(({ sp }) => !isGateSpec(sp, cat));
           const byJudge = merged.parts && voterSpecs.length > 1
             ? voterSpecs.map(({ sp, k }) => ({
-              label: getJudge(sp.id, cat)?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign,
+              label: getJudge(sp.id, cat)?.label ?? sp.id, series: sp.pipe ? sourceLabel(sp.pipe, basisLabelOf(cfg.basis)) : sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign,
               wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal),
             }))
             : undefined;
@@ -1514,7 +1550,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   };
 
   // ── Judge editor helpers ─────────────────────────────────────────────────
-  const allJudgeDefs = useMemo(() => [...JUDGES, ...Object.values(catalogJudges())], []);
+  const allJudgeDefs = useMemo(() => [...JUDGES, ...Object.values(judgeExtras(activeSpecs))], [activeSpecs]);
   const updateSpec = (k: number, p: Partial<JudgeSpec>) => patch({ presetId: "custom", customSpecs: activeSpecs.map((s, i) => (i === k ? { ...s, ...p } : s)) });
   const removeSpec = (k: number) => patch({ presetId: "custom", customSpecs: activeSpecs.filter((_, i) => i !== k) });
   // ── Composites library (server pref) + antisymmetry self-check (plan C6) ──
@@ -1526,6 +1562,65 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     return () => { cancelled = true; };
   }, []);
   useEffect(() => { if (compHydrated.current) saveServerPref(COMPOSITES_KEY, { composites }); }, [composites]);
+  // ── Custom Judge Builder (docs/pair-rank-judge-builder-plan.md B3) ──
+  const [judgeLib, setJudgeLib] = useState<SavedJudge[]>([]);
+  const libHydrated = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void loadServerPref<{ judges: SavedJudge[] }>(JUDGES_LIB_KEY).then((v) => { if (!cancelled) { if (v && Array.isArray(v.judges)) setJudgeLib(v.judges); libHydrated.current = true; } });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => { if (libHydrated.current) saveServerPref(JUDGES_LIB_KEY, { judges: judgeLib }); }, [judgeLib]);
+  const saveLibJudge = (j: SavedJudge) => setJudgeLib((prev) => { const i = prev.findIndex((x) => x.name === j.name); return i >= 0 ? prev.map((x, k) => (k === i ? { ...j, id: x.id } : x)) : [...prev, j]; });
+  const deleteLibJudge = (name: string) => setJudgeLib((prev) => prev.filter((x) => x.name !== name));
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [builderEdit, setBuilderEdit] = useState<{ k: number; pipe: IndicatorPipe; sign: 1 | -1 } | null>(null);
+  /** A pipe handed over from Charts (chip menu › Use as Pair Rank judge) — opens the builder as a NEW judge. */
+  const [builderSeed, setBuilderSeed] = useState<IndicatorPipe | null>(null);
+  const builderInitial = useMemo(() => (builderEdit ? { pipe: builderEdit.pipe, sign: builderEdit.sign } : builderSeed ? { pipe: builderSeed, sign: 1 as const } : null), [builderEdit, builderSeed]);
+  useEffect(() => {
+    const open = (p: IndicatorPipe | null) => { if (!p) return; setBuilderEdit(null); setBuilderSeed(p); setShowJudgeEditor(true); setBuilderOpen(true); };
+    open(takeBuilderPipe());
+    // The event carries the pipe too, so a second module instance (HMR, another chunk) still hands it over.
+    const onEvt = (e: Event) => open(takeBuilderPipe() ?? ((e as CustomEvent<IndicatorPipe>).detail ?? null));
+    window.addEventListener(PAIR_RANK_BUILDER_EVENT, onEvt);
+    return () => window.removeEventListener(PAIR_RANK_BUILDER_EVENT, onEvt);
+  }, []);
+  const openBuilder = (k: number | null) => {
+    const sp = k === null ? null : activeSpecs[k];
+    setBuilderEdit(sp?.pipe ? { k: k!, pipe: sp.pipe, sign: sp.sign } : null);
+    setBuilderOpen(true);
+  };
+  const addPipeSpec = (pipe: IndicatorPipe, sign: 1 | -1, k: number | null = null) => {
+    const prev = k === null ? null : activeSpecs[k];
+    const spec = pipeSpec(pipe, { sign, weight: prev?.weight ?? 1, gateTo: prev?.gateTo, veto: prev?.veto });
+    patch({ presetId: "custom", customSpecs: k === null ? [...activeSpecs, spec] : activeSpecs.map((s, i) => (i === k ? spec : s)) });
+    setShowJudgeEditor(true);
+  };
+  const basisLabel = cfg.basis === "close" ? "price" : (BASIS_LABELS[cfg.basis] ?? cfg.basis);
+  const builderPair = useMemo<[string, string] | null>(() => {
+    if (result && derived && derived.order.length >= 2) return [result.legs[derived.order[0]], result.legs[derived.order[derived.order.length - 1]]];
+    return legs.length >= 2 ? [legs[0], legs[1]] : null;
+  }, [result, derived, legs]);
+  const loadBuilderPreview = useCallback(async (a: string, b: string, pipe: IndicatorPipe): Promise<PreviewData | null> => {
+    const basis = cfgRef.current.basis;
+    const align = (A: TimeValue[], B: TimeValue[], f: (u: number, v: number) => number) => {
+      const mb = new Map(B.map((q) => [q.time, q.value]));
+      const dates: string[] = [], xs: number[] = [], la: number[] = [], lb: number[] = [];
+      for (const q of A) { const v = mb.get(q.time); if (v === undefined) continue; const xv = f(q.value, v); if (!Number.isFinite(xv)) continue; dates.push(q.time); xs.push(xv); la.push(q.value); lb.push(v); }
+      return { dates, x: Float64Array.from(xs), legA: Float64Array.from(la), legB: Float64Array.from(lb) };
+    };
+    if (pipe.source.mode === "legs") {
+      const m = await loadLegPipeCloses([a, b], pipe, { basis, loadSeries: (ss, metric) => loadCloses(ss, metric, () => { /* preview */ }, "spread", new Map()) });
+      const A = m.get(a), B = m.get(b); if (!A?.length || !B?.length) return null;
+      const r = align(A, B, (u, v) => u - v); return r.x.length ? r : null;
+    }
+    const mode = pipe.source.mode;
+    const m = await loadCloses([a, b], pipe.source.metric ?? basis, () => { /* preview */ }, mode, new Map());
+    const A = m.get(a), B = m.get(b); if (!A?.length || !B?.length) return null;
+    const r = align(A, B, mode === "ratio" ? (u, v) => (u > 0 && v > 0 ? Math.log(u / v) : NaN) : (u, v) => u - v);
+    return r.x.length ? { x: r.x, dates: r.dates } : null;
+  }, [loadCloses]);
   const [compName, setCompName] = useState("");
   const saveComposite = () => {
     const name = compName.trim(); if (!name) return;
@@ -1536,7 +1631,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const deleteComposite = () => { const name = compName.trim(); setComposites((prev) => prev.filter((c) => c.name !== name)); };
   const [selfCheck, setSelfCheck] = useState<SelfCheckResult | null>(null);
   const runSelfCheck = () => {
-    const extra = activeSpecs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+    const extra = needsExtras(activeSpecs) ? judgeExtras(activeSpecs) : undefined;
     setSelfCheck(selfCheckAntisymmetry(activeSpecs, combineCfg, extra));
   };
   useEffect(() => { setSelfCheck(null); }, [currentJudgeHash]);
@@ -1788,7 +1883,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               </span>
             )}
             {cfg.presetId !== "custom" && <span className="text-[10px] text-muted-foreground">(editing any row makes this a Custom composite)</span>}
-            <Hinted id="prk-judge-add"><select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
+            <Hinted id="prk-judge-build"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] ml-auto" onClick={() => openBuilder(null)} data-testid="prk-judge-build"><Plus className="w-3 h-3 mr-1" />Build custom judge…</Button></Hinted>
+            <Hinted id="prk-judge-starter"><select value="" onChange={(e) => {
+              const v = e.target.value; if (!v) return;
+              const st = STARTER_JUDGES.find((x) => `st:${x.id}` === v); if (st) { addPipeSpec({ ...st.pipe, name: st.label }, st.sign); return; }
+              const lb = judgeLib.find((x) => `lb:${x.id}` === v); if (lb) addPipeSpec({ ...lb.pipe, name: lb.name }, lb.sign);
+            }} className="h-6 bg-background border border-border rounded px-1 text-[11px] max-w-[190px]" data-testid="prk-judge-starter">
+              <option value="">+ starter / my judges…</option>
+              <optgroup label="Starter judges">{STARTER_JUDGES.map((x) => <option key={x.id} value={`st:${x.id}`} title={x.note}>{x.label}</option>)}</optgroup>
+              {judgeLib.length > 0 && <optgroup label="My judges">{judgeLib.map((x) => <option key={x.id} value={`lb:${x.id}`}>{x.name}</option>)}</optgroup>}
+            </select></Hinted>
+            <Hinted id="prk-judge-add"><select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-judge-add">
               <option value="">+ add judge…</option>
               {(["trend", "reversion", "breakout", "oscillator", "value", "estimates", "event", "regime"] as const).map((fam) => (
                 <optgroup key={fam} label={JUDGE_FAMILY_LABELS[fam]}>{JUDGES.filter((j) => j.family === fam).map((j) => <option key={j.id} value={j.id}>{j.label}{j.defaultSeries ? ` (on ${judgeSeriesKey(j.defaultSeries)})` : ""}</option>)}</optgroup>
@@ -1802,11 +1907,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               {activeSpecs.map((sp, k) => {
                 const def = getJudge(sp.id, allJudgeDefs.reduce((acc, d) => { acc[d.id] = d; return acc; }, {} as Record<string, any>));
                 const params = { ...(def?.defaults ?? {}), ...(sp.params ?? {}) };
+                const pipeDef = sp.pipe ? (def as PipeJudgeDef | undefined) : undefined;
+                const catSig = catalogSignalOf(sp.id);
                 return (
                   <tr key={k} className="border-t border-border/40" data-testid={`prk-judge-row-${k}`}>
-                    <td className="pr-3 py-0.5 font-medium">{def?.label ?? sp.id}</td>
-                    <td className="pr-3 text-muted-foreground max-w-[380px]">{def?.describe ?? ""}</td>
+                    <td className="pr-3 py-0.5 font-medium">{def?.label ?? sp.id}{pipeDef && <span className={`ml-1 text-[9px] px-1 rounded border ${pipeDef.parity.lean === "strength" && pipeDef.pipe.use === "vote" ? "border-amber-500/60 text-amber-400" : "border-border text-muted-foreground"}`} data-testid={`prk-judge-lean-${k}`} title={pipeDef.parity.lean === "directional" ? "Directional: flips with the pair" : pipeDef.parity.lean === "strength" ? "Strength-only: reads the same for A/B and B/A — as a voter it can't pick a leg" : "Partly directional: only the part that flips with the pair is kept"}>{pipeDef.parity.lean === "directional" ? "dir" : pipeDef.parity.lean === "strength" ? "strength" : "mixed"}</span>}</td>
+                    <td className="pr-3 text-muted-foreground max-w-[380px]">{pipeDef ? `Custom: ${sourceLabel(pipeDef.pipe, basisLabel)} → ${pipeDef.pipe.use === "gate" ? `gate when ${pipeDef.pipe.strength?.when} ${pipeDef.pipe.strength?.at}` : pipeDef.pipe.use === "direction" ? `strength (${pipeDef.pipe.strength?.when} ${pipeDef.pipe.strength?.at}) × direction` : `${pipeDef.pipe.rule.kind} rule`}` : (def?.describe ?? "")}</td>
                     <td className="pr-3">
+                      {pipeDef ? <span className="text-muted-foreground text-[10px]" data-testid={`prk-judge-source-${k}`}>{sourceLabel(pipeDef.pipe, basisLabel)}</span> : (
                       <div className="flex items-center gap-1">
                         <MetricPicker
                           value={sp.series?.metric ?? ""}
@@ -1826,6 +1934,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           </>
                         )}
                       </div>
+                      )}
                     </td>
                     {def?.kind === "gate" ? (
                       <>
@@ -1849,6 +1958,13 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                     )}
                     <td className="pr-3">
                       <div className="flex gap-1 flex-wrap">
+                        {pipeDef && <Hinted id="prk-judge-edit"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => openBuilder(k)} data-testid={`prk-judge-edit-${k}`}>Edit in builder…</Button></Hinted>}
+                        {catSig && catSig.paramPresets.length > 1 && (
+                          <Hinted id="prk-judge-preset"><select value="" onChange={(e) => { if (e.target.value !== "") updateSpec(k, { params: { ...(sp.params ?? {}), ...catalogPresetParams(catSig, +e.target.value) } }); }} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid={`prk-judge-preset-${k}`}>
+                            <option value="">preset…</option>
+                            {catSig.paramPresets.map((pr, i) => <option key={pr.id} value={i}>{pr.label}</option>)}
+                          </select></Hinted>
+                        )}
                         {Object.keys(def?.defaults ?? {}).map((pk) => (
                           <label key={pk} className="flex items-center gap-0.5 text-muted-foreground">{pk}
                             <Input type="number" step="any" value={params[pk]} onChange={(e) => updateSpec(k, { params: { ...(sp.params ?? {}), [pk]: +e.target.value } })} className="h-6 w-16 text-[11px]" />
@@ -1864,6 +1980,22 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           </table>
         </div>
       )}
+      <JudgeBuilder
+        open={builderOpen}
+        initial={builderInitial}
+        editing={!!builderEdit}
+        basis={cfg.basis}
+        basisLabel={basisLabel}
+        legs={legs}
+        defaultPair={builderPair}
+        loadPreview={loadBuilderPreview}
+        library={judgeLib}
+        onSaveLibrary={saveLibJudge}
+        onDeleteLibrary={deleteLibJudge}
+        onSave={(pipe, sign) => { addPipeSpec(pipe, sign, builderEdit?.k ?? null); setBuilderOpen(false); setBuilderEdit(null); setBuilderSeed(null); }}
+        onClose={() => { setBuilderOpen(false); setBuilderEdit(null); setBuilderSeed(null); }}
+        metricLabel={(m) => BASIS_LABELS[m] ?? m}
+      />
 
       {/* Status line */}
       {(note || stale || result) && (
@@ -2611,7 +2743,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           {detailVerdict && (
             <div className="px-3 py-1.5 border-b border-border text-[11px] flex flex-wrap gap-x-4 gap-y-0.5" data-testid="prk-detail-why">
               {detailVerdict.parts.map(({ spec, v }, k) => {
-                const def = getJudge(spec.id, catalogJudges());
+                const def = getJudge(spec.id, judgeExtras([spec]));
                 return <span key={k} className="font-mono"><span className="text-muted-foreground">{def?.label ?? spec.id}{spec.sign < 0 ? " (fade)" : ""} ×{spec.weight}</span> <span className={v >= 0 ? "text-emerald-400" : "text-rose-400"}>{fmtS(v)}</span></span>;
               })}
               <span className="w-full text-muted-foreground whitespace-pre-wrap">{detailVerdict.why}</span>
