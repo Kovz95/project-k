@@ -44,8 +44,15 @@ page.on("request", (req) => {
 });
 
 await page.goto(`${BASE}/?kiosk=1#/market-hours`, { waitUntil: "domcontentloaded" });
-await page.waitForSelector('[data-testid="mh-table"]', { timeout: 60000 });
-await wait(1500);
+// A fresh profile reloads once at boot (lib/dataModeBoot), which kills a plain waitForSelector.
+// Poll until the table has survived a few seconds.
+let stable = 0;
+for (let i = 0; i < 120 && stable < 6; i++) {
+  await wait(500);
+  const has = await page.evaluate(() => !!document.querySelector('[data-testid="mh-table"]')).catch(() => false);
+  stable = has ? stable + 1 : 0;
+}
+if (stable < 6) throw new Error("Market Hours table never settled");
 eq((await page.$$('[data-testid^="mh-row-"]')).length, 13, "13 markets listed");
 const clock = await cell("mh-clock");
 check(/^\d{1,2}:\d\d:\d\d[ap]m (GMT|BST)/.test(clock), "London clock shows a zone", clock);
