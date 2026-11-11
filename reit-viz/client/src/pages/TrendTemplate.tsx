@@ -9,6 +9,7 @@ import { ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, Cartes
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope } from "@/lib/useGroupScope";
+import { StrengthRankPanel } from "@/components/StrengthRankPanel";
 import { inSelection, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { GroupBlankNote } from "@/components/GroupScopeSlot";
@@ -86,6 +87,8 @@ export default function TrendTemplate() {
     () => scopeTargets(group.rowsWithBasket(!!basketScope.members), { inScope: basketScope.inScope, manual: group.manual, extras: basketExtras }),
     [group.members, group.rowsWithBasket, group.manual, basketScope.members, basketScope.inScope, basketExtras],
   );
+
+  const strengthTickers = useMemo(() => [...new Set(targets.map((t) => t.ticker))], [targets]);
 
   // ── Settings
   const [frame, setFrame] = useState<TrendFrame>("daily");
@@ -370,6 +373,7 @@ export default function TrendTemplate() {
           <SkippedNames skipped={skipped} testId="tt-skipped" />
         </div>
       )}
+      <StrengthRankPanel tickers={strengthTickers} />
     </div>
   );
 }
