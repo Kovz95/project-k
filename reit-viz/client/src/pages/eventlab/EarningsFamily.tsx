@@ -8,6 +8,7 @@
 //   Screen   — who reported in the last N trading days (or reports in the
 //              next N days), each with the conditional history at the primary
 //              horizon and a Follow / Fade / Noise verdict; nightly alert.
+import { EarningsMomentumPanel } from "@/components/EarningsMomentumPanel";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
@@ -798,6 +799,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               </tbody>
             </table>
           </div>
+          {!pairMode && <EarningsMomentumPanel tickers={scoped.map((t) => t.ticker)} surprise={surpriseCfgOf(settings)} surpriseLabel={surpriseLabel(surpriseCfgOf(settings))} />}
         </>
       )}
     </div>
