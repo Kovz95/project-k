@@ -6,12 +6,19 @@ import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "luci
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { loadBars, sinceForWindow } from "@/lib/yahooBars";
 import { PR_DEFAULTS, validatePcaResid, type PRCfg, type PRDate } from "@/lib/pcaResidRank";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 
-export function PcaResidRankPanel({ tickers }: { tickers: string[] }) {
+/** Above this many names a run is flagged as slow (it still runs — never trimmed). */
+const LARGE_RUN = 800;
+
+export function PcaResidRankPanel({ tickers, outside = [] }: {
+  /** Workbook names (workbook prices). */ tickers: string[];
+  /** Names outside the workbook — Global group members, basket outsiders (Yahoo adjusted closes). */ outside?: string[];
+}) {
   const [open, setOpen] = useState(false);
   const [cfg, setCfg] = useState<PRCfg>(PR_DEFAULTS);
   const [res, setRes] = useState<{ key: string; now: PRDate | null; months: PRDate[]; missing: string[]; ms: number } | null>(null);
@@ -21,11 +28,12 @@ export function PcaResidRankPanel({ tickers }: { tickers: string[] }) {
   const [onlyFast, setOnlyFast] = useState(true);
   const cancel = useRef(false);
   const workerRef = useRef<Worker | null>(null);
-  const runKey = `${tickers.join(",")}|${cfg.W}|${cfg.L}|${cfg.k}|${cfg.h}|${cfg.years}`;
+  const total = tickers.length + outside.length;
+  const runKey = `${tickers.join(",")}|${outside.join(",")}|${cfg.W}|${cfg.L}|${cfg.k}|${cfg.h}|${cfg.years}`;
   const current = res && res.key === runKey ? res : null;
 
   const run = async () => {
-    cancel.current = false; setErr(""); setBusy("loading prices"); setProgress([0, tickers.length]);
+    cancel.current = false; setErr(""); setBusy("loading prices"); setProgress([0, total]);
     const t0 = performance.now();
     const series: Array<{ ticker: string; dates: string[]; closes: number[] }> = [], missing: string[] = [];
     const queue = [...tickers]; let done = 0;
@@ -34,10 +42,31 @@ export function PcaResidRankPanel({ tickers }: { tickers: string[] }) {
         const t = queue.shift()!;
         try { const r = await fetchTickerOHLCV(t); const c = r.adjCloses.length === r.dates.length ? r.adjCloses : r.closes; if (r.dates.length > cfg.W + cfg.L) series.push({ ticker: t, dates: r.dates, closes: c }); else missing.push(t); }
         catch { missing.push(t); }
-        setProgress([++done, tickers.length]);
+        setProgress([++done, total]);
       }
     }));
+    if (outside.length && !cancel.current) {
+      // Batched cache-first bars for names outside the workbook (the PCA page's Global path).
+      const bars = Math.round(cfg.years * 252) + cfg.W + cfg.h + 30;
+      const got = new Set<string>();
+      const of = new Map(outside.map((t) => [t.toUpperCase(), t]));
+      await loadBars(outside, {
+        since: sinceForWindow(bars), fields: ["adjCloses"], isCancelled: () => cancel.current,
+        onChunk: (rows: Record<string, any>, d: number) => {
+          for (const [id, row] of Object.entries(rows)) {
+            const t = of.get(id.toUpperCase()) ?? id;
+            if (row?.adjCloses && row.dates?.length > cfg.W + cfg.L) { series.push({ ticker: t, dates: row.dates, closes: row.adjCloses }); got.add(t); }
+          }
+          setProgress([tickers.length + d, total]);
+        },
+      }).catch(() => null);
+      for (const t of outside) if (!got.has(t)) missing.push(t);
+    }
     if (cancel.current) { setBusy(""); return; }
+    if (series.length < 8) {
+      setErr(`Only ${series.length} of ${total} names had enough price history (more than ${cfg.W + cfg.L} days) — need at least 8.${outside.length ? " Prices for names outside the workbook come from Yahoo; try again in a minute if they were still loading." : ""}`);
+      setBusy(""); return;
+    }
     setBusy("factoring month-ends");
     try {
       const out = await new Promise<{ now: PRDate | null; months: PRDate[] }>((resolve, reject) => {
@@ -52,6 +81,7 @@ export function PcaResidRankPanel({ tickers }: { tickers: string[] }) {
         w.onerror = (e) => { w.terminate(); reject(new Error(e.message || "worker failed")); };
         w.postMessage({ type: "run", series, cfg });
       });
+      if (!out.now) setErr(`Fewer than 8 names share a full ${cfg.W}-day window with no gaps on one calendar — names on different exchange holiday calendars drop out. Narrow the scope to one region.`);
       setRes({ key: runKey, ...out, missing, ms: performance.now() - t0 });
     } catch (e: any) { if (!cancel.current) setErr(e?.message ?? "Run failed"); }
     finally { workerRef.current = null; setBusy(""); }
@@ -103,8 +133,9 @@ export function PcaResidRankPanel({ tickers }: { tickers: string[] }) {
             {busy ? (
               <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={stop} data-testid="prr-cancel"><Square className="w-3 h-3" /> Cancel</Button>
             ) : (
-              <Button size="sm" className="h-6 text-[10px] gap-1" disabled={tickers.length < 8} onClick={() => void run()} data-testid="prr-run"><Play className="w-3 h-3" /> Rank {tickers.length} names</Button>
+              <Button size="sm" className="h-6 text-[10px] gap-1" disabled={total < 8} onClick={() => void run()} data-testid="prr-run"><Play className="w-3 h-3" /> Rank {total.toLocaleString()} names</Button>
             )}
+            {outside.length > 0 && !busy && <span data-testid="prr-outside" title="Names outside the workbook use Yahoo adjusted closes; a name needs a full PCA window with no gaps on the shared calendar, so names on other exchanges' holiday calendars mostly drop out">{outside.length.toLocaleString()} outside the workbook (Yahoo prices){total > LARGE_RUN ? ` · large run — expect a few minutes` : ""}</span>}
             {busy && <span className="inline-flex items-center gap-1" data-testid="prr-busy"><Loader2 className="w-3 h-3 animate-spin" /> {busy} {progress[0]}/{progress[1]}</span>}
             {current?.now && <span data-testid="prr-read">{ranked.length} of {current.now.rows.length} names with a full {cfg.W}-day window · factors explain {(current.now.explained * 100).toFixed(0)}% of variance · as of {current.now.date}{current.missing.length ? ` · ${current.missing.length} without enough history` : ""} · {(current.ms / 1000).toFixed(0)}s</span>}
             {current?.now && <Button size="sm" variant="outline" className="h-6 px-2 text-[10px] ml-auto" onClick={csv} data-testid="prr-csv"><Download className="w-3 h-3 mr-1" />CSV</Button>}

@@ -42,3 +42,13 @@ Offline re-test (prod Yahoo adjusted closes, today's names → survivorship, gro
 REIT-specific and decaying: 10y first half t 2.2–4.2, recent half 0.75–1.7. Trade return barely
 grows past 10 days (workbook REITs 10y: +0.38% / 10d, +0.48% / 21d, +0.50% / 30d), so a longer
 horizon mainly buys lower turnover. Plain reversal control ≈ 0 throughout.
+
+## Global group scope
+
+The panel ranks the PCA page's whole scope: workbook names on workbook prices, plus every name
+outside the workbook (Global group members, basket outsiders) on Yahoo adjusted closes via the
+batched `POST /api/yahoo-prices/bars` (the page's own Global path). A name needs a full PCA
+window with no gaps on the shared calendar, so names on other exchanges' holiday calendars drop
+out — keep a run to one region. Too few usable names now shows an explicit error instead of an
+empty panel. Runs above 800 names are flagged as slow, never trimmed. (The local 5001 container
+predates the bars route — verify the Global path on prod.)

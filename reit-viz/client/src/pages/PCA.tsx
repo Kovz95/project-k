@@ -1403,7 +1403,7 @@ export default function PCA() {
             </div>
           </div>
         )}
-        <div className="mt-3" data-testid="prr-host"><PcaResidRankPanel tickers={universeTickers} /></div>
+        <div className="mt-3" data-testid="prr-host"><PcaResidRankPanel tickers={universeTickers} outside={scopeNames.filter((n) => !n.inWorkbook).map((n) => n.label)} /></div>
       </div>
     </div>
   );
