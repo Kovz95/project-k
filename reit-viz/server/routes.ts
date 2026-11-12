@@ -6042,20 +6042,23 @@ export async function registerRoutes(server: Server, app: Express) {
 
   const firstYear = parseInt(dates[0].slice(0, 4));
   const lastYear = parseInt(lastDate.slice(0, 4));
-  const qRanges: { quarter: number; fromIdx: number; toIdx: number }[] = [];
+  const qRanges: { year: number; quarter: number; fromIdx: number; toIdx: number }[] = [];
   for (let y = firstYear; y <= lastYear; y++) {
     for (const [q, from, to] of [[1, `${y}-01-01`, `${y}-03-31`], [2, `${y}-04-01`, `${y}-06-30`], [3, `${y}-07-01`, `${y}-09-30`], [4, `${y}-10-01`, `${y}-12-31`]] as [number, string, string][]) {
       const fi = perfFindDateIdx(dates, from), ti = perfFindDateIdx(dates, to);
-      if (fi >= 0 && ti > fi) qRanges.push({ quarter: q, fromIdx: fi, toIdx: ti });
+      if (fi >= 0 && ti > fi) qRanges.push({ year: y, quarter: q, fromIdx: fi, toIdx: ti });
     }
   }
     return { lastDate, periodOffsets, customFromIdx, customToIdx, qRanges };
   }
 
-  function perfFillPeriodRow(row: any, closeMap: Map<number, number>, dates: string[], ctx: ReturnType<typeof perfPeriodContext>): void {
+  /** Fills the period + quarter stats; returns each calendar quarter's return keyed "YYYY-Qn"
+   *  (the subindustry-relative pass in GET /api/performance uses it). */
+  function perfFillPeriodRow(row: any, closeMap: Map<number, number>, dates: string[], ctx: ReturnType<typeof perfPeriodContext>): Map<string, number> {
+    const yqRet = new Map<string, number>();
     let lastIdx = -1;
     for (const idx of closeMap.keys()) if (idx > lastIdx) lastIdx = idx;
-    if (lastIdx < 0) return;
+    if (lastIdx < 0) return yqRet;
     row.lastClose = closeMap.get(lastIdx) ?? null;
     const tickerLastDate = lastIdx < dates.length ? dates[lastIdx] : ctx.lastDate;
     // Sorted (idx, close) pairs once per ticker — used for the
@@ -6092,12 +6095,45 @@ export async function registerRoutes(server: Server, app: Express) {
     const qReturns: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
     for (const qr of ctx.qRanges) {
       const ret = perfReturn(closeMap, qr.fromIdx, qr.toIdx);
-      if (ret !== null) qReturns[qr.quarter].push(ret);
+      if (ret !== null) { qReturns[qr.quarter].push(ret); yqRet.set(`${qr.year}-Q${qr.quarter}`, ret); }
     }
     for (const q of [1, 2, 3, 4]) {
       const arr = qReturns[q];
       if (arr.length) row[`Q${q}`] = arr.reduce((s, v) => s + v, 0) / arr.length;
       row[`Q${q}Med`] = perfMedian(arr);
+    }
+    return yqRet;
+  }
+
+  /** Q1Rel..Q4Rel (avg) and Q1RelMed..Q4RelMed (median) of each year's quarter return minus
+   *  that quarter's subindustry peer mean, self excluded, needing >= 2 other members (as Monthly). */
+  function perfFillQuarterRel(rows: any[], yqByTicker: Map<string, Map<string, number>>): void {
+    const groupAgg = new Map<string, Map<string, { sum: number; n: number }>>();
+    for (const r of rows) {
+      const yq = yqByTicker.get(r.ticker);
+      if (!yq || !r.subindustry) continue;
+      let agg = groupAgg.get(r.subindustry);
+      if (!agg) { agg = new Map(); groupAgg.set(r.subindustry, agg); }
+      for (const [k, ret] of yq) {
+        const c = agg.get(k);
+        if (c) { c.sum += ret; c.n += 1; } else agg.set(k, { sum: ret, n: 1 });
+      }
+    }
+    for (const r of rows) {
+      for (const q of [1, 2, 3, 4]) { r[`Q${q}Rel`] = null; r[`Q${q}RelMed`] = null; }
+      const yq = yqByTicker.get(r.ticker);
+      const agg = r.subindustry ? groupAgg.get(r.subindustry) : undefined;
+      if (!yq || !agg) continue;
+      const rel: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
+      for (const [k, ret] of yq) {
+        const c = agg.get(k);
+        if (c && c.n >= 3) rel[+k.slice(-1)].push(ret - (c.sum - ret) / (c.n - 1));
+      }
+      for (const q of [1, 2, 3, 4]) {
+        const arr = rel[q];
+        if (arr.length) r[`Q${q}Rel`] = arr.reduce((s, v) => s + v, 0) / arr.length;
+        r[`Q${q}RelMed`] = perfMedian(arr);
+      }
     }
   }
 
@@ -6328,6 +6364,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
       const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
       const rows: any[] = [];
+      const yqByTicker = new Map<string, Map<string, number>>();
 
       for (const file of files) {
         await yieldToLoop();
@@ -6344,10 +6381,11 @@ export async function registerRoutes(server: Server, app: Express) {
         try {
           const raw = readJSON(path.join(tickerDir, file));
           if (!raw.close) { rows.push(row); continue; }
-          perfFillPeriodRow(row, decodeMetricToMap(raw.close), dates, ctx);
+          yqByTicker.set(ticker, perfFillPeriodRow(row, decodeMetricToMap(raw.close), dates, ctx));
         } catch { /* skip */ }
         rows.push(row);
       }
+      perfFillQuarterRel(rows, yqByTicker);
 
       res.json(rows);
     } catch (e: any) {
