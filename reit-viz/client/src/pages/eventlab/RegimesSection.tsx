@@ -9,6 +9,9 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarRange, Download, ExternalLink, Loader2, Play, Plus, SlidersHorizontal, X } from "lucide-react";
 import { openPeriodInCharts } from "@/lib/periodCharts";
+import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+
+const COURSE_TH = "Today's spell of the state: is this name going its usual way for this state (✓) or against it (↺)? Of the past spells of the same state that stood on the same side by the same day, how many finished the horizon the usual way. Hover a cell for the detail.";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { Button } from "@/components/ui/button";
@@ -23,7 +26,7 @@ import { buildTimeline } from "@/lib/macroRegimesClient";
 import {
   DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
   labelDates, episodePaths, specLabel, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL, type RankValidateResult,
-  type DriverId, type RegimeSpec, type KnownPoint, type SensAxes, type SensCell, type Transform, type RegimeMode, type Timeline, type Freq,
+  type DriverId, type RegimeSpec, type KnownPoint, type SensAxes, type SensCell, type Transform, type RegimeMode, type Timeline, type Freq, type RegimeCourse,
 } from "@shared/macroRegimes";
 
 type Measure = "during" | "after" | "rank";
@@ -246,6 +249,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
   const statsList: readonly string[] = after ? AFT : DUR;
   const crossStat = statsList.includes(cfg.crossStat) ? cfg.crossStat : statsList[0];
   const field = (k: number, s: string) => (after ? `a${k}h${H}${s}` : `s${k}${s}`) + (rel && !isCount(s) ? "Rel" : "");
+  /** Course of today's spell at the chosen horizon and basis (shared/macroRegimes regimeCourseAll). */
+  const courseOf = (r: any): RegimeCourse | null => r.course?.[H]?.[rel ? "rel" : "abs"] ?? null;
   const spreadField = after ? `asp${H}${rel ? "Rel" : ""}` : rel ? "spreadRel" : "spread";
   const luckField = rel ? "luckRel" : "luck";
   const basisLbl = rel ? " vs Subind" : "";
@@ -256,6 +261,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
     const cols: FilterColumn<any>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "name", type: "text", label: "Name", get: (r) => r.name },
+      { key: "course", type: "num", label: `Course (+${AFTER_LABEL[H]}): % of past spells of today's state in the same spot that finished this name's usual way`, get: (r) => courseShare(courseOf(r)) },
+      { key: "rest", type: "num", label: `Rest of the +${AFTER_LABEL[H]} horizon avg % (those past spells)`, get: (r) => courseOf(r)?.restMean ?? null },
     ];
     if (rank) {
       const sf = rel ? "Rel" : "";
@@ -283,6 +290,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
     if (k === "ticker" || k === "name") return String(r[k] ?? "");
     if (k === "spread") return r[spreadField] ?? null;
     if (k === "luck") return r[luckField] ?? null;
+    if (k === "course") return courseShare(courseOf(r));
+    if (k === "rest") return courseOf(r)?.restMean ?? null;
     if (k === "rankScore" || k === "rankAvg" || k === "rankBlocks") return r[`${k}${rel ? "Rel" : ""}`] ?? null;
     const m = /^c(\d)([A-Za-z]+)$/.exec(k);
     return m ? r[field(+m[1], m[2])] ?? null : null;
@@ -372,7 +381,19 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
   const busy = serverQ.isFetching || workerQ.isFetching || poQ.isFetching;
   const noRelRows = rel && allRows.some((r) => r.isBasket || r.isPair || r.priceOnly);
   const secondDefault = (): RegimeSpec => (["CPI", "CORE_CPI"].includes(spec.driver) ? REGIME_PRESETS[0].spec : REGIME_PRESETS.find((p) => p.key === "cpi-trend")!.spec);
-  const colCount = 2 + (cross ? visible.length : visible.length * statsList.length + (after ? 1 : 2));
+  const colCount = 2 + (cross ? visible.length : visible.length * statsList.length + (after ? 1 : 2)) + 2;
+  // Course of today's spell: ↺ against this name's usual move in the state / ✓ on it.
+  const courseCells = (r: any) => {
+    const c = courseOf(r);
+    return (
+      <>
+        <td className="px-1.5 text-right whitespace-nowrap border-l border-border" data-testid={`rg-course-${r.ticker}`}>
+          {c ? <CourseBadge course={c} bull={c.dir > 0} compact ctx="regime" /> : <span className="text-muted-foreground/50" title={summary && summary.daysIn ? `Today's spell is ${summary.daysIn} calendar days old — past the +${AFTER_LABEL[H]} horizon, or this name has no finished past spells${rel && (r.isBasket || r.isPair || r.priceOnly) ? " (no subindustry peers: switch to Absolute)" : ""}` : "No current spell"}>—</span>}
+        </td>
+        <td className="px-1.5 text-right" data-testid={`rg-rest-${r.ticker}`}>{c ? <CourseRest course={c} bull={c.dir > 0} ctx="regime" /> : <span className="text-muted-foreground/50">—</span>}</td>
+      </>
+    );
+  };
 
   return (
     <div data-testid="regimes-view" className="text-xs">
@@ -419,8 +440,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
             <button key={k} title={t} onClick={() => setCfg({ measure: k })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.measure === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`rg-measure-${k}`}>{l}</button>
           ))}
         </div>
-        {after && (
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">horizon
+        {(
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" title={after ? "Forward horizon after each start (and of the Course column)" : "Horizon of the Course column: does today's spell keep this name's usual move over the first +1W / +1M / +3M / +6M?"}>{after ? "horizon" : "course horizon"}
             {AFTER_H.map((h) => (
               <button key={h} onClick={() => setCfg({ horizon: h })} className={`px-1.5 py-0.5 rounded border text-[10px] ${H === h ? "border-primary bg-primary/15 text-foreground" : "border-border"}`} data-testid={`rg-h-${h}`}>+{AFTER_LABEL[h]}</button>
             ))}
@@ -496,6 +517,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
                     {th("rankScore", "Score", "text-right", "t-stat of this name's 21-day block returns in today's state, shrunk by √(n / (n + 5)); higher = did better in this state before")}
                     {th("rankAvg", "Avg block", "text-right", "Average 21-day block return in today's state")}
                     {th("rankBlocks", "Blocks", "text-right", "Full 21-day blocks in today's state (needs 3 for a score)")}
+                    {th("course", `Course +${AFTER_LABEL[H]}`, "text-right border-l border-border", COURSE_TH)}
+                    {th("rest", "Rest", "text-right", "Rest of the horizon for those past spells")}
                   </tr>
                 </thead>
                 <tbody>
@@ -511,6 +534,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
                         <td className={`px-1.5 text-right font-mono tabular-nums font-semibold ${tone(r[`rankScore${f}`])}`} data-testid={`rg-rank-score-${r.ticker}`}>{fmt(r[`rankScore${f}`], 2)}</td>
                         <td className={`px-1.5 text-right font-mono tabular-nums ${tone(r[`rankAvg${f}`])}`}>{pct(r[`rankAvg${f}`], 2)}</td>
                         <td className="px-1.5 text-right font-mono tabular-nums text-muted-foreground">{fmt(r[`rankBlocks${f}`])}</td>
+                        {courseCells(r)}
                       </tr>
                     );
                   })}
@@ -542,6 +566,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
                     ))}
                   {!cross && th("spread", "Spread", "text-right border-l border-border", after ? `Average +${AFTER_LABEL[H]} after a start of ${names[0]} minus after a start of ${names[1]}${basisLbl}` : `Annualised ${names[0]} minus ${names[1]}${basisLbl}`)}
                   {!cross && !after && th("luck", "Luck", "text-right", "Share of time-shifted copies of the regime series with a gap at least this wide (two-sided). Shifting keeps the regimes' run lengths and the returns' own clustering.")}
+                  {th("course", `Course +${AFTER_LABEL[H]}`, "text-right border-l border-border", COURSE_TH)}
+                  {th("rest", "Rest", "text-right", "Rest of the horizon for those past spells")}
                 </tr>
               </thead>
               <tbody>
@@ -585,6 +611,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
                         }))}
                         {!cross && <td className={`px-1.5 text-right font-mono tabular-nums font-semibold border-l border-border ${tone(r[spreadField])} ${(r[thinField(0)] ?? 0) < MIN_EPISODES || (r[thinField(1)] ?? 0) < MIN_EPISODES ? "opacity-40" : ""}`} data-testid={`rg-cell-${r.ticker}-spread`}>{pct(r[spreadField], after ? 2 : 1)}</td>}
                         {!cross && !after && <td className={`px-1.5 text-right font-mono tabular-nums ${luck != null && luck < 0.05 ? "text-emerald-400 font-semibold" : "text-muted-foreground"}`} data-testid={`rg-cell-${r.ticker}-luck`}>{luck == null ? "—" : luck.toFixed(2)}</td>}
+                        {courseCells(r)}
                       </tr>
                       {after && isSel && tl && (
                         <tr className="border-b border-border" data-testid={`rg-path-row-${r.ticker}`}>

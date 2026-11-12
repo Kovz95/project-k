@@ -40,7 +40,7 @@ import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import {
   driverOf as regimeDriverOf, buildKnown as buildRegimeKnown, regimeTimeline, crossTimeline, labelDates as labelRegimeDates, statesForReturns,
   regimeStats, afterStats, flattenAfter, dailyReturns, peerExcess, flattenStats, normalizeSpec as normalizeRegimeSpec, timelineSummary, sensitivityGrid,
-  rankToday, validateRegimeRank,
+  rankToday, validateRegimeRank, regimeCourseAll,
   type RegimeSpec, type KnownPoint, type RawPoint as RegimeRawPoint,
 } from "@shared/macroRegimes";
 import { periodStartDate } from "@shared/periodStart";
@@ -6465,6 +6465,9 @@ export async function registerRoutes(server: Server, app: Express) {
           ...u.rows[k],
           ...flattenStats(regimeStats(u.ret[k], st, u.excess[k], { nStates: tl.nStates, luck: single })),
           ...flattenAfter(afterStats(u.closes[k], lab, u.excess[k], tl.nStates), single),
+          // Course of the current spell (does it keep its usual direction?), per horizon × basis.
+          // Only when the name's prices reach into today's spell (a stale name would measure an older one).
+          course: summary.since && u.dates[u.dates.length - 1] >= summary.since && u.closes[k][u.dates.length - 1] > 0 ? regimeCourseAll(u.closes[k], u.excess[k], lab, summary.today) : {},
           rankScore: ra.score, rankAvg: ra.avg, rankBlocks: ra.n,
           rankScoreRel: rr?.score ?? null, rankAvgRel: rr?.avg ?? null, rankBlocksRel: rr?.n ?? null,
         });

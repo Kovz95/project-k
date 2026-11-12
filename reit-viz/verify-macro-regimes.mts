@@ -13,7 +13,7 @@ import {
   buildKnown, regimeTimeline, labelDates, statesForReturns, regimeStats, dailyReturns, peerExcess,
   normalizeSpec, sensitivityGrid, timelineSummary, seriesRegimeStats, type RawPoint, type KnownPoint,
   crossTimeline, afterStats, stateStarts, episodePaths, flattenAfter, spells, driverOf,
-  validateRegimeRank, rankToday, regimeEdgeSeries,
+  validateRegimeRank, rankToday, regimeEdgeSeries, regimeCourseAll,
 } from "./shared/macroRegimes.ts";
 
 let fails = 0;
@@ -277,6 +277,28 @@ const tradingDays = (from: string, n: number) => days(from, Math.ceil(n * 1.45))
   const e2 = regimeEdgeSeries(c2, lab, 3);
   let same = true; for (let i = 0; i <= 1500; i++) if (!(Number.isNaN(e1[i]) && Number.isNaN(e2[i])) && e1[i] !== e2[i]) { same = false; break; }
   ok(same && e1.some(Number.isFinite), "regime edge: changing later prices leaves earlier values unchanged");
+}
+
+// 16. Course of the current regime spell
+{
+  const n = 400;
+  const lab = new Int8Array(n);
+  const blocks: [number, number, number][] = [[0, 49, 1], [50, 99, 0], [100, 149, 1], [150, 199, 0], [200, 249, 1], [250, 299, 0], [300, 379, 1], [380, 399, 0]];
+  for (const [a, z, s] of blocks) for (let i = a; i <= z; i++) lab[i] = s;
+  const closes = new Array(n).fill(100);
+  closes[69] = 95; closes[71] = 104;   // start 50: against by day 19, finishes up at 21
+  closes[169] = 102; closes[171] = 103; // start 150: on track, holds
+  closes[269] = 97; closes[271] = 98;   // start 250: against, fails
+  closes[399] = 99;                     // current spell (start 380): day 19, −1%
+  const rc = regimeCourseAll(closes, null, lab, 0);
+  const c = rc[21]?.abs;
+  ok(!!c && c.day === 19 && c.against && c.dir === 1 && c.n === 3, `1M: day ${c?.day}, against ${c?.against}, dir ${c?.dir}, n ${c?.n}`);
+  ok(c?.nAgainst === 2 && c?.recovered === 1 && c?.nOnTrack === 1 && c?.held === 1, `against spells ${c?.nAgainst}, recovered ${c?.recovered}; on track ${c?.nOnTrack}, held ${c?.held}`);
+  const exp = (((1.04 / 0.95) - 1) * 100 + ((0.98 / 0.97) - 1) * 100) / 2;
+  ok(Math.abs((c?.restMean ?? 0) - exp) < 1e-9, `rest of horizon ${c?.restMean?.toFixed(3)}% (expect ${exp.toFixed(3)})`);
+  ok(rc[5]?.abs === null, "1W: the spell is past the horizon → no reading");
+  ok(rc[21]?.rel === null, "no excess series → no vs-Subind reading");
+  ok(Object.keys(regimeCourseAll(closes, null, lab, 1)).length === 0, "a state that isn't today's → nothing");
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASS");

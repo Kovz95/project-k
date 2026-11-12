@@ -15,6 +15,8 @@
 //  - The luck test shifts the whole regime series in time against the returns,
 //    which keeps both the regimes' run lengths and the returns' own clustering.
 
+import type { SeasonalCourse } from "./seasonalScan";
+
 export type DriverId =
   | "DGS10" | "DGS2" | "CURVE_10_2" | "REAL_10Y" | "DFF" | "MORTGAGE30US"
   | "CPI" | "CORE_CPI" | "T10YIE" | "HY_OAS" | "UNRATE" | "CUSTOM";
@@ -970,5 +972,60 @@ export function regimeEdgeSeries(closes: ArrayLike<number>, lab: Int8Array, nSta
     const now = lab[i];
     if (now >= 0 && cnt[now] >= MIN_DAYS && allN > 0) out[i] = (sum[now] / cnt[now] - allSum / allN) * 252 * 100;
   }
+  return out;
+}
+
+// ─── Course of the current spell (live window idea applied to regimes) ───────
+// Today's state began on some close; on day d of it, this name is either moving
+// its usual way for this state or against it. Of the past spells of the same
+// state that stood on the same side by day d, how many finished the horizon the
+// usual way, and what did the rest of the horizon return? "Usual way" = the sign
+// of the name's average forward move after this state started (in sample).
+
+/** Same shape as seasonal courseStats (so the page's CourseBadge renders it), plus the direction. */
+export interface RegimeCourse extends SeasonalCourse { dir: 1 | -1 }
+
+/** Per horizon (AFTER_H), absolute and vs-subindustry; null where the current spell is
+ *  past the horizon, too young (day 0), or this name has no finished past spells. */
+export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array | null, lab: Int8Array, state: number): Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> {
+  const out: Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> = {};
+  const last = lab.length - 1;
+  if (state < 0 || last < 1 || lab[last] !== state) return out;
+  let i0 = last;
+  while (i0 > 0 && lab[i0 - 1] === state) i0--;
+  if (i0 === 0 || lab[i0 - 1] < 0) return out; // the spell's start isn't known
+  const d = last - i0;
+  const starts = stateStarts(lab, state).filter((j) => j !== i0);
+  const fAbs = (j: number, k: number) => (j + k <= last && closes[j] > 0 && closes[j + k] > 0 ? (closes[j + k] / closes[j] - 1) * 100 : NaN);
+  const fRel = (j: number, k: number) => {
+    if (!excess || j + k > last) return NaN;
+    let s = 0, c = 0;
+    for (let q = j + 1; q <= j + k; q++) if (Number.isFinite(excess[q])) { s += excess[q]; c++; }
+    return c >= 0.8 * k ? s * 100 : NaN;
+  };
+  const build = (f: (j: number, k: number) => number, H: number, compound: boolean): RegimeCourse | null => {
+    if (d < 1 || d >= H) return null;
+    const vals = starts.filter((j) => j + H <= last).map((j) => ({ so: f(j, d), fin: f(j, H) })).filter((v) => Number.isFinite(v.so) && Number.isFinite(v.fin));
+    const soFar = f(i0, d);
+    if (!vals.length || !Number.isFinite(soFar)) return null;
+    const meanFin = vals.reduce((a, v) => a + v.fin, 0) / vals.length;
+    const dir: 1 | -1 = meanFin < 0 ? -1 : 1;
+    const against = dir * soFar < 0;
+    const restOf = (v: { so: number; fin: number }) => (compound ? ((1 + v.fin / 100) / (1 + v.so / 100) - 1) * 100 : v.fin - v.so);
+    const ag = vals.filter((v) => dir * v.so < 0), on = vals.filter((v) => dir * v.so >= 0);
+    const comp = against ? ag : on;
+    const deep = vals.filter((v) => (against ? dir * v.so <= dir * soFar : dir * v.so >= dir * soFar));
+    const fin = (v: { fin: number }) => dir * v.fin > 0;
+    const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+    const rest = comp.map(restOf);
+    return {
+      day: d, days: H, soFar, against, n: vals.length, dir,
+      nAgainst: ag.length, recovered: ag.filter(fin).length,
+      nOnTrack: on.length, held: on.filter(fin).length,
+      restMean: mean(rest), restMedian: median(rest),
+      nDeep: deep.length, deepFinished: deep.filter(fin).length, deepRestMean: mean(deep.map(restOf)),
+    };
+  };
+  for (const H of AFTER_H) out[H] = { abs: build(fAbs, H, true), rel: excess ? build(fRel, H, false) : null };
   return out;
 }

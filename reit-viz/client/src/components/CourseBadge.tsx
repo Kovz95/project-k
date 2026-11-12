@@ -1,19 +1,21 @@
-// "Does it stay the course?" readout for a live seasonal window
-// (docs/live-window-course-plan.md C1): of the past years that stood like this one
-// on the same day of the window, how many still finished the pattern's way.
+// "Does it stay the course?" readout (docs/live-window-course-plan.md C1): of the past
+// occurrences that stood like this one on the same day, how many still finished the
+// expected way. Seasonal windows (ctx "seasonal") and the current regime spell
+// (ctx "regime", direction = the name's usual move after the state starts).
 import type { SeasonalCourse } from "@shared/seasonalScan";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+export type CourseCtx = "seasonal" | "regime";
 
-/** Comparable years and how many finished the pattern's way. */
+/** Comparable occurrences and how many finished the expected way. */
 export function courseCounts(c: SeasonalCourse): { k: number; n: number; share: number | null } {
   const n = c.against ? c.nAgainst : c.nOnTrack;
   const k = c.against ? c.recovered : c.held;
   return { k, n, share: n ? (k / n) * 100 : null };
 }
 
-/** 0–100 share of comparable years that finished the pattern's way (null = none). */
-export const courseShare = (c: SeasonalCourse | undefined) => (c ? courseCounts(c).share : null);
+/** 0–100 share of comparable occurrences that finished the expected way (null = none). */
+export const courseShare = (c: SeasonalCourse | null | undefined) => (c ? courseCounts(c).share : null);
 
 export function courseTone(c: SeasonalCourse): string {
   const { n, share } = courseCounts(c);
@@ -21,37 +23,49 @@ export function courseTone(c: SeasonalCourse): string {
   return share >= 60 ? "text-emerald-400" : share >= 40 ? "text-amber-400" : "text-rose-400";
 }
 
-export function courseTitle(c: SeasonalCourse, bull: boolean): string {
+export function courseTitle(c: SeasonalCourse, bull: boolean, ctx: CourseCtx = "seasonal"): string {
   const way = bull ? "up" : "down";
-  const { k, n } = courseCounts(c);
-  const lines = [
-    `Day ${c.day} of ${c.days}: this year ${pct(c.soFar, 2)} — ${c.against ? `AGAINST the pattern (it should be ${way})` : "on the pattern's side"}.`,
-    c.against
-      ? `Past years also against by day ${c.day}: ${c.nAgainst} of ${c.n}; ${c.recovered} of them still finished ${way}.`
-      : `Past years on track by day ${c.day}: ${c.nOnTrack} of ${c.n}; ${c.held} of them finished ${way}.`,
-    `Rest of the window for those ${n} years: avg ${pct(c.restMean, 2)}, median ${pct(c.restMedian, 2)}.`,
-    `As far ${c.against ? "against" : "ahead"} as this year or more: ${c.nDeep} years, ${c.deepFinished} finished ${way}${c.deepRestMean != null ? ` (rest avg ${pct(c.deepRestMean, 2)})` : ""}.`,
-    n < 3 ? "Fewer than 3 comparable years — treat as anecdote." : "",
-    "Caveat: the window was picked because it worked in most years, so these counts flatter it. Seasonal Rank › Windows › \"Does it stay the course?\" tests this out of sample.",
-  ];
-  void k;
+  const { n } = courseCounts(c);
+  const reg = ctx === "regime";
+  const unit = reg ? "spells" : "years";
+  const lines = reg
+    ? [
+      `Day ${c.day} of the +${c.days}-close horizon since today's state began: this spell ${pct(c.soFar, 2)} — ${c.against ? `AGAINST this name's usual move in this state (${way})` : `going its usual way (${way})`}.`,
+      c.against
+        ? `Past spells of this state also against by day ${c.day}: ${c.nAgainst} of ${c.n}; ${c.recovered} of them still finished the horizon ${way}.`
+        : `Past spells on track by day ${c.day}: ${c.nOnTrack} of ${c.n}; ${c.held} of them finished the horizon ${way}.`,
+    ]
+    : [
+      `Day ${c.day} of ${c.days}: this year ${pct(c.soFar, 2)} — ${c.against ? `AGAINST the pattern (it should be ${way})` : "on the pattern's side"}.`,
+      c.against
+        ? `Past years also against by day ${c.day}: ${c.nAgainst} of ${c.n}; ${c.recovered} of them still finished ${way}.`
+        : `Past years on track by day ${c.day}: ${c.nOnTrack} of ${c.n}; ${c.held} of them finished ${way}.`,
+    ];
+  lines.push(
+    `Rest of the ${reg ? "horizon" : "window"} for those ${n} ${unit}: avg ${pct(c.restMean, 2)}, median ${pct(c.restMedian, 2)}.`,
+    `As far ${c.against ? "against" : "ahead"} as ${reg ? "this spell" : "this year"} or more: ${c.nDeep} ${unit}, ${c.deepFinished} finished ${way}${c.deepRestMean != null ? ` (rest avg ${pct(c.deepRestMean, 2)})` : ""}.`,
+    n < 3 ? `Fewer than 3 comparable ${unit} — treat as anecdote.` : "",
+    reg
+      ? "Caveat: the usual direction comes from these same spells, so the counts flatter it. Regimes › Rank for today › Validate tests whether past behaviour in a state repeats."
+      : "Caveat: the window was picked because it worked in most years, so these counts flatter it. Seasonal Rank › Windows › \"Does it stay the course?\" tests this out of sample.",
+  );
   return lines.filter(Boolean).join("\n");
 }
 
 /** Compact "↺ 2/4 recovered" (against) or "✓ 9/11 held" (on track). */
-export function CourseBadge({ course, bull, testId, compact = false }: { course?: SeasonalCourse; bull: boolean; testId?: string; compact?: boolean }) {
+export function CourseBadge({ course, bull, testId, compact = false, ctx = "seasonal" }: { course?: SeasonalCourse | null; bull: boolean; testId?: string; compact?: boolean; ctx?: CourseCtx }) {
   if (!course) return null;
   const { k, n } = courseCounts(course);
   return (
-    <span className={`font-mono tabular-nums ${courseTone(course)}`} title={courseTitle(course, bull)} data-testid={testId}>
+    <span className={`font-mono tabular-nums ${courseTone(course)}`} title={courseTitle(course, bull, ctx)} data-testid={testId}>
       {course.against ? "↺" : "✓"} {k}/{n}{compact ? "" : course.against ? " recovered" : " held"}
     </span>
   );
 }
 
-/** Rest-of-window average for the comparable years (pattern's sign colours green when it goes the pattern's way). */
-export function CourseRest({ course, bull, testId }: { course?: SeasonalCourse; bull: boolean; testId?: string }) {
+/** Rest-of-window average for the comparable occurrences (green when it goes the expected way). */
+export function CourseRest({ course, bull, testId, ctx = "seasonal" }: { course?: SeasonalCourse | null; bull: boolean; testId?: string; ctx?: CourseCtx }) {
   if (!course || course.restMean == null) return <span className="text-muted-foreground/50">—</span>;
   const good = bull ? course.restMean > 0 : course.restMean < 0;
-  return <span className={`font-mono tabular-nums ${good ? "text-emerald-400" : "text-rose-400"}`} title={courseTitle(course, bull)} data-testid={testId}>{pct(course.restMean, 1)}</span>;
+  return <span className={`font-mono tabular-nums ${good ? "text-emerald-400" : "text-rose-400"}`} title={courseTitle(course, bull, ctx)} data-testid={testId}>{pct(course.restMean, 1)}</span>;
 }
