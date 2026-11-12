@@ -6156,6 +6156,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const rel = relByMonth[m];
     if (rel && rel.length) {
       row[`${MONTHS[m - 1]}Rel`] = rel.reduce((s, v) => s + v, 0) / rel.length;
+      row[`${MONTHS[m - 1]}RelMed`] = perfMedian(rel);
     }
     const mx = maxByMonth[m];
     if (mx && mx.length) {
@@ -6253,7 +6254,7 @@ export async function registerRoutes(server: Server, app: Express) {
         if (!own) { missing.push(sym); return; }
         const row: any = { ticker: sym, yearsOfData: 0 };
         if (view === "monthly") {
-          for (const mo of PERF_MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
+          for (const mo of PERF_MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}RelMed`] = null; row[`${mo}Hit`] = null; }
           perfFillMonthlyRow(row, perfMonthStats(own.closeMap, own.dates), undefined, touch);
         } else if (view === "seasonal") {
           row.bullish = [];
@@ -6419,7 +6420,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const ticker = file.replace(".json", "");
         const meta = metaByTicker.get(ticker);
         const row: any = { ticker, name: meta?.name || "", yearsOfData: 0 };
-        for (const mo of MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
+        for (const mo of MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}RelMed`] = null; row[`${mo}Hit`] = null; }
         const rec = perTicker.get(ticker);
         if (rec) perfFillMonthlyRow(row, rec, meta?.subindustry ? groupAgg.get(meta.subindustry) : undefined, touchPct);
         rows.push(row);

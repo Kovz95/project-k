@@ -94,6 +94,8 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
 
 const PERIOD_COLUMNS = ["1W", "1M", "3M", "6M", "12M"];
 const QUARTER_COLUMNS = ["Q1", "Q2", "Q3", "Q4"];
+/** Monthly view statistic -> row field suffix (Jan, JanMed, JanWin, JanRel, JanRelMed, JanHit). */
+const MONTHLY_STAT_SUFFIX = { avg: "", med: "Med", win: "Win", rel: "Rel", relMed: "RelMed", hit: "Hit" } as const;
 
 // ─── Basket composite rows ────────────────────────────────────────────────────
 // Baskets appear as synthetic rows in the periods / seasonality / monthly
@@ -846,7 +848,7 @@ export default function PerfFamily() {
   // Monthly view statistic: avg return / win rate (% of years positive) /
   // return relative to the subindustry peer mean (seasonal alpha) / hit rate
   // of touching +X% at ANY point intra-month (not just where the month ends).
-  const [monthlyStat, setMonthlyStat] = useState<"avg" | "med" | "win" | "rel" | "hit">("avg");
+  const [monthlyStat, setMonthlyStat] = useState<"avg" | "med" | "win" | "rel" | "relMed" | "hit">("avg");
   // Quarterly view statistic: mean or median quarter return across years.
   const [quarterStat, setQuarterStat] = useState<"avg" | "med">("avg");
   const [touchPct, setTouchPct] = useState("3");
@@ -873,8 +875,8 @@ export default function PerfFamily() {
       const qMed = quarterStat === "med";
       for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: `${qMed ? "Median" : "Avg"} ${c} %`, get: (r) => r[qMed ? `${c}Med` : c] });
     } else if (viewMode === "monthly") {
-      const suf = monthlyStat === "win" ? "Win" : monthlyStat === "hit" ? "Hit" : monthlyStat === "rel" ? "Rel" : monthlyStat === "med" ? "Med" : "";
-      const statLbl = monthlyStat === "avg" ? "" : monthlyStat === "rel" ? " vs Subind" : monthlyStat === "med" ? " Median" : ` ${suf}`;
+      const suf = MONTHLY_STAT_SUFFIX[monthlyStat];
+      const statLbl = monthlyStat === "avg" ? "" : monthlyStat === "rel" ? " vs Subind" : monthlyStat === "relMed" ? " Median vs Subind" : monthlyStat === "med" ? " Median" : ` ${suf}`;
       for (const m of MONTHLY_LABELS as string[]) cols.push({ key: m, type: "num", label: `${m}${statLbl} %`, get: (r) => r[`${m}${suf}`] });
       cols.push({ key: "yearsOfData", type: "num", label: "Years", get: (r) => r.yearsOfData });
     } else if (viewMode === "events") {
@@ -1195,7 +1197,7 @@ export default function PerfFamily() {
     const { viewMode: vm, monthlyStat: ms, periodStat: ps, ...rest } = s;
     hydrateState(rest);
     if (!openedFromAlertRef.current && ["periods", "seasonality", "monthly", "events", "seasonal-patterns", "seasonal-rank"].includes(vm)) setViewMode(vm);
-    if (ms === "avg" || ms === "med" || ms === "win" || ms === "rel" || ms === "hit") setMonthlyStat(ms);
+    if (ms in MONTHLY_STAT_SUFFIX) setMonthlyStat(ms);
     if (ps === "end" || ps === "max" || ps === "min") setPeriodStat(ps);
     if (typeof s.searchText === "string") setSearchText(s.searchText);
     if (Array.isArray(s.geoNations)) setPerfGeoNations(new Set(s.geoNations));
@@ -1296,7 +1298,7 @@ export default function PerfFamily() {
           bv = b[eventStat]?.[windowId] ?? null;
         } else if (viewMode === "monthly" && monthlyStat !== "avg" && (MONTHLY_LABELS as string[]).includes(sortKey)) {
           // Month columns sort by the statistic currently displayed.
-          const suffix = monthlyStat === "win" ? "Win" : monthlyStat === "hit" ? "Hit" : monthlyStat === "med" ? "Med" : "Rel";
+          const suffix = MONTHLY_STAT_SUFFIX[monthlyStat];
           av = a[sortKey + suffix] ?? null;
           bv = b[sortKey + suffix] ?? null;
         } else if (viewMode === "seasonality" && quarterStat === "med" && QUARTER_COLUMNS.includes(sortKey)) {
@@ -1468,6 +1470,7 @@ export default function PerfFamily() {
         ...MONTHLY_LABELS.map((m: string) => `${m}Med`),
         ...MONTHLY_LABELS.map((m: string) => `${m}Win`),
         ...MONTHLY_LABELS.map((m: string) => `${m}Rel`),
+        ...MONTHLY_LABELS.map((m: string) => `${m}RelMed`),
         ...MONTHLY_LABELS.map((m: string) => `${m}Hit`),
         "yearsOfData",
       ];
@@ -1477,6 +1480,7 @@ export default function PerfFamily() {
         ...MONTHLY_LABELS.map((m: string) => `${m} Median %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} Win %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} vs Subind %`),
+        ...MONTHLY_LABELS.map((m: string) => `${m} Median vs Subind %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} Hit ≥${touchPct}% %yrs`),
         "yearsOfData",
       ];
@@ -1704,6 +1708,7 @@ export default function PerfFamily() {
                   { key: "med", label: "Median %", title: "Median return per calendar month across years — the typical year, not dragged around by one huge month" },
                   { key: "win", label: "Win %", title: "Share of years the month closed positive — consistency check on the average" },
                   { key: "rel", label: "vs Subind", title: "Average return minus the same-month subindustry peer mean — the seasonal alpha a long/short trade captures" },
+                  { key: "relMed", label: "Med vs Subind", title: "Median year of (month return minus that month's subindustry peer mean) — the typical year's seasonal alpha, not dragged around by one outlier year" },
                   { key: "hit", label: `Hit ≥%`, title: "Share of years the month TOUCHED the threshold at ANY point intra-month (vs the prior month-end close) — not just where the month ended. Set the threshold in the box." },
                 ] as const).map((s) => (
                   <button
@@ -2092,7 +2097,7 @@ export default function PerfFamily() {
                           {monthlyStat === "win" || monthlyStat === "hit" ? (
                             <WinRateCell value={row[`${col}${monthlyStat === "win" ? "Win" : "Hit"}`] ?? null} />
                           ) : (
-                            <HeatCell value={monthlyStat === "rel" ? row[`${col}Rel`] ?? null : monthlyStat === "med" ? row[`${col}Med`] ?? null : row[col]} />
+                            <HeatCell value={row[`${col}${MONTHLY_STAT_SUFFIX[monthlyStat]}`] ?? null} />
                           )}
                         </td>
                       ))}
