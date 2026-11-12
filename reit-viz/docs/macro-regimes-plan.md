@@ -1,6 +1,6 @@
 # Macro Regimes on the Performance tab (plan)
 
-_Drafted 2026-11-12. Status: **R0 + R1 BUILT 2026-11-12** (build notes §5); R2–R5 not started. Builds on `lib/analogRegime.ts` (causal regime labels +
+_Drafted 2026-11-12. Status: **R0–R3 BUILT 2026-11-12** (build notes §5–§6); R4–R5 not started. Builds on `lib/analogRegime.ts` (causal regime labels +
 sliding luck test), `lib/analogMeasures.ts` (`publicationLagDays`, `carryOnto`), the FRED catalog in
 `server/routes.ts` (`FRED_SERIES`, served by `/api/macro/series` + `/data/macro`), `server/macro-events.json`
 (CPI / NFP / FOMC / GDP release dates 2010→2026-27), the Performance views in
@@ -182,3 +182,26 @@ Decisions taken (the user said "use your recommendations"): **vs Subind is the d
   into a scratch dir, run `server/index.ts` there with tsx on a spare port (dev mode), and have the headless
   browser on the 5210 client re-route only `/api/performance/regimes*` to it (request interception). A second
   Vite verify instance on another port breaks React (duplicate dep pre-bundle) — don't.
+
+## 6. Build notes (R2 + R3, 2026-11-12)
+
+- **Engine** (`shared/macroRegimes.ts`): states generalised from 3 to N. `crossTimeline(a, b)` → state = first × 3 +
+  second on days both have a reading (9 cells; `valid` drops a two-state regime's unused third state; spread / luck
+  are off for crosses). **Custom drivers**: `driver: "CUSTOM"` + `custom {kind: "fred" | "ticker", id}`; the server
+  fills label / freq / unit from its catalog (FRED_SERIES or COMPUTED_SERIES spreads), tickers use workbook closes
+  else Yahoo. Changes: `%` series in bp (×100), `bps` series in bp (×1), anything else (VIX, oil, prices) in **% change**.
+  Quarterly series +100-day lag. **After it starts**: a start = first close in a state after a close in a known,
+  different state (`stateStarts`); `afterStats` gives per state × horizon (+1W/+1M/+3M/+6M = 5/21/63/126 closes)
+  n / mean / median / win % / **edge** (minus the average forward return from ANY day), abs and vs Subind (sum of
+  daily excess). `episodePaths` → PathPanel's PathSet (−21 … +126 closes, live = horizon not finished).
+- **Golden tests** (44 pass): cross rows add up to the first regime's days where the second has a reading; starts =
+  strip spells minus the first (already running) spell; injected +0.5%/day for 21 days after starts recovered
+  (+10.8% vs 11.0% expected, edge +7.9); path at +21 = forward return; custom % change and bp handling.
+- **Server**: `?spec2=` crosses; rows carry `a{s}h{H}{Avg,Med,Win,N,Edge}[Rel]`, `a{s}Starts`, `asp{H}[Rel]` for every
+  horizon (switching horizon is instant). `/known?spec=` returns the resolved spec. Bad custom ids → 400.
+- **Page**: "Cross with…" adds a Regime B parameter bar (own preset picker, ×); cross mode shows one column per
+  combination with a "cells show" stat picker and a **matrix** (median of the names shown, or the clicked name; share
+  of history + spells per cell; today outlined). **Measure**: While in regime / After it starts + horizon chips; in
+  After mode a row click opens the episode **path panel** (one tab per state). Series picker: built-ins + "Other FRED
+  series…" (catalog grouped by category) + "A ticker (its price)…". Sensitivity stays single-regime only.
+- Local finding (5001 data, 10Y × CPI, vs Subind, median name): Rising · Accelerating is today's cell.

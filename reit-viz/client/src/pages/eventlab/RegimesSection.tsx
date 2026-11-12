@@ -1,41 +1,59 @@
-// Event Lab › Performance › Regimes (docs/macro-regimes-plan.md R1): each name's
-// returns split by the macro state known at the time — 10Y rising / falling,
-// CPI accelerating, Fed hiking, curve, credit… — with every regime parameter
-// editable and a sensitivity grid that shows how the result moves with them.
+// Event Lab › Performance › Regimes (docs/macro-regimes-plan.md R1–R3): each name's
+// returns split by the macro state known at the time — 10Y rising / falling, CPI
+// accelerating, Fed hiking, curve, credit, any FRED series or any ticker — for one
+// regime or two crossed, measured while the state lasts or after it starts. Every
+// regime parameter is editable and a sensitivity grid shows how the result moves.
 // Workbook names come from the server (with vs-subindustry); baskets, pairs and
 // names outside the workbook run the same engine in a worker (absolute only).
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Loader2, SlidersHorizontal } from "lucide-react";
+import { Download, Loader2, Plus, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { compositeChartSymbol } from "./SeasonalSections";
+import { PathPanel } from "./PathPanel";
 import { loadLegCloses, mapPool } from "@/lib/pairLegSeries";
+import { buildTimeline } from "@/lib/macroRegimesClient";
 import {
-  DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, MIN_EPISODES, MIN_DAYS,
-  type DriverId, type RegimeSpec, type KnownPoint, type SensAxes, type SensCell, type Transform, type RegimeMode,
+  DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
+  labelDates, episodePaths, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL,
+  type DriverId, type RegimeSpec, type KnownPoint, type SensAxes, type SensCell, type Transform, type RegimeMode, type Timeline, type Freq,
 } from "@shared/macroRegimes";
+
+type Measure = "during" | "after";
+type Horizon = (typeof AFTER_H)[number];
 
 export interface RegimeCfg {
   spec: RegimeSpec;
+  /** Second regime to cross with (R2); null = single regime. */
+  spec2: RegimeSpec | null;
   /** Preset the spec came from (null once edited). */
   preset: string | null;
   basis: "rel" | "abs";
   hideFlat: boolean;
   showSens: boolean;
+  /** While the state lasts (R1) or after it starts (R3). */
+  measure: Measure;
+  horizon: Horizon;
+  /** Cross mode: the statistic each cell column shows. */
+  crossStat: string;
 }
-export const REGIME_CFG_DEFAULTS: RegimeCfg = { spec: DEFAULT_REGIME_SPEC, preset: REGIME_PRESETS[0].key, basis: "rel", hideFlat: false, showSens: false };
+export const REGIME_CFG_DEFAULTS: RegimeCfg = { spec: DEFAULT_REGIME_SPEC, spec2: null, preset: REGIME_PRESETS[0].key, basis: "rel", hideFlat: false, showSens: false, measure: "during", horizon: 21, crossStat: "Ann" };
 export function hydrateRegimeCfg(x: any): RegimeCfg {
   if (!x || typeof x !== "object") return REGIME_CFG_DEFAULTS;
   return {
     spec: normalizeSpec(x.spec),
+    spec2: x.spec2 && typeof x.spec2 === "object" ? normalizeSpec(x.spec2) : null,
     preset: typeof x.preset === "string" && REGIME_PRESETS.some((p) => p.key === x.preset) ? x.preset : null,
     basis: x.basis === "abs" ? "abs" : "rel",
     hideFlat: !!x.hideFlat,
     showSens: !!x.showSens,
+    measure: x.measure === "after" ? "after" : "during",
+    horizon: (AFTER_H as readonly number[]).includes(x.horizon) ? x.horizon : 21,
+    crossStat: typeof x.crossStat === "string" ? x.crossStat : "Ann",
   };
 }
 
@@ -56,16 +74,23 @@ const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFin
 const fmt = (v: number | null | undefined, d = 0) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 const today = () => new Date().toISOString().slice(0, 10);
-const STATS = ["Ann", "Avg", "Med", "Win", "Ep"] as const;
-type Stat = (typeof STATS)[number];
-const STAT_LABEL: Record<Stat, string> = { Ann: "Ann %", Avg: "Avg 1M", Med: "Med 1M", Win: "Win %", Ep: "Ep" };
-const STAT_TITLE: Record<Stat, string> = {
+
+// While-in stats (R1) and after-start stats (R3).
+const DUR = ["Ann", "Avg", "Med", "Win", "Ep"] as const;
+const AFT = ["Avg", "Med", "Win", "N", "Edge"] as const;
+const LABEL: Record<string, string> = { Ann: "Ann %", Avg: "Avg 1M", Med: "Med 1M", Win: "Win %", Ep: "Ep", N: "N", Edge: "Edge" };
+const TITLE: Record<string, string> = {
   Ann: "Annualised return on days that started in this state (vs Subind: mean daily excess over the subindustry × 252)",
   Avg: "Mean return of 21-trading-day blocks inside this state's spells",
   Med: "Median return of 21-trading-day blocks inside this state's spells — the typical month, not dragged around by one big one",
   Win: "Share of those 21-day blocks that were positive",
   Ep: "Separate spells of this state inside the name's history — the independent evidence; days within one spell are not independent",
+  N: "Starts of this state with the full horizon inside the data (later starts are still running)",
+  Edge: "Average forward return after a start minus the average forward return from ANY day (same horizon, same basis)",
 };
+const afterLabel = (s: string, h: number) => (s === "Avg" ? `Avg +${AFTER_LABEL[h]}` : s === "Med" ? `Med +${AFTER_LABEL[h]}` : LABEL[s]);
+/** Count-type stats show plain numbers and never take the Rel suffix. */
+const isCount = (s: string) => s === "Ep" || s === "N";
 
 function useDebounced<T>(v: T, ms: number): T {
   const [d, setD] = useState(v);
@@ -86,7 +111,12 @@ function NumField({ value, onChange, step, min, max, w = "w-16", testId, title }
 }
 
 /** Run the worker; inline fallback when a worker can't start. */
-function runRegimeWorker<T>(type: "stats" | "sens", payload: unknown, inline: () => Promise<T>): Promise<T> {
+function runRegimeWorker<T>(type: "stats" | "sens", payload: any): Promise<T> {
+  const inline = async (): Promise<T> => {
+    const m = await import("@/lib/macroRegimesClient");
+    if (type === "stats") return m.computeRegimeRows(payload) as T;
+    return m.sensitivityGrid(payload.known, payload.spec, payload.end, [{ dates: payload.item.dates, ret: m.dailyReturns(payload.item.closes), excess: null }], 0) as T;
+  };
   return new Promise<T>((resolve, reject) => {
     let w: Worker;
     try { w = new Worker(new URL("../../workers/macroRegimes.worker.ts", import.meta.url), { type: "module" }); }
@@ -95,14 +125,6 @@ function runRegimeWorker<T>(type: "stats" | "sens", payload: unknown, inline: ()
     w.onerror = () => { w.terminate(); inline().then(resolve, reject); };
     w.postMessage({ type, payload });
   });
-}
-
-async function inlineStats(known: KnownPoint[], spec: RegimeSpec, end: string, items: { key: string; dates: string[]; closes: number[] }[]) {
-  const m = await import("@shared/macroRegimes");
-  const tl = m.regimeTimeline(known, spec, end);
-  const out: Record<string, Record<string, number | null>> = {};
-  for (const it of items) out[it.key] = m.flattenStats(m.seriesRegimeStats(it.dates, it.closes, tl));
-  return out;
 }
 
 async function getJson(url: string, init?: RequestInit) {
@@ -114,32 +136,60 @@ async function getJson(url: string, init?: RequestInit) {
   return j;
 }
 
+interface CatalogEntry { id: string; label: string; category: string; unit: string; freq?: string }
+
+/** A known-when series for a spec, plus the server-resolved spec (custom label / unit / freq filled). */
+function useKnown(spec: RegimeSpec | null) {
+  const key = spec ? JSON.stringify(spec.driver === "CUSTOM" ? { driver: spec.driver, custom: spec.custom, transform: spec.transform } : { driver: spec.driver, transform: spec.transform }) : "";
+  return useQuery({
+    queryKey: ["/perf-regimes-known", key],
+    enabled: !!spec,
+    staleTime: 30 * 60 * 1000,
+    queryFn: async () => {
+      const j = await getJson(`/api/performance/regimes/known?spec=${encodeURIComponent(JSON.stringify(spec))}`);
+      return { known: j.known as KnownPoint[], resolved: j.spec as RegimeSpec };
+    },
+  });
+}
+
+/** The resolved spec's metadata with the page's current parameters. */
+const withMeta = (spec: RegimeSpec, resolved: RegimeSpec | undefined): RegimeSpec => (spec.driver === "CUSTOM" && resolved?.custom ? { ...spec, custom: resolved.custom } : spec);
+
 export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }: Props) {
   const spec = useMemo(() => normalizeSpec(cfg.spec), [cfg.spec]);
-  const drv = DRIVERS[spec.driver];
-  const setSpec = (p: Partial<RegimeSpec>) => setCfg({ spec: normalizeSpec({ ...spec, ...p }), preset: null });
-  const specKey = JSON.stringify(spec);
-  const dSpecKey = useDebounced(specKey, 350);
+  const spec2 = useMemo(() => (cfg.spec2 ? normalizeSpec(cfg.spec2) : null), [cfg.spec2]);
+  const cross = !!spec2;
+  const after = cfg.measure === "after";
+  const H = cfg.horizon;
+  const specKey = JSON.stringify(spec), spec2Key = spec2 ? JSON.stringify(spec2) : "";
+  const dKey = useDebounced(`${specKey}|${spec2Key}`, 400);
+  const [dSpecKey, dSpec2Key] = dKey.split("|");
   const dSpec = useMemo(() => JSON.parse(dSpecKey) as RegimeSpec, [dSpecKey]);
+  const dSpec2 = useMemo(() => (dSpec2Key ? (JSON.parse(dSpec2Key) as RegimeSpec) : null), [dSpec2Key]);
   const end = useMemo(today, []);
   const rel = cfg.basis === "rel";
 
+  const catalogQ = useQuery({
+    queryKey: ["/api/macro/catalog"],
+    staleTime: 60 * 60 * 1000,
+    queryFn: async () => ((await getJson("/api/macro/catalog")) as CatalogEntry[]).filter((c) => c && c.id),
+  });
+
   // ── Data ──
   const serverQ = useQuery({
-    queryKey: ["/perf-regimes", dSpecKey],
+    queryKey: ["/perf-regimes", dSpecKey, dSpec2Key],
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev: any) => prev,
-    queryFn: () => getJson(`/api/performance/regimes?spec=${encodeURIComponent(dSpecKey)}`),
+    queryFn: () => getJson(`/api/performance/regimes?spec=${encodeURIComponent(dSpecKey)}${dSpec2Key ? `&spec2=${encodeURIComponent(dSpec2Key)}` : ""}`),
   });
-  const knownQ = useQuery({
-    queryKey: ["/perf-regimes-known", dSpec.driver, dSpec.transform],
-    staleTime: 30 * 60 * 1000,
-    queryFn: async () => (await getJson(`/api/performance/regimes/known?driver=${dSpec.driver}&transform=${dSpec.transform}`)).known as KnownPoint[],
-  });
-  const tl = useMemo(() => (knownQ.data ? regimeTimeline(knownQ.data, dSpec, end) : null), [knownQ.data, dSpec, end]);
+  const k1 = useKnown(dSpec), k2 = useKnown(dSpec2);
+  const rSpec = useMemo(() => withMeta(dSpec, k1.data?.resolved), [dSpec, k1.data]);
+  const rSpec2 = useMemo(() => (dSpec2 ? withMeta(dSpec2, k2.data?.resolved) : null), [dSpec2, k2.data]);
+  const tl1 = useMemo(() => (k1.data ? regimeTimeline(k1.data.known, rSpec, end) : null), [k1.data, rSpec, end]);
+  const tl2 = useMemo(() => (rSpec2 && k2.data ? regimeTimeline(k2.data.known, rSpec2, end) : null), [k2.data, rSpec2, end]);
+  const tl = useMemo<Timeline | null>(() => (k1.data && (!dSpec2 || k2.data) ? buildTimeline(k1.data.known, rSpec, end, k2.data?.known ?? null, rSpec2) : null), [k1.data, k2.data, rSpec, rSpec2, dSpec2, end]);
   const summary = useMemo(() => (tl ? timelineSummary(tl) : null), [tl]);
-  const names = tl?.names ?? (serverQ.data?.names as string[] | undefined) ?? drv.dirNames;
-  const nStates = tl?.nStates ?? serverQ.data?.nStates ?? 3;
+  const names: string[] = tl?.names ?? serverQ.data?.names ?? driverOf(spec).dirNames;
 
   // Price-only scope names (outside the workbook): closes from the leg loader.
   const priceOnly = useMemo(() => rows.filter((r) => r.priceOnly).map((r) => String(r.ticker)), [rows]);
@@ -162,11 +212,11 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
   ], [poQ.data, composites]);
   const itemsKey = useMemo(() => items.map((i) => `${i.key}:${i.dates.length}`).join("|"), [items]);
   const workerQ = useQuery({
-    queryKey: ["/perf-regimes-w", dSpecKey, itemsKey],
-    enabled: !!knownQ.data && items.length > 0,
+    queryKey: ["/perf-regimes-w", dSpecKey, dSpec2Key, itemsKey],
+    enabled: !!k1.data && (!dSpec2 || !!k2.data) && items.length > 0,
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev: any) => prev,
-    queryFn: () => runRegimeWorker<Record<string, Record<string, number | null>>>("stats", { known: knownQ.data, spec: dSpec, end, items }, () => inlineStats(knownQ.data!, dSpec, end, items)),
+    queryFn: () => runRegimeWorker<Record<string, Record<string, number | null>>>("stats", { known: k1.data!.known, spec: rSpec, known2: k2.data?.known ?? null, spec2: rSpec2, end, items }),
   });
 
   // ── Rows ──
@@ -179,95 +229,121 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
     return [...wb, ...po, ...comp];
   }, [rows, serverQ.data, workerQ.data, composites]);
 
-  const showFlat = nStates === 3 && !cfg.hideFlat && (summary ? summary.share[2] > 0 : true);
-  const stateIdx = showFlat ? [0, 1, 2] : [0, 1];
-  const field = (k: number, s: Stat) => `s${k}${s}${rel && s !== "Ep" ? "Rel" : ""}`;
-  const spreadField = rel ? "spreadRel" : "spread";
+  // Visible states: those that can occur and have days; the flat / middle ones optionally hidden.
+  const visible = useMemo(() => {
+    if (!tl || !summary) return cross ? [] : [0, 1, 2];
+    return tl.valid.filter((k) => {
+      if (summary.share[k] <= 0) return false;
+      if (!cfg.hideFlat) return true;
+      return cross ? (k / 3 | 0) !== 2 && k % 3 !== 2 : k !== 2;
+    });
+  }, [tl, summary, cfg.hideFlat, cross]);
+
+  const statsList: readonly string[] = after ? AFT : DUR;
+  const crossStat = statsList.includes(cfg.crossStat) ? cfg.crossStat : statsList[0];
+  const field = (k: number, s: string) => (after ? `a${k}h${H}${s}` : `s${k}${s}`) + (rel && !isCount(s) ? "Rel" : "");
+  const spreadField = after ? `asp${H}${rel ? "Rel" : ""}` : rel ? "spreadRel" : "spread";
   const luckField = rel ? "luckRel" : "luck";
   const basisLbl = rel ? " vs Subind" : "";
+  const statLbl = (s: string) => (after ? afterLabel(s, H) : LABEL[s]);
+  const thinField = (k: number) => (after ? `a${k}h${H}N` : `s${k}Ep`);
 
   const filterCols = useMemo<FilterColumn<any>[]>(() => {
     const cols: FilterColumn<any>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "name", type: "text", label: "Name", get: (r) => r.name },
     ];
-    for (let k = 0; k < 3; k++) for (const s of STATS) {
-      const f = `s${k}${s}${rel && s !== "Ep" ? "Rel" : ""}`;
-      cols.push({ key: `s${k}${s}`, type: "num", label: `${names[k]} · ${STAT_LABEL[s]}${s === "Ep" ? "" : basisLbl}`, get: (r) => r[f] ?? null });
+    for (const k of visible) for (const s of statsList) {
+      if (cross && s !== crossStat) continue;
+      const f = field(k, s);
+      cols.push({ key: `c${k}${s}`, type: "num", label: `${names[k]} · ${statLbl(s)}${isCount(s) ? "" : basisLbl}`, get: (r) => r[f] ?? null });
     }
-    cols.push({ key: "spread", type: "num", label: `${names[0]} − ${names[1]}${basisLbl} (%/yr)`, get: (r) => r[spreadField] ?? null });
-    cols.push({ key: "luck", type: "num", label: "Luck (share of time-shifted regimes with a gap this wide)", get: (r) => r[luckField] ?? null });
+    if (!cross) {
+      cols.push({ key: "spread", type: "num", label: `${names[0]} − ${names[1]}${basisLbl}${after ? ` (+${AFTER_LABEL[H]} avg, %)` : " (%/yr)"}`, get: (r) => r[spreadField] ?? null });
+      if (!after) cols.push({ key: "luck", type: "num", label: "Luck (share of time-shifted regimes with a gap this wide)", get: (r) => r[luckField] ?? null });
+    }
     return cols;
-  }, [names, rel, basisLbl, spreadField, luckField]);
+  }, [visible, statsList, cross, crossStat, names, rel, after, H, basisLbl, spreadField, luckField]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-regimes" });
   const [sortKey, setSortKey] = useState("spread");
   const [sortAsc, setSortAsc] = useState(false);
+  const effSortKey = filterCols.some((c) => c.key === sortKey) ? sortKey : cross ? (filterCols[2]?.key ?? "ticker") : "spread";
   const sortVal = (r: any, k: string): number | string | null => {
     if (k === "ticker" || k === "name") return String(r[k] ?? "");
     if (k === "spread") return r[spreadField] ?? null;
     if (k === "luck") return r[luckField] ?? null;
-    const m = /^s(\d)(Ann|Avg|Med|Win|Ep)$/.exec(k);
-    return m ? r[field(+m[1], m[2] as Stat)] ?? null : null;
+    const m = /^c(\d)([A-Za-z]+)$/.exec(k);
+    return m ? r[field(+m[1], m[2])] ?? null : null;
   };
   const shown = useMemo(() => {
     const f = cf.apply(allRows);
     return [...f].sort((a, b) => {
-      const x = sortVal(a, sortKey), y = sortVal(b, sortKey);
+      const x = sortVal(a, effSortKey), y = sortVal(b, effSortKey);
       if (x === null && y === null) return 0; if (x === null) return 1; if (y === null) return -1;
       const c = typeof x === "string" ? x.localeCompare(String(y)) : (x as number) - (y as number);
       return sortAsc ? c : -c;
     });
-  }, [allRows, cf, sortKey, sortAsc, rel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [allRows, cf, effSortKey, sortAsc, rel, after, H, crossStat]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const th = (k: string, text: string, cls = "text-right", title?: string) => (
+  const th = (k: string, text: React.ReactNode, cls = "text-right", title?: string) => (
     <th className={`px-1.5 py-1 font-medium whitespace-nowrap ${cls}`} title={title}>
       <span className="inline-flex items-center gap-0.5">
-        <button className="hover:text-foreground" onClick={() => { if (sortKey === k) setSortAsc(!sortAsc); else { setSortKey(k); setSortAsc(k === "ticker" || k === "name" || k === "luck"); } }} data-testid={`rg-sort-${k}`}>
-          {text}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+        <button className="hover:text-foreground text-left" onClick={() => { if (effSortKey === k) setSortAsc(!sortAsc); else { setSortKey(k); setSortAsc(k === "ticker" || k === "name" || k === "luck"); } }} data-testid={`rg-sort-${k}`}>
+          {text}{effSortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
         </button>
         <ColumnFilterButton cf={cf} columnKey={k} rows={allRows} />
       </span>
     </th>
   );
 
-  // ── Sensitivity ──
-  const [sensTarget, setSensTarget] = useState<string>("");
-  const target = sensTarget ? allRows.find((r) => r.ticker === sensTarget) : null;
-  const targetItem = target && (target.isBasket || target.isPair || target.priceOnly) ? items.find((i) => i.key === target.ticker) : null;
+  // ── Row selection: sensitivity target (during) / path panel (after) / matrix (cross) ──
+  const [sel, setSel] = useState<string>("");
+  const [pathState, setPathState] = useState<number | null>(null);
+  const selRow = sel ? allRows.find((r) => r.ticker === sel) : null;
+  const selItem = selRow && (selRow.isBasket || selRow.isPair || selRow.priceOnly) ? items.find((i) => i.key === selRow.ticker) : null;
   const scopeTickers = useMemo(() => rows.filter((r) => !r.priceOnly).map((r) => String(r.ticker)), [rows]);
+  const showSens = cfg.showSens && !cross;
   const sensQ = useQuery({
-    queryKey: ["/perf-regimes-sens", dSpecKey, scopeTickers.join(","), targetItem ? "" : sensTarget],
-    enabled: cfg.showSens,
+    queryKey: ["/perf-regimes-sens", dSpecKey, scopeTickers.join(","), selItem ? "" : sel],
+    enabled: showSens,
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev: any) => prev,
-    queryFn: () => getJson("/api/performance/regimes/sensitivity", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, tickers: scopeTickers, ticker: targetItem ? undefined : sensTarget || undefined }) }) as Promise<{ axes: SensAxes; cells: SensCell[]; names: number; ticker: string | null }>,
+    queryFn: () => getJson("/api/performance/regimes/sensitivity", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, tickers: scopeTickers, ticker: selItem ? undefined : sel || undefined }) }) as Promise<{ axes: SensAxes; cells: SensCell[]; names: number; ticker: string | null }>,
   });
   const sensOneQ = useQuery({
-    queryKey: ["/perf-regimes-sens-one", dSpecKey, targetItem?.key ?? ""],
-    enabled: cfg.showSens && !!targetItem && !!knownQ.data,
+    queryKey: ["/perf-regimes-sens-one", dSpecKey, selItem?.key ?? ""],
+    enabled: showSens && !!selItem && !!k1.data,
     staleTime: 10 * 60 * 1000,
-    queryFn: () => runRegimeWorker<{ axes: SensAxes; cells: SensCell[] }>("sens", { known: knownQ.data, spec: dSpec, end, item: targetItem }, async () => {
-      const m = await import("@shared/macroRegimes");
-      return m.sensitivityGrid(knownQ.data!, dSpec, end, [{ dates: targetItem!.dates, ret: m.dailyReturns(targetItem!.closes), excess: null }], 0);
-    }),
+    queryFn: () => runRegimeWorker<{ axes: SensAxes; cells: SensCell[] }>("sens", { known: k1.data!.known, spec: rSpec, end, item: selItem }),
   });
 
+  const loadPath = async (r: any, k: number) => {
+    if (!tl) return null;
+    const it = items.find((i) => i.key === r.ticker);
+    let dates: string[], closes: number[];
+    if (it) { dates = it.dates; closes = it.closes; }
+    else { const pts = await loadLegCloses(r.ticker); dates = pts.map((p) => p.time); closes = pts.map((p) => p.value); }
+    if (!dates.length) return null;
+    return episodePaths(dates, closes, labelDates(dates, tl), k, names[k]);
+  };
+
   const csv = () => {
-    const cols = ["ticker", "name", ...[0, 1, 2].flatMap((k) => ["Ann", "Avg", "Med", "Win", "Days", "Ep", "AnnRel", "AvgRel", "MedRel", "WinRel"].map((s) => `s${k}${s}`)), "spread", "spreadRel", "luck", "luckRel"];
-    const head = cols.map((c) => { const m = /^s(\d)(.*)$/.exec(c); return m ? `${names[+m[1]]} ${m[2]}` : c; });
+    const stats = statsList.filter((s) => !cross || s === crossStat);
+    const cols = ["ticker", "name", ...visible.flatMap((k) => stats.flatMap((s) => (isCount(s) ? [field(k, s)] : [(after ? `a${k}h${H}${s}` : `s${k}${s}`), (after ? `a${k}h${H}${s}Rel` : `s${k}${s}Rel`)]))), ...(cross ? [] : after ? [`asp${H}`, `asp${H}Rel`] : ["spread", "spreadRel", "luck", "luckRel"])];
+    const head = cols.map((c) => { const m = /^[sa](\d)(?:h\d+)?(.*)$/.exec(c); return m && !c.startsWith("asp") ? `${names[+m[1]]} ${m[2]}` : c; });
     const lines = shown.map((r) => cols.map((c) => { const v = r[c]; return v == null ? "" : typeof v === "number" ? v.toFixed(4) : JSON.stringify(String(v)); }).join(","));
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" }));
-    a.download = `regimes_${spec.driver}_${spec.mode}_${end}.csv`;
+    a.download = `regimes_${cross ? "cross" : spec.driver}_${cfg.measure}_${end}.csv`;
     a.click();
   };
 
-  const loading = serverQ.isLoading || knownQ.isLoading;
-  const err = (serverQ.error ?? knownQ.error) as Error | null;
+  const loading = serverQ.isLoading || k1.isLoading || (cross && k2.isLoading);
+  const err = (serverQ.error ?? k1.error ?? k2.error) as Error | null;
   const busy = serverQ.isFetching || workerQ.isFetching || poQ.isFetching;
-  const unit = drv.changeUnit;
-  const presetActive = (k: string) => cfg.preset === k;
   const noRelRows = rel && allRows.some((r) => r.isBasket || r.isPair || r.priceOnly);
+  const secondDefault = (): RegimeSpec => (["CPI", "CORE_CPI"].includes(spec.driver) ? REGIME_PRESETS[0].spec : REGIME_PRESETS.find((p) => p.key === "cpi-trend")!.spec);
+  const colCount = 2 + (cross ? visible.length : visible.length * statsList.length + (after ? 1 : 2));
 
   return (
     <div data-testid="regimes-view" className="text-xs">
@@ -276,91 +352,90 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
         <span className="font-semibold mr-1">Regimes</span>
         {REGIME_PRESETS.map((p) => (
           <button key={p.key} onClick={() => setCfg({ spec: p.spec, preset: p.key })}
-            className={`px-2 py-0.5 rounded border text-[11px] ${presetActive(p.key) ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+            className={`px-2 py-0.5 rounded border text-[11px] ${cfg.preset === p.key ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
             data-testid={`rg-preset-${p.key}`}>{p.label}</button>
         ))}
       </div>
 
-      {/* Parameters */}
-      <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-3 py-1.5 border-b border-border bg-card/40" data-testid="rg-params">
-        <label className="flex items-center gap-1 text-[11px] text-muted-foreground">Series
-          <select value={spec.driver} onChange={(e) => { const d = e.target.value as DriverId; setSpec({ driver: d, transform: DRIVERS[d].index ? "yoy" : "level", ...DRIVERS[d].def, confirmDays: defaultConfirm(d) }); }}
-            className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid="rg-driver">
-            {Object.values(DRIVERS).map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
-          </select>
-        </label>
-        {drv.index && (
-          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">as
-            <select value={spec.transform} onChange={(e) => setSpec({ transform: e.target.value as Transform })} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid="rg-transform">
-              <option value="yoy">YoY %</option>
-              <option value="ann3m">3M annualised %</option>
-              <option value="ann6m">6M annualised %</option>
+      <ParamBar spec={spec} setSpec={(s) => setCfg({ spec: s, preset: null })} catalog={catalogQ.data ?? []} testPrefix="rg" resolvedLabel={k1.data?.resolved ? driverOf(withMeta(spec, k1.data.resolved)).label : undefined}
+        lead={cross ? <span className="text-[11px] font-semibold text-foreground mr-1">Regime A</span> : null} />
+      {spec2 && (
+        <ParamBar spec={spec2} setSpec={(s) => setCfg({ spec2: s })} catalog={catalogQ.data ?? []} testPrefix="rg2" resolvedLabel={k2.data?.resolved ? driverOf(withMeta(spec2, k2.data.resolved)).label : undefined}
+          lead={<span className="flex items-center gap-1 mr-1">
+            <span className="text-[11px] font-semibold text-foreground">× Regime B</span>
+            <select value="" onChange={(e) => { const p = REGIME_PRESETS.find((x) => x.key === e.target.value); if (p) setCfg({ spec2: p.spec }); }} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="rg2-preset">
+              <option value="">preset…</option>
+              {REGIME_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+            </select>
+          </span>}
+          trail={<button onClick={() => setCfg({ spec2: null })} className="text-muted-foreground hover:text-foreground" title="Stop crossing" data-testid="rg2-remove"><X className="w-3.5 h-3.5" /></button>} />
+      )}
+
+      {/* View controls */}
+      <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-3 py-1.5 border-b border-border bg-card/40" data-testid="rg-view">
+        {!spec2 && (
+          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => setCfg({ spec2: secondDefault() })} data-testid="rg-cross-add" title="Cross with a second regime: each name's returns in every combination, e.g. rates up AND inflation cooling">
+            <Plus className="w-3 h-3 mr-1" />Cross with…
+          </Button>
+        )}
+        <div className="flex items-center bg-muted rounded p-0.5" data-testid="rg-measure">
+          {([["during", "While in regime", "Returns on days spent in each state"], ["after", "After it starts", "Forward returns from the first close of each new spell of a state"]] as const).map(([k, l, t]) => (
+            <button key={k} title={t} onClick={() => setCfg({ measure: k })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.measure === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`rg-measure-${k}`}>{l}</button>
+          ))}
+        </div>
+        {after && (
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">horizon
+            {AFTER_H.map((h) => (
+              <button key={h} onClick={() => setCfg({ horizon: h })} className={`px-1.5 py-0.5 rounded border text-[10px] ${H === h ? "border-primary bg-primary/15 text-foreground" : "border-border"}`} data-testid={`rg-h-${h}`}>+{AFTER_LABEL[h]}</button>
+            ))}
+          </span>
+        )}
+        {cross && (
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">cells show
+            <select value={crossStat} onChange={(e) => setCfg({ crossStat: e.target.value })} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid="rg-cross-stat">
+              {statsList.map((s) => <option key={s} value={s}>{statLbl(s)}</option>)}
             </select>
           </label>
         )}
-        <div className="flex items-center bg-muted rounded p-0.5" data-testid="rg-mode">
-          {([["direction", "Direction", "Rising / falling: the change over a window, with a flat band"], ["level", "Level", "Above / below fixed lines"], ["percentile", "vs own history", "High / low against the series' own PAST values"]] as [RegimeMode, string, string][]).map(([k, l, t]) => (
-            <button key={k} title={t} onClick={() => setSpec({ mode: k })} className={`px-2 py-0.5 rounded text-[11px] ${spec.mode === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`rg-mode-${k}`}>{l}</button>
-          ))}
-        </div>
-        {spec.mode === "direction" && (
-          <>
-            <span className="flex items-center gap-1 text-[11px] text-muted-foreground">change over
-              {[[30, "1M"], [61, "2M"], [91, "3M"], [182, "6M"], [365, "12M"]].map(([d, l]) => (
-                <button key={d} onClick={() => setSpec({ lookbackDays: d as number })} className={`px-1.5 py-0.5 rounded border text-[10px] ${spec.lookbackDays === d ? "border-primary bg-primary/15 text-foreground" : "border-border"}`} data-testid={`rg-lb-${l}`}>{l}</button>
-              ))}
-              <NumField value={spec.lookbackDays} onChange={(v) => setSpec({ lookbackDays: v })} min={5} max={730} w="w-14" testId="rg-lookback" title="Calendar days" />d
-            </span>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title={`A change within ± this many ${unit} counts as ${drv.dirNames[2]}`}>flat band ±
-              <NumField value={spec.band} onChange={(v) => setSpec({ band: Math.max(0, v) })} step={unit === "bp" ? 5 : 0.05} min={0} testId="rg-band" />{unit}
-            </label>
-          </>
-        )}
-        {spec.mode === "level" && (
-          <>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground">upper ≥<NumField value={spec.hi} onChange={(v) => setSpec({ hi: v })} step={0.25} testId="rg-hi" />{drv.unit}</label>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="Set equal to the upper line for two states">lower &lt;<NumField value={spec.lo} onChange={(v) => setSpec({ lo: v })} step={0.25} testId="rg-lo" />{drv.unit}</label>
-          </>
-        )}
-        {spec.mode === "percentile" && (
-          <>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground">vs past
-              <select value={spec.pctYears} onChange={(e) => setSpec({ pctYears: +e.target.value })} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid="rg-pct-years">
-                {[3, 5, 10, 0].map((y) => <option key={y} value={y}>{y ? `${y} yrs` : "all history"}</option>)}
-              </select>
-            </label>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground">high ≥<NumField value={spec.pctHi} onChange={(v) => setSpec({ pctHi: v })} min={1} max={99} w="w-12" testId="rg-pct-hi" />th pct</label>
-            <label className="flex items-center gap-1 text-[11px] text-muted-foreground">low ≤<NumField value={spec.pctLo} onChange={(v) => setSpec({ pctLo: v })} min={1} max={99} w="w-12" testId="rg-pct-lo" />th</label>
-          </>
-        )}
-        <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="A new state must hold this many calendar days before it takes over — stops daily noise around a line from flipping the regime back and forth">confirm
-          <NumField value={spec.confirmDays} onChange={(v) => setSpec({ confirmDays: Math.max(0, Math.round(v)) })} min={0} max={120} w="w-14" testId="rg-confirm" />days
-        </label>
         <div className="ml-auto flex items-center gap-1.5">
           <div className="flex items-center bg-muted rounded p-0.5" data-testid="rg-basis">
             {([["rel", "vs Subind", "Return minus the self-excluded subindustry peer mean, same days — who does better than its peers in the regime (REITs as a group all react to rates)"], ["abs", "Absolute", "The name's own return"]] as const).map(([k, l, t]) => (
               <button key={k} title={t} onClick={() => setCfg({ basis: k })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.basis === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`rg-basis-${k}`}>{l}</button>
             ))}
           </div>
-          {nStates === 3 && <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={cfg.hideFlat} onChange={(e) => setCfg({ hideFlat: e.target.checked })} data-testid="rg-hide-flat" /> hide {names[2]}</label>}
-          <Button size="sm" variant={cfg.showSens ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={() => setCfg({ showSens: !cfg.showSens })} data-testid="rg-sens-toggle" title="How the spread changes as you move the regime's two main parameters">
+          <label className="flex items-center gap-1 text-[11px]" title="Hide the flat / middle state (and its combinations)"><input type="checkbox" checked={cfg.hideFlat} onChange={(e) => setCfg({ hideFlat: e.target.checked })} data-testid="rg-hide-flat" /> hide flat / middle</label>
+          <Button size="sm" variant={showSens ? "default" : "outline"} className="h-6 px-2 text-[11px]" disabled={cross} onClick={() => setCfg({ showSens: !cfg.showSens })} data-testid="rg-sens-toggle"
+            title={cross ? "Sensitivity works on a single regime" : "How the spread changes as you move the regime's two main parameters"}>
             <SlidersHorizontal className="w-3 h-3 mr-1" />Sensitivity
           </Button>
           <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!shown.length} onClick={csv} data-testid="rg-csv"><Download className="w-3 h-3 mr-1" />CSV</Button>
         </div>
       </div>
 
-      {/* Regime strip + summary */}
-      {tl && summary && <RegimeStrip tl={tl} end={end} names={names} nStates={nStates} summary={summary} drvLabel={drv.label} unit={drv.unit} spec={spec} />}
+      {/* Regime strips + summary */}
+      {tl1 && <RegimeStrip tl={tl1} end={end} spec={rSpec} label={cross ? "A" : undefined} testId="rg-strip" />}
+      {tl2 && rSpec2 && <RegimeStrip tl={tl2} end={end} spec={rSpec2} label="B" testId="rg-strip2" />}
+      {cross && tl && summary && (
+        <div className="px-3 py-1 border-b border-border text-[11px]" data-testid="rg-cross-today">
+          Both today: <b>{summary.today >= 0 ? names[summary.today] : "no reading"}</b>{summary.since && <span className="text-muted-foreground"> since {summary.since} ({summary.daysIn}d)</span>}
+        </div>
+      )}
       <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="rg-caveat">
-        Regimes are long and few: count spells (Ep), not days. One cycle (e.g. 2022's hikes) can carry a whole column. Luck = share of time-shifted copies of this regime series that produce a gap at least this wide; under 0.05 is unusual, but with ~100 names on screen some will be by chance.
+        {after
+          ? "After it starts: forward returns from the first close of each new spell. Starts close together overlap; N counts starts whose horizon has finished. Edge = minus the average forward return from any day. Few starts — read N before the average."
+          : "Regimes are long and few: count spells (Ep), not days. One cycle (e.g. 2022's hikes) can carry a whole column. Luck = share of time-shifted copies of this regime series that produce a gap at least this wide; under 0.05 is unusual, but with ~100 names on screen some will be by chance."}
+        {cross && <span> Crossing splits history into up to 9 cells, so each has fewer spells — faded cells have fewer than {MIN_EPISODES}.</span>}
         {noRelRows && <span className="text-muted-foreground"> Baskets, pairs and names outside the workbook have no subindustry peers — switch to Absolute for their numbers.</span>}
       </div>
 
-      {cfg.showSens && (
+      {cross && tl?.cross && summary && (
+        <CrossMatrix tl={tl} summary={summary} rows={shown} sel={selRow} field={(k) => field(k, crossStat)} stat={crossStat} statLbl={statLbl(crossStat)} basisLbl={isCount(crossStat) ? "" : basisLbl} hideFlat={cfg.hideFlat} />
+      )}
+
+      {showSens && (
         <SensitivityPanel
-          q={targetItem ? sensOneQ : sensQ} rel={rel && !targetItem} names={names} target={sensTarget} setTarget={setSensTarget}
-          options={allRows.map((r) => r.ticker)} isComposite={!!targetItem} unit={unit}
+          q={selItem ? sensOneQ : sensQ} rel={rel && !selItem} names={names} target={sel} setTarget={setSel}
+          options={allRows.map((r) => r.ticker)} isComposite={!!selItem}
           onPick={(patch) => setCfg({ spec: normalizeSpec({ ...spec, ...patch }), preset: null })}
         />
       )}
@@ -374,25 +449,29 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
           <div className="overflow-x-auto">
             <table className="w-full text-xs" data-testid="rg-table">
               <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground">
-                <tr>
-                  <th colSpan={2} className="px-1.5 py-0.5 text-left text-[10px] font-normal">{busy && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" />updating…</span>}</th>
-                  {stateIdx.map((k) => (
-                    <th key={k} colSpan={STATS.length} className={`px-1.5 py-0.5 text-center text-[11px] font-semibold border-l border-border ${STATE_TEXT[k]}`} data-testid={`rg-state-head-${k}`}>
-                      {names[k]}{summary?.today === k ? " · now" : ""}
-                    </th>
-                  ))}
-                  <th colSpan={2} className="px-1.5 py-0.5 text-center text-[11px] font-semibold border-l border-border">{names[0]} − {names[1]}</th>
-                </tr>
+                {!cross && (
+                  <tr>
+                    <th colSpan={2} className="px-1.5 py-0.5 text-left text-[10px] font-normal">{busy && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" />updating…</span>}</th>
+                    {visible.map((k) => (
+                      <th key={k} colSpan={statsList.length} className={`px-1.5 py-0.5 text-center text-[11px] font-semibold border-l border-border ${STATE_TEXT[k]}`} data-testid={`rg-state-head-${k}`}>
+                        {names[k]}{summary?.today === k ? " · now" : ""}
+                      </th>
+                    ))}
+                    <th colSpan={after ? 1 : 2} className="px-1.5 py-0.5 text-center text-[11px] font-semibold border-l border-border">{names[0]} − {names[1]}</th>
+                  </tr>
+                )}
                 <tr>
                   {th("ticker", "Ticker", "text-left")}
                   {th("name", "Name", "text-left")}
-                  {stateIdx.map((k) => (
-                    <Fragment key={k}>
-                      {STATS.map((s, si) => <Fragment key={s}>{th(`s${k}${s}`, STAT_LABEL[s], `text-right ${si === 0 ? "border-l border-border" : ""}`, STAT_TITLE[s])}</Fragment>)}
-                    </Fragment>
-                  ))}
-                  {th("spread", "Spread", "text-right border-l border-border", `Annualised ${names[0]} minus ${names[1]}${basisLbl}`)}
-                  {th("luck", "Luck", "text-right", "Share of time-shifted copies of the regime series with a gap at least this wide (two-sided). Shifting keeps the regimes' run lengths and the returns' own clustering.")}
+                  {cross
+                    ? visible.map((k) => th(`c${k}${crossStat}`, <span className="inline-block leading-tight text-[10px]" data-testid={`rg-cell-head-${k}`}><span className={STATE_TEXT[(k / 3) | 0]}>{tl?.cross?.names1[(k / 3) | 0]}</span><br /><span className={STATE_TEXT[k % 3]}>{tl?.cross?.names2[k % 3]}</span>{summary?.today === k ? <span className="text-foreground"> · now</span> : null}</span>, "text-right border-l border-border", `${names[k]} · ${statLbl(crossStat)}${isCount(crossStat) ? "" : basisLbl}`))
+                    : visible.map((k) => (
+                      <Fragment key={k}>
+                        {statsList.map((s, si) => <Fragment key={s}>{th(`c${k}${s}`, statLbl(s), `text-right ${si === 0 ? "border-l border-border" : ""}`, TITLE[s])}</Fragment>)}
+                      </Fragment>
+                    ))}
+                  {!cross && th("spread", "Spread", "text-right border-l border-border", after ? `Average +${AFTER_LABEL[H]} after a start of ${names[0]} minus after a start of ${names[1]}${basisLbl}` : `Annualised ${names[0]} minus ${names[1]}${basisLbl}`)}
+                  {!cross && !after && th("luck", "Luck", "text-right", "Share of time-shifted copies of the regime series with a gap at least this wide (two-sided). Shifting keeps the regimes' run lengths and the returns' own clustering.")}
                 </tr>
               </thead>
               <tbody>
@@ -400,28 +479,54 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
                   const comp = compositeChartSymbol(r, basketIdByName);
                   const sym = comp ? comp.sym : r.isBasket ? null : r.ticker;
                   const luck = r[luckField];
+                  const isSel = sel === r.ticker;
+                  const cellStats = cross ? [crossStat] : statsList;
                   return (
-                    <tr key={r.ticker} className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${sensTarget === r.ticker ? "bg-primary/10" : ""}`} onClick={() => { setSensTarget(r.ticker); }} data-testid={`rg-row-${r.ticker}`}>
-                      <td className={`px-1.5 py-1 font-mono font-semibold whitespace-nowrap ${r.isBasket ? "text-amber-300" : ""}`}>
-                        {r.ticker}
-                        <span onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={sym} label={comp?.label} source="Event Lab · Regimes" testId={`rg-chart-${r.ticker}`} className="ml-1.5" /></span>
-                      </td>
-                      <td className="px-1.5 text-muted-foreground max-w-[180px] truncate" title={r.name}>{r.name}</td>
-                      {stateIdx.map((k) => STATS.map((s, si) => {
-                        const v = r[field(k, s)];
-                        const days = r[`s${k}Days`];
-                        const thin = (r[`s${k}Ep`] ?? 0) < MIN_EPISODES;
-                        return (
-                          <td key={`${k}${s}`} className={`px-1.5 text-right font-mono tabular-nums ${si === 0 ? "border-l border-border" : ""} ${s === "Ep" || s === "Win" ? "text-muted-foreground" : tone(v)} ${thin ? "opacity-40" : ""}`}
-                            title={`${fmt(days)} return days in ${names[k]} across ${fmt(r[`s${k}Ep`])} spells, ${fmt(r[`s${k}Blocks`])} full 21-day blocks${thin ? ` — thin: fewer than ${MIN_EPISODES} spells` : ""}${(days ?? 0) < MIN_DAYS ? ` — under ${MIN_DAYS} days, no annualised figure` : ""}`}
-                            data-testid={`rg-cell-${r.ticker}-s${k}${s}`}>
-                            {s === "Ep" ? fmt(v) : s === "Win" ? fmt(v) : pct(v, s === "Ann" ? 1 : 2)}
+                    <Fragment key={r.ticker}>
+                      <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${isSel ? "bg-primary/10" : ""}`}
+                        onClick={() => { setSel(isSel && after ? "" : r.ticker); if (after) setPathState(pathState ?? visible[0] ?? 0); }}
+                        title={after ? "Show every start's path" : cross ? "Show this name in the matrix" : "Use this name in the sensitivity grid"}
+                        data-testid={`rg-row-${r.ticker}`}>
+                        <td className={`px-1.5 py-1 font-mono font-semibold whitespace-nowrap ${r.isBasket ? "text-amber-300" : ""}`}>
+                          {r.ticker}
+                          <span onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={sym} label={comp?.label} source="Event Lab · Regimes" testId={`rg-chart-${r.ticker}`} className="ml-1.5" /></span>
+                        </td>
+                        <td className="px-1.5 text-muted-foreground max-w-[180px] truncate" title={r.name}>{r.name}</td>
+                        {visible.map((k) => cellStats.map((s, si) => {
+                          const v = r[field(k, s)];
+                          const thin = (r[thinField(k)] ?? 0) < MIN_EPISODES;
+                          const days = r[`s${k}Days`];
+                          return (
+                            <td key={`${k}${s}`} className={`px-1.5 text-right font-mono tabular-nums ${si === 0 ? "border-l border-border" : ""} ${isCount(s) || s === "Win" ? "text-muted-foreground" : tone(v)} ${thin ? "opacity-40" : ""}`}
+                              title={after ? `${names[k]}: ${fmt(r[`a${k}Starts`])} starts, ${fmt(r[`a${k}h${H}N`])} with +${AFTER_LABEL[H]} finished${thin ? ` — thin: fewer than ${MIN_EPISODES}` : ""}`
+                                : `${fmt(days)} return days in ${names[k]} across ${fmt(r[`s${k}Ep`])} spells${thin ? ` — thin: fewer than ${MIN_EPISODES} spells` : ""}${(days ?? 0) < MIN_DAYS ? ` — under ${MIN_DAYS} days, no annualised figure` : ""}`}
+                              data-testid={`rg-cell-${r.ticker}-c${k}${s}`}>
+                              {isCount(s) || s === "Win" ? fmt(v) : pct(v, s === "Ann" ? 1 : 2)}
+                            </td>
+                          );
+                        }))}
+                        {!cross && <td className={`px-1.5 text-right font-mono tabular-nums font-semibold border-l border-border ${tone(r[spreadField])} ${(r[thinField(0)] ?? 0) < MIN_EPISODES || (r[thinField(1)] ?? 0) < MIN_EPISODES ? "opacity-40" : ""}`} data-testid={`rg-cell-${r.ticker}-spread`}>{pct(r[spreadField], after ? 2 : 1)}</td>}
+                        {!cross && !after && <td className={`px-1.5 text-right font-mono tabular-nums ${luck != null && luck < 0.05 ? "text-emerald-400 font-semibold" : "text-muted-foreground"}`} data-testid={`rg-cell-${r.ticker}-luck`}>{luck == null ? "—" : luck.toFixed(2)}</td>}
+                      </tr>
+                      {after && isSel && tl && (
+                        <tr className="border-b border-border" data-testid={`rg-path-row-${r.ticker}`}>
+                          <td colSpan={colCount} className="p-0">
+                            <PathPanel
+                              ticker={r.ticker} name={r.name}
+                              title={`After ${names[pathState ?? visible[0] ?? 0]} starts`}
+                              subtitle="each start, −1M … +6M trading days, rebased at the start close"
+                              queryKey={["/perf-regimes-path", dSpecKey, dSpec2Key, r.ticker, pathState ?? visible[0] ?? 0]}
+                              load={() => loadPath(r, pathState ?? visible[0] ?? 0)}
+                              keys={visible.map((k) => names[k])}
+                              activeKey={names[pathState ?? visible[0] ?? 0]}
+                              onKey={(key) => setPathState(visible.find((k) => names[k] === key) ?? 0)}
+                              onClose={() => setSel("")}
+                              tableNote={`The bold average uses starts with the full +6M finished; the table's absolute Avg at +${AFTER_LABEL[H]} uses every start whose +${AFTER_LABEL[H]} has finished, so the two can differ a little. Amber = a start still running.`}
+                            />
                           </td>
-                        );
-                      }))}
-                      <td className={`px-1.5 text-right font-mono tabular-nums font-semibold border-l border-border ${tone(r[spreadField])} ${(r.s0Ep ?? 0) < MIN_EPISODES || (r.s1Ep ?? 0) < MIN_EPISODES ? "opacity-40" : ""}`} data-testid={`rg-cell-${r.ticker}-spread`}>{pct(r[spreadField])}</td>
-                      <td className={`px-1.5 text-right font-mono tabular-nums ${luck != null && luck < 0.05 ? "text-emerald-400 font-semibold" : "text-muted-foreground"}`} data-testid={`rg-cell-${r.ticker}-luck`}>{luck == null ? "—" : luck.toFixed(2)}</td>
-                    </tr>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -434,15 +539,120 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
   );
 }
 
+// ─── Parameter bar (one per regime) ──────────────────────────────────────────
+
+function ParamBar({ spec, setSpec, catalog, testPrefix: tp, lead, trail, resolvedLabel }: {
+  spec: RegimeSpec; setSpec: (s: RegimeSpec) => void; catalog: CatalogEntry[]; testPrefix: string;
+  lead?: React.ReactNode; trail?: React.ReactNode; resolvedLabel?: string;
+}) {
+  const drv = driverOf(spec);
+  const set = (p: Partial<RegimeSpec>) => setSpec(normalizeSpec({ ...spec, ...p }));
+  const unit = drv.changeUnit === "%chg" ? "%" : drv.changeUnit;
+  const custom = spec.driver === "CUSTOM" ? spec.custom : undefined;
+  const seriesValue = custom ? (custom.kind === "ticker" ? "__ticker" : "__fred") : spec.driver;
+  const pickBuiltin = (d: Exclude<DriverId, "CUSTOM">) => setSpec(normalizeSpec({ ...spec, driver: d, custom: undefined, transform: DRIVERS[d].index ? "yoy" : "level", ...DRIVERS[d].def, confirmDays: defaultConfirm(d) }));
+  const pickCustom = (c: { kind: "fred" | "ticker"; id: string; label?: string; freq?: string; unit?: string }) => {
+    const cu = { kind: c.kind, id: c.id, label: c.label ?? c.id, freq: (["D", "W", "M", "Q"].includes(c.freq ?? "") ? c.freq : "D") as Freq, unit: c.unit ?? "" };
+    const d = driverOf({ driver: "CUSTOM", custom: cu });
+    // Custom series have no natural lines: start on "vs own history".
+    setSpec(normalizeSpec({ ...spec, driver: "CUSTOM", custom: cu, mode: spec.mode === "level" ? "percentile" : spec.mode, ...d.def, confirmDays: defaultConfirm({ driver: "CUSTOM", custom: cu }) }));
+  };
+  const [tickerDraft, setTickerDraft] = useState(custom?.kind === "ticker" ? custom.id : "");
+  useEffect(() => { if (custom?.kind === "ticker") setTickerDraft(custom.id); }, [custom?.kind, custom?.id]);
+  const byCat = useMemo(() => {
+    const m = new Map<string, CatalogEntry[]>();
+    for (const c of catalog) { const a = m.get(c.category || "Other") ?? []; a.push(c); m.set(c.category || "Other", a); }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [catalog]);
+  return (
+    <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-3 py-1.5 border-b border-border bg-card/40" data-testid={`${tp}-params`}>
+      {lead}
+      <label className="flex items-center gap-1 text-[11px] text-muted-foreground">Series
+        <select value={seriesValue} onChange={(e) => {
+          const v = e.target.value;
+          if (v === "__fred") pickCustom({ kind: "fred", id: catalog.find((c) => c.id === "VIXCLS")?.id ?? catalog[0]?.id ?? "DGS10", label: "VIX", freq: "D", unit: "Idx" });
+          else if (v === "__ticker") pickCustom({ kind: "ticker", id: tickerDraft || "TLT" });
+          else pickBuiltin(v as Exclude<DriverId, "CUSTOM">);
+        }} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid={`${tp}-driver`}>
+          {Object.values(DRIVERS).map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+          <option value="__fred">Other FRED series…</option>
+          <option value="__ticker">A ticker (its price)…</option>
+        </select>
+      </label>
+      {custom?.kind === "fred" && (
+        <select value={custom.id} onChange={(e) => { const c = catalog.find((x) => x.id === e.target.value); if (c) pickCustom({ kind: "fred", id: c.id, label: c.label, freq: c.freq, unit: c.unit }); }}
+          className="h-6 max-w-[260px] bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid={`${tp}-fred`}>
+          {!catalog.some((c) => c.id === custom.id) && <option value={custom.id}>{custom.label || custom.id}</option>}
+          {byCat.map(([cat, list]) => <optgroup key={cat} label={cat}>{list.map((c) => <option key={c.id} value={c.id}>{c.label} ({c.id})</option>)}</optgroup>)}
+        </select>
+      )}
+      {custom?.kind === "ticker" && (
+        <Input value={tickerDraft} onChange={(e) => setTickerDraft(e.target.value.toUpperCase())}
+          onKeyDown={(e) => { if (e.key === "Enter" && tickerDraft.trim()) pickCustom({ kind: "ticker", id: tickerDraft.trim() }); }}
+          onBlur={() => { if (tickerDraft.trim() && tickerDraft.trim() !== custom.id) pickCustom({ kind: "ticker", id: tickerDraft.trim() }); }}
+          placeholder="e.g. TLT, ^VIX, VNQ" className="h-6 w-28 text-[11px] font-mono" data-testid={`${tp}-ticker`} title="Any workbook name or Yahoo symbol; press Enter" />
+      )}
+      {custom && resolvedLabel && <span className="text-[10px] text-muted-foreground" data-testid={`${tp}-resolved`}>{resolvedLabel}{drv.changeUnit === "%chg" ? " · changes in %" : ""}</span>}
+      {drv.index && (
+        <label className="flex items-center gap-1 text-[11px] text-muted-foreground">as
+          <select value={spec.transform} onChange={(e) => set({ transform: e.target.value as Transform })} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid={`${tp}-transform`}>
+            <option value="yoy">YoY %</option>
+            <option value="ann3m">3M annualised %</option>
+            <option value="ann6m">6M annualised %</option>
+          </select>
+        </label>
+      )}
+      <div className="flex items-center bg-muted rounded p-0.5" data-testid={`${tp}-mode`}>
+        {([["direction", "Direction", "Rising / falling: the change over a window, with a flat band"], ["level", "Level", "Above / below fixed lines"], ["percentile", "vs own history", "High / low against the series' own PAST values"]] as [RegimeMode, string, string][]).map(([k, l, t]) => (
+          <button key={k} title={t} onClick={() => set({ mode: k })} className={`px-2 py-0.5 rounded text-[11px] ${spec.mode === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`${tp}-mode-${k}`}>{l}</button>
+        ))}
+      </div>
+      {spec.mode === "direction" && (
+        <>
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">change over
+            {[[30, "1M"], [61, "2M"], [91, "3M"], [182, "6M"], [365, "12M"]].map(([d, l]) => (
+              <button key={d} onClick={() => set({ lookbackDays: d as number })} className={`px-1.5 py-0.5 rounded border text-[10px] ${spec.lookbackDays === d ? "border-primary bg-primary/15 text-foreground" : "border-border"}`} data-testid={`${tp}-lb-${l}`}>{l}</button>
+            ))}
+            <NumField value={spec.lookbackDays} onChange={(v) => set({ lookbackDays: v })} min={5} max={730} w="w-14" testId={`${tp}-lookback`} title="Calendar days" />d
+          </span>
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title={`A change within ± this many ${unit} counts as ${drv.dirNames[2]}`}>flat band ±
+            <NumField value={spec.band} onChange={(v) => set({ band: Math.max(0, v) })} step={drv.changeUnit === "bp" ? 5 : drv.changeUnit === "%chg" ? 1 : 0.05} min={0} testId={`${tp}-band`} />{unit}
+          </label>
+        </>
+      )}
+      {spec.mode === "level" && (
+        <>
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">upper ≥<NumField value={spec.hi} onChange={(v) => set({ hi: v })} step={0.25} testId={`${tp}-hi`} />{drv.unit}</label>
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="Set equal to the upper line for two states">lower &lt;<NumField value={spec.lo} onChange={(v) => set({ lo: v })} step={0.25} testId={`${tp}-lo`} />{drv.unit}</label>
+        </>
+      )}
+      {spec.mode === "percentile" && (
+        <>
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">vs past
+            <select value={spec.pctYears} onChange={(e) => set({ pctYears: +e.target.value })} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid={`${tp}-pct-years`}>
+              {[3, 5, 10, 0].map((y) => <option key={y} value={y}>{y ? `${y} yrs` : "all history"}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">high ≥<NumField value={spec.pctHi} onChange={(v) => set({ pctHi: v })} min={1} max={99} w="w-12" testId={`${tp}-pct-hi`} />th pct</label>
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">low ≤<NumField value={spec.pctLo} onChange={(v) => set({ pctLo: v })} min={1} max={99} w="w-12" testId={`${tp}-pct-lo`} />th</label>
+        </>
+      )}
+      <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="A new state must hold this many calendar days before it takes over — stops daily noise around a line from flipping the regime back and forth">confirm
+        <NumField value={spec.confirmDays} onChange={(v) => set({ confirmDays: Math.max(0, Math.round(v)) })} min={0} max={120} w="w-14" testId={`${tp}-confirm`} />days
+      </label>
+      {trail && <span className="ml-auto">{trail}</span>}
+    </div>
+  );
+}
+
 // ─── Regime strip ────────────────────────────────────────────────────────────
 
-function RegimeStrip({ tl, end, names, nStates, summary, drvLabel, unit, spec }: {
-  tl: NonNullable<ReturnType<typeof regimeTimeline>>; end: string; names: string[]; nStates: number;
-  summary: ReturnType<typeof timelineSummary>; drvLabel: string; unit: string; spec: RegimeSpec;
-}) {
+function RegimeStrip({ tl, end, spec, label, testId }: { tl: Timeline; end: string; spec: RegimeSpec; label?: string; testId: string }) {
   const sp = useMemo(() => spells(tl), [tl]);
+  const summary = useMemo(() => timelineSummary(tl), [tl]);
+  const names = tl.names;
   const t0 = Date.parse(tl.start), t1 = Date.parse(end);
-  const W = 1000, H = 44;
+  const W = 1000, Hh = 44;
   const xOf = (iso: string) => ((Date.parse(iso) - t0) / Math.max(1, t1 - t0)) * W;
   const line = useMemo(() => {
     const pts: [number, number][] = [];
@@ -450,38 +660,94 @@ function RegimeStrip({ tl, end, names, nStates, summary, drvLabel, unit, spec }:
     if (!pts.length) return "";
     const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
     const n = tl.x.length;
-    return pts.map(([i, v]) => `${((i / Math.max(1, n - 1)) * W).toFixed(1)},${(H - 4 - ((v - lo) / Math.max(1e-9, hi - lo)) * (H - 8)).toFixed(1)}`).join(" ");
+    return pts.map(([i, v]) => `${((i / Math.max(1, n - 1)) * W).toFixed(1)},${(Hh - 4 - ((v - lo) / Math.max(1e-9, hi - lo)) * (Hh - 8)).toFixed(1)}`).join(" ");
   }, [tl]);
   const years: number[] = [];
   for (let y = +tl.start.slice(0, 4) + 1; y <= +end.slice(0, 4); y++) years.push(y);
-  const DRV = DRIVERS[spec.driver];
-  const metricTxt = summary.metric == null ? "" : spec.mode === "direction" ? ` · ${spec.lookbackDays}d change ${summary.metric >= 0 ? "+" : ""}${summary.metric.toFixed(DRV.changeUnit === "bp" ? 0 : 2)}${DRV.changeUnit}` : spec.mode === "percentile" ? ` · ${summary.metric.toFixed(0)}th percentile` : "";
+  const DRV = driverOf(spec);
+  const cu = DRV.changeUnit === "%chg" ? "%" : DRV.changeUnit;
+  const metricTxt = summary.metric == null ? "" : spec.mode === "direction" ? ` · ${spec.lookbackDays}d change ${summary.metric >= 0 ? "+" : ""}${summary.metric.toFixed(DRV.changeUnit === "pp" ? 2 : DRV.changeUnit === "%chg" ? 1 : 0)}${cu}` : spec.mode === "percentile" ? ` · ${summary.metric.toFixed(0)}th percentile` : "";
+  const valueTxt = summary.value == null ? "" : DRV.changeUnit === "%chg" && !DRV.unit ? summary.value.toFixed(2) : `${summary.value.toFixed(2)}${DRV.unit}`;
   return (
-    <div className="px-3 py-1.5 border-b border-border" data-testid="rg-strip">
+    <div className="px-3 py-1.5 border-b border-border" data-testid={testId}>
       <div className="flex items-center gap-3 flex-wrap text-[11px] mb-1">
-        <span data-testid="rg-today">Today: <b className={summary.today >= 0 ? STATE_TEXT[summary.today] : ""}>{summary.today >= 0 ? names[summary.today] : "no reading"}</b>
+        {label && <b className="text-foreground">{label}</b>}
+        <span data-testid={`${testId}-today`}>Today: <b className={summary.today >= 0 ? STATE_TEXT[summary.today] : ""}>{summary.today >= 0 ? names[summary.today] : "no reading"}</b>
           {summary.since && <span className="text-muted-foreground"> since {summary.since} ({summary.daysIn}d)</span>}</span>
-        <span className="text-muted-foreground">{drvLabel}{spec.mode !== "percentile" && DRV.index ? ` (${spec.transform === "yoy" ? "YoY" : spec.transform === "ann3m" ? "3M ann." : "6M ann."})` : ""} {summary.value != null ? `${summary.value.toFixed(2)}${unit}` : ""}{metricTxt}</span>
-        <span className="text-muted-foreground" data-testid="rg-shares">History: {[0, 1, 2].slice(0, nStates).map((k) => <span key={k} className="mr-2"><span className={STATE_TEXT[k]}>{names[k]}</span> {(summary.share[k] * 100).toFixed(0)}% · {summary.episodes[k]} spells</span>)}</span>
+        <span className="text-muted-foreground">{DRV.label}{spec.mode !== "percentile" && DRV.index ? ` (${spec.transform === "yoy" ? "YoY" : spec.transform === "ann3m" ? "3M ann." : "6M ann."})` : ""} {valueTxt}{metricTxt}</span>
+        <span className="text-muted-foreground" data-testid={`${testId}-shares`}>History: {tl.valid.map((k) => <span key={k} className="mr-2"><span className={STATE_TEXT[k]}>{names[k]}</span> {(summary.share[k] * 100).toFixed(0)}% · {summary.episodes[k]} spells</span>)}</span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H + 12}`} preserveAspectRatio="none" className="w-full h-[56px]">
+      <svg viewBox={`0 0 ${W} ${Hh + 12}`} preserveAspectRatio="none" className="w-full h-[56px]">
         {sp.map((s, i) => (
-          <rect key={i} x={xOf(s.from)} y={0} width={Math.max(0.5, xOf(s.to) - xOf(s.from) + W / Math.max(1, (t1 - t0) / 86400000))} height={H} fill={STATE_COLORS[s.state]} fillOpacity={0.35}>
+          <rect key={i} x={xOf(s.from)} y={0} width={Math.max(0.5, xOf(s.to) - xOf(s.from) + W / Math.max(1, (t1 - t0) / 86400000))} height={Hh} fill={STATE_COLORS[s.state]} fillOpacity={0.35}>
             <title>{`${names[s.state]}: ${s.from} → ${s.to} (${s.days}d)`}</title>
           </rect>
         ))}
         {line && <polyline points={line} fill="none" stroke="#e4e4e7" strokeWidth={1.2} vectorEffect="non-scaling-stroke" />}
-        {years.map((y) => { const x = xOf(`${y}-01-01`); return <g key={y}><line x1={x} x2={x} y1={H} y2={H + 3} stroke="#71717a" vectorEffect="non-scaling-stroke" />{y % 2 === 0 && <text x={x + 2} y={H + 11} fontSize={9} fill="#a1a1aa">{y}</text>}</g>; })}
+        {years.map((y) => { const x = xOf(`${y}-01-01`); return <g key={y}><line x1={x} x2={x} y1={Hh} y2={Hh + 3} stroke="#71717a" vectorEffect="non-scaling-stroke" />{y % 2 === 0 && <text x={x + 2} y={Hh + 11} fontSize={9} fill="#a1a1aa">{y}</text>}</g>; })}
       </svg>
+    </div>
+  );
+}
+
+// ─── Cross matrix (R2) ───────────────────────────────────────────────────────
+
+function CrossMatrix({ tl, summary, rows, sel, field, stat, statLbl, basisLbl, hideFlat }: {
+  tl: Timeline; summary: ReturnType<typeof timelineSummary>; rows: any[]; sel: any | null; field: (k: number) => string;
+  stat: string; statLbl: string; basisLbl: string; hideFlat: boolean;
+}) {
+  const c = tl.cross!;
+  const r1 = [0, 1, 2].slice(0, c.n1).filter((i) => !(hideFlat && i === 2));
+  const r2 = [0, 1, 2].slice(0, c.n2).filter((j) => !(hideFlat && j === 2));
+  const med = (k: number) => {
+    const v = rows.map((r) => r[field(k)]).filter((x): x is number => x != null && Number.isFinite(x)).sort((a, b) => a - b);
+    if (!v.length) return null;
+    const m = v.length >> 1;
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  };
+  const val = (k: number) => (sel ? sel[field(k)] ?? null : med(k));
+  const vals = r1.flatMap((i) => r2.map((j) => val(i * 3 + j))).filter((v): v is number => v != null);
+  const maxAbs = Math.max(1e-9, ...vals.map(Math.abs));
+  const count = isCount(stat) || stat === "Win";
+  const bg = (v: number | null) => (v == null || count ? "transparent" : v >= 0 ? `rgba(52,211,153,${0.1 + 0.5 * Math.min(1, v / maxAbs)})` : `rgba(248,113,113,${0.1 + 0.5 * Math.min(1, -v / maxAbs)})`);
+  return (
+    <div className="px-3 py-2 border-b border-border bg-card/30" data-testid="rg-matrix">
+      <div className="text-[11px] mb-1"><b>{sel ? sel.ticker : "Median of the names shown"}</b> <span className="text-muted-foreground">· {statLbl}{basisLbl} in each combination{sel ? " (click the row again in the table to change)" : " — click a row to see that name"}</span></div>
+      <table className="text-[11px]">
+        <thead>
+          <tr className="text-muted-foreground"><th className="pr-3 text-left font-normal">A ↓ · B →</th>{r2.map((j) => <th key={j} className={`px-3 text-right font-medium ${STATE_TEXT[j]}`}>{c.names2[j]}</th>)}</tr>
+        </thead>
+        <tbody>
+          {r1.map((i) => (
+            <tr key={i}>
+              <td className={`pr-3 ${STATE_TEXT[i]}`}>{c.names1[i]}</td>
+              {r2.map((j) => {
+                const k = i * 3 + j;
+                const v = val(k);
+                const thin = summary.episodes[k] < MIN_EPISODES;
+                return (
+                  <td key={j} className={`px-3 py-0.5 text-right font-mono tabular-nums ${summary.today === k ? "outline outline-2 outline-primary" : ""} ${thin ? "opacity-40" : ""}`} style={{ background: bg(v) }}
+                    title={`${tl.names[k]}: ${(summary.share[k] * 100).toFixed(0)}% of days, ${summary.episodes[k]} spells${summary.today === k ? " — today" : ""}${thin ? ` — thin: fewer than ${MIN_EPISODES} spells` : ""}`}
+                    data-testid={`rg-matrix-${k}`}>
+                    <div className={count ? "" : tone(v)}>{v == null ? "—" : count ? v.toFixed(0) : pct(v, stat === "Ann" ? 1 : 2)}</div>
+                    <div className="text-[9px] text-muted-foreground">{(summary.share[k] * 100).toFixed(0)}% · {summary.episodes[k]} sp</div>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="text-[10px] text-muted-foreground mt-1">Outlined = today. Small print = share of history and spells in each combination (faded = fewer than {MIN_EPISODES}).</div>
     </div>
   );
 }
 
 // ─── Sensitivity panel ───────────────────────────────────────────────────────
 
-function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposite, unit, onPick }: {
+function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposite, onPick }: {
   q: { data?: { axes: SensAxes; cells: SensCell[]; names?: number }; isFetching: boolean; error: unknown };
-  rel: boolean; names: string[]; target: string; setTarget: (t: string) => void; options: string[]; isComposite: boolean; unit: string;
+  rel: boolean; names: string[]; target: string; setTarget: (t: string) => void; options: string[]; isComposite: boolean;
   onPick: (patch: Partial<RegimeSpec>) => void;
 }) {
   const g = q.data;
@@ -495,7 +761,7 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
     <div className="px-3 py-2 border-b border-border bg-card/30" data-testid="rg-sens">
       <div className="flex items-center gap-2 flex-wrap mb-1.5 text-[11px]">
         <b>Sensitivity</b>
-        <span className="text-muted-foreground">{names[0]} − {names[1]} spread{rel ? " vs Subind" : ""} (%/yr) as the two main parameters move. Click a cell to use its settings.</span>
+        <span className="text-muted-foreground">{names[0]} − {names[1]} spread{rel ? " vs Subind" : ""} (%/yr, while in regime) as the two main parameters move. Click a cell to use its settings.</span>
         <label className="flex items-center gap-1 ml-auto">for
           <select value={target} onChange={(e) => setTarget(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="rg-sens-target">
             <option value="">median of the names in scope</option>
@@ -509,7 +775,7 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
         <table className="text-[11px]" data-testid="rg-sens-grid">
           <thead>
             <tr className="text-muted-foreground">
-              <th className="text-left pr-3 font-normal">{g.axes.rowLabel} ↓ · {g.axes.colLabel.replace("(± bp)", `(± ${unit})`)} →</th>
+              <th className="text-left pr-3 font-normal">{g.axes.rowLabel} ↓ · {g.axes.colLabel} →</th>
               {g.axes.cols.map((c) => <th key={c.label} className="px-2 text-right font-medium">{c.label}</th>)}
             </tr>
           </thead>

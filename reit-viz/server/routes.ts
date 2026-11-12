@@ -38,9 +38,9 @@ import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import {
-  DRIVERS as REGIME_DRIVERS, buildKnown as buildRegimeKnown, regimeTimeline, labelDates as labelRegimeDates, statesForReturns,
-  regimeStats, dailyReturns, peerExcess, flattenStats, normalizeSpec as normalizeRegimeSpec, timelineSummary, sensitivityGrid,
-  type RegimeSpec, type KnownPoint,
+  driverOf as regimeDriverOf, buildKnown as buildRegimeKnown, regimeTimeline, crossTimeline, labelDates as labelRegimeDates, statesForReturns,
+  regimeStats, afterStats, flattenAfter, dailyReturns, peerExcess, flattenStats, normalizeSpec as normalizeRegimeSpec, timelineSummary, sensitivityGrid,
+  type RegimeSpec, type KnownPoint, type RawPoint as RegimeRawPoint,
 } from "@shared/macroRegimes";
 import { periodStartDate } from "@shared/periodStart";
 import { parseSeasonalOpts, scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts } from "@shared/seasonalScan";
@@ -6344,18 +6344,57 @@ export async function registerRoutes(server: Server, app: Express) {
   // POST /api/performance/regimes/sensitivity {spec, tickers?, ticker?} → spread grid over two parameters
   // Engine: shared/macroRegimes.ts (the page runs the same code for baskets, pairs and Yahoo names).
   const regimeToday = () => new Date().toISOString().slice(0, 10);
+  class RegimeInputError extends Error {}
+  /** Custom drivers (R2): label / freq / unit come from the server's catalog, never the client. */
+  async function resolveRegimeSpec(spec: RegimeSpec): Promise<RegimeSpec> {
+    if (spec.driver !== "CUSTOM" || !spec.custom) return spec;
+    const c = spec.custom;
+    if (c.kind === "fred") {
+      const meta: any = FRED_SERIES[c.id] ?? COMPUTED_SERIES[c.id];
+      if (!meta) throw new RegimeInputError(`${c.id} is not in the macro catalog`);
+      const freq = FRED_SERIES[c.id]?.freq ?? FRED_SERIES[COMPUTED_SERIES[c.id]?.seriesA]?.freq ?? "D";
+      return normalizeRegimeSpec({ ...spec, custom: { ...c, label: meta.label, unit: meta.unit, freq: (["D", "W", "M", "Q"].includes(freq) ? freq : "D") as any } });
+    }
+    return normalizeRegimeSpec({ ...spec, custom: { ...c, label: c.id, unit: "", freq: "D" } });
+  }
+  async function regimeCustomSeries(spec: RegimeSpec): Promise<RegimeRawPoint[]> {
+    const c = spec.custom!;
+    if (c.kind === "fred") {
+      if (FRED_SERIES[c.id]) return getMacroSeries(c.id);
+      const cs = COMPUTED_SERIES[c.id];
+      return computeSpread(await getMacroSeries(cs.seriesA), await getMacroSeries(cs.seriesB));
+    }
+    // Ticker: workbook closes first, else Yahoo.
+    const u = await loadRegimeUniverse();
+    const k = u.rows.findIndex((r) => r.ticker === c.id);
+    if (k >= 0) {
+      const out: RegimeRawPoint[] = [];
+      u.closes[k].forEach((v, i) => { if (v > 0) out.push({ time: u.dates[i], value: v }); });
+      if (out.length > 250) return out;
+    }
+    const { readCachedPrices } = await import("./yahooPrices");
+    let y: YahooPriceData | null = readCachedPrices(c.id);
+    if (!y?.dates?.length) y = await fetchYahooPricesPaced(c.id).catch(() => null);
+    const own = y ? yahooOwnCloses(y) : null;
+    if (!own) throw new RegimeInputError(`No price history for ${c.id}`);
+    const out: RegimeRawPoint[] = [];
+    for (const [i, v] of own.closeMap) if (i < own.dates.length && v > 0) out.push({ time: own.dates[i], value: v });
+    return out.sort((a, b) => (a.time < b.time ? -1 : 1));
+  }
   async function regimeKnownFor(spec: RegimeSpec): Promise<KnownPoint[]> {
-    const raw: Record<string, { time: string; value: number }[]> = {};
-    for (const id of REGIME_DRIVERS[spec.driver].fred) raw[id] = await getMacroSeries(id);
+    const raw: Record<string, RegimeRawPoint[]> = {};
+    if (spec.driver === "CUSTOM" && spec.custom) raw[spec.custom.id] = await regimeCustomSeries(spec);
+    else for (const id of regimeDriverOf(spec).fred) raw[id] = await getMacroSeries(id);
     return buildRegimeKnown(spec, raw, macroEventsJson as Record<string, string[]>);
   }
+  const regimeErr = (res: any, e: any, what: string) => res.status(e instanceof RegimeInputError ? 400 : 500).json({ error: e?.message || what });
   function parseRegimeSpec(v: unknown): RegimeSpec {
     let o: any = v;
     if (typeof v === "string") { try { o = JSON.parse(v); } catch { o = {}; } }
     return normalizeRegimeSpec(o && typeof o === "object" ? o : {});
   }
   // Workbook closes as daily returns + subindustry excess, built once per data version.
-  let regimeUniverse: { sig: string; dates: string[]; rows: any[]; ret: Float64Array[]; excess: (Float64Array | null)[] } | null = null;
+  let regimeUniverse: { sig: string; dates: string[]; rows: any[]; closes: Float64Array[]; ret: Float64Array[]; excess: (Float64Array | null)[] } | null = null;
   async function loadRegimeUniverse() {
     const tickerDir = path.join(modeDataDir(), "tickers");
     const files = fs.existsSync(tickerDir) ? fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json")) : [];
@@ -6364,7 +6403,7 @@ export async function registerRoutes(server: Server, app: Express) {
     if (regimeUniverse?.sig === sig) return regimeUniverse;
     const tickersMeta: any[] = (() => { try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; } })();
     const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
-    const rows: any[] = [], ret: Float64Array[] = [];
+    const rows: any[] = [], ret: Float64Array[] = [], allCloses: Float64Array[] = [];
     for (const file of files) {
       await yieldToLoop();
       const ticker = file.replace(".json", "");
@@ -6383,46 +6422,57 @@ export async function registerRoutes(server: Server, app: Express) {
         lastClose,
       });
       ret.push(dailyReturns(closes));
+      allCloses.push(closes);
     }
     const excess = peerExcess(ret, rows.map((r) => r.subindustry || null));
-    regimeUniverse = { sig, dates, rows, ret, excess };
+    regimeUniverse = { sig, dates, rows, closes: allCloses, ret, excess };
     return regimeUniverse;
   }
 
   app.get("/api/performance/regimes/known", async (req, res) => {
     try {
-      const spec = parseRegimeSpec({ driver: req.query.driver, transform: req.query.transform });
+      const spec = await resolveRegimeSpec(parseRegimeSpec(req.query.spec ?? { driver: req.query.driver, transform: req.query.transform }));
       const known = await regimeKnownFor(spec);
-      res.json({ driver: spec.driver, transform: spec.transform, known });
+      res.json({ spec, driver: spec.driver, transform: spec.transform, label: regimeDriverOf(spec).label, known });
     } catch (e: any) {
-      res.status(500).json({ error: e?.message || "regime inputs failed" });
+      regimeErr(res, e, "regime inputs failed");
     }
   });
 
   app.get("/api/performance/regimes", cachedScanRoute("/api/performance/regimes", async (req, res) => {
     try {
-      const spec = parseRegimeSpec(req.query.spec);
+      const spec = await resolveRegimeSpec(parseRegimeSpec(req.query.spec));
+      const spec2 = req.query.spec2 ? await resolveRegimeSpec(parseRegimeSpec(req.query.spec2)) : null;
       const known = await regimeKnownFor(spec);
-      if (!known.length) return res.status(503).json({ error: `No ${REGIME_DRIVERS[spec.driver].label} data on the server yet` });
+      if (!known.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec).label} data on the server yet` });
+      const known2 = spec2 ? await regimeKnownFor(spec2) : null;
+      if (spec2 && !known2?.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec2).label} data on the server yet` });
       const u = await loadRegimeUniverse();
-      const tl = regimeTimeline(known, spec, regimeToday());
-      const st = statesForReturns(labelRegimeDates(u.dates, tl));
+      const tl1 = regimeTimeline(known, spec, regimeToday());
+      const tl = spec2 ? crossTimeline(tl1, regimeTimeline(known2!, spec2, regimeToday())) : tl1;
+      const single = !spec2;
+      const lab = labelRegimeDates(u.dates, tl);
+      const st = statesForReturns(lab);
       const rows: any[] = [];
       for (let k = 0; k < u.rows.length; k++) {
         if (k % 10 === 9) await yieldToLoop();
-        rows.push({ ...u.rows[k], ...flattenStats(regimeStats(u.ret[k], st, u.excess[k])) });
+        rows.push({
+          ...u.rows[k],
+          ...flattenStats(regimeStats(u.ret[k], st, u.excess[k], { nStates: tl.nStates, luck: single })),
+          ...flattenAfter(afterStats(u.closes[k], lab, u.excess[k], tl.nStates), single),
+        });
       }
-      res.json({ spec, names: tl.names, nStates: tl.nStates, summary: timelineSummary(tl), asOf: u.dates[u.dates.length - 1] ?? null, rows });
+      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary: timelineSummary(tl), asOf: u.dates[u.dates.length - 1] ?? null, rows });
     } catch (e: any) {
-      res.status(500).json({ error: e?.message || "regimes failed" });
+      regimeErr(res, e, "regimes failed");
     }
   }));
 
   app.post("/api/performance/regimes/sensitivity", async (req, res) => {
     try {
-      const spec = parseRegimeSpec(req.body?.spec);
+      const spec = await resolveRegimeSpec(parseRegimeSpec(req.body?.spec));
       const known = await regimeKnownFor(spec);
-      if (!known.length) return res.status(503).json({ error: `No ${REGIME_DRIVERS[spec.driver].label} data on the server yet` });
+      if (!known.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec).label} data on the server yet` });
       const u = await loadRegimeUniverse();
       const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
       const idx = u.rows.map((r, k) => k).filter((k) => !want || want.has(u.rows[k].ticker));
@@ -6432,7 +6482,7 @@ export async function registerRoutes(server: Server, app: Express) {
       await yieldToLoop();
       res.json({ spec, ...sensitivityGrid(known, spec, regimeToday(), series, one >= 0 ? one : null), names: series.length, ticker: one >= 0 ? oneT : null });
     } catch (e: any) {
-      res.status(500).json({ error: e?.message || "regime sensitivity failed" });
+      regimeErr(res, e, "regime sensitivity failed");
     }
   });
 

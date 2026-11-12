@@ -12,6 +12,7 @@ import macroEvents from "./server/macro-events.json";
 import {
   buildKnown, regimeTimeline, labelDates, statesForReturns, regimeStats, dailyReturns, peerExcess,
   normalizeSpec, sensitivityGrid, timelineSummary, seriesRegimeStats, type RawPoint, type KnownPoint,
+  crossTimeline, afterStats, stateStarts, episodePaths, flattenAfter, spells, driverOf,
 } from "./shared/macroRegimes.ts";
 
 let fails = 0;
@@ -161,6 +162,78 @@ const tradingDays = (from: string, n: number) => days(from, Math.ceil(n * 1.45))
   ok(!!cur && cur.one?.spread === main.spread && g.cells.length === 25, `grid has 25 cells and its current cell = main spread (${main.spread?.toFixed(2)})`);
   const lvl = sensitivityGrid(known, normalizeSpec({ driver: "DGS10", mode: "level", hi: 2, lo: 1.5 }), dates[N - 1], [{ dates, ret, excess: null }], null);
   ok(lvl.cells.some((c) => !c.ok) && lvl.cells.filter((c) => c.ok).every((c) => c.names <= 1), "level grid skips lower-above-upper cells");
+}
+
+// 9. R2 cross: cells add up to the single-regime totals
+{
+  const ds = days("2015-01-01", 2500);
+  let x = 2, y = 2;
+  const ra = ds.map((t) => ({ time: t, value: (x += gauss() * 0.04) }));
+  const rb = ds.map((t) => ({ time: t, value: (y += gauss() * 0.04) }));
+  const spa = normalizeSpec({ driver: "DGS10" }), spb = normalizeSpec({ driver: "DGS2", mode: "percentile" });
+  const end = ds[ds.length - 1];
+  const ta = regimeTimeline(buildKnown(spa, { DGS10: ra }), spa, end);
+  const tb = regimeTimeline(buildKnown(spb, { DGS2: rb }), spb, end);
+  const tx = crossTimeline(ta, tb);
+  const closes = ds.map((_, i) => 100 * Math.pow(1.0003, i));
+  const sx = seriesRegimeStats(ds, closes, tx, null, { luck: false });
+  const sa = statesForReturns(labelDates(ds, ta)), sb = statesForReturns(labelDates(ds, tb));
+  let okSum = true;
+  for (let s1 = 0; s1 < 3; s1++) {
+    const crossDays = [0, 1, 2].reduce((a, s2) => a + sx.abs[s1 * 3 + s2].days, 0);
+    let both = 0; for (let i = 1; i < ds.length; i++) if (sa[i] === s1 && sb[i] >= 0) both++;
+    if (crossDays !== both) okSum = false;
+  }
+  ok(okSum && sx.abs.length === 9, "cross: each row of cells adds up to the first regime's days where the second has a reading");
+  ok(tx.valid.length === 9 && tx.names[4] === `${ta.names[1]} · ${tb.names[1]}`, `cross names "${tx.names[4]}", 9 valid cells`);
+  ok(sx.spread === null && sx.luck === null, "cross: no first-minus-second spread or luck (not meaningful for 9 cells)");
+  const lv = normalizeSpec({ driver: "DGS10", mode: "level", hi: 2, lo: 2 });
+  const tl2 = crossTimeline(ta, regimeTimeline(buildKnown(lv, { DGS10: ra }), lv, end));
+  ok(tl2.valid.length === 6 && !tl2.valid.includes(2), "cross with a two-state regime leaves its third state out");
+}
+
+// 10–11, 13. R3 starts = spells; forward returns after a start; paths
+{
+  const ds = days("2013-01-01", 3200);
+  let x = 2;
+  const raw = ds.map((t) => ({ time: t, value: (x += gauss() * 0.04) }));
+  const spec = normalizeSpec({ driver: "DGS10", confirmDays: 0 });
+  const tl = regimeTimeline(buildKnown(spec, { DGS10: raw }), spec, ds[ds.length - 1]);
+  const lab = labelDates(ds, tl);
+  const sp = spells(tl), sum = timelineSummary(tl);
+  const firstState = sp[0]?.state;
+  ok([0, 1, 2].every((s) => stateStarts(lab, s).length === sum.episodes[s] - (firstState === s ? 1 : 0)), `starts = spells on the strip (minus the first, already running): ${[0, 1, 2].map((s) => stateStarts(lab, s).length).join("/")}`);
+  // +0.5% a day for the 21 closes after each start of state 0, noise otherwise.
+  const st0 = new Set(stateStarts(lab, 0));
+  const boost = new Int32Array(ds.length);
+  for (const i of st0) for (let k = 1; k <= 21 && i + k < ds.length; k++) boost[i + k] = 1;
+  const closes = [100];
+  for (let i = 1; i < ds.length; i++) closes.push(closes[i - 1] * (1 + gauss() * 0.004 + (boost[i] ? 0.005 : 0)));
+  const a = afterStats(closes, lab, null, 3);
+  const c = a.abs[0][1]; // h = 21
+  ok(c.n > 20 && Math.abs((c.avg ?? 0) - (Math.pow(1.005, 21) - 1) * 100) < 3 && (c.edge ?? 0) > 5, `after-start drift recovered: state 0 +1M avg ${c.avg?.toFixed(2)}% (expect ≈ ${((Math.pow(1.005, 21) - 1) * 100).toFixed(2)}), edge ${c.edge?.toFixed(2)}, n ${c.n}`);
+  ok(a.starts[0] === st0.size && c.n <= a.starts[0], "finished starts ≤ all starts");
+  const f = flattenAfter(a);
+  ok(f.a0h21Avg === c.avg && f.asp21 === (a.abs[0][1].avg! - a.abs[1][1].avg!), "flattened fields match");
+  const ps = episodePaths(ds, closes, lab, 0, "x");
+  const fin = ps.instances.find((q) => !q.live)!;
+  const i0 = ds.indexOf(fin.label);
+  ok(ps.instances.length === a.starts[0] && ps.instances.every((q) => q.points[21] === 0), "one path per start, rebased to 0 at the start");
+  ok(Math.abs(fin.points[21 + 21] - (closes[i0 + 21] / closes[i0] - 1) * 100) < 1e-9, "path at +21 = the +1M forward return");
+}
+
+// 12. Custom drivers
+{
+  const ds = days("2018-01-01", 400);
+  const spec = normalizeSpec({ driver: "CUSTOM", custom: { kind: "ticker", id: "spy", label: "", freq: "M", unit: "x" }, mode: "direction", lookbackDays: 30, band: 5, confirmDays: 0 });
+  ok(spec.custom?.id === "SPY" && spec.custom.freq === "D" && driverOf(spec).changeUnit === "%chg", "custom ticker normalised: upper-case, daily, % change");
+  const tl = regimeTimeline(buildKnown(spec, { SPY: ds.map((t, i) => ({ time: t, value: 100 * Math.pow(1.01, i) })) }), spec, ds[ds.length - 1]);
+  const k = 200;
+  ok(Math.abs(tl.metric[k] - (Math.pow(1.01, 30) - 1) * 100) < 1e-6 && tl.state[k] === 0, `30d % change ${tl.metric[k].toFixed(2)}% → Rising`);
+  const fs = normalizeSpec({ driver: "CUSTOM", custom: { kind: "fred", id: "VIXCLS", label: "VIX", freq: "D", unit: "Idx" } });
+  const fb = normalizeSpec({ driver: "CUSTOM", custom: { kind: "fred", id: "SPREAD_10Y_2Y", label: "10Y-2Y", freq: "D", unit: "bps" } });
+  ok(driverOf(fs).changeUnit === "%chg" && driverOf(fb).changeUnit === "bp" && driverOf(fb).changeScale === 1, "FRED custom: index → % change, bps series → bp ×1");
+  ok(normalizeSpec({ driver: "CUSTOM", custom: { kind: "fred", id: "bad id!", label: "", freq: "D", unit: "" } }).driver === "DGS10", "an invalid custom id falls back to the default driver");
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASS");

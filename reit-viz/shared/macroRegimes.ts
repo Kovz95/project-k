@@ -1,36 +1,44 @@
-// Macro regimes (docs/macro-regimes-plan.md, R0): label every day with the macro
+// Macro regimes (docs/macro-regimes-plan.md R0–R3): label every day with the macro
 // state that was KNOWN that day, then measure a price series' returns in each
-// state. Pure; shared by the server route, the page, the worker and the tests.
+// state — while the state lasts (R1) and after it starts (R3) — for one regime or
+// two crossed (R2). Pure; shared by the server route, the page, the worker and
+// the tests.
 //
 // Rules that keep it honest:
-//  - A value counts only once it was public. Daily FRED series: the next day.
+//  - A value counts only once it was public. Daily series: the next day.
 //    CPI / unemployment: their real release dates (server/macro-events.json),
-//    else 45 days after the month they describe.
+//    other monthly series +45 days, quarterly +100.
 //  - "High / low for its history" ranks today's value against PAST values only.
 //  - The return from close i−1 to close i is credited to the state at close i−1.
+//  - A regime "starts" at the first close in a new state (after a known, different
+//    state); forward returns run from that close.
 //  - The luck test shifts the whole regime series in time against the returns,
 //    which keeps both the regimes' run lengths and the returns' own clustering.
 
 export type DriverId =
   | "DGS10" | "DGS2" | "CURVE_10_2" | "REAL_10Y" | "DFF" | "MORTGAGE30US"
-  | "CPI" | "CORE_CPI" | "T10YIE" | "HY_OAS" | "UNRATE";
+  | "CPI" | "CORE_CPI" | "T10YIE" | "HY_OAS" | "UNRATE" | "CUSTOM";
 export type Transform = "level" | "yoy" | "ann3m" | "ann6m";
 export type RegimeMode = "direction" | "level" | "percentile";
+export type Freq = "D" | "W" | "M" | "Q";
+/** bp = basis points, pp = percentage points, %chg = percent change (prices, indexes). */
+export type ChangeUnit = "bp" | "pp" | "%chg";
 
 export interface DriverDef {
   id: DriverId;
   label: string;
-  /** FRED ids it reads; two ids = first minus second. */
+  /** FRED ids it reads; two ids = first minus second. Custom drivers read `custom.id`. */
   fred: string[];
-  freq: "D" | "W" | "M";
+  freq: Freq;
   /** A price index: the transforms (YoY, annualised 3M / 6M) apply. */
   index?: boolean;
   /** Release calendar that dates each monthly value (macro-events.json key). */
   release?: "CPI" | "NFP";
   /** Unit of the level after the transform. */
   unit: string;
-  /** Changes shown in bp (×100) or percentage points. */
-  changeUnit: "bp" | "pp";
+  changeUnit: ChangeUnit;
+  /** Multiplier from a level difference to the change unit (bp of a % series = 100). */
+  changeScale: number;
   /** Rising / falling / flat names for the direction mode. */
   dirNames: [string, string, string];
   /** Defaults when a regime is first built on this driver. */
@@ -39,28 +47,51 @@ export interface DriverDef {
   levelStep: number;
 }
 
-export const DRIVERS: Record<DriverId, DriverDef> = {
-  DGS10: { id: "DGS10", label: "10Y Treasury yield", fred: ["DGS10"], freq: "D", unit: "%", changeUnit: "bp", dirNames: ["Rising", "Falling", "Flat"], def: { lookbackDays: 91, band: 25, hi: 4, lo: 2 }, levelStep: 0.5 },
-  DGS2: { id: "DGS2", label: "2Y Treasury yield", fred: ["DGS2"], freq: "D", unit: "%", changeUnit: "bp", dirNames: ["Rising", "Falling", "Flat"], def: { lookbackDays: 91, band: 25, hi: 4, lo: 1 }, levelStep: 0.5 },
-  CURVE_10_2: { id: "CURVE_10_2", label: "Curve 10Y − 2Y", fred: ["DGS10", "DGS2"], freq: "D", unit: "%", changeUnit: "bp", dirNames: ["Steepening", "Flattening", "Flat"], def: { lookbackDays: 91, band: 15, hi: 0, lo: 0 }, levelStep: 0.25 },
-  REAL_10Y: { id: "REAL_10Y", label: "10Y real yield (10Y − breakeven)", fred: ["DGS10", "T10YIE"], freq: "D", unit: "%", changeUnit: "bp", dirNames: ["Rising", "Falling", "Flat"], def: { lookbackDays: 91, band: 25, hi: 1.5, lo: 0 }, levelStep: 0.5 },
-  DFF: { id: "DFF", label: "Fed funds rate (daily)", fred: ["DFF"], freq: "D", unit: "%", changeUnit: "bp", dirNames: ["Hiking", "Cutting", "On hold"], def: { lookbackDays: 91, band: 12.5, hi: 3, lo: 1 }, levelStep: 0.5 },
-  MORTGAGE30US: { id: "MORTGAGE30US", label: "30Y mortgage rate", fred: ["MORTGAGE30US"], freq: "W", unit: "%", changeUnit: "bp", dirNames: ["Rising", "Falling", "Flat"], def: { lookbackDays: 91, band: 25, hi: 6, lo: 4 }, levelStep: 0.5 },
-  CPI: { id: "CPI", label: "CPI (headline)", fred: ["CPIAUCSL"], freq: "M", index: true, release: "CPI", unit: "%", changeUnit: "pp", dirNames: ["Accelerating", "Decelerating", "Steady"], def: { lookbackDays: 91, band: 0.25, hi: 3, lo: 2 }, levelStep: 0.5 },
-  CORE_CPI: { id: "CORE_CPI", label: "Core CPI (ex food & energy)", fred: ["CPILFESL"], freq: "M", index: true, release: "CPI", unit: "%", changeUnit: "pp", dirNames: ["Accelerating", "Decelerating", "Steady"], def: { lookbackDays: 91, band: 0.2, hi: 3, lo: 2 }, levelStep: 0.5 },
-  T10YIE: { id: "T10YIE", label: "10Y breakeven inflation", fred: ["T10YIE"], freq: "D", unit: "%", changeUnit: "bp", dirNames: ["Rising", "Falling", "Flat"], def: { lookbackDays: 91, band: 15, hi: 2.5, lo: 2 }, levelStep: 0.25 },
-  HY_OAS: { id: "HY_OAS", label: "High-yield credit spread (OAS)", fred: ["BAMLH0A0HYM2"], freq: "D", unit: "%", changeUnit: "bp", dirNames: ["Widening", "Tightening", "Flat"], def: { lookbackDays: 91, band: 50, hi: 5, lo: 3.5 }, levelStep: 0.5 },
-  UNRATE: { id: "UNRATE", label: "Unemployment rate", fred: ["UNRATE"], freq: "M", release: "NFP", unit: "%", changeUnit: "pp", dirNames: ["Rising", "Falling", "Flat"], def: { lookbackDays: 91, band: 0.2, hi: 5, lo: 4 }, levelStep: 0.5 },
+const D3 = (id: DriverId, label: string, fred: string[], freq: Freq, unit: string, changeUnit: ChangeUnit, dirNames: [string, string, string], def: DriverDef["def"], levelStep: number, extra: Partial<DriverDef> = {}): DriverDef =>
+  ({ id, label, fred, freq, unit, changeUnit, changeScale: changeUnit === "bp" ? 100 : 1, dirNames, def, levelStep, ...extra });
+const UPDN: [string, string, string] = ["Rising", "Falling", "Flat"];
+
+export const DRIVERS: Record<Exclude<DriverId, "CUSTOM">, DriverDef> = {
+  DGS10: D3("DGS10", "10Y Treasury yield", ["DGS10"], "D", "%", "bp", UPDN, { lookbackDays: 91, band: 25, hi: 4, lo: 2 }, 0.5),
+  DGS2: D3("DGS2", "2Y Treasury yield", ["DGS2"], "D", "%", "bp", UPDN, { lookbackDays: 91, band: 25, hi: 4, lo: 1 }, 0.5),
+  CURVE_10_2: D3("CURVE_10_2", "Curve 10Y − 2Y", ["DGS10", "DGS2"], "D", "%", "bp", ["Steepening", "Flattening", "Flat"], { lookbackDays: 91, band: 15, hi: 0, lo: 0 }, 0.25),
+  REAL_10Y: D3("REAL_10Y", "10Y real yield (10Y − breakeven)", ["DGS10", "T10YIE"], "D", "%", "bp", UPDN, { lookbackDays: 91, band: 25, hi: 1.5, lo: 0 }, 0.5),
+  DFF: D3("DFF", "Fed funds rate (daily)", ["DFF"], "D", "%", "bp", ["Hiking", "Cutting", "On hold"], { lookbackDays: 91, band: 12.5, hi: 3, lo: 1 }, 0.5),
+  MORTGAGE30US: D3("MORTGAGE30US", "30Y mortgage rate", ["MORTGAGE30US"], "W", "%", "bp", UPDN, { lookbackDays: 91, band: 25, hi: 6, lo: 4 }, 0.5),
+  CPI: D3("CPI", "CPI (headline)", ["CPIAUCSL"], "M", "%", "pp", ["Accelerating", "Decelerating", "Steady"], { lookbackDays: 91, band: 0.25, hi: 3, lo: 2 }, 0.5, { index: true, release: "CPI" }),
+  CORE_CPI: D3("CORE_CPI", "Core CPI (ex food & energy)", ["CPILFESL"], "M", "%", "pp", ["Accelerating", "Decelerating", "Steady"], { lookbackDays: 91, band: 0.2, hi: 3, lo: 2 }, 0.5, { index: true, release: "CPI" }),
+  T10YIE: D3("T10YIE", "10Y breakeven inflation", ["T10YIE"], "D", "%", "bp", UPDN, { lookbackDays: 91, band: 15, hi: 2.5, lo: 2 }, 0.25),
+  HY_OAS: D3("HY_OAS", "High-yield credit spread (OAS)", ["BAMLH0A0HYM2"], "D", "%", "bp", ["Widening", "Tightening", "Flat"], { lookbackDays: 91, band: 50, hi: 5, lo: 3.5 }, 0.5),
+  UNRATE: D3("UNRATE", "Unemployment rate", ["UNRATE"], "M", "%", "pp", UPDN, { lookbackDays: 91, band: 0.2, hi: 5, lo: 4 }, 0.5, { release: "NFP" }),
 };
+
+/** Any FRED catalog series or any ticker as the regime driver (R2). The server
+ *  fills label / freq / unit from its catalog; the page sends what it picked. */
+export interface CustomDriver {
+  kind: "fred" | "ticker";
+  id: string;
+  label: string;
+  freq: Freq;
+  unit: string;
+}
+
+/** How changes are measured for a custom series: % series in bp, "bps" series in bp, anything else in % change. */
+export function customChange(c: Pick<CustomDriver, "kind" | "unit">): { changeUnit: ChangeUnit; changeScale: number } {
+  if (c.kind === "fred" && c.unit === "%") return { changeUnit: "bp", changeScale: 100 };
+  if (c.kind === "fred" && /^bps?$/i.test(c.unit)) return { changeUnit: "bp", changeScale: 1 };
+  return { changeUnit: "%chg", changeScale: 1 };
+}
 
 export interface RegimeSpec {
   driver: DriverId;
+  /** Set when driver = "CUSTOM". */
+  custom?: CustomDriver;
   /** Index drivers only (CPI); ignored otherwise. */
   transform: Transform;
   mode: RegimeMode;
   /** direction: change over this many calendar days. */
   lookbackDays: number;
-  /** direction: |change| at or under this (bp or pp) counts as flat. */
+  /** direction: |change| at or under this (bp / pp / %) counts as flat. */
   band: number;
   /** level: at or above hi = first state, under lo = second, between = third (lo ≥ hi → two states). */
   hi: number;
@@ -74,12 +105,28 @@ export interface RegimeSpec {
   confirmDays: number;
 }
 
+/** The driver definition for a spec (built-in, or synthesised for a custom series). */
+export function driverOf(spec: Pick<RegimeSpec, "driver" | "custom">): DriverDef {
+  if (spec.driver !== "CUSTOM") return DRIVERS[spec.driver];
+  const c = spec.custom ?? { kind: "fred", id: "DGS10", label: "DGS10", freq: "D", unit: "%" };
+  const ch = customChange(c);
+  const band = ch.changeUnit === "%chg" ? 5 : ch.changeUnit === "bp" ? 25 : 0.25;
+  return {
+    id: "CUSTOM", label: c.kind === "ticker" ? `${c.id} (price)` : c.label || c.id, fred: [c.id], freq: c.freq, unit: c.kind === "ticker" ? "" : c.unit,
+    changeUnit: ch.changeUnit, changeScale: ch.changeScale, dirNames: UPDN,
+    def: { lookbackDays: 91, band, hi: 0, lo: 0 }, levelStep: 1,
+  };
+}
+
 export interface RegimePreset { key: string; label: string; spec: RegimeSpec }
 
 /** Daily / weekly drivers whipsaw around a line; a new state must last 10 days. Monthly ones move only on release days. */
-export const defaultConfirm = (driver: DriverId) => (DRIVERS[driver].freq === "M" ? 0 : 10);
+export const defaultConfirm = (spec: Pick<RegimeSpec, "driver" | "custom"> | DriverId) => {
+  const d = typeof spec === "string" ? driverOf({ driver: spec }) : driverOf(spec);
+  return d.freq === "M" || d.freq === "Q" ? 0 : 10;
+};
 
-const base = (driver: DriverId, mode: RegimeMode = "direction", patch: Partial<RegimeSpec> = {}): RegimeSpec => ({
+const base = (driver: Exclude<DriverId, "CUSTOM">, mode: RegimeMode = "direction", patch: Partial<RegimeSpec> = {}): RegimeSpec => ({
   driver, transform: DRIVERS[driver].index ? "yoy" : "level", mode,
   ...DRIVERS[driver].def, pctYears: 5, pctHi: 67, pctLo: 33, confirmDays: defaultConfirm(driver), ...patch,
 });
@@ -101,26 +148,51 @@ export const REGIME_PRESETS: RegimePreset[] = [
 
 export const DEFAULT_REGIME_SPEC: RegimeSpec = REGIME_PRESETS[0].spec;
 
+const FREQS: Freq[] = ["D", "W", "M", "Q"];
+const SYMBOL_RE = /^[A-Za-z0-9^=.\-_:/]{1,24}$/;
+
 /** Fills missing / invalid fields so any saved or hand-written spec is safe to run. */
 export function normalizeSpec(s: Partial<RegimeSpec> | undefined): RegimeSpec {
-  const driver = s?.driver && DRIVERS[s.driver] ? s.driver : DEFAULT_REGIME_SPEC.driver;
-  const d = base(driver);
+  let custom: CustomDriver | undefined;
+  let driver: DriverId = DEFAULT_REGIME_SPEC.driver;
+  if (s?.driver === "CUSTOM" && s.custom && (s.custom.kind === "fred" || s.custom.kind === "ticker") && typeof s.custom.id === "string" && SYMBOL_RE.test(s.custom.id)) {
+    driver = "CUSTOM";
+    const id = s.custom.kind === "ticker" ? s.custom.id.toUpperCase() : s.custom.id;
+    custom = {
+      kind: s.custom.kind, id,
+      label: typeof s.custom.label === "string" && s.custom.label ? s.custom.label.slice(0, 80) : id,
+      freq: s.custom.kind === "ticker" ? "D" : FREQS.includes(s.custom.freq) ? s.custom.freq : "D",
+      unit: s.custom.kind === "ticker" ? "" : typeof s.custom.unit === "string" ? s.custom.unit.slice(0, 12) : "",
+    };
+  } else if (s?.driver && s.driver !== "CUSTOM" && (DRIVERS as Record<string, DriverDef>)[s.driver]) driver = s.driver;
+  const d = driverOf({ driver, custom });
   const num = (v: unknown, f: number) => (typeof v === "number" && Number.isFinite(v) ? v : f);
   const mode: RegimeMode = s?.mode === "level" || s?.mode === "percentile" || s?.mode === "direction" ? s.mode : "direction";
-  const transform: Transform = DRIVERS[driver].index
+  const transform: Transform = d.index
     ? (s?.transform === "yoy" || s?.transform === "ann3m" || s?.transform === "ann6m" ? s.transform : "yoy")
     : "level";
-  return {
+  const out: RegimeSpec = {
     driver, transform, mode,
-    lookbackDays: Math.max(5, Math.min(730, Math.round(num(s?.lookbackDays, d.lookbackDays)))),
-    band: Math.max(0, num(s?.band, d.band)),
-    hi: num(s?.hi, d.hi),
-    lo: num(s?.lo, d.lo),
+    lookbackDays: Math.max(5, Math.min(730, Math.round(num(s?.lookbackDays, d.def.lookbackDays)))),
+    band: Math.max(0, num(s?.band, d.def.band)),
+    hi: num(s?.hi, d.def.hi),
+    lo: num(s?.lo, d.def.lo),
     pctYears: Math.max(0, Math.min(30, Math.round(num(s?.pctYears, 5)))),
     pctHi: Math.max(1, Math.min(99, num(s?.pctHi, 67))),
     pctLo: Math.max(1, Math.min(99, num(s?.pctLo, 33))),
-    confirmDays: Math.max(0, Math.min(120, Math.round(num(s?.confirmDays, d.confirmDays)))),
+    confirmDays: Math.max(0, Math.min(120, Math.round(num(s?.confirmDays, defaultConfirm({ driver, custom }))))),
   };
+  if (custom) out.custom = custom;
+  return out;
+}
+
+/** A short name for a spec ("10Y Treasury yield · direction 91d ±25bp"). */
+export function specLabel(spec: RegimeSpec): string {
+  const d = driverOf(spec);
+  const u = d.changeUnit === "%chg" ? "%" : d.changeUnit;
+  if (spec.mode === "direction") return `${d.label} · ${spec.lookbackDays}d change ±${spec.band}${u}`;
+  if (spec.mode === "level") return `${d.label} · level ${spec.lo}/${spec.hi}${d.unit}`;
+  return `${d.label} · vs ${spec.pctYears || "all"}y history ${spec.pctLo}/${spec.pctHi}`;
 }
 
 // ─── Known-when series ────────────────────────────────────────────────────────
@@ -148,9 +220,12 @@ function releaseDate(obs: string, releases: string[] | undefined): string {
   return addDays(obs, 45);
 }
 
-/** The driver's values after the transform, each dated by when it became public. */
+const LAG: Record<Freq, number> = { D: 1, W: 7, M: 45, Q: 100 };
+
+/** The driver's values after the transform, each dated by when it became public.
+ *  `raw` is keyed by FRED id (built-ins) or by `custom.id` (custom drivers). */
 export function buildKnown(spec: RegimeSpec, raw: Record<string, RawPoint[]>, releases: Record<string, string[]> = {}): KnownPoint[] {
-  const d = DRIVERS[spec.driver];
+  const d = driverOf(spec);
   let pts: RawPoint[];
   if (d.fred.length === 2) {
     const b = new Map((raw[d.fred[1]] ?? []).map((p) => [p.time, p.value]));
@@ -171,7 +246,7 @@ export function buildKnown(spec: RegimeSpec, raw: Record<string, RawPoint[]>, re
   const out = pts.map((p) => ({
     time: p.time,
     value: p.value,
-    at: d.freq === "M" ? releaseDate(p.time, d.release ? sorted : undefined) : addDays(p.time, d.freq === "W" ? 7 : 1),
+    at: d.freq === "M" && d.release ? releaseDate(p.time, sorted) : d.freq === "M" ? releaseDate(p.time, undefined) : addDays(p.time, LAG[d.freq]),
   }));
   return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.time < b.time ? -1 : 1));
 }
@@ -181,19 +256,24 @@ export function buildKnown(spec: RegimeSpec, raw: Record<string, RawPoint[]>, re
 export interface Timeline {
   /** First calendar day. */
   start: string;
-  /** State per calendar day from `start`: 0, 1, 2, or −1 (no reading). */
+  /** State per calendar day from `start`; −1 = no reading. Single regime: 0–2.
+   *  Crossed: first × 3 + second (0–8). */
   state: Int8Array;
-  /** Known driver value per day (NaN when none). */
+  /** Known driver value per day (NaN when none) — the first driver when crossed. */
   x: Float64Array;
-  /** What the state was judged on: change (bp / pp), level, or percentile. */
+  /** What the state was judged on: change, level, or percentile (first driver when crossed). */
   metric: Float64Array;
-  names: [string, string, string];
-  /** States that can occur (2 when the third is switched off). */
-  nStates: 2 | 3;
+  names: string[];
+  /** Highest state index + 1 (3 single, 9 crossed). */
+  nStates: number;
+  /** States that can occur at all (two-state regimes leave index 2 unused). */
+  valid: number[];
+  /** Crossed: the two regimes' own names and state counts. */
+  cross?: { names1: string[]; names2: string[]; n1: number; n2: number };
 }
 
 export function stateNames(spec: RegimeSpec): { names: [string, string, string]; nStates: 2 | 3 } {
-  const d = DRIVERS[spec.driver];
+  const d = driverOf(spec);
   const f = (v: number) => `${+v.toFixed(2)}${d.unit}`;
   if (spec.mode === "direction") return { names: d.dirNames, nStates: 3 };
   if (spec.mode === "level") {
@@ -205,13 +285,14 @@ export function stateNames(spec: RegimeSpec): { names: [string, string, string];
 }
 
 /** Days a reading stays usable before it counts as missing. */
-const STALE_DAYS = { D: 10, W: 21, M: 80 } as const;
+const STALE_DAYS: Record<Freq, number> = { D: 10, W: 21, M: 80, Q: 200 };
 
 export function regimeTimeline(known: KnownPoint[], spec: RegimeSpec, end: string): Timeline {
   const { names, nStates } = stateNames(spec);
-  const empty: Timeline = { start: end, state: new Int8Array(0), x: new Float64Array(0), metric: new Float64Array(0), names, nStates };
+  const valid = nStates === 3 ? [0, 1, 2] : [0, 1];
+  const empty: Timeline = { start: end, state: new Int8Array(0), x: new Float64Array(0), metric: new Float64Array(0), names, nStates: 3, valid };
   if (!known.length) return empty;
-  const d = DRIVERS[spec.driver];
+  const d = driverOf(spec);
   const start = known[0].at;
   const n = Math.floor((toMs(end) - toMs(start)) / DAY) + 1;
   if (n <= 0) return empty;
@@ -225,10 +306,10 @@ export function regimeTimeline(known: KnownPoint[], spec: RegimeSpec, end: strin
     if (k >= 0 && t - toMs(known[k].at) <= stale) x[i] = known[k].value;
   }
   const metric = new Float64Array(n).fill(NaN);
-  const scale = d.changeUnit === "bp" ? 100 : 1;
   if (spec.mode === "direction") {
     const L = spec.lookbackDays;
-    for (let i = L; i < n; i++) metric[i] = (x[i] - x[i - L]) * scale;
+    if (d.changeUnit === "%chg") { for (let i = L; i < n; i++) if (x[i - L] > 0) metric[i] = (x[i] / x[i - L] - 1) * 100; }
+    else for (let i = L; i < n; i++) metric[i] = (x[i] - x[i - L]) * d.changeScale;
   } else if (spec.mode === "level") {
     metric.set(x);
   } else {
@@ -267,7 +348,27 @@ export function regimeTimeline(known: KnownPoint[], spec: RegimeSpec, end: strin
     } else { cand = cur; run = 0; }
     state[i] = cur;
   }
-  return { start, state, x, metric, names, nStates };
+  return { start, state, x, metric, names, nStates: 3, valid };
+}
+
+/** Two regimes crossed (R2): state = first × 3 + second on the days both have a reading. */
+export function crossTimeline(a: Timeline, b: Timeline): Timeline {
+  const sa = toMs(a.start), sb = toMs(b.start);
+  const start = Math.max(sa, sb);
+  const endMs = Math.min(sa + (a.state.length - 1) * DAY, sb + (b.state.length - 1) * DAY);
+  const n = a.state.length && b.state.length ? Math.max(0, Math.round((endMs - start) / DAY) + 1) : 0;
+  const state = new Int8Array(n).fill(-1), x = new Float64Array(n).fill(NaN), metric = new Float64Array(n).fill(NaN);
+  const oa = Math.round((start - sa) / DAY), ob = Math.round((start - sb) / DAY);
+  for (let i = 0; i < n; i++) {
+    const p = a.state[i + oa], q = b.state[i + ob];
+    if (p >= 0 && q >= 0) state[i] = p * 3 + q;
+    x[i] = a.x[i + oa];
+    metric[i] = a.metric[i + oa];
+  }
+  const names: string[] = [];
+  for (let k = 0; k < 9; k++) names.push(`${a.names[(k / 3) | 0]} · ${b.names[k % 3]}`);
+  const valid = a.valid.flatMap((p) => b.valid.map((q) => p * 3 + q));
+  return { start: toIso(start), state, x, metric, names, nStates: 9, valid, cross: { names1: a.names, names2: b.names, n1: a.valid.length, n2: b.valid.length } };
 }
 
 /** The state on each date (from the timeline's calendar), −1 outside it. */
@@ -303,8 +404,9 @@ export function timelineSummary(tl: Timeline) {
   const sp = spells(tl);
   const last = sp[sp.length - 1];
   const total = sp.reduce((a, s) => a + s.days, 0);
-  const share = [0, 1, 2].map((s) => (total ? sp.filter((p) => p.state === s).reduce((a, p) => a + p.days, 0) / total : 0));
-  const episodes = [0, 1, 2].map((s) => sp.filter((p) => p.state === s).length);
+  const idx = Array.from({ length: tl.nStates }, (_, s) => s);
+  const share = idx.map((s) => (total ? sp.filter((p) => p.state === s).reduce((a, p) => a + p.days, 0) / total : 0));
+  const episodes = idx.map((s) => sp.filter((p) => p.state === s).length);
   const lastIdx = tl.state.length - 1;
   const onLastDay = lastIdx >= 0 && tl.state[lastIdx] >= 0;
   return {
@@ -317,7 +419,7 @@ export function timelineSummary(tl: Timeline) {
   };
 }
 
-// ─── Returns by state ─────────────────────────────────────────────────────────
+// ─── Returns while in a state (R1) ───────────────────────────────────────────
 
 export interface StateStats {
   /** Return days credited to the state. */
@@ -360,10 +462,10 @@ function median(a: number[]): number | null {
 
 /** Per-state stats. `ret[i]` = return close i−1 → i (NaN if missing); `st[i]` =
  *  state at close i−1, i.e. the state that return is credited to. */
-function statsFor(ret: Float64Array, st: Int8Array, compound: boolean): StateStats[] {
+function statsFor(ret: Float64Array, st: Int8Array, compound: boolean, nStates: number): StateStats[] {
   const n = ret.length;
   const out: StateStats[] = [];
-  for (let s = 0; s < 3; s++) {
+  for (let s = 0; s < nStates; s++) {
     let days = 0, sumLog = 0, sum = 0, episodes = 0;
     const blocks: number[] = [];
     let blkAcc = compound ? 1 : 0, blkN = 0, prev = -2;
@@ -403,7 +505,7 @@ export function shiftLuck(ret: Float64Array, st: Int8Array, shifts = 100): numbe
       const s = st[(i + sh) % n];
       if (s === 0) { s0 += r; n0++; } else if (s === 1) { s1 += r; n1++; }
     }
-    return n0 >= MIN_DAYS && n1 >= MIN_DAYS ? s0 / n0 - s1 / n1 : null;
+    return n0 >= 21 && n1 >= 21 ? s0 / n0 - s1 / n1 : null;
   };
   const real = gap(0);
   if (real === null) return null;
@@ -435,15 +537,18 @@ export function statesForReturns(labelsAtClose: Int8Array): Int8Array {
   return out;
 }
 
-export function regimeStats(ret: Float64Array, st: Int8Array, excess: Float64Array | null, opts: { shifts?: number; luck?: boolean } = {}): RegimeStats {
-  const abs = statsFor(ret, st, true);
-  const rel = excess ? statsFor(excess, st, false) : null;
+export function regimeStats(ret: Float64Array, st: Int8Array, excess: Float64Array | null, opts: { shifts?: number; luck?: boolean; nStates?: number } = {}): RegimeStats {
+  const nStates = opts.nStates ?? 3;
+  const abs = statsFor(ret, st, true, nStates);
+  const rel = excess ? statsFor(excess, st, false, nStates) : null;
   const diff = (a: StateStats[] | null) => (a && a[0].ann !== null && a[1].ann !== null ? a[0].ann - a[1].ann : null);
-  const doLuck = opts.luck !== false;
+  // Luck and spread compare the first two states: meaningful for a single regime only.
+  const single = nStates <= 3;
+  const doLuck = opts.luck !== false && single;
   return {
     abs, rel,
-    spread: diff(abs),
-    spreadRel: diff(rel),
+    spread: single ? diff(abs) : null,
+    spreadRel: single ? diff(rel) : null,
     luck: doLuck ? shiftLuck(ret, st, opts.shifts ?? 100) : null,
     luckRel: doLuck && excess ? shiftLuck(excess, st, opts.shifts ?? 100) : null,
   };
@@ -475,7 +580,7 @@ export function peerExcess(rets: Float64Array[], groups: (string | null)[]): (Fl
 /** Flat row fields: s0Ann, s0Avg, s0Med, s0Win, s0Days, s0Ep, s0Blocks, s0AnnRel, … spread, spreadRel, luck, luckRel. */
 export function flattenStats(st: RegimeStats): Record<string, number | null> {
   const o: Record<string, number | null> = { spread: st.spread, spreadRel: st.spreadRel, luck: st.luck, luckRel: st.luckRel };
-  for (let s = 0; s < 3; s++) {
+  for (let s = 0; s < st.abs.length; s++) {
     const a = st.abs[s], r = st.rel?.[s];
     o[`s${s}Ann`] = a.ann; o[`s${s}Avg`] = a.avgBlock; o[`s${s}Med`] = a.medBlock; o[`s${s}Win`] = a.winBlock;
     o[`s${s}Days`] = a.days; o[`s${s}Ep`] = a.episodes; o[`s${s}Blocks`] = a.blocks;
@@ -484,10 +589,112 @@ export function flattenStats(st: RegimeStats): Record<string, number | null> {
   return o;
 }
 
-/** One name's stats for a spec: dates + closes on any calendar. */
+/** One name's stats for a timeline: dates + closes on any calendar. */
 export function seriesRegimeStats(dates: string[], closes: ArrayLike<number>, tl: Timeline, excess: Float64Array | null = null, opts: { shifts?: number; luck?: boolean } = {}): RegimeStats {
   const st = statesForReturns(labelDates(dates, tl));
-  return regimeStats(dailyReturns(closes), st, excess, opts);
+  return regimeStats(dailyReturns(closes), st, excess, { ...opts, nStates: tl.nStates });
+}
+
+// ─── Returns after a state starts (R3) ───────────────────────────────────────
+
+/** Forward horizons in trading days: 1W, 1M, 3M, 6M. */
+export const AFTER_H = [5, 21, 63, 126] as const;
+export const AFTER_LABEL: Record<number, string> = { 5: "1W", 21: "1M", 63: "3M", 126: "6M" };
+
+export interface AfterCell {
+  /** Finished starts (the horizon fits inside the data). */
+  n: number;
+  avg: number | null;
+  med: number | null;
+  win: number | null;
+  /** avg minus the average forward return from ANY day (same horizon, same basis). */
+  edge: number | null;
+}
+export interface AfterStats {
+  /** Every start of the state inside the series, finished or not. */
+  starts: number[];
+  abs: AfterCell[][];
+  rel: AfterCell[][] | null;
+}
+
+/** Indices where the state starts: the first close in it, after a close in a known, different state. */
+export function stateStarts(lab: Int8Array, s: number): number[] {
+  const out: number[] = [];
+  for (let i = 1; i < lab.length; i++) if (lab[i] === s && lab[i - 1] !== s && lab[i - 1] >= 0) out.push(i);
+  return out;
+}
+
+const fwdAbs = (c: ArrayLike<number>, i: number, h: number) => (i + h < c.length && c[i] > 0 && c[i + h] > 0 ? (c[i + h] / c[i] - 1) * 100 : NaN);
+function fwdRel(ex: Float64Array, i: number, h: number): number {
+  if (i + h >= ex.length) return NaN;
+  let s = 0, k = 0;
+  for (let j = i + 1; j <= i + h; j++) if (Number.isFinite(ex[j])) { s += ex[j]; k++; }
+  return k >= 0.8 * h ? s * 100 : NaN;
+}
+
+function afterCells(fwd: (i: number, h: number) => number, n: number, starts: number[][]): AfterCell[][] {
+  const baseAvg = AFTER_H.map((h) => { let s = 0, k = 0; for (let i = 0; i < n; i++) { const v = fwd(i, h); if (Number.isFinite(v)) { s += v; k++; } } return k ? s / k : null; });
+  return starts.map((idx) => AFTER_H.map((h, hi) => {
+    const v = idx.map((i) => fwd(i, h)).filter(Number.isFinite);
+    const avg = v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+    return { n: v.length, avg, med: median(v), win: v.length ? (v.filter((x) => x > 0).length / v.length) * 100 : null, edge: avg !== null && baseAvg[hi] !== null ? avg - baseAvg[hi]! : null };
+  }));
+}
+
+/** Forward returns from each start of each state. `lab` = state at each close;
+ *  `excess[i]` = daily excess return close i−1 → i. */
+export function afterStats(closes: ArrayLike<number>, lab: Int8Array, excess: Float64Array | null, nStates: number): AfterStats {
+  const starts = Array.from({ length: nStates }, (_, s) => stateStarts(lab, s));
+  return {
+    starts: starts.map((x) => x.length),
+    abs: afterCells((i, h) => fwdAbs(closes, i, h), closes.length, starts),
+    rel: excess ? afterCells((i, h) => fwdRel(excess, i, h), excess.length, starts) : null,
+  };
+}
+
+export function seriesAfterStats(dates: string[], closes: ArrayLike<number>, tl: Timeline, excess: Float64Array | null = null): AfterStats {
+  return afterStats(closes, labelDates(dates, tl), excess, tl.nStates);
+}
+
+/** Flat fields: a{s}h{H}Avg / Med / Win / N / Edge (+ Rel), a{s}Starts; asp{H} / asp{H}Rel = state 0 − state 1 average. */
+export function flattenAfter(a: AfterStats, single = true): Record<string, number | null> {
+  const o: Record<string, number | null> = {};
+  a.starts.forEach((n, s) => {
+    o[`a${s}Starts`] = n;
+    AFTER_H.forEach((h, hi) => {
+      const c = a.abs[s][hi], r = a.rel?.[s][hi];
+      o[`a${s}h${h}Avg`] = c.avg; o[`a${s}h${h}Med`] = c.med; o[`a${s}h${h}Win`] = c.win; o[`a${s}h${h}N`] = c.n; o[`a${s}h${h}Edge`] = c.edge;
+      o[`a${s}h${h}AvgRel`] = r?.avg ?? null; o[`a${s}h${h}MedRel`] = r?.med ?? null; o[`a${s}h${h}WinRel`] = r?.win ?? null; o[`a${s}h${h}EdgeRel`] = r?.edge ?? null;
+    });
+  });
+  AFTER_H.forEach((h, hi) => {
+    const d = (x: AfterCell[][] | null) => (single && x && x[0][hi].avg !== null && x[1][hi].avg !== null ? x[0][hi].avg! - x[1][hi].avg! : null);
+    o[`asp${h}`] = d(a.abs); o[`asp${h}Rel`] = d(a.rel);
+  });
+  return o;
+}
+
+/** Each start of a state as a path from `pre` closes before to `post` after, rebased
+ *  at the start close (%). The mean uses finished starts only. Shape = PathPanel's PathSet. */
+export function episodePaths(dates: string[], closes: ArrayLike<number>, lab: Int8Array, s: number, title: string, pre = 21, post = 126) {
+  const idx = stateStarts(lab, s);
+  const last = closes.length - 1;
+  const instances = idx.map((i) => {
+    const pts: number[] = [];
+    for (let k = -pre; k <= post; k++) {
+      const j = i + k;
+      pts.push(j >= 0 && j <= last && closes[i] > 0 && closes[j] > 0 ? (closes[j] / closes[i] - 1) * 100 : NaN);
+    }
+    const live = i + post > last;
+    let fin = NaN;
+    for (let k = pts.length - 1; k >= 0; k--) if (Number.isFinite(pts[k])) { fin = pts[k]; break; }
+    return { label: dates[i], points: pts, final: fin, live };
+  });
+  const done = instances.filter((x) => !x.live);
+  const mean: number[] = [];
+  for (let k = 0; k <= pre + post; k++) { let sm = 0, n = 0; for (const x of done) { const v = x.points[k]; if (Number.isFinite(v)) { sm += v; n++; } } mean.push(n ? sm / n : NaN); }
+  const xLabels = Array.from({ length: pre + post + 1 }, (_, k) => { const d = k - pre; return `${d >= 0 ? "+" : ""}${d}d`; });
+  return { title, xLabels, zeroIndex: pre, instances, mean };
 }
 
 // ─── Sensitivity grid ─────────────────────────────────────────────────────────
@@ -503,10 +710,10 @@ const round = (v: number, d = 3) => +v.toFixed(d);
 
 /** The two parameters the grid varies, around the current spec. */
 export function sensitivityAxes(spec: RegimeSpec): SensAxes {
-  const d = DRIVERS[spec.driver];
+  const d = driverOf(spec);
   if (spec.mode === "direction") {
     const b = spec.band > 0 ? spec.band : d.def.band;
-    const u = d.changeUnit;
+    const u = d.changeUnit === "%chg" ? "%" : d.changeUnit;
     return {
       rowLabel: "Change measured over", colLabel: `Flat band (± ${u})`,
       rows: [30, 61, 91, 182, 365].map((v) => ({ label: v === 30 ? "1M" : v === 61 ? "2M" : v === 91 ? "3M" : v === 182 ? "6M" : "12M", patch: { lookbackDays: v } })),
@@ -514,7 +721,7 @@ export function sensitivityAxes(spec: RegimeSpec): SensAxes {
     };
   }
   if (spec.mode === "level") {
-    const st = d.levelStep;
+    const st = spec.driver === "CUSTOM" ? Math.max(0.01, round(Math.abs(spec.hi || spec.lo || 1) * 0.1, 2)) : d.levelStep;
     return {
       rowLabel: `Upper line (${d.unit})`, colLabel: `Lower line (${d.unit})`,
       rows: [-2, -1, 0, 1, 2].map((k) => ({ label: `${round(spec.hi + k * st, 2)}`, patch: { hi: round(spec.hi + k * st, 4) } })),
