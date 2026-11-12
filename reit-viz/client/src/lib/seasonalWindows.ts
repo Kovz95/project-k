@@ -84,7 +84,18 @@ export const SEASONAL_WINDOW_COLUMNS: FilterColumn<SeasonalWindow>[] = [
   { key: "win", type: "num", label: "Win %", get: (w) => w.winRate },
   { key: "n", type: "num", label: "N", get: (w) => w.years },
   { key: "t", type: "num", label: "t-stat", get: (w) => w.tStat },
+  { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the pattern's way (live windows)", get: (w) => courseSharePct(w) },
+  { key: "rest", type: "num", label: "Rest of window avg % (past years in the same spot, live windows)", get: (w) => w.course?.restMean ?? null },
 ];
+
+/** Live windows: % of comparable past years (against or on track by the same day, like this
+ *  year) that finished the pattern's way; null when not live / no comparable years. */
+export function courseSharePct(w: Pick<SeasonalWindow, "course">): number | null {
+  const c = w.course;
+  if (!c) return null;
+  const n = c.against ? c.nAgainst : c.nOnTrack;
+  return n ? ((c.against ? c.recovered : c.held) / n) * 100 : null;
+}
 
 /** Raw value of a window column (sorting). */
 export function seasonalStat(w: SeasonalWindow, key: string): number | string | null {
@@ -96,6 +107,8 @@ export function seasonalStat(w: SeasonalWindow, key: string): number | string | 
     case "t": return w.tStat;
     case "days": return w.calendarDays ?? null;
     case "window": return w.startMMDD;
+    case "course": return courseSharePct(w);
+    case "rest": return w.course?.restMean ?? null;
     default: return null;
   }
 }

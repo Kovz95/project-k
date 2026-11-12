@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
-import { CourseBadge } from "@/components/CourseBadge";
+import { CourseBadge, CourseRest } from "@/components/CourseBadge";
 import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import type { ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -270,7 +270,7 @@ export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }:
 
 // ─── Windows table (one per side) ─────────────────────────────────────────────
 
-type SortKey = "rank" | "ticker" | "name" | "yrs" | "window" | "days" | "avg" | "med" | "win" | "n" | "t";
+type SortKey = "rank" | "ticker" | "name" | "yrs" | "window" | "days" | "avg" | "med" | "win" | "n" | "t" | "course" | "rest";
 
 function HeatCell({ value }: { value: number | null | undefined }) {
   if (value == null) return <span className="text-muted-foreground">-</span>;
@@ -472,7 +472,6 @@ export function WindowsSection({
             {w.current.ret == null ? "live" : `${w.current.ret >= 0 ? "+" : ""}${w.current.ret.toFixed(1)}%`}
             {liveTrack(w, bull) === "against" && <span className="ml-0.5 px-1 rounded bg-yellow-400/25 text-yellow-300 font-semibold" data-testid="seasonal-live-against">against</span>}
             {liveTrack(w, bull) === "with" && <span className="ml-0.5 text-emerald-400">✓</span>}
-            {w.course && <span className="ml-1"><CourseBadge course={w.course} bull={bull} compact testId="seasonal-live-course" /></span>}
           </span>
         )}
         {row && <PeriodChartsButton symbol={symOf(row)} label={`${row.ticker} · ${w.startLabel} → ${w.endLabel} (${bull ? "bullish" : "bearish"})`} source="Event Lab · Seasonal Patterns" bullish={bull} load={() => loadPaths(row, w)} className="ml-1.5" testId={`seasonal-period-${side}-${row.ticker}`} />}
@@ -484,6 +483,12 @@ export function WindowsSection({
       <td className="px-1.5 py-1 text-right"><WinCell value={w.winRate} /></td>
       <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.years}</td>
       <td className={`px-1.5 py-1 text-right font-mono text-xs tabular-nums ${Math.abs(w.tStat) >= 3 ? "text-foreground font-semibold" : "text-muted-foreground"}`}>{w.tStat.toFixed(2)}</td>
+      <td className="px-1.5 py-1 text-right text-xs whitespace-nowrap" data-testid={row ? `seasonal-${side}-course-${row.ticker}` : undefined}>
+        {w.course ? <CourseBadge course={w.course} bull={bull} compact testId="seasonal-live-course" /> : <span className="text-muted-foreground/50">—</span>}
+      </td>
+      <td className="px-1.5 py-1 text-right text-xs" data-testid={row ? `seasonal-${side}-rest-${row.ticker}` : undefined}>
+        {w.course ? <CourseRest course={w.course} bull={bull} /> : <span className="text-muted-foreground/50">—</span>}
+      </td>
     </>
   );
   // In-window path panel: one open window per table.
@@ -494,7 +499,7 @@ export function WindowsSection({
     const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
     return (
       <tr className="border-b border-border/40">
-        <td colSpan={11} className="p-0">
+        <td colSpan={13} className="p-0">
           <SeasonalPathPanel
             ticker={row.ticker}
             name={row.name}
@@ -585,6 +590,8 @@ export function WindowsSection({
                 {th("win", "Win%", "right", wf("win"), winTitle)}
                 {th("n", "N", "right", wf("n"), "Years the window was measured")}
                 {th("t", "t-stat", "right", wf("t"), "Average ÷ standard error; |t| ≥ 2 is the usual bar, higher with many windows tested")}
+                {th("course", "Course", "right", wf("course"), "Live windows: of the past years that were on the same side as this year by the same day, how many finished the pattern's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail.")}
+                {th("rest", "Rest", "right", wf("rest"), "Live windows: average return over the rest of the window for those past years")}
               </tr>
             </thead>
             <tbody>
@@ -644,11 +651,11 @@ export function WindowsSection({
                     );
                   })}
               {layout === "flat" && flatItems.length > FLAT_RENDER_CAP && (
-                <tr><td colSpan={10} className="text-center py-2 text-[11px] text-muted-foreground">Showing the first {FLAT_RENDER_CAP.toLocaleString()} of {flatItems.length.toLocaleString()} windows — narrow with the filters.</td></tr>
+                <tr><td colSpan={12} className="text-center py-2 text-[11px] text-muted-foreground">Showing the first {FLAT_RENDER_CAP.toLocaleString()} of {flatItems.length.toLocaleString()} windows — narrow with the filters.</td></tr>
               )}
               {withWindows.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="text-center py-6 text-[11px] text-muted-foreground">
+                  <td colSpan={12} className="text-center py-6 text-[11px] text-muted-foreground">
                     {pool.length === 0
                       ? `No ${bull ? "bullish" : "bearish"} windows with at least the minimum years of data.`
                       : `No ${bull ? "bullish" : "bearish"} window passes the filters${minAbsT > 0 ? ` and |t| ≥ ${minAbsT}` : ""} (searched the ${poolSize} strongest per name).`}
