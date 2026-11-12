@@ -9,6 +9,7 @@
 //              next N days), each with the conditional history at the primary
 //              horizon and a Follow / Fade / Noise verdict; nightly alert.
 import { EarningsMomentumPanel } from "@/components/EarningsMomentumPanel";
+import { PairEarningsPanel } from "@/components/PairEarningsPanel";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
@@ -220,6 +221,10 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   const pairMode = earnPairs.length > 0;
   // The group control lives on the Screen view, so a hand-off must land there.
   useEffect(() => { if (group.source === "global") setView("screen"); }, [group.source]);
+  const pairSetAB = useMemo<Array<[string, string]>>(() => {
+    const legSet = new Set(pairSet.legs);
+    return earnPairs.map((p) => splitPairKey(p, legSet)).filter((ab): ab is [string, string] => !!ab).map((ab) => [ab[0], ab[1]]);
+  }, [earnPairs, pairSet.legs]);
   const subjects = useMemo<Array<LoadSubject & { name?: string; subsector?: string }>>(() => {
     if (!pairMode) return scoped as any[];
     const legSet = new Set(pairSet.legs);
@@ -800,6 +805,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
             </table>
           </div>
           {!pairMode && <EarningsMomentumPanel tickers={scoped.map((t) => t.ticker)} surprise={surpriseCfgOf(settings)} surpriseLabel={surpriseLabel(surpriseCfgOf(settings))} />}
+          <PairEarningsPanel scope={scoped as any[]} pairSet={pairSetAB} surprise={surpriseCfgOf(settings)} surpriseLabel={surpriseLabel(surpriseCfgOf(settings))} />
         </>
       )}
     </div>
