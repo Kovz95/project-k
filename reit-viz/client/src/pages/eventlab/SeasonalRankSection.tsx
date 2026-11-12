@@ -275,7 +275,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
     const total = picks[side].length;
     const bull = side === "bull";
     return (
-      <div className="min-w-0" data-testid={`srk-w-${side}`}>
+      <div className="min-w-0 overflow-x-auto" data-testid={`srk-w-${side}`}>
         <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span></div>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground border-b border-border"><tr>
@@ -348,7 +348,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
       </div>
       <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at IC t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
       <ColumnFilterBar cf={cf} shown={shownBy.bull.length + shownBy.bear.length} total={picks.bull.length + picks.bear.length} className="px-3 py-1 border-b border-border bg-card/30" />
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-3">
+      <div className="grid grid-cols-1 min-[1680px]:grid-cols-2 gap-x-3">
         {table("bull")}
         {table("bear")}
       </div>
