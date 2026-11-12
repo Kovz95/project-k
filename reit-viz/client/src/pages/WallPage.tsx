@@ -36,6 +36,8 @@ import WallInfoPopover, { wallSourceLabel } from "@/components/wall/WallInfoPopo
 import { wallScanHitKey, type WallScanHit } from "@/lib/wallScan";
 import { usePatternSettings, setPatternSettings, notifyPatternsSettingsChanged } from "@/lib/patternSettings";
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
+import { useRegimeBands } from "@/lib/regimeShading";
+import { REGIME_PRESETS } from "@shared/macroRegimes";
 import {
   useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   effectiveTileTemplate, setTileOverride, wallPairOpt, applyTileEdit, clearTileEdits, wallTilesDiffer,
@@ -279,6 +281,19 @@ export default function WallPage() {
   // Single-pane edits become that ticker's override; "apply to all" becomes
   // the wall's template.indicators (and clears per-tile indicator overrides).
   const [showIndicators, setShowIndicators] = useState(false);
+  // Macro regime shading on every tile (docs/macro-regimes-plan.md R5), remembered per
+  // wall; the wall's other windows follow through the storage event.
+  const regimeKey = `reit-viz:wall:${wallId}:regime-shading`;
+  const readRegime = () => { try { return localStorage.getItem(regimeKey) ?? ""; } catch { return ""; } };
+  const [regimeShade, setRegimeShadeState] = useState<string>(readRegime);
+  const setRegimeShade = (v: string) => { setRegimeShadeState(v); try { localStorage.setItem(regimeKey, v); } catch { /* storage blocked */ } };
+  useEffect(() => {
+    setRegimeShadeState(readRegime());
+    const onStorage = (e: StorageEvent) => { if (e.key === regimeKey) setRegimeShadeState(e.newValue ?? ""); };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [regimeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const regimeShading = useRegimeBands(regimeShade || null);
   const [indicatorPaneId, setIndicatorPaneId] = useState<number | null>(null);
   const panelPanes: PanelPane<number>[] = useMemo(
     () => pageTickers.map((tk, i) => ({ id: i + 1, label: tk ?? `slot ${i + 1}`, ticker: tk ?? undefined })).filter((p) => !!p.ticker),
@@ -900,6 +915,16 @@ export default function WallPage() {
         <button className={`px-1 hover:text-foreground ${showIndicators ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowIndicators((s) => !s)} title="Indicators (wall default or per tile)" data-testid="wall-indicators-btn">
           <TrendingUp className="w-3 h-3" />
         </button>
+        <select
+          value={regimeShade}
+          onChange={(e) => setRegimeShade(e.target.value)}
+          className={`h-5 max-w-[110px] rounded border px-0.5 text-[10px] bg-background ${regimeShade ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
+          title={regimeShading ? `Regime shading: ${regimeShading.label} — amber = ${regimeShading.names[0]}, blue = ${regimeShading.names[1]} (state known at the time; Performance › Regimes)` : "Shade every tile by a macro regime (10Y up/down, CPI, Fed, curve, credit…)"}
+          data-testid="wall-regime-shading"
+        >
+          <option value="">Regime: off</option>
+          {REGIME_PRESETS.map((pr) => <option key={pr.key} value={pr.key}>{pr.label}</option>)}
+        </select>
         {/* As-of replay (docs/wall-sync-plan.md W3): an explicit menu, a picking
             banner with Cancel, and a "Replaying as of … · Go live" bar below. */}
         <span className="relative inline-flex">
@@ -1136,6 +1161,7 @@ export default function WallPage() {
                   minBarSpacing={TILE_MIN_BAR_SPACING}
                   activeTool={anchorPick !== "off" ? "fractal-anchor" : "none"}
                   onFractalAnchorPick={(date) => handleAnchorPick(paneId, date)}
+                  regimeBands={regimeShading?.bands ?? null}
                   drawColor="#f59e0b"
                   onChartReady={onChartReady}
                   onChartDestroyed={onChartDestroyed}

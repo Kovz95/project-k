@@ -15,6 +15,8 @@ import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { onWall, postWall } from "@/lib/wallChannel";
+import { useRegimeBands, type RegimeBand } from "@/lib/regimeShading";
+import { REGIME_PRESETS } from "@shared/macroRegimes";
 import { formatMetricDisplay, getDates, type TimeValue } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
@@ -31,7 +33,7 @@ const LS_LOOKBACK = "reit-viz:wall-overview:lookback";
 const LS_COLS = "reit-viz:wall-overview:cols";
 const MAX_POINTS = 300;
 
-interface Spark { path: string; first: number; last: number; min: number; max: number; n: number }
+interface Spark { path: string; first: number; last: number; min: number; max: number; n: number; times: string[] }
 function buildSpark(series: TimeValue[], bars: number): Spark | null {
   const pts = Number.isFinite(bars) ? series.slice(-bars) : series;
   if (pts.length < 2) return null;
@@ -48,13 +50,42 @@ function buildSpark(series: TimeValue[], bars: number): Spark | null {
     const y = pad + (1 - (v - min) / span) * (H - pad * 2);
     return `${i === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`;
   }).join(" ");
-  return { path: d, first: pts[0].value, last: pts[pts.length - 1].value, min, max, n: pts.length };
+  return { path: d, first: pts[0].value, last: pts[pts.length - 1].value, min, max, n: pts.length, times: pts.map((q) => String(q.time).slice(0, 10)) };
+}
+
+const BAND_FILL = ["rgba(245, 158, 11, 0.16)", "rgba(56, 189, 248, 0.16)"];
+/** Regime bands as x-ranges (0–100) on a thumbnail's own points (flat / middle state left unshaded). */
+function sparkBands(times: string[], bands: RegimeBand[] | null | undefined): { x: number; w: number; state: number; title: string }[] {
+  if (!bands?.length || times.length < 2) return [];
+  const lb = (k: string) => { let lo = 0, hi = times.length; while (lo < hi) { const m = (lo + hi) >> 1; if (times[m] < k) lo = m + 1; else hi = m; } return lo; };
+  const n = times.length - 1;
+  const out: { x: number; w: number; state: number; title: string }[] = [];
+  for (const b of bands) {
+    if (b.state > 1 || b.to < times[0] || b.from > times[n]) continue;
+    const a = lb(b.from), z = Math.min(n, lb(b.to + "~") - 1);
+    if (z < a) continue;
+    const x0 = Math.max(0, ((a - 0.5) / n) * 100), x1 = Math.min(100, ((z + 0.5) / n) * 100);
+    out.push({ x: x0, w: Math.max(0.3, x1 - x0), state: b.state, title: `${b.label}: ${b.from} → ${b.to}` });
+  }
+  return out;
 }
 
 export default function WallOverview() {
   const params = useParams<{ wallId: string }>();
   const wallId = decodeURIComponent(params.wallId ?? "");
   const { walls, ready } = useWalls();
+  // Macro regime shading — same per-wall setting as the wall windows (storage event keeps them in step).
+  const regimeKey = `reit-viz:wall:${wallId}:regime-shading`;
+  const readRegime = () => { try { return localStorage.getItem(regimeKey) ?? ""; } catch { return ""; } };
+  const [regimeShade, setRegimeShadeState] = useState<string>(readRegime);
+  const setRegimeShade = (v: string) => { setRegimeShadeState(v); try { localStorage.setItem(regimeKey, v); } catch { /* storage blocked */ } };
+  useEffect(() => {
+    setRegimeShadeState(readRegime());
+    const onStorage = (e: StorageEvent) => { if (e.key === regimeKey) setRegimeShadeState(e.newValue ?? ""); };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [regimeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const regimeShading = useRegimeBands(regimeShade || null);
   const wall: Wall | undefined = walls.find((w) => w.id === wallId);
   const { tickers, pages, metas } = useWallTickers(wall);
   // Pairs wall: thumbs are "A/B" ratios of the tile metric.
@@ -212,6 +243,16 @@ export default function WallOverview() {
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
           cols
+          <select
+            value={regimeShade}
+            onChange={(e) => setRegimeShade(e.target.value)}
+            className={`h-5 max-w-[110px] rounded border px-0.5 text-[10px] bg-background ${regimeShade ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
+            title={regimeShading ? `Regime shading: ${regimeShading.label} — amber = ${regimeShading.names[0]}, blue = ${regimeShading.names[1]}` : "Shade every thumbnail by a macro regime"}
+            data-testid="wall-overview-regime-shading"
+          >
+            <option value="">Regime: off</option>
+            {REGIME_PRESETS.map((pr) => <option key={pr.key} value={pr.key}>{pr.label}</option>)}
+          </select>
           <select className="h-5 bg-background border border-border rounded px-1 text-[11px]" value={colsPref} onChange={(e) => setColsPref(e.target.value)} data-testid="wall-overview-cols">
             <option value="auto">auto</option>
             {[4, 5, 6, 8, 10, 12, 15].map((c) => <option key={c} value={String(c)}>{c}</option>)}
@@ -246,6 +287,7 @@ export default function WallOverview() {
             hl={hl === tk}
             onHover={hoverTicker}
             onFocusPage={focusPage}
+            regimeBands={regimeShading?.bands ?? null}
           />
         ))}
       </div>
@@ -253,11 +295,13 @@ export default function WallOverview() {
   );
 }
 
-function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, priceOnlyNote, isRatio, onOpen, axis, hl, onHover, onFocusPage }: {
+function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, priceOnlyNote, isRatio, onOpen, axis, hl, onHover, onFocusPage, regimeBands }: {
+  regimeBands?: RegimeBand[] | null;
   priceOnlyNote: string | null; tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; isRatio: boolean; onOpen: (tk: string) => void; axis: string[]; hl: boolean;
   onHover: (tk: string | null) => void; onFocusPage: (p: number) => void;
 }) {
   const spark = useMemo(() => (series ? buildSpark(series, bars) : null), [series, bars]);
+  const bandRects = useMemo(() => (spark ? sparkBands(spark.times, regimeBands) : []), [spark, regimeBands]);
   // Parsed fundamentals: "2Q26" chip after the latest print.
   const fundPeriods = useFundamentalPeriods();
   // Data-tab formatting; loadWallSeries returns display units (×multiplier).
@@ -308,6 +352,7 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
       <div className="flex-1 min-h-0 relative">
         {spark ? (
           <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="absolute inset-0 w-full h-full" data-testid={`wall-thumb-svg-${tk}`}>
+            {bandRects.map((r, i) => <rect key={i} x={r.x} y={0} width={r.w} height={40} fill={BAND_FILL[r.state]}><title>{r.title}</title></rect>)}
             <path d={spark.path} fill="none" stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
           </svg>
         ) : (
