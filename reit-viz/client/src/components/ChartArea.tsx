@@ -132,7 +132,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { foreignModeLabel, DATA_MODE_LABEL } from "@/lib/dataMode";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
-import { useRegimeBands } from "@/lib/regimeShading";
+import { useRegimeBands, type RegimeBand } from "@/lib/regimeShading";
 import { REGIME_PRESETS } from "@shared/macroRegimes";
 
 // Legacy LayoutMode replaced by GridLayout from GridLayoutPicker
@@ -151,7 +151,7 @@ interface ChartAreaProps {
   panes: PaneInfo[];
   /** Temporary research view (a research "Plot on Charts") — shows a banner
    *  with "Restore my layout". null/undefined = normal Charts. */
-  researchView?: { label: string; seriesLabel: string; ticker: string; activatedAt?: number; range?: string; source?: string } | null;
+  researchView?: { label: string; seriesLabel: string; ticker: string; activatedAt?: number; range?: string; source?: string; periods?: RegimeBand[] } | null;
   onExitResearchView?: () => void;
   /** Persist a pane's C/W/M display-frequency chip into pane state. */
   onPaneFreqChange?: (paneId: number, f: "chart" | "weekly" | "monthly") => void;
@@ -3367,7 +3367,7 @@ export default function ChartArea({
                   onChartDestroyed={handleChartDestroyed}
                   onSeriesMapUpdate={handleSeriesMapUpdate}
                   showQuarterShading={showQuarterShading && !isIntraday}
-                  regimeBands={!isIntraday ? regimeShading?.bands ?? null : null}
+                  regimeBands={isIntraday ? null : researchView?.periods?.length ? researchView.periods : regimeShading?.bands ?? null}
                   earningsDates={paneEarningsDates}
                   fyBoundaryLines={paneFyBoundaryLines}
                   exDivDates={paneExDivDates}

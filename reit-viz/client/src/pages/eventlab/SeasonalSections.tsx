@@ -10,12 +10,14 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } f
 import type { SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { Sparkline } from "@/components/perf/Sparkline";
-import { useSeasonalSparks, type BarsByName } from "@/lib/perfPathsData";
+import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { CourseBadge } from "@/components/CourseBadge";
+import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import type { ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
@@ -431,7 +433,7 @@ export function WindowsSection({
     const list = layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems.slice(0, FLAT_RENDER_CAP);
     return list.slice(0, 600).map(({ row, w }) => ({ key: `${row.ticker}|${w.startMMDD}|${w.calendarDays}`, row: row as any, startMMDD: w.startMMDD, days: w.calendarDays ?? 30 }));
   }, [showPaths, layout, tickerGroups, flatItems]);
-  const sparks = useSeasonalSparks(sparkItems, barsByName, showPaths);
+  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths);
   const sparkCell = (row: SeasonalPatternRow, w: SeasonalWindow) => {
     if (!showPaths) return null;
     const v = sparks.get(`${row.ticker}|${w.startMMDD}|${w.calendarDays}`);
@@ -440,13 +442,17 @@ export function WindowsSection({
       <td className="px-1 py-1">
         {v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" />
           : v === null ? <span className="text-[9px] text-muted-foreground">—</span>
-          : <Sparkline values={v} invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.length - 1)) * days)}`} testId={`seasonal-${side}-spark-${row.ticker}`} title="Average path through the window across finished years (ends on Avg)" />}
+          : <Sparkline values={v.mean} overlay={v.live} zoom invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.mean.length - 1)) * days)}`} testId={`seasonal-${side}-spark-${row.ticker}`} />}
       </td>
     );
   };
 
   const liveRow = (w: SeasonalWindow) => { const t = liveTrack(w, bull); return t ? LIVE_ROW_CLASS[t] : null; };
   const liveTitle = (w: SeasonalWindow) => { const t = liveTrack(w, bull); return t ? LIVE_TITLE[t] : null; };
+  const symOf = (row: SeasonalPatternRow) => {
+    const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
+    return plain || (row as any).isPair || row.ticker.includes("/") ? row.ticker : compositeChartSymbol(row as any, basketIdByName)?.sym ?? null;
+  };
   const windowCells = (w: SeasonalWindow, isOpen = false, row?: SeasonalPatternRow) => (
     <>
       <td className="px-1.5 py-1 text-xs whitespace-nowrap">
@@ -466,8 +472,10 @@ export function WindowsSection({
             {w.current.ret == null ? "live" : `${w.current.ret >= 0 ? "+" : ""}${w.current.ret.toFixed(1)}%`}
             {liveTrack(w, bull) === "against" && <span className="ml-0.5 px-1 rounded bg-yellow-400/25 text-yellow-300 font-semibold" data-testid="seasonal-live-against">against</span>}
             {liveTrack(w, bull) === "with" && <span className="ml-0.5 text-emerald-400">✓</span>}
+            {w.course && <span className="ml-1"><CourseBadge course={w.course} bull={bull} compact testId="seasonal-live-course" /></span>}
           </span>
         )}
+        {row && <PeriodChartsButton symbol={symOf(row)} label={`${row.ticker} · ${w.startLabel} → ${w.endLabel} (${bull ? "bullish" : "bearish"})`} source="Event Lab · Seasonal Patterns" bullish={bull} load={() => loadPaths(row, w)} className="ml-1.5" testId={`seasonal-period-${side}-${row.ticker}`} />}
       </td>
       {row && sparkCell(row, w)}
       <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.calendarDays ?? "—"}</td>
@@ -493,6 +501,7 @@ export function WindowsSection({
             window={w}
             direction={bull ? "bullish" : "bearish"}
             load={() => loadPaths(row, w)}
+            chartSymbol={symOf(row)}
             onOpenCharts={plain ? () => navigateToTicker(row.ticker) : undefined}
             onClose={() => setOpenPath(null)}
           />

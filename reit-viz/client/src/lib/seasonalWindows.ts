@@ -3,6 +3,7 @@
 // verbatim out of pages/eventlab/PerfFamily.tsx so the panel and its nightly
 // alert (server/alerts/adapters.ts) run the same code.
 
+import type { SeasonalCourse } from "@shared/seasonalScan";
 import { applyColumnFilterState, type ColumnFilterState, type FilterColumn } from "@/lib/columnFilters";
 
 export interface SeasonalWindow {
@@ -18,6 +19,8 @@ export interface SeasonalWindow {
   medianReturn?: number;
   /** Open on the last data date: this occurrence's return so far (shared/seasonalScan). */
   current?: { start: string; end: string; asOf: string; ret: number | null; daysIn: number };
+  /** Live windows: past years in the same spot and how they finished (shared/seasonalScan courseStats). */
+  course?: SeasonalCourse;
 }
 
 export interface SeasonalPatternRow {

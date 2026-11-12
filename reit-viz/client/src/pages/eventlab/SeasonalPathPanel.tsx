@@ -5,12 +5,13 @@
 // return the tables average); stats from summarizeSeasonalPaths.
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, ExternalLink, X } from "lucide-react";
+import { Loader2, ExternalLink, X, CalendarRange } from "lucide-react";
+import { seasonalBands, openPeriodInCharts, rangeForYears } from "@/lib/periodCharts";
 import {
   Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid,
 } from "recharts";
 import {
-  summarizeSeasonalPaths, seasonalYearStats, isoAddDays,
+  summarizeSeasonalPaths, seasonalYearStats, isoAddDays, courseStats,
   type SeasonalPaths,
 } from "@shared/seasonalScan";
 import type { SeasonalWindow } from "@/lib/seasonalWindows";
@@ -24,7 +25,9 @@ const pct = (v: number | null | undefined, dp = 2) => (v == null || !Number.isFi
 
 const YEAR_COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#2dd4bf", "#facc15", "#fb923c", "#94a3b8", "#4ade80", "#e879f9", "#38bdf8"];
 
-export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose }: {
+export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose, chartSymbol }: {
+  /** Ticker, "A/B" pair or BASKET:<id> for "Period in Charts" (null = not chartable). */
+  chartSymbol?: string | null;
   ticker: string;
   name?: string;
   window: SeasonalWindow;
@@ -38,12 +41,20 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
   const bull = side === "bull";
   const days = w.calendarDays ?? 30;
   const [showYears, setShowYears] = useState(false);
+  // C1: only the past years that stood like this one by today (docs/live-window-course-plan.md).
+  const [showLike, setShowLike] = useState(false);
   const { data, isLoading, error } = useQuery({
     queryKey: ["/seasonal-path", ticker, w.startMMDD, days],
     queryFn: load,
     staleTime: 10 * 60 * 1000,
   });
   const summary = useMemo(() => (data ? summarizeSeasonalPaths(data, side) : null), [data, side]);
+  const course = useMemo(() => (data ? courseStats(data, side) : null), [data, side]);
+  const sgnS = side === "bull" ? 1 : -1;
+  const likeYears = useMemo(() => {
+    if (!data || !course) return [];
+    return data.years.filter((y) => (course.against ? sgnS * y.points[course.day] < 0 : sgnS * y.points[course.day] >= 0));
+  }, [data, course, sgnS]);
   const chartRows = useMemo(() => {
     if (!data || !summary) return [];
     const recent = data.years.slice(-10);
@@ -58,9 +69,13 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
         cur: data.current && d < data.current.points.length ? data.current.points[d] : null,
       };
       if (showYears) for (const y of recent) r[`y${y.year}`] = y.points[d];
+      if (showLike && likeYears.length) {
+        for (const y of likeYears) r[`l${y.year}`] = y.points[d];
+        r.likeMean = likeYears.reduce((a, y) => a + y.points[d], 0) / likeYears.length;
+      }
       return r;
     });
-  }, [data, summary, days, showYears]);
+  }, [data, summary, days, showYears, showLike, likeYears]);
 
   const accent = bull ? "#34d399" : "#f87171";
   const yearRows = useMemo(
@@ -80,10 +95,24 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
         {data && <span className="text-[10px] text-muted-foreground">· {data.years.length} finished years</span>}
         {cur && <span className="text-[10px] text-amber-400">· this year day {cur.points.length - 1} of {days}: {pct(cur.final)}</span>}
         <span className="ml-auto flex items-center gap-2">
+          {course && (
+            <label className="flex items-center gap-1 text-[10px] text-muted-foreground cursor-pointer" title={`Draw only the past years that were ${course.against ? "against the pattern" : "on the pattern's side"} by day ${course.day}, like this year — green = finished the pattern's way, red = didn't; dashed = their average`}>
+              <input type="checkbox" checked={showLike} onChange={(e) => setShowLike(e.target.checked)} data-testid="seasonal-path-show-like" />
+              Years like this one by today ({likeYears.length})
+            </label>
+          )}
           <label className="flex items-center gap-1 text-[10px] text-muted-foreground cursor-pointer" title="Draw each of the last 10 finished years as a thin line">
             <input type="checkbox" checked={showYears} onChange={(e) => setShowYears(e.target.checked)} data-testid="seasonal-path-show-years" />
             Each year (last 10)
           </label>
+          {chartSymbol && data && (
+            <button className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-primary"
+              title="Open on Charts with this window shaded in every year (green/red = went the pattern's way, grey = didn't, amber = this year)"
+              onClick={() => openPeriodInCharts(chartSymbol, `${ticker} · ${w.startLabel} → ${w.endLabel} (${bull ? "bullish" : "bearish"})`, "Event Lab · Seasonal", seasonalBands(data, bull), rangeForYears(data.years.length + (data.current ? 1 : 0)))}
+              data-testid="seasonal-path-period-charts">
+              <CalendarRange className="w-3 h-3" /> Period in Charts
+            </button>
+          )}
           {onOpenCharts && (
             <button className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground" onClick={onOpenCharts} data-testid="seasonal-path-open-charts">
               <ExternalLink className="w-3 h-3" /> Charts
@@ -116,7 +145,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                     contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", fontSize: 11 }}
                     labelFormatter={(d) => `Day ${d} · ${dayLabel(w.startMMDD, Number(d))}`}
                     formatter={(v: any, k: any) => {
-                      const label: Record<string, string> = { mean: "Average", median: "Median", cur: "This year", band: "Middle half", range: "Worst–best" };
+                      const label: Record<string, string> = { mean: "Average", median: "Median", cur: "This year", band: "Middle half", range: "Worst–best", likeMean: "Years like this one (avg)" };
                       if (Array.isArray(v)) return [`${pct(v[0], 1)} … ${pct(v[1], 1)}`, label[k] ?? k];
                       return [pct(v), label[k] ?? String(k).replace(/^y/, "")];
                     }}
@@ -126,6 +155,11 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                   {showYears && recentYears.map((y, i) => (
                     <Line key={y.year} dataKey={`y${y.year}`} stroke={YEAR_COLORS[i % YEAR_COLORS.length]} strokeWidth={1} strokeOpacity={0.55} dot={false} isAnimationActive={false} />
                   ))}
+                  {showLike && likeYears.map((y) => (
+                    <Line key={`l${y.year}`} dataKey={`l${y.year}`} stroke={sgnS * y.final > 0 ? "#34d399" : "#f87171"} strokeWidth={1} strokeOpacity={0.6} dot={false} isAnimationActive={false} />
+                  ))}
+                  {showLike && likeYears.length > 0 && <Line dataKey="likeMean" stroke="#e4e4e7" strokeDasharray="2 3" strokeWidth={1.6} dot={false} isAnimationActive={false} />}
+                  {course && <ReferenceLine x={course.day} stroke="#fbbf24" strokeDasharray="3 3" label={{ value: "today", fontSize: 9, fill: "#fbbf24", position: "top" }} />}
                   <Line dataKey="median" stroke="#d4d4d8" strokeDasharray="4 3" strokeWidth={1.2} dot={false} isAnimationActive={false} />
                   <Line dataKey="mean" stroke={accent} strokeWidth={2.2} dot={false} isAnimationActive={false} />
                   {cur && <Line dataKey="cur" stroke="#fbbf24" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false} />}
@@ -182,6 +216,23 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                 })()}
               </div>
             </div>
+
+            {course && (() => {
+              const n = course.against ? course.nAgainst : course.nOnTrack;
+              const k = course.against ? course.recovered : course.held;
+              const share = n ? (k / n) * 100 : null;
+              const tone = share == null || n < 3 ? "border-zinc-500/40 bg-zinc-500/10" : share >= 60 ? "border-emerald-500/40 bg-emerald-500/10" : share >= 40 ? "border-amber-500/40 bg-amber-500/10" : "border-rose-500/40 bg-rose-500/10";
+              return (
+                <div className={`rounded border px-2 py-1.5 ${tone}`} data-testid="seasonal-path-course">
+                  <div className="font-semibold">{course.against ? "Against the pattern today — does it stay the course?" : "On track today — does it hold?"}</div>
+                  <div className="text-muted-foreground">
+                    Day {course.day} of {course.days}, this year {pct(course.soFar)}. Past years {course.against ? "also against" : "on track"} by day {course.day}: <b className="text-foreground">{n} of {course.n}</b>; <b className="text-foreground">{k}</b> {course.against ? "recovered and" : ""} finished {bull ? "up" : "down"}{share != null ? ` (${share.toFixed(0)}%)` : ""}. Rest of window for them: avg <b className="text-foreground">{pct(course.restMean)}</b>, median {pct(course.restMedian)}.
+                    {" "}As far {course.against ? "against" : "ahead"} or more: {course.nDeep} years, {course.deepFinished} finished {bull ? "up" : "down"}.
+                  </div>
+                  <div className="text-[10px] text-muted-foreground/80 mt-0.5">This window was chosen because it worked most years, so these counts flatter it — Seasonal Rank › Windows › "Does it stay the course?" tests it out of sample.</div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-2 gap-x-3 gap-y-1" data-testid="seasonal-path-stats">
               <Stat label="Time on right side" value={`${summary.timeOnSide.toFixed(0)}% of days`} title="Average, across years, of the share of window days the year's running return was on the pattern's side" />

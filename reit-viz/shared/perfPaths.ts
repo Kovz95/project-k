@@ -369,3 +369,35 @@ export function seasonalSparkComposite(dates: readonly string[], c: Float64Array
   if (!paths.years.length) return null;
   return resample(meanPath(paths.years.map((y) => y.points)), n);
 }
+
+// ── Seasonal sparkline + this year's live path (docs/live-window-course-plan.md C3) ──
+export interface SparkWithLive {
+  /** Average path through the window, resampled to n points. */
+  mean: number[];
+  /** This year's path so far on the same day scale (NaN after today); null when not live. */
+  live: number[] | null;
+}
+function sparkWithLive(paths: ReturnType<typeof seasonalWindowPaths>, n: number): SparkWithLive | null {
+  if (!paths.years.length) return null;
+  const mean = resample(meanPath(paths.years.map((y) => y.points)), n);
+  let live: number[] | null = null;
+  const cur = paths.current?.points;
+  if (cur && cur.length > 1) {
+    const D = paths.days;
+    live = Array.from({ length: n }, (_, i) => {
+      const d = (i * D) / (n - 1);
+      if (d > cur.length - 1 + 1e-9) return NaN;
+      const lo = Math.floor(d), hi = Math.min(cur.length - 1, Math.ceil(d));
+      return cur[lo] + (cur[hi] - cur[lo]) * (d - lo);
+    });
+  }
+  return { mean, live };
+}
+export function seasonalSparkLive(dates: readonly string[], c: Float64Array, startMMDD: string, days: number, n = 40): SparkWithLive | null {
+  const { years, asOf, returnFor } = serverSeasonalPricing(dates, c);
+  return sparkWithLive(seasonalWindowPaths(years, returnFor, startMMDD, days, asOf), n);
+}
+export function seasonalSparkCompositeLive(dates: readonly string[], c: Float64Array, startMMDD: string, days: number, n = 40): SparkWithLive | null {
+  const { years, asOf, returnFor } = compositeSeasonalPricing(dates, c);
+  return sparkWithLive(seasonalWindowPaths(years, returnFor, startMMDD, days, asOf), n);
+}

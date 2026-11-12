@@ -40,6 +40,36 @@ export interface SeasonalScanWindow {
   /** Set when the window is open on the last data date: this occurrence's
    *  return so far (start → asOf close). */
   current?: SeasonalCurrent;
+  /** Live windows: what past years that stood like this one on the same day went
+   *  on to do (docs/live-window-course-plan.md C1). */
+  course?: SeasonalCourse;
+}
+
+/** "Does it stay the course?" for a live window on day `day`, from its finished
+ *  past years' paths. Against = return so far the wrong way (any amount). */
+export interface SeasonalCourse {
+  day: number;
+  days: number;
+  /** This year's return so far (%). */
+  soFar: number;
+  against: boolean;
+  /** Finished years with a path. */
+  n: number;
+  /** Years that were against the pattern on the same day, and of those, how many
+   *  still finished the pattern's way. */
+  nAgainst: number;
+  recovered: number;
+  /** Years on the pattern's side (or flat) on that day, and how many finished the pattern's way. */
+  nOnTrack: number;
+  held: number;
+  /** Rest of window (day → end, %) for the comparable years — the against years when
+   *  this year is against, the on-track years otherwise. Raw sign. */
+  restMean: number | null;
+  restMedian: number | null;
+  /** Stricter comparison: years at least as far the same way as this year on that day. */
+  nDeep: number;
+  deepFinished: number;
+  deepRestMean: number | null;
 }
 
 export interface SeasonalCurrent {
@@ -215,9 +245,44 @@ export function scanSeasonalWindows(
   const out = { bullish: pickTop(bull, opts.top, opts.distinct), bearish: pickTop(bear, opts.top, opts.distinct) };
   if (asOf) for (const w of [...out.bullish, ...out.bearish]) {
     const c = currentOccurrence(w, asOf, returnFor);
-    if (c) w.current = c;
+    if (c) {
+      w.current = c;
+      // Live with a return so far: what did past years in the same spot go on to do?
+      if (c.ret !== null && Number.isFinite(c.ret)) {
+        const paths = seasonalWindowPaths(years, returnFor, w.startMMDD, w.calendarDays, asOf);
+        const course = courseStats(paths, w.avgReturn >= 0 ? "bull" : "bear");
+        if (course) w.course = course;
+      }
+    }
   }
   return out;
+}
+
+/** C1: from finished years' paths, years against (or on track) on this year's day-in and how
+ *  they finished. `day` / `soFar` default to the live occurrence (`paths.current`). */
+export function courseStats(paths: SeasonalPaths, side: "bull" | "bear", day?: number, soFar?: number): SeasonalCourse | null {
+  const D = paths.days;
+  const d = Math.min(D - 1, day ?? (paths.current ? paths.current.points.length - 1 : -1));
+  const s = soFar ?? (paths.current ? paths.current.points[Math.min(d, paths.current.points.length - 1)] : NaN);
+  if (d < 1 || !Number.isFinite(s) || !paths.years.length) return null;
+  const sgn = side === "bull" ? 1 : -1;
+  const against = sgn * s < 0;
+  const restOf = (y: SeasonalPathYear) => ((1 + y.final / 100) / (1 + y.points[d] / 100) - 1) * 100;
+  const finishedWay = (y: SeasonalPathYear) => sgn * y.final > 0;
+  const ag = paths.years.filter((y) => sgn * y.points[d] < 0);
+  const on = paths.years.filter((y) => sgn * y.points[d] >= 0);
+  const comp = against ? ag : on;
+  // As far the same way as this year (against: at least as deep; on track: at least as far ahead).
+  const deep = paths.years.filter((y) => (against ? sgn * y.points[d] <= sgn * s : sgn * y.points[d] >= sgn * s));
+  const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+  const rest = comp.map(restOf);
+  return {
+    day: d, days: D, soFar: s, against, n: paths.years.length,
+    nAgainst: ag.length, recovered: ag.filter(finishedWay).length,
+    nOnTrack: on.length, held: on.filter(finishedWay).length,
+    restMean: mean(rest), restMedian: median(rest),
+    nDeep: deep.length, deepFinished: deep.filter(finishedWay).length, deepRestMean: mean(deep.map(restOf)),
+  };
 }
 
 /** The occurrence of `w` open on `asOf` (this year's, or last year's when it

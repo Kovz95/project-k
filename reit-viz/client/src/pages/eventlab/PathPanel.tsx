@@ -5,14 +5,16 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ResponsiveContainer, ComposedChart, Line, Area, XAxis, YAxis, Tooltip, ReferenceLine, CartesianGrid } from "recharts";
-import { Loader2, X } from "lucide-react";
+import { CalendarRange, Loader2, X } from "lucide-react";
 import type { PathSet } from "@shared/perfPaths";
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const quant = (s: number[], q: number) => { if (!s.length) return NaN; const p = (s.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p); return s[lo] + (s[hi] - s[lo]) * (p - lo); };
 const COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#fb923c", "#facc15", "#4ade80", "#22d3ee", "#e879f9", "#f87171", "#94a3b8"];
 
-export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys, activeKey, onKey, onClose, tableNote }: {
+export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys, activeKey, onKey, onClose, tableNote, onOpenPeriod }: {
+  /** "Period in Charts" (docs/live-window-course-plan.md C2): open Charts with this period shaded in every year. */
+  onOpenPeriod?: (data: PathSet) => void;
   ticker: string;
   name?: string;
   title: string;
@@ -61,6 +63,12 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
           </span>
         )}
         <span className="ml-auto flex items-center gap-2">
+          {onOpenPeriod && data && !single && (
+            <button className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-primary" onClick={() => onOpenPeriod(data)}
+              title="Open on Charts with this period shaded in every year (green/red = went the average's way, grey = didn't, amber = this year)" data-testid="perf-path-period-charts">
+              <CalendarRange className="w-3 h-3" /> Period in Charts
+            </button>
+          )}
           {!single && (
             <label className="flex items-center gap-1 text-[10px] text-muted-foreground cursor-pointer" title="Draw each of the last 10 instances as a thin line">
               <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} data-testid="perf-path-show-all" /> Each (last 10)

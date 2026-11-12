@@ -19,6 +19,7 @@ import { useExcludedTickersState } from "@/lib/excludedTickers";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { peekResearchView, clearResearchView, handoffSeriesLabel, derivedSeriesName, type ResearchViewRequest } from "@/lib/chartIndicatorHandoff";
+import type { RegimeBand } from "@/lib/regimeShading";
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
@@ -748,7 +749,7 @@ export default function Dashboard() {
   const [researchRequest] = useState<ResearchViewRequest | null>(() => peekResearchView());
   useEffect(() => { clearResearchView(); }, []);
   const researchPendingRef = useRef<ResearchViewRequest | null>(researchRequest);
-  type ResearchViewState = { label: string; seriesLabel: string; ticker: string; activatedAt: number; range?: string; source?: string };
+  type ResearchViewState = { label: string; seriesLabel: string; ticker: string; activatedAt: number; range?: string; source?: string; periods?: RegimeBand[] };
   const [researchView, setResearchView] = useState<ResearchViewState | null>(null);
   const researchViewRef = useRef<ResearchViewState | null>(null);
   const researchSavedLayoutRef = useRef<any>(null);
@@ -1707,7 +1708,8 @@ export default function Dashboard() {
     async (req: ResearchViewRequest) => {
       const tile = req.tile;
       const seriesLabel = req.rerate ? `${req.rerate.metricKey} re-rate` : tile ? tile.metrics.join(" + ") + (tile.overlayClose ? " + Price" : "") : handoffSeriesLabel(req.series);
-      const rv = { label: req.label, seriesLabel, ticker: req.ticker, activatedAt: Date.now(), source: req.source, ...(tile?.range ? { range: tile.range } : {}) };
+      const range = req.range ?? tile?.range;
+      const rv = { label: req.label, seriesLabel, ticker: req.ticker, activatedAt: Date.now(), source: req.source, ...(range ? { range } : {}), ...(req.periods?.length ? { periods: req.periods } : {}) };
       researchViewRef.current = rv;
       setResearchView(rv);
       researchPendingRef.current = null;

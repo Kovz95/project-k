@@ -24,6 +24,7 @@ import { markResearchOrigin } from "@/lib/researchReturn";
 import { MA_TYPES as REGISTRY_MA_TYPES } from "@/lib/maEngine";
 import { PRICE_VARIANT_LABELS, type PriceVariant } from "@/lib/priceVariant";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
+import type { RegimeBand } from "@/lib/regimeShading";
 
 export type HandoffFreq = "chart" | "weekly" | "monthly";
 
@@ -63,6 +64,9 @@ export interface ChartIndicatorHandoff {
   signals?: ChartSignal[];
   /** Re-rate analysis instead of one pane (see ResearchViewRequest.rerate). */
   rerate?: RerateHandoff;
+  /** Dated background bands (e.g. a seasonal window in every year) and the range to open on. */
+  periods?: RegimeBand[];
+  range?: string;
   createdAt: number;
 }
 
@@ -95,6 +99,10 @@ export interface ResearchViewRequest {
   /** Build the re-rate analysis (5 stacked panes, with bands) for `ticker`
    *  inside the research view. When present it wins over `series`. */
   rerate?: RerateHandoff;
+  /** Background bands drawn behind the pane (docs/live-window-course-plan.md C2). */
+  periods?: RegimeBand[];
+  /** Range to open on ("5Y", "10Y", "Max"…). */
+  range?: string;
 }
 
 export interface WallTileHandoff {
@@ -217,7 +225,7 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
   const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
   if (signals.length) stashChartSignals({ ticker: anchor, label: payload.label, signals: signals.map((s) => ({ ...s, ticker: anchor })) });
   const extraSeries = (payload.extraSeries ?? []).filter((x) => x.kind === "metric" || x.kind === "price");
-  const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), ...(payload.rerate ? { rerate: payload.rerate } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
+  const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), ...(payload.rerate ? { rerate: payload.rerate } : {}), ...(payload.periods?.length ? { periods: payload.periods } : {}), ...(payload.range ? { range: payload.range } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
   try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
   // Charts shows "← Back to Research" and returns to the page (or hub) the Plot came from.
   markResearchOrigin();

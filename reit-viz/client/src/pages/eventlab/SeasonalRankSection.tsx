@@ -13,6 +13,10 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { CourseStudyPanel } from "./CourseStudyPanel";
+import { PeriodChartsButton } from "@/components/PeriodChartsButton";
+import type { SeasonalScanOpts } from "@shared/seasonalScan";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { createWallFromTickers } from "@/lib/walls";
@@ -22,7 +26,7 @@ import { usePublishRankSettings } from "@/lib/rankSettings";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
 import { Sparkline } from "@/components/perf/Sparkline";
-import { useSeasonalSparks, type BarsByName } from "@/lib/perfPathsData";
+import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { checkWindowRelevance, seasonalStrength, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
 import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
@@ -114,6 +118,8 @@ interface SectionProps {
   barsByName?: BarsByName;
   cfg: SeasonalRankCfg;
   setCfg: (p: Partial<SeasonalRankCfg>) => void;
+  /** The page's seasonal scan settings (for the out-of-sample course study). */
+  scanOpts?: SeasonalScanOpts;
 }
 
 /** Event Lab › Performance › Seasonal Rank: two ways to rank. */
@@ -159,7 +165,7 @@ interface WinPick { row: SeasonalPatternRow; w: SeasonalWindow; strength: number
 
 const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "Win %" };
 
-type WSortKey = "rank" | "ticker" | "window" | "days" | "when" | "avg" | "med" | "win" | "t" | "n" | "now" | "count";
+type WSortKey = "rank" | "ticker" | "window" | "days" | "when" | "avg" | "med" | "win" | "t" | "n" | "now" | "course" | "rest" | "count";
 type RankedPick = WinPick & { rank: number };
 /** Days until the window starts (0 = live now); null when neither. */
 const whenDays = (p: WinPick): number | null => (p.status?.live ? 0 : p.status && p.status.startsIn >= 0 ? p.status.startsIn : null);
@@ -175,6 +181,8 @@ const W_SORT_VAL: Record<Exclude<WSortKey, "rank">, (p: WinPick) => number | str
   t: (p) => finite(p.w.tStat),
   n: (p) => p.w.years,
   now: (p) => finite(p.w.current?.ret),
+  course: (p) => courseShare(p.w.course),
+  rest: (p) => finite(p.w.course?.restMean),
   count: (p) => p.count,
 };
 const W_FILTER_COLS: FilterColumn<RankedPick>[] = [
@@ -188,10 +196,13 @@ const W_FILTER_COLS: FilterColumn<RankedPick>[] = [
   { key: "t", type: "num", label: "t", get: (p) => finite(p.w.tStat) },
   { key: "n", type: "num", label: "Years", get: (p) => p.w.years },
   { key: "now", type: "num", label: "Now %", get: (p) => finite(p.w.current?.ret) },
+  { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the pattern's way", get: (p) => courseShare(p.w.course) },
+  { key: "rest", type: "num", label: "Rest of window avg % (past years in the same spot)", get: (p) => finite(p.w.course?.restMean) },
   { key: "count", type: "num", label: "Qualifying windows", get: (p) => p.count },
 ];
 
-function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false }: SectionProps & { pairsMode?: boolean }) {
+function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false, pairBars, scanOpts }: SectionProps & { pairsMode?: boolean }) {
+  const studyTickers = useMemo(() => (rows ?? []).filter((r: any) => !r.isBasket && !r.isPair && !r.priceOnly).map((r: any) => String(r.ticker)), [rows]);
   const rankBy: SeasonalRankBy = cfg.wRankBy === "page" ? pageRankBy : cfg.wRankBy;
   const today = useMemo(() => new Date(), []);
   const picks = useMemo(() => {
@@ -241,7 +252,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
   const allRanked = useMemo(() => [...ranked.bull, ...ranked.bear], [ranked]);
 
   const sparkItems = useMemo(() => (showPaths ? (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].slice(0, 200).map((p) => ({ key: `${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`, row: p.row as any, startMMDD: p.w.startMMDD, days: p.w.calendarDays ?? 30 }))) : []), [showPaths, picks]);
-  const sparks = useSeasonalSparks(sparkItems, barsByName, showPaths);
+  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths);
   const [open, setOpen] = useState<string | null>(null);
   const timingLabel = cfg.timing === "any" ? "" : cfg.timing === "live" ? " · live" : ` · ≤${cfg.soonDays}d`;
   const toWeeklyRanks = () => {
@@ -281,7 +292,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
           <thead className="text-muted-foreground border-b border-border"><tr>
             {wth("rank", "#", "text-right", "Rank by the rank-by stat (click to reverse)")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "Sorts by calendar start date; filter on the label")}{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}{wth("when", "When", "text-left", "Days until the window starts (0 = live now)")}
             {wth("avg", "Avg")}{wth("med", "Med")}{wth("win", "Win", "text-right", "Side-aware: % of years on the window's side")}{wth("t", "t")}{wth("n", "N")}
-            {wth("now", "Now", "text-right", "Live window: return from its start to the last close")}{wth("count", "#W", "text-right", "Qualifying windows this stock has on this side")}<th />
+            {wth("now", "Now", "text-right", "Live window: return from its start to the last close")}{wth("course", "Course", "text-right", "Live windows: of the past years that were on the same side as this year by the same day, how many finished the pattern's way (↺ = this year is against, ✓ = on track)")}{wth("rest", "Rest", "text-right", "Average return over the rest of the window for those past years")}{wth("count", "#W", "text-right", "Qualifying windows this stock has on this side")}<th />
           </tr></thead>
           <tbody>
             {list.map((p) => {
@@ -297,7 +308,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
                     {showPaths && (() => {
                       const v = sparks.get(`${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`);
                       const dd = p.w.calendarDays ?? 30;
-                      return <td className="px-1">{v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" /> : v === null ? <span className="text-[9px] text-muted-foreground">—</span> : <Sparkline values={v} invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.length - 1)) * dd)}`} testId={`srk-w-spark-${side}-${p.row.ticker}`} />}</td>;
+                      return <td className="px-1">{v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" /> : v === null ? <span className="text-[9px] text-muted-foreground">—</span> : <Sparkline values={v.mean} overlay={v.live} zoom invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.mean.length - 1)) * dd)}`} testId={`srk-w-spark-${side}-${p.row.ticker}`} />}</td>;
                     })()}
                     <td className="px-1.5 whitespace-nowrap">{p.status?.live ? <span className={bull ? "text-emerald-400" : "text-rose-400"}>live · {p.status.endsIn}d left</span> : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : <span className="text-muted-foreground">—</span>}</td>
                     <td className={`px-1.5 text-right font-mono ${tone(p.w.avgReturn)}`}>{pct(p.w.avgReturn, 1)}</td>
@@ -306,12 +317,14 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
                     <td className="px-1.5 text-right font-mono font-semibold">{fmt(p.w.tStat)}</td>
                     <td className="px-1.5 text-right font-mono">{p.w.years}</td>
                     <td className={`px-1.5 text-right font-mono whitespace-nowrap ${tone(p.w.current?.ret ?? null)}`}>{p.w.current ? pct(p.w.current.ret, 1) : "—"}{track === "against" && <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-300 text-[9px] font-semibold font-sans" data-testid={`srk-w-against-${side}-${p.row.ticker}`}>against</span>}{track === "with" && <span className="ml-0.5 text-[9px] text-emerald-400">✓</span>}</td>
+                    <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-w-course-${side}-${p.row.ticker}`}>{p.w.course ? <CourseBadge course={p.w.course} bull={bull} compact /> : <span className="text-muted-foreground/50">—</span>}</td>
+                    <td className="px-1.5 text-right">{p.w.course ? <CourseRest course={p.w.course} bull={bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
                     <td className="px-1.5 text-right font-mono text-muted-foreground">{p.count}</td>
-                    <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} /></td>
+                    <td className="px-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} />{loadPaths && <PeriodChartsButton symbol={p.row.ticker} label={`${p.row.ticker} · ${p.w.startLabel} → ${p.w.endLabel} (${bull ? "bullish" : "bearish"})`} source="Event Lab · Seasonal Rank" bullish={bull} load={() => loadPaths(p.row, p.w)} className="ml-1" testId={`srk-w-period-${side}-${p.row.ticker}`} />}</td>
                   </tr>
                   {isOpen && loadPaths && (
-                    <tr className="border-b border-border"><td colSpan={13} className="px-2 py-2 bg-card/30">
-                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} onClose={() => setOpen(null)} />
+                    <tr className="border-b border-border"><td colSpan={15} className="px-2 py-2 bg-card/30">
+                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} />
                     </td></tr>
                   )}
                 </Fragment>
@@ -347,6 +360,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
           <Hinted id="srk-w-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!shownBy.bull.length && !shownBy.bear.length} onClick={csv} data-testid="srk-w-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
         </div>
       </div>
+      <CourseStudyPanel subject={pairsMode ? "pairs" : "stocks"} tickers={studyTickers} pairBars={pairBars} scanOpts={scanOpts} />
       <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at IC t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
       <ColumnFilterBar cf={cf} shown={shownBy.bull.length + shownBy.bear.length} total={picks.bull.length + picks.bear.length} className="px-3 py-1 border-b border-border bg-card/30" />
       <div className="grid grid-cols-1 min-[1680px]:grid-cols-2 gap-x-3">

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { getDates, getCloseIndexMap, getMetricSeries, getEventDatesFor, type EventType } from "@/lib/dataService";
 import {
   periodsSpark, quarterSpark, monthSpark, eventDetail, seasonalSpark, periodDetail, quarterDetail, monthDetail, resample,
-  periodsSparkComposite, periodDetailComposite, calendarDetailComposite, quarterSparkComposite, monthSparkComposite, seasonalSparkComposite,
+  periodsSparkComposite, periodDetailComposite, calendarDetailComposite, quarterSparkComposite, monthSparkComposite, seasonalSparkComposite, seasonalSparkLive, seasonalSparkCompositeLive, type SparkWithLive,
   QUARTER_POINTS, MONTH_POINTS,
   type PeriodsSpark, type CalendarSpark, type PathSet,
 } from "@shared/perfPaths";
@@ -133,6 +133,33 @@ export async function pathDetailFor(view: PerfPathView, row: PathRowLike, key: s
 const MONTH_INDEX: Record<string, number> = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 
 /** Average-path sparklines for seasonal windows (Seasonal Patterns / Upcoming / Seasonal Rank rows). */
+/** Seasonal sparklines with this year's live path (C3): Map key → { mean, live } (null = no history). */
+export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true): Map<string, SparkWithLive | null> {
+  const cache = useRef(new Map<string, SparkWithLive | null>());
+  const [, bump] = useState(0);
+  const sig = items.map((i) => i.key).join(",");
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void (async () => {
+      let since = 0;
+      for (const it of items) {
+        if (cancelled) return;
+        if (cache.current.has(it.key)) continue;
+        const src = await pathSource(it.row, barsByName);
+        cache.current.set(it.key, src ? (src.rules === "composite" ? seasonalSparkCompositeLive : seasonalSparkLive)(src.dates, src.c, it.startMMDD, it.days) : null);
+        if (++since % 10 === 0) { bump((n) => n + 1); await yieldMain(); }
+      }
+      if (!cancelled) bump((n) => n + 1);
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, enabled, barsByName]);
+  const m = new Map<string, SparkWithLive | null>();
+  for (const it of items) { const s = cache.current.get(it.key); if (s !== undefined) m.set(it.key, s); }
+  return m;
+}
+
 export function useSeasonalSparks(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true): Map<string, number[] | null> {
   const cache = useRef(new Map<string, number[] | null>());
   const [, bump] = useState(0);

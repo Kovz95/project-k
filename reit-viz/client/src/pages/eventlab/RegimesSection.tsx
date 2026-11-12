@@ -7,7 +7,8 @@
 // names outside the workbook run the same engine in a worker (absolute only).
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, ExternalLink, Loader2, Play, Plus, SlidersHorizontal, X } from "lucide-react";
+import { CalendarRange, Download, ExternalLink, Loader2, Play, Plus, SlidersHorizontal, X } from "lucide-react";
+import { openPeriodInCharts } from "@/lib/periodCharts";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { Button } from "@/components/ui/button";
@@ -559,6 +560,14 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
                         <td className={`px-1.5 py-1 font-mono font-semibold whitespace-nowrap ${r.isBasket ? "text-amber-300" : ""}`}>
                           {r.ticker}
                           <span onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={sym} label={comp?.label} source="Event Lab · Regimes" testId={`rg-chart-${r.ticker}`} className="ml-1.5" /></span>
+                          {tl1 && !cross && sym && (
+                            <button className="ml-1 inline-flex items-center text-muted-foreground hover:text-primary align-middle"
+                              title={`Period in Charts: ${r.ticker} with every ${tl1.names[0]} (amber) and ${tl1.names[1]} (blue) spell shaded`}
+                              onClick={(e) => { e.stopPropagation(); openPeriodInCharts(sym, `${r.ticker} · ${specLabel(rSpec)}`, "Event Lab · Regimes", spells(tl1).map((s) => ({ from: s.from, to: s.to, state: s.state, label: tl1.names[s.state] })), "Max"); }}
+                              data-testid={`rg-period-${r.ticker}`}>
+                              <CalendarRange className="w-3 h-3" />
+                            </button>
+                          )}
                         </td>
                         <td className="px-1.5 text-muted-foreground max-w-[180px] truncate" title={r.name}>{r.name}</td>
                         {visible.map((k) => cellStats.map((s, si) => {

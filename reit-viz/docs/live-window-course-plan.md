@@ -1,6 +1,6 @@
 # Live window against the pattern: does it stay the course? (plan)
 
-_Drafted 2026-11-12. Status: **PLAN — not built.** Builds on the seasonal windows (`shared/seasonalScan.ts`
+_Drafted 2026-11-12. Status: **C1–C4 BUILT 2026-11-12** (build notes §5; projection dropped). Builds on the seasonal windows (`shared/seasonalScan.ts`
 `seasonalWindowPaths` / `summarizeSeasonalPaths`, `lib/seasonalWindows.ts` `liveTrack`), the in-window path panel
 (`pages/eventlab/SeasonalPathPanel.tsx`), the live-row highlighting (a52694c: yellow row + "against" tag), the Charts
 research-view hand-off (`lib/chartIndicatorHandoff.ts`) and the regime band primitive (`lib/regimeShading.ts`)._
@@ -138,3 +138,49 @@ C1 answers the question for a single live row; C4 says whether that answer can b
 3. **Charts projection** (dashed average path forward): in or out?
 4. **Order:** C1 → C4 → C2 → C3 (answer and test the question first), or C1 → C2 → C3 → C4 (the on-screen pieces
    first)?
+
+## 5. Build notes (C1–C4, 2026-11-12)
+
+Decisions (user: "use your recommendations"): against = any wrong-way return so far; per-row check-in = today's
+day-in; order C1 → C4 → C2 → C3. **Projection dropped**: the Charts axis can't run past the last bar.
+
+- **C1** `courseStats(paths, side, day?, soFar?)` in `shared/seasonalScan.ts`. `scanSeasonalWindows` attaches `course`
+  to every live window that has a return so far, so server rows (stocks) and client rows (baskets / pairs) carry
+  identical numbers. Shown as:
+  - **Course** `↺ r/k` (against: recovered / against-years) or `✓ h/m` (on track: held / on-track years), coloured
+    ≥ 60 / 40–60 / < 40 % and muted under 3 years; **Rest** = their average rest of window. Both on the Upcoming
+    panel and Seasonal Rank windows (sortable + filterable); the badge also sits in the Seasonal Patterns live chip.
+  - Path panel: today line, "Years like this one by today" (green = finished the pattern's way, red = didn't,
+    dashed = their average), stats box with the deep / shallow split and the selection-bias caveat.
+  - `components/CourseBadge.tsx`.
+- **C4** `shared/seasonalCourse.ts` `courseStudy` / `summarizeCourseStudy` (+ `barsPricing` = the page's composite
+  pricing): per test year, windows picked from earlier years only, checked at 25 / 50 / 75 %; placebo = same length
+  and side, random start. `POST /api/performance/seasonal-course-study` (stocks), `workers/seasonalCourse.worker.ts`
+  (pairs). Panel "Does it stay the course?" on Seasonal Rank › Windows (`CourseStudyPanel.tsx`).
+- **C2** "Period in Charts": `lib/periodCharts.ts` builds bands (seasonal window per year: pattern colour when it
+  worked, grey when it didn't, amber live, label = year + return; calendar quarter / month per year; regime spells);
+  the hand-off and research view carry `periods` + `range`; ChartArea passes them to the regime band primitive
+  (bands got optional explicit colours). Buttons:
+  - `PeriodChartsButton` on Seasonal Patterns, Upcoming and Seasonal Rank window rows
+  - "Period in Charts" in the seasonal path panel and the Quarterly / Monthly path panel
+  - a calendar icon on Regimes rows (single regime)
+- **C3** `seasonalSparkLive` / `useSeasonalSparksLive`: the Path sparkline draws the average path grey with this
+  year's live path amber (dot at today), and hovering it shows a 260 × 96 enlarged card.
+- **Golden tests** `verify-live-course.mts`, 17/17:
+  - hand-made recoveries, the bearish mirror, day-0 edge, on-track comparables
+  - scan attaches `course` only to live windows
+  - C4 on random walks: picked windows 30 % vs placebo 28 %, no edge
+  - C4 with a real seasonal drift: 71 % vs placebo 28 %, rest +5.0 % vs −0.06 %
+
+**Finding (local 5001 data, test years 2019–2026, the page's scan settings).** When a window is against the
+pattern halfway through, it finishes the pattern's way no more often than a random window that is equally behind:
+
+| Halfway, against the pattern | Finished the pattern's way | Random-window placebo |
+|---|---|---|
+| Stocks, bullish (94 names, 7,896 picked windows) | 24 % | 28 % |
+| Stocks, bearish | 25 % | 24 % |
+| Pairs, bullish (15-pair test set) | 23 % | 26 % |
+| Pairs, bearish | 27 % | 31 % |
+
+Overall, picked windows finished their way 49 % (bullish) / 46 % (bearish) vs 52 % / 47 % for random windows.
+**Answer to the question: a seasonal window that has started badly has not tended to "stay the course".**

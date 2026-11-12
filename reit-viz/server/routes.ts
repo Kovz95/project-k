@@ -6807,6 +6807,38 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   }));
 
+  // ── POST /api/performance/seasonal-course-study (docs/live-window-course-plan.md C4) ──
+  // Body: scan settings (as seasonal-patterns) + { tickers?: string[], testYears?: number }.
+  // For each test year, each name's windows are picked from years before it, then
+  // checked at 25 / 50 / 75 % of the window in that year (with random-start placebos).
+  app.post("/api/performance/seasonal-course-study", async (req, res) => {
+    try {
+      const { courseStudy, summarizeCourseStudy } = await import("@shared/seasonalCourse");
+      const opts = parseSeasonalOpts(req.body ?? {}, { minDays: 5, maxDays: 30 });
+      const testYears = Math.max(2, Math.min(15, Math.round(Number(req.body?.testYears) || 8)));
+      const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
+      const tickerDir = path.join(modeDataDir(), "tickers");
+      const dates = getDates();
+      if (!fs.existsSync(tickerDir) || !dates.length) return res.status(503).json({ error: "No price data on the server" });
+      const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json") && (!want || want.has(f.replace(".json", ""))));
+      const t0 = Date.now();
+      const parts: ReturnType<typeof courseStudy>[] = [];
+      for (const [i, file] of files.entries()) {
+        await yieldToLoop();
+        try {
+          const raw = readJSON(path.join(tickerDir, file));
+          if (!raw.close) continue;
+          const { years, asOf, returnFor } = seasonalPricing(decodeMetricToMap(raw.close), dates);
+          if (years.length < opts.minYears + 2) continue;
+          parts.push(courseStudy(years, returnFor, opts, { testYears, asOf, seed: 7 + i }));
+        } catch { /* skip */ }
+      }
+      res.json({ ...summarizeCourseStudy(parts), ms: Date.now() - t0 });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "course study failed" });
+    }
+  });
+
   // Basket members' decoded series (+ FMP caps for cap-weighted schemes).
   // Decoded price/EV series are cached per ticker (compact DenseSeries, keyed
   // by the file's mtime + date-axis length): re-reading and parsing ~5 MB of

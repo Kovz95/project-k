@@ -7,7 +7,11 @@ import { useQuery } from "@tanstack/react-query";
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
 import { REGIME_PRESETS, regimeTimeline, spells, type KnownPoint } from "@shared/macroRegimes";
 
-export interface RegimeBand { from: string; to: string; state: number; label: string }
+export interface RegimeBand {
+  from: string; to: string; state: number; label: string;
+  /** Explicit colours (seasonal period bands); default = the regime state's palette. */
+  fill?: string; edge?: string; text?: string;
+}
 
 const FILL = ["rgba(245, 158, 11, 0.12)", "rgba(56, 189, 248, 0.12)", "rgba(113, 113, 122, 0)"];
 const EDGE = ["rgba(245, 158, 11, 0.5)", "rgba(56, 189, 248, 0.5)", "rgba(113, 113, 122, 0)"];
@@ -68,16 +72,16 @@ class BandPrimitive {
             if (xa === null || xz === null) continue;
             const left = Math.max(0, xa - half), right = Math.min(w, xz + half);
             if (right <= left + 0.5) continue;
-            ctx.fillStyle = FILL[b.state] ?? FILL[2];
+            ctx.fillStyle = b.fill ?? FILL[b.state] ?? FILL[2];
             ctx.fillRect(left, 0, right - left, h);
             if (b.state < 2 && xa - half >= 0) {
-              ctx.strokeStyle = EDGE[b.state];
+              ctx.strokeStyle = b.edge ?? EDGE[b.state];
               ctx.lineWidth = 1;
               ctx.beginPath(); ctx.moveTo(Math.round(xa - half) + 0.5, 0); ctx.lineTo(Math.round(xa - half) + 0.5, h); ctx.stroke();
             }
             if (b.state < 2 && right - left > 60) {
               ctx.font = "600 9px 'JetBrains Mono', 'SF Mono', monospace";
-              ctx.fillStyle = TEXT[b.state];
+              ctx.fillStyle = b.text ?? TEXT[b.state];
               ctx.textAlign = "left"; ctx.textBaseline = "top";
               ctx.fillText(b.label, left + 4, 4);
             }
