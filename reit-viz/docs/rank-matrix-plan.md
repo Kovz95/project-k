@@ -1,6 +1,6 @@
 # Rank Matrix — every ranking side by side on one tab — plan
 
-_Drafted 2026-11-12. Status: **PLAN, nothing built.** Companions: the ranking-ideas list (all
+_Drafted 2026-11-12. Status: **P1 + the correlation strip, name card and the Pairs tab (P4, option a) SHIPPED 2026-11-12; P2 Agreement Validate and P3 page settings / snapshots still to do.** User answers: all seven columns, equal weight, pairs on a second tab (Level proximity: default, closer to support = higher, with a checkbox to keep it out of Agreement). Companions: the ranking-ideas list (all
 shipped, see memory `reit-viz-live-signal-rank`), `docs/pca-residual-rank.md`,
 `docs/technical-strength-rank.md`, `docs/earnings-momentum-rank.md`,
 `docs/level-proximity-rank.md`, `docs/live-signal-rank.md`._
@@ -124,3 +124,21 @@ test-hints, local probe, then a prod probe after the push.
 3. **Agreement weighting**: equal weight (default), or weight by each ranking's Validate t
    (rewards rankings with evidence, but the weights are fitted on the same history)?
 4. **Pairs**: a second tab of pair rankings (6a), roll-up to names (6b), or skip?
+
+## 9. As built (2026-11-12)
+
+- `/rank-matrix` under Cross-Section. `lib/rankMatrix.ts` (percentiles, Agreement, Split, splits filter, column ρ),
+  `lib/rankMatrixRun.ts` (one `fetchTickerOHLCV` per name → strength / level / analogs / PCA / seasonal workers;
+  Earnings and Live signal use their own loaders and start at once), `lib/pairMatrix.ts` + `lib/pairMatrixRun.ts`,
+  `components/rankMatrix/PairMatrixTab.tsx`, hints `rmx-*` / `rmxp-*`, `scripts/test-rank-matrix.ts`.
+- Header t comes free for Strength, Earnings, Resid s, Live signal, Level and Relative earnings; Seasonal, Analogs and
+  Disloc show "run Validate on its page" (their Validates are expensive); Pair Book has no walk-forward test.
+- Analogs column uses the Analogs page's default conditions (RSI + MA distance, each name around its own readings), 21 bars, vs normal.
+- Live signal: value = direction × walk-forward expected return per pick, so a short signal with a good record ranks low
+  and a short with a LOSING record leans slightly bullish.
+- Pair Book column reads the newest saved Pair Rank snapshot (`reit-viz:pair-rank:snapshots`, top 50 by Direct) — pick
+  another in the dropdown; it is never recomputed here.
+- Pair cell position = 50 ± (share of the column's calls at or below this strength) / 2 toward the favoured leg, so the
+  weakest call still leans; invariant to leg order (test §4).
+- Local (99 workbook names, data to 2026-07-24): 7 columns in ~65 s; today's ρ: Strength vs Level −0.64, Strength vs
+  Earnings +0.53, Analogs vs Earnings −0.32 — Level proximity creates many "splits" by construction.

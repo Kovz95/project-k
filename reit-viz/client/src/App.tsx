@@ -91,6 +91,7 @@ const researchVerbOf = (v?: string) => (v === "screen" || v === "optimize" || v 
 const GapAnalysis = lazy(() => import("@/pages/GapAnalysis"));
 const FibScreener = lazy(() => import("@/pages/FibScreener"));
 const TrendTemplate = lazy(() => import("@/pages/TrendTemplate"));
+const RankMatrix = lazy(() => import("@/pages/RankMatrix"));
 const LiquidityCapacity = lazy(() => import("@/pages/LiquidityCapacity"));
 const ZScoreOptimizer = lazy(() => import("@/pages/ZScoreOptimizer"));
 const PairOptimizer = lazy(() => import("@/pages/PairOptimizer"));
@@ -333,6 +334,7 @@ function NavBar() {
       group: [
         { path: "/ranking", label: "Ranking", icon: ListOrdered },
         { path: "/weekly-ranks", label: "Weekly Ranks", icon: Trophy },
+        { path: "/rank-matrix", label: "Rank Matrix", icon: Grid3X3 },
         { path: "/scatter", label: "XY Scatter", icon: ScatterChart },
         { path: "/correlation", label: "Correlation", icon: Link2 },
         { path: "/heatmap", label: "Heatmap", icon: Grid3X3 },
@@ -680,6 +682,7 @@ const PAGES = [
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
   { path: "/weekly-ranks", label: "Weekly Ranks" },
+  { path: "/rank-matrix", label: "Rank Matrix (every ranking side by side)" },
   { path: "/pair-rank", label: "Pair Rank" },
   { path: "/scatter", label: "XY Scatter" },
   { path: "/pairs", label: "Pairs" },
@@ -877,6 +880,7 @@ function AppShell() {
               <Route path="/gap-fill">{() => <GapAnalysis initialTab="open" />}</Route>
               <Route path="/fib-analysis" component={FibScreener} />
               <Route path="/trend-template" component={TrendTemplate} />
+              <Route path="/rank-matrix" component={RankMatrix} />
               <Route path="/liquidity-capacity" component={LiquidityCapacity} />
               <Route path="/screener">{() => <Screener />}</Route>
               <Route path="/ratings">{() => <Sentiment initialFamily="ratings" />}</Route>

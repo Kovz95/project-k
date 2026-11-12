@@ -65,5 +65,19 @@ console.log("4. fast eigen path (subspace iteration) matches the exact Jacobi pa
   check(Math.abs(a.explained - b.explained) < 1e-6 && Math.max(...ds) < 1e-4, `90 names: explained ${a.explained.toFixed(4)} vs ${b.explained.toFixed(4)}, max |Δs| ${Math.max(...ds).toExponential(1)}`);
 }
 
+console.log("5. short gaps carry the last price; long gaps and the tail after the last price don't");
+{
+  const d = Array.from({ length: 30 }, (_, i) => `2026-01-${String(i + 1).padStart(2, "0")}`);
+  const full = { ticker: "A", dates: d, closes: d.map((_, i) => 100 + i) };
+  const holiday = { ticker: "B", dates: d.filter((_, i) => i !== 10), closes: d.filter((_, i) => i !== 10).map((_, i) => 50 + i) };
+  const longGap = { ticker: "C", dates: d.filter((_, i) => i < 5 || i > 15), closes: d.filter((_, i) => i < 5 || i > 15).map(() => 20) };
+  const ended = { ticker: "D", dates: d.slice(0, 20), closes: d.slice(0, 20).map(() => 10) };
+  const inp = buildPRInput([full, holiday, longGap, ended], 40);
+  const col = (j: number) => inp.rets.map((r) => r[j]);
+  check(col(1).every(Number.isFinite), "B's one-day holiday: every return defined (0% on the holiday)");
+  check(col(2).filter((v) => !Number.isFinite(v)).length > 0, "C's 10-day gap stays NaN past the 5-row carry");
+  check(col(3).slice(19).every((v) => !Number.isFinite(v)), "D after its last price: NaN, not a flat line");
+}
+
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
 process.exit(failures ? 1 : 0);

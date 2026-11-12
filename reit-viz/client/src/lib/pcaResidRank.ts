@@ -196,7 +196,11 @@ export function validatePcaResid(months: PRDate[], cfg: PRCfg): PRValidate {
   };
 }
 
-/** Align adjusted-close series onto one calendar of daily log returns (no fill: a gap is NaN). */
+/** Up to this many consecutive calendar rows a name's last price is carried (its own holiday
+ *  on another exchange's trading day → a 0% return), so mixed-region scopes don't drop every name. */
+export const PR_MAX_FILL = 5;
+/** Align adjusted-close series onto one calendar of daily log returns. A short gap (≤ PR_MAX_FILL
+ *  rows, after the name's first price) carries the last price; a longer gap stays NaN. */
 export function buildPRInput(series: Array<{ ticker: string; dates: string[]; closes: ArrayLike<number> }>, bars: number): PRInput {
   const count = new Map<string, number>();
   for (const s of series) for (const d of s.dates) count.set(d, (count.get(d) ?? 0) + 1);
@@ -204,7 +208,19 @@ export function buildPRInput(series: Array<{ ticker: string; dates: string[]; cl
   const need = Math.max(1, Math.floor(series.length / 3));
   const cal = [...count.entries()].filter(([, c]) => c >= need).map(([d]) => d).sort().slice(-(bars + 1));
   const at = new Map(cal.map((d, i) => [d, i] as [string, number]));
-  const px = series.map((s) => { const col = new Float64Array(cal.length).fill(NaN); for (let i = 0; i < s.dates.length; i++) { const r = at.get(s.dates[i]); const v = s.closes[i]; if (r !== undefined && v > 0) col[r] = v; } return col; });
+  const px = series.map((s) => {
+    const col = new Float64Array(cal.length).fill(NaN);
+    for (let i = 0; i < s.dates.length; i++) { const r = at.get(s.dates[i]); const v = s.closes[i]; if (r !== undefined && v > 0) col[r] = v; }
+    // Carry the last price across short gaps only (a name's own holiday), never before its first price.
+    for (let r = 1, run = 0; r < col.length; r++) {
+      if (Number.isFinite(col[r])) { run = 0; continue; }
+      if (Number.isFinite(col[r - 1]) && run < PR_MAX_FILL) { col[r] = col[r - 1]; run++; }
+    }
+    // A carried run that never resumed (a delisting) is not a flat price: drop it back to NaN.
+    let last = -1; for (let r = 0; r < col.length; r++) if (at.size && Number.isFinite(col[r]) && s.dates.length && cal[r] <= s.dates[s.dates.length - 1]) last = r;
+    for (let r = last + 1; r < col.length; r++) col[r] = NaN;
+    return col;
+  });
   const rets: Float64Array[] = [];
   for (let t = 1; t < cal.length; t++) { const row = new Float64Array(series.length); for (let j = 0; j < series.length; j++) row[j] = Math.log(px[j][t] / px[j][t - 1]); rets.push(row); }
   return { dates: cal.slice(1), tickers: series.map((s) => s.ticker), rets };

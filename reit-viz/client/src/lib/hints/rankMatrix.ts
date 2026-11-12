@@ -1,0 +1,37 @@
+// Rank Matrix control hints (docs/rank-matrix-plan.md). Kernels lib/rankMatrix, lib/pairMatrix.
+import { registerHints, type HintCatalog, type HintPageSpec } from "./types";
+
+export const HINT_PAGE: HintPageSpec = {
+  routes: ["rank-matrix"],
+  name: "Rank Matrix", prefix: ["rmx", "rmxp"],
+  files: ["client/src/pages/RankMatrix.tsx", "client/src/components/rankMatrix/PairMatrixTab.tsx"],
+  // Per-row / per-cell / sort headers whose content says it all.
+  exempt: ["rmx-row", "rmx-cell", "rmx-chart", "rmx-sort", "rmx-card", "rmx-status", "rmx-t", "rmxp-row", "rmxp-cell", "rmxp-chart", "rmxp-sort", "rmxp-status", "rmxp-t"],
+};
+
+export const RMX_HINTS: HintCatalog = {
+  "rmx-tab-stocks": { does: "The seven single-stock rankings side by side: one row per name, one column per ranking." },
+  "rmx-tab-pairs": { does: "The four pair rankings side by side: one row per pair, each column's call on which leg to own." },
+  "rmx-run": {
+    does: "Loads each name's prices once, then runs all seven rankings at their defaults in parallel (each in its own worker). Columns fill in as they finish.",
+    note: "Earnings momentum needs workbook prints, so names outside the workbook have no Earnings cell. Live signal is the slowest column.",
+  },
+  "rmx-cancel": { does: "Stops every ranking still running." },
+  "rmx-min-have": { does: "How many rankings a name needs before it gets an Agreement score.", read: "Fewer = more names scored, but on thinner evidence." },
+  "rmx-level-counts": {
+    does: "Whether Level proximity counts toward Agreement and Split.",
+    note: "Near support isn't a bullish or bearish call by itself (a bounce or a break), so you may want it for reference only.",
+  },
+  "rmx-only-splits": { does: "Only names in the top 20% on one ranking and the bottom 20% on another — where the rankings disagree most." },
+  "rmx-corr-toggle": { does: "Shows how much each pair of rankings agrees today (Spearman ρ).", read: "Near 0 = independent views (worth combining); high = they say the same thing." },
+  "rmx-csv": { does: "Downloads the matrix as shown: rank, percentile and reading per ranking." },
+  "rmxp-peers": { does: "Which pairs of the scope's names to rank: same sub-industry (property type) or any two names.", note: "Pairs in your saved Pair Book are always included." },
+  "rmxp-snap": { does: "Which saved Pair Book to read (each Pair Rank run saves its top 50 pairs). The Pair Book column isn't recomputed here." },
+  "rmxp-run": { does: "Runs Disloc reversion, Seasonal pairs and Relative earnings on every pair, and reads the Pair Book snapshot." },
+  "rmxp-cancel": { does: "Stops every pair ranking still running." },
+  "rmxp-min-have": { does: "Only pairs with at least this many rankings making a call." },
+  "rmxp-only-conflict": { does: "Only pairs where at least one ranking favours each leg." },
+  "rmxp-csv": { does: "Downloads the pair matrix as shown." },
+};
+
+registerHints(RMX_HINTS, undefined, HINT_PAGE);
