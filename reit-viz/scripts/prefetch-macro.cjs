@@ -58,6 +58,7 @@ const FRED_SERIES = {
   // Requested by Macro Regime + the Evaluator's macro features but missing from
   // the catalog until 2026-10-05 → those inputs were silently empty.
   FEDFUNDS:     { id: "FEDFUNDS",     label: "Fed Funds (Effective, monthly)", category: "Rates",   unit: "%",   freq: "M" },
+  DFF:          { id: "DFF",          label: "Fed Funds (Effective, daily)",   category: "Rates",   unit: "%",   freq: "D" },
   GDPNOW:       { id: "GDPNOW",       label: "GDPNow (Atlanta Fed nowcast)",  category: "Economy", unit: "%",   freq: "Q" },
   BAMLH0A0HYM2: { id: "BAMLH0A0HYM2", label: "HY OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },
   BAMLC0A0CM:   { id: "BAMLC0A0CM",   label: "IG OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },

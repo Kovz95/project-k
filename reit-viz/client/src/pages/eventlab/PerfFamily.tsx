@@ -56,6 +56,7 @@ import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { usePersistedState } from "@/lib/persistedState";
 import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, compositeChartSymbol, type SeasonalSettings } from "./SeasonalSections";
 import { SeasonalRankSection, SEASONAL_RANK_DEFAULTS, type SeasonalRankCfg } from "./SeasonalRankSection";
+import { RegimesSection, REGIME_CFG_DEFAULTS, hydrateRegimeCfg, type RegimeCfg, type RegimeComposite } from "./RegimesSection";
 import { usePerfSparks, pathDetailFor, useSeasonalSparks, type Spark, type PerfPathView } from "@/lib/perfPathsData";
 import { Sparkline } from "@/components/perf/Sparkline";
 import { PathPanel } from "./PathPanel";
@@ -817,6 +818,9 @@ export default function PerfFamily() {
   // Seasonal Rank view settings (docs/seasonal-rank-plan.md) — saved with templates / workspaces.
   const [seasonalRank, setSeasonalRank] = useState<SeasonalRankCfg>(SEASONAL_RANK_DEFAULTS);
   const patchSeasonalRank = useCallback((p: Partial<SeasonalRankCfg>) => setSeasonalRank((c) => ({ ...c, ...p })), []);
+  // Regimes view settings (docs/macro-regimes-plan.md) — saved with templates / workspaces.
+  const [regimeCfg, setRegimeCfg] = useState<RegimeCfg>(REGIME_CFG_DEFAULTS);
+  const patchRegime = useCallback((p: Partial<RegimeCfg>) => setRegimeCfg((c) => ({ ...c, ...p })), []);
   // Path charts (docs/perf-path-charts-plan.md): sparkline column + per-cell detail panel.
   const [showPaths, setShowPaths] = useState(true);
   const [pathOpen, setPathOpen] = useState<{ ticker: string; key: string } | null>(null);
@@ -936,9 +940,10 @@ export default function PerfFamily() {
       colFiltersSeasonalBull: cfBull.filters,
       colFiltersSeasonalBear: cfBear.filters,
       seasonalRank,
+      regimes: regimeCfg,
       showPaths,
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, quarterStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, showPaths]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, quarterStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, regimeCfg, showPaths]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -959,6 +964,7 @@ export default function PerfFamily() {
     }
     if (typeof state.showPaths === "boolean") setShowPaths(state.showPaths);
     if (state.seasonalRank && typeof state.seasonalRank === "object") setSeasonalRank({ ...SEASONAL_RANK_DEFAULTS, ...state.seasonalRank });
+    if (state.regimes && typeof state.regimes === "object") setRegimeCfg(hydrateRegimeCfg(state.regimes));
     if (state.showBaskets !== undefined) setShowBaskets(state.showBaskets);
     if (state.pairDefs !== undefined) hydratePairSet(state.pairDefs);
     if (typeof state.pairsOnly === "boolean") setPairsOnly(state.pairsOnly);
@@ -1002,7 +1008,7 @@ export default function PerfFamily() {
   const group = useGroupScope(groupWorkbook, "perf");
   const { hydrate: hydrateGroup } = group;
   const groupView: PerfGroupView | null =
-    viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" ? "periods" : viewMode === "monthly" ? "monthly" : viewMode === "seasonal-patterns" ? "seasonal" : null;
+    viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" || viewMode === "regimes" ? "periods" : viewMode === "monthly" ? "monthly" : viewMode === "seasonal-patterns" ? "seasonal" : null;
   const groupPriceOnly = useMemo(() => {
     // Exact saved list: every pinned name the workbook rows lack loads from Yahoo
     // (global-group listings resolved from the group's whole pool).
@@ -1164,7 +1170,7 @@ export default function PerfFamily() {
   });
 
   const isLoading =
-    viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank"
+    viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" || viewMode === "regimes"
       ? perfLoading
       : viewMode === "monthly"
       ? monthlyLoading
@@ -1175,7 +1181,7 @@ export default function PerfFamily() {
   // ── Filtered & sorted rows ──
   // Base (pre-filter) pool for the current view — feeds Country/Exchange options.
   const geoBasePool = useMemo<any[]>(() => {
-    if (viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank") return perfData || [];
+    if (viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" || viewMode === "regimes") return perfData || [];
     if (viewMode === "monthly") return monthlyData || [];
     if (viewMode === "seasonal-patterns") return seasonalData || [];
     return eventData || [];
@@ -1199,7 +1205,7 @@ export default function PerfFamily() {
     if (!s) return;
     const { viewMode: vm, monthlyStat: ms, periodStat: ps, ...rest } = s;
     hydrateState(rest);
-    if (!openedFromAlertRef.current && ["periods", "seasonality", "monthly", "events", "seasonal-patterns", "seasonal-rank"].includes(vm)) setViewMode(vm);
+    if (!openedFromAlertRef.current && ["periods", "seasonality", "monthly", "events", "seasonal-patterns", "seasonal-rank", "regimes"].includes(vm)) setViewMode(vm);
     if (ms in MONTHLY_STAT_SUFFIX) setMonthlyStat(ms);
     if (ps === "end" || ps === "max" || ps === "min") setPeriodStat(ps);
     if (typeof s.searchText === "string") setSearchText(s.searchText);
@@ -1382,6 +1388,15 @@ export default function PerfFamily() {
     () => ({ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }),
     [basketRowData, pairRowData],
   );
+  // Regimes: basket composites (when shown) and the pair set's ratio bars.
+  const regimeComposites = useMemo<RegimeComposite[]>(() => {
+    if (viewMode !== "regimes") return [];
+    const out: RegimeComposite[] = [];
+    if (showBaskets && !pairsOnly) for (const [k, bars] of Object.entries(basketRowData?.barsByName ?? {})) out.push({ key: k, isBasket: true, bars });
+    for (const [k, bars] of Object.entries(pairRowData?.barsByName ?? {})) out.push({ key: k, isPair: true, bars });
+    return out;
+  }, [viewMode, showBaskets, pairsOnly, basketRowData, pairRowData]);
+  const regimeRows = useMemo(() => (viewMode === "regimes" && pairsOnly && pairDefs.length ? [] : baseRows), [viewMode, pairsOnly, pairDefs.length, baseRows]);
   const pathView: PerfPathView | null = viewMode === "periods" || viewMode === "seasonality" || viewMode === "monthly" || viewMode === "events" ? viewMode : null;
   const pathOpts = useMemo(() => ({ customStart: customStart || undefined, customEnd: customEnd || undefined, eventType: eventType as EventType, barsByName: seasonalBarsByName }), [customStart, customEnd, eventType, seasonalBarsByName]);
   // The first 400 rows in the current order (the table windows past 200).
@@ -1576,6 +1591,7 @@ export default function PerfFamily() {
     { key: "events", label: "Event Returns" },
     { key: "seasonal-patterns", label: "Seasonal Patterns" },
     { key: "seasonal-rank", label: "Seasonal Rank" },
+    { key: "regimes", label: "Regimes" },
   ];
 
   const totalRowCount =
@@ -1805,7 +1821,7 @@ export default function PerfFamily() {
 
           {/* Basket scope + CSV export */}
           <div className="ml-auto flex items-center gap-1.5">
-            {viewMode !== "seasonal-patterns" && (
+            {viewMode !== "seasonal-patterns" && viewMode !== "regimes" && (
               <div className="flex items-center gap-1">
                 <span className="text-[11px] text-muted-foreground">Group:</span>
                 <Select value={groupBy} onValueChange={setGroupBy}>
@@ -1875,6 +1891,7 @@ export default function PerfFamily() {
               )}
             </div>
             <BasketScopeSelect scope={basketScope} className="h-6 text-[11px] w-auto min-w-[130px]" />
+            {viewMode !== "regimes" && (
             <Button
               variant="outline"
               size="sm"
@@ -1885,6 +1902,7 @@ export default function PerfFamily() {
               <Download className="w-3 h-3 mr-1" />
               CSV
             </Button>
+            )}
           </div>
         </div>
 
@@ -1936,6 +1954,8 @@ export default function PerfFamily() {
               ? "Detecting seasonal patterns (this may take a moment)..."
               : "Loading..."}
           </div>
+        ) : viewMode === "regimes" ? (
+          <RegimesSection rows={regimeRows} composites={regimeComposites} basketIdByName={basketIdByName} cfg={regimeCfg} setCfg={patchRegime} />
         ) : viewMode === "seasonal-rank" ? (
           <SeasonalRankSection rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank}
             pairRows={rankPairRows} pairBars={pairRowData?.barsByName} pairCount={pairDefs.length} pairsBusy={pairsComputing} />

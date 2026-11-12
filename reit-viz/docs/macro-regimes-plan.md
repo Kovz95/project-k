@@ -1,6 +1,6 @@
 # Macro Regimes on the Performance tab (plan)
 
-_Drafted 2026-11-12. Status: **PLAN — not built.** Builds on `lib/analogRegime.ts` (causal regime labels +
+_Drafted 2026-11-12. Status: **R0 + R1 BUILT 2026-11-12** (build notes §5); R2–R5 not started. Builds on `lib/analogRegime.ts` (causal regime labels +
 sliding luck test), `lib/analogMeasures.ts` (`publicationLagDays`, `carryOnto`), the FRED catalog in
 `server/routes.ts` (`FRED_SERIES`, served by `/api/macro/series` + `/data/macro`), `server/macro-events.json`
 (CPI / NFP / FOMC / GDP release dates 2010→2026-27), the Performance views in
@@ -149,3 +149,36 @@ peers). R2–R5 deepen it.
    as the default preset?
 3. **Default statistic**: absolute return, or vs Subind (recommended for ranking, §2.3)?
 4. **Flat state**: show it as its own column group, or hide it and compare only the two directional states?
+
+## 5. Build notes (R0 + R1, 2026-11-12)
+
+Decisions taken (the user said "use your recommendations"): **vs Subind is the default basis**, 10Y direction =
+**3-month change ± 25bp**, CPI = **headline YoY, accelerating / decelerating**, the third (flat / middle) state is
+**shown** with a "hide" toggle. Every parameter is editable ("sensitize"), plus a sensitivity grid.
+
+- **Engine** `shared/macroRegimes.ts`: 11 drivers (10Y, 2Y, curve 10−2, real 10Y = 10Y − breakeven, daily Fed funds
+  `DFF` — added to `FRED_SERIES` + prefetch, 30Y mortgage, CPI / core CPI with YoY / 3M / 6M annualised, breakevens,
+  HY OAS, unemployment). Modes: direction (change over N calendar days, flat band), level (two lines; equal = two
+  states), vs own history (causal percentile vs weekly past samples, 3/5/10 yrs or all). `confirmDays` hysteresis,
+  default **10 for daily / weekly drivers** (without it the 10Y flipped 100+ times in 16 years), 0 for monthly.
+  CPI switches on the real release date, unemployment on the jobs-report date (`macro-events.json`), else +45 days.
+- **Stats** per state: annualised (abs: compound; vs Subind: mean daily excess × 252), mean / median / win % of
+  21-day blocks inside spells, days, spells. Annualised needs **≥ 126 return days** in the state (`MIN_DAYS`); the
+  page fades anything with **< 3 spells** (`MIN_EPISODES`). Spread = first − second state. Luck = time-shift test
+  (100 deterministic shifts ≥ 1 yr). vs Subind = self-excluded subindustry mean, ≥ 2 other members (same rule as
+  Monthly / Quarterly).
+- **Golden tests** `verify-macro-regimes.mts` (all pass): CPI Mar-2024 known on 2024-04-10, transforms, labels,
+  hysteresis, causality for all three modes, previous-close crediting, injected drift recovered (luck 0.03),
+  **placebo 4.2 % of random-walk drivers with luck < 0.05**, peer excess, grid current cell = main stats.
+  Note: with confirm 10 the same injected drift gives luck ≈ 0.26 — fewer, longer spells are weaker evidence.
+- **Server** `routes.ts`: `GET /api/performance/regimes/known`, `GET /api/performance/regimes?spec=` (cachedScanRoute;
+  universe returns + peer excess cached per data version), `POST /api/performance/regimes/sensitivity`.
+- **Page** `RegimesSection.tsx` (Event Lab › Performance › Regimes): 12 presets, parameter bar, regime strip
+  (spells + driver line, today's state, share and spells per state), per-state column groups, vs Subind / Absolute,
+  sort + filter on every column (`perf-regimes`), CSV, sensitivity grid (scope median or one row; click a cell to
+  adopt it). Baskets, pairs and names outside the workbook run in `workers/macroRegimes.worker.ts` (absolute only).
+  Saved in templates / workspaces as `regimes`.
+- **Local verify recipe**: the 5001 container predates the routes. Copy its data (`docker cp reit-viz:/app/data/…`)
+  into a scratch dir, run `server/index.ts` there with tsx on a spare port (dev mode), and have the headless
+  browser on the 5210 client re-route only `/api/performance/regimes*` to it (request interception). A second
+  Vite verify instance on another port breaks React (duplicate dep pre-bundle) — don't.

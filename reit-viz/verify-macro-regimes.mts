@@ -1,0 +1,167 @@
+// Macro regimes engine checks (docs/macro-regimes-plan.md R0). Pure TS, no browser:
+//   npx tsx --tsconfig tsconfig.json verify-macro-regimes.mts
+// 1. Known-when: a CPI value is dated by its real release day; daily series +1 day.
+// 2. Direction / level / percentile labels on hand-made drivers; hysteresis.
+// 3. Causality: changing FUTURE driver values never changes past states.
+// 4. A return is credited to the state at the PREVIOUS close.
+// 5. Injected drift in one state is recovered, and the luck test flags it.
+// 6. Placebo: random-walk drivers unrelated to the stock give ≈ 5% luck < 0.05.
+// 7. Peer excess = own return minus the self-excluded peer mean (≥ 2 others).
+// 8. The sensitivity grid's current cell equals the main stats.
+import macroEvents from "./server/macro-events.json";
+import {
+  buildKnown, regimeTimeline, labelDates, statesForReturns, regimeStats, dailyReturns, peerExcess,
+  normalizeSpec, sensitivityGrid, timelineSummary, seriesRegimeStats, type RawPoint, type KnownPoint,
+} from "./shared/macroRegimes.ts";
+
+let fails = 0;
+const ok = (c: boolean, msg: string) => { console.log(`${c ? "PASS" : "FAIL"}  ${msg}`); if (!c) fails++; };
+const DAY = 86400000;
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const days = (from: string, n: number) => Array.from({ length: n }, (_, i) => iso(Date.parse(from + "T00:00:00Z") + i * DAY));
+let seed = 7;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+const tradingDays = (from: string, n: number) => days(from, Math.ceil(n * 1.45)).filter((d) => { const w = new Date(d + "T00:00:00Z").getUTCDay(); return w !== 0 && w !== 6; }).slice(0, n);
+
+// 1. Known-when
+{
+  const cpi: RawPoint[] = [];
+  for (let y = 2022; y <= 2024; y++) for (let m = 1; m <= 12; m++) cpi.push({ time: `${y}-${String(m).padStart(2, "0")}-01`, value: 100 * Math.pow(1.003, (y - 2022) * 12 + m) });
+  const k = buildKnown(normalizeSpec({ driver: "CPI", transform: "yoy" }), { CPIAUCSL: cpi }, macroEvents as Record<string, string[]>);
+  const mar = k.find((p) => p.time === "2024-03-01");
+  ok(mar?.at === "2024-04-10", `CPI Mar-2024 known on its release day 2024-04-10 (got ${mar?.at})`);
+  ok(Math.abs((mar?.value ?? 0) - (Math.pow(1.003, 12) - 1) * 100) < 1e-9, `CPI YoY transform = ${(mar?.value ?? 0).toFixed(4)}%`);
+  ok(k.every((p) => p.at > p.time.slice(0, 7) + "-31".slice(0, 3)), "every CPI value is public only after its month");
+  const k3 = buildKnown(normalizeSpec({ driver: "CPI", transform: "ann3m" }), { CPIAUCSL: cpi }, macroEvents as Record<string, string[]>);
+  ok(Math.abs(k3[k3.length - 1].value - (Math.pow(1.003, 12) - 1) * 100) < 1e-9, "CPI annualised 3M of a steady 0.3%/mo = YoY");
+  const d = buildKnown(normalizeSpec({ driver: "DGS10" }), { DGS10: [{ time: "2024-05-03", value: 4.5 }] });
+  ok(d[0].at === "2024-05-04", "daily series known the next day");
+  const curve = buildKnown(normalizeSpec({ driver: "CURVE_10_2" }), { DGS10: [{ time: "2024-05-03", value: 4.5 }, { time: "2024-05-06", value: 4.4 }], DGS2: [{ time: "2024-05-03", value: 4.9 }] });
+  ok(curve.length === 1 && Math.abs(curve[0].value + 0.4) < 1e-12, "two-series driver = A − B on shared dates only");
+}
+
+// 2. Labels
+{
+  const ds = days("2020-01-01", 400);
+  // Rises 1bp/day for 200 days, then falls 1bp/day.
+  const raw = ds.map((t, i) => ({ time: t, value: 2 + (i < 200 ? i : 400 - i) / 100 }));
+  const spec = normalizeSpec({ driver: "DGS10", mode: "direction", lookbackDays: 30, band: 10, confirmDays: 0 });
+  const tl = regimeTimeline(buildKnown(spec, { DGS10: raw }), spec, ds[ds.length - 1]);
+  const at = (d: string) => tl.state[Math.round((Date.parse(d) - Date.parse(tl.start)) / DAY)];
+  ok(at("2020-01-20") === -1, "no state before the lookback has history");
+  ok(at("2020-04-01") === 0, "rising 30bp/30d > 10bp band → Rising");
+  ok(at("2020-08-04") === 2, "around the turn the 30d change is inside the band → Flat");
+  ok(at("2020-10-01") === 1, "falling → Falling");
+  const conf = normalizeSpec({ ...spec, confirmDays: 20 });
+  const tlc = regimeTimeline(buildKnown(conf, { DGS10: raw }), conf, ds[ds.length - 1]);
+  const firstFall = (t: typeof tl) => t.state.findIndex((s) => s === 1);
+  ok(firstFall(tlc) === firstFall(tl) + 19, `confirm 20 days: the new state takes over on its 20th day (${firstFall(tl)} → ${firstFall(tlc)})`);
+  const lv = normalizeSpec({ driver: "DGS10", mode: "level", hi: 3, lo: 2.5, confirmDays: 0 });
+  const tll = regimeTimeline(buildKnown(lv, { DGS10: raw }), lv, ds[ds.length - 1]);
+  const atl = (d: string) => tll.state[Math.round((Date.parse(d) - Date.parse(tll.start)) / DAY)];
+  ok(atl("2020-01-10") === 1 && atl("2020-03-01") === 2 && atl("2020-05-01") === 0, "level: below lo / between / at or above hi");
+  ok(timelineSummary(tl).episodes[0] === 1 && timelineSummary(tl).episodes[1] === 1, "one rising and one falling spell");
+  // A monthly value goes stale after 80 days with no new reading.
+  const sparse = normalizeSpec({ driver: "UNRATE", mode: "level", hi: 5, lo: 5 });
+  const tls = regimeTimeline(buildKnown(sparse, { UNRATE: [{ time: "2020-01-01", value: 4 }] }, macroEvents as Record<string, string[]>), sparse, "2020-12-31");
+  ok(tls.state[0] === 1 && tls.state[tls.state.length - 1] === -1, "a monthly reading stops counting after 80 days");
+}
+
+// 3. Causality (percentile and direction)
+{
+  const ds = days("2012-01-01", 3000);
+  let v = 2;
+  const raw = ds.map((t) => ({ time: t, value: (v += gauss() * 0.03) }));
+  for (const mode of ["percentile", "direction", "level"] as const) {
+    const spec = normalizeSpec({ driver: "DGS10", mode, pctYears: 5, hi: 2, lo: 1.5 });
+    const end = ds[ds.length - 1];
+    const a = regimeTimeline(buildKnown(spec, { DGS10: raw }), spec, end);
+    const cut = 2000;
+    const raw2 = raw.map((p, i) => (i > cut ? { ...p, value: p.value + 5 } : p));
+    const b = regimeTimeline(buildKnown(spec, { DGS10: raw2 }), spec, end);
+    let same = true;
+    for (let i = 0; i <= cut; i++) if (a.state[i] !== b.state[i]) { same = false; break; }
+    let differs = false;
+    for (let i = cut + 2; i < a.state.length; i++) if (a.state[i] !== b.state[i]) { differs = true; break; }
+    ok(same && differs, `${mode}: shifting future values leaves past states unchanged (and does change later ones)`);
+  }
+}
+
+// 4. Credited to the previous close
+{
+  const lab = new Int8Array([0, 1, 1, 0]);
+  const st = statesForReturns(lab);
+  ok(st[0] === -1 && st[1] === 0 && st[2] === 1 && st[3] === 1, "return i gets the state at close i−1");
+}
+
+// 5 + 6. Drift recovery and placebo
+{
+  const N = 2600;
+  const dates = tradingDays("2012-01-03", N);
+  const end = dates[N - 1];
+  const mkDriver = () => { let x = 3; return days("2011-06-01", 5600).map((t) => ({ time: t, value: (x += gauss() * 0.04) })); };
+  const spec = normalizeSpec({ driver: "DGS10", mode: "direction", lookbackDays: 91, band: 25 });
+  // Drift: +8 bp/day (≈ +22%/yr) only on days whose previous close was in state 0.
+  {
+    // Confirm 0 here: this checks the mechanism. Longer confirms mean fewer, longer
+    // spells and so a weaker luck test — that is the honest result, not a bug.
+    const sp0 = normalizeSpec({ ...spec, confirmDays: 0 });
+    const known = buildKnown(sp0, { DGS10: mkDriver() });
+    const tl = regimeTimeline(known, sp0, end);
+    const st = statesForReturns(labelDates(dates, tl));
+    const closes = [100];
+    for (let i = 1; i < N; i++) closes.push(closes[i - 1] * (1 + gauss() * 0.012 + (st[i] === 0 ? 0.0008 : 0)));
+    const r = regimeStats(dailyReturns(closes), st, null);
+    ok((r.spread ?? 0) > 10, `injected drift recovered: Rising − Falling = ${r.spread?.toFixed(1)}%/yr`);
+    ok((r.luck ?? 1) < 0.05, `luck test flags it (luck ${r.luck?.toFixed(3)})`);
+    ok(r.abs[0].episodes >= 2 && r.abs[0].blocks > 0 && r.abs[0].medBlock !== null, `episodes ${r.abs[0].episodes}, blocks ${r.abs[0].blocks}, median block ${r.abs[0].medBlock?.toFixed(2)}%`);
+    const viaSeries = seriesRegimeStats(dates, closes, tl, null, { luck: false });
+    ok(viaSeries.spread === r.spread, "seriesRegimeStats = regimeStats on the same inputs");
+  }
+  // Placebo
+  let hits = 0, runs = 0;
+  for (let k = 0; k < 120; k++) {
+    const known = buildKnown(spec, { DGS10: mkDriver() });
+    const tl = regimeTimeline(known, spec, end);
+    const closes = [100];
+    for (let i = 1; i < N; i++) closes.push(closes[i - 1] * (1 + gauss() * 0.012));
+    const r = seriesRegimeStats(dates, closes, tl, null, { shifts: 100 });
+    if (r.luck === null) continue;
+    runs++;
+    if (r.luck < 0.05) hits++;
+  }
+  const rate = hits / Math.max(1, runs);
+  ok(runs >= 100 && rate <= 0.12, `placebo: ${hits}/${runs} = ${(rate * 100).toFixed(1)}% with luck < 0.05 (expect ≈ 5%)`);
+}
+
+// 7. Peer excess
+{
+  const a = new Float64Array([NaN, 0.01, 0.02]), b = new Float64Array([NaN, 0.03, 0.0]), c = new Float64Array([NaN, -0.01, NaN]), d = new Float64Array([NaN, 0.05, 0.01]);
+  const ex = peerExcess([a, b, c, d], ["X", "X", "X", "Y"]);
+  ok(Math.abs(ex[0]![1] - (0.01 - (0.03 - 0.01) / 2)) < 1e-12, "excess = own − mean of the other members");
+  ok(Number.isNaN(ex[0]![2]), "needs ≥ 2 other members with a return that day");
+  ok(ex[3] === null, "a group of one has no peers");
+}
+
+// 8. Sensitivity grid current cell
+{
+  const N = 1500;
+  const dates = tradingDays("2014-01-02", N);
+  let x = 2;
+  const raw = days("2013-06-01", 2400).map((t) => ({ time: t, value: (x += gauss() * 0.04) }));
+  const spec = normalizeSpec({ driver: "DGS10" });
+  const known: KnownPoint[] = buildKnown(spec, { DGS10: raw });
+  const closes = [100];
+  for (let i = 1; i < N; i++) closes.push(closes[i - 1] * (1 + gauss() * 0.01));
+  const ret = dailyReturns(closes);
+  const g = sensitivityGrid(known, spec, dates[N - 1], [{ dates, ret, excess: null }], 0);
+  const cur = g.cells.find((c) => c.current);
+  const main = seriesRegimeStats(dates, closes, regimeTimeline(known, spec, dates[N - 1]), null, { luck: false });
+  ok(!!cur && cur.one?.spread === main.spread && g.cells.length === 25, `grid has 25 cells and its current cell = main spread (${main.spread?.toFixed(2)})`);
+  const lvl = sensitivityGrid(known, normalizeSpec({ driver: "DGS10", mode: "level", hi: 2, lo: 1.5 }), dates[N - 1], [{ dates, ret, excess: null }], null);
+  ok(lvl.cells.some((c) => !c.ok) && lvl.cells.filter((c) => c.ok).every((c) => c.names <= 1), "level grid skips lower-above-upper cells");
+}
+
+console.log(fails ? `\n${fails} FAILED` : "\nALL PASS");
+process.exit(fails ? 1 : 0);

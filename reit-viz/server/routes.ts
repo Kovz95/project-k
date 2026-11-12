@@ -37,6 +37,11 @@ import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundam
 import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
+import {
+  DRIVERS as REGIME_DRIVERS, buildKnown as buildRegimeKnown, regimeTimeline, labelDates as labelRegimeDates, statesForReturns,
+  regimeStats, dailyReturns, peerExcess, flattenStats, normalizeSpec as normalizeRegimeSpec, timelineSummary, sensitivityGrid,
+  type RegimeSpec, type KnownPoint,
+} from "@shared/macroRegimes";
 import { periodStartDate } from "@shared/periodStart";
 import { parseSeasonalOpts, scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts } from "@shared/seasonalScan";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
@@ -2053,6 +2058,7 @@ export async function registerRoutes(server: Server, app: Express) {
     // Requested by Macro Regime + the Evaluator's macro features but missing from
     // the catalog until 2026-10-05 → those inputs were silently empty.
     FEDFUNDS:     { id: "FEDFUNDS",     label: "Fed Funds (Effective, monthly)", category: "Rates",   unit: "%",   freq: "M" },
+    DFF:          { id: "DFF",          label: "Fed Funds (Effective, daily)",   category: "Rates",   unit: "%",   freq: "D" },
     GDPNOW:       { id: "GDPNOW",       label: "GDPNow (Atlanta Fed nowcast)",  category: "Economy", unit: "%",   freq: "Q" },
     BAMLH0A0HYM2: { id: "BAMLH0A0HYM2", label: "HY OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },
     BAMLC0A0CM:   { id: "BAMLC0A0CM",   label: "IG OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },
@@ -6329,6 +6335,104 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json({ rows, missing, pending });
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "performance group failed" });
+    }
+  });
+
+  // ── Macro regimes (docs/macro-regimes-plan.md R1) ──
+  // GET  /api/performance/regimes/known?driver=&transform=  → the driver's values, each dated by when it became public
+  // GET  /api/performance/regimes?spec=<json>               → per workbook name: returns in each state, abs + vs subindustry
+  // POST /api/performance/regimes/sensitivity {spec, tickers?, ticker?} → spread grid over two parameters
+  // Engine: shared/macroRegimes.ts (the page runs the same code for baskets, pairs and Yahoo names).
+  const regimeToday = () => new Date().toISOString().slice(0, 10);
+  async function regimeKnownFor(spec: RegimeSpec): Promise<KnownPoint[]> {
+    const raw: Record<string, { time: string; value: number }[]> = {};
+    for (const id of REGIME_DRIVERS[spec.driver].fred) raw[id] = await getMacroSeries(id);
+    return buildRegimeKnown(spec, raw, macroEventsJson as Record<string, string[]>);
+  }
+  function parseRegimeSpec(v: unknown): RegimeSpec {
+    let o: any = v;
+    if (typeof v === "string") { try { o = JSON.parse(v); } catch { o = {}; } }
+    return normalizeRegimeSpec(o && typeof o === "object" ? o : {});
+  }
+  // Workbook closes as daily returns + subindustry excess, built once per data version.
+  let regimeUniverse: { sig: string; dates: string[]; rows: any[]; ret: Float64Array[]; excess: (Float64Array | null)[] } | null = null;
+  async function loadRegimeUniverse() {
+    const tickerDir = path.join(modeDataDir(), "tickers");
+    const files = fs.existsSync(tickerDir) ? fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json")) : [];
+    const dates = getDates();
+    const sig = `${modeDataDir()}|${dates.length}|${tickerDataSignature(tickerDir, files)}`;
+    if (regimeUniverse?.sig === sig) return regimeUniverse;
+    const tickersMeta: any[] = (() => { try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; } })();
+    const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
+    const rows: any[] = [], ret: Float64Array[] = [];
+    for (const file of files) {
+      await yieldToLoop();
+      const ticker = file.replace(".json", "");
+      const meta = metaByTicker.get(ticker);
+      if (!meta) continue;
+      const closes = new Float64Array(dates.length).fill(NaN);
+      let lastClose: number | null = null;
+      try {
+        const raw = readJSON(path.join(tickerDir, file));
+        if (raw.close) for (const [i, c] of decodeMetricToMap(raw.close)) if (i < dates.length && c > 0) { closes[i] = c; lastClose = c; }
+      } catch { /* no closes */ }
+      rows.push({
+        ticker, name: meta.name || "",
+        economy: meta.economy || "", sector: meta.sector || "", subsector: meta.subsector || "",
+        industryGroup: meta.industryGroup || "", industry: meta.industry || "", subindustry: meta.subindustry || "",
+        lastClose,
+      });
+      ret.push(dailyReturns(closes));
+    }
+    const excess = peerExcess(ret, rows.map((r) => r.subindustry || null));
+    regimeUniverse = { sig, dates, rows, ret, excess };
+    return regimeUniverse;
+  }
+
+  app.get("/api/performance/regimes/known", async (req, res) => {
+    try {
+      const spec = parseRegimeSpec({ driver: req.query.driver, transform: req.query.transform });
+      const known = await regimeKnownFor(spec);
+      res.json({ driver: spec.driver, transform: spec.transform, known });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "regime inputs failed" });
+    }
+  });
+
+  app.get("/api/performance/regimes", cachedScanRoute("/api/performance/regimes", async (req, res) => {
+    try {
+      const spec = parseRegimeSpec(req.query.spec);
+      const known = await regimeKnownFor(spec);
+      if (!known.length) return res.status(503).json({ error: `No ${REGIME_DRIVERS[spec.driver].label} data on the server yet` });
+      const u = await loadRegimeUniverse();
+      const tl = regimeTimeline(known, spec, regimeToday());
+      const st = statesForReturns(labelRegimeDates(u.dates, tl));
+      const rows: any[] = [];
+      for (let k = 0; k < u.rows.length; k++) {
+        if (k % 10 === 9) await yieldToLoop();
+        rows.push({ ...u.rows[k], ...flattenStats(regimeStats(u.ret[k], st, u.excess[k])) });
+      }
+      res.json({ spec, names: tl.names, nStates: tl.nStates, summary: timelineSummary(tl), asOf: u.dates[u.dates.length - 1] ?? null, rows });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "regimes failed" });
+    }
+  }));
+
+  app.post("/api/performance/regimes/sensitivity", async (req, res) => {
+    try {
+      const spec = parseRegimeSpec(req.body?.spec);
+      const known = await regimeKnownFor(spec);
+      if (!known.length) return res.status(503).json({ error: `No ${REGIME_DRIVERS[spec.driver].label} data on the server yet` });
+      const u = await loadRegimeUniverse();
+      const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
+      const idx = u.rows.map((r, k) => k).filter((k) => !want || want.has(u.rows[k].ticker));
+      const series = idx.map((k) => ({ dates: u.dates, ret: u.ret[k], excess: u.excess[k] }));
+      const oneT = typeof req.body?.ticker === "string" ? req.body.ticker : null;
+      const one = oneT ? idx.findIndex((k) => u.rows[k].ticker === oneT) : -1;
+      await yieldToLoop();
+      res.json({ spec, ...sensitivityGrid(known, spec, regimeToday(), series, one >= 0 ? one : null), names: series.length, ticker: one >= 0 ? oneT : null });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "regime sensitivity failed" });
     }
   });
 
