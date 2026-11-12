@@ -31,3 +31,15 @@ reit-viz/data/*.bak-*
 
 # Yield-correlation dataset — rebuilt daily in-process by server/yieldCorr.ts
 reit-viz/data/yield-corr/
+
+# Local working files (spreadsheets, screenshots, Pine/TradingView scratch) — kept out of git
+reit-viz/.claude/skills/kpi-fundamentals-workbook.zip
+reit-viz/Bloomberg ID check - 37 names.xlsx
+reit-viz/GLOBAL UNIVERSE - BBG all 9413 names (needs refresh).xlsx
+reit-viz/REIT comp sheet - bloomberg - 77 names (needs refresh).xlsx
+reit-viz/This Pine Script* code is subject.txt
+reit-viz/sigma-analogs-panel.png
+reit-viz/sigma-analogs-study.png
+reit-viz/tables.json
+reit-viz/tradingview/
+reit-viz/trendline from tradingview.txt
