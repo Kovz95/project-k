@@ -2,11 +2,13 @@
 // seven single-stock rankings as oriented percentiles + Agreement (equal-weight mean)
 // + Split (best − worst); Pairs tab = the pair rankings. Kernels: lib/rankMatrix (pure),
 // lib/rankMatrixRun (load once → each ranking's own worker).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Play, Square, ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
+import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -25,7 +27,7 @@ import "@/lib/hints/rankMatrix";
 
 const heat = (p: number) => `hsla(${(p / 100) * 130}, 70%, 42%, ${0.18 + Math.abs(p - 50) / 50 * 0.5})`;
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
-type SortKey = RMColKey | "agreement" | "split" | "name" | "delta";
+type SortKey = RMColKey | "agreement" | "split" | "name" | "delta" | "course" | "rest";
 const SNAPS_KEY = "reit-viz:rank-matrix:snapshots";
 const LEVEL_KEYS = ["subindustry", "industry", "industryGroup", "subsector", "sector"];
 const VAL_YEARS = 5, VAL_H = 21;
@@ -182,11 +184,16 @@ function StockMatrix({ names }: { names: RMName[] }) {
   useEffect(() => { if (!vsId || !mySnaps.some((x) => x.id === vsId)) setVsId(mySnaps.find((x) => x.date < today)?.id ?? ""); }, [mySnaps, vsId, today]);
   const vs = mySnaps.find((x) => x.id === vsId) ?? null;
   const delta = useMemo(() => (vs && rows.length ? diffVsSnap(rows, vs) : null), [vs, rows]);
+  // Course: each name's strongest live seasonal window on the side the matrix favours
+  // (Agreement ≥ 50 → bullish window, < 50 → bearish) — lib/liveCourse, shared scan with Seasonal Patterns.
+  const { index: courseIdx } = useLiveCourses(rows.length > 0);
+  const courseOfRow = useCallback((r: RMRow): LiveCourse | null => (r.agreement == null ? null : liveCourseFor(courseIdx, r.name, r.agreement >= 50)), [courseIdx]);
   const shown = useMemo(() => {
     const v = rows.filter((r) => Object.keys(r.cells).length > 0 && (!onlySplits || isSplit(r)));
-    const key = (r: RMRow): number | string | null => sort.k === "name" ? r.name : sort.k === "agreement" ? r.agreement : sort.k === "split" ? r.split?.gap ?? null : sort.k === "delta" ? delta?.get(r.name)?.dAgree ?? null : r.cells[sort.k]?.pct ?? null;
+    const key = (r: RMRow): number | string | null => sort.k === "name" ? r.name : sort.k === "agreement" ? r.agreement : sort.k === "split" ? r.split?.gap ?? null : sort.k === "delta" ? delta?.get(r.name)?.dAgree ?? null
+      : sort.k === "course" ? courseShare(courseOfRow(r)?.c) : sort.k === "rest" ? courseOfRow(r)?.c.restMean ?? null : r.cells[sort.k]?.pct ?? null;
     return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
-  }, [rows, onlySplits, sort, delta]);
+  }, [rows, onlySplits, sort, delta, courseOfRow]);
   const stale = ranKey && ranKey !== scopeKey && !running;
   const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.short;
   const th = (k: SortKey, label: string, title: string) => (
@@ -195,9 +202,10 @@ function StockMatrix({ names }: { names: RMName[] }) {
     </th>
   );
   const csv = () => {
-    const head = ["ticker", "agreement", "columns", "split_gap", "split_best", "split_worst", ...(vs ? ["agreement_change"] : []), ...visible.flatMap((c) => [`${c.k}_rank`, `${c.k}_pct`, `${c.k}_reading`])];
+    const head = ["ticker", "agreement", "columns", "split_gap", "split_best", "split_worst", ...(vs ? ["agreement_change"] : []), ...visible.flatMap((c) => [`${c.k}_rank`, `${c.k}_pct`, `${c.k}_reading`]), "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct"];
     const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
-    const lines = shown.map((r) => [r.name, f2(r.agreement, 1), r.have, f2(r.split?.gap, 1), r.split ? short(r.split.best) : "", r.split ? short(r.split.worst) : "", ...(vs ? [delta?.get(r.name)?.dAgree ?? (delta?.get(r.name)?.isNew ? "new" : "")] : []), ...visible.flatMap((c) => { const x = r.cells[c.k]; return x ? [x.rank, x.pct.toFixed(1), q(x.text)] : ["", "", ""]; })].join(","));
+    const lines = shown.map((r) => [r.name, f2(r.agreement, 1), r.have, f2(r.split?.gap, 1), r.split ? short(r.split.best) : "", r.split ? short(r.split.worst) : "", ...(vs ? [delta?.get(r.name)?.dAgree ?? (delta?.get(r.name)?.isNew ? "new" : "")] : []), ...visible.flatMap((c) => { const x = r.cells[c.k]; return x ? [x.rank, x.pct.toFixed(1), q(x.text)] : ["", "", ""]; }),
+      ...(() => { const lc = courseOfRow(r); return lc ? [q(lc.label), lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })()].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "rank_matrix.csv"; a.click();
   };
 
@@ -275,6 +283,8 @@ function StockMatrix({ names }: { names: RMName[] }) {
               {th("agreement", "Agreement", "Average percentile across the rankings the name has (equal weight)")}
               {th("split", "Split", "Best ranking's percentile minus worst ranking's")}
               {vs && th("delta", "Δ Agr", `Change in Agreement since ${vs.date}`)}
+              {th("course", "Course", "The name's strongest live Seasonal Patterns window on the side the matrix favours (Agreement ≥ 50 → bullish, < 50 → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail.")}
+              {th("rest", "Rest", "Average return over the rest of that window for those past years")}
               {visible.map((c) => {
                 const col = cols[c.k]; const t = col?.t;
                 return (
@@ -288,7 +298,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
             </tr></thead>
             <tbody>
               {shown.map((r) => (
-                <MatrixRow key={r.name} r={r} visible={visible} delta={delta?.get(r.name) ?? null} vsDate={vs?.date ?? ""} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={short} />
+                <MatrixRow key={r.name} r={r} visible={visible} delta={delta?.get(r.name) ?? null} vsDate={vs?.date ?? ""} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={short} course={courseOfRow(r)} />
               ))}
             </tbody>
           </table>
@@ -299,7 +309,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
   );
 }
 
-function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short }: { r: RMRow; visible: RMColDef[]; delta: RMDelta | null; vsDate: string; open: boolean; onToggle: () => void; short: (k: RMColKey) => string }) {
+function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short, course }: { r: RMRow; visible: RMColDef[]; delta: RMDelta | null; vsDate: string; open: boolean; onToggle: () => void; short: (k: RMColKey) => string; course: LiveCourse | null }) {
   const arrow = (d: number | undefined) => (d == null || Math.abs(d) < 15 ? null : <span className={`ml-0.5 text-[9px] ${d > 0 ? "text-emerald-300" : "text-rose-300"}`}>{d > 0 ? "▲" : "▼"}{Math.abs(d)}</span>);
   return (
     <>
@@ -310,6 +320,10 @@ function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short }: { r: RM
           {r.split ? <>{r.split.gap.toFixed(0)} <span className="text-[9px] text-muted-foreground">{short(r.split.best)}↑ {short(r.split.worst)}↓</span></> : "—"}
         </td>
         {vsDate && <td className={`px-1.5 text-right ${delta?.dAgree == null ? "text-muted-foreground" : delta.dAgree > 0 ? "text-emerald-300" : delta.dAgree < 0 ? "text-rose-300" : ""}`} data-testid={`rmx-delta-${r.name}`} title={delta?.was.agreement != null ? `was ${delta.was.agreement} on ${vsDate}` : ""}>{delta?.isNew ? "new" : delta?.dAgree == null ? "—" : `${delta.dAgree > 0 ? "+" : ""}${delta.dAgree}`}</td>}
+        <td className="px-1.5 text-right whitespace-nowrap font-sans" data-testid={`rmx-course-${r.name}`} title={course ? `Live ${course.bull ? "bullish" : "bearish"} window ${course.label} (t ${course.t.toFixed(2)})` : "No live seasonal window with a reading on the side the matrix favours"}>
+          {course ? <CourseBadge course={course.c} bull={course.bull} compact /> : <span className="opacity-30">—</span>}
+        </td>
+        <td className="px-1.5 text-right" data-testid={`rmx-rest-${r.name}`}>{course ? <CourseRest course={course.c} bull={course.bull} /> : <span className="opacity-30">—</span>}</td>
         {visible.map((c) => {
           const x = r.cells[c.k];
           return <td key={c.k} className="px-1.5 text-right whitespace-nowrap" style={x ? { background: heat(x.pct) } : undefined} title={x ? `${x.text}${delta?.was[c.k] != null ? `\nwas ${delta.was[c.k]} on ${vsDate}` : ""}` : "no reading"} data-testid={`rmx-cell-${r.name}-${c.k}`}>{x ? <>#{x.rank} <span className="text-[9px] opacity-80">· {x.pct.toFixed(0)}</span>{arrow(delta?.dPct[c.k])}</> : <span className="opacity-30">—</span>}</td>;
@@ -317,7 +331,7 @@ function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short }: { r: RM
         <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={r.name} source="Rank Matrix" testId={`rmx-chart-${r.name}`} /></td>
       </tr>
       {open && (
-        <tr className="bg-muted/20" data-testid={`rmx-card-${r.name}`}><td colSpan={visible.length + (vsDate ? 5 : 4)} className="px-3 py-2">
+        <tr className="bg-muted/20" data-testid={`rmx-card-${r.name}`}><td colSpan={visible.length + (vsDate ? 7 : 6)} className="px-3 py-2">
           <div className="space-y-1">
             {visible.map((c) => {
               const x = r.cells[c.k];
