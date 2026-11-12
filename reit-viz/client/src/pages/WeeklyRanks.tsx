@@ -29,6 +29,8 @@ import { Input } from "@/components/ui/input";
 import { analyzeConviction, compareRankings, pairKey, type ConvictionState } from "@/lib/convictionGraph";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
+import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { takeWeeklyRanksImport, weeklyRanksImportPending, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -314,17 +316,26 @@ export default function WeeklyRanks() {
 
   // Per-column filters on the rank view. Rows are tickers in hand-ranked order;
   // filtering only hides rows (ranks / order are never changed by a filter).
+  // Course: each name's strongest live seasonal window on the side your order implies
+  // (top half → long → bullish window, bottom half → short → bearish) — lib/liveCourse.
+  const { index: courseIdx } = useLiveCourses(order.length > 0);
+  const courseOf = useCallback((t: string): LiveCourse | null => {
+    const i = order.indexOf(t);
+    return i < 0 ? null : liveCourseFor(courseIdx, t, i + 1 <= order.length / 2);
+  }, [order, courseIdx]);
   const rankFilterCols = useMemo<FilterColumn<string>[]>(() => {
     const pos = new Map<string, number>();
     order.forEach((t, i) => pos.set(t, i + 1));
     return [
+      { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the live window's way", get: (t) => courseShare(courseOf(t)?.c) },
+      { key: "rest", type: "num", label: "Rest of that live window, avg %", get: (t) => courseOf(t)?.c.restMean ?? null },
       { key: "ticker", type: "text", label: "Ticker", get: (t) => t },
       { key: "name", type: "text", label: "Name", get: (t) => metaMap.get(t)?.name ?? "" },
       { key: "sector", type: "cat", label: getClassTaxonomy().label("subindustry"), get: (t) => sectorLabel(t) },
       { key: "lw", type: "num", label: "LW", get: (t) => lastWeekRank.get(t) ?? null },
       { key: "delta", type: "num", label: "Δ", get: (t) => { const lw = lastWeekRank.get(t); return lw != null ? lw - (pos.get(t) ?? 0) : null; } },
     ];
-  }, [order, metaMap, lastWeekRank]);
+  }, [order, metaMap, lastWeekRank, courseOf]);
   const cf = useColumnFilters(rankFilterCols, { persistKey: "weekly-ranks" });
   const filteredOrder = useMemo(() => cf.apply(order), [cf.apply, order]);
 
@@ -573,12 +584,14 @@ export default function WeeklyRanks() {
   };
 
   const exportCsv = () => {
-    const lines = ["rank,ticker,name,last_week_rank,delta"];
+    const lines = ["rank,ticker,name,last_week_rank,delta,course_window,course_side,course_against,course_finished,course_of,course_rest_pct"];
     filteredOrder.forEach((t) => {
       const i = order.indexOf(t);
       const lw = lastWeekRank.get(t);
       const delta = lw != null ? lw - (i + 1) : "";
-      lines.push([i + 1, t, `"${(metaMap.get(t)?.name ?? t).replace(/"/g, '""')}"`, lw ?? "", delta].join(","));
+      const lc = courseOf(t);
+      const courseCsv = lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""];
+      lines.push([i + 1, t, `"${(metaMap.get(t)?.name ?? t).replace(/"/g, '""')}"`, lw ?? "", delta, ...courseCsv].join(","));
     });
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -627,6 +640,15 @@ export default function WeeklyRanks() {
         <td className={`text-right pr-2 font-mono ${delta == null ? "text-muted-foreground" : delta > 0 ? "text-emerald-400" : delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`wr-delta-${t}`}>
           {delta == null ? "—" : delta > 0 ? `+${delta}` : delta}
         </td>
+        {(() => {
+          const lc = courseOf(t);
+          return (<>
+            <td className="text-right pr-2 whitespace-nowrap" data-testid={`wr-course-${t}`} title={lc ? `Live ${lc.bull ? "bullish" : "bearish"} window ${lc.label} (t ${lc.t.toFixed(2)})` : "No live seasonal window with a reading on the side your order implies"}>
+              {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
+            </td>
+            <td className="text-right pr-2" data-testid={`wr-rest-${t}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
+          </>);
+        })()}
         <td className="text-right pr-2 whitespace-nowrap">
           <Hinted id="wr-up"><button className="text-muted-foreground hover:text-foreground disabled:opacity-30" onClick={() => move(t, -1)} disabled={i === 0} data-testid={`wr-up-${t}`}><ChevronUp className="w-3.5 h-3.5 inline" /></button></Hinted>
           <Hinted id="wr-down"><button className="text-muted-foreground hover:text-foreground disabled:opacity-30 ml-1" onClick={() => move(t, 1)} disabled={i === order.length - 1} data-testid={`wr-down-${t}`}><ChevronDown className="w-3.5 h-3.5 inline" /></button></Hinted>
@@ -819,6 +841,8 @@ export default function WeeklyRanks() {
                   <th className="text-left py-1" data-testid="wr-col-sector" title={hintTitle("wr-col-sector")}><span className="inline-flex items-center gap-1">{getClassTaxonomy().label("subindustry")}<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-lw" title={hintTitle("wr-col-lw")}><span className="inline-flex items-center gap-1 flex-row-reverse">LW<ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-delta" title={hintTitle("wr-col-delta")}><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-course" title="The name's strongest live Seasonal Patterns window on the side your order implies (top half of the list → long → bullish window, bottom half → short → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail."><span className="inline-flex items-center gap-1 flex-row-reverse">Course<ColumnFilterButton cf={cf} columnKey="course" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-rest" title="Average return over the rest of that window for those past years"><span className="inline-flex items-center gap-1 flex-row-reverse">Rest<ColumnFilterButton cf={cf} columnKey="rest" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-move" title={hintTitle("wr-col-move")}>Move</th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-calls" title={hintTitle("wr-col-calls")}>Calls</th>
                 </tr>
@@ -829,7 +853,7 @@ export default function WeeklyRanks() {
                     <Fragment key={grp.label}>
                       <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card"
                         onClick={() => grpCollapse.toggle(grp.label)} data-testid="wr-group-header">
-                        <td colSpan={9} className="px-2 py-1 text-[10px]">
+                        <td colSpan={11} className="px-2 py-1 text-[10px]">
                           <span className="inline-block w-3">{grpCollapse.isCollapsed(grp.label) ? "▸" : "▾"}</span>
                           <span className="font-semibold text-foreground uppercase tracking-wide">{grp.label}</span>
                           <span className="ml-2 text-muted-foreground">{grp.count} name{grp.count > 1 ? "s" : ""} · best #{grp.best} · avg #{grp.avg.toFixed(1)}</span>
