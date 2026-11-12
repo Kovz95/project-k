@@ -1,5 +1,5 @@
 // Golden tests for Rank Matrix (lib/rankMatrix, lib/pairMatrix). Run: npx tsx scripts/test-rank-matrix.ts
-import { percentiles, buildMatrix, isSplit, columnCorr, type RMColumn } from "../client/src/lib/rankMatrix";
+import { percentiles, buildMatrix, isSplit, columnCorr, scopeHash, snapshotOf, diffVsSnap, addSnap, RM_SNAP_KEEP, type RMColumn, type RMSnap } from "../client/src/lib/rankMatrix";
 import { buildPairMatrix, pairKey, type PMColumn } from "../client/src/lib/pairMatrix";
 import { validateMatrix, forwardByMonth, type RMHist, type RMFwd } from "../client/src/lib/rankMatrixValidate";
 
@@ -81,6 +81,25 @@ console.log("5. Validate: noisy views of one planted signal → Agreement beats 
   check(v.months === 60 && v.columns.length === 5, `${v.months} months, ${v.decisions} name-months`);
   const fw = forwardByMonth(new Map([["A", { dates: ["2024-01-30", "2024-01-31", "2024-02-01", "2024-02-02"], adj: [1, 2, 4, 8] }]]), 2, "2024-01");
   check(Math.abs(fw.get("2024-01")!.get("A")! - Math.log(8 / 2) * 100) < 1e-9, "forward return from the month-end close, h bars ahead");
+}
+
+console.log("6. snapshots: save, diff, keep");
+{
+  const before = buildMatrix(["A", "B", "C"], [col("strength", { A: 3, B: 2, C: 1 }), col("pca", { A: 1, B: 2, C: 3 })], undefined, 2);
+  const snap = snapshotOf(before, ["strength", "pca"], scopeHash(["A", "B", "C"]), "page", "2026-11-01");
+  check(snap.rows.A.join(",") === "50,100,0" && snap.rows.C.join(",") === "50,0,100", `stored [agreement, strength, pca]: A ${snap.rows.A.join("/")}, C ${snap.rows.C.join("/")}`);
+  const after = buildMatrix(["A", "B", "C", "D"], [col("strength", { A: 1, B: 2, C: 3, D: 4 }), col("pca", { A: 1, B: 2, C: 3, D: 4 })], undefined, 2);
+  const d = diffVsSnap(after, snap);
+  check(d.get("D")!.isNew && !d.get("A")!.isNew, "D is new, A isn't");
+  check(d.get("A")!.dPct.strength === -100 && d.get("A")!.was.strength === 100, `A's strength fell from 100 to 0 (Δ ${d.get("A")!.dPct.strength})`);
+  check(d.get("A")!.dAgree === 0 - 50, `A's Agreement change = now − then (${d.get("A")!.dAgree})`);
+  check(scopeHash(["b", "A", "c"]) === scopeHash(["C", "a", "B"]) && scopeHash(["A", "B"]) !== scopeHash(["A", "C"]), "scope hash ignores order and case, changes with names");
+  let list: RMSnap[] = [];
+  for (let i = 0; i < RM_SNAP_KEEP + 5; i++) list = addSnap(list, { ...snap, date: `2026-${String(1 + Math.floor(i / 28)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}`, id: `x${i}` });
+  list = addSnap(list, { ...snap, scope: "other", id: "o" });
+  check(list.filter((x) => x.scope === snap.scope).length === RM_SNAP_KEEP && list.some((x) => x.scope === "other"), `keeps the latest ${RM_SNAP_KEEP} per scope, other scopes untouched`);
+  const replaced = addSnap(list, { ...snap, date: list.filter((x) => x.scope === snap.scope).at(-1)!.date, id: "same-day" });
+  check(replaced.filter((x) => x.scope === snap.scope).length === RM_SNAP_KEEP && replaced.some((x) => x.id === "same-day"), "a second run the same day replaces that day's snapshot");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

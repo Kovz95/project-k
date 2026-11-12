@@ -18,6 +18,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { createWallFromTickers } from "@/lib/walls";
 import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { seasonalBars } from "@/lib/seasonalRankSeries";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
 import { Sparkline } from "@/components/perf/Sparkline";
@@ -119,6 +120,7 @@ interface SectionProps {
 export function SeasonalRankSection(props: SectionProps) {
   const { cfg, setCfg } = props;
   const pairsMode = cfg.subject === "pairs";
+  usePublishRankSettings("seasonal", pairsMode ? null : { horizon: cfg.horizon, peers: cfg.peers, peerLevel: cfg.peerLevel, calendarOnly: cfg.calendarOnly, lookback: cfg.lookback, minYears: cfg.minYears, shrinkK: cfg.shrinkK }, "Seasonal Rank");
   return (
     <div data-testid="seasonal-rank-view" className="text-xs">
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card">

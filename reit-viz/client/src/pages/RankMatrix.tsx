@@ -3,7 +3,7 @@
 // + Split (best − worst); Pairs tab = the pair rankings. Kernels: lib/rankMatrix (pure),
 // lib/rankMatrixRun (load once → each ranking's own worker).
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Loader2, Play, Square, ChevronDown, ChevronRight } from "lucide-react";
+import { Download, Loader2, Play, Square, ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -16,15 +16,18 @@ import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/compon
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { scopeTargets, scopeSymbol } from "@/lib/boundedRun";
 import { usePersistedState } from "@/lib/persistedState";
-import { RM_COLUMNS, buildMatrix, columnCorr, isSplit, type RMColKey, type RMColumn, type RMRow } from "@/lib/rankMatrix";
-import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, histSeasonal, histAnalogs, monthEndDates, type RMName, type RMOhlc } from "@/lib/rankMatrixRun";
+import { RM_COLUMNS, buildMatrix, columnCorr, isSplit, scopeHash, snapshotOf, diffVsSnap, addSnap, type RMColKey, type RMColDef, type RMColumn, type RMRow, type RMSnap, type RMDelta } from "@/lib/rankMatrix";
+import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
+import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, histSeasonal, histAnalogs, monthEndDates, resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
 import { validateMatrix, forwardByMonth, type RMHist, type RMValidate } from "@/lib/rankMatrixValidate";
 import { PairMatrixTab } from "@/components/rankMatrix/PairMatrixTab";
 import "@/lib/hints/rankMatrix";
 
 const heat = (p: number) => `hsla(${(p / 100) * 130}, 70%, 42%, ${0.18 + Math.abs(p - 50) / 50 * 0.5})`;
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
-type SortKey = RMColKey | "agreement" | "split" | "name";
+type SortKey = RMColKey | "agreement" | "split" | "name" | "delta";
+const SNAPS_KEY = "reit-viz:rank-matrix:snapshots";
+const LEVEL_KEYS = ["subindustry", "industry", "industryGroup", "subsector", "sector"];
 const VAL_YEARS = 5, VAL_H = 21;
 type ColState = { status: "idle" | "running" | "done" | "error"; done: number; total: number; error?: string };
 
@@ -46,7 +49,8 @@ export default function RankMatrix() {
     const wb = new Set(allTickers.map((t) => t.ticker.toUpperCase()));
     return [...new Map(targets.map((t) => [t.ticker.toUpperCase(), t])).values()].map((t) => {
       const r = rowBy.get(t.ticker.toUpperCase());
-      return { ticker: t.ticker, inWorkbook: wb.has(t.ticker.toUpperCase()), group: String((r as any)?.subindustry ?? (r as any)?.industry ?? "") };
+      const levels = Object.fromEntries(LEVEL_KEYS.map((k) => [k, String((r as any)?.[k] ?? "")]));
+      return { ticker: t.ticker, inWorkbook: wb.has(t.ticker.toUpperCase()), group: levels.subindustry || levels.industry, levels };
     });
   }, [targets, rowBy, allTickers]);
 
@@ -87,6 +91,20 @@ function StockMatrix({ names }: { names: RMName[] }) {
   const [levelCounts, setLevelCounts] = usePersistedState("reit-viz:rank-matrix:level-counts", true);
   const [openRow, setOpenRow] = useState<string | null>(null);
   const [showCorr, setShowCorr] = useState(false);
+  // P3: settings source, column picker, snapshots.
+  const [mode, setMode] = usePersistedState<"page" | "defaults">("reit-viz:rank-matrix:settings-mode", "page");
+  const [ranS, setRanS] = useState<RMSettings | null>(null);
+  const [order, setOrder] = usePersistedState<RMColKey[]>("reit-viz:rank-matrix:col-order", RM_COLUMNS.map((c) => c.k));
+  const [hidden, setHidden] = usePersistedState<RMColKey[]>("reit-viz:rank-matrix:col-hidden", []);
+  const [pickOpen, setPickOpen] = useState(false);
+  const visible = useMemo<RMColDef[]>(() => {
+    const known = [...order.filter((k) => RM_COLUMNS.some((c) => c.k === k)), ...RM_COLUMNS.map((c) => c.k).filter((k) => !order.includes(k))];
+    return known.filter((k) => !hidden.includes(k)).map((k) => RM_COLUMNS.find((c) => c.k === k)!);
+  }, [order, hidden]);
+  const [snaps, setSnaps] = useState<RMSnap[]>([]);
+  const [vsId, setVsId] = useState("");
+  const savedFor = useRef("");
+  useEffect(() => { void loadServerPref<RMSnap[]>(SNAPS_KEY).then((v) => { if (Array.isArray(v)) setSnaps(v); }).catch(() => {}); }, []);
   const cancel = useRef(false);
   // Validate (P2): prices and the month-end histories stay in memory only.
   const pxRef = useRef<Map<string, RMOhlc> | null>(null);
@@ -97,27 +115,29 @@ function StockMatrix({ names }: { names: RMName[] }) {
 
   const run = async () => {
     cancel.current = false; setRunning(true); setCols({}); setRanKey(scopeKey);
+    const S = resolveSettings(mode === "page"); setRanS(S); savedFor.current = "";
+    const want = new Set(visible.map((c) => c.k));
     const init: typeof state = { prices: { status: "running", done: 0, total: names.length } };
-    for (const c of RM_COLUMNS) init[c.k] = { status: "running", done: 0, total: 0 };
+    for (const c of visible) init[c.k] = { status: "running", done: 0, total: 0 };
     setState(init);
     const isCancelled = () => cancel.current;
     const prog = (k: RMColKey | "prices", done: number, total: number) => setState((s) => ({ ...s, [k]: { ...(s[k] ?? { status: "running" }), status: "running", done, total } }));
     const settle = (k: RMColKey, p: Promise<RMColumn>) => p.then((c) => { if (!cancel.current) { setCols((x) => ({ ...x, [k]: c })); setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "done" } })); } })
       .catch((e) => setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "error", error: String(e?.message ?? e) } })));
     // Earnings and Live signal have their own loaders — start them at once.
-    const early = [settle("earnings", colEarnings(names, prog, isCancelled)), settle("signal", colSignal(names, prog, isCancelled))];
+    const early = [want.has("earnings") ? settle("earnings", colEarnings(names, prog, isCancelled, S)) : null, want.has("signal") ? settle("signal", colSignal(names, prog, isCancelled, S)) : null];
     setExtraHist({}); setValErr("");
     const px = await loadOhlc(names, prog, isCancelled);
     pxRef.current = px;
     setState((s) => ({ ...s, prices: { status: "done", done: px.size, total: names.length } }));
-    const groupOf = new Map(names.map((n) => [n.ticker, n.group]));
+    const groupOf = peerGroups(names, S);
     if (!cancel.current) await Promise.all([
       ...early,
-      settle("strength", colStrength(px, prog, isCancelled)),
-      settle("level", colLevel(px, prog, isCancelled)),
-      settle("pca", colPca(px, prog, isCancelled)),
-      settle("seasonal", colSeasonal(px, groupOf, prog, isCancelled)),
-      settle("analogs", colAnalogs(px, prog, isCancelled)),
+      want.has("strength") ? settle("strength", colStrength(px, prog, isCancelled, S)) : null,
+      want.has("level") ? settle("level", colLevel(px, prog, isCancelled, S)) : null,
+      want.has("pca") ? settle("pca", colPca(px, prog, isCancelled, S)) : null,
+      want.has("seasonal") ? settle("seasonal", colSeasonal(px, groupOf, prog, isCancelled, S)) : null,
+      want.has("analogs") ? settle("analogs", colAnalogs(px, prog, isCancelled, S)) : null,
     ]);
     setRunning(false);
   };
@@ -128,26 +148,45 @@ function StockMatrix({ names }: { names: RMName[] }) {
     cancel.current = false; setValErr("");
     try {
       const asOfs = monthEndDates(px, VAL_YEARS);
-      const groupOf = new Map(names.map((n) => [n.ticker, n.group]));
+      const S = ranS ?? resolveSettings(false);
+      const groupOf = peerGroups(names, S);
+      const vis = new Set(visible.map((c) => c.k));
       const next: Partial<Record<RMColKey, RMHist>> = { ...extraHist };
-      if (!next.seasonal) { setValBusy("seasonal history"); next.seasonal = await histSeasonal(px, groupOf, asOfs, () => {}); }
-      if (!next.analogs && !cancel.current) {
+      if (vis.has("seasonal") && cols.seasonal && !next.seasonal) { setValBusy("seasonal history"); next.seasonal = await histSeasonal(px, groupOf, asOfs, () => {}, S); }
+      if (vis.has("analogs") && cols.analogs && !next.analogs && !cancel.current) {
         setValBusy("analog history");
-        next.analogs = await histAnalogs(px, VAL_YEARS, (_k, d, t) => setValBusy(`analog history ${d}/${t} month-ends`), () => cancel.current);
+        next.analogs = await histAnalogs(px, VAL_YEARS, (_k, d, t) => setValBusy(`analog history ${d}/${t} month-ends`), () => cancel.current, S);
       }
       if (!cancel.current) setExtraHist(next);
     } catch (e: any) { if (!cancel.current) setValErr(e?.message ?? "Validate failed"); }
     finally { setValBusy(""); }
   };
 
-  const colList = useMemo(() => RM_COLUMNS.map((c) => cols[c.k]).filter((c): c is RMColumn => !!c), [cols]);
-  const include = useMemo(() => RM_COLUMNS.filter((c) => c.k !== "level" || levelCounts).map((c) => c.k), [levelCounts]);
+  const colList = useMemo(() => visible.map((c) => cols[c.k]).filter((c): c is RMColumn => !!c), [cols, visible]);
+  const include = useMemo(() => visible.filter((c) => c.k !== "level" || levelCounts).map((c) => c.k), [levelCounts, visible]);
   const rows = useMemo(() => (colList.length ? buildMatrix(names.map((n) => n.ticker), colList, include, minHave) : []), [colList, names, include, minHave]);
+  // Snapshot: saved once per finished run (one per day per scope and settings mode).
+  const scope = useMemo(() => scopeHash(names.map((n) => n.ticker)), [names]);
+  const allDone = !running && visible.length > 0 && visible.every((c) => cols[c.k]) && ranKey === scopeKey;
+  useEffect(() => {
+    if (!allDone || !ranS || names.length > 1500) return;
+    const date = new Date().toISOString().slice(0, 10);
+    const snap = snapshotOf(rows, colList.map((c) => c.k), scope, mode, date);
+    const tag = `${snap.id}|${Object.keys(snap.rows).length}|${snap.cols.join(",")}`;
+    if (savedFor.current === tag) return;
+    savedFor.current = tag;
+    setSnaps((prev) => { const next = addSnap(prev, snap); void saveServerPref(SNAPS_KEY, next); return next; });
+  }, [allDone, ranS, rows, colList, scope, mode, names.length]);
+  const mySnaps = useMemo(() => snaps.filter((x) => x.scope === scope).sort((a, b) => b.date.localeCompare(a.date) || a.mode.localeCompare(b.mode)), [snaps, scope]);
+  const today = new Date().toISOString().slice(0, 10);
+  useEffect(() => { if (!vsId || !mySnaps.some((x) => x.id === vsId)) setVsId(mySnaps.find((x) => x.date < today)?.id ?? ""); }, [mySnaps, vsId, today]);
+  const vs = mySnaps.find((x) => x.id === vsId) ?? null;
+  const delta = useMemo(() => (vs && rows.length ? diffVsSnap(rows, vs) : null), [vs, rows]);
   const shown = useMemo(() => {
     const v = rows.filter((r) => Object.keys(r.cells).length > 0 && (!onlySplits || isSplit(r)));
-    const key = (r: RMRow): number | string | null => sort.k === "name" ? r.name : sort.k === "agreement" ? r.agreement : sort.k === "split" ? r.split?.gap ?? null : r.cells[sort.k]?.pct ?? null;
+    const key = (r: RMRow): number | string | null => sort.k === "name" ? r.name : sort.k === "agreement" ? r.agreement : sort.k === "split" ? r.split?.gap ?? null : sort.k === "delta" ? delta?.get(r.name)?.dAgree ?? null : r.cells[sort.k]?.pct ?? null;
     return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
-  }, [rows, onlySplits, sort]);
+  }, [rows, onlySplits, sort, delta]);
   const stale = ranKey && ranKey !== scopeKey && !running;
   const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.short;
   const th = (k: SortKey, label: string, title: string) => (
@@ -156,9 +195,9 @@ function StockMatrix({ names }: { names: RMName[] }) {
     </th>
   );
   const csv = () => {
-    const head = ["ticker", "agreement", "columns", "split_gap", "split_best", "split_worst", ...RM_COLUMNS.flatMap((c) => [`${c.k}_rank`, `${c.k}_pct`, `${c.k}_reading`])];
+    const head = ["ticker", "agreement", "columns", "split_gap", "split_best", "split_worst", ...(vs ? ["agreement_change"] : []), ...visible.flatMap((c) => [`${c.k}_rank`, `${c.k}_pct`, `${c.k}_reading`])];
     const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
-    const lines = shown.map((r) => [r.name, f2(r.agreement, 1), r.have, f2(r.split?.gap, 1), r.split ? short(r.split.best) : "", r.split ? short(r.split.worst) : "", ...RM_COLUMNS.flatMap((c) => { const x = r.cells[c.k]; return x ? [x.rank, x.pct.toFixed(1), q(x.text)] : ["", "", ""]; })].join(","));
+    const lines = shown.map((r) => [r.name, f2(r.agreement, 1), r.have, f2(r.split?.gap, 1), r.split ? short(r.split.best) : "", r.split ? short(r.split.worst) : "", ...(vs ? [delta?.get(r.name)?.dAgree ?? (delta?.get(r.name)?.isNew ? "new" : "")] : []), ...visible.flatMap((c) => { const x = r.cells[c.k]; return x ? [x.rank, x.pct.toFixed(1), q(x.text)] : ["", "", ""]; })].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "rank_matrix.csv"; a.click();
   };
 
@@ -168,18 +207,48 @@ function StockMatrix({ names }: { names: RMName[] }) {
         {running ? (
           <Hinted id="rmx-cancel"><Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={stop} data-testid="rmx-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (
-          <Hinted id="rmx-run"><Button size="sm" className="h-7 text-[11px] gap-1" disabled={names.length < 8} onClick={() => void run()} data-testid="rmx-run"><Play className="w-3 h-3" /> Rank {names.length.toLocaleString()} names on all 7</Button></Hinted>
+          <Hinted id="rmx-run"><Button size="sm" className="h-7 text-[11px] gap-1" disabled={names.length < 8} onClick={() => void run()} data-testid="rmx-run"><Play className="w-3 h-3" /> Rank {names.length.toLocaleString()} names on {visible.length === RM_COLUMNS.length ? "all 7" : `${visible.length} rankings`}</Button></Hinted>
         )}
+        <Hinted id="rmx-settings-mode"><label className="flex items-center gap-1">settings
+          <select value={mode} onChange={(e) => setMode(e.target.value as "page" | "defaults")} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="rmx-settings-mode">
+            <option value="page">each page's saved settings</option><option value="defaults">defaults</option>
+          </select></label></Hinted>
+        <div className="relative">
+          <Hinted id="rmx-columns"><button type="button" onClick={() => setPickOpen((v) => !v)} className="h-6 px-2 rounded border border-border inline-flex items-center gap-1 hover:bg-accent" data-testid="rmx-columns"><Columns3 className="w-3 h-3" /> Columns {visible.length}/{RM_COLUMNS.length}</button></Hinted>
+          {pickOpen && (
+            <div className="absolute z-30 mt-1 w-64 rounded border border-border bg-popover shadow-lg p-1.5 space-y-0.5" data-testid="rmx-columns-popover">
+              {[...order.filter((k) => RM_COLUMNS.some((c) => c.k === k)), ...RM_COLUMNS.map((c) => c.k).filter((k) => !order.includes(k))].map((k, i, arr) => {
+                const c = RM_COLUMNS.find((x) => x.k === k)!;
+                const move = (d: number) => { const a = [...arr]; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; setOrder(a); };
+                return (
+                  <div key={k} className="flex items-center gap-1 text-[11px]">
+                    <label className="flex items-center gap-1 flex-1 cursor-pointer"><input type="checkbox" checked={!hidden.includes(k)} onChange={(e) => setHidden((h) => (e.target.checked ? h.filter((x) => x !== k) : [...h, k]))} data-testid={`rmx-col-show-${k}`} />{c.label}</label>
+                    <button type="button" className="p-0.5 hover:bg-accent rounded disabled:opacity-30" disabled={i === 0} onClick={() => move(-1)} aria-label={`Move ${c.label} left`} data-testid={`rmx-col-up-${k}`}><ArrowUp className="w-3 h-3" /></button>
+                    <button type="button" className="p-0.5 hover:bg-accent rounded disabled:opacity-30" disabled={i === arr.length - 1} onClick={() => move(1)} aria-label={`Move ${c.label} right`} data-testid={`rmx-col-down-${k}`}><ArrowDown className="w-3 h-3" /></button>
+                  </div>
+                );
+              })}
+              <div className="text-[10px] text-muted-foreground pt-1">Hidden rankings aren't run and don't count toward Agreement or Split.</div>
+            </div>
+          )}
+        </div>
         <Hinted id="rmx-min-have"><label className="flex items-center gap-1">Agreement needs ≥
           <select value={minHave} onChange={(e) => setMinHave(+e.target.value)} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="rmx-min-have">{[1, 2, 3, 4, 5].map((x) => <option key={x} value={x}>{x}</option>)}</select> rankings</label></Hinted>
         <Hinted id="rmx-level-counts"><label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={levelCounts} onChange={(e) => setLevelCounts(e.target.checked)} data-testid="rmx-level-counts" />Level proximity counts</label></Hinted>
         <Hinted id="rmx-only-splits"><label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={onlySplits} onChange={(e) => setOnlySplits(e.target.checked)} data-testid="rmx-only-splits" />Splits only (top 20% on one, bottom 20% on another)</label></Hinted>
+        {mySnaps.length > 0 && (
+          <Hinted id="rmx-vs"><label className="flex items-center gap-1">Δ vs
+            <select value={vsId} onChange={(e) => setVsId(e.target.value)} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="rmx-vs">
+              <option value="">—</option>
+              {mySnaps.map((x) => <option key={x.id} value={x.id}>{x.date}{x.mode === "defaults" ? " (defaults)" : ""} · {Object.keys(x.rows).length} names</option>)}
+            </select></label></Hinted>
+        )}
         {colList.length >= 2 && <Hinted id="rmx-corr-toggle"><button type="button" className="underline" onClick={() => setShowCorr((v) => !v)} data-testid="rmx-corr-toggle">{showCorr ? "hide" : "show"} how the rankings agree</button></Hinted>}
         {rows.length > 0 && <Hinted id="rmx-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[10px] ml-auto" onClick={csv} data-testid="rmx-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>}
       </div>
       {(running || colList.length > 0) && (
         <div className="flex items-center gap-1.5 flex-wrap text-[10px]" data-testid="rmx-status">
-          {(["prices", ...RM_COLUMNS.map((c) => c.k)] as const).map((k) => {
+          {(["prices", ...visible.map((c) => c.k)] as const).map((k) => {
             const s = state[k]; if (!s) return null;
             const label = k === "prices" ? "Prices" : short(k as RMColKey);
             return (
@@ -192,11 +261,11 @@ function StockMatrix({ names }: { names: RMName[] }) {
       )}
       {stale && <div className="text-[11px] text-muted-foreground">Scope changed — rank again.</div>}
       <div className="text-[10px] text-muted-foreground leading-snug">
-        Each column is that ranking at its defaults, as a <b>percentile within the scope, higher = more bullish</b> (green top, red bottom). <b>Agreement</b> = the average percentile across the rankings a name has (equal weight). <b>Split</b> = its best minus its worst ranking. Each header shows that ranking's own walk-forward Validate t — greyed when |t| &lt; 2: <b>none of these is a proven edge on its own</b>, and averaging rankings without an edge doesn't create one.
+        Each column is that ranking at {mode === "page" ? "the settings its page last used (defaults where the page was never opened — the header tooltip says which)" : "its defaults"}, as a <b>percentile within the scope, higher = more bullish</b> (green top, red bottom). <b>Agreement</b> = the average percentile across the rankings a name has (equal weight). <b>Split</b> = its best minus its worst ranking. Each header shows that ranking's own walk-forward Validate t — greyed when |t| &lt; 2: <b>none of these is a proven edge on its own</b>, and averaging rankings without an edge doesn't create one.
       </div>
       {showCorr && colList.length >= 2 && <CorrStrip cols={colList} />}
-      {colList.length === RM_COLUMNS.length && !running && (
-        <ValidateBlock cols={cols} extra={extraHist} px={pxRef.current} include={include} minHave={minHave} busy={valBusy} err={valErr} onRun={() => void validate()} onCancel={stop} />
+      {visible.length >= 2 && colList.length === visible.length && !running && (
+        <ValidateBlock visible={visible.map((c) => c.k)} cols={cols} extra={extraHist} px={pxRef.current} include={include} minHave={minHave} busy={valBusy} err={valErr} onRun={() => void validate()} onCancel={stop} />
       )}
       {rows.length > 0 && (
         <div className="overflow-auto max-h-[70vh] border border-border/40 rounded">
@@ -205,10 +274,11 @@ function StockMatrix({ names }: { names: RMName[] }) {
               <th className="px-1.5 text-left cursor-pointer" onClick={() => setSort((s) => ({ k: "name", dir: s.k === "name" ? (-s.dir as 1 | -1) : 1 }))} data-testid="rmx-sort-name">Name{sort.k === "name" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</th>
               {th("agreement", "Agreement", "Average percentile across the rankings the name has (equal weight)")}
               {th("split", "Split", "Best ranking's percentile minus worst ranking's")}
-              {RM_COLUMNS.map((c) => {
+              {vs && th("delta", "Δ Agr", `Change in Agreement since ${vs.date}`)}
+              {visible.map((c) => {
                 const col = cols[c.k]; const t = col?.t;
                 return (
-                  <th key={c.k} className="px-1.5 text-right whitespace-nowrap cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: c.k, dir: s.k === c.k ? (-s.dir as 1 | -1) : -1 }))} title={`${c.label}: higher = ${c.orient}.\nValidate: ${t == null ? col?.tNote ?? "—" : `t ${t.toFixed(2)} (${col?.tNote})`}`} data-testid={`rmx-sort-${c.k}`}>
+                  <th key={c.k} className="px-1.5 text-right whitespace-nowrap cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: c.k, dir: s.k === c.k ? (-s.dir as 1 | -1) : -1 }))} title={`${c.label}: higher = ${c.orient}.\nSettings: ${ranS?.source[c.k] ?? "—"}.\nValidate: ${t == null ? col?.tNote ?? "—" : `t ${t.toFixed(2)} (${col?.tNote})`}`} data-testid={`rmx-sort-${c.k}`}>
                     <div>{c.short}{!c.directional ? "*" : ""}{sort.k === c.k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</div>
                     <div className={`text-[9px] font-normal ${t != null && Math.abs(t) >= 2 ? "text-foreground font-semibold" : "opacity-60"}`} data-testid={`rmx-t-${c.k}`}>{t == null ? (col ? "t —" : "") : `t ${t.toFixed(2)}`}</div>
                   </th>
@@ -218,7 +288,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
             </tr></thead>
             <tbody>
               {shown.map((r) => (
-                <MatrixRow key={r.name} r={r} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={short} />
+                <MatrixRow key={r.name} r={r} visible={visible} delta={delta?.get(r.name) ?? null} vsDate={vs?.date ?? ""} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={short} />
               ))}
             </tbody>
           </table>
@@ -229,31 +299,34 @@ function StockMatrix({ names }: { names: RMName[] }) {
   );
 }
 
-function MatrixRow({ r, open, onToggle, short }: { r: RMRow; open: boolean; onToggle: () => void; short: (k: RMColKey) => string }) {
+function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short }: { r: RMRow; visible: RMColDef[]; delta: RMDelta | null; vsDate: string; open: boolean; onToggle: () => void; short: (k: RMColKey) => string }) {
+  const arrow = (d: number | undefined) => (d == null || Math.abs(d) < 15 ? null : <span className={`ml-0.5 text-[9px] ${d > 0 ? "text-emerald-300" : "text-rose-300"}`}>{d > 0 ? "▲" : "▼"}{Math.abs(d)}</span>);
   return (
     <>
       <tr className="border-t border-border/30 hover:bg-accent/20 cursor-pointer" onClick={onToggle} data-testid={`rmx-row-${r.name}`}>
-        <td className="px-1.5 font-bold whitespace-nowrap">{open ? <ChevronDown className="inline w-3 h-3" /> : <ChevronRight className="inline w-3 h-3" />} {r.name}</td>
+        <td className="px-1.5 font-bold whitespace-nowrap">{open ? <ChevronDown className="inline w-3 h-3" /> : <ChevronRight className="inline w-3 h-3" />} {r.name}{delta?.isNew ? <span className="ml-1 text-[9px] text-sky-300" title={`Not in the ${vsDate} snapshot`}>NEW</span> : null}</td>
         <td className="px-1.5 text-right font-semibold" style={r.agreement != null ? { background: heat(r.agreement) } : undefined}>{r.agreement == null ? "—" : <>{r.agreement.toFixed(0)}<span className="text-[9px] text-muted-foreground"> · {r.have}</span></>}</td>
         <td className="px-1.5 text-right whitespace-nowrap" title={r.split ? `best: ${short(r.split.best)} ${r.cells[r.split.best]!.pct.toFixed(0)} · worst: ${short(r.split.worst)} ${r.cells[r.split.worst]!.pct.toFixed(0)}` : ""}>
           {r.split ? <>{r.split.gap.toFixed(0)} <span className="text-[9px] text-muted-foreground">{short(r.split.best)}↑ {short(r.split.worst)}↓</span></> : "—"}
         </td>
-        {RM_COLUMNS.map((c) => {
+        {vsDate && <td className={`px-1.5 text-right ${delta?.dAgree == null ? "text-muted-foreground" : delta.dAgree > 0 ? "text-emerald-300" : delta.dAgree < 0 ? "text-rose-300" : ""}`} data-testid={`rmx-delta-${r.name}`} title={delta?.was.agreement != null ? `was ${delta.was.agreement} on ${vsDate}` : ""}>{delta?.isNew ? "new" : delta?.dAgree == null ? "—" : `${delta.dAgree > 0 ? "+" : ""}${delta.dAgree}`}</td>}
+        {visible.map((c) => {
           const x = r.cells[c.k];
-          return <td key={c.k} className="px-1.5 text-right whitespace-nowrap" style={x ? { background: heat(x.pct) } : undefined} title={x ? x.text : "no reading"} data-testid={`rmx-cell-${r.name}-${c.k}`}>{x ? <>#{x.rank} <span className="text-[9px] opacity-80">· {x.pct.toFixed(0)}</span></> : <span className="opacity-30">—</span>}</td>;
+          return <td key={c.k} className="px-1.5 text-right whitespace-nowrap" style={x ? { background: heat(x.pct) } : undefined} title={x ? `${x.text}${delta?.was[c.k] != null ? `\nwas ${delta.was[c.k]} on ${vsDate}` : ""}` : "no reading"} data-testid={`rmx-cell-${r.name}-${c.k}`}>{x ? <>#{x.rank} <span className="text-[9px] opacity-80">· {x.pct.toFixed(0)}</span>{arrow(delta?.dPct[c.k])}</> : <span className="opacity-30">—</span>}</td>;
         })}
         <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={r.name} source="Rank Matrix" testId={`rmx-chart-${r.name}`} /></td>
       </tr>
       {open && (
-        <tr className="bg-muted/20" data-testid={`rmx-card-${r.name}`}><td colSpan={RM_COLUMNS.length + 4} className="px-3 py-2">
+        <tr className="bg-muted/20" data-testid={`rmx-card-${r.name}`}><td colSpan={visible.length + (vsDate ? 5 : 4)} className="px-3 py-2">
           <div className="space-y-1">
-            {RM_COLUMNS.map((c) => {
+            {visible.map((c) => {
               const x = r.cells[c.k];
               return (
                 <div key={c.k} className="flex items-center gap-2 text-[11px]">
                   <span className="w-36 text-muted-foreground">{c.label}</span>
                   <div className="w-48 h-2.5 bg-muted rounded overflow-hidden">{x && <div className="h-full" style={{ width: `${Math.max(2, x.pct)}%`, background: heat(x.pct).replace(/[\d.]+\)$/, "0.9)") }} />}</div>
                   <span className="w-20 font-mono">{x ? `#${x.rank} · ${x.pct.toFixed(0)}` : "—"}</span>
+                  {vsDate && <span className="w-16 font-mono text-[10px] text-muted-foreground" title={`percentile on ${vsDate}`}>{delta?.was[c.k] != null ? `was ${delta.was[c.k]}` : ""}</span>}
                   <span className="text-muted-foreground truncate">{x ? x.text : "no reading (no data, no live signal, or not enough history)"}</span>
                 </div>
               );
@@ -284,19 +357,19 @@ function CorrStrip({ cols }: { cols: RMColumn[] }) {
   );
 }
 
-function ValidateBlock({ cols, extra, px, include, minHave, busy, err, onRun, onCancel }: {
-  cols: Partial<Record<RMColKey, RMColumn>>; extra: Partial<Record<RMColKey, RMHist>>; px: Map<string, RMOhlc> | null;
+function ValidateBlock({ visible, cols, extra, px, include, minHave, busy, err, onRun, onCancel }: {
+  visible: RMColKey[]; cols: Partial<Record<RMColKey, RMColumn>>; extra: Partial<Record<RMColKey, RMHist>>; px: Map<string, RMOhlc> | null;
   include: RMColKey[]; minHave: number; busy: string; err: string; onRun: () => void; onCancel: () => void;
 }) {
   const hists = useMemo(() => {
     const h: Partial<Record<RMColKey, RMHist>> = {};
-    for (const c of RM_COLUMNS) { const x = extra[c.k] ?? cols[c.k]?.hist; if (x) h[c.k] = x; }
+    for (const k of visible) { const x = extra[k] ?? cols[k]?.hist; if (x) h[k] = x; }
     return h;
-  }, [cols, extra]);
-  const ready = RM_COLUMNS.every((c) => hists[c.k]);
+  }, [cols, extra, visible]);
+  const ready = visible.every((k) => hists[k]);
   const val = useMemo<RMValidate | null>(() => {
     if (!ready || !px) return null;
-    const yms = [...(hists.strength?.keys() ?? [])].sort();
+    const yms = [...(hists[visible.find((k) => k !== "seasonal" && k !== "analogs") ?? visible[0]]?.keys() ?? [])].sort();
     const since = yms.length ? yms[Math.max(0, yms.length - VAL_YEARS * 12)] : "0000-00";
     const fwd = forwardByMonth(px, VAL_H, since);
     return validateMatrix(hists, fwd, VAL_H, include, minHave);
@@ -308,7 +381,7 @@ function ValidateBlock({ cols, extra, px, include, minHave, busy, err, onRun, on
   const verdict = !val || !a || a.ic.t == null ? "" :
     a.ic.t >= 2 ? `Agreement predicted the next ${VAL_H} days: IC t ${a.ic.t.toFixed(2)}, top-minus-bottom third ${pct(a.tmb.mean)} a month (t ${f2(a.tmb.t)}).${best && Math.abs(best.ic.t!) > a.ic.t ? ` But ${short(best.k)} alone did better (t ${best.ic.t!.toFixed(2)}).` : " Better than any single ranking on the same months."}`
     : a.ic.t <= -2 ? `Agreement predicted the WRONG way (IC t ${a.ic.t.toFixed(2)}): names most rankings liked went on to lag.`
-    : `Agreement didn't predict the next ${VAL_H} days (IC t ${a.ic.t.toFixed(2)}, top-minus-bottom third ${pct(a.tmb.mean)}, t ${f2(a.tmb.t)}). Combining rankings that lack an edge didn't create one.`;
+    : `Agreement didn't reach significance over the next ${VAL_H} days (IC t ${a.ic.t.toFixed(2)}, top-minus-bottom third ${pct(a.tmb.mean)}, t ${f2(a.tmb.t)}).${best && a.ic.t > Math.abs(best.ic.t!) ? ` It did beat every single ranking (best: ${short(best.k)} t ${best.ic.t!.toFixed(2)}) — a lead to watch, not a proven edge.` : " Combining rankings that lack an edge didn't create one."}${(val.consensusIc.t ?? 0) >= 2 ? ` Among names the rankings agree on, Agreement IC t ${val.consensusIc.t!.toFixed(2)} — one of nine tests here, so treat it as a lead too.` : ""}`;
   const row = (label: string, s: { mean: number | null; t: number | null; hit: number | null; months: number; perMonth: number }, kind: "ic" | "ret", what: string, id: string, bold = false) => (
     <tr key={id} className={`border-t border-border/40 ${bold ? "font-semibold" : ""}`} data-testid={`rmx-val-${id}`}>
       <td className="pr-3 py-0.5">{label}</td>
@@ -323,7 +396,7 @@ function ValidateBlock({ cols, extra, px, include, minHave, busy, err, onRun, on
     <div className="border border-border/40 rounded p-2 space-y-1" data-testid="rmx-validate">
       <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
         <span className="font-semibold text-foreground text-[11px]">Validate Agreement and Split</span>
-        <span>— at each month-end over {VAL_YEARS}y, all seven rankings rebuilt from data up to that date only (each ranking's own point-in-time history), percentiles within that month's names, Agreement and Split exactly as above; outcome = each name's next {VAL_H}-day return. t is Newey-West on the monthly series.</span>
+        <span>— at each month-end over {VAL_YEARS}y, every shown ranking rebuilt from data up to that date only (each ranking's own point-in-time history), percentiles within that month's names, Agreement and Split exactly as above; outcome = each name's next {VAL_H}-day return. t is Newey-West on the monthly series.</span>
         {!ready && !busy && <Hinted id="rmx-val-run"><Button size="sm" className="h-6 text-[10px] gap-1" onClick={onRun} data-testid="rmx-val-run"><Play className="w-3 h-3" /> Validate (builds the Seasonal and Analogs histories)</Button></Hinted>}
         {busy && <span className="inline-flex items-center gap-1" data-testid="rmx-val-busy"><Loader2 className="w-3 h-3 animate-spin" /> {busy} <button type="button" className="underline" onClick={onCancel}>cancel</button></span>}
       </div>
@@ -347,4 +420,10 @@ function ValidateBlock({ cols, extra, px, include, minHave, busy, err, onRun, on
       )}
     </div>
   );
+}
+
+/** Seasonal peer groups at the level the seasonal settings use ("scope" = everyone together). */
+function peerGroups(names: RMName[], S: RMSettings): Map<string, string> {
+  const lvl = S.seasonal.peerLevel;
+  return new Map(names.map((n) => [n.ticker, lvl === "scope" ? "scope" : (n.levels?.[lvl] ?? n.group ?? "")]));
 }

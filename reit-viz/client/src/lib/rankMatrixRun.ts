@@ -21,9 +21,59 @@ import { rankName, rankableConditions, scoreOf as analogScore, type AnalogRankRo
 import { monthEndIdx } from "@/lib/signalRank";
 import { THIN_N, type AnalogCondition } from "@/lib/analogEngine";
 import { MEASURE_BY_ID, defaultParams } from "@/lib/analogMeasures";
+import { readRankSettings } from "@/lib/rankSettings";
+import { DEFAULT_SURPRISE, type SurpriseConfig } from "@/lib/earningsReaction";
+import { srHorizon } from "@shared/seasonalRank";
+import type { CompKey } from "@/lib/strengthRank";
+import type { EMKey } from "@/lib/earningsMomentum";
+import type { PRCfg } from "@/lib/pcaResidRank";
+import type { LRCfg } from "@/lib/levelRank";
+import type { SRCfg, SRRankBy } from "@/lib/signalRank";
+import type { RankBy } from "@/lib/analogRank";
 import type { OhlcBar } from "@/lib/indicators";
 
-export interface RMName { ticker: string; inWorkbook: boolean; group: string }
+export interface RMName { ticker: string; inWorkbook: boolean; group: string; /** Classification by level (subindustry, industry, …) for the seasonal peer level. */ levels?: Record<string, string> }
+
+/** The settings every column runs with — each ranking's defaults, or what its page last published. */
+export interface RMSettings {
+  strength: { enabled: CompKey[] };
+  earnings: { enabled: EMKey[]; surprise: SurpriseConfig };
+  pca: { cfg: PRCfg; onlyFast: boolean };
+  level: { cfg: LRCfg };
+  signal: { cfg: SRCfg; by: SRRankBy; minRec: number; ids: string[] };
+  seasonal: { horizonDays: number; horizonKey: string; peers: boolean; peerLevel: string; calendarOnly: boolean; lookback: number; minYears: number; shrinkK: number };
+  analogs: { conditions: AnalogCondition[]; h: number; by: RankBy; minN: number };
+  /** Per column: "defaults" or "<page>, <date>". */
+  source: Record<RMColKey, string>;
+}
+export function resolveSettings(usePage: boolean): RMSettings {
+  const S: RMSettings = {
+    strength: { enabled: COMPONENTS.map((c) => c.k) },
+    earnings: { enabled: EM_COMPONENTS.map((c) => c.k), surprise: DEFAULT_SURPRISE },
+    pca: { cfg: PR_DEFAULTS, onlyFast: true },
+    level: { cfg: LR_DEFAULTS },
+    signal: { cfg: SR_DEFAULTS, by: "expected", minRec: 6, ids: srSignalIds(true) },
+    seasonal: { horizonDays: 30, horizonKey: "1M", peers: true, peerLevel: "subindustry", calendarOnly: true, lookback: 0, minYears: SEASONAL_DEFAULTS.minYears, shrinkK: SEASONAL_DEFAULTS.shrinkK },
+    analogs: { conditions: defaultAnalogConditions(), h: H, by: "vsNormal", minN: THIN_N },
+    source: { strength: "defaults", earnings: "defaults", pca: "defaults", level: "defaults", signal: "defaults", seasonal: "defaults", analogs: "defaults" },
+  };
+  if (!usePage) return S;
+  const src = (k: RMColKey, p: { at: string; from: string } | null) => { if (p) S.source[k] = `${p.from}, ${p.at}`; };
+  const st = readRankSettings("strength"); if (st?.v.enabled?.length) { S.strength = { enabled: st.v.enabled }; src("strength", st); }
+  const em = readRankSettings("earnings"); if (em?.v.enabled?.length) { S.earnings = { enabled: em.v.enabled, surprise: { ...DEFAULT_SURPRISE, ...(em.v.surprise ?? {}) } }; src("earnings", em); }
+  const pc = readRankSettings("pca"); if (pc?.v.cfg) { S.pca = { cfg: { ...PR_DEFAULTS, ...pc.v.cfg }, onlyFast: pc.v.onlyFast !== false }; src("pca", pc); }
+  const lv = readRankSettings("level"); if (lv?.v.cfg) { S.level = { cfg: { ...LR_DEFAULTS, ...lv.v.cfg } }; src("level", lv); }
+  const sg = readRankSettings("signal"); if (sg?.v.cfg) { S.signal = { cfg: { ...SR_DEFAULTS, ...sg.v.cfg }, by: sg.v.by ?? "expected", minRec: sg.v.minRec ?? 6, ids: sg.v.ids?.length ? sg.v.ids : S.signal.ids }; src("signal", sg); }
+  const se = readRankSettings("seasonal"); if (se?.v.horizon) { const hz = srHorizon(se.v.horizon); S.seasonal = { horizonDays: hz.days, horizonKey: hz.key, peers: se.v.peers, peerLevel: se.v.peerLevel, calendarOnly: se.v.calendarOnly, lookback: se.v.lookback ?? 0, minYears: se.v.minYears ?? SEASONAL_DEFAULTS.minYears, shrinkK: se.v.shrinkK ?? SEASONAL_DEFAULTS.shrinkK }; src("seasonal", se); }
+  const an = readRankSettings("analogs");
+  if (an?.v) {
+    const conds = an.v.conditions?.length ? rankableConditions(an.v.conditions) : null;
+    S.analogs = { conditions: conds?.length ? conds : S.analogs.conditions, h: an.v.h ?? H, by: an.v.by ?? "vsNormal", minN: an.v.minN ?? THIN_N };
+    src("analogs", an);
+  }
+  return S;
+}
+
 export interface RMOhlc { dates: string[]; opens: number[]; highs: number[]; lows: number[]; closes: number[]; adj: number[] }
 export type RMProgress = (k: RMColKey | "prices", done: number, total: number) => void;
 
@@ -66,12 +116,12 @@ async function perName<T>(pool: SweepPool, items: string[], task: (t: string) =>
   return out;
 }
 
-export async function colStrength(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
+export async function colStrength(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
   const pool = createSweepPool(() => new Worker(new URL("../workers/strengthRank.worker.ts", import.meta.url), { type: "module" }), POOL);
   try {
     const bars = (t: string): StrBars => { const o = px.get(t)!; const k = (i: number) => (o.closes[i] > 0 ? o.adj[i] / o.closes[i] : 1); return { ticker: t, dates: o.dates, closes: o.adj, highs: o.highs.map((v, i) => v * k(i)), lows: o.lows.map((v, i) => v * k(i)) }; };
     const res = await perName<StrTicker>(pool, [...px.keys()], (t) => { const b = bars(t); return { msg: { type: "run", payload: { bars: b, h: H, years: YEARS } }, inline: async () => computeStrength(b, H, YEARS) }; }, "strength", onProgress, cancelled);
-    const rows = [...res.values()], all = COMPONENTS.map((c) => c.k);
+    const rows = [...res.values()], all = S.strength.enabled;
     const sc = scoreGroup(rows.map((r) => r.now), all);
     const cells = new Map<string, RMCell>();
     sc.forEach((s, i) => { if (s.score != null) cells.set(rows[i].ticker, { v: s.score, text: `score ${s.score.toFixed(0)} · TT ${rows[i].now.ttD ?? "—"}/7 · ${rows[i].now.mtf ?? "—"}/3 timeframes up` }); });
@@ -84,50 +134,52 @@ export async function colStrength(px: Map<string, RMOhlc>, onProgress: RMProgres
   } finally { pool.terminate(); }
 }
 
-export async function colLevel(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
+export async function colLevel(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
+  const LRC = S.level.cfg;
   const pool = createSweepPool(() => new Worker(new URL("../workers/levelRank.worker.ts", import.meta.url), { type: "module" }), POOL);
   try {
     const bars = (t: string): LRBars => { const o = px.get(t)!; return { ticker: t, dates: o.dates, opens: o.opens, highs: o.highs, lows: o.lows, closes: o.closes, adj: o.adj }; };
-    const res = await perName<LRTicker>(pool, [...px.keys()], (t) => { const b = bars(t); return { msg: { type: "run", payload: { bars: b, cfg: LR_DEFAULTS } }, inline: async () => computeLevelTicker(b, LR_DEFAULTS) }; }, "level", onProgress, cancelled);
+    const res = await perName<LRTicker>(pool, [...px.keys()], (t) => { const b = bars(t); return { msg: { type: "run", payload: { bars: b, cfg: LRC } }, inline: async () => computeLevelTicker(b, LRC) }; }, "level", onProgress, cancelled);
     const cells = new Map<string, RMCell>();
     for (const r of res.values()) {
       const v = levelScore(r.now, "supProx"); const s = r.now.sup;
       if (v != null && s) cells.set(r.ticker, { v, text: `support ${s.distAtr.toFixed(2)} ATR below (${s.distPct.toFixed(1)}%)${r.now.res ? ` · resistance ${r.now.res.distAtr.toFixed(2)} ATR above` : ""}` });
     }
-    const t = validateLevels([...res.values()], LR_DEFAULTS.h, LR_DEFAULTS.confluenceAtr).tests.find((x) => x.k === "supProx")?.t ?? null;
+    const t = validateLevels([...res.values()], LRC.h, LRC.confluenceAtr).tests.find((x) => x.k === "supProx")?.t ?? null;
     const hist = new Map<string, Map<string, number>>();
     for (const r of res.values()) for (const p of r.months) { const v = levelScore(p, "supProx"); if (v != null) (hist.get(p.ym) ?? hist.set(p.ym, new Map()).get(p.ym)!).set(r.ticker, v); }
-    return { k: "level", cells, t, tNote: `near-support IC @${LR_DEFAULTS.h}d`, missing: px.size - cells.size, hist };
+    return { k: "level", cells, t, tNote: `near-support IC @${LRC.h}d`, missing: px.size - cells.size, hist };
   } finally { pool.terminate(); }
 }
 
-export async function colPca(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
-  const series = [...px].filter(([, o]) => o.dates.length > PR_DEFAULTS.W + PR_DEFAULTS.L).map(([ticker, o]) => ({ ticker, dates: o.dates, closes: o.adj }));
+export async function colPca(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
+  const PRC = S.pca.cfg, fast = S.pca.onlyFast;
+  const series = [...px].filter(([, o]) => o.dates.length > PRC.W + PRC.L).map(([ticker, o]) => ({ ticker, dates: o.dates, closes: o.adj }));
   const out = await new Promise<{ now: PRDate | null; months: PRDate[] }>((resolve, reject) => {
     const w = new Worker(new URL("../workers/pcaResidRank.worker.ts", import.meta.url), { type: "module" });
     const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
     w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("pca", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
     w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };
-    w.postMessage({ type: "run", series, cfg: PR_DEFAULTS });
+    w.postMessage({ type: "run", series, cfg: PRC });
   });
   const cells = new Map<string, RMCell>();
   for (const r of out.now?.rows ?? []) {
-    if (r.s == null || r.halfLife == null || r.halfLife > PR_DEFAULTS.maxHalfLife) continue;
-    cells.set(r.ticker, { v: -r.s, text: `s ${r.s.toFixed(2)} (${r.s >= PR_DEFAULTS.sEntry ? "rich" : r.s <= -PR_DEFAULTS.sEntry ? "cheap" : "inside ±" + PR_DEFAULTS.sEntry}) · half-life ${r.halfLife.toFixed(1)}d · idio ${fmt(r.resid, 1, true)}` });
+    if (r.s == null || (fast && (r.halfLife == null || r.halfLife > PRC.maxHalfLife))) continue;
+    cells.set(r.ticker, { v: -r.s, text: `s ${r.s.toFixed(2)} (${r.s >= PRC.sEntry ? "rich" : r.s <= -PRC.sEntry ? "cheap" : "inside ±" + PRC.sEntry}) · half-life ${r.halfLife == null ? "—" : r.halfLife.toFixed(1) + "d"} · idio ${fmt(r.resid, 1, true)}` });
   }
-  const v = validatePcaResid(out.months, PR_DEFAULTS);
+  const v = validatePcaResid(out.months, PRC);
   const hist = new Map<string, Map<string, number>>();
-  for (const d of out.months) { const m = new Map<string, number>(); for (const r of d.rows) if (r.s != null && r.halfLife != null && r.halfLife <= PR_DEFAULTS.maxHalfLife) m.set(r.ticker, -r.s); hist.set(d.ym, m); }
-  return { k: "pca", cells, t: v.icRes.t, tNote: `residual IC @${PR_DEFAULTS.h}d, ${PR_DEFAULTS.years}y`, missing: px.size - cells.size, hist };
+  for (const d of out.months) { const m = new Map<string, number>(); for (const r of d.rows) if (r.s != null && (!fast || (r.halfLife != null && r.halfLife <= PRC.maxHalfLife))) m.set(r.ticker, -r.s); hist.set(d.ym, m); }
+  return { k: "pca", cells, t: v.icRes.t, tNote: `residual IC @${PRC.h}d, ${PRC.years}y`, missing: px.size - cells.size, hist };
 }
 
-export async function colSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, string>, onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
+export async function colSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, string>, onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
   const names = [...px.keys()];
   const ids = new Map<string, number>();
   const groups = names.map((t) => { const g = groupOf.get(t) ?? ""; if (!g) return -1; if (!ids.has(g)) ids.set(g, ids.size); return ids.get(g)!; });
   const input: SRInput = {
     names, bars: names.map((t) => { const o = px.get(t)!; return o.dates.map((date, i) => ({ date, close: o.adj[i] })).filter((b) => b.close > 0); }),
-    groups, opts: { ...SEASONAL_DEFAULTS, horizonDays: 30 }, peers: true, minPeers: 3, calendarOnly: true,
+    groups, opts: { horizonDays: S.seasonal.horizonDays, minYears: S.seasonal.minYears, lookback: S.seasonal.lookback, shrinkK: S.seasonal.shrinkK }, peers: S.seasonal.peers, minPeers: 3, calendarOnly: S.seasonal.calendarOnly,
   };
   onProgress("seasonal", 0, 1);
   const res = await new Promise<ReturnType<typeof rankSeasonal>>((resolve, reject) => {
@@ -140,7 +192,7 @@ export async function colSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, 
   });
   onProgress("seasonal", 1, 1);
   const cells = new Map<string, RMCell>();
-  for (const r of res.rows) if (r.score != null) cells.set(r.name, { v: r.score, text: `score ${r.score.toFixed(2)} · next month ${fmt(r.raw.mean, 2, true)} own, ${fmt(r.adj.mean, 2, true)} vs peers/calendar` });
+  for (const r of res.rows) if (r.score != null) cells.set(r.name, { v: r.score, text: `score ${r.score.toFixed(2)} · next ${S.seasonal.horizonKey} ${fmt(r.raw.mean, 2, true)} own, ${fmt(r.adj.mean, 2, true)} adjusted` });
   return { k: "seasonal", cells, t: null, tNote: "run Validate on the Seasonality page", missing: px.size - cells.size };
 }
 
@@ -149,44 +201,45 @@ const defaultAnalogConditions = (): AnalogCondition[] => ["rsi", "madist"].map((
   return { id: `${id}-rm-${i}`, measure: m.id, params: defaultParams(m), mode: m.mode, width: m.width, lo: null, hi: null, direction: "any" as const };
 });
 
-export async function colAnalogs(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
-  const conditions = rankableConditions(defaultAnalogConditions());
+export async function colAnalogs(px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
+  const conditions = S.analogs.conditions, AH = S.analogs.h;
   const names: RankName[] = [...px].map(([t, o]) => ({ id: t, label: t, bars: o.dates.map((time, i): OhlcBar => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] })), prices: o.adj }));
   const out = await new Promise<{ rows: AnalogRankRow[] }>((resolve, reject) => {
     let w: Worker;
-    const inline = () => ({ rows: names.map((n) => rankName(n, conditions, [H], 3)).filter((r): r is AnalogRankRow => !!r) });
+    const inline = () => ({ rows: names.map((n) => rankName(n, conditions, [AH], 3)).filter((r): r is AnalogRankRow => !!r) });
     try { w = new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }); } catch { resolve(inline()); return; }
     const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
     w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("analogs", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
     w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };
-    w.postMessage({ type: "rank", names, missing: [], conditions, horizons: [H], gap: 3 });
+    w.postMessage({ type: "rank", names, missing: [], conditions, horizons: [AH], gap: 3 });
   });
   const cells = new Map<string, RMCell>();
   for (const r of out.rows) {
-    const v = analogScore(r, 0, "vsNormal", THIN_N), h = r.horizons[0];
-    if (v != null && h) cells.set(r.label, { v, text: `${fmt(h.vsNormal, 2, true)} vs normal over ${H}d after ${h.n} past matches (median ${fmt(h.median, 2, true)}, hit ${fmt(h.hit, 0)}%)` });
+    const v = analogScore(r, 0, S.analogs.by, S.analogs.minN), h = r.horizons[0];
+    if (v != null && h) cells.set(r.label, { v, text: `${fmt(h.vsNormal, 2, true)} vs normal over ${AH}d after ${h.n} past matches (median ${fmt(h.median, 2, true)}, hit ${fmt(h.hit, 0)}%)` });
   }
-  return { k: "analogs", cells, t: null, tNote: "RSI + MA-distance analogs; run Validate on the Analogs page", missing: px.size - cells.size };
+  return { k: "analogs", cells, t: null, tNote: `${conditions.length} conditions, ${AH}d, by ${S.analogs.by}; run Validate on the Analogs page`, missing: px.size - cells.size };
 }
 
-export async function colEarnings(names: RMName[], onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
+export async function colEarnings(names: RMName[], onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
+  const emCfg = { ...EM_DEFAULTS, surpriseBars: S.earnings.surprise.bars ?? EM_DEFAULTS.surpriseBars };
   const wb = names.filter((n) => n.inWorkbook).map((n) => n.ticker);
   const rows: EMTicker[] = []; let next = 0, done = 0;
   await Promise.all(Array.from({ length: Math.min(6, wb.length) }, async () => {
     while (next < wb.length && !cancelled()) {
       const t = wb[next++];
       try {
-        const [lp, gd] = await Promise.all([loadPrintEvents(t), fetchGuidanceIssuePts(t).catch(() => null)]);
+        const [lp, gd] = await Promise.all([loadPrintEvents(t, { surprise: S.earnings.surprise }), fetchGuidanceIssuePts(t).catch(() => null)]);
         const r = lp && lp.events.length ? computeEarningsMomentum({
           ticker: t, dates: lp.dates, closes: lp.closes, guidance: gd ?? [],
           prints: lp.events.map((e) => ({ reactionIdx: e.reactionIdx, reactionDate: e.reactionDate, reportDate: e.reportDate, reactionRet: e.reactionRet, surprisePct: e.surprisePct, surpriseBars: e.surpriseBars })),
-        }, EM_DEFAULTS) : null;
+        }, emCfg) : null;
         if (r) rows.push(r);
       } catch { /* missing */ }
       onProgress("earnings", ++done, wb.length);
     }
   }));
-  const all = EM_COMPONENTS.map((c) => c.k);
+  const all = S.earnings.enabled;
   const sc = scoreEM(rows.map((r) => r.now), all);
   const cells = new Map<string, RMCell>();
   sc.forEach((s, i) => { if (s.score != null) cells.set(rows[i].ticker, { v: s.score, text: `score ${s.score.toFixed(0)} · print ${s.p.printDate} · reaction ${fmt(s.p.reaction, 1, true)} · surprise ${fmt(s.p.surprise, 2, true)} · drift ${fmt(s.p.drift, 1, true)}` }); });
@@ -198,9 +251,10 @@ export async function colEarnings(names: RMName[], onProgress: RMProgress, cance
   return { k: "earnings", cells, t, hist, tNote: `composite IC @${EM_DEFAULTS.h}d, ${EM_DEFAULTS.years}y (workbook names only)`, missing: names.length - cells.size };
 }
 
-export async function colSignal(names: RMName[], onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
+export async function colSignal(names: RMName[], onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
+  const SRC = S.signal.cfg, BY = S.signal.by, MR = S.signal.minRec;
   const pool = createSweepPool(() => new Worker(new URL("../workers/signalRank.worker.ts", import.meta.url), { type: "module" }), POOL);
-  const ids = srSignalIds(true);
+  const ids = S.signal.ids;
   try {
     const rows: SRTicker[] = []; let next = 0, done = 0; const list = names.map((n) => n.ticker);
     await Promise.all(Array.from({ length: Math.min(Math.max(pool.size, 2), list.length) }, async () => {
@@ -208,7 +262,7 @@ export async function colSignal(names: RMName[], onProgress: RMProgress, cancell
         const t = list[next++];
         try {
           const b = await buildSingleBundle(t, 504, []);
-          if (b && !cancelled()) { const r = await pool.run<SRTicker>({ type: "run", payload: { bundle: b, cfg: SR_DEFAULTS, signalIds: ids } }, async () => computeTicker(b, SR_DEFAULTS, ids)); if (r) rows.push(r); }
+          if (b && !cancelled()) { const r = await pool.run<SRTicker>({ type: "run", payload: { bundle: b, cfg: SRC, signalIds: ids } }, async () => computeTicker(b, SRC, ids)); if (r) rows.push(r); }
         } catch { /* missing */ }
         onProgress("signal", ++done, list.length);
       }
@@ -216,13 +270,13 @@ export async function colSignal(names: RMName[], onProgress: RMProgress, cancell
     const cells = new Map<string, RMCell>();
     for (const r of rows) {
       const p = r.now.pick; if (!p) continue;
-      const s = srScore(r.now.rec, p, "expected", 6); if (s == null) continue;
+      const s = srScore(r.now.rec, p, BY, MR); if (s == null) continue;
       cells.set(r.ticker, { v: p.dir * s, text: `${p.dir > 0 ? "LONG" : "SHORT"} ${p.label} · record ${fmt(r.now.rec.mean, 2, true)} per pick over ${r.now.rec.n} past picks` });
     }
-    const t = validateSignalRank(rows, { by: "expected", minRec: 6, years: YEARS, h: SR_DEFAULTS.h }).ic.t;
+    const t = validateSignalRank(rows, { by: BY, minRec: MR, years: YEARS, h: SRC.h }).ic.t;
     const hist = new Map<string, Map<string, number>>();
-    for (const r of rows) for (const mo of r.months) { if (!mo.pick) continue; const v = srScore(mo.rec, mo.pick, "expected", 6); if (v != null) (hist.get(mo.ym) ?? hist.set(mo.ym, new Map()).get(mo.ym)!).set(r.ticker, mo.pick.dir * v); }
-    return { k: "signal", cells, t, hist, tNote: `record IC @${SR_DEFAULTS.h}d, ${YEARS}y`, missing: names.length - cells.size };
+    for (const r of rows) for (const mo of r.months) { if (!mo.pick) continue; const v = srScore(mo.rec, mo.pick, BY, MR); if (v != null) (hist.get(mo.ym) ?? hist.set(mo.ym, new Map()).get(mo.ym)!).set(r.ticker, mo.pick.dir * v); }
+    return { k: "signal", cells, t, hist, tNote: `record IC @${SRC.h}d, ${YEARS}y`, missing: names.length - cells.size };
   } finally { pool.terminate(); }
 }
 
@@ -237,13 +291,13 @@ export function monthEndDates(px: Map<string, RMOhlc>, years: number): string[] 
   return out.slice(-Math.round(years * 12) - 1, -1);
 }
 
-export async function histSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, string>, asOfs: string[], onProgress: RMProgress): Promise<Map<string, Map<string, number>>> {
+export async function histSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, string>, asOfs: string[], onProgress: RMProgress, S: RMSettings = resolveSettings(false)): Promise<Map<string, Map<string, number>>> {
   const names = [...px.keys()];
   const ids = new Map<string, number>();
   const groups = names.map((t) => { const g = groupOf.get(t) ?? ""; if (!g) return -1; if (!ids.has(g)) ids.set(g, ids.size); return ids.get(g)!; });
   const input: SRInput = {
     names, bars: names.map((t) => { const o = px.get(t)!; return o.dates.map((date, i) => ({ date, close: o.adj[i] })).filter((b) => b.close > 0); }),
-    groups, opts: { ...SEASONAL_DEFAULTS, horizonDays: 30 }, peers: true, minPeers: 3, calendarOnly: true,
+    groups, opts: { horizonDays: S.seasonal.horizonDays, minYears: S.seasonal.minYears, lookback: S.seasonal.lookback, shrinkK: S.seasonal.shrinkK }, peers: S.seasonal.peers, minPeers: 3, calendarOnly: S.seasonal.calendarOnly,
   };
   onProgress("seasonal", 0, 1);
   const res = await new Promise<Array<{ asOf: string; scores: Array<number | null> }>>((resolve, reject) => {
@@ -259,15 +313,15 @@ export async function histSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string,
   return hist;
 }
 
-export async function histAnalogs(px: Map<string, RMOhlc>, years: number, onProgress: RMProgress, cancelled: () => boolean): Promise<Map<string, Map<string, number>>> {
-  const conditions = rankableConditions(defaultAnalogConditions());
+export async function histAnalogs(px: Map<string, RMOhlc>, years: number, onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<Map<string, Map<string, number>>> {
+  const conditions = S.analogs.conditions;
   const names: RankName[] = [...px].map(([t, o]) => ({ id: t, label: t, bars: o.dates.map((time, i): OhlcBar => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] })), prices: o.adj }));
   const out = await new Promise<{ dates: string[]; ends: number[]; real: Float64Array[] }>((resolve, reject) => {
     const w = new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" });
     const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
     w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("analogs", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
     w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };
-    w.postMessage({ type: "rankPanels", names, conditions, cfg: { h: H, years, every: 1, by: "vsNormal", minN: THIN_N, gap: 3 } });
+    w.postMessage({ type: "rankPanels", names, conditions, cfg: { h: S.analogs.h, years, every: 1, by: S.analogs.by, minN: S.analogs.minN, gap: 3 } });
   });
   const hist = new Map<string, Map<string, number>>();
   for (const e of out.ends) {

@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "luci
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { loadBars, sinceForWindow } from "@/lib/yahooBars";
 import { PR_DEFAULTS, validatePcaResid, type PRCfg, type PRDate } from "@/lib/pcaResidRank";
 
@@ -26,6 +27,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
   const [err, setErr] = useState("");
   const [onlyFast, setOnlyFast] = useState(true);
+  usePublishRankSettings("pca", { cfg, onlyFast }, "PCA");
   const cancel = useRef(false);
   const workerRef = useRef<Worker | null>(null);
   const total = tickers.length + outside.length;

@@ -25,6 +25,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import { usePersistedState } from "@/lib/persistedState";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { buildHistogram } from "@/lib/eventStudy";
@@ -261,6 +262,7 @@ export default function Analogs() {
 
   const horizons = HORIZONS[cfg.freq];
   const hPick = Math.min(hIdx, horizons.length - 1);
+  usePublishRankSettings("analogs", cfg.freq === "daily" ? { conditions: cfg.conditions, h: horizons[hPick]?.bars } : null, "Analogs");
   const pairB = (cfg.pairB ?? "").trim();
   const dataKey = `${cfg.ticker}|${pairB}|${cfg.freq}|${cfg.asOf}`;
   const regime = cfg.regime ?? DEFAULT_REGIME;

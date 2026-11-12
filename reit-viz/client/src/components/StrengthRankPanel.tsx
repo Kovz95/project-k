@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { COMPONENTS, computeStrength, scoreGroup, validateStrength, type CompKey, type StrBars, type StrTicker } from "@/lib/strengthRank";
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
@@ -37,6 +38,7 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
   const [err, setErr] = useState("");
   const cancel = useRef(false);
+  usePublishRankSettings("strength", { enabled }, "Trend Template");
   const runKey = `${tickers.join(",")}|${h}|${years}`;
   const current = res && res.key === runKey ? res : null;
 

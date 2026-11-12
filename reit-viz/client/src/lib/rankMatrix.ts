@@ -96,3 +96,45 @@ export function columnCorr(a: RMColumn, b: RMColumn): { rho: number | null; n: n
   for (let i = 0; i < xs.length; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
   return { rho: sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null, n: both.length };
 }
+
+// ── Snapshots (P3): one per day per scope, so a later run can show what moved ──
+/** Ranks saved with a run: per name [Agreement, then one percentile per column in `cols`], rounded; −1 = none. */
+export interface RMSnap { id: string; date: string; scope: string; mode: "page" | "defaults"; cols: RMColKey[]; rows: Record<string, number[]> }
+export const RM_SNAP_KEEP = 30;
+
+/** Stable short hash of a scope's names (order-free). */
+export function scopeHash(names: string[]): string {
+  let h = 5381; for (const c of [...names].map((n) => n.toUpperCase()).sort().join(",")) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
+  return `${names.length}-${h.toString(36)}`;
+}
+
+export function snapshotOf(rows: RMRow[], cols: RMColKey[], scope: string, mode: RMSnap["mode"], date: string): RMSnap {
+  const out: Record<string, number[]> = {};
+  for (const r of rows) {
+    if (!Object.keys(r.cells).length) continue;
+    out[r.name] = [r.agreement == null ? -1 : Math.round(r.agreement), ...cols.map((k) => (r.cells[k] ? Math.round(r.cells[k]!.pct) : -1))];
+  }
+  return { id: `rm-${date}-${scope}-${mode}`, date, scope, mode, cols, rows: out };
+}
+
+export interface RMDelta { isNew: boolean; dAgree: number | null; dPct: Partial<Record<RMColKey, number>>; was: Partial<Record<RMColKey | "agreement", number>> }
+/** Today's rows vs a snapshot: change in Agreement and in each column's percentile (+ = moved up). */
+export function diffVsSnap(rows: RMRow[], snap: RMSnap): Map<string, RMDelta> {
+  const out = new Map<string, RMDelta>();
+  for (const r of rows) {
+    const prev = snap.rows[r.name];
+    if (!prev) { out.set(r.name, { isNew: true, dAgree: null, dPct: {}, was: {} }); continue; }
+    const was: RMDelta["was"] = {}; const dPct: RMDelta["dPct"] = {};
+    if (prev[0] >= 0) was.agreement = prev[0];
+    snap.cols.forEach((k, i) => { const p = prev[i + 1]; if (p >= 0) { was[k] = p; if (r.cells[k]) dPct[k] = Math.round(r.cells[k]!.pct) - p; } });
+    out.set(r.name, { isNew: false, dAgree: r.agreement != null && prev[0] >= 0 ? Math.round(r.agreement) - prev[0] : null, dPct, was });
+  }
+  return out;
+}
+
+/** Add a snapshot: same date + scope + mode replaces; keep the latest RM_SNAP_KEEP per scope. */
+export function addSnap(list: RMSnap[], snap: RMSnap): RMSnap[] {
+  const others = list.filter((s) => !(s.scope === snap.scope && s.date === snap.date && s.mode === snap.mode));
+  const mine = [...others.filter((s) => s.scope === snap.scope), snap].sort((a, b) => a.date.localeCompare(b.date)).slice(-RM_SNAP_KEEP);
+  return [...others.filter((s) => s.scope !== snap.scope), ...mine];
+}

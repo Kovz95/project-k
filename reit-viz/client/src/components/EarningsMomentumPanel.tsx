@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { loadPrintEvents, type SurpriseConfig } from "@/lib/earningsReaction";
 import { fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { EM_COMPONENTS, EM_DEFAULTS, computeEarningsMomentum, scoreEM, validateEM, type EMKey, type EMTicker } from "@/lib/earningsMomentum";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
@@ -24,6 +25,7 @@ export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { ti
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
   const [err, setErr] = useState("");
   const cancel = useRef(false);
+  usePublishRankSettings("earnings", { enabled, surprise }, "Event Lab › Earnings");
   const runKey = `${tickers.join(",")}|${h}|${years}|${JSON.stringify(surprise)}`;
   const current = res && res.key === runKey ? res : null;
 

@@ -6,7 +6,7 @@ export const HINT_PAGE: HintPageSpec = {
   name: "Rank Matrix", prefix: ["rmx", "rmxp"],
   files: ["client/src/pages/RankMatrix.tsx", "client/src/components/rankMatrix/PairMatrixTab.tsx"],
   // Per-row / per-cell / sort headers whose content says it all.
-  exempt: ["rmx-row", "rmx-cell", "rmx-chart", "rmx-sort", "rmx-card", "rmx-status", "rmx-t", "rmxp-row", "rmxp-cell", "rmxp-chart", "rmxp-sort", "rmxp-status", "rmxp-t"],
+  exempt: ["rmx-col-show", "rmx-col-up", "rmx-col-down", "rmx-delta", "rmx-columns-popover", "rmx-row", "rmx-cell", "rmx-chart", "rmx-sort", "rmx-card", "rmx-status", "rmx-t", "rmxp-row", "rmxp-cell", "rmxp-chart", "rmxp-sort", "rmxp-status", "rmxp-t"],
 };
 
 export const RMX_HINTS: HintCatalog = {
@@ -27,6 +27,15 @@ export const RMX_HINTS: HintCatalog = {
   "rmx-val-run": {
     does: "Walk-forward test of Agreement and Split: every month-end over 5 years, all seven rankings rebuilt from data up to that date, scored against the next 21 days.",
     note: "Builds the Seasonal and Analogs histories first (Analogs is the slow one: every name at every month-end). Results stay until you rank again.",
+  },
+  "rmx-settings-mode": {
+    does: "Run each ranking with the settings its own page last used, or with every ranking's defaults.",
+    note: "A page publishes its settings when you use it; a ranking whose page was never opened stays on defaults. Each column header's tooltip says which settings it ran with.",
+  },
+  "rmx-columns": { does: "Show, hide and reorder the ranking columns.", note: "Hidden rankings aren't run and don't count toward Agreement, Split or Validate." },
+  "rmx-vs": {
+    does: "Compare with a saved run of this same scope: change in Agreement (Δ Agr column), ▲/▼ on cells whose percentile moved 15+ points, NEW for names that weren't there.",
+    note: "Each finished run saves one snapshot per day per scope and settings mode (latest 30 kept).",
   },
   "rmx-csv": { does: "Downloads the matrix as shown: rank, percentile and reading per ranking." },
   "rmxp-peers": { does: "Which pairs of the scope's names to rank: same sub-industry (property type) or any two names.", note: "Pairs in your saved Pair Book are always included." },

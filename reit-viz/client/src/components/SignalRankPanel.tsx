@@ -10,6 +10,7 @@ import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildSingleBundle } from "@/lib/universalSweep";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { SR_DEFAULTS, SR_RANK_BY, srScore, validateSignalRank, type SRCfg, type SRRankBy, type SRTicker } from "@/lib/signalRank";
 import { computeTicker, srSignalIds } from "@/lib/signalRankRun";
 
@@ -36,6 +37,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
 
   const ids = useMemo(() => { const ok = new Set(srSignalIds(true)); return enabledSignalIds.filter((id) => ok.has(id)); }, [enabledSignalIds]);
   const runKey = `${tickers.join(",")}|${JSON.stringify(cfg)}|${ids.join(",")}|${minYears}`;
+  usePublishRankSettings("signal", { cfg, by, minRec, ids }, "Universal Screener");
   const current = res && res.key === runKey ? res : null;
 
   const run = async () => {

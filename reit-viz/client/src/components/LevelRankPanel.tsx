@@ -10,6 +10,7 @@ import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { LEVEL_KINDS, LR_DEFAULTS, LR_TESTS, validateLevels, type LevelKind, type LRCfg, type LRList, type LRTicker, type Side } from "@/lib/levelRank";
 import { computeLevelTicker, type LRBars } from "@/lib/levelRankRun";
 
@@ -41,6 +42,7 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const cancel = useRef(false);
+  usePublishRankSettings("level", { cfg }, "Levels");
   const runKey = `${tickers.join(",")}|${JSON.stringify(cfg)}`;
   const current = res && res.key === runKey ? res : null;
 

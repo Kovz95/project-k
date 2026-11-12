@@ -1,6 +1,6 @@
 # Rank Matrix — every ranking side by side on one tab — plan
 
-_Drafted 2026-11-12. Status: **P1 + the correlation strip, name card and the Pairs tab (P4, option a) SHIPPED 2026-11-12; P2 Agreement / Split Validate SHIPPED 2026-11-12; P3 page settings / snapshots still to do.** User answers: all seven columns, equal weight, pairs on a second tab (Level proximity: default, closer to support = higher, with a checkbox to keep it out of Agreement). Companions: the ranking-ideas list (all
+_Drafted 2026-11-12. Status: **P1 + the correlation strip, name card and the Pairs tab (P4, option a) SHIPPED 2026-11-12; P2 Agreement / Split Validate and P3 (page settings, column picker, snapshots + Δ vs) SHIPPED 2026-11-12 — plan complete.** (Extra columns from §2/P3 — Ranking composite, Weekly Ranks — dropped: the user chose the seven.) User answers: all seven columns, equal weight, pairs on a second tab (Level proximity: default, closer to support = higher, with a checkbox to keep it out of Agreement). Companions: the ranking-ideas list (all
 shipped, see memory `reit-viz-live-signal-rank`), `docs/pca-residual-rank.md`,
 `docs/technical-strength-rank.md`, `docs/earnings-momentum-rank.md`,
 `docs/level-proximity-rank.md`, `docs/live-signal-rank.md`._
@@ -158,3 +158,23 @@ test-hints, local probe, then a prod probe after the push.
 - Local (98 workbook names, 59 month-ends, data to 2026-07-24): Agreement IC t 0.43, top − bottom third −0.03% (t −0.09);
   consensus names t 1.74, contested −1.26; most − least contested +0.24% (t 1.03); Resid s alone t 2.12, every other
   column |t| < 1. No edge from combining.
+
+## 11. P3 as built (2026-11-12)
+
+- **Page settings** (`lib/rankSettings.ts`): each ranking panel publishes the settings that shape its current ranking to
+  `reit-viz:rank-settings:<k>` (localStorage, shallow-merged, with page + date) via `usePublishRankSettings`: Strength
+  components; Earnings components + surprise basis; PCA cfg + half-life filter; Level cfg; Live signal cfg / rank-by /
+  min record / enabled signal ids; Seasonal horizon / peers / peer level / calendar-only / lookback / min years / shrink
+  (stocks mode only); Analogs conditions + horizon (daily only, from the Analogs page) and rank-by / min matches (from
+  Rank the group). `resolveSettings(usePage)` in rankMatrixRun builds every column's settings; a page never opened
+  stays on defaults. Header tooltip: "Settings: <page>, <date>" or "defaults". Switch: settings = page | defaults.
+- **Column picker**: show / hide + move left / right, persisted. Hidden rankings aren't run and are out of Agreement,
+  Split and Validate (Validate runs on whatever is shown, ≥ 2 columns).
+- **Snapshots**: every finished run saves `snapshotOf` (per name [Agreement, percentile per column], rounded) to server
+  prefs `reit-viz:rank-matrix:snapshots`; one per day per scope hash and settings mode, latest 30 per scope
+  (`addSnap`). "Δ vs" picks one (default: the latest before today): Δ Agr column (sortable), ▲/▼ on cells that moved
+  15+ points, NEW names, "was N" in the name card. Not saved above 1,500 names.
+- Validate verdict now says when Agreement beat every single ranking without reaching t 2, and flags a consensus-names
+  t ≥ 2 as a lead (one of nine tests).
+- Prod P2 result (72 REITs, data to 2026-11-11): Agreement IC t 1.86 (best single ranking Analogs t 1.74), top − bottom
+  third +0.36% (t 1.32); consensus names t 2.75, contested t 0.09 — a lead, not a proven edge (local, older data: t 0.43).

@@ -16,6 +16,7 @@ import { THIN_N, type AnalogCondition } from "@/lib/analogEngine";
 import { MEASURE_BY_ID, measureName } from "@/lib/analogMeasures";
 import { rankableConditions, scoreOf, RANK_BY, type AnalogRankRow, type AnalogRankValidateResult, type RankBy, type RankName } from "@/lib/analogRank";
 import { loadRankNames } from "@/lib/analogRankLoad";
+import { usePublishRankSettings } from "@/lib/rankSettings";
 import { createWallFromTickers } from "@/lib/walls";
 import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
 import type { TickerMeta } from "@/lib/fetchWorkbookTickers";
@@ -61,6 +62,7 @@ export function AnalogRank({
 
   const [by, setBy] = useState<RankBy>("vsNormal");
   const [minN, setMinN] = useState(THIN_N);
+  usePublishRankSettings("analogs", { by, minN }, "Analogs › Rank the group");
   const [res, setRes] = useState<{ rows: AnalogRankRow[]; short: string[] } | null>(null);
   const [ranKey, setRanKey] = useState("");
   const [running, setRunning] = useState<"rank" | "validate" | null>(null);
