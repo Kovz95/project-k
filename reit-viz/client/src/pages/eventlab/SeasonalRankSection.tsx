@@ -98,7 +98,7 @@ function runWorker<T>(type: "rank" | "validate", payload: unknown, onStage: (s: 
   });
 }
 
-type SortKey = "rank" | "ticker" | "name" | "group" | "score" | "exp" | "raw" | "median" | "win" | "t" | "n" | "live" | "next";
+type SortKey = "rank" | "ticker" | "name" | "group" | "score" | "exp" | "raw" | "median" | "win" | "t" | "n" | "live" | "next" | "course" | "rest";
 
 interface SectionProps {
   rows: any[];
@@ -458,6 +458,34 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
     return m;
   }, [scanRows, res]);
 
+  // Course of each name's strongest live window per side (shared/seasonalScan courseStats, attached by the
+  // scan). Only meaningful at the latest date: the scan's live windows are today's.
+  type LiveCourse = { c: NonNullable<SeasonalWindow["course"]>; label: string; t: number };
+  const courseBy = useMemo(() => {
+    const m = new Map<string, { bull?: LiveCourse; bear?: LiveCourse }>();
+    if (!scanRows) return m;
+    for (const r of scanRows) {
+      const e: { bull?: LiveCourse; bear?: LiveCourse } = {};
+      for (const [side, list] of [["bull", r.bullish ?? []], ["bear", r.bearish ?? []]] as const) {
+        for (const w of list as SeasonalWindow[]) {
+          if (!w.course) continue;
+          if (!e[side] || Math.abs(w.tStat) > Math.abs(e[side]!.t)) e[side] = { c: w.course, label: `${w.startLabel} → ${w.endLabel}`, t: w.tStat };
+        }
+      }
+      if (e.bull || e.bear) m.set(r.ticker, e);
+    }
+    return m;
+  }, [scanRows]);
+  const atLatest = !cfg.asOf;
+  /** The live window on the forecast's side (score ≥ 0 → bullish, < 0 → bearish). */
+  const courseFor = (v: { ticker: string; r: SRRow }): (LiveCourse & { bull: boolean }) | null => {
+    if (!atLatest) return null;
+    const e = courseBy.get(v.ticker);
+    const bull = (v.r.score ?? 0) >= 0;
+    const lc = e?.[bull ? "bull" : "bear"];
+    return lc ? { ...lc, bull } : null;
+  };
+
   interface View { r: SRRow; ticker: string; name: string; group: string; chosen: SRRow["raw"]; exp: number; rank: number }
   const view = useMemo<View[]>(() => {
     if (!res) return [];
@@ -484,7 +512,9 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
     { key: "n", type: "num", label: "Years", get: (v) => v.chosen.n },
     { key: "live", type: "num", label: "Live scan windows (+bull / −bear)", get: (v) => liveBy.get(v.ticker)?.live ?? null },
     { key: "next", type: "num", label: "Windows starting ≤ 14d (+bull / −bear)", get: (v) => liveBy.get(v.ticker)?.next ?? null },
-  ], [liveBy]);
+    { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the way (strongest live window on the forecast's side)", get: (v) => courseShare(courseFor(v)?.c) },
+    { key: "rest", type: "num", label: "Rest of that live window, avg % (past years in the same spot)", get: (v) => courseFor(v)?.c.restMean ?? null },
+  ], [liveBy, courseBy, atLatest]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-seasonal-rank" });
 
   const [sortKey, setSortKey] = useState<SortKey>("rank");
@@ -497,6 +527,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
       case "median": return Number.isFinite(v.chosen.median) ? v.chosen.median : null; case "win": return Number.isFinite(v.chosen.win) ? v.chosen.win : null;
       case "t": return Number.isFinite(v.chosen.t) ? v.chosen.t : null; case "n": return v.chosen.n;
       case "live": return liveBy.get(v.ticker)?.live ?? null; case "next": return liveBy.get(v.ticker)?.next ?? null;
+      case "course": return courseShare(courseFor(v)?.c); case "rest": return courseFor(v)?.c.restMean ?? null;
     }
   };
   const shown = useMemo(() => {
@@ -508,7 +539,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
       return sortAsc ? c : -c;
     });
     return cfg.showN > 0 ? s.slice(0, cfg.showN) : s;
-  }, [view, cf, sortKey, sortAsc, cfg.showN, liveBy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, cf, sortKey, sortAsc, cfg.showN, liveBy, courseBy, atLatest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [open, setOpen] = useState<string | null>(null);
 
@@ -537,8 +568,13 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
   const toWeeklyRanks = () => { const order = ranked.map((v) => v.ticker); stashWeeklyRanksImport({ name: `${label} · ${res?.asOf ?? ""}`, legs: order, order, pins: [], note: "Event Lab › Seasonal Rank" }); };
   const toWall = () => { createWallFromTickers(`${label} · top`, ranked.slice(0, Math.min(12, ranked.length)).map((v) => v.ticker)); window.location.hash = "#/walls"; };
   const csv = () => {
-    const head = ["rank", "ticker", "name", "group", "score", "exp_pct", "raw_avg_pct", "median_pct", "win_pct", "t", "years", "live_windows", "next_windows"];
-    const lines = shown.map((v) => [v.rank || "", v.ticker, JSON.stringify(v.name), JSON.stringify(v.group), fmt(v.r.score, 4), fmt(v.exp, 4), fmt(v.r.raw.mean, 4), fmt(v.chosen.median, 4), fmt(v.chosen.win, 2), fmt(v.chosen.t, 4), v.chosen.n, liveBy.get(v.ticker)?.live ?? "", liveBy.get(v.ticker)?.next ?? ""].join(","));
+    const head = ["rank", "ticker", "name", "group", "score", "exp_pct", "raw_avg_pct", "median_pct", "win_pct", "t", "years", "live_windows", "next_windows", "course_window", "course_against", "course_finished", "course_of", "course_rest_pct"];
+    const lines = shown.map((v) => {
+      const lc = courseFor(v);
+      const k = lc ? (lc.c.against ? lc.c.recovered : lc.c.held) : "", n = lc ? (lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack) : "";
+      return [v.rank || "", v.ticker, JSON.stringify(v.name), JSON.stringify(v.group), fmt(v.r.score, 4), fmt(v.exp, 4), fmt(v.r.raw.mean, 4), fmt(v.chosen.median, 4), fmt(v.chosen.win, 2), fmt(v.chosen.t, 4), v.chosen.n, liveBy.get(v.ticker)?.live ?? "", liveBy.get(v.ticker)?.next ?? "",
+        lc ? JSON.stringify(lc.label) : "", lc ? (lc.c.against ? 1 : 0) : "", k, n, lc?.c.restMean != null ? lc.c.restMean.toFixed(4) : ""].join(",");
+    });
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `seasonal_rank_${h.key}_${res?.asOf ?? ""}.csv`; a.click();
   };
 
@@ -630,6 +666,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
             {th("n", "Years")}
             {th("live", "Live", "text-right", "Seasonal Patterns windows open on the as-of date: + bullish / − bearish (net), strongest named on hover")}
             {th("next", "Next ≤14d", "text-right", "Windows starting within 14 days: + bullish / − bearish (net)")}
+            {th("course", "Course", "text-right", "The strongest live Seasonal Patterns window on the forecast's side (score ≥ 0 → bullish, < 0 → bearish): of the past years on the same side by the same day, how many finished its way (↺ = this year is against, ✓ = on track). Latest date only.")}
+            {th("rest", "Rest", "text-right", "Average return over the rest of that window for those past years")}
             <th />
           </tr>
         </thead>
@@ -653,10 +691,22 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
                   <td className="px-1.5 text-right font-mono">{v.chosen.n || "—"}</td>
                   <td className={`px-1.5 text-right font-mono ${tone(lv?.live)}`} title={lv?.liveLabel ? `strongest live: ${lv.liveLabel} (t ${lv.liveT.toFixed(2)})` : undefined}>{lv ? (lv.live > 0 ? `+${lv.live}` : lv.live) : "—"}</td>
                   <td className={`px-1.5 text-right font-mono ${tone(lv?.next)}`}>{lv ? (lv.next > 0 ? `+${lv.next}` : lv.next) : "—"}</td>
+                  {(() => {
+                    const lc = courseFor(v);
+                    const none = !atLatest ? "Course is for today's live windows — clear the as-of date" : `No live ${(v.r.score ?? 0) >= 0 ? "bullish" : "bearish"} window with a reading for this name`;
+                    return (
+                      <>
+                        <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-course-${v.ticker}`} title={lc ? `Live window ${lc.label} (t ${lc.t.toFixed(2)})` : none}>
+                          {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
+                        </td>
+                        <td className="px-1.5 text-right" data-testid={`srk-rest-${v.ticker}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
+                      </>
+                    );
+                  })()}
                   <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={v.ticker} source="Event Lab · Seasonal Rank" testId={`srk-chart-${v.ticker}`} /></td>
                 </tr>
                 {isOpen && res && (
-                  <tr className="border-b border-border"><td colSpan={14} className="px-3 py-2 bg-card/30">
+                  <tr className="border-b border-border"><td colSpan={16} className="px-3 py-2 bg-card/30">
                     <RowDetail v={v} asOf={res.asOf} days={res.horizonDays} adjusted={res.peers || res.calendarOnly} bars={bars.get(v.ticker) ?? []} onClose={() => setOpen(null)} />
                   </td></tr>
                 )}
