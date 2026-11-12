@@ -10,7 +10,7 @@ import { analyzeName, makeShifts, poolRegime, summarizePool, type NameResult } f
 import { loadBars } from "@/lib/yahooBars";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import type { OhlcBar } from "@/lib/indicators";
-import { rankName, validateAnalogRank, type AnalogRankRow, type RankName } from "@/lib/analogRank";
+import { rankName, validateAnalogRank, analogScorePanels, type AnalogRankRow, type RankName } from "@/lib/analogRank";
 
 async function runPool(msg: any) {
   const { ids, bands, horizons, gap, trials, freq, asOf, origin, regime } = msg;
@@ -47,6 +47,11 @@ function runRank(msg: any) {
   names.forEach((n, i) => { const r = rankName(n, msg.conditions, msg.horizons, msg.gap ?? 3); if (r) rows.push(r); else short.push(n.label); (self as any).postMessage({ type: "progress", done: i + 1, total: names.length }); });
   return { rows, short };
 }
+/** Rank Matrix Validate: the analog score at each month-end (bars up to that date only). */
+function runRankPanels(msg: any) {
+  const p = analogScorePanels(msg.names as RankName[], msg.conditions, msg.cfg, (done, total) => (self as any).postMessage({ type: "progress", done, total }));
+  return { dates: p.dates, ends: p.ends, real: p.real };
+}
 function runRankValidate_(msg: any) {
   return validateAnalogRank(msg.names as RankName[], msg.conditions, msg.cfg, (done, total) => (self as any).postMessage({ type: "progress", done, total }));
 }
@@ -58,6 +63,7 @@ self.onmessage = async (e: MessageEvent) => {
     const result = msg.type === "pool" ? await runPool(msg)
       : msg.type === "rank" ? runRank(msg)
       : msg.type === "rankValidate" ? runRankValidate_(msg)
+      : msg.type === "rankPanels" ? runRankPanels(msg)
       : msg.type === "read" ? readToday(msg.bars, msg.conditions, msg.extra) : runAnalogs(msg.payload);
     (self as any).postMessage({ type: "result", result });
   } catch (err: any) {

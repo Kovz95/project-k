@@ -23,6 +23,8 @@ export interface RMColumn {
   /** The ranking's own walk-forward Validate t at its defaults (null = not run here). */
   t: number | null; tNote: string;
   missing: number; error?: string;
+  /** Point-in-time month-end history: ym → name → oriented value (for Validate). */
+  hist?: Map<string, Map<string, number>>;
 }
 
 export interface RMRowCell { rank: number; pct: number; v: number; text: string }

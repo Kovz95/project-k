@@ -15,9 +15,10 @@ import { EM_COMPONENTS, EM_DEFAULTS, computeEarningsMomentum, scoreEM, validateE
 import { buildSingleBundle } from "@/lib/universalSweep";
 import { computeTicker, srSignalIds } from "@/lib/signalRankRun";
 import { SR_DEFAULTS, srScore, validateSignalRank, type SRTicker } from "@/lib/signalRank";
-import { rankSeasonal, packBars, type SRInput } from "@/lib/seasonalRankRun";
+import { rankSeasonal, rankSeasonalMany, packBars, type SRInput } from "@/lib/seasonalRankRun";
 import { SR_DEFAULTS as SEASONAL_DEFAULTS } from "@shared/seasonalRank";
 import { rankName, rankableConditions, scoreOf as analogScore, type AnalogRankRow, type RankName } from "@/lib/analogRank";
+import { monthEndIdx } from "@/lib/signalRank";
 import { THIN_N, type AnalogCondition } from "@/lib/analogEngine";
 import { MEASURE_BY_ID, defaultParams } from "@/lib/analogMeasures";
 import type { OhlcBar } from "@/lib/indicators";
@@ -75,7 +76,11 @@ export async function colStrength(px: Map<string, RMOhlc>, onProgress: RMProgres
     const cells = new Map<string, RMCell>();
     sc.forEach((s, i) => { if (s.score != null) cells.set(rows[i].ticker, { v: s.score, text: `score ${s.score.toFixed(0)} · TT ${rows[i].now.ttD ?? "—"}/7 · ${rows[i].now.mtf ?? "—"}/3 timeframes up` }); });
     const t = validateStrength(rows, all, H).tests.find((x) => x.k === "score")?.t ?? null;
-    return { k: "strength", cells, t, tNote: `composite IC @${H}d, ${YEARS}y`, missing: px.size - cells.size };
+    const byYm = new Map<string, Array<{ name: string; p: StrTicker["now"] }>>();
+    for (const r of rows) for (const p of r.months) (byYm.get(p.ym) ?? byYm.set(p.ym, []).get(p.ym)!).push({ name: r.ticker, p });
+    const hist = new Map<string, Map<string, number>>();
+    for (const [ym, list] of byYm) { const g = scoreGroup(list.map((x) => x.p), all); const m = new Map<string, number>(); g.forEach((x, i) => { if (x.score != null) m.set(list[i].name, x.score); }); hist.set(ym, m); }
+    return { k: "strength", cells, t, tNote: `composite IC @${H}d, ${YEARS}y`, missing: px.size - cells.size, hist };
   } finally { pool.terminate(); }
 }
 
@@ -90,7 +95,9 @@ export async function colLevel(px: Map<string, RMOhlc>, onProgress: RMProgress, 
       if (v != null && s) cells.set(r.ticker, { v, text: `support ${s.distAtr.toFixed(2)} ATR below (${s.distPct.toFixed(1)}%)${r.now.res ? ` · resistance ${r.now.res.distAtr.toFixed(2)} ATR above` : ""}` });
     }
     const t = validateLevels([...res.values()], LR_DEFAULTS.h, LR_DEFAULTS.confluenceAtr).tests.find((x) => x.k === "supProx")?.t ?? null;
-    return { k: "level", cells, t, tNote: `near-support IC @${LR_DEFAULTS.h}d`, missing: px.size - cells.size };
+    const hist = new Map<string, Map<string, number>>();
+    for (const r of res.values()) for (const p of r.months) { const v = levelScore(p, "supProx"); if (v != null) (hist.get(p.ym) ?? hist.set(p.ym, new Map()).get(p.ym)!).set(r.ticker, v); }
+    return { k: "level", cells, t, tNote: `near-support IC @${LR_DEFAULTS.h}d`, missing: px.size - cells.size, hist };
   } finally { pool.terminate(); }
 }
 
@@ -109,7 +116,9 @@ export async function colPca(px: Map<string, RMOhlc>, onProgress: RMProgress, ca
     cells.set(r.ticker, { v: -r.s, text: `s ${r.s.toFixed(2)} (${r.s >= PR_DEFAULTS.sEntry ? "rich" : r.s <= -PR_DEFAULTS.sEntry ? "cheap" : "inside ±" + PR_DEFAULTS.sEntry}) · half-life ${r.halfLife.toFixed(1)}d · idio ${fmt(r.resid, 1, true)}` });
   }
   const v = validatePcaResid(out.months, PR_DEFAULTS);
-  return { k: "pca", cells, t: v.icRes.t, tNote: `residual IC @${PR_DEFAULTS.h}d, ${PR_DEFAULTS.years}y`, missing: px.size - cells.size };
+  const hist = new Map<string, Map<string, number>>();
+  for (const d of out.months) { const m = new Map<string, number>(); for (const r of d.rows) if (r.s != null && r.halfLife != null && r.halfLife <= PR_DEFAULTS.maxHalfLife) m.set(r.ticker, -r.s); hist.set(d.ym, m); }
+  return { k: "pca", cells, t: v.icRes.t, tNote: `residual IC @${PR_DEFAULTS.h}d, ${PR_DEFAULTS.years}y`, missing: px.size - cells.size, hist };
 }
 
 export async function colSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, string>, onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
@@ -182,7 +191,11 @@ export async function colEarnings(names: RMName[], onProgress: RMProgress, cance
   const cells = new Map<string, RMCell>();
   sc.forEach((s, i) => { if (s.score != null) cells.set(rows[i].ticker, { v: s.score, text: `score ${s.score.toFixed(0)} · print ${s.p.printDate} · reaction ${fmt(s.p.reaction, 1, true)} · surprise ${fmt(s.p.surprise, 2, true)} · drift ${fmt(s.p.drift, 1, true)}` }); });
   const t = validateEM(rows, all, EM_DEFAULTS.h).tests.find((x) => x.k === "score")?.t ?? null;
-  return { k: "earnings", cells, t, tNote: `composite IC @${EM_DEFAULTS.h}d, ${EM_DEFAULTS.years}y (workbook names only)`, missing: names.length - cells.size };
+  const byYm = new Map<string, Array<{ name: string; p: EMTicker["now"] }>>();
+  for (const r of rows) for (const p of r.months) (byYm.get(p.ym) ?? byYm.set(p.ym, []).get(p.ym)!).push({ name: r.ticker, p });
+  const hist = new Map<string, Map<string, number>>();
+  for (const [ym, list] of byYm) { const g = scoreEM(list.map((x) => x.p), all); const m = new Map<string, number>(); g.forEach((x, i) => { if (x.score != null) m.set(list[i].name, x.score); }); hist.set(ym, m); }
+  return { k: "earnings", cells, t, hist, tNote: `composite IC @${EM_DEFAULTS.h}d, ${EM_DEFAULTS.years}y (workbook names only)`, missing: names.length - cells.size };
 }
 
 export async function colSignal(names: RMName[], onProgress: RMProgress, cancelled: () => boolean): Promise<RMColumn> {
@@ -207,6 +220,60 @@ export async function colSignal(names: RMName[], onProgress: RMProgress, cancell
       cells.set(r.ticker, { v: p.dir * s, text: `${p.dir > 0 ? "LONG" : "SHORT"} ${p.label} · record ${fmt(r.now.rec.mean, 2, true)} per pick over ${r.now.rec.n} past picks` });
     }
     const t = validateSignalRank(rows, { by: "expected", minRec: 6, years: YEARS, h: SR_DEFAULTS.h }).ic.t;
-    return { k: "signal", cells, t, tNote: `record IC @${SR_DEFAULTS.h}d, ${YEARS}y`, missing: names.length - cells.size };
+    const hist = new Map<string, Map<string, number>>();
+    for (const r of rows) for (const mo of r.months) { if (!mo.pick) continue; const v = srScore(mo.rec, mo.pick, "expected", 6); if (v != null) (hist.get(mo.ym) ?? hist.set(mo.ym, new Map()).get(mo.ym)!).set(r.ticker, mo.pick.dir * v); }
+    return { k: "signal", cells, t, hist, tNote: `record IC @${SR_DEFAULTS.h}d, ${YEARS}y`, missing: names.length - cells.size };
   } finally { pool.terminate(); }
+}
+
+// ── Validate-only histories (the expensive two) ────────────────────────────
+
+/** One month-end date per month (the latest any name printed) over the validate window,
+ *  leaving the current month out (no forward return yet). */
+export function monthEndDates(px: Map<string, RMOhlc>, years: number): string[] {
+  const byYm = new Map<string, string>();
+  for (const o of px.values()) for (const m of monthEndIdx(o.dates)) { const d = o.dates[m], ym = d.slice(0, 7); if (!byYm.has(ym) || d > byYm.get(ym)!) byYm.set(ym, d); }
+  const out = [...byYm.values()].sort();
+  return out.slice(-Math.round(years * 12) - 1, -1);
+}
+
+export async function histSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, string>, asOfs: string[], onProgress: RMProgress): Promise<Map<string, Map<string, number>>> {
+  const names = [...px.keys()];
+  const ids = new Map<string, number>();
+  const groups = names.map((t) => { const g = groupOf.get(t) ?? ""; if (!g) return -1; if (!ids.has(g)) ids.set(g, ids.size); return ids.get(g)!; });
+  const input: SRInput = {
+    names, bars: names.map((t) => { const o = px.get(t)!; return o.dates.map((date, i) => ({ date, close: o.adj[i] })).filter((b) => b.close > 0); }),
+    groups, opts: { ...SEASONAL_DEFAULTS, horizonDays: 30 }, peers: true, minPeers: 3, calendarOnly: true,
+  };
+  onProgress("seasonal", 0, 1);
+  const res = await new Promise<Array<{ asOf: string; scores: Array<number | null> }>>((resolve, reject) => {
+    let w: Worker;
+    try { w = new Worker(new URL("../workers/seasonalRank.worker.ts", import.meta.url), { type: "module" }); } catch { resolve(rankSeasonalMany(input, asOfs)); return; }
+    w.onmessage = (e) => { const m = e.data; if (m.type === "stage") return; w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); };
+    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || "worker failed")); };
+    w.postMessage({ type: "rankMany", payload: { input: { ...input, bars: input.bars.map(packBars) }, asOfs } });
+  });
+  onProgress("seasonal", 1, 1);
+  const hist = new Map<string, Map<string, number>>();
+  for (const r of res) { const m = new Map<string, number>(); r.scores.forEach((v, i) => { if (v != null) m.set(names[i], v); }); hist.set(r.asOf.slice(0, 7), m); }
+  return hist;
+}
+
+export async function histAnalogs(px: Map<string, RMOhlc>, years: number, onProgress: RMProgress, cancelled: () => boolean): Promise<Map<string, Map<string, number>>> {
+  const conditions = rankableConditions(defaultAnalogConditions());
+  const names: RankName[] = [...px].map(([t, o]) => ({ id: t, label: t, bars: o.dates.map((time, i): OhlcBar => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] })), prices: o.adj }));
+  const out = await new Promise<{ dates: string[]; ends: number[]; real: Float64Array[] }>((resolve, reject) => {
+    const w = new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" });
+    const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
+    w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("analogs", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
+    w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };
+    w.postMessage({ type: "rankPanels", names, conditions, cfg: { h: H, years, every: 1, by: "vsNormal", minN: THIN_N, gap: 3 } });
+  });
+  const hist = new Map<string, Map<string, number>>();
+  for (const e of out.ends) {
+    const m = new Map<string, number>();
+    out.real.forEach((row, i) => { const v = row[e]; if (Number.isFinite(v)) m.set(names[i].label, v); });
+    hist.set(out.dates[e].slice(0, 7), m);
+  }
+  return hist;
 }

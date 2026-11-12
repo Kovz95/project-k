@@ -1,6 +1,6 @@
 # Rank Matrix — every ranking side by side on one tab — plan
 
-_Drafted 2026-11-12. Status: **P1 + the correlation strip, name card and the Pairs tab (P4, option a) SHIPPED 2026-11-12; P2 Agreement Validate and P3 page settings / snapshots still to do.** User answers: all seven columns, equal weight, pairs on a second tab (Level proximity: default, closer to support = higher, with a checkbox to keep it out of Agreement). Companions: the ranking-ideas list (all
+_Drafted 2026-11-12. Status: **P1 + the correlation strip, name card and the Pairs tab (P4, option a) SHIPPED 2026-11-12; P2 Agreement / Split Validate SHIPPED 2026-11-12; P3 page settings / snapshots still to do.** User answers: all seven columns, equal weight, pairs on a second tab (Level proximity: default, closer to support = higher, with a checkbox to keep it out of Agreement). Companions: the ranking-ideas list (all
 shipped, see memory `reit-viz-live-signal-rank`), `docs/pca-residual-rank.md`,
 `docs/technical-strength-rank.md`, `docs/earnings-momentum-rank.md`,
 `docs/level-proximity-rank.md`, `docs/live-signal-rank.md`._
@@ -142,3 +142,19 @@ test-hints, local probe, then a prod probe after the push.
   weakest call still leans; invariant to leg order (test §4).
 - Local (99 workbook names, data to 2026-07-24): 7 columns in ~65 s; today's ρ: Strength vs Level −0.64, Strength vs
   Earnings +0.53, Analogs vs Earnings −0.32 — Level proximity creates many "splits" by construction.
+
+## 10. P2 as built (2026-11-12)
+
+- `lib/rankMatrixValidate.ts` (pure): per month-end, every column's oriented value (from that kernel's own point-in-time
+  month history) → `buildMatrix` exactly as live → Agreement IC + top-minus-bottom third; Agreement IC within consensus
+  (Split below the month's median) vs contested names; most-minus-least contested third; each column alone on the same
+  months. Outcome = next-21-day log return from each name's month-end close (`forwardByMonth`). Newey-West t.
+- Histories: Strength / Earnings / Resid s / Live signal / Level come free with the run (each kernel's `months`, rescored
+  per month with its own group scoring). Seasonal = `rankSeasonalMany` (tables once, prior-years-only forecast per date;
+  worker message `rankMany`); Analogs = `analogScorePanels` (worker message `rankPanels`, bars up to each date).
+- Validate button appears once all seven columns finished; toggling "Level proximity counts" or the minimum re-validates
+  without recomputing. Golden test §5: noisy views of one planted signal → Agreement IC t 5.0 beats every single view;
+  noise → t 0.4.
+- Local (98 workbook names, 59 month-ends, data to 2026-07-24): Agreement IC t 0.43, top − bottom third −0.03% (t −0.09);
+  consensus names t 1.74, contested −1.26; most − least contested +0.24% (t 1.03); Resid s alone t 2.12, every other
+  column |t| < 1. No edge from combining.

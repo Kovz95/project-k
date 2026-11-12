@@ -65,6 +65,13 @@ export function rankSeasonal(input: SRInput, asOfIn?: string): SRRankResult {
   return { asOf, rows, firstYear, lastYear, horizonDays: input.opts.horizonDays, peers: input.peers, calendarOnly: input.calendarOnly };
 }
 
+/** Scores at several dates with the tables built once (Rank Matrix Validate). Each
+ *  date's forecast uses prior years only (forecastAt), so it is point-in-time. */
+export function rankSeasonalMany(input: SRInput, asOfs: string[]): Array<{ asOf: string; scores: Array<number | null> }> {
+  const { adj } = tablesFor(input);
+  return asOfs.map((asOf) => ({ asOf, scores: input.names.map((_, i) => { const s = forecastAt(adj[i], asOf, input.opts, false).score; return s != null && Number.isFinite(s) ? s : null; }) }));
+}
+
 // ── Validate ────────────────────────────────────────────────────────────────
 export interface SRValidateCfg {
   years: number;

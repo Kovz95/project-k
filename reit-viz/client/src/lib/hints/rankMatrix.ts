@@ -24,6 +24,10 @@ export const RMX_HINTS: HintCatalog = {
   },
   "rmx-only-splits": { does: "Only names in the top 20% on one ranking and the bottom 20% on another — where the rankings disagree most." },
   "rmx-corr-toggle": { does: "Shows how much each pair of rankings agrees today (Spearman ρ).", read: "Near 0 = independent views (worth combining); high = they say the same thing." },
+  "rmx-val-run": {
+    does: "Walk-forward test of Agreement and Split: every month-end over 5 years, all seven rankings rebuilt from data up to that date, scored against the next 21 days.",
+    note: "Builds the Seasonal and Analogs histories first (Analogs is the slow one: every name at every month-end). Results stay until you rank again.",
+  },
   "rmx-csv": { does: "Downloads the matrix as shown: rank, percentile and reading per ranking." },
   "rmxp-peers": { does: "Which pairs of the scope's names to rank: same sub-industry (property type) or any two names.", note: "Pairs in your saved Pair Book are always included." },
   "rmxp-snap": { does: "Which saved Pair Book to read (each Pair Rank run saves its top 50 pairs). The Pair Book column isn't recomputed here." },

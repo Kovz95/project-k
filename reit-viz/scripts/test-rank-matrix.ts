@@ -1,6 +1,7 @@
 // Golden tests for Rank Matrix (lib/rankMatrix, lib/pairMatrix). Run: npx tsx scripts/test-rank-matrix.ts
 import { percentiles, buildMatrix, isSplit, columnCorr, type RMColumn } from "../client/src/lib/rankMatrix";
 import { buildPairMatrix, pairKey, type PMColumn } from "../client/src/lib/pairMatrix";
+import { validateMatrix, forwardByMonth, type RMHist, type RMFwd } from "../client/src/lib/rankMatrixValidate";
 
 let failures = 0;
 const check = (c: boolean, m: string) => { console.log(`${c ? "  ok  " : "  FAIL"} ${m}`); if (!c) failures++; };
@@ -51,6 +52,35 @@ console.log("4. pairs: direction, orientation invariance, conflict");
   const same = rows.every((x) => { const y = flipped.find((z) => z.key === x.key)!; return y.consensus!.long === x.consensus!.long && Math.abs(y.agreement! - x.agreement!) < 1e-9; });
   check(same, "listing a pair's legs the other way round changes nothing");
   check(rows.every((x) => x.agreement! >= 0 && x.agreement! <= 100), "positions stay in 0–100");
+}
+
+console.log("5. Validate: noisy views of one planted signal → Agreement beats each view; pure noise → nothing");
+{
+  function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const g = (r: () => number) => Math.sqrt(-2 * Math.log(Math.max(r(), 1e-12))) * Math.cos(2 * Math.PI * r());
+  const keys = ["strength", "earnings", "pca", "seasonal", "analogs"] as const;
+  const mk = (seed: number, signal: number) => {
+    const r = rng(seed); const hists: Record<string, RMHist> = {}; const fwd: RMFwd = new Map();
+    for (const k of keys) hists[k] = new Map();
+    for (let m = 0; m < 60; m++) {
+      const ym = `${2020 + Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, "0")}`;
+      const f = new Map<string, number>(); fwd.set(ym, f);
+      for (const k of keys) hists[k].set(ym, new Map());
+      for (let n = 0; n < 60; n++) {
+        const q = g(r); f.set(`N${n}`, signal * q + 4 * g(r));
+        for (const k of keys) hists[k].get(ym)!.set(`N${n}`, q + 2.5 * g(r));
+      }
+    }
+    return validateMatrix(hists as any, fwd, 21, [...keys], 3);
+  };
+  const v = mk(7, 0.6);
+  const best = Math.max(...v.columns.map((c) => c.ic.mean ?? 0));
+  check((v.agreement.ic.t ?? 0) > 3 && (v.agreement.ic.mean ?? 0) > best, `planted: Agreement IC ${v.agreement.ic.mean?.toFixed(3)} (t ${v.agreement.ic.t?.toFixed(2)}) > best single view ${best.toFixed(3)}`);
+  const n = mk(8, 0);
+  check(Math.abs(n.agreement.ic.t ?? 0) < 2.5 && Math.abs(n.splitSpread.t ?? 0) < 2.5, `noise: Agreement IC t ${n.agreement.ic.t?.toFixed(2)}, split spread t ${n.splitSpread.t?.toFixed(2)}`);
+  check(v.months === 60 && v.columns.length === 5, `${v.months} months, ${v.decisions} name-months`);
+  const fw = forwardByMonth(new Map([["A", { dates: ["2024-01-30", "2024-01-31", "2024-02-01", "2024-02-02"], adj: [1, 2, 4, 8] }]]), 2, "2024-01");
+  check(Math.abs(fw.get("2024-01")!.get("A")! - Math.log(8 / 2) * 100) < 1e-9, "forward return from the month-end close, h bars ahead");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
