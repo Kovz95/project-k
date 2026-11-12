@@ -31,6 +31,8 @@ import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useLiveCourses, liveCourseFor } from "@/lib/liveCourse";
+import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -285,6 +287,9 @@ const RANK_COLUMNS: FilterColumn<any>[] = [
   { key: "neutral", type: "num", label: "N", get: (r) => r.neutral },
   { key: "margin", type: "num", label: "Avg margin", get: (r) => r.margin },
   { key: "agree", type: "num", label: "Agree%", get: (r) => (r.agree == null ? null : r.agree * 100) },
+  // Live seasonal window on the side the ranking favours (top half → bullish, bottom half → bearish).
+  { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the live window's way", get: (r) => r.courseShare },
+  { key: "rest", type: "num", label: "Rest of that live window, avg % (past years in the same spot)", get: (r) => r.courseRest },
   { key: "best", type: "text", label: "Best pair", get: (r) => (r.bestT ? `${r.ticker}/${r.bestT}` : null) },
   { key: "worst", type: "text", label: "Worst pair", get: (r) => (r.worstT ? `${r.ticker}/${r.worstT}` : null) },
 ];
@@ -1292,6 +1297,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const sort = useTableSort<any>("", "asc", "desc", "pair-rank");
   const grpCollapse = useCollapsedGroups("reit-viz:pair-rank:collapsed-v1");
+  // Live seasonal windows + their course (shared scan with Seasonal Patterns; lib/liveCourse).
+  const { index: courseIdx } = useLiveCourses(!!result);
   const rows = useMemo(() => {
     if (!result || !derived) return [];
     const grouped = !!result.groups;
@@ -1317,9 +1324,15 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         score: st.score, wins: st.wins, losses: st.losses, neutral: grouped ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral, margin: st.avgMargin, agree: st.agreement,
         best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - rank,
         bestT: st.bestPair === null ? null : result.legs[st.bestPair], worstT: st.worstPair === null ? null : result.legs[st.worstPair],
+        // Course: the name's live seasonal window on the favoured side (top half of its group / the run → bullish).
+        ...(() => {
+          const pos = grouped ? derived.groupRank[idx] : r + 1, size = grouped ? groupSize : result.n;
+          const lc = liveCourseFor(courseIdx, t, pos <= size / 2);
+          return { course: lc, courseShare: courseShare(lc?.c), courseRest: lc?.c.restMean ?? null };
+        })(),
       };
     });
-  }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled, altRanks, judgeRanks, rungRanks]);
+  }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled, altRanks, judgeRanks, rungRanks, courseIdx]);
   const cf = useColumnFilters(RANK_COLUMNS, { persistKey: "pair-rank" });
   const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
   const sortedRows = useMemo(() => sort.sortKey ? sort.apply(filteredRows, (row, key) => {
@@ -1327,6 +1340,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       case "ticker": case "name": case "group": return row[key];
       case "best": return row.best === null ? null : result!.legs[row.best];
       case "worst": return row.worst === null ? null : result!.legs[row.worst];
+      case "course": return row.courseShare as number | null;
+      case "rest": return row.courseRest as number | null;
       default: return row[key] as number | null;
     }
   }) : filteredRows, [filteredRows, sort, result]);
@@ -1547,8 +1562,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       ...(rungRanks ? [...rungRanks.freqs.map((f) => `rank_${f}`), "aligned"] : []),
       ...(judgeRanks ? judgeRanks.labels.map((l, k) => JSON.stringify(`rank_judge${k + 1}_${l.label}${l.series ? ` @ ${l.series}` : ""}`)) : []),
     ];
-    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead];
-    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : [])].join(","));
+    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead, "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct"];
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : []), ...(r.course ? [JSON.stringify(r.course.label), r.course.bull ? "bull" : "bear", r.course.c.against ? 1 : 0, r.course.c.against ? r.course.c.recovered : r.course.c.held, r.course.c.against ? r.course.c.nAgainst : r.course.c.nOnTrack, r.course.c.restMean == null ? "" : r.course.c.restMean.toFixed(4)] : ["", "", "", "", "", ""])].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
   };
@@ -2127,6 +2142,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" filter={<ColumnFilterButton cf={cf} columnKey="neutral" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="margin" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" filter={<ColumnFilterButton cf={cf} columnKey="agree" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2" data-testid="prk-course-head"><SortHeader label="Course" columnKey="course" sort={sort} align="right" title="The name's strongest live Seasonal Patterns window on the side this ranking favours (top half of the run / its group → bullish, bottom half → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail." filter={<ColumnFilterButton cf={cf} columnKey="course" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Rest" columnKey="rest" sort={sort} align="right" title="Average return over the rest of that window for those past years" filter={<ColumnFilterButton cf={cf} columnKey="rest" rows={rows} />} /></th>
                 {rungRanks && rungRanks.freqs.map((f, k) => (
                   <th key={`rung${k}`} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-rung-head-${f}`}>
                     <SortHeader label={`${FREQ_LABEL[f]} #`} columnKey={`rung${k}`} sort={sort} align="right" title={`${k === 0 ? "Top rung" : "Rung"} ${FREQ_LABEL[f]}: this timeframe's own rank from its verdicts alone (same aggregation); amber = far from the ladder rank`} />
@@ -2152,7 +2169,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               </tr>
             </thead>
             <tbody>
-              <SpacerRow height={w.padTop} colSpan={14 + extraCols} />
+              <SpacerRow height={w.padTop} colSpan={16 + extraCols} />
               {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0, info: null }]).map((grp, gi) => {
                 const line = rankLines.start.get(grp.label) ?? 0; // its header, or first row if none
                 const first = line + (groups ? 1 : 0);
@@ -2161,7 +2178,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <Fragment key={grp.label}>
                   {groups && line >= w.start && (
                     <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card" onClick={() => grpCollapse.toggle(grp.label)} data-testid="prk-group-header">
-                      <td colSpan={14 + extraCols} className="px-2 py-1 text-[10px]">
+                      <td colSpan={16 + extraCols} className="px-2 py-1 text-[10px]">
                         <span className="inline-block w-3">{grpCollapse.isCollapsed(grp.label) ? "▸" : "▾"}</span>
                         <span className="font-semibold text-foreground uppercase tracking-wide">{grp.label}</span>
                         {grp.info ? (
@@ -2204,6 +2221,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <td className="text-right pr-2 font-mono text-muted-foreground">{r.neutral}</td>
                           <td className="text-right pr-2 font-mono">{fmtS(r.margin)}</td>
                           <td className={`text-right pr-2 font-mono ${r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{Math.round(r.agree * 100)}%</td>
+                          <td className="text-right pr-2 whitespace-nowrap" data-testid={`prk-course-${r.ticker}`} title={r.course ? `Live ${r.course.bull ? "bullish" : "bearish"} window ${r.course.label} (t ${r.course.t.toFixed(2)})` : "No live seasonal window with a reading on the side this ranking favours"}>
+                            {r.course ? <CourseBadge course={r.course.c} bull={r.course.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
+                          </td>
+                          <td className="text-right pr-2" data-testid={`prk-rest-${r.ticker}`}>{r.course ? <CourseRest course={r.course.c} bull={r.course.bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
                           {rungRanks && rungRanks.freqs.map((f, k) => {
                             const rr = (r as any)[`rung${k}`] as number | null;
                             const far = rr !== null && Math.abs(rr - r.rank) > Math.max(2, r.groupSize / 4);
@@ -2221,7 +2242,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                         </tr>
                         {isOpen && (
                           <tr className="bg-card/30" data-testid={`prk-row-detail-${r.ticker}`}>
-                            <td colSpan={14 + extraCols} className="px-4 py-2">
+                            <td colSpan={16 + extraCols} className="px-4 py-2">
                               <div className="text-[10px] text-muted-foreground mb-1">{r.ticker}'s {r.groupSize - 1} pairs{result.groups ? ` in ${r.group}` : ""}, strongest opinion first · W {r.wins} · L {r.losses} · N {r.neutral} · click a pair for its chart</div>
                               <div className="flex flex-wrap gap-1">
                                 {Array.from({ length: result.n }, (_, j) => j).filter((j) => j !== r.idx && (!result.groups || derived.groupOfIdx[j] === derived.groupOfIdx[r.idx]))
@@ -2248,7 +2269,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 </Fragment>
                 );
               })}
-              <SpacerRow height={w.padBottom} colSpan={14 + extraCols} />
+              <SpacerRow height={w.padBottom} colSpan={16 + extraCols} />
             </tbody>
           </table>
           )}</TableWindow>
