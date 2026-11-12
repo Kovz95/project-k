@@ -35,6 +35,7 @@ import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/mac
 import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTemplate";
 import { harsiCellSeries, type HarsiCellSeries } from "@/lib/harsiDeciles";
 import { buildReturnTable, forecastSeries, calendarOnly, SR_DEFAULTS } from "@shared/seasonalRank";
+import { REGIME_METRIC_NAMES } from "@shared/macroRegimes";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
 // per bundle + kind, then each direction filters.
@@ -175,6 +176,9 @@ export interface CatalogSignal {
   };
   /** Costly signals are excluded from the sweep unless explicitly enabled. */
   costly?: boolean;
+  /** Firing-frequency floor for this signal (per year), when it fires rarely by nature
+   *  (e.g. on macro regime changes). Only ever lowers the sweep's floor. */
+  freqFloorPerYear?: number;
   detect: (
     b: SeriesBundle,
     params: Record<string, number | string>,
@@ -1102,10 +1106,44 @@ const technicalSignals: CatalogSignal[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// Event family (7 signals)
+// Event family (8 signals)
 // ---------------------------------------------------------------------------
 
 const eventSignals: CatalogSignal[] = [
+  {
+    // Regime edge (docs/macro-regimes-plan.md R5): the point-in-time "Regime edge
+    // <driver>" metric — the name's annualised return in the macro regime state
+    // known that day minus its own average so far (shared/macroRegimes
+    // regimeEdgeSeries, past returns only) — crossing into ≥ +thr %/yr (long) /
+    // ≤ −thr (short). It jumps when the regime changes state, so a fire usually
+    // means "we just entered a state this name has historically done well /
+    // badly in". The series loads like a valuation metric (requires.valuation),
+    // so it needs a workbook name and real dates.
+    id: "event.regime_edge",
+    family: "event",
+    label: "Macro regime edge",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: { valuation: [...REGIME_METRIC_NAMES], valuationAny: true },
+    needsRealDates: true,
+    // Fires mostly when the regime changes state — a few times a year at most.
+    freqFloorPerYear: 0.5,
+    optimizerRoute: "/performance",
+    paramPresets: [
+      { id: "10y_10", label: "10Y up/down, |edge| ≥ 10%/yr", params: { metric: "Regime edge 10Y", thr: 10 } },
+      { id: "10y_20", label: "10Y up/down, |edge| ≥ 20%/yr", params: { metric: "Regime edge 10Y", thr: 20 } },
+      { id: "cpi_10", label: "CPI accelerating, |edge| ≥ 10%/yr", params: { metric: "Regime edge CPI", thr: 10 } },
+      { id: "fed_10", label: "Fed hiking/cutting, |edge| ≥ 10%/yr", params: { metric: "Regime edge Fed", thr: 10 } },
+      { id: "curve_10", label: "Curve steepen/flatten, |edge| ≥ 10%/yr", params: { metric: "Regime edge Curve", thr: 10 } },
+      { id: "credit_10", label: "Credit spreads, |edge| ≥ 10%/yr", params: { metric: "Regime edge Credit", thr: 10 } },
+    ],
+    detect: (b, p, dir) => {
+      const s = b.valuation?.[String(p.metric)];
+      if (!s) return [];
+      const thr = Number(p.thr);
+      return detectCrossings(s, dir === "long" ? (v) => v >= thr : (v) => v <= -thr);
+    },
+  },
   {
     id: "event.gap_reversion",
     family: "event",

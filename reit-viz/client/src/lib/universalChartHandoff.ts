@@ -91,6 +91,9 @@ export function universalChartConfig(signalId: string, presetId: string, subject
     // Seasonal edge: price + entry markers; the score itself is the "Seasonal edge <H>" metric.
     case "tech.seasonal_edge":
       return { indicators: [] };
+    // Regime edge: price + entry markers; the edge itself is the "Regime edge <driver>" metric.
+    case "event.regime_edge":
+      return { indicators: [] };
     case "tech.williams_r":
       return { indicators: [{ kind: "registry", id: "williamsr", params: { period: num(p.period, 14) } }] };
 

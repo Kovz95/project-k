@@ -28,6 +28,7 @@ import { printOrdinalsOnDates, printsKey } from "@/lib/fundamentalSignals";
 import {
   signalsForBundle,
   requiredValuationMetrics,
+  UNIVERSAL_SIGNAL_CATALOG,
   type CatalogSignal,
   type SeriesBundle,
   type SignalDirection,
@@ -461,7 +462,7 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
           ? yearsBetween(valuationStartIdx(sig.requires.valuation))
           : priceSpanYears;
         const freqPerYear = result.signalCount / spanYears;
-        const freqFloor =
+        const familyFloor =
           sig.family === "valuation"
             ? settings.valuationFreqFloorPerYear
             : sig.family === "fundamental"
@@ -469,6 +470,7 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
               // valuation floor would kill them.
               ? Math.min(settings.valuationFreqFloorPerYear, FUND_FREQ_FLOOR)
               : settings.freqFloorPerYear;
+        const freqFloor = sig.freqFloorPerYear != null ? Math.min(sig.freqFloorPerYear, familyFloor) : familyFloor;
         if (freqPerYear < freqFloor) continue;
 
         // Firing fields all come from the raw detector indices (pre-cooldown):
@@ -528,9 +530,13 @@ export async function runUniversalSweep(opts: {
 }): Promise<QualifiedSetup[]> {
   const { settings, onProgress, onRows, cancelRef } = opts;
   const minBars = Math.round(settings.minYearsData * 252);
-  const valMetrics = settings.families.some((f) => f === "valuation" || f === "fundamental")
-    ? requiredValuationMetrics(new Set(settings.enabledSignalIds))
-    : [];
+  // Preload the metric series that enabled signals of enabled families read
+  // (valuation / fundamental signals, and the event-family Regime edge).
+  const famOn = new Set<string>(settings.families);
+  const valMetrics = requiredValuationMetrics(new Set(settings.enabledSignalIds.filter((id) => {
+    const fam = UNIVERSAL_SIGNAL_CATALOG.find((s) => s.id === id)?.family;
+    return !!fam && famOn.has(fam);
+  })));
 
   const subjects: Subject[] = [];
   if (settings.mode !== "pair") {
