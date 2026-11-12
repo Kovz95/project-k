@@ -233,5 +233,8 @@ Decisions taken (the user said "use your recommendations"): **vs Subind is the d
   - **Alert** `macro-regime-flip` (server/alerts/adapters.ts): one hit per spell keyed `label|state|since`, so a "new"
     alert fires on entering a new state; detail = best / weakest names by Regime Rank. AlertMeButton in the Regimes header.
   - Header links to /macro-sensitivity and /macro-regime.
-  - **Not done**: a Universal screener signal — its detectors are synchronous on price bars and can't load the macro
-    series; the Regime edge metrics cover Ranking instead.
+  - **Universal screener** (a585d76): signal `event.regime_edge` "Macro regime edge" — the Regime edge metric
+    crossing ≥ +X / ≤ −X %/yr (6 presets: 10Y ±10/±20, CPI, Fed, Curve, Credit ±10). The series preload through
+    `requires.valuation` (the sweep now preloads for enabled signals of ANY enabled family, not only valuation /
+    fundamental); `CatalogSignal.freqFloorPerYear` 0.5 (regime signals fire ~1–3×/yr; the 4/yr price floor hid them).
+    Prod: PLD shows 4 qualified setups in the Library view (none firing now).
