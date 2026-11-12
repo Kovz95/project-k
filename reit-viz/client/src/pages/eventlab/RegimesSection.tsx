@@ -485,7 +485,8 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
   onPick: (patch: Partial<RegimeSpec>) => void;
 }) {
   const g = q.data;
-  const one = !!target;
+  // From the data, not the picker: while a name's grid loads, the previous (scope) grid stays on screen.
+  const one = g ? g.cells.some((c) => c.one) : !!target;
   const val = (c: SensCell) => (one ? (rel ? c.one?.spreadRel : c.one?.spread) : rel ? c.medSpreadRel : c.medSpread) ?? null;
   const vals = g ? g.cells.map(val).filter((v): v is number => v !== null) : [];
   const maxAbs = Math.max(1, ...vals.map(Math.abs));

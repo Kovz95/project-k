@@ -50,7 +50,7 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
+import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { usePersistedState } from "@/lib/persistedState";
@@ -582,12 +582,14 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                     const comp = plainTicker ? null : compositeChartSymbol(row as any, basketIdByName);
                     const pathKey = `${row.ticker}|${row.direction}|${row.window.startMMDD}|${row.window.calendarDays}`;
                     const isOpen = openPath === pathKey;
+                    const track = row.isActive ? liveTrack(row.window, row.direction === "bullish") ?? "live" : null;
                     return (
                     <Fragment key={`${row.ticker}-${row.direction}-${row.window.startMMDD}-${row.window.endMMDD}-${idx}`}>
                     <tr
-                      className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${row.isActive ? "bg-amber-500/5" : ""} ${isOpen ? "bg-accent/40" : ""}`}
+                      className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${track ? LIVE_ROW_CLASS[track] : ""} ${isOpen ? "bg-accent/40" : ""}`}
                       onClick={() => setOpenPath(isOpen ? null : pathKey)}
-                      title={isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
+                      title={track ? LIVE_TITLE[track] : isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
+                      data-live={track ?? undefined}
                       data-testid={`upcoming-row-${row.ticker}-${idx}`}
                       aria-expanded={isOpen}
                     >
@@ -674,7 +676,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                               title={`Return so far: ${c.start} → ${c.asOf} close (${c.daysIn} of ${row.window.calendarDays ?? "?"} days). Window average ${row.window.avgReturn >= 0 ? "+" : ""}${row.window.avgReturn.toFixed(2)}%. ${onTrack ? "Moving the pattern's way." : "Moving against the pattern so far."}`}
                             >
                               {c.ret > 0 ? "+" : ""}{c.ret.toFixed(2)}%
-                              <span className={`ml-0.5 text-[9px] ${onTrack ? "text-emerald-400" : "text-amber-400"}`}>{onTrack ? "✓" : "✗"}</span>
+                              {onTrack ? <span className="ml-0.5 text-[9px] text-emerald-400">✓</span> : <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-300 text-[9px] font-semibold" data-testid={`upcoming-against-${row.ticker}-${idx}`}>against</span>}
                             </span>
                           );
                         })()}

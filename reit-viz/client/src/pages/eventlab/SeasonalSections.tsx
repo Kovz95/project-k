@@ -21,6 +21,9 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   seasonalStat,
   seasonalStrength,
+  liveTrack,
+  LIVE_ROW_CLASS,
+  LIVE_TITLE,
   type SeasonalPatternRow,
   type SeasonalRankBy,
   type SeasonalSide,
@@ -442,6 +445,8 @@ export function WindowsSection({
     );
   };
 
+  const liveRow = (w: SeasonalWindow) => { const t = liveTrack(w, bull); return t ? LIVE_ROW_CLASS[t] : null; };
+  const liveTitle = (w: SeasonalWindow) => { const t = liveTrack(w, bull); return t ? LIVE_TITLE[t] : null; };
   const windowCells = (w: SeasonalWindow, isOpen = false, row?: SeasonalPatternRow) => (
     <>
       <td className="px-1.5 py-1 text-xs whitespace-nowrap">
@@ -459,6 +464,8 @@ export function WindowsSection({
           >
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
             {w.current.ret == null ? "live" : `${w.current.ret >= 0 ? "+" : ""}${w.current.ret.toFixed(1)}%`}
+            {liveTrack(w, bull) === "against" && <span className="ml-0.5 px-1 rounded bg-yellow-400/25 text-yellow-300 font-semibold" data-testid="seasonal-live-against">against</span>}
+            {liveTrack(w, bull) === "with" && <span className="ml-0.5 text-emerald-400">✓</span>}
           </span>
         )}
       </td>
@@ -584,9 +591,10 @@ export function WindowsSection({
                           return (
                             <tr
                               key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}`}
-                              className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${gi % 2 ? "bg-muted/10" : ""} ${isOpen ? "bg-accent/40" : ""}`}
+                              className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${liveRow(w) ?? (gi % 2 ? "bg-muted/10" : "")} ${isOpen ? "bg-accent/40" : ""}`}
                               onClick={() => togglePath(row, w)}
-                              title={isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
+                              title={liveTitle(w) ?? (isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day")}
+                              data-live={liveTrack(w, bull) ?? undefined}
                               aria-expanded={isOpen}
                               data-testid={i === 0 ? `seasonal-${side}-row-${row.ticker}` : `seasonal-${side}-row-${row.ticker}-${i}`}
                             >
@@ -610,9 +618,10 @@ export function WindowsSection({
                     return (
                       <Fragment key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}-${i}`}>
                         <tr
-                          className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${isOpen ? "bg-accent/40" : ""}`}
+                          className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${liveRow(w) ?? ""} ${isOpen ? "bg-accent/40" : ""}`}
                           onClick={() => togglePath(row, w)}
-                          title={isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
+                          title={liveTitle(w) ?? (isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day")}
+                          data-live={liveTrack(w, bull) ?? undefined}
                           aria-expanded={isOpen}
                           data-testid={`seasonal-${side}-flat-${i}`}
                         >

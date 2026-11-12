@@ -34,6 +34,28 @@ export interface SeasonalPatternRow {
 // shows = that pool → per-side column filters (Win %, Avg, N, …) → ranked by
 // `rankBy` → first `showN`. One function so every consumer agrees.
 
+/** A window that is live now, judged on its return so far against its direction:
+ *  "with" = moving the pattern's way, "against" = the opposite way, "live" = live but
+ *  no close after the start yet; null = not live. */
+export type LiveTrack = "with" | "against" | "live" | null;
+export function liveTrack(w: Pick<SeasonalWindow, "current">, bullish: boolean): LiveTrack {
+  const c = w.current;
+  if (!c) return null;
+  if (c.ret == null || c.ret === 0) return "live";
+  return (bullish ? c.ret > 0 : c.ret < 0) ? "with" : "against";
+}
+/** Row tint for a live window: green-ish with the pattern, yellow against it. */
+export const LIVE_ROW_CLASS: Record<Exclude<LiveTrack, null>, string> = {
+  with: "bg-emerald-500/[0.08]",
+  against: "bg-yellow-400/[0.16]",
+  live: "bg-amber-500/[0.06]",
+};
+export const LIVE_TITLE: Record<Exclude<LiveTrack, null>, string> = {
+  with: "Live now and moving the pattern's way so far",
+  against: "Live now but moving AGAINST the pattern so far",
+  live: "Live now (no close after the start yet)",
+};
+
 export type SeasonalRankBy = "t" | "avg" | "med" | "win";
 export type SeasonalSide = "bull" | "bear";
 

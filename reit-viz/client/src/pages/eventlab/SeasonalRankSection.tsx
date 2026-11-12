@@ -23,7 +23,7 @@ import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
 import { Sparkline } from "@/components/perf/Sparkline";
 import { useSeasonalSparks, type BarsByName } from "@/lib/perfPathsData";
-import { checkWindowRelevance, seasonalStrength, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
+import { checkWindowRelevance, seasonalStrength, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
 import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
 import {
@@ -287,9 +287,10 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
             {list.map((p) => {
               const key = `${side}:${p.row.ticker}`;
               const isOpen = open === key;
+              const track = p.status?.live ? liveTrack(p.w, bull) ?? "live" : null;
               return (
                 <Fragment key={key}>
-                  <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${isOpen ? "bg-muted/40" : ""}`} onClick={() => setOpen(isOpen ? null : key)} data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
+                  <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${track ? LIVE_ROW_CLASS[track] : ""} ${isOpen ? "bg-muted/40" : ""}`} onClick={() => setOpen(isOpen ? null : key)} title={track ? LIVE_TITLE[track] : undefined} data-live={track ?? undefined} data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
                     <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{p.rank}</td>
                     <td className="px-1.5 font-mono font-medium" title={p.row.name}>{p.row.ticker}</td>
                     <td className="px-1.5 whitespace-nowrap">{p.w.startLabel} → {p.w.endLabel} <span className="text-muted-foreground">({p.w.calendarDays ?? "?"}d)</span></td>
@@ -304,7 +305,7 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
                     <td className="px-1.5 text-right font-mono">{fmt(p.w.winRate, 0)}</td>
                     <td className="px-1.5 text-right font-mono font-semibold">{fmt(p.w.tStat)}</td>
                     <td className="px-1.5 text-right font-mono">{p.w.years}</td>
-                    <td className={`px-1.5 text-right font-mono ${tone(p.w.current?.ret ?? null)}`}>{p.w.current ? pct(p.w.current.ret, 1) : "—"}</td>
+                    <td className={`px-1.5 text-right font-mono whitespace-nowrap ${tone(p.w.current?.ret ?? null)}`}>{p.w.current ? pct(p.w.current.ret, 1) : "—"}{track === "against" && <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-300 text-[9px] font-semibold font-sans" data-testid={`srk-w-against-${side}-${p.row.ticker}`}>against</span>}{track === "with" && <span className="ml-0.5 text-[9px] text-emerald-400">✓</span>}</td>
                     <td className="px-1.5 text-right font-mono text-muted-foreground">{p.count}</td>
                     <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} /></td>
                   </tr>
