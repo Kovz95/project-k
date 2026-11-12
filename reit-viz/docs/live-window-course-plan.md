@@ -184,3 +184,46 @@ pattern halfway through, it finishes the pattern's way no more often than a rand
 
 Overall, picked windows finished their way 49 % (bullish) / 46 % (bearish) vs 52 % / 47 % for random windows.
 **Answer to the question: a seasonal window that has started badly has not tended to "stay the course".**
+
+On prod (same test years) the picture is the same: stocks against at halfway finish the pattern's way 25 % vs 25 %
+placebo (bullish) and 26 % vs 23 % (bearish); pairs 23 % vs 26 % and 27 % vs 31 %.
+
+## 6. Follow-ups: Course on more tables (2026-11-12, all prod-verified)
+
+Every Course column shows the same reading as C1: of the past years on the same side by the same day, how many
+finished the window's way (`↺ r/k` when this year is against, `✓ h/m` when on track), plus **Rest**, the average
+return over the rest of the window. All are in the page's CSV.
+
+**Tables with a window of their own.** These read the row's own window or spell.
+
+| Where | Commit | Notes |
+|---|---|---|
+| Seasonal Patterns bull / bear tables | d890db5 | `SEASONAL_WINDOW_COLUMNS` + `seasonalStat` "course" / "rest"; sortable, filterable |
+| Regimes | 7d67161 | `regimeCourseAll` (shared/macroRegimes): today's spell vs the name's usual direction after the state starts, per horizon × basis (abs / vs subind). Skipped when the name's prices end before today's spell starts. CourseBadge `ctx="regime"` |
+
+**Tables that rank names.** These have no period of their own, so they show the name's strongest live window
+(highest |t|) on the side the table favours. They use `client/src/lib/liveCourse.ts`:
+`useLiveCourses` loads the default Seasonal Patterns scan (same query key, so the cache is shared) and
+`liveCourseFor(index, ticker, bull)` picks the window.
+
+| Where | Commit | Favoured side → window | Notes |
+|---|---|---|---|
+| Seasonal Rank forecast | 9450f1e | forecast side | blank when an as-of date is set |
+| Pair Rank | e15cfec | top half of the run (or of its group) → bullish | sortable, filterable |
+| Rank Matrix | c18e203 | Agreement ≥ 50 → bullish | sortable; not counted in Agreement / Split |
+| Weekly Ranks | 7dcdee3 | top half of your order (long) → bullish | filterable only: the list order is the ranking |
+| Heatmap | 2177f48 | Conv ≥ 0 (cheap → long) → bullish | sortable, filterable; blank on an as-of date |
+
+**Decided against:**
+- Regimes' Upcoming windows: the user chose "Already there (Seasonal)".
+- Further tables: Course is context for a call, not a signal (§5 finding), so it is not a Universal screener
+  signal or a ranking input.
+
+**Related change.** Weekly Ranks lists are kept per data mode (`…lists` for Bloomberg, `…lists@factset`). The list
+menu got "Copy lists from <other mode>" (07ef9fa; `serverPrefs.loadServerPrefInMode`).
+
+**Verify gotchas:**
+- Local 5001 data has no `course` field, so check on prod.
+- Several of these tables are grouped. Side-rule probes must read the rank cell or the row's data attribute, not
+  the row's position on screen, and sort checks must run within each group.
+- Weekly Ranks saves its list after loading. Prod probes must block non-GET `/api/prefs` requests.
