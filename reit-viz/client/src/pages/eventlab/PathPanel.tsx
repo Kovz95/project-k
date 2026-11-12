@@ -107,6 +107,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
           <div className="min-w-0 flex flex-col gap-2 text-[11px]">
             <div className="grid grid-cols-2 gap-x-3 gap-y-1" data-testid="perf-path-stats">
               <div><div className="text-[10px] text-muted-foreground">{single ? "Return" : "Average at end"}</div><div className="font-mono" data-testid="perf-path-end">{pct(endMean)}</div></div>
+              {!single && <div><div className="text-[10px] text-muted-foreground">Median at end</div><div className="font-mono" data-testid="perf-path-median">{done.length ? pct(quant(done.map((i) => i.final).sort((a, b) => a - b), 0.5)) : "—"}</div></div>}
               {!single && <div><div className="text-[10px] text-muted-foreground">Finished</div><div className="font-mono">{done.length}{live ? " + 1 in progress" : ""}</div></div>}
               {!single && <div><div className="text-[10px] text-muted-foreground">Up</div><div className="font-mono">{done.length ? `${up} of ${done.length} (${Math.round((up / done.length) * 100)}%)` : "—"}</div></div>}
               {!single && <div><div className="text-[10px] text-muted-foreground">Best / worst</div><div className="font-mono">{done.length ? `${pct(Math.max(...done.map((i) => i.final)), 1)} / ${pct(Math.min(...done.map((i) => i.final)), 1)}` : "—"}</div></div>}

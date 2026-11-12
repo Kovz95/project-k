@@ -6017,6 +6017,14 @@ export async function registerRoutes(server: Server, app: Express) {
     return ((t - f) / f) * 100;
   }
 
+  /** Median of a sample (mean of the middle two when even); null when empty. */
+  function perfMedian(arr: number[]): number | null {
+    if (!arr.length) return null;
+    const s = [...arr].sort((a, b) => a - b);
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+
   // One row each, shared by the workbook scans and POST /api/performance/group.
   // `closeMap` keys index `dates`, so a Yahoo name can run on its own calendar.
   const PERF_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -6089,6 +6097,7 @@ export async function registerRoutes(server: Server, app: Express) {
     for (const q of [1, 2, 3, 4]) {
       const arr = qReturns[q];
       if (arr.length) row[`Q${q}`] = arr.reduce((s, v) => s + v, 0) / arr.length;
+      row[`Q${q}Med`] = perfMedian(arr);
     }
   }
 
@@ -6142,6 +6151,7 @@ export async function registerRoutes(server: Server, app: Express) {
     if (arr && arr.length) {
       row[MONTHS[m - 1]] = arr.reduce((s, v) => s + v, 0) / arr.length;
       row[`${MONTHS[m - 1]}Win`] = (arr.filter((v) => v > 0).length / arr.length) * 100;
+      row[`${MONTHS[m - 1]}Med`] = perfMedian(arr);
     }
     const rel = relByMonth[m];
     if (rel && rel.length) {
@@ -6243,7 +6253,7 @@ export async function registerRoutes(server: Server, app: Express) {
         if (!own) { missing.push(sym); return; }
         const row: any = { ticker: sym, yearsOfData: 0 };
         if (view === "monthly") {
-          for (const mo of PERF_MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
+          for (const mo of PERF_MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
           perfFillMonthlyRow(row, perfMonthStats(own.closeMap, own.dates), undefined, touch);
         } else if (view === "seasonal") {
           row.bullish = [];
@@ -6409,7 +6419,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const ticker = file.replace(".json", "");
         const meta = metaByTicker.get(ticker);
         const row: any = { ticker, name: meta?.name || "", yearsOfData: 0 };
-        for (const mo of MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
+        for (const mo of MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}Hit`] = null; }
         const rec = perTicker.get(ticker);
         if (rec) perfFillMonthlyRow(row, rec, meta?.subindustry ? groupAgg.get(meta.subindustry) : undefined, touchPct);
         rows.push(row);

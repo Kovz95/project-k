@@ -118,6 +118,14 @@ function firstBarAtOrAfter(bars: BasketBar[], iso: string): number {
   return ans;
 }
 
+/** Median of a sample (mean of the middle two when even); null when empty. */
+function medianOf(arr: number[]): number | null {
+  if (!arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
 function barReturn(bars: BasketBar[], fromIdx: number, toIdx: number): number | null {
   if (fromIdx < 0 || toIdx <= fromIdx || toIdx >= bars.length) return null;
   const a = bars[fromIdx].close, b = bars[toIdx].close;
@@ -185,6 +193,7 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
   for (const q of [1, 2, 3, 4]) {
     const arr = qReturns[q];
     if (arr.length) row[`Q${q}`] = arr.reduce((s, v) => s + v, 0) / arr.length;
+    row[`Q${q}Med`] = medianOf(arr);
   }
   return row;
 }
@@ -222,6 +231,7 @@ function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3): any 
     if (arr?.length) {
       row[label] = arr.reduce((s, v) => s + v, 0) / arr.length;
       row[`${label}Win`] = (arr.filter((v) => v > 0).length / arr.length) * 100;
+      row[`${label}Med`] = medianOf(arr);
     }
     const mx = maxByMonth[m];
     if (mx?.length) {
@@ -836,7 +846,9 @@ export default function PerfFamily() {
   // Monthly view statistic: avg return / win rate (% of years positive) /
   // return relative to the subindustry peer mean (seasonal alpha) / hit rate
   // of touching +X% at ANY point intra-month (not just where the month ends).
-  const [monthlyStat, setMonthlyStat] = useState<"avg" | "win" | "rel" | "hit">("avg");
+  const [monthlyStat, setMonthlyStat] = useState<"avg" | "med" | "win" | "rel" | "hit">("avg");
+  // Quarterly view statistic: mean or median quarter return across years.
+  const [quarterStat, setQuarterStat] = useState<"avg" | "med">("avg");
   const [touchPct, setTouchPct] = useState("3");
   // Periods view statistic: period-end return / highest / lowest point
   // touched within the period vs its start ("did it hit X% intra-period?").
@@ -858,10 +870,11 @@ export default function PerfFamily() {
       if (customStart && customEnd) cols.push({ key: "custom", type: "num", label: `Custom${statLbl} %`, get: (r) => r[`custom${suf}`] });
     } else if (viewMode === "seasonality") {
       cols.push({ key: "lastClose", type: "num", label: "Last Close", get: (r) => r.lastClose });
-      for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: `Avg ${c} %`, get: (r) => r[c] });
+      const qMed = quarterStat === "med";
+      for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: `${qMed ? "Median" : "Avg"} ${c} %`, get: (r) => r[qMed ? `${c}Med` : c] });
     } else if (viewMode === "monthly") {
-      const suf = monthlyStat === "win" ? "Win" : monthlyStat === "hit" ? "Hit" : monthlyStat === "rel" ? "Rel" : "";
-      const statLbl = monthlyStat === "avg" ? "" : monthlyStat === "rel" ? " vs Subind" : ` ${suf}`;
+      const suf = monthlyStat === "win" ? "Win" : monthlyStat === "hit" ? "Hit" : monthlyStat === "rel" ? "Rel" : monthlyStat === "med" ? "Med" : "";
+      const statLbl = monthlyStat === "avg" ? "" : monthlyStat === "rel" ? " vs Subind" : monthlyStat === "med" ? " Median" : ` ${suf}`;
       for (const m of MONTHLY_LABELS as string[]) cols.push({ key: m, type: "num", label: `${m}${statLbl} %`, get: (r) => r[`${m}${suf}`] });
       cols.push({ key: "yearsOfData", type: "num", label: "Years", get: (r) => r.yearsOfData });
     } else if (viewMode === "events") {
@@ -871,7 +884,7 @@ export default function PerfFamily() {
       for (const w of wins) cols.push({ key: `w_${w}`, type: "num", label: `${EVENT_WINDOW_LABELS[w]} ${statLbl} %`, get: (r) => r[eventStat]?.[w] });
     }
     return cols;
-  }, [viewMode, periodStat, monthlyStat, eventStat, eventType, customStart, customEnd]);
+  }, [viewMode, periodStat, monthlyStat, quarterStat, eventStat, eventType, customStart, customEnd]);
   const cfMain = useColumnFilters(mainFilterCols, { persistKey: "perf-main" });
 
   // Seasonal Patterns: ticker-level columns here; window stats filter per side
@@ -910,6 +923,7 @@ export default function PerfFamily() {
       groupBy,
       collapsedGroups: [...collapsedGroups],
       monthlyStat,
+      quarterStat,
       periodStat,
       touchPct,
       colFilters: cfMain.filters,
@@ -919,7 +933,7 @@ export default function PerfFamily() {
       seasonalRank,
       showPaths,
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, showPaths]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, quarterStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, showPaths]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -947,6 +961,7 @@ export default function PerfFamily() {
     if (state.collapsedGroups !== undefined) setCollapsedGroups(new Set(state.collapsedGroups));
     if (state.monthlyStat !== undefined) setMonthlyStat(state.monthlyStat);
     if (state.periodStat !== undefined) setPeriodStat(state.periodStat);
+    if (state.quarterStat === "avg" || state.quarterStat === "med") setQuarterStat(state.quarterStat);
     if (state.touchPct !== undefined) setTouchPct(state.touchPct);
     if (state.colFilters !== undefined) cfMainSetAll(state.colFilters);
     if (state.colFiltersSeasonal !== undefined) {
@@ -1180,7 +1195,7 @@ export default function PerfFamily() {
     const { viewMode: vm, monthlyStat: ms, periodStat: ps, ...rest } = s;
     hydrateState(rest);
     if (!openedFromAlertRef.current && ["periods", "seasonality", "monthly", "events", "seasonal-patterns", "seasonal-rank"].includes(vm)) setViewMode(vm);
-    if (ms === "avg" || ms === "win" || ms === "rel" || ms === "hit") setMonthlyStat(ms);
+    if (ms === "avg" || ms === "med" || ms === "win" || ms === "rel" || ms === "hit") setMonthlyStat(ms);
     if (ps === "end" || ps === "max" || ps === "min") setPeriodStat(ps);
     if (typeof s.searchText === "string") setSearchText(s.searchText);
     if (Array.isArray(s.geoNations)) setPerfGeoNations(new Set(s.geoNations));
@@ -1281,9 +1296,13 @@ export default function PerfFamily() {
           bv = b[eventStat]?.[windowId] ?? null;
         } else if (viewMode === "monthly" && monthlyStat !== "avg" && (MONTHLY_LABELS as string[]).includes(sortKey)) {
           // Month columns sort by the statistic currently displayed.
-          const suffix = monthlyStat === "win" ? "Win" : monthlyStat === "hit" ? "Hit" : "Rel";
+          const suffix = monthlyStat === "win" ? "Win" : monthlyStat === "hit" ? "Hit" : monthlyStat === "med" ? "Med" : "Rel";
           av = a[sortKey + suffix] ?? null;
           bv = b[sortKey + suffix] ?? null;
+        } else if (viewMode === "seasonality" && quarterStat === "med" && QUARTER_COLUMNS.includes(sortKey)) {
+          // Quarter columns sort by the displayed median.
+          av = a[`${sortKey}Med`] ?? null;
+          bv = b[`${sortKey}Med`] ?? null;
         } else if (viewMode === "periods" && periodStat !== "end" && (PERIOD_COLUMNS.includes(sortKey) || sortKey === "custom")) {
           // Period columns sort by the displayed excursion statistic.
           const suffix = periodStat === "max" ? "Max" : "Min";
@@ -1319,7 +1338,7 @@ export default function PerfFamily() {
         return sortAsc ? av - bv : bv - av;
       }
     );
-  }, [baseRows, activeCf.apply, viewMode, sortKey, sortAsc, eventStat, monthlyStat, periodStat]);
+  }, [baseRows, activeCf.apply, viewMode, sortKey, sortAsc, eventStat, monthlyStat, quarterStat, periodStat]);
 
   // Seasonal Patterns: what every section, the Upcoming panel and the CSV show —
   // ticker-filtered rows, each side cut to its filtered / ranked / top-N windows.
@@ -1440,12 +1459,13 @@ export default function PerfFamily() {
         k === "lastClose" ? "Last Close" : k.startsWith("custom") ? `${k.replace("custom", "Custom ")}(${customStart} to ${customEnd})` : k
       );
     } else if (viewMode === "seasonality") {
-      colKeys = ["ticker", "name", "lastClose", ...QUARTER_COLUMNS];
-      colLabels = colKeys.map((k) => (k === "lastClose" ? "Last Close" : `Avg ${k}`));
+      colKeys = ["ticker", "name", "lastClose", ...QUARTER_COLUMNS, ...QUARTER_COLUMNS.map((q) => `${q}Med`)];
+      colLabels = colKeys.map((k) => (k === "lastClose" ? "Last Close" : k.endsWith("Med") ? `Median ${k.slice(0, 2)}` : `Avg ${k}`));
     } else if (viewMode === "monthly") {
       colKeys = [
         "ticker", "name",
         ...MONTHLY_LABELS.map((m: string) => m),
+        ...MONTHLY_LABELS.map((m: string) => `${m}Med`),
         ...MONTHLY_LABELS.map((m: string) => `${m}Win`),
         ...MONTHLY_LABELS.map((m: string) => `${m}Rel`),
         ...MONTHLY_LABELS.map((m: string) => `${m}Hit`),
@@ -1454,6 +1474,7 @@ export default function PerfFamily() {
       colLabels = [
         "ticker", "name",
         ...MONTHLY_LABELS.map((m: string) => `${m} Avg %`),
+        ...MONTHLY_LABELS.map((m: string) => `${m} Median %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} Win %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} vs Subind %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} Hit ≥${touchPct}% %yrs`),
@@ -1652,12 +1673,35 @@ export default function PerfFamily() {
             </div>
           )}
 
+          {/* Quarterly statistic toggle */}
+          {viewMode === "seasonality" && (
+            <div className="flex items-center bg-muted rounded p-0.5">
+              {([
+                { key: "avg", label: "Avg %", title: "Average return per calendar quarter across years" },
+                { key: "med", label: "Median %", title: "Median return per calendar quarter across years — the typical year, not dragged around by one huge quarter" },
+              ] as const).map((s) => (
+                <button
+                  key={s.key}
+                  title={s.title}
+                  className={`px-2.5 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                    quarterStat === s.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => setQuarterStat(s.key)}
+                  data-testid={`quarter-stat-${s.key}`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Monthly statistic toggle */}
           {viewMode === "monthly" && (
             <div className="flex items-center gap-1.5">
               <div className="flex items-center bg-muted rounded p-0.5">
                 {([
                   { key: "avg", label: "Avg %", title: "Average return per calendar month" },
+                  { key: "med", label: "Median %", title: "Median return per calendar month across years — the typical year, not dragged around by one huge month" },
                   { key: "win", label: "Win %", title: "Share of years the month closed positive — consistency check on the average" },
                   { key: "rel", label: "vs Subind", title: "Average return minus the same-month subindustry peer mean — the seasonal alpha a long/short trade captures" },
                   { key: "hit", label: `Hit ≥%`, title: "Share of years the month TOUCHED the threshold at ANY point intra-month (vs the prior month-end close) — not just where the month ended. Set the threshold in the box." },
@@ -1935,7 +1979,7 @@ export default function PerfFamily() {
                 {viewMode === "seasonality" && (
                   <>
                     {colHeader("lastClose", "Last Close", "text-right")}
-                    {QUARTER_COLUMNS.map((col) => colHeader(col, `Avg ${col}`, "text-right"))}
+                    {QUARTER_COLUMNS.map((col) => colHeader(col, `${quarterStat === "med" ? "Med" : "Avg"} ${col}`, "text-right"))}
                   </>
                 )}
                 {viewMode === "monthly" && (
@@ -2036,7 +2080,7 @@ export default function PerfFamily() {
                       </td>
                       {QUARTER_COLUMNS.map((col) => (
                         <td key={col} className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, col)} data-testid={`perf-cell-${row.ticker}-${col}`}>
-                          <HeatCell value={row[col]} />
+                          <HeatCell value={quarterStat === "med" ? row[`${col}Med`] ?? null : row[col]} />
                         </td>
                       ))}
                     </>
@@ -2048,7 +2092,7 @@ export default function PerfFamily() {
                           {monthlyStat === "win" || monthlyStat === "hit" ? (
                             <WinRateCell value={row[`${col}${monthlyStat === "win" ? "Win" : "Hit"}`] ?? null} />
                           ) : (
-                            <HeatCell value={monthlyStat === "rel" ? row[`${col}Rel`] ?? null : row[col]} />
+                            <HeatCell value={monthlyStat === "rel" ? row[`${col}Rel`] ?? null : monthlyStat === "med" ? row[`${col}Med`] ?? null : row[col]} />
                           )}
                         </td>
                       ))}
@@ -2098,7 +2142,7 @@ export default function PerfFamily() {
                         activeKey={pathOpen.key}
                         onKey={(k) => setPathOpen({ ticker: row.ticker, key: k })}
                         onClose={() => setPathOpen(null)}
-                        tableNote={viewMode === "events" ? "Post-event points equal the table's +1D … +3M averages. A pre-event point is the move from the event back to that day; the table's −1D … −1M columns show the same move the other way round (past → event)." : viewMode === "periods" ? "The line ends on this period's table value; the Max / Min stats are the marked highest / lowest closes." : "The bold average ends exactly on this cell's table value."}
+                        tableNote={viewMode === "events" ? "Post-event points equal the table's +1D … +3M averages. A pre-event point is the move from the event back to that day; the table's −1D … −1M columns show the same move the other way round (past → event)." : viewMode === "periods" ? "The line ends on this period's table value; the Max / Min stats are the marked highest / lowest closes." : (viewMode === "seasonality" && quarterStat === "med") || (viewMode === "monthly" && monthlyStat === "med") ? "The table shows the median year here — compare Median at end and the dashed median line. The bold line is the average." : "The bold average ends exactly on this cell's table value."}
                       />
                     </td>
                   </tr>

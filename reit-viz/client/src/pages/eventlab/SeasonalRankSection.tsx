@@ -159,6 +159,38 @@ interface WinPick { row: SeasonalPatternRow; w: SeasonalWindow; strength: number
 
 const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "Win %" };
 
+type WSortKey = "rank" | "ticker" | "window" | "days" | "when" | "avg" | "med" | "win" | "t" | "n" | "now" | "count";
+type RankedPick = WinPick & { rank: number };
+/** Days until the window starts (0 = live now); null when neither. */
+const whenDays = (p: WinPick): number | null => (p.status?.live ? 0 : p.status && p.status.startsIn >= 0 ? p.status.startsIn : null);
+const finite = (x: number | null | undefined) => (x != null && Number.isFinite(x) ? x : null);
+const W_SORT_VAL: Record<Exclude<WSortKey, "rank">, (p: WinPick) => number | string | null> = {
+  ticker: (p) => String(p.row.ticker),
+  window: (p) => p.w.startMMDD ?? null,
+  days: (p) => p.w.calendarDays ?? null,
+  when: whenDays,
+  avg: (p) => finite(p.w.avgReturn),
+  med: (p) => finite(p.w.medianReturn),
+  win: (p) => finite(p.w.winRate),
+  t: (p) => finite(p.w.tStat),
+  n: (p) => p.w.years,
+  now: (p) => finite(p.w.current?.ret),
+  count: (p) => p.count,
+};
+const W_FILTER_COLS: FilterColumn<RankedPick>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (p) => String(p.row.ticker) },
+  { key: "window", type: "text", label: "Best window", get: (p) => `${p.w.startLabel} → ${p.w.endLabel}` },
+  { key: "days", type: "num", label: "Window days", get: (p) => p.w.calendarDays ?? null },
+  { key: "when", type: "num", label: "Days until start (0 = live)", get: whenDays },
+  { key: "avg", type: "num", label: "Avg %", get: (p) => finite(p.w.avgReturn) },
+  { key: "med", type: "num", label: "Median %", get: (p) => finite(p.w.medianReturn) },
+  { key: "win", type: "num", label: "Win %", get: (p) => finite(p.w.winRate) },
+  { key: "t", type: "num", label: "t", get: (p) => finite(p.w.tStat) },
+  { key: "n", type: "num", label: "Years", get: (p) => p.w.years },
+  { key: "now", type: "num", label: "Now %", get: (p) => finite(p.w.current?.ret) },
+  { key: "count", type: "num", label: "Qualifying windows", get: (p) => p.count },
+];
+
 function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false }: SectionProps & { pairsMode?: boolean }) {
   const rankBy: SeasonalRankBy = cfg.wRankBy === "page" ? pageRankBy : cfg.wRankBy;
   const today = useMemo(() => new Date(), []);
@@ -182,46 +214,83 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
     return out;
   }, [windowRows, rankBy, cfg.timing, cfg.soonDays, today]);
 
+  // Column filters (shared by both sides) + header sort; # stays the rank-by position.
+  const cf = useColumnFilters(W_FILTER_COLS, { persistKey: "perf-seasonal-rank-windows" });
+  const [wSortKey, setWSortKey] = useState<WSortKey>("rank");
+  const [wSortAsc, setWSortAsc] = useState(true);
+  const ranked = useMemo(() => ({
+    bull: picks.bull.map((p, i): RankedPick => ({ ...p, rank: i + 1 })),
+    bear: picks.bear.map((p, i): RankedPick => ({ ...p, rank: i + 1 })),
+  }), [picks]);
+  const shownBy = useMemo(() => {
+    const view = (list: RankedPick[]) => {
+      const f = cf.apply(list);
+      if (wSortKey === "rank") return wSortAsc ? f : [...f].reverse();
+      const get = W_SORT_VAL[wSortKey];
+      return [...f].sort((a, b) => {
+        const x = get(a), y = get(b);
+        if (x === null && y === null) return a.rank - b.rank; if (x === null) return 1; if (y === null) return -1; // nulls sink either way
+        const c = typeof x === "string" ? x.localeCompare(String(y)) : (x as number) - (y as number);
+        return (wSortAsc ? c : -c) || a.rank - b.rank;
+      });
+    };
+    return { bull: view(ranked.bull), bear: view(ranked.bear) };
+  }, [ranked, cf, wSortKey, wSortAsc]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Hand-offs take the filtered names in rank order.
+  const handoff = useMemo(() => ({ bull: cf.apply(ranked.bull), bear: cf.apply(ranked.bear) }), [ranked, cf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allRanked = useMemo(() => [...ranked.bull, ...ranked.bear], [ranked]);
+
   const sparkItems = useMemo(() => (showPaths ? (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].slice(0, 200).map((p) => ({ key: `${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`, row: p.row as any, startMMDD: p.w.startMMDD, days: p.w.calendarDays ?? 30 }))) : []), [showPaths, picks]);
   const sparks = useSeasonalSparks(sparkItems, barsByName, showPaths);
   const [open, setOpen] = useState<string | null>(null);
   const timingLabel = cfg.timing === "any" ? "" : cfg.timing === "live" ? " · live" : ` · ≤${cfg.soonDays}d`;
   const toWeeklyRanks = () => {
-    const bullT = picks.bull.map((p) => p.row.ticker);
-    const bearT = [...picks.bear].reverse().map((p) => p.row.ticker).filter((t) => !bullT.includes(t));
+    const bullT = handoff.bull.map((p) => p.row.ticker);
+    const bearT = [...handoff.bear].reverse().map((p) => p.row.ticker).filter((t) => !bullT.includes(t));
     const order = [...bullT, ...bearT];
     stashWeeklyRanksImport({ name: `Seasonal windows · ${RANK_BY_LABEL[rankBy]}${timingLabel}`, legs: order, order, pins: [], note: "Event Lab › Seasonal Rank (windows): best bullish first, best bearish last" });
   };
   const csv = () => {
     const head = ["side", "rank", "ticker", "name", "window", "when", "avg_pct", "median_pct", "win_pct", "t", "years", "now_pct", "qualifying_windows"];
-    const lines = (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].map((p, i) => [
-      side, i + 1, p.row.ticker, JSON.stringify(p.row.name ?? ""), JSON.stringify(`${p.w.startLabel} → ${p.w.endLabel}`),
+    const lines = (["bull", "bear"] as SeasonalSide[]).flatMap((side) => shownBy[side].map((p) => [
+      side, p.rank, p.row.ticker, JSON.stringify(p.row.name ?? ""), JSON.stringify(`${p.w.startLabel} → ${p.w.endLabel}`),
       p.status?.live ? `live ${p.status.endsIn}d left` : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : "",
       p.w.avgReturn.toFixed(3), p.w.medianReturn === undefined ? "" : p.w.medianReturn.toFixed(3), p.w.winRate.toFixed(1), p.w.tStat.toFixed(3), p.w.years, p.w.current?.ret ?? "", p.count,
     ].join(",")));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "seasonal_windows_rank.csv"; a.click();
   };
 
+  const wth = (k: WSortKey, text: string, cls = "text-right", title?: string) => (
+    <th className={`px-1.5 font-medium whitespace-nowrap ${cls}`} title={title}>
+      <span className="inline-flex items-center gap-0.5">
+        <button className="hover:text-foreground" onClick={() => { if (wSortKey === k) setWSortAsc(!wSortAsc); else { setWSortKey(k); setWSortAsc(k === "rank" || k === "ticker" || k === "window" || k === "when"); } }} data-testid={`srk-w-sort-${k}`}>
+          {text}{wSortKey === k ? (wSortAsc ? " ▲" : " ▼") : ""}
+        </button>
+        {k !== "rank" && <ColumnFilterButton cf={cf} columnKey={k} rows={allRanked} />}
+      </span>
+    </th>
+  );
   const table = (side: SeasonalSide) => {
-    const list = picks[side];
+    const list = shownBy[side];
+    const total = picks[side].length;
     const bull = side === "bull";
     return (
       <div className="min-w-0" data-testid={`srk-w-${side}`}>
-        <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length})</span></div>
+        <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span></div>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground border-b border-border"><tr>
-            <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">{pairsMode ? "Pair" : "Ticker"}</th><th className="px-1.5 text-left">Best window</th>{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}<th className="px-1.5 text-left">When</th>
-            <th className="px-1.5 text-right">Avg</th><th className="px-1.5 text-right">Med</th><th className="px-1.5 text-right" title="Side-aware: % of years on the window's side">Win</th><th className="px-1.5 text-right">t</th><th className="px-1.5 text-right">N</th>
-            <th className="px-1.5 text-right" title="Live window: return from its start to the last close">Now</th><th className="px-1.5 text-right" title="Qualifying windows this stock has on this side">#W</th><th />
+            {wth("rank", "#", "text-right", "Rank by the rank-by stat (click to reverse)")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "Sorts by calendar start date; filter on the label")}{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}{wth("when", "When", "text-left", "Days until the window starts (0 = live now)")}
+            {wth("avg", "Avg")}{wth("med", "Med")}{wth("win", "Win", "text-right", "Side-aware: % of years on the window's side")}{wth("t", "t")}{wth("n", "N")}
+            {wth("now", "Now", "text-right", "Live window: return from its start to the last close")}{wth("count", "#W", "text-right", "Qualifying windows this stock has on this side")}<th />
           </tr></thead>
           <tbody>
-            {list.map((p, i) => {
+            {list.map((p) => {
               const key = `${side}:${p.row.ticker}`;
               const isOpen = open === key;
               return (
                 <Fragment key={key}>
                   <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${isOpen ? "bg-muted/40" : ""}`} onClick={() => setOpen(isOpen ? null : key)} data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
-                    <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{i + 1}</td>
+                    <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{p.rank}</td>
                     <td className="px-1.5 font-mono font-medium" title={p.row.name}>{p.row.ticker}</td>
                     <td className="px-1.5 whitespace-nowrap">{p.w.startLabel} → {p.w.endLabel} <span className="text-muted-foreground">({p.w.calendarDays ?? "?"}d)</span></td>
                     {showPaths && (() => {
@@ -249,7 +318,8 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
             })}
           </tbody>
         </table>
-        {!list.length && <div className="px-3 py-3 text-muted-foreground text-[11px]">No stock has a qualifying {bull ? "bullish" : "bearish"} window{cfg.timing === "any" ? "" : " with this timing"}.</div>}
+        {!list.length && total > 0 && <div className="px-3 py-3 text-muted-foreground text-[11px]">No {bull ? "bullish" : "bearish"} rows match the column filters.</div>}
+        {!total && <div className="px-3 py-3 text-muted-foreground text-[11px]">No stock has a qualifying {bull ? "bullish" : "bearish"} window{cfg.timing === "any" ? "" : " with this timing"}.</div>}
       </div>
     );
   };
@@ -271,12 +341,13 @@ function WindowsRank({ windowRows, pageRankBy, scanBusy, loadPaths, showPaths = 
           </select></label></Hinted>
         {scanBusy && <span className="flex items-center gap-1 text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin" />scanning…</span>}
         <div className="ml-auto flex items-center gap-1">
-          {!pairsMode && <Hinted id="srk-w-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length && !picks.bear.length} onClick={toWeeklyRanks} data-testid="srk-w-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>}
-          {!pairsMode && <Hinted id="srk-w-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length} onClick={() => { createWallFromTickers("Seasonal windows · top bullish", picks.bull.slice(0, 12).map((p) => p.row.ticker)); window.location.hash = "#/walls"; }} data-testid="srk-w-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>}
-          <Hinted id="srk-w-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!picks.bull.length && !picks.bear.length} onClick={csv} data-testid="srk-w-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
+          {!pairsMode && <Hinted id="srk-w-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!handoff.bull.length && !handoff.bear.length} onClick={toWeeklyRanks} data-testid="srk-w-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>}
+          {!pairsMode && <Hinted id="srk-w-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!handoff.bull.length} onClick={() => { createWallFromTickers("Seasonal windows · top bullish", handoff.bull.slice(0, 12).map((p) => p.row.ticker)); window.location.hash = "#/walls"; }} data-testid="srk-w-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>}
+          <Hinted id="srk-w-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!shownBy.bull.length && !shownBy.bear.length} onClick={csv} data-testid="srk-w-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
         </div>
       </div>
       <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at IC t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
+      <ColumnFilterBar cf={cf} shown={shownBy.bull.length + shownBy.bear.length} total={picks.bull.length + picks.bear.length} className="px-3 py-1 border-b border-border bg-card/30" />
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-3">
         {table("bull")}
         {table("bear")}
