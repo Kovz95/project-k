@@ -44,6 +44,10 @@ export const RMX_HINTS: HintCatalog = {
   "rmxp-cancel": { does: "Stops every pair ranking still running." },
   "rmxp-min-have": { does: "Only pairs with at least this many rankings making a call." },
   "rmxp-only-conflict": { does: "Only pairs where at least one ranking favours each leg." },
+  "rmxp-val-run": {
+    does: "Walk-forward test of the pairs consensus: every month-end over 5 years, Disloc, Seasonal pairs and Relative earnings rebuilt from data up to that date; long the favoured leg for the next 21 days.",
+    note: "The Pair Book has no history (only saved snapshots), so it is left out of the test.",
+  },
   "rmxp-csv": { does: "Downloads the pair matrix as shown." },
 };
 

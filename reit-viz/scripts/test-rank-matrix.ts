@@ -2,6 +2,7 @@
 import { percentiles, buildMatrix, isSplit, columnCorr, scopeHash, snapshotOf, diffVsSnap, addSnap, RM_SNAP_KEEP, type RMColumn, type RMSnap } from "../client/src/lib/rankMatrix";
 import { buildPairMatrix, pairKey, type PMColumn } from "../client/src/lib/pairMatrix";
 import { validateMatrix, forwardByMonth, type RMHist, type RMFwd } from "../client/src/lib/rankMatrixValidate";
+import { validatePairMatrix, pairFwdByMonth, type PMHist, type PMFwd } from "../client/src/lib/pairMatrixValidate";
 
 let failures = 0;
 const check = (c: boolean, m: string) => { console.log(`${c ? "  ok  " : "  FAIL"} ${m}`); if (!c) failures++; };
@@ -100,6 +101,37 @@ console.log("6. snapshots: save, diff, keep");
   check(list.filter((x) => x.scope === snap.scope).length === RM_SNAP_KEEP && list.some((x) => x.scope === "other"), `keeps the latest ${RM_SNAP_KEEP} per scope, other scopes untouched`);
   const replaced = addSnap(list, { ...snap, date: list.filter((x) => x.scope === snap.scope).at(-1)!.date, id: "same-day" });
   check(replaced.filter((x) => x.scope === snap.scope).length === RM_SNAP_KEEP && replaced.some((x) => x.id === "same-day"), "a second run the same day replaces that day's snapshot");
+}
+
+console.log("7. Pairs Validate: noisy calls on a planted relative move → consensus pays; noise → nothing");
+{
+  function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const g = (r: () => number) => Math.sqrt(-2 * Math.log(Math.max(r(), 1e-12))) * Math.cos(2 * Math.PI * r());
+  const ks = ["disloc", "seasonal", "earnings"] as const;
+  const mk = (seed: number, signal: number) => {
+    const r = rng(seed); const hists: Record<string, PMHist> = {}; const fwd: PMFwd = new Map();
+    for (const k of ks) hists[k] = new Map();
+    for (let m = 0; m < 60; m++) {
+      const ym = `${2020 + Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, "0")}`;
+      const f = new Map<string, number>(); fwd.set(ym, f);
+      for (const k of ks) hists[k].set(ym, new Map());
+      for (let n = 0; n < 40; n++) {
+        const key = pairKey(`A${n}`, `B${n}`), q = g(r);
+        f.set(key, signal * q + 3 * g(r));
+        for (const k of ks) { const v = q + 1.5 * g(r); hists[k].get(ym)!.set(key, { long: v > 0 ? `A${n}` : `B${n}`, s: Math.abs(v), text: "" }); }
+      }
+    }
+    return validatePairMatrix(hists as any, fwd, 21, 2);
+  };
+  const v = mk(11, 1);
+  const bestCol = Math.max(...v.columns.map((c) => c.trade.mean ?? 0));
+  check((v.consensus.t ?? 0) > 3 && (v.consensus.mean ?? 0) > bestCol && (v.ic.t ?? 0) > 3, `planted: consensus ${v.consensus.mean?.toFixed(2)}% (t ${v.consensus.t?.toFixed(2)}) > best single ranking ${bestCol.toFixed(2)}%, IC t ${v.ic.t?.toFixed(2)}`);
+  check((v.agreeing.mean ?? 0) > (v.conflicted.mean ?? 0), `agreeing pairs ${v.agreeing.mean?.toFixed(2)}% > conflicted ${v.conflicted.mean?.toFixed(2)}%`);
+  const n = mk(12, 0);
+  check(Math.abs(n.consensus.t ?? 0) < 2.5 && Math.abs(n.ic.t ?? 0) < 2.5, `noise: consensus t ${n.consensus.t?.toFixed(2)}, IC t ${n.ic.t?.toFixed(2)}`);
+  const px = new Map([["AAA", { dates: ["2024-01-30", "2024-01-31", "2024-02-01", "2024-02-02"], adj: [1, 2, 4, 8] }], ["BBB", { dates: ["2024-01-30", "2024-01-31", "2024-02-01", "2024-02-02"], adj: [1, 1, 1, 2] }]]);
+  const fw = pairFwdByMonth(px, [pairKey("BBB", "AAA")], 2, "2024-01");
+  check(Math.abs(fw.get("2024-01")!.get(pairKey("AAA", "BBB"))! - (Math.log(8 / 2) - Math.log(2 / 1)) * 100) < 1e-9, "pair forward move = A ÷ B log change over h common bars from the month-end");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

@@ -135,6 +135,30 @@ export function pairNow(A: TickerSeries, B: TickerSeries, cfg: DRCfg = DR_DEFAUL
   };
 }
 
+/** pairNow at several past dates in one pass (Rank Matrix Validate). Identical to pairNow on
+ *  the series truncated at each date: the trailing z only reads the past, and an episode
+ *  counts only once its outcome finished (doneAt ≤ that bar). */
+export function pairHistory(A: TickerSeries, B: TickerSeries, asOfs: string[], cfg: DRCfg = DR_DEFAULTS): Array<DRPairNow | null> {
+  const { dates, s } = pairSpread(A, B);
+  const z = trailingZ(s, cfg.lookback);
+  const eps = findEpisodes(s, z, cfg);
+  return asOfs.map((d) => {
+    let lo = 0, hi = dates.length - 1, t = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (dates[mid] <= d) { t = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (t < 0 || t + 1 < cfg.lookback + cfg.h + 30) return null;
+    const done = eps.filter((e) => e.doneAt <= t);
+    const zt = z[t];
+    const stretched = Number.isFinite(zt) && Math.abs(zt) >= cfg.entry;
+    const side: 1 | -1 | 0 = Number.isFinite(zt) && zt !== 0 ? (zt > 0 ? 1 : -1) : 0;
+    const same = side === 0 ? done : done.filter((e) => e.side === side);
+    return {
+      a: A.ticker, b: B.ticker, asOf: dates[t], z: Number.isFinite(zt) ? zt : null, side,
+      long: side > 0 ? B.ticker : A.ticker, short: side > 0 ? A.ticker : B.ticker,
+      stats: statsOf(same), allEpisodes: done.length, stretched,
+    };
+  });
+}
+
 export function drScore(p: DRPairNow, by: DRRankBy, minEpisodes: number): number | null {
   if (p.stats.n < minEpisodes) return null;
   const v = p.stats[by];

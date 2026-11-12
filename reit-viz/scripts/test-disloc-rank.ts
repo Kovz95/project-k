@@ -1,5 +1,5 @@
 // Golden tests for Correlation › Disloc › Reversion rank (lib/dislocRank). Run: npx tsx scripts/test-disloc-rank.ts
-import { pairSpread, trailingZ, findEpisodes, pairNow, statsOf, validateDisloc, drScore, DR_DEFAULTS, type TickerSeries } from "../client/src/lib/dislocRank";
+import { pairSpread, trailingZ, findEpisodes, pairNow, pairHistory, statsOf, validateDisloc, drScore, DR_DEFAULTS, type TickerSeries } from "../client/src/lib/dislocRank";
 
 let failures = 0;
 const check = (c: boolean, m: string) => { console.log(`${c ? "  ok  " : "  FAIL"} ${m}`); if (!c) failures++; };
@@ -62,6 +62,22 @@ console.log("4. random-walk spreads: fading doesn't pay");
   const v = validateDisloc(rw, { ...DR_DEFAULTS, by: "expected", years: 6, maxPairs: 10_000 });
   console.log(`     fade-all ${v.fadeAll.mean?.toFixed(3)}% (t ${v.fadeAll.t?.toFixed(2)}) · IC t ${v.ic.t?.toFixed(2)}`);
   check(Math.abs(v.fadeAll.t ?? 0) < 2.5, "no fade edge on random-walk spreads");
+}
+
+console.log("pairHistory = pairNow on the truncated series (Rank Matrix Validate)");
+{
+  const fam = family(3, 91, 0.05);
+  const A = fam[0], B = fam[1];
+  const asOfs = [400, 700, 1000, 1300, A.dates.length - 1].map((i) => A.dates[i]);
+  const hist = pairHistory(A, B, asOfs, DR_DEFAULTS);
+  let same = 0, diff = 0;
+  asOfs.forEach((d, k) => {
+    const cut = (x: TickerSeries) => { const n = x.dates.filter((q) => q <= d).length; return { ticker: x.ticker, dates: x.dates.slice(0, n), closes: x.closes.slice(0, n) }; };
+    const a = pairNow(cut(A), cut(B), DR_DEFAULTS), b = hist[k];
+    const key = (p: any) => (p ? `${p.z?.toFixed(9)}|${p.side}|${p.stretched}|${p.stats.n}|${p.stats.expected?.toFixed(9)}|${p.allEpisodes}` : "null");
+    if (key(a) === key(b)) same++; else { diff++; console.log("   ", d, key(a), "vs", key(b)); }
+  });
+  check(diff === 0 && same === asOfs.length, `${same}/${asOfs.length} dates identical`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

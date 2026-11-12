@@ -20,7 +20,7 @@ export const legsOf = (key: string): [string, string] => key.split("|") as [stri
 
 /** A column's call on one pair: `long` = the leg it favours, `s` = strength (≥ 0). */
 export interface PMCall { long: string; s: number; text: string }
-export interface PMColumn { k: PMColKey; calls: Map<string, PMCall>; t: number | null; tNote: string; note?: string }
+export interface PMColumn { k: PMColKey; calls: Map<string, PMCall>; t: number | null; tNote: string; note?: string; /** ym → pair → call then (point-in-time; Validate). */ hist?: Map<string, Map<string, PMCall>> }
 
 export interface PMRowCell { pos: number; long: string; strengthPct: number; text: string }
 export interface PMRow {

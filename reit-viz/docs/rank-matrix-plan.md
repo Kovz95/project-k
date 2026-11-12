@@ -178,3 +178,17 @@ test-hints, local probe, then a prod probe after the push.
   t ≥ 2 as a lead (one of nine tests).
 - Prod P2 result (72 REITs, data to 2026-11-11): Agreement IC t 1.86 (best single ranking Analogs t 1.74), top − bottom
   third +0.36% (t 1.32); consensus names t 2.75, contested t 0.09 — a lead, not a proven edge (local, older data: t 0.43).
+
+## 12. Pairs Validate (2026-11-12)
+
+- `lib/pairMatrixValidate.ts` (pure): per month-end, each pair ranking's call (point-in-time) → `buildPairMatrix` as
+  live → long the consensus leg for the next 21 days (A ÷ B log move on common dates, `pairFwdByMonth`). Tests: consensus
+  trade (≥ min calls, capped at 3; and any calls), symmetric IC of the consensus position, strongest third, agreeing vs
+  conflicted pairs, each ranking alone. Newey-West t on monthly means.
+- Histories: Disloc via `pairHistory` (one pass per pair; identical to `pairNow` on the truncated series — test in
+  test-disloc-rank) in the disloc worker (`history`); Seasonal pairs via `rankSeasonalMany` on the ratio bars; Relative
+  earnings from `computePairEarnings` months. The Pair Book is left out (no history, only saved snapshots).
+- Golden test §7: noisy calls on a planted move → consensus t 9.4 beats every single ranking, agreeing > conflicted;
+  noise → t 0.5.
+- Local (370 same-sub-industry pairs, 59 month-ends, data to 2026-07-24): consensus +0.09% / 21d (t 0.50); any calls
+  +0.28% (t 1.14); each ranking alone |t| < 1. No edge.
