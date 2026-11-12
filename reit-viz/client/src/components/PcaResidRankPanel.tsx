@@ -96,8 +96,8 @@ export function PcaResidRankPanel({ tickers }: { tickers: string[] }) {
             {sel("k", [1, 2, 3, 4, 5, 8], "factors", "Principal components used as factors")}
             {sel("W", [126, 252, 504], "PCA window", "Days of returns the factors are estimated on", "d")}
             {sel("L", [40, 60, 90, 120], "residual window", "Days the residual level and its OU fit use", "d")}
-            {sel("h", [5, 10, 21], "validate horizon", "Forward days Validate tests against", "d")}
-            {sel("years", [3, 5, 8], "years", "Years of month-ends Validate covers")}
+            {sel("h", [5, 10, 21, 30, 40], "validate horizon", "Forward days Validate tests against — most of the reversion lands in the first ~10 days; 21–40 trade less often", "d")}
+            {sel("years", [3, 5, 8, 10], "years", "Years of month-ends Validate covers")}
             <label className="flex items-center gap-1 cursor-pointer" title={`Only names whose residual half-life is ≤ ${cfg.maxHalfLife} days (fast reverters)`}>
               <input type="checkbox" checked={onlyFast} onChange={(e) => setOnlyFast(e.target.checked)} data-testid="prr-only-fast" /> half-life ≤ {cfg.maxHalfLife}d</label>
             {busy ? (

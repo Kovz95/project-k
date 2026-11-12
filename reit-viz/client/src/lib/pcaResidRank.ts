@@ -22,6 +22,7 @@ export interface PRCfg {
   /** |s| at which a stock is a signal. */ sEntry: number;
   /** Only stocks reverting at least this fast (half-life, days) get a score. */ maxHalfLife: number;
   years: number;
+  /** Force the eigen path (default: exact up to EXACT_EIGEN_MAX names, subspace iteration above). */ eigen?: "exact" | "fast";
 }
 export const PR_DEFAULTS: PRCfg = { W: 252, L: 60, k: 3, h: 10, sEntry: 1.25, maxHalfLife: 30, years: 5 };
 
@@ -46,6 +47,56 @@ export interface PRRow {
 }
 export interface PRDate { ym: string; date: string; t: number; rows: PRRow[]; explained: number }
 
+/** Up to this many names the full Jacobi decomposition runs (exact; the shipped path). */
+export const EXACT_EIGEN_MAX = 120;
+
+function exactTopK(inp: PRInput, cols: number[], t: number, W: number, mu: Float64Array, sd: Float64Array) {
+  const n = cols.length;
+  const C: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
+  for (let a = 0; a < n; a++) for (let b = a; b < n; b++) {
+    let s = 0; const ja = cols[a], jb = cols[b];
+    for (let i = t - W + 1; i <= t; i++) s += ((inp.rets[i][ja] - mu[a]) / sd[a]) * ((inp.rets[i][jb] - mu[b]) / sd[b]);
+    C[a][b] = C[b][a] = s / (W - 1);
+  }
+  return sortAndSignFix(jacobiEigen(C, 60, 1e-9));
+}
+
+/** Top-k eigenpairs of the window's correlation matrix by block subspace iteration,
+ *  never forming the n×n matrix: C·V = Zᵀ(Z·V)/(W−1) with Z the standardized window.
+ *  A Rayleigh–Ritz step (Jacobi on the small p×p projection) orders and refines them. */
+export function subspaceTopK(inp: PRInput, cols: number[], t: number, W: number, mu: Float64Array, sd: Float64Array, k: number, iters = 300, tol = 1e-10) {
+  const n = cols.length, p = Math.min(n, k + 6);
+  const Z = Array.from({ length: W }, (_, q) => { const row = new Float64Array(n), r = inp.rets[t - W + 1 + q]; for (let c = 0; c < n; c++) row[c] = (r[cols[c]] - mu[c]) / sd[c]; return row; });
+  const mul = (V: Float64Array[]): Float64Array[] => {
+    const out = Array.from({ length: p }, () => new Float64Array(n));
+    for (let q = 0; q < W; q++) {
+      const z = Z[q];
+      for (let f = 0; f < p; f++) { let s = 0; const v = V[f]; for (let c = 0; c < n; c++) s += z[c] * v[c]; s /= W - 1; const o = out[f]; for (let c = 0; c < n; c++) o[c] += s * z[c]; }
+    }
+    return out;
+  };
+  const orth = (V: Float64Array[]) => { for (let f = 0; f < p; f++) { const v = V[f]; for (let g = 0; g < f; g++) { const u = V[g]; let d = 0; for (let c = 0; c < n; c++) d += u[c] * v[c]; for (let c = 0; c < n; c++) v[c] -= d * u[c]; } let nr = 0; for (let c = 0; c < n; c++) nr += v[c] * v[c]; nr = Math.sqrt(nr) || 1; for (let c = 0; c < n; c++) v[c] /= nr; } return V; };
+  // Deterministic start: the equal-weight vector plus fixed pseudo-random ones.
+  let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) - 0.5;
+  let V = orth(Array.from({ length: p }, (_, f) => Float64Array.from({ length: n }, () => (f === 0 ? 1 : rnd()))));
+  let prev = new Float64Array(k);
+  for (let it = 0; it < iters; it++) {
+    const AV = mul(V);
+    // Rayleigh quotients of the leading k as the convergence read.
+    const rq = new Float64Array(k); for (let f = 0; f < k; f++) { let s = 0; for (let c = 0; c < n; c++) s += V[f][c] * AV[f][c]; rq[f] = s; }
+    V = orth(AV);
+    let delta = 0; for (let f = 0; f < k; f++) delta = Math.max(delta, Math.abs(rq[f] - prev[f]) / Math.max(1e-12, Math.abs(rq[f])));
+    prev = rq; if (it > 5 && delta < tol) break;
+  }
+  const AV = mul(V);
+  const H: number[][] = Array.from({ length: p }, (_, a) => Array.from({ length: p }, (_, b) => { let s = 0; for (let c = 0; c < n; c++) s += V[a][c] * AV[b][c]; return s; }));
+  const small = sortAndSignFix(jacobiEigen(H, 60, 1e-12));
+  const loadings: number[][] = Array.from({ length: n }, (_, c) => Array.from({ length: k }, (_, f) => { let s = 0; for (let a = 0; a < p; a++) s += V[a][c] * small.loadings[a][f]; return s; }));
+  // Sign: largest-magnitude loading positive (as sortAndSignFix does).
+  for (let f = 0; f < k; f++) { let mi = 0; for (let c = 1; c < n; c++) if (Math.abs(loadings[c][f]) > Math.abs(loadings[mi][f])) mi = c; if (loadings[mi][f] < 0) for (let c = 0; c < n; c++) loadings[c][f] = -loadings[c][f]; }
+  return { eigenvalues: small.eigenvalues.slice(0, k), loadings };
+}
+
 export function sScoresAt(inp: PRInput, t: number, cfg: PRCfg): PRDate | null {
   const { W, L, h } = cfg;
   const T = inp.rets.length;
@@ -56,17 +107,12 @@ export function sScoresAt(inp: PRInput, t: number, cfg: PRCfg): PRDate | null {
   const n = cols.length;
   const k = Math.min(cfg.k, n - 2);
   if (n < Math.max(8, cfg.k + 4) || k < 1) return null;
-  // Standardize the window, correlation matrix, top-k eigenvectors.
+  // Standardize the window, then the top-k eigenvectors of its correlation matrix.
   const mu = new Float64Array(n), sd = new Float64Array(n);
   cols.forEach((j, c) => { let s = 0; for (let i = t - W + 1; i <= t; i++) s += inp.rets[i][j]; mu[c] = s / W; let v = 0; for (let i = t - W + 1; i <= t; i++) v += (inp.rets[i][j] - mu[c]) ** 2; sd[c] = Math.sqrt(v / (W - 1)) || 1e-9; });
-  const C: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
-  for (let a = 0; a < n; a++) for (let b = a; b < n; b++) {
-    let s = 0; const ja = cols[a], jb = cols[b];
-    for (let i = t - W + 1; i <= t; i++) s += ((inp.rets[i][ja] - mu[a]) / sd[a]) * ((inp.rets[i][jb] - mu[b]) / sd[b]);
-    C[a][b] = C[b][a] = s / (W - 1);
-  }
-  const { eigenvalues, loadings } = sortAndSignFix(jacobiEigen(C, 60, 1e-9));
-  const explained = eigenvalues.slice(0, k).reduce((x, v) => x + v, 0) / Math.max(1e-9, eigenvalues.reduce((x, v) => x + Math.max(0, v), 0));
+  const { eigenvalues, loadings } = (cfg.eigen ?? (n <= EXACT_EIGEN_MAX ? "exact" : "fast")) === "exact" ? exactTopK(inp, cols, t, W, mu, sd) : subspaceTopK(inp, cols, t, W, mu, sd, k);
+  // Correlation matrix trace = n, so explained = Σ top-k eigenvalues / n.
+  const explained = eigenvalues.slice(0, k).reduce((x, v) => x + v, 0) / n;
   const w = Array.from({ length: k }, (_, f) => cols.map((_, c) => loadings[c][f] / sd[c]));
   const factorAt = (i: number): number[] | null => {
     const out = new Array(k).fill(0);

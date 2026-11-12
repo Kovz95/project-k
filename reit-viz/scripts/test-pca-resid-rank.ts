@@ -56,5 +56,14 @@ console.log("3. Validate: OU residuals revert, random-walk residuals don't");
   check(Math.abs(w.icRes.t ?? 0) < 2.5, `random walk: residual IC t ${w.icRes.t?.toFixed(2)}, signals t ${w.signals.t?.toFixed(2)}`);
 }
 
+console.log("4. fast eigen path (subspace iteration) matches the exact Jacobi path");
+{
+  const inp = buildPRInput(universe(7, 90, 0.08), 600);
+  const t = inp.rets.length - 1;
+  const a = sScoresAt(inp, t, { ...PR_DEFAULTS, eigen: "exact" })!, b = sScoresAt(inp, t, { ...PR_DEFAULTS, eigen: "fast" })!;
+  const ds = a.rows.map((r, i) => (r.s == null || b.rows[i].s == null ? (r.s === b.rows[i].s ? 0 : 1) : Math.abs(r.s - b.rows[i].s!)));
+  check(Math.abs(a.explained - b.explained) < 1e-6 && Math.max(...ds) < 1e-4, `90 names: explained ${a.explained.toFixed(4)} vs ${b.explained.toFixed(4)}, max |Δs| ${Math.max(...ds).toExponential(1)}`);
+}
+
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
 process.exit(failures ? 1 : 0);
