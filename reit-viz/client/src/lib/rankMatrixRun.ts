@@ -24,6 +24,7 @@ import { MEASURE_BY_ID, defaultParams } from "@/lib/analogMeasures";
 import { readRankSettings } from "@/lib/rankSettings";
 import { DEFAULT_SURPRISE, type SurpriseConfig } from "@/lib/earningsReaction";
 import { srHorizon } from "@shared/seasonalRank";
+import { DEFAULT_REGIME_SPEC, normalizeSpec as normalizeRegimeSpec, specLabel as regimeSpecLabel, type RegimeSpec } from "@shared/macroRegimes";
 import type { CompKey } from "@/lib/strengthRank";
 import type { EMKey } from "@/lib/earningsMomentum";
 import type { PRCfg } from "@/lib/pcaResidRank";
@@ -43,6 +44,7 @@ export interface RMSettings {
   signal: { cfg: SRCfg; by: SRRankBy; minRec: number; ids: string[] };
   seasonal: { horizonDays: number; horizonKey: string; peers: boolean; peerLevel: string; calendarOnly: boolean; lookback: number; minYears: number; shrinkK: number };
   analogs: { conditions: AnalogCondition[]; h: number; by: RankBy; minN: number };
+  regime: { spec: RegimeSpec; spec2: RegimeSpec | null; basis: "rel" | "abs" };
   /** Per column: "defaults" or "<page>, <date>". */
   source: Record<RMColKey, string>;
 }
@@ -55,7 +57,8 @@ export function resolveSettings(usePage: boolean): RMSettings {
     signal: { cfg: SR_DEFAULTS, by: "expected", minRec: 6, ids: srSignalIds(true) },
     seasonal: { horizonDays: 30, horizonKey: "1M", peers: true, peerLevel: "subindustry", calendarOnly: true, lookback: 0, minYears: SEASONAL_DEFAULTS.minYears, shrinkK: SEASONAL_DEFAULTS.shrinkK },
     analogs: { conditions: defaultAnalogConditions(), h: H, by: "vsNormal", minN: THIN_N },
-    source: { strength: "defaults", earnings: "defaults", pca: "defaults", level: "defaults", signal: "defaults", seasonal: "defaults", analogs: "defaults" },
+    regime: { spec: DEFAULT_REGIME_SPEC, spec2: null, basis: "rel" },
+    source: { strength: "defaults", earnings: "defaults", pca: "defaults", level: "defaults", signal: "defaults", seasonal: "defaults", analogs: "defaults", regime: "defaults" },
   };
   if (!usePage) return S;
   const src = (k: RMColKey, p: { at: string; from: string } | null) => { if (p) S.source[k] = `${p.from}, ${p.at}`; };
@@ -65,6 +68,7 @@ export function resolveSettings(usePage: boolean): RMSettings {
   const lv = readRankSettings("level"); if (lv?.v.cfg) { S.level = { cfg: { ...LR_DEFAULTS, ...lv.v.cfg } }; src("level", lv); }
   const sg = readRankSettings("signal"); if (sg?.v.cfg) { S.signal = { cfg: { ...SR_DEFAULTS, ...sg.v.cfg }, by: sg.v.by ?? "expected", minRec: sg.v.minRec ?? 6, ids: sg.v.ids?.length ? sg.v.ids : S.signal.ids }; src("signal", sg); }
   const se = readRankSettings("seasonal"); if (se?.v.horizon) { const hz = srHorizon(se.v.horizon); S.seasonal = { horizonDays: hz.days, horizonKey: hz.key, peers: se.v.peers, peerLevel: se.v.peerLevel, calendarOnly: se.v.calendarOnly, lookback: se.v.lookback ?? 0, minYears: se.v.minYears ?? SEASONAL_DEFAULTS.minYears, shrinkK: se.v.shrinkK ?? SEASONAL_DEFAULTS.shrinkK }; src("seasonal", se); }
+  const rg = readRankSettings("regime"); if (rg?.v?.spec) { S.regime = { spec: normalizeRegimeSpec(rg.v.spec), spec2: rg.v.spec2 ? normalizeRegimeSpec(rg.v.spec2) : null, basis: rg.v.basis === "abs" ? "abs" : "rel" }; src("regime", rg); }
   const an = readRankSettings("analogs");
   if (an?.v) {
     const conds = an.v.conditions?.length ? rankableConditions(an.v.conditions) : null;
@@ -194,6 +198,32 @@ export async function colSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string, 
   const cells = new Map<string, RMCell>();
   for (const r of res.rows) if (r.score != null) cells.set(r.name, { v: r.score, text: `score ${r.score.toFixed(2)} · next ${S.seasonal.horizonKey} ${fmt(r.raw.mean, 2, true)} own, ${fmt(r.adj.mean, 2, true)} adjusted` });
   return { k: "seasonal", cells, t: null, tNote: "run Validate on the Seasonality page", missing: px.size - cells.size };
+}
+
+/** Macro regime (Regimes › Rank for today, docs/macro-regimes-plan.md R4): one server call
+ *  scores every workbook name on its past 21-day blocks in today's regime state. */
+export async function colRegime(names: RMName[], onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<RMColumn> {
+  onProgress("regime", 0, 1);
+  const { spec, spec2, basis } = S.regime;
+  const res = await fetch(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(spec))}${spec2 ? `&spec2=${encodeURIComponent(JSON.stringify(spec2))}` : ""}`);
+  const txt = await res.text();
+  if (txt.trimStart().startsWith("<")) throw new Error("the server has no regimes route yet");
+  const j = JSON.parse(txt);
+  if (!res.ok) throw new Error(j?.error ?? `regimes ${res.status}`);
+  if (cancelled()) throw new Error("cancelled");
+  const state = j.summary?.today >= 0 ? (j.names as string[])[j.summary.today] : "no reading";
+  const f = basis === "abs" ? "" : "Rel";
+  const byT = new Map<string, any>(((j.rows ?? []) as any[]).map((r) => [String(r.ticker).toUpperCase(), r]));
+  const cells = new Map<string, RMCell>();
+  for (const n of names) {
+    const t = n.ticker;
+    const r = byT.get(String(t).toUpperCase());
+    const v = r?.[`rankScore${f}`];
+    if (v != null && Number.isFinite(v)) cells.set(t, { v, text: `score ${v.toFixed(2)} in ${state} · avg 21-day block ${fmt(r[`rankAvg${f}`], 2, true)}${f ? " vs subindustry" : ""} over ${r[`rankBlocks${f}`]} blocks` });
+  }
+  onProgress("regime", 1, 1);
+  const label = `${regimeSpecLabel(spec)}${spec2 ? ` × ${regimeSpecLabel(spec2)}` : ""}`;
+  return { k: "regime", cells, t: null, tNote: `run Validate on Performance › Regimes (${label})`, missing: names.length - cells.size };
 }
 
 const defaultAnalogConditions = (): AnalogCondition[] => ["rsi", "madist"].map((id, i) => {

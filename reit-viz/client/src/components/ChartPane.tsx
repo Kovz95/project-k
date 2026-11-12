@@ -79,6 +79,7 @@ import { downsampleSeries, downsampleOhlc } from "@/lib/chartFrequency";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import { GradientLinePrimitive } from "@/lib/gradientLinePrimitive";
 import { attachQuarterShading } from "@/lib/quarterShading";
+import { attachRegimeShading, type RegimeBand } from "@/lib/regimeShading";
 import { applyTransform } from "@/lib/transforms";
 import type { DataTransform } from "@/lib/transforms";
 import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown, LayoutGrid, Layers } from "lucide-react";
@@ -889,6 +890,8 @@ interface ChartPaneProps {
   onChartDestroyed?: (paneId: number) => void;
   onSeriesMapUpdate?: (paneId: number, seriesMap: Map<string, ISeriesApi<any>>) => void;
   showQuarterShading?: boolean;
+  /** Macro regime bands (Charts toolbar › Regime shading; lib/regimeShading). */
+  regimeBands?: RegimeBand[] | null;
   /** Earnings dates as YYYY-MM-DD strings to mark on charts */
   earningsDates?: string[];
   /** Ex-dividend dates as YYYY-MM-DD strings */
@@ -2338,6 +2341,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onChartDestroyed,
   onSeriesMapUpdate,
   showQuarterShading = false,
+  regimeBands = null,
   earningsDates = NO_LINES as any,
   fyBoundaryLines = NO_LINES as any,
   exDivDates = NO_LINES as any,
@@ -2390,6 +2394,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // Bump counter used to re-run seed-restore effects after a "seeds-restored" event.
   const [seedRestoreNonce, setSeedRestoreNonce] = useState(0);
   const quarterShadingCleanupRef = useRef<(() => void) | null>(null);
+  const regimeShadingCleanupRef = useRef<(() => void) | null>(null);
   const markersPluginRef = useRef<any>(null);
   const haSignalsPluginRef = useRef<any>(null);
   const vertLinePrimitivesRef = useRef<VerticalLinePrimitive[]>([]);
@@ -5172,6 +5177,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       quarterShadingCleanupRef.current();
       quarterShadingCleanupRef.current = null;
     }
+    if (regimeShadingCleanupRef.current) {
+      regimeShadingCleanupRef.current();
+      regimeShadingCleanupRef.current = null;
+    }
     // Detach vertical line primitives
     for (const prim of vertLinePrimitivesRef.current) {
       try {
@@ -5200,6 +5209,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         firstSeries,
         () => spacerAxisRef.current,
       );
+    }
+
+    // ── Macro regime bands (behind the series, like quarter shading) ──
+    if (regimeBands?.length && firstSeries) {
+      regimeShadingCleanupRef.current = attachRegimeShading(firstSeries, regimeBands, () => spacerAxisRef.current);
     }
 
     // ── Earnings & Ex-Div & Macro vertical lines ──
@@ -5299,7 +5313,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Notify parent about current series map for crosshair sync
     onSeriesMapUpdate?.(paneId, seriesMapRef.current);
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect

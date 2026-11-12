@@ -13,6 +13,7 @@ import {
   buildKnown, regimeTimeline, labelDates, statesForReturns, regimeStats, dailyReturns, peerExcess,
   normalizeSpec, sensitivityGrid, timelineSummary, seriesRegimeStats, type RawPoint, type KnownPoint,
   crossTimeline, afterStats, stateStarts, episodePaths, flattenAfter, spells, driverOf,
+  validateRegimeRank, rankToday, regimeEdgeSeries,
 } from "./shared/macroRegimes.ts";
 
 let fails = 0;
@@ -234,6 +235,48 @@ const tradingDays = (from: string, n: number) => days(from, Math.ceil(n * 1.45))
   const fb = normalizeSpec({ driver: "CUSTOM", custom: { kind: "fred", id: "SPREAD_10Y_2Y", label: "10Y-2Y", freq: "D", unit: "bps" } });
   ok(driverOf(fs).changeUnit === "%chg" && driverOf(fb).changeUnit === "bp" && driverOf(fb).changeScale === 1, "FRED custom: index → % change, bps series → bp ×1");
   ok(normalizeSpec({ driver: "CUSTOM", custom: { kind: "fred", id: "bad id!", label: "", freq: "D", unit: "" } }).driver === "DGS10", "an invalid custom id falls back to the default driver");
+}
+
+// 14. R4 rank validate: placebo ≈ 0, planted persistent sensitivity → positive IC
+{
+  const N = 2800, NAMES = 50;
+  const dates = tradingDays("2012-01-03", N);
+  let x = 3;
+  const raw = days("2011-06-01", 4300).map((t) => ({ time: t, value: (x += gauss() * 0.04) }));
+  const spec = normalizeSpec({ driver: "DGS10" });
+  const tl = regimeTimeline(buildKnown(spec, { DGS10: raw }), spec, dates[N - 1]);
+  const lab = labelDates(dates, tl), st = statesForReturns(lab);
+  const mk = (beta: number[]) => beta.map((b) => {
+    const r = new Float64Array(N).fill(NaN);
+    for (let i = 1; i < N; i++) r[i] = gauss() * 0.012 + (st[i] === 0 ? b : st[i] === 1 ? -b : 0);
+    return r;
+  });
+  const noise = mk(Array(NAMES).fill(0));
+  const v0 = validateRegimeRank(dates, noise, noise, lab, 3, { years: 0 });
+  ok(Math.abs(v0.real[0].icT ?? 9) < 2.6, `no effect: IC t ${v0.real[0].icT?.toFixed(2)} (1M), ${v0.rebalances} month-ends, ${v0.real[0].dates} scored`);
+  const betas = Array.from({ length: NAMES }, () => gauss() * 0.0015);
+  const sig = mk(betas);
+  const v1 = validateRegimeRank(dates, sig, sig, lab, 3, { years: 0 });
+  ok((v1.real[0].icT ?? 0) > 3 && (v1.real[0].icMean ?? 0) > 0, `planted regime sensitivity found: IC ${v1.real[0].icMean?.toFixed(3)}, t ${v1.real[0].icT?.toFixed(2)}, Q1−Q5 ${v1.real[0].lsMean?.toFixed(2)}%`);
+  ok((v1.placeboMedAbsT[0] ?? 9) < (v1.real[0].icT ?? 0), `placebo (shifted regimes) median |t| ${v1.placeboMedAbsT[0]?.toFixed(2)} < real ${v1.real[0].icT?.toFixed(2)}`);
+  const tday = rankToday(sig[0], lab, lab[N - 1], 3);
+  ok(tday.n >= 3 && tday.score !== null, `rank today: ${tday.n} blocks, score ${tday.score?.toFixed(2)}`);
+}
+
+// 15. Regime edge series is point-in-time
+{
+  const ds = days("2016-01-01", 2000);
+  let x = 2;
+  const raw = ds.map((t) => ({ time: t, value: (x += gauss() * 0.04) }));
+  const spec = normalizeSpec({ driver: "DGS10" });
+  const tl = regimeTimeline(buildKnown(spec, { DGS10: raw }), spec, ds[ds.length - 1]);
+  const lab = labelDates(ds, tl);
+  const closes = [100]; for (let i = 1; i < ds.length; i++) closes.push(closes[i - 1] * (1 + gauss() * 0.01));
+  const e1 = regimeEdgeSeries(closes, lab, 3);
+  const c2 = closes.map((c, i) => (i > 1500 ? c * 1.5 : c));
+  const e2 = regimeEdgeSeries(c2, lab, 3);
+  let same = true; for (let i = 0; i <= 1500; i++) if (!(Number.isNaN(e1[i]) && Number.isNaN(e2[i])) && e1[i] !== e2[i]) { same = false; break; }
+  ok(same && e1.some(Number.isFinite), "regime edge: changing later prices leaves earlier values unchanged");
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASS");

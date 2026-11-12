@@ -148,6 +148,20 @@ export const REGIME_PRESETS: RegimePreset[] = [
 
 export const DEFAULT_REGIME_SPEC: RegimeSpec = REGIME_PRESETS[0].spec;
 
+/** R5 derived metrics: point-in-time regime edge per name (client/src/lib/regimeEdgeSeries.ts). */
+export const REGIME_METRICS: Readonly<Record<string, string>> = {
+  "Regime edge 10Y": "10y-dir",
+  "Regime edge CPI": "cpi-trend",
+  "Regime edge Fed": "fed",
+  "Regime edge Curve": "curve-dir",
+  "Regime edge Credit": "hy-dir",
+};
+export const REGIME_METRIC_NAMES: readonly string[] = Object.keys(REGIME_METRICS);
+export const isRegimeMetric = (m: string): boolean => Object.prototype.hasOwnProperty.call(REGIME_METRICS, m);
+export function regimeMetricSpec(m: string): RegimeSpec | null {
+  return isRegimeMetric(m) ? REGIME_PRESETS.find((p) => p.key === REGIME_METRICS[m])?.spec ?? null : null;
+}
+
 const FREQS: Freq[] = ["D", "W", "M", "Q"];
 const SYMBOL_RE = /^[A-Za-z0-9^=.\-_:/]{1,24}$/;
 
@@ -789,4 +803,172 @@ export function sensitivityGrid(
     }
   }
   return { axes, cells };
+}
+
+// ─── Regime Rank + Validate (R4) ─────────────────────────────────────────────
+// Score a name for a state from its own 21-day in-state blocks completed so far
+// (vs-subindustry excess when available): t-stat of the block returns, shrunk by
+// √(n / (n + k)) so a few blocks count for less. Validate walks this forward —
+// at each month-end, the state then, scores from blocks completed by then, the
+// forward return after — and repeats it on time-shifted regime series (placebo).
+
+export interface RankCfg { minBlocks: number; shrinkK: number }
+export const RANK_DEFAULTS: RankCfg = { minBlocks: 3, shrinkK: 5 };
+
+interface BlockAcc { n: number; sum: number; sumSq: number }
+export interface RankScore { score: number | null; avg: number | null; n: number }
+const scoreOf = (a: BlockAcc | undefined, cfg: RankCfg): RankScore => {
+  if (!a || a.n < cfg.minBlocks) return { score: null, avg: a && a.n ? (a.sum / a.n) * 100 : null, n: a?.n ?? 0 };
+  const m = a.sum / a.n;
+  const v = (a.sumSq - a.n * m * m) / (a.n - 1);
+  const t = v > 0 ? m / Math.sqrt(v / a.n) : 0;
+  return { score: t * Math.sqrt(a.n / (a.n + cfg.shrinkK)), avg: m * 100, n: a.n };
+};
+
+/** Walks one name's returns; at each index in `at` (ascending) reports the score
+ *  for the state `stateAt[k]`, from blocks completed by that close. `ret[i]` is
+ *  close i−1 → i, credited to `st[i]` (the state at close i−1). Block = sum of 21
+ *  credited returns inside one spell. */
+export function blockScoresOverTime(ret: Float64Array, st: Int8Array, at: number[], stateAt: number[], nStates: number, cfg: RankCfg = RANK_DEFAULTS): RankScore[] {
+  const acc: BlockAcc[] = Array.from({ length: nStates }, () => ({ n: 0, sum: 0, sumSq: 0 }));
+  let cur = -1, blk = 0, blkN = 0, k = 0;
+  const out: RankScore[] = [];
+  for (let i = 0; i < ret.length && k < at.length; i++) {
+    const s = st[i], r = ret[i];
+    if (s !== cur) { cur = s; blk = 0; blkN = 0; }
+    if (s >= 0 && Number.isFinite(r)) {
+      blk += r; blkN++;
+      if (blkN === BLOCK) { const a = acc[s]; a.n++; a.sum += blk; a.sumSq += blk * blk; blk = 0; blkN = 0; }
+    }
+    while (k < at.length && at[k] === i) { out.push(stateAt[k] >= 0 ? scoreOf(acc[stateAt[k]], cfg) : { score: null, avg: null, n: 0 }); k++; }
+  }
+  while (out.length < at.length) out.push({ score: null, avg: null, n: 0 });
+  return out;
+}
+
+export function spearman(a: number[], b: number[]): number | null {
+  const n = a.length;
+  if (n < 5 || b.length !== n) return null;
+  const rank = (v: number[]) => {
+    const idx = v.map((_, i) => i).sort((x, y) => v[x] - v[y]);
+    const r = new Array<number>(n);
+    for (let i = 0; i < n;) { let j = i; while (j + 1 < n && v[idx[j + 1]] === v[idx[i]]) j++; for (let q = i; q <= j; q++) r[idx[q]] = (i + j) / 2; i = j + 1; }
+    return r;
+  };
+  const ra = rank(a), rb = rank(b);
+  const ma = ra.reduce((x, y) => x + y, 0) / n, mb = rb.reduce((x, y) => x + y, 0) / n;
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < n; i++) { const x = ra[i] - ma, y = rb[i] - mb; num += x * y; da += x * x; db += y * y; }
+  return da > 0 && db > 0 ? num / Math.sqrt(da * db) : null;
+}
+
+/** Newey–West t of a mean (Bartlett weights). */
+export function neweyWestT(x: number[], lag: number): number | null {
+  const n = x.length;
+  if (n < 3) return null;
+  const m = x.reduce((a, b) => a + b, 0) / n;
+  let lrv = 0;
+  for (let t = 0; t < n; t++) lrv += (x[t] - m) ** 2;
+  for (let l = 1; l <= Math.min(lag, n - 1); l++) { let g = 0; for (let t = l; t < n; t++) g += (x[t] - m) * (x[t - l] - m); lrv += 2 * (1 - l / (lag + 1)) * g; }
+  const v = lrv / (n - 1);
+  return v > 0 ? m / Math.sqrt(v / n) : null;
+}
+
+export interface RankHorizon { h: number; dates: number; icMean: number | null; icT: number | null; icHit: number | null; lsMean: number | null; lsT: number | null }
+export interface RankValidateResult {
+  real: RankHorizon[];
+  /** Same walk on the regime series shifted in time (one entry per shift). */
+  placebo: RankHorizon[][];
+  /** Median |IC t| of the placebo shifts, per horizon. */
+  placeboMedAbsT: (number | null)[];
+  names: number;
+  rebalances: number;
+  from: string | null;
+  to: string | null;
+}
+
+/** Walk-forward check of the regime rank. `score[j]` = the return series each name is
+ *  scored on (excess if available); `fwd[j]` = the series whose forward SUM is the outcome
+ *  (excess or plain daily returns). `lab` = state at each close on `dates`. */
+export function validateRegimeRank(
+  dates: string[], score: Float64Array[], fwd: Float64Array[], lab: Int8Array, nStates: number,
+  opts: { years?: number; horizons?: number[]; shifts?: number; cfg?: RankCfg } = {},
+): RankValidateResult {
+  const horizons = opts.horizons ?? [21, 63];
+  const cfg = opts.cfg ?? RANK_DEFAULTS;
+  const n = dates.length;
+  const startDate = opts.years ? `${+dates[n - 1].slice(0, 4) - opts.years}${dates[n - 1].slice(4)}` : "";
+  const reb: number[] = [];
+  for (let i = 0; i < n - 1; i++) if (dates[i].slice(0, 7) !== dates[i + 1].slice(0, 7) && dates[i] >= startDate && i + 21 < n) reb.push(i);
+  const mean = (x: number[]) => (x.length ? x.reduce((a, b) => a + b, 0) / x.length : null);
+  const run = (labs: Int8Array): RankHorizon[] => {
+    const st = statesForReturns(labs);
+    const stateAt = reb.map((d) => labs[d]);
+    const sc = score.map((r) => blockScoresOverTime(r, st, reb, stateAt, nStates, cfg));
+    return horizons.map((h) => {
+      const ics: number[] = [], lss: number[] = [];
+      reb.forEach((d, k) => {
+        if (d + h >= n) return;
+        const xs: number[] = [], ys: number[] = [];
+        sc.forEach((s, j) => {
+          const v = s[k].score;
+          if (v === null) return;
+          let sum = 0, c = 0;
+          for (let q = d + 1; q <= d + h; q++) { const r = fwd[j][q]; if (Number.isFinite(r)) { sum += r; c++; } }
+          if (c < 0.8 * h) return;
+          xs.push(v); ys.push(sum * 100);
+        });
+        const ic = spearman(xs, ys);
+        if (ic === null) return;
+        ics.push(ic);
+        const order = xs.map((_, i) => i).sort((a, b) => xs[b] - xs[a]);
+        const q = Math.max(1, Math.floor(order.length / 5));
+        const avg = (ix: number[]) => ix.reduce((a, i) => a + ys[i], 0) / ix.length;
+        lss.push(avg(order.slice(0, q)) - avg(order.slice(-q)));
+      });
+      const lag = Math.max(1, Math.ceil(h / 21));
+      return { h, dates: ics.length, icMean: mean(ics), icT: neweyWestT(ics, lag), icHit: ics.length ? (ics.filter((x) => x > 0).length / ics.length) * 100 : null, lsMean: mean(lss), lsT: neweyWestT(lss, lag) };
+    });
+  };
+  const real = run(lab);
+  const S = opts.shifts ?? 5;
+  const placebo: RankHorizon[][] = [];
+  for (let k = 1; k <= S; k++) {
+    const off = Math.floor((k * n) / (S + 1));
+    const sh = new Int8Array(n);
+    for (let i = 0; i < n; i++) sh[i] = lab[(i + off) % n];
+    placebo.push(run(sh));
+  }
+  const placeboMedAbsT = horizons.map((_, hi) => {
+    const v = placebo.map((p) => p[hi].icT).filter((x): x is number => x !== null).map(Math.abs).sort((a, b) => a - b);
+    return v.length ? v[v.length >> 1] : null;
+  });
+  return { real, placebo, placeboMedAbsT, names: score.length, rebalances: reb.length, from: reb.length ? dates[reb[0]] : null, to: reb.length ? dates[reb[reb.length - 1]] : null };
+}
+
+/** Today's rank fields for one name: score / avg block / blocks for state `s` from all blocks to the end. */
+export function rankToday(ret: Float64Array, lab: Int8Array, s: number, nStates: number, cfg: RankCfg = RANK_DEFAULTS): RankScore {
+  if (s < 0 || !ret.length) return { score: null, avg: null, n: 0 };
+  return blockScoresOverTime(ret, statesForReturns(lab), [ret.length - 1], [s], nStates, cfg)[0];
+}
+
+// ─── Regime edge series (R5 metric) ──────────────────────────────────────────
+
+/** Point-in-time "regime edge" for one name: on each close, the annualised mean daily
+ *  return in the state known at that close minus the annualised mean over ALL days so
+ *  far — both from returns strictly before it. NaN until the state has MIN_DAYS. */
+export function regimeEdgeSeries(closes: ArrayLike<number>, lab: Int8Array, nStates: number): Float64Array {
+  const ret = dailyReturns(closes);
+  const st = statesForReturns(lab);
+  const out = new Float64Array(closes.length).fill(NaN);
+  const sum = new Float64Array(nStates), cnt = new Int32Array(nStates);
+  let allSum = 0, allN = 0;
+  for (let i = 0; i < closes.length; i++) {
+    // Value at close i uses returns up to i (all known at close i) — the state is the one at close i.
+    const r = ret[i], s = st[i];
+    if (Number.isFinite(r)) { allSum += r; allN++; if (s >= 0) { sum[s] += r; cnt[s]++; } }
+    const now = lab[i];
+    if (now >= 0 && cnt[now] >= MIN_DAYS && allN > 0) out[i] = (sum[now] / cnt[now] - allSum / allN) * 252 * 100;
+  }
+  return out;
 }

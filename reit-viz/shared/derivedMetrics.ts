@@ -9,6 +9,7 @@ import { parseTransformName, isTransformName, companionSeriesName, computeTransf
 import { conceptMetricName, CONCEPT_BY_ID } from "./fundamentalConcepts";
 import { guidancePrintsFrom, midVsInitialPairs, actualVsInitialPairs, raisesYtdPairs } from "./guidanceWalk";
 import { isSeasonalMetric } from "./seasonalRank";
+import { isRegimeMetric } from "./macroRegimes";
 
 /** Realized (historical) volatility: annualized stdev of daily log returns of
  *  `close` over a trailing window of N trading days, in PERCENT (25 = 25%). */
@@ -120,6 +121,8 @@ export function derivedSeriesSources(metric: string, conceptRow?: (ticker: strin
   if (metric === "Earnings drift (decayed)") return ["close"];
   // Client-built seasonal-rank forecasts (reit-viz/client/src/lib/seasonalRankSeries.ts): the name's closes.
   if (isSeasonalMetric(metric)) return ["close"];
+  // Client-built regime edge (reit-viz/client/src/lib/regimeEdgeSeries.ts): the name's closes (+ a macro series).
+  if (isRegimeMetric(metric)) return ["close"];
   // Client-built dividend spreads vs Treasuries (reit-viz/client/src/lib/divSpreadSeries.ts).
   if (metric === "Dividend Yield − 10Y Treasury" || metric === "Dividend Yield − 2Y Treasury") return ["Dividend Yield"];
   if (metric in METRIC_ALIASES) return [METRIC_ALIASES[metric]];

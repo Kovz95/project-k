@@ -1,6 +1,6 @@
 # Macro Regimes on the Performance tab (plan)
 
-_Drafted 2026-11-12. Status: **R0–R3 BUILT 2026-11-12** (build notes §5–§6); R4–R5 not started. Builds on `lib/analogRegime.ts` (causal regime labels +
+_Drafted 2026-11-12. Status: **R0–R5 BUILT 2026-11-12** (build notes §5–§7). Builds on `lib/analogRegime.ts` (causal regime labels +
 sliding luck test), `lib/analogMeasures.ts` (`publicationLagDays`, `carryOnto`), the FRED catalog in
 `server/routes.ts` (`FRED_SERIES`, served by `/api/macro/series` + `/data/macro`), `server/macro-events.json`
 (CPI / NFP / FOMC / GDP release dates 2010→2026-27), the Performance views in
@@ -205,3 +205,33 @@ Decisions taken (the user said "use your recommendations"): **vs Subind is the d
   After mode a row click opens the episode **path panel** (one tab per state). Series picker: built-ins + "Other FRED
   series…" (catalog grouped by category) + "A ticker (its price)…". Sensitivity stays single-regime only.
 - Local finding (5001 data, 10Y × CPI, vs Subind, median name): Rising · Accelerating is today's cell.
+
+## 7. Build notes (R4 + R5, 2026-11-12)
+
+- **R4 Regime Rank** (`shared/macroRegimes.ts` `blockScoresOverTime` / `rankToday`): a name's score for a state = t-stat
+  of its 21-day in-state block returns (vs Subind excess; absolute for composites), shrunk by √(n / (n + 5)), ≥ 3
+  blocks. Every regimes row carries `rankScore[Rel]`, `rankAvg[Rel]`, `rankBlocks[Rel]` for **today's** state.
+  Page: Measure › **Rank for today** (score / avg block / blocks, sort + filter, CSV).
+- **R4 Validate** (`validateRegimeRank`, `POST /api/performance/regimes/validate`): month-end rebalances (last N yrs),
+  state at the rebalance, scores from blocks completed by then, forward 21 / 63-close sum; Spearman IC, Newey–West t
+  (lag ⌈h/21⌉), IC > 0 share, Q1 − Q5; **placebo** = the same walk with the label series shifted circularly by k·n/6
+  (k = 1…5), median |t| reported. ~0.1 s server-side. Golden tests: no-effect IC t 1.77, planted persistent regime
+  sensitivity t 9.3 vs placebo median |t| 2.15.
+- **Finding (local 5001 data, 83 names with peers, vs Subind, last 10 yrs)**: no edge for 10Y direction (+1M IC t
+  −1.18, placebo |t| 0.90), CPI trend (−0.60), Fed (+1.06), 10Y × CPI (−1.02); all within chance. "Who beat peers last
+  time in this regime" has not predicted who beats them next time.
+- **R5 integrations**:
+  - Metrics **Regime edge 10Y / CPI / Fed / Curve / Credit** (`REGIME_METRICS`, `client/src/lib/regimeEdgeSeries.ts`,
+    `regimeEdgeSeries`): point-in-time own-return edge in the state known that day vs the name's average so far, %/yr;
+    wired like the Seasonal metrics (derivedSeriesSources ["close"], CLIENT_SERIES_METRICS, DERIVED_METRICS, "Price
+    Performance" rule) → Ranking, metric pickers, Charts series.
+  - **Rank Matrix** 8th column "Macro regime" (`colRegime`, one server call; uses the Regimes view's published
+    settings via `usePublishRankSettings("regime")`).
+  - **Charts**: toolbar "Regime: off / preset" select (localStorage `reit-viz:charts:regime-shading`) →
+    `lib/regimeShading.ts` band primitive (amber = first state, blue = second, flat unfilled), attached in ChartPane
+    next to quarter shading.
+  - **Alert** `macro-regime-flip` (server/alerts/adapters.ts): one hit per spell keyed `label|state|since`, so a "new"
+    alert fires on entering a new state; detail = best / weakest names by Regime Rank. AlertMeButton in the Regimes header.
+  - Header links to /macro-sensitivity and /macro-regime.
+  - **Not done**: a Universal screener signal — its detectors are synchronous on price bars and can't load the macro
+    series; the Regime edge metrics cover Ranking instead.

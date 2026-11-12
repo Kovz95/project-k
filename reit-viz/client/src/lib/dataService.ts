@@ -18,6 +18,7 @@ import { parseFundamentalName, parseTransformName, transformVariants, companionS
 import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog, reportedMetricNames, resolveReportedMetric, isReportedMetric, conceptRowFor } from "@/lib/metricCatalog";
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 import { SEASONAL_METRIC_NAMES, isSeasonalMetric, parseSeasonalMetric } from "@shared/seasonalRank";
+import { REGIME_METRIC_NAMES, isRegimeMetric } from "@shared/macroRegimes";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -328,7 +329,8 @@ const DECIMAL_TO_PERCENT_METRICS = new Set([
 // dynamic import; the value / trailing / panel loaders below go through it.
 export const DIV_SPREAD_METRIC_NAMES: readonly string[] = ["Dividend Yield − 10Y Treasury", "Dividend Yield − 2Y Treasury"];
 // …and the seasonal-rank forecasts (lib/seasonalRankSeries, docs/seasonal-rank-plan.md S1).
-const CLIENT_SERIES_METRICS = new Set<string>(["Earnings drift (decayed)", ...DIV_SPREAD_METRIC_NAMES, ...SEASONAL_METRIC_NAMES]);
+// …and the regime edge series (lib/regimeEdgeSeries, docs/macro-regimes-plan.md R5).
+const CLIENT_SERIES_METRICS = new Set<string>(["Earnings drift (decayed)", ...DIV_SPREAD_METRIC_NAMES, ...SEASONAL_METRIC_NAMES, ...REGIME_METRIC_NAMES]);
 export function isClientSeriesMetric(metric: string): boolean {
   return CLIENT_SERIES_METRICS.has(metric);
 }
@@ -338,6 +340,7 @@ function isPercentStoredMetric(metric: string): boolean {
   if (f) return f.isPercent && f.multiplier === 1;
   if (DIV_SPREAD_METRIC_NAMES.includes(metric)) return true; // yield − rate, already in points
   { const sm = parseSeasonalMetric(metric); if (sm && (sm.kind === "avg" || sm.kind === "win")) return true; } // seasonal forecasts, in %
+  if (isRegimeMetric(metric)) return true; // regime edge, %/yr points
   return metric.includes("Chg%") || metric.includes("Interest%") || SI_DELTA_METRICS.has(metric)
     || metric.includes("@Issue vs Cons%") // guidance-at-issuance gap, already in pp
     || isHVMetric(metric) // realized vol, computed in percent
@@ -974,6 +977,11 @@ export async function getMetricSeries(symbol: string, metric: string, opts?: { s
   if (isSeasonalMetric(metric)) {
     const { seasonalMetricSeries } = await import("@/lib/seasonalRankSeries");
     return seasonalMetricSeries(symbol, metric);
+  }
+  // Regime edge (lib/regimeEdgeSeries, same dynamic-import rule).
+  if (isRegimeMetric(metric)) {
+    const { regimeMetricSeries } = await import("@/lib/regimeEdgeSeries");
+    return regimeMetricSeries(symbol, metric);
   }
   // Dividend yield − Treasury tenor (lib/divSpreadSeries, same dynamic-import rule).
   if (DIV_SPREAD_METRIC_NAMES.includes(metric)) {

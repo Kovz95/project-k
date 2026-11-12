@@ -11,6 +11,7 @@ import type { LRCfg } from "@/lib/levelRank";
 import type { SRCfg, SRRankBy } from "@/lib/signalRank";
 import type { AnalogCondition } from "@/lib/analogEngine";
 import type { RankBy } from "@/lib/analogRank";
+import type { RegimeSpec } from "@shared/macroRegimes";
 
 export interface RankSettingsMap {
   strength: { enabled: CompKey[] };
@@ -20,6 +21,7 @@ export interface RankSettingsMap {
   signal: { cfg: SRCfg; by: SRRankBy; minRec: number; ids: string[] };
   seasonal: { horizon: string; peers: boolean; peerLevel: string; calendarOnly: boolean; lookback: number; minYears: number; shrinkK: number };
   analogs: { conditions?: AnalogCondition[]; h?: number; by?: RankBy; minN?: number };
+  regime: { spec: RegimeSpec; spec2: RegimeSpec | null; basis: "rel" | "abs" };
 }
 export type RankSettingsKey = keyof RankSettingsMap;
 export interface Published<T> { v: T; at: string; from: string }

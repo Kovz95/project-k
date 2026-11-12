@@ -40,6 +40,7 @@ import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import {
   driverOf as regimeDriverOf, buildKnown as buildRegimeKnown, regimeTimeline, crossTimeline, labelDates as labelRegimeDates, statesForReturns,
   regimeStats, afterStats, flattenAfter, dailyReturns, peerExcess, flattenStats, normalizeSpec as normalizeRegimeSpec, timelineSummary, sensitivityGrid,
+  rankToday, validateRegimeRank,
   type RegimeSpec, type KnownPoint, type RawPoint as RegimeRawPoint,
 } from "@shared/macroRegimes";
 import { periodStartDate } from "@shared/periodStart";
@@ -6453,20 +6454,53 @@ export async function registerRoutes(server: Server, app: Express) {
       const single = !spec2;
       const lab = labelRegimeDates(u.dates, tl);
       const st = statesForReturns(lab);
+      const summary = timelineSummary(tl);
       const rows: any[] = [];
       for (let k = 0; k < u.rows.length; k++) {
         if (k % 10 === 9) await yieldToLoop();
+        // R4: today's macro state, scored on this name's past blocks in it.
+        const ra = rankToday(u.ret[k], lab, summary.today, tl.nStates);
+        const rr = u.excess[k] ? rankToday(u.excess[k]!, lab, summary.today, tl.nStates) : null;
         rows.push({
           ...u.rows[k],
           ...flattenStats(regimeStats(u.ret[k], st, u.excess[k], { nStates: tl.nStates, luck: single })),
           ...flattenAfter(afterStats(u.closes[k], lab, u.excess[k], tl.nStates), single),
+          rankScore: ra.score, rankAvg: ra.avg, rankBlocks: ra.n,
+          rankScoreRel: rr?.score ?? null, rankAvgRel: rr?.avg ?? null, rankBlocksRel: rr?.n ?? null,
         });
       }
-      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary: timelineSummary(tl), asOf: u.dates[u.dates.length - 1] ?? null, rows });
+      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary, asOf: u.dates[u.dates.length - 1] ?? null, rows });
     } catch (e: any) {
       regimeErr(res, e, "regimes failed");
     }
   }));
+
+  // R4: walk-forward check of the regime rank (month-end rebalances, +1M / +3M, time-shifted placebos).
+  app.post("/api/performance/regimes/validate", async (req, res) => {
+    try {
+      const spec = await resolveRegimeSpec(parseRegimeSpec(req.body?.spec));
+      const spec2 = req.body?.spec2 ? await resolveRegimeSpec(parseRegimeSpec(req.body.spec2)) : null;
+      const known = await regimeKnownFor(spec);
+      const known2 = spec2 ? await regimeKnownFor(spec2) : null;
+      if (!known.length || (spec2 && !known2?.length)) return res.status(503).json({ error: "No regime data on the server yet" });
+      const u = await loadRegimeUniverse();
+      const tl1 = regimeTimeline(known, spec, regimeToday());
+      const tl = spec2 ? crossTimeline(tl1, regimeTimeline(known2!, spec2, regimeToday())) : tl1;
+      const lab = labelRegimeDates(u.dates, tl);
+      const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
+      const rel = req.body?.basis !== "abs";
+      const idx = u.rows.map((_, k) => k).filter((k) => (!want || want.has(u.rows[k].ticker)) && (!rel || u.excess[k]));
+      if (idx.length < 10) return res.status(400).json({ error: `Need at least 10 names${rel ? " with subindustry peers" : ""} in scope (have ${idx.length})` });
+      const series = idx.map((k) => (rel ? u.excess[k]! : u.ret[k]));
+      const years = Number.isFinite(+req.body?.years) && +req.body.years > 0 ? Math.min(30, +req.body.years) : 0;
+      await yieldToLoop();
+      const t0 = Date.now();
+      const result = validateRegimeRank(u.dates, series, series, lab, tl.nStates, { years, horizons: [21, 63], shifts: 5 });
+      res.json({ ...result, basis: rel ? "rel" : "abs", ms: Date.now() - t0 });
+    } catch (e: any) {
+      regimeErr(res, e, "regime validate failed");
+    }
+  });
 
   app.post("/api/performance/regimes/sensitivity", async (req, res) => {
     try {

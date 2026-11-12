@@ -132,6 +132,8 @@ import MetricPicker from "@/components/MetricPicker";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { foreignModeLabel, DATA_MODE_LABEL } from "@/lib/dataMode";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
+import { useRegimeBands } from "@/lib/regimeShading";
+import { REGIME_PRESETS } from "@shared/macroRegimes";
 
 // Legacy LayoutMode replaced by GridLayout from GridLayoutPicker
 
@@ -640,6 +642,10 @@ export default function ChartArea({
   })();
   const [paneOffset, setPaneOffset] = useState(0);
   const [showQuarterShading, setShowQuarterShading] = useState(false);
+  // Macro regime shading (docs/macro-regimes-plan.md R5): a Regimes preset, remembered per browser.
+  const [regimeShade, setRegimeShadeState] = useState<string>(() => { try { return localStorage.getItem("reit-viz:charts:regime-shading") ?? ""; } catch { return ""; } });
+  const setRegimeShade = (v: string) => { setRegimeShadeState(v); try { localStorage.setItem("reit-viz:charts:regime-shading", v); } catch { /* storage blocked */ } };
+  const regimeShading = useRegimeBands(regimeShade || null);
   const [showEarnings, setShowEarnings] = useState(false);
   // Fiscal-year boundary lines: first earnings report of each calendar year
   const [showFyBoundaries, setShowFyBoundaries] = useState(false);
@@ -2577,6 +2583,18 @@ export default function ChartArea({
           <CalendarDays className="w-3.5 h-3.5" />
         </Button>
 
+        {/* Macro regime shading */}
+        <select
+          value={regimeShade}
+          onChange={(e) => setRegimeShade(e.target.value)}
+          className={`h-6 max-w-[120px] rounded border px-1 text-[10px] ${regimeShade ? "border-primary bg-primary/15 text-foreground" : "border-border bg-background text-muted-foreground"}`}
+          title={regimeShading ? `Regime shading: ${regimeShading.label} — amber = ${regimeShading.names[0]}, blue = ${regimeShading.names[1]} (state known at the time; Performance › Regimes)` : "Shade the chart by a macro regime (10Y up/down, CPI, Fed, curve, credit…)"}
+          data-testid="charts-regime-shading"
+        >
+          <option value="">Regime: off</option>
+          {REGIME_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+        </select>
+
         {/* Earnings markers toggle */}
         <Button
           variant={showEarnings ? "default" : "ghost"}
@@ -3349,6 +3367,7 @@ export default function ChartArea({
                   onChartDestroyed={handleChartDestroyed}
                   onSeriesMapUpdate={handleSeriesMapUpdate}
                   showQuarterShading={showQuarterShading && !isIntraday}
+                  regimeBands={!isIntraday ? regimeShading?.bands ?? null : null}
                   earningsDates={paneEarningsDates}
                   fyBoundaryLines={paneFyBoundaryLines}
                   exDivDates={paneExDivDates}

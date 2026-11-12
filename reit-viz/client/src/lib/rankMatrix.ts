@@ -3,7 +3,7 @@
 // more bullish; Agreement = mean of the percentiles a name has (equal weight);
 // Split = its best minus its worst column.
 
-export type RMColKey = "strength" | "earnings" | "pca" | "seasonal" | "analogs" | "signal" | "level";
+export type RMColKey = "strength" | "earnings" | "pca" | "seasonal" | "analogs" | "signal" | "level" | "regime";
 export interface RMColDef { k: RMColKey; label: string; short: string; orient: string; directional: boolean; page: string }
 export const RM_COLUMNS: RMColDef[] = [
   { k: "strength", label: "Technical strength", short: "Strength", orient: "stronger trend (Trend Template, RS, MA slope, timeframes up)", directional: true, page: "/trend-template" },
@@ -12,6 +12,7 @@ export const RM_COLUMNS: RMColDef[] = [
   { k: "seasonal", label: "Seasonal", short: "Seasonal", orient: "better seasonal month ahead (vs peers, calendar only)", directional: true, page: "/seasonality" },
   { k: "analogs", label: "Analogs", short: "Analogs", orient: "better returns after its own past analogs (vs normal)", directional: true, page: "/analogs" },
   { k: "signal", label: "Live signal", short: "Signal", orient: "a live LONG signal with a strong walk-forward record (short signals rank low)", directional: true, page: "/universal-screener" },
+  { k: "regime", label: "Macro regime", short: "Regime", orient: "did better (vs subindustry) in today's macro regime before — Regimes › Rank for today", directional: true, page: "/performance" },
   { k: "level", label: "Level proximity", short: "Level", orient: "closer to nearest support (in ATR) — not a bullish/bearish call", directional: false, page: "/levels" },
 ];
 

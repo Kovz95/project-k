@@ -31,6 +31,7 @@ const SCREEN_LABEL: Record<string, string> = {
   "zscore-signal": "Z-Score",
   "dual-ma-signal": "Dual MA",
   "macro-sensitivity": "Macro Sensitivity",
+  "macro-regime-flip": "Macro regime flip",
   "fib-levels": "Fibonacci",
   "trend-template": "Trend Template",
   "pair-rank": "Pair Rank",

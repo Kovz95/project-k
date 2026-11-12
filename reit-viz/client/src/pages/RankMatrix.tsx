@@ -18,7 +18,7 @@ import { scopeTargets, scopeSymbol } from "@/lib/boundedRun";
 import { usePersistedState } from "@/lib/persistedState";
 import { RM_COLUMNS, buildMatrix, columnCorr, isSplit, scopeHash, snapshotOf, diffVsSnap, addSnap, type RMColKey, type RMColDef, type RMColumn, type RMRow, type RMSnap, type RMDelta } from "@/lib/rankMatrix";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
-import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, histSeasonal, histAnalogs, monthEndDates, resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
+import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, colRegime, histSeasonal, histAnalogs, monthEndDates, resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
 import { validateMatrix, forwardByMonth, type RMHist, type RMValidate } from "@/lib/rankMatrixValidate";
 import { PairMatrixTab } from "@/components/rankMatrix/PairMatrixTab";
 import "@/lib/hints/rankMatrix";
@@ -125,7 +125,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
     const settle = (k: RMColKey, p: Promise<RMColumn>) => p.then((c) => { if (!cancel.current) { setCols((x) => ({ ...x, [k]: c })); setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "done" } })); } })
       .catch((e) => setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "error", error: String(e?.message ?? e) } })));
     // Earnings and Live signal have their own loaders — start them at once.
-    const early = [want.has("earnings") ? settle("earnings", colEarnings(names, prog, isCancelled, S)) : null, want.has("signal") ? settle("signal", colSignal(names, prog, isCancelled, S)) : null];
+    const early = [want.has("earnings") ? settle("earnings", colEarnings(names, prog, isCancelled, S)) : null, want.has("signal") ? settle("signal", colSignal(names, prog, isCancelled, S)) : null, want.has("regime") ? settle("regime", colRegime(names, prog, isCancelled, S)) : null];
     setExtraHist({}); setValErr("");
     const px = await loadOhlc(names, prog, isCancelled);
     pxRef.current = px;

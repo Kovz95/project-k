@@ -1128,6 +1128,33 @@ async function excludedWorkbookSet(): Promise<Set<string>> {
   return new Set(list.map((t: string) => String(t).toUpperCase()));
 }
 
+// ── Macro regime flip (Event Lab › Performance › Regimes) — shared/macroRegimes via
+// the server route: one hit per spell of the regime, keyed by state + start date,
+// so a "new" alert fires when the regime enters a new state. The detail lists the
+// names that ranked best in that state before (Regime Rank, R4).
+const macroRegimeFlip: Adapter = async (spec) => {
+  const mr = await import("@shared/macroRegimes");
+  const s1 = mr.normalizeSpec(spec?.spec);
+  const s2 = spec?.spec2 ? mr.normalizeSpec(spec.spec2) : null;
+  const res = await fetch(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(s1))}${s2 ? `&spec2=${encodeURIComponent(JSON.stringify(s2))}` : ""}`);
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !j?.summary) throw new Error(j?.error ?? `regimes ${res.status}`);
+  const today = j.summary.today as number;
+  if (today < 0) return [];
+  const name = (j.names as string[])[today];
+  const label = `${mr.specLabel(j.spec ?? s1)}${s2 ? ` × ${mr.specLabel(j.spec2 ?? s2)}` : ""}`;
+  const f = spec?.basis === "abs" ? "" : "Rel";
+  const best = ((j.rows ?? []) as any[]).filter((r) => r[`rankScore${f}`] != null).sort((a, b) => b[`rankScore${f}`] - a[`rankScore${f}`]).slice(0, 5);
+  const worst = ((j.rows ?? []) as any[]).filter((r) => r[`rankScore${f}`] != null).sort((a, b) => a[`rankScore${f}`] - b[`rankScore${f}`]).slice(0, 3);
+  return [{
+    key: `${label}|${today}|${j.summary.since}`,
+    subject: name,
+    label: `${label} → ${name} since ${j.summary.since}`,
+    date: j.summary.since,
+    detail: best.length ? `Best in this state before${f ? " (vs Subind)" : ""}: ${best.map((r) => `${r.ticker} ${fmt(r[`rankScore${f}`], 1)}`).join(", ")} · weakest: ${worst.map((r) => r.ticker).join(", ")}` : undefined,
+  }];
+};
+
 // ── Short Interest (/short-interest, table view) — lib/shortInterestEngine:
 // the page's rows over the full roster (peer medians), restricted to the
 // alert's names, through the saved column filters. Key = name.
@@ -1577,6 +1604,7 @@ export const ADAPTERS: Record<string, Adapter> = {
   "ma-slope": maSlope,
   "wall-scan": wallScan,
   "earnings-reaction": earningsReaction,
+  "macro-regime-flip": macroRegimeFlip,
 };
 
 // Runner robustness tests only (never in a normal deploy): ALERTS_TEST_ADAPTERS=1.
