@@ -22,6 +22,8 @@ import { apiRequest } from "@/lib/queryClient";
 import { PagePresets } from "@/components/PagePresets";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
+import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -164,6 +166,12 @@ export default function Heatmap() {
 
   // Per-column filters (metrics table). Keys = sort keys; `get` mirrors the sort
   // comparator's value, so metric filters follow displayMode (raw / z / pctile) + as-of.
+  // Course: each name's strongest live seasonal window on the side conviction favours
+  // (Conv ≥ 0 cheap → long → bullish window, < 0 rich → bearish) — lib/liveCourse.
+  // Blank on an as-of replay: the reading is about TODAY's live window.
+  const { index: courseIdx } = useLiveCourses(true);
+  const courseOf = useCallback((r: HeatmapRow): LiveCourse | null =>
+    (asOfOffset > 0 || r.conviction == null ? null : liveCourseFor(courseIdx, r.ticker, r.conviction >= 0)), [courseIdx, asOfOffset]);
   const filterColumns = useMemo((): FilterColumn<HeatmapRow>[] => [
     { key: "ticker", type: "text", label: "Ticker", get: r => r.ticker },
     { key: "name", type: "text", label: "Name", get: r => r.name ?? "" },
@@ -173,13 +181,15 @@ export default function Heatmap() {
       get: r => (groupBy === "none" ? r.subindustry : (r as any)[groupBy]) ?? "",
     },
     { key: "conviction", type: "num", label: "Conv", get: r => r.conviction },
+    { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the live window's way", get: r => courseShare(courseOf(r)?.c) },
+    { key: "rest", type: "num", label: "Rest of that live window, avg %", get: r => courseOf(r)?.c.restMean ?? null },
     ...COLUMNS.map((col): FilterColumn<HeatmapRow> => ({
       key: col.key, type: "num", label: col.short,
       get: r => displayMode === "zscore" ? r.zScores[col.key]
         : displayMode === "percentile" ? r.percentiles[col.key]
         : (asOfOffset > 0 ? r.effValues[col.key] : r.values[col.metric]),
     })),
-  ], [COLUMNS, groupBy, displayMode, asOfOffset]);
+  ], [COLUMNS, groupBy, displayMode, asOfOffset, courseOf]);
   const cf = useColumnFilters(filterColumns, { persistKey: "heatmap" });
 
   const serializeHeatmap = useCallback(() => ({
@@ -293,10 +303,11 @@ export default function Heatmap() {
       return [...filtered].sort((a, b) =>
         sortDir === "asc" ? str(a).localeCompare(str(b)) : str(b).localeCompare(str(a)));
     }
-    if (sortCol === "conviction") {
+    if (sortCol === "conviction" || sortCol === "course" || sortCol === "rest") {
       const miss = sortDir === "asc" ? Infinity : -Infinity;
+      const val = (r: HeatmapRow) => sortCol === "conviction" ? r.conviction : sortCol === "course" ? courseShare(courseOf(r)?.c) : courseOf(r)?.c.restMean ?? null;
       return [...filtered].sort((a, b) => {
-        const va = a.conviction ?? miss, vb = b.conviction ?? miss;
+        const va = val(a) ?? miss, vb = val(b) ?? miss;
         return sortDir === "asc" ? va - vb : vb - va;
       });
     }
@@ -317,7 +328,7 @@ export default function Heatmap() {
       }
       return sortDir === "asc" ? va - vb : vb - va;
     });
-  }, [filtered, sortCol, sortDir, displayMode, asOfOffset]);
+  }, [filtered, sortCol, sortDir, displayMode, asOfOffset, courseOf]);
 
   // Grouped
   const grouped = useMemo(() => {
@@ -708,7 +719,7 @@ export default function Heatmap() {
     const groupLabel = groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label || "Group" : "Subindustry";
     const refLabel = reference === "peers" ? "Peers" : `${trailingDays}d Hist`;
     const modeLabel = displayMode === "zscore" ? ` (Z vs ${refLabel})` : displayMode === "percentile" ? ` (Pctile vs ${refLabel})` : "";
-    const header = ["Ticker", "Name", groupLabel, "Conviction", ...COLUMNS.map(c => c.label + modeLabel)].join(",");
+    const header = ["Ticker", "Name", groupLabel, "Conviction", "Course window", "Course side", "Course against", "Course finished", "Course of", "Course rest %", ...COLUMNS.map(c => c.label + modeLabel)].join(",");
     const lines = sorted.map(r => {
       const groupVal = groupBy !== "none" ? ((r as any)[groupBy] || "Other") : r.subindustry;
       const vals = COLUMNS.map(c => {
@@ -723,7 +734,7 @@ export default function Heatmap() {
         // Plain fixed-decimals (no separators / "%") so the CSV stays numeric.
         return v !== null && v !== undefined ? v.toFixed(metricDecimals(c.metric)) : "";
       });
-      return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...vals].join(",");
+      return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...(() => { const lc = courseOf(r); return lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })(), ...vals].join(",");
     });
     dl([header, ...lines].join("\n"), `relval_${displayMode}_${reference}${asOfOffset > 0 ? `_asof-${asOfOffset}d` : ""}_${today}.csv`);
   }, [sorted, displayMode, reference, groupBy, trailingDays, viewMode, matrixData, matrixGroupData, matrixGroupRun, asOfOffset]);
@@ -766,6 +777,18 @@ export default function Heatmap() {
       >
         {r.conviction != null ? (r.conviction >= 0 ? "+" : "") + fixedNoNegZero(r.conviction, 2) : "—"}
       </td>
+      {(() => {
+        const lc = courseOf(r);
+        return (<>
+          <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap" data-testid={`heatmap-course-${r.ticker}`}
+            title={lc ? `Live ${lc.bull ? "bullish" : "bearish"} window ${lc.label} (t ${lc.t.toFixed(2)})` : asOfOffset > 0 ? "Blank on an as-of date — Course reads today's live window" : "No live seasonal window with a reading on the side conviction favours"}>
+            {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
+          </td>
+          <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap border-r border-border/40" data-testid={`heatmap-rest-${r.ticker}`}>
+            {lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground/50">—</span>}
+          </td>
+        </>);
+      })()}
       {COLUMNS.map(col => {
         const v = asOfOffset > 0 ? r.effValues[col.key] : r.values[col.metric];
         const bg = getCellBg(r, col);
@@ -818,6 +841,7 @@ export default function Heatmap() {
         Breadth (cheap / rich)
       </td>
       <td className="sticky left-[300px] bg-card z-10 border-r border-border/40" />
+      <td colSpan={2} className="border-r border-border/40" />
       {COLUMNS.map(col => {
         const b = columnBreadth[col.key];
         const cheapPct = b && b.n ? (b.cheap / b.n) * 100 : 0;
@@ -838,7 +862,7 @@ export default function Heatmap() {
   const renderGroupHeader = (label: string, count: number) => (
     <tr key={`header-${label}`} className="bg-card/50 cursor-pointer select-none hover:bg-card/80"
       onClick={() => grpCollapse.toggle(label)} data-testid={`heatmap-grouprow-${label}`}>
-      <td colSpan={4 + COLUMNS.length} className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+      <td colSpan={6 + COLUMNS.length} className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
         <span className="inline-block w-3">{grpCollapse.isCollapsed(label) ? "▸" : "▾"}</span>
         {label} <span className="font-normal ml-1 opacity-60">({count})</span>
       </td>
@@ -1417,6 +1441,22 @@ export default function Heatmap() {
                   data-testid="heatmap-sort-conviction"
                 >
                   <div className="flex items-center justify-end gap-1">Conv<SortIcon colKey="conviction" /><ColumnFilterButton cf={cf} columnKey="conviction" rows={baseRows} /></div>
+                </th>
+                <th
+                  className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap"
+                  onClick={() => toggleSort("course")}
+                  title={"The name's strongest live Seasonal Patterns window on the side conviction favours (Conv ≥ 0 cheap → long → bullish window, Conv < 0 rich → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail." + (asOfOffset > 0 ? " Blank on an as-of date — it reads today's live window." : "")}
+                  data-testid="heatmap-sort-course"
+                >
+                  <div className="flex items-center justify-end gap-1">Course<SortIcon colKey="course" /><ColumnFilterButton cf={cf} columnKey="course" rows={baseRows} /></div>
+                </th>
+                <th
+                  className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap border-r border-border/40"
+                  onClick={() => toggleSort("rest")}
+                  title="Average return over the rest of that window for those past years"
+                  data-testid="heatmap-sort-rest"
+                >
+                  <div className="flex items-center justify-end gap-1">Rest<SortIcon colKey="rest" /><ColumnFilterButton cf={cf} columnKey="rest" rows={baseRows} /></div>
                 </th>
                 {COLUMNS.map(col => (
                   <th
