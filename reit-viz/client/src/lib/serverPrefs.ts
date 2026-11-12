@@ -16,7 +16,7 @@
 // silently degrades to localStorage-only instead of corrupting stores.
 import { API_BASE } from "@/lib/queryClient";
 // Data-derived stores (ranking snapshots …) are kept per data mode on the server too.
-import { modeScopedPrefKey } from "@/lib/dataModeBoot";
+import { modeScopedPrefKey, modeScopedKey, isModeScopedKey, type BootDataMode } from "@/lib/dataModeBoot";
 
 function lsGet(key: string): any {
   try {
@@ -101,6 +101,16 @@ export async function loadServerPref<T>(key: string): Promise<T | null> {
     return local as T;
   }
   return null;
+}
+
+/**
+ * Read a pref as ANOTHER data mode stores it (`key` in Bloomberg, `key@factset` in
+ * FactSet) — server only, no localStorage read/write and no sync bookkeeping, so it
+ * never disturbs this mode's copy. null when the other mode has nothing saved.
+ */
+export async function loadServerPrefInMode<T>(key: string, mode: BootDataMode): Promise<T | null> {
+  const body = await prefRequest(`/${encodeURIComponent(isModeScopedKey(key) ? modeScopedKey(key, mode) : key)}`);
+  return body?.value ?? null;
 }
 
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();

@@ -20,6 +20,7 @@ export const WR_HINTS: HintCatalog = {
   "wr-list-menu": { does: "Open the list manager: create, rename or delete lists." },
   "wr-list-name": { does: "Name for a new list, or the new name for the active one." },
   "wr-list-new": { does: "Create an empty list with this name (or 'List n') and switch to it." },
+  "wr-list-copy-mode": { does: "Copy every non-empty list saved in the other data mode (Bloomberg ↔ FactSet) into this mode as new lists — order, pins, ties, basket and snapshots — and switch to the first one.", note: "Each mode keeps its own lists. The other mode's lists are left untouched; if this mode's active list is empty it is replaced. Names not in this mode's universe drop out when the list reconciles with its basket." },
   "wr-list-rename": { does: "Rename the active list to the typed name." },
   "wr-list-delete": { does: "Delete the active list and switch to the first remaining one.", note: "The last list cannot be deleted." },
 

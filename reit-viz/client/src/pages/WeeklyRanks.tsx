@@ -9,7 +9,7 @@ import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { GripVertical, ChevronUp, ChevronDown, X, Flag, AlertTriangle, Check, Trophy, Download, Save, Swords, ListOrdered, TrendingUp, SkipForward, Undo2, Plus, Pencil, Trash2 } from "lucide-react";
+import { GripVertical, ChevronUp, ChevronDown, X, Flag, AlertTriangle, Check, Trophy, Download, Save, Swords, ListOrdered, TrendingUp, SkipForward, Undo2, Plus, Pencil, Trash2, Copy } from "lucide-react";
 import { getTickers } from "@/lib/dataService";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
@@ -22,7 +22,8 @@ import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useUniverse } from "@/lib/universeContext";
 import { BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useBaskets } from "@/lib/useBaskets";
-import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
+import { loadServerPref, saveServerPref, loadServerPrefInMode } from "@/lib/serverPrefs";
+import { BOOT_DATA_MODE, type BootDataMode } from "@/lib/dataModeBoot";
 import { PagePresets } from "@/components/PagePresets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -210,6 +211,31 @@ export default function WeeklyRanks() {
     setActiveId(nl.id);
     loadListIntoWorking(nl);
     setListName("");
+  };
+  // Copy lists from the other data mode (each mode keeps its own `LISTS_KEY` copy).
+  const otherMode: BootDataMode = BOOT_DATA_MODE === "factset" ? "bloomberg" : "factset";
+  const otherModeLabel = otherMode === "factset" ? "FactSet" : "Bloomberg";
+  const [copyMsg, setCopyMsg] = useState("");
+  const copyFromOtherMode = async () => {
+    setCopyMsg("Loading…");
+    const blob = await loadServerPrefInMode<{ activeId: string; lists: RankList[] }>(LISTS_KEY, otherMode).catch(() => null);
+    const src = (blob?.lists ?? []).filter((l) => l && typeof l.id === "string" && Array.isArray(l.order) && l.order.length > 0);
+    if (!src.length) { setCopyMsg(`No non-empty lists saved in ${otherModeLabel} mode.`); return; }
+    // Active list first so the switch lands on the one you were working on there.
+    src.sort((a, b) => (a.id === blob!.activeId ? -1 : b.id === blob!.activeId ? 1 : 0));
+    const taken = new Set(lists.map((l) => l.name));
+    const copies: RankList[] = src.map((l) => {
+      let name = `${l.name} (from ${otherModeLabel})`;
+      for (let k = 2; taken.has(name); k++) name = `${l.name} (from ${otherModeLabel} ${k})`;
+      taken.add(name);
+      return { ...l, id: newListId(), name, pins: l.pins ?? [], ties: l.ties ?? [], extras: l.extras ?? [], removed: l.removed ?? [], basketId: l.basketId ?? "", compareId: l.compareId ?? "", snapshots: l.snapshots ?? [] };
+    });
+    const active = lists.find((l) => l.id === activeId);
+    const dropActive = !!active && order.length === 0 && (active.snapshots?.length ?? 0) === 0 && snapshots.length === 0;
+    setLists((prev) => [...prev.filter((l) => !(dropActive && l.id === activeId)), ...copies]);
+    setActiveId(copies[0].id);
+    loadListIntoWorking(copies[0]);
+    setCopyMsg(`Copied ${copies.length} list${copies.length > 1 ? "s" : ""} from ${otherModeLabel}.`);
   };
   const renameActive = () => {
     const nm = listName.trim();
@@ -692,7 +718,9 @@ export default function WeeklyRanks() {
                   <Hinted id="wr-list-rename"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 flex-1" onClick={renameActive} data-testid="wr-list-rename"><Pencil className="w-3 h-3" />Rename</Button></Hinted>
                   <Hinted id="wr-list-delete"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 text-destructive" onClick={deleteActive} disabled={lists.length <= 1} data-testid="wr-list-delete"><Trash2 className="w-3 h-3" /></Button></Hinted>
                 </div>
-                <div className="text-[9.5px] text-muted-foreground">Each list keeps its own basket/scope, ranking, and snapshots.</div>
+                <Hinted id="wr-list-copy-mode"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 w-full" onClick={() => void copyFromOtherMode()} data-testid="wr-list-copy-mode"><Copy className="w-3 h-3" />Copy lists from {otherModeLabel}</Button></Hinted>
+                {copyMsg && <div className="text-[9.5px] text-foreground" data-testid="wr-list-copy-msg">{copyMsg}</div>}
+                <div className="text-[9.5px] text-muted-foreground">Each list keeps its own basket/scope, ranking, and snapshots. Bloomberg and FactSet modes keep separate lists.</div>
               </div>
             )}
           </div>
