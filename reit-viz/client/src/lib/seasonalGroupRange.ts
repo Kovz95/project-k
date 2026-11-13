@@ -49,4 +49,23 @@ export function widenRangeBear(bearPct: number, k: number): number {
   return (widenBear(1, 1 + bearPct / 100, k) - 1) * 100;
 }
 
+/** Bull widened by k in log space (returns in %): (1 + bull)^k - 1 when bull > 0. */
+export function widenRangeBull(bullPct: number, k: number): number {
+  if (!Number.isFinite(bullPct) || bullPct <= 0 || !(k > 0) || k === 1) return bullPct;
+  return (Math.pow(1 + bullPct / 100, k) - 1) * 100;
+}
+
+/** The bull widening k that leaves `qHi` (e.g. 0.2) of realised outcomes ABOVE the bull: smallest k in
+ *  [0.5, 4] (step 0.01) with share(realised > bull^k) <= qHi. `pairs` = [realised ratio, bull ratio]. */
+export function fitBullWiden(pairs: [number, number][], qHi: number): number | null {
+  if (pairs.length < 50) return null;
+  const n = pairs.length;
+  for (let k = 0.5; k <= 4.0001; k += 0.01) {
+    let above = 0;
+    for (const [r, br] of pairs) if (r > (br > 1 ? Math.pow(br, k) : br)) above++;
+    if (above / n <= qHi) return Math.round(k * 100) / 100;
+  }
+  return 4;
+}
+
 export { isoAddDays };

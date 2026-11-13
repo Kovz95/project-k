@@ -17,7 +17,7 @@ import type { SeasonalView } from "@/lib/seasonalWindows";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import "@/lib/hints/seasonalGroupCalls";
-import { groupPeriodRange, widenRangeBear, type GroupRange } from "@/lib/seasonalGroupRange";
+import { groupPeriodRange, widenRangeBear, widenRangeBull, type GroupRange } from "@/lib/seasonalGroupRange";
 
 /** Bear widening for the group ranges. Short-period group means from ~10–15 past years give
  *  narrow ranges: the prod walk-forward (684 group-periods, 2026-11-13) had 33.2% below / 39.2%
@@ -25,6 +25,8 @@ import { groupPeriodRange, widenRangeBear, type GroupRange } from "@/lib/seasona
  *  default (wider options than Bull / Bear's ×1.5). */
 const SGC_BEAR_WIDENS = [{ k: 1, label: "Off" }, { k: 1.5, label: "×1.5" }, { k: 2, label: "×2" }, { k: 2.25, label: "×2.25" }] as const;
 const SGC_BEAR_WIDEN_DEFAULT = 2.25;
+/** Bull widening (same options; the raw bull end had 27.6% of outcomes above it on prod). */
+const SGC_BULL_WIDEN_DEFAULT = 1;
 const pcOf = (x: number, n: number) => `${((x / n) * 100).toFixed(1)}%`;
 
 const STREAM_LABEL: Record<SGStream, string> = { ex: "vs rest of scope", rel: "pair windows", abs: "price windows" };
@@ -43,13 +45,13 @@ const pct = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "�
 
 const fpctR = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`;
 /** "bear -3.1% (raw -2.1%) · mid +0.4% · bull +3.0% · 12 yrs" */
-function rangeText(rg: GroupRange | null | undefined, k: number): string {
+function rangeText(rg: GroupRange | null | undefined, k: number, kb = 1): string {
   if (!rg) return "";
-  const wb = widenRangeBear(rg.bear, k);
-  return `bear ${fpctR(wb)}${k !== 1 && wb !== rg.bear ? ` (raw ${fpctR(rg.bear)})` : ""} · mid ${fpctR(rg.mid)} · bull ${fpctR(rg.bull)} · ${rg.n} yrs`;
+  const wb = widenRangeBear(rg.bear, k), wu = widenRangeBull(rg.bull, kb);
+  return `bear ${fpctR(wb)}${k !== 1 && wb !== rg.bear ? ` (raw ${fpctR(rg.bear)})` : ""} · mid ${fpctR(rg.mid)} · bull ${fpctR(wu)}${kb !== 1 && wu !== rg.bull ? ` (raw ${fpctR(rg.bull)})` : ""} · ${rg.n} yrs`;
 }
 
-function Card({ r, levelLabel, open, onToggle, range, k }: { r: SGGroupRow; levelLabel: string; open: boolean; onToggle: () => void; range?: GroupRange | null; k: number }) {
+function Card({ r, levelLabel, open, onToggle, range, k, kb }: { r: SGGroupRow; levelLabel: string; open: boolean; onToggle: () => void; range?: GroupRange | null; k: number; kb: number }) {
   const out = r.direction === "out";
   const lean = r.status === "lean";
   return (
@@ -67,7 +69,7 @@ function Card({ r, levelLabel, open, onToggle, range, k }: { r: SGGroupRow; leve
         {r.stream === "rel" ? ` · vs ${r.counters.length} different names` : ""} · q {Number.isFinite(r.q) ? r.q.toFixed(3) : "—"}
         {r.basketVotes.bull + r.basketVotes.bear > 0 && ` · group basket: ${r.basketVotes.bull} bull / ${r.basketVotes.bear} bear`}
       </div>
-      {range && <div className="text-muted-foreground mt-0.5" data-testid="sgc-card-range" title="The group's equal-weight excess return vs the rest of scope over this period in past years: 20th / median / 80th percentile (bear widened per the Widen bear setting)">Range over the period: {rangeText(range, k)}</div>}
+      {range && <div className="text-muted-foreground mt-0.5" data-testid="sgc-card-range" title="The group's equal-weight excess return vs the rest of scope over this period in past years: 20th / median / 80th percentile (bear widened per the Widen bear setting)">Range over the period: {rangeText(range, k, kb)}</div>}
       {open && (
         <div className="mt-1 border-t border-border/50 pt-1 space-y-0.5" data-testid="sgc-card-detail">
           {r.votes.slice(0, 40).map((v, i) => (
@@ -131,8 +133,9 @@ function ValidateBlock({ v }: { v: SGValidateResult }) {
       {v.range && v.range.raw.n > 0 && (
         <div className="text-muted-foreground mt-1" data-testid="sgc-validate-range">
           Ranges (20 / 80, from earlier years with the same span) vs what the group did, {v.range.raw.n} group-periods (every listed group, non-overlapping): raw {pcOf(v.range.raw.below, v.range.raw.n)} below · {pcOf(v.range.raw.inside, v.range.raw.n)} inside · {pcOf(v.range.raw.above, v.range.raw.n)} above (target 20 / 60 / 20)
-          {v.range.k !== 1 && <> · widened ×{v.range.k}: {pcOf(v.range.widened.below, v.range.widened.n)} below · {pcOf(v.range.widened.inside, v.range.widened.n)} inside</>}
+          {(v.range.k !== 1 || (v.range.kBull ?? 1) !== 1) && <> · widened (bear ×{v.range.k}, bull ×{v.range.kBull ?? 1}): {pcOf(v.range.widened.below, v.range.widened.n)} below · {pcOf(v.range.widened.inside, v.range.widened.n)} inside · {pcOf(v.range.widened.above, v.range.widened.n)} above</>}
           {v.range.fitted != null && <> · fitted bear widening <b className="text-foreground">×{v.range.fitted.toFixed(2)}</b></>}
+          {v.range.fittedBull != null && <> · fitted bull widening <b className="text-foreground" data-testid="sgc-validate-fitted-bull">×{v.range.fittedBull.toFixed(2)}</b></>}
         </div>
       )}
       {v.examples.length > 0 && <div className="text-muted-foreground mt-1">Recent calls: {v.examples.slice(-6).map((e) => `${e.date} ${e.group} ${e.direction === "out" ? "▲" : "▼"} ${e.excess >= 0 ? "+" : ""}${e.excess.toFixed(1)}%`).join(" · ")}</div>}
@@ -166,6 +169,7 @@ function WithinBlock({ groups, title, testId }: { groups: SGWithinGroup[]; title
 export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts, exBars, scan, view, inRows, onPairsFromScope, pairCount = 0, pairLegs, pairsBusy = false, pairProgress = null }: SeasonalGroupCallsProps) {
   const [showIn, setShowIn] = useState(true);
   const [bearWiden, setBearWiden] = useState<number>(SGC_BEAR_WIDEN_DEFAULT);
+  const [bullWiden, setBullWiden] = useState<number>(SGC_BULL_WIDEN_DEFAULT);
   const [val, setVal] = useState<SGValidateResult | null>(null);
   const [valBusy, setValBusy] = useState<[number, number] | null>(null);
   const [valErr, setValErr] = useState("");
@@ -200,7 +204,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
   function startValidate() {
     if (!exBars || !scan || !view) return;
     setValErr(""); setValBusy([0, 1]);
-    const job = runGroupValidationJob({ bars: exBars, metas, scope, levels: [...tax.keys].reverse(), scan, view, lookahead, bearWiden }, (d, t) => setValBusy([d, t]));
+    const job = runGroupValidationJob({ bars: exBars, metas, scope, levels: [...tax.keys].reverse(), scan, view, lookahead, bearWiden, bullWiden }, (d, t) => setValBusy([d, t]));
     setValCancel(() => job.cancel);
     job.promise.then((r) => setVal(r)).catch((e) => setValErr(String(e?.message ?? e))).finally(() => { setValBusy(null); setValCancel(null); });
   }
@@ -272,8 +276,8 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-1.5">
-            <div className="space-y-1.5">{outs.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} range={rangeOf(r)} k={bearWiden} />; })}</div>
-            <div className="space-y-1.5">{unders.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} range={rangeOf(r)} k={bearWiden} />; })}</div>
+            <div className="space-y-1.5">{outs.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} range={rangeOf(r)} k={bearWiden} kb={bullWiden} />; })}</div>
+            <div className="space-y-1.5">{unders.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} range={rangeOf(r)} k={bearWiden} kb={bullWiden} />; })}</div>
           </div>
         )}
       </div>
@@ -294,6 +298,11 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
         <div className="flex border border-border rounded">
           {SGC_BEAR_WIDENS.map((o) => <Hinted key={o.k} id="sgc-bear-widen"><button onClick={() => setBearWiden(o.k)} data-testid={`sgc-bear-widen-${o.k}`} data-active={bearWiden === o.k ? "true" : undefined}
             className={`px-1.5 py-0.5 ${bearWiden === o.k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{o.label}</button></Hinted>)}
+        </div>
+        <span className="text-muted-foreground">Widen bull:</span>
+        <div className="flex border border-border rounded">
+          {SGC_BEAR_WIDENS.map((o) => <Hinted key={o.k} id="sgc-bull-widen"><button onClick={() => setBullWiden(o.k)} data-testid={`sgc-bull-widen-${o.k}`} data-active={bullWiden === o.k ? "true" : undefined}
+            className={`px-1.5 py-0.5 ${bullWiden === o.k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{o.label}</button></Hinted>)}
         </div>
         <Hinted id="sgc-ex"><button onClick={() => onExEnabled(!exEnabled)} data-testid="sgc-ex"
           className={`px-1.5 py-0.5 border rounded ${exEnabled ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>vs-scope windows {exEnabled ? "on" : "off"}</button></Hinted>
@@ -360,7 +369,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
                     <td className="px-1.5 text-right">{r.names.length}/{r.members}</td>
                     <td className="px-1.5 text-right">{r.stream === "rel" ? r.counters.length : "—"}</td>
                     <td className="px-1.5 whitespace-nowrap">{periodText(r.period)}</td>
-                    <td className="px-1.5 whitespace-nowrap">{rangeText(rangeOf(r), bearWiden) || "—"}</td>
+                    <td className="px-1.5 whitespace-nowrap">{rangeText(rangeOf(r), bearWiden, bullWiden) || "—"}</td>
                     <td className="px-1.5 text-right">{r.p.toFixed(3)}</td>
                     <td className="px-1.5 text-right">{Number.isFinite(r.q) ? r.q.toFixed(3) : "—"}</td>
                     <td className="px-1.5">{r.thinWhy ?? ""}</td>

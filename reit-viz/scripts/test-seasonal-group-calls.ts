@@ -3,7 +3,7 @@
 import { windowVotes, groupCalls, bhAdjust, overlapPeriod, spreadLegs, withinGroupLeaders, type SGWindowIn, type SGMeta } from "../client/src/lib/seasonalGroupCalls";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
 import { runGroupValidation } from "../client/src/lib/seasonalGroupValidate";
-import { groupPeriodRange, widenRangeBear } from "../client/src/lib/seasonalGroupRange";
+import { groupPeriodRange, widenRangeBear, widenRangeBull, fitBullWiden } from "../client/src/lib/seasonalGroupRange";
 import { SEASONAL_SCAN_DEFAULTS } from "../shared/seasonalScan";
 
 let failures = 0;
@@ -216,6 +216,18 @@ console.log("12. group ranges + bear widening");
   check(!!pit && pit.n === 8, `point-in-time: only spans that ended before 2015-06 (n ${pit?.n}, expect Mar 2008–2015 = 8)`);
   check(near(widenRangeBear(-10, 1.5), (Math.pow(0.9, 1.5) - 1) * 100) && near(widenRangeBear(5, 1.5), 5), "range bear widening in log space; positive bear untouched");
   check(groupPeriodRange(bars, ["A", "B"], "2024-03-01", "2024-03-31", "2010-01-01") === null, "fewer than 5 years → null");
+}
+
+console.log("13. bull widening");
+{
+  check(near(widenRangeBull(10, 1.5), (Math.pow(1.1, 1.5) - 1) * 100) && near(widenRangeBull(-5, 1.5), -5) && near(widenRangeBull(10, 1), 10), "bull widening in log space; negative bull / k = 1 untouched");
+  let a = 9; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+  const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+  // Outcomes log-normal σ 0.2; the bull sits at exp(+0.1) (too tight for q80 = exp(+0.168)).
+  const pairs: [number, number][] = Array.from({ length: 4000 }, () => [Math.exp(0.2 * nrm()), Math.exp(0.1)]);
+  const k = fitBullWiden(pairs, 0.2)!;
+  const above = pairs.filter(([r, br]) => r > Math.pow(br, k)).length / pairs.length;
+  check(Math.abs(k - 1.68) < 0.1 && Math.abs(above - 0.2) < 0.02, `fitted bull k ${k} ≈ 1.68 → ${(above * 100).toFixed(1)}% above`);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

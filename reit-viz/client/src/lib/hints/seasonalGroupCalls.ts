@@ -41,6 +41,10 @@ export const SEASONAL_GROUP_HINTS: HintCatalog = {
     does: "Widen the bear end of each call's range (the group's excess return over the period, 20th / median / 80th percentile of past years) in log space: ×1.5 / ×2 / ×2.25.",
     read: "Fitted on prod 2026-11-13 (684 group-periods): the raw range had 33.2% of outcomes below it, 39.2% inside, 27.6% above; ×2.27 would have put 20% below, so ×2.25 is the default. The bull end is also too narrow (27.6% above vs 20%). Validate re-fits for your settings. Ranges need the vs-scope windows on.",
   },
+  "sgc-bull-widen": {
+    does: "Widen the bull end of each call's range in log space: (1 + bull)^k - 1 when the bull is above zero (x1.5 / x2 / x2.25).",
+    read: "The raw bull end had 27.6% of outcomes above it on prod (target 20%). Validate reports the fitted bull widening that would have left 20% above.",
+  },
   "sgc-export": { does: "Download every group row (all levels, sections and window types) with its votes, p and q." },
 };
 
