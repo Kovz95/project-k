@@ -23,6 +23,8 @@ import { compositeChartSymbol } from "./SeasonalSections";
 import { PathPanel } from "./PathPanel";
 import { loadLegCloses, mapPool } from "@/lib/pairLegSeries";
 import { buildTimeline } from "@/lib/macroRegimesClient";
+import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
+import { regimeScores, stateAt } from "@/lib/perfGroupScores";
 import {
   DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
   labelDates, episodePaths, specLabel, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL, type RankValidateResult,
@@ -72,6 +74,8 @@ interface Props {
   basketIdByName?: ReadonlyMap<string, string>;
   cfg: RegimeCfg;
   setCfg: (p: Partial<RegimeCfg>) => void;
+  /** Group calls (docs/perf-group-calls-plan.md P5): scope names' vs-rest-of-scope bars from the page. */
+  groupCalls?: { bars: Record<string, { date: string; close: number }[]> | null; scope: string[]; busy: boolean; busyText?: string } | null;
 }
 
 const STATE_COLORS = ["#f59e0b", "#38bdf8", "#71717a"];
@@ -161,7 +165,7 @@ function useKnown(spec: RegimeSpec | null) {
 /** The resolved spec's metadata with the page's current parameters. */
 const withMeta = (spec: RegimeSpec, resolved: RegimeSpec | undefined): RegimeSpec => (spec.driver === "CUSTOM" && resolved?.custom ? { ...spec, custom: resolved.custom } : spec);
 
-export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }: Props) {
+export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, groupCalls }: Props) {
   const spec = useMemo(() => normalizeSpec(cfg.spec), [cfg.spec]);
   const spec2 = useMemo(() => (cfg.spec2 ? normalizeSpec(cfg.spec2) : null), [cfg.spec2]);
   const cross = !!spec2;
@@ -174,6 +178,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
   const dSpec = useMemo(() => JSON.parse(dSpecKey) as RegimeSpec, [dSpecKey]);
   const dSpec2 = useMemo(() => (dSpec2Key ? (JSON.parse(dSpec2Key) as RegimeSpec) : null), [dSpec2Key]);
   const end = useMemo(today, []);
+  // Group calls: today's state (the timeline is point-in-time — each day's state uses released data only).
   const rel = cfg.basis === "rel";
 
   const catalogQ = useQuery({
@@ -195,6 +200,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
   const tl1 = useMemo(() => (k1.data ? regimeTimeline(k1.data.known, rSpec, end) : null), [k1.data, rSpec, end]);
   const tl2 = useMemo(() => (rSpec2 && k2.data ? regimeTimeline(k2.data.known, rSpec2, end) : null), [k2.data, rSpec2, end]);
   const tl = useMemo<Timeline | null>(() => (k1.data && (!dSpec2 || k2.data) ? buildTimeline(k1.data.known, rSpec, end, k2.data?.known ?? null, rSpec2) : null), [k1.data, k2.data, rSpec, rSpec2, dSpec2, end]);
+  const gcState = useMemo(() => (tl ? stateAt({ start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, end) : -1), [tl, end]);
+  const gcScores = useMemo(() => (groupCalls?.bars && tl && gcState >= 0 ? regimeScores(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, gcState) : null), [groupCalls?.bars, tl, gcState]);
   const summary = useMemo(() => (tl ? timelineSummary(tl) : null), [tl]);
   const names: string[] = tl?.names ?? serverQ.data?.names ?? driverOf(spec).dirNames;
 
@@ -397,6 +404,19 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg }
 
   return (
     <div data-testid="regimes-view" className="text-xs">
+      {groupCalls && (
+        <PerfGroupCalls
+          title={tl && gcState >= 0 ? `in the current regime: ${tl.names[gcState] ?? gcState}` : "— no current regime reading"}
+          scores={gcScores}
+          busy={groupCalls.busy || !tl}
+          busyText={groupCalls.busy ? groupCalls.busyText : "Building the regime timeline…"}
+          scope={groupCalls.scope}
+          fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`}
+          scoreNote={`Score = each name's annualised excess return vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ 126 days in the state.`}
+          validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid } } : null}
+          outcomeLabel="the group's excess return over the next month"
+        />
+      )}
       {/* Presets */}
       <div className="flex items-center gap-1 flex-wrap px-3 py-1.5 border-b border-border bg-card">
         <span className="font-semibold mr-1">Regimes</span>

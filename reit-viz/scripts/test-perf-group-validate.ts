@@ -1,6 +1,6 @@
 // Golden tests for lib/perfGroupScores (docs/perf-group-calls-plan.md P1+).
 // Run: npx tsx scripts/test-perf-group-validate.ts
-import { validateMonthly, monthlyScores, monthTable, monthScore, seasonalRankScores, validateSeasonalRank, momentumScores, validateMomentum, eventScores, validateEvents } from "../client/src/lib/perfGroupScores";
+import { validateMonthly, monthlyScores, monthTable, monthScore, seasonalRankScores, validateSeasonalRank, momentumScores, validateMomentum, eventScores, validateEvents, regimeScores, validateRegimes } from "../client/src/lib/perfGroupScores";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
 import type { GSMeta } from "../client/src/lib/groupScoreCalls";
 
@@ -131,6 +131,37 @@ console.log("6. Event Returns: planted post-event reaction validates (macro + co
   console.log(`     company: ${rc.checks} checks; calls real ${JSON.stringify(rc.byStatus.call.real)} · non-event ${JSON.stringify(rc.byStatus.call.p1)}`);
   check((rc.byStatus.call.real.t ?? 0) > 2, "company: real calls significant");
   const nz = validateEvents({ bars: Object.fromEntries(excessVsOthersBars(evWorld(10, false, () => macroDates))), eventsBy: macroEv, macro: true, windowBars: 1, metas, scope, levels: ["subindustry"], permutations: 150 });
+  console.log(`     noise calls ${JSON.stringify(nz.byStatus.call.real)}`);
+  check(nz.byStatus.call.real.t == null || Math.abs(nz.byStatus.call.real.t) < 2, "noise: no significant edge");
+}
+
+console.log("7. Regimes: a state-dependent group validates and beats the 'other state' placebo; noise doesn't");
+{
+  // Two states alternating every ~120 calendar days from 2008-01-01.
+  const start = "2008-01-01";
+  const nDays = Math.round((Date.parse("2025-12-31") - Date.parse(start)) / 86400000) + 1;
+  const state = new Int8Array(nDays);
+  for (let i = 0; i < nDays; i++) state[i] = Math.floor(i / 120) % 2;
+  const tl = { start, state, names: ["Falling", "Rising", ""], valid: [0, 1] };
+  const stOf = (d: string) => state[Math.round((Date.parse(d) - Date.parse(start)) / 86400000)];
+  const regWorld = (seed: number, plant: boolean) => {
+    let a = seed; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+    const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+    return new Map(metas.map((m) => {
+      let v = 100;
+      const st = plant && m.subindustry === "Storage";
+      // State known at the PRIOR close drives the day's return.
+      return [m.ticker, days.map((d, i) => ({ time: d, value: (v *= 1 + 0.008 * nrm() + (st && i > 0 && stOf(days[i - 1]) === 1 ? 0.002 : st && i > 0 ? -0.002 : 0)) }))] as [string, { time: string; value: number }[]];
+    }));
+  };
+  const bars = Object.fromEntries(excessVsOthersBars(regWorld(11, true)));
+  const s1 = regimeScores(bars, tl, 1), s0 = regimeScores(bars, tl, 0);
+  check(s1.get("STO0")! > 20 && s0.get("STO0")! < -20, `Storage annualised excess: Rising ${s1.get("STO0")!.toFixed(0)}% / Falling ${s0.get("STO0")!.toFixed(0)}%`);
+  const r = validateRegimes({ bars, tl, metas, scope, levels: ["subindustry"], permutations: 150 });
+  const c = r.byStatus.call;
+  console.log(`     ${r.checks} checks; calls real ${JSON.stringify(c.real)} · other state ${JSON.stringify(c.p1)} · random ${JSON.stringify(c.p2)}`);
+  check((c.real.t ?? 0) > 2 && c.real.mean > (c.p1.mean || 0) && c.real.mean > (c.p2.mean || 0), "regime-dependent group: real calls significant and beat both placebos");
+  const nz = validateRegimes({ bars: Object.fromEntries(excessVsOthersBars(regWorld(12, false))), tl, metas, scope, levels: ["subindustry"], permutations: 150 });
   console.log(`     noise calls ${JSON.stringify(nz.byStatus.call.real)}`);
   check(nz.byStatus.call.real.t == null || Math.abs(nz.byStatus.call.real.t) < 2, "noise: no significant edge");
 }

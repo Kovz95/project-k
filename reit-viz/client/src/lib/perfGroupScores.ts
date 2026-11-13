@@ -429,3 +429,128 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
     examples: examples.slice(-12),
   };
 }
+
+// ── P5: Regimes ──────────────────────────────────────────────────────────────
+
+/** The regime timeline as passed to the worker: state per calendar day from `start` (−1 = no reading). */
+export interface RegimeTL { start: string; state: ArrayLike<number>; names: string[]; valid: number[] }
+const dayMs = (iso: string) => Date.parse(iso + "T00:00:00Z");
+export function stateAt(tl: RegimeTL, iso: string): number {
+  const i = Math.round((dayMs(iso) - dayMs(tl.start)) / 86400000);
+  return i >= 0 && i < tl.state.length ? tl.state[i] : -1;
+}
+
+/** Annualised mean daily EXCESS return (%) on days whose state (known at the prior close) is
+ *  `state`, using days before `before` only; null with fewer than `minDays` such days. */
+function stateMean(b: Bars, tl: RegimeTL, state: number, before: string | undefined, minDays: number): number | null {
+  let s = 0, n = 0;
+  for (let i = 1; i < b.length; i++) {
+    if (before && b[i].date >= before) break;
+    if (stateAt(tl, b[i - 1].date) !== state) continue;
+    const a = b[i - 1].close, c = b[i].close;
+    if (a > 0 && c > 0) { s += c / a - 1; n++; }
+  }
+  return n >= minDays ? (s / n) * 252 * 100 : null;
+}
+
+export function regimeScores(barsBy: Record<string, Bars>, tl: RegimeTL, state: number, before?: string, minDays = 126): Map<string, number> {
+  const out = new Map<string, number>();
+  if (state < 0) return out;
+  for (const [t, b] of Object.entries(barsBy)) { const v = stateMean(b, tl, state, before, minDays); if (v !== null && Number.isFinite(v)) out.set(t, v); }
+  return out;
+}
+
+export interface RegimeValidateInput { bars: Record<string, Bars>; tl: RegimeTL; metas: GSMeta[]; scope: string[]; levels: string[]; horizonBars?: number; minDays?: number; permutations?: number }
+
+/**
+ * Regimes: every `horizonBars` (non-overlapping), read the state known that day, score each name
+ * on its excess return in that state over EARLIER days only, make the calls, and score each on the
+ * group's excess return over the next `horizonBars`. Placebos: (1) the same procedure with the
+ * scores of a DIFFERENT state (is it the regime, or just the group?); (2) a random same-size group.
+ */
+export function validateRegimes(p: RegimeValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
+  const H = p.horizonBars ?? 21, minDays = p.minDays ?? 126;
+  const names = p.scope.filter((t) => p.bars[t]?.length);
+  const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
+  let seed = 1618; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const ref = names.reduce((best, t) => (p.bars[t].length > (p.bars[best]?.length ?? 0) ? t : best), names[0]);
+  const cal = ref ? p.bars[ref].map((x) => x.date) : [];
+  const checks: string[] = [];
+  for (let i = 756; i + H < cal.length; i += H) checks.push(cal[i]);
+  const fwd = (t: string, iso: string) => { const b = p.bars[t]; const i = idxAtOrBefore(b, iso); return i < 0 ? null : chg(b, i, i + H); };
+  const groupFwd = (members: string[], iso: string) => {
+    const xs = members.map((t) => fwd(t, iso)).filter((x): x is number => x !== null && Number.isFinite(x));
+    return xs.length >= Math.max(2, Math.ceil(members.length / 2)) ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  };
+  const buckets = { call: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() }, lean: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() } };
+  const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
+  const examples: PGValidateResult["examples"] = [];
+  const usedAt: string[] = [];
+  // Per name and state: running sums of daily excess returns / day counts (O(1) per check).
+  const nS = Math.max(...p.tl.valid, 0) + 1;
+  const pre = new Map(names.map((t) => {
+    const b = p.bars[t];
+    const sum = Array.from({ length: nS }, () => new Float64Array(b.length + 1));
+    const cnt = Array.from({ length: nS }, () => new Int32Array(b.length + 1));
+    for (let i = 1; i <= b.length; i++) {
+      for (let k = 0; k < nS; k++) { sum[k][i] = sum[k][i - 1]; cnt[k][i] = cnt[k][i - 1]; }
+      if (i >= 2) {
+        const st = stateAt(p.tl, b[i - 2].date), a = b[i - 2].close, c = b[i - 1].close;
+        if (st >= 0 && st < nS && a > 0 && c > 0) { sum[st][i] += c / a - 1; cnt[st][i]++; }
+      }
+    }
+    return [t, { sum, cnt }];
+  }));
+  const scoresBefore = (state: number, iso: string) => {
+    const out = new Map<string, number>();
+    for (const t of names) {
+      const b = p.bars[t], pr = pre.get(t)!;
+      let lo = 0, hi = b.length; while (lo < hi) { const m = (lo + hi) >> 1; if (b[m].date < iso) lo = m + 1; else hi = m; }
+      const n = pr.cnt[state]?.[lo] ?? 0;
+      if (n >= minDays) out.set(t, (pr.sum[state][lo] / n) * 252 * 100);
+    }
+    return out;
+  };
+  let done = 0;
+  for (const iso of checks) {
+    const st = stateAt(p.tl, iso);
+    const others = p.tl.valid.filter((v) => v !== st);
+    if (st < 0 || !others.length) { onProgress?.(++done, checks.length); continue; }
+    const wrong = others[Math.floor(rand() * others.length)];
+    const sub: Record<string, Bars> = {};
+    for (const t of names) sub[t] = p.bars[t];
+    let any = false;
+    for (const [state, which] of [[st, "real"], [wrong, "p1"]] as const) {
+      const sc = scoresBefore(state, iso);
+      if (sc.size < 6) continue;
+      any = true;
+      const rows = groupScoreCalls(sc, p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
+      for (const r of rows) {
+        const members = names.filter((t) => metaBy.get(t)?.[r.level] === r.group);
+        const sign = r.direction === "out" ? 1 : -1;
+        const o = groupFwd(members, iso);
+        if (o === null) continue;
+        const b = buckets[r.status as "call" | "lean"];
+        push(b[which], iso, sign * o);
+        if (which === "real") {
+          const pool = names.slice();
+          for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+          const rg = groupFwd(pool.slice(0, members.length), iso);
+          if (rg !== null) push(b.p2, iso, sign * rg);
+          if (r.status === "call") examples.push({ date: iso, level: r.level, group: `${r.group} (${p.tl.names[st] ?? st})`, direction: r.direction, outcome: sign * o });
+        }
+      }
+    }
+    if (any) usedAt.push(iso);
+    onProgress?.(++done, checks.length);
+  }
+  return {
+    view: "regimes", checks: usedAt.length, first: usedAt[0] ?? "", last: usedAt[usedAt.length - 1] ?? "",
+    placebos: ["Scores from a different regime state", "Random group, same dates"],
+    byStatus: {
+      call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
+      lean: { real: outcomeStat(buckets.lean.real), p1: outcomeStat(buckets.lean.p1), p2: outcomeStat(buckets.lean.p2) },
+    },
+    examples: examples.slice(-12),
+  };
+}

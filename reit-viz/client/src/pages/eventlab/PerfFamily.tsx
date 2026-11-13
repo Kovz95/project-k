@@ -1400,7 +1400,7 @@ export default function PerfFamily() {
   const sgcScope = useMemo(() => tickerRows.filter((r: any) => !r.priceOnly && !r.isBasket && !r.isPair).map((r: any) => String(r.ticker)).slice(0, 200), [tickerRows]);
   // Scope closes + each name ÷ the equal-weight rest of scope, loaded ONCE for every view that
   // needs group calls (Seasonal Patterns vs-scope windows, Monthly, …). Query cache only.
-  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank" || viewMode === "periods" || viewMode === "seasonality" || viewMode === "events");
+  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank" || viewMode === "periods" || viewMode === "seasonality" || viewMode === "events" || viewMode === "regimes");
   const { data: scopeBars, isFetching: scopeBarsLoading } = useQuery({
     queryKey: ["/perf-scope-bars", sgcScope.join("|")],
     enabled: needScopeBars,
@@ -2093,7 +2093,8 @@ export default function PerfFamily() {
               : "Loading..."}
           </div>
         ) : viewMode === "regimes" ? (
-          <RegimesSection rows={regimeRows} composites={regimeComposites} basketIdByName={basketIdByName} cfg={regimeCfg} setCfg={patchRegime} />
+          <RegimesSection rows={regimeRows} composites={regimeComposites} basketIdByName={basketIdByName} cfg={regimeCfg} setCfg={patchRegime}
+            groupCalls={group.source !== "global" ? { bars: exBarsObj, scope: sgcScope, busy: scopeBarsLoading, busyText: `Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…` } : null} />
         ) : viewMode === "seasonal-rank" ? (
           <>
           {group.source !== "global" && (
