@@ -38,7 +38,8 @@ import { excessVsOthersBars } from "@/lib/excessBars";
 import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
 import { Hinted } from "@/components/Hinted";
-import { monthlyScores } from "@/lib/perfGroupScores";
+import { monthlyScores, seasonalRankScores } from "@/lib/perfGroupScores";
+import { srHorizon } from "@shared/seasonalRank";
 import "@/lib/hints/perfGroupCalls";
 
 const PGC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -1397,7 +1398,7 @@ export default function PerfFamily() {
   const sgcScope = useMemo(() => tickerRows.filter((r: any) => !r.priceOnly && !r.isBasket && !r.isPair).map((r: any) => String(r.ticker)).slice(0, 200), [tickerRows]);
   // Scope closes + each name ÷ the equal-weight rest of scope, loaded ONCE for every view that
   // needs group calls (Seasonal Patterns vs-scope windows, Monthly, …). Query cache only.
-  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly");
+  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank");
   const { data: scopeBars, isFetching: scopeBarsLoading } = useQuery({
     queryKey: ["/perf-scope-bars", sgcScope.join("|")],
     enabled: needScopeBars,
@@ -1415,6 +1416,9 @@ export default function PerfFamily() {
   const exBarsObj = useMemo(() => (scopeBars ? Object.fromEntries(scopeBars.ex) as Record<string, BasketBar[]> : null), [scopeBars]);
   const [pgcMonthOffset, setPgcMonthOffset] = useState<0 | 1>(0);
   const pgcMonth = ((new Date().getMonth() + pgcMonthOffset) % 12) + 1;
+  // Seasonal Rank group calls (P2): the view's own point-in-time seasonal score, on excess bars.
+  const srOpts = useMemo(() => ({ horizonDays: srHorizon(seasonalRank.horizon).days, minYears: seasonalRank.minYears, lookback: seasonalRank.lookback, shrinkK: seasonalRank.shrinkK }), [seasonalRank.horizon, seasonalRank.minYears, seasonalRank.lookback, seasonalRank.shrinkK]);
+  const srGroupScores = useMemo(() => (viewMode === "seasonal-rank" && exBarsObj ? seasonalRankScores(exBarsObj, new Date().toISOString().slice(0, 10), srOpts) : null), [viewMode, exBarsObj, srOpts]);
   const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth) : null), [viewMode, exBarsObj, pgcMonth]);
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
     queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars],
@@ -2068,8 +2072,23 @@ export default function PerfFamily() {
         ) : viewMode === "regimes" ? (
           <RegimesSection rows={regimeRows} composites={regimeComposites} basketIdByName={basketIdByName} cfg={regimeCfg} setCfg={patchRegime} />
         ) : viewMode === "seasonal-rank" ? (
+          <>
+          {group.source !== "global" && (
+            <PerfGroupCalls
+              title={`for the next ${seasonalRank.horizon}`}
+              scores={srGroupScores}
+              busy={scopeBarsLoading}
+              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              scope={sgcScope}
+              fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}`}
+              scoreNote={`Score = each name's point-in-time seasonal score (shrunk t of its excess return vs the equal-weight rest of the scope over the next ${seasonalRank.horizon}, prior years only; this view's min years / lookback / shrink settings).`}
+              validateMsg={exBarsObj ? { view: "seasonal-rank", bars: exBarsObj, ...srOpts } : null}
+              outcomeLabel={`the group's mean excess return over the next ${seasonalRank.horizon}`}
+            />
+          )}
           <SeasonalRankSection scanOpts={seasonalScan} rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank}
             pairRows={rankPairRows} pairBars={pairRowData?.barsByName} pairCount={pairDefs.length} pairsBusy={pairsComputing} />
+          </>
         ) : viewMode === "seasonal-patterns" ? (
           <>
             {/* Sections: Scan settings → Upcoming → Top Bullish → Top Bearish.

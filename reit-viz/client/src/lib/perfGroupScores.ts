@@ -5,6 +5,8 @@
 // lib/excessBars), so every score is already relative: a market-wide month is never a call.
 import { barsPricing } from "@shared/seasonalCourse";
 import { groupScoreCalls, type GSMeta, type GSStatus } from "./groupScoreCalls";
+import { buildReturnTable, forecastAt, calendarPlacebo, yearAxis, doyIndex } from "@shared/seasonalRank";
+import { isoAddDays } from "@shared/seasonalScan";
 
 export type Bars = { date: string; close: number }[];
 
@@ -139,3 +141,92 @@ export function validateMonthly(p: MonthlyValidateInput, onProgress?: (d: number
 }
 
 export type { GSStatus };
+
+// ── P2: Seasonal Rank ────────────────────────────────────────────────────────
+
+export interface SRScoreOpts { horizonDays: number; minYears: number; lookback: number; shrinkK: number }
+
+/** Every name's point-in-time seasonal score (shrunk t of its EXCESS return over the next
+ *  horizon, prior years only — shared/seasonalRank forecastAt) as of `iso`. */
+export function seasonalRankScores(barsBy: Record<string, Bars>, iso: string, o: SRScoreOpts): Map<string, number> {
+  const list = Object.entries(barsBy);
+  const axis = yearAxis(list.map(([, b]) => b));
+  const out = new Map<string, number>();
+  for (const [t, b] of list) {
+    const st = forecastAt(buildReturnTable(b, o.horizonDays, axis), iso, o);
+    if (st.score != null && Number.isFinite(st.score)) out.set(t, st.score);
+  }
+  return out;
+}
+
+export interface SRValidateInput extends SRScoreOpts { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number }
+
+/**
+ * Seasonal Rank: on the 1st and 15th of every month, score every name from prior years only,
+ * make the calls, and score each on the group's mean excess return over the next horizon
+ * (the same span table — the realised year). Placebos: (1) the same procedure on
+ * calendar-rotated tables (shared/seasonalRank calendarPlacebo — breaks MM-DD alignment, the only
+ * thing seasonality is); (2) a random same-size group.
+ */
+export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
+  const names = p.scope.filter((t) => p.bars[t]?.length);
+  const axis = yearAxis(names.map((t) => p.bars[t]));
+  const tables = new Map(names.map((t) => [t, buildReturnTable(p.bars[t], p.horizonDays, axis)]));
+  const placebo = new Map(names.map((t, i) => [t, calendarPlacebo(tables.get(t)!, 97 + i)]));
+  const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
+  let seed = 777; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const lastDate = names.reduce((m, t) => { const b = p.bars[t]; const d = b[b.length - 1].date; return d > m ? d : m; }, "");
+  const checks: string[] = [];
+  for (let y = axis.firstYear + p.minYears + 1; y <= axis.lastYear; y++) for (let m = 1; m <= 12; m++) for (const d of [1, 15]) {
+    const iso = `${y}-${MM(m)}-${String(d).padStart(2, "0")}`;
+    if (isoAddDays(iso, p.horizonDays + 7) < lastDate) checks.push(iso);
+  }
+  const outcomeOf = (t: string, iso: string) => {
+    const tb = tables.get(t)!; const yi = +iso.slice(0, 4) - tb.firstYear;
+    const v = yi >= 0 && yi < tb.Y ? tb.R[doyIndex(iso) * tb.Y + yi] : NaN;
+    return Number.isFinite(v) ? v : null;
+  };
+  const groupOutcome = (members: string[], iso: string) => {
+    const xs = members.map((t) => outcomeOf(t, iso)).filter((x): x is number => x !== null);
+    return xs.length >= Math.max(2, Math.ceil(members.length / 2)) ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  };
+  const scoresAt = (src: Map<string, any>, iso: string) => {
+    const sc = new Map<string, number>();
+    for (const t of names) { const st = forecastAt(src.get(t), iso, p); if (st.score != null && Number.isFinite(st.score)) sc.set(t, st.score); }
+    return sc;
+  };
+  const buckets = { call: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() }, lean: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() } };
+  const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
+  const examples: PGValidateResult["examples"] = [];
+  let done = 0;
+  for (const iso of checks) {
+    for (const [src, which] of [[tables, "real"], [placebo, "p1"]] as const) {
+      const rows = groupScoreCalls(scoresAt(src, iso), p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
+      for (const r of rows) {
+        const members = names.filter((t) => metaBy.get(t)?.[r.level] === r.group);
+        const sign = r.direction === "out" ? 1 : -1;
+        const o = groupOutcome(members, iso);
+        if (o === null) continue;
+        const b = buckets[r.status as "call" | "lean"];
+        push(b[which], iso, sign * o);
+        if (which === "real") {
+          const pool = names.slice();
+          for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+          const rg = groupOutcome(pool.slice(0, members.length), iso);
+          if (rg !== null) push(b.p2, iso, sign * rg);
+          if (r.status === "call") examples.push({ date: iso, level: r.level, group: r.group, direction: r.direction, outcome: sign * o });
+        }
+      }
+    }
+    onProgress?.(++done, checks.length);
+  }
+  return {
+    view: "seasonal-rank", checks: checks.length, first: checks[0] ?? "", last: checks[checks.length - 1] ?? "",
+    placebos: ["Calendar-rotated history", "Random group, same dates"],
+    byStatus: {
+      call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
+      lean: { real: outcomeStat(buckets.lean.real), p1: outcomeStat(buckets.lean.p1), p2: outcomeStat(buckets.lean.p2) },
+    },
+    examples: examples.slice(-12),
+  };
+}

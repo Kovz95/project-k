@@ -1,6 +1,6 @@
 // Golden tests for lib/perfGroupScores (docs/perf-group-calls-plan.md P1+).
 // Run: npx tsx scripts/test-perf-group-validate.ts
-import { validateMonthly, monthlyScores, monthTable, monthScore } from "../client/src/lib/perfGroupScores";
+import { validateMonthly, monthlyScores, monthTable, monthScore, seasonalRankScores, validateSeasonalRank } from "../client/src/lib/perfGroupScores";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
 import type { GSMeta } from "../client/src/lib/groupScoreCalls";
 
@@ -50,6 +50,30 @@ console.log("3. walk-forward on random walks ≈ coin flips");
   check(n === 0 || Math.abs(hit - 50) < 15, `noise: calls + leans hit ${Number.isFinite(hit) ? hit.toFixed(0) : "—"}% (n ${n})`);
   check(r.byStatus.call.real.n <= Math.ceil(0.1 * r.checks), `false calls within the 10% FDR budget (${r.byStatus.call.real.n} in ${r.checks} checks)`);
   check(r.byStatus.call.real.t == null || Math.abs(r.byStatus.call.real.t) < 2, "no significant 'edge' on noise");
+}
+
+console.log("4. Seasonal Rank: planted March effect validates; noise doesn't");
+{
+  const marchWorld = (seed: number, plant: boolean) => {
+    let a = seed; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+    const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+    return new Map(metas.map((m) => {
+      let v = 100;
+      const st = plant && m.subindustry === "Storage";
+      return [m.ticker, days.map((d) => ({ time: d, value: (v *= 1 + 0.008 * nrm() + (st && d.slice(5, 7) === "03" ? 0.006 : 0)) }))] as [string, { time: string; value: number }[]];
+    }));
+  };
+  const opts = { horizonDays: 30, minYears: 5, lookback: 0, shrinkK: 5 };
+  const bars = Object.fromEntries(excessVsOthersBars(marchWorld(4, true)));
+  const sc = seasonalRankScores(bars, "2024-03-01", opts);
+  check(sc.get("STO2")! > 2 && sc.get("STO2")! > sc.get("OFF2")! + 5, `Mar 1 scores: Storage ${sc.get("STO2")!.toFixed(2)} vs Office ${sc.get("OFF2")!.toFixed(2)}`);
+  const r = validateSeasonalRank({ bars, metas, scope, levels: ["subindustry"], ...opts, permutations: 150 });
+  const c = r.byStatus.call;
+  console.log(`     ${r.checks} checks; calls real ${JSON.stringify(c.real)} · rotated ${JSON.stringify(c.p1)} · random ${JSON.stringify(c.p2)}`);
+  check((c.real.t ?? 0) > 2 && c.real.mean > (c.p1.mean || 0) && c.real.mean > (c.p2.mean || 0), "planted effect: real calls significant and beat both placebos");
+  const noise = validateSeasonalRank({ bars: Object.fromEntries(excessVsOthersBars(marchWorld(5, false))), metas, scope, levels: ["subindustry"], ...opts, permutations: 150 });
+  console.log(`     noise calls ${JSON.stringify(noise.byStatus.call.real)}`);
+  check(noise.byStatus.call.real.t == null || Math.abs(noise.byStatus.call.real.t) < 2, "noise: no significant edge");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
