@@ -29,6 +29,14 @@ export const PERF_GROUP_HINTS: HintCatalog = {
     does: "The reaction window for the Event Returns group calls: each name's excess return vs the rest of the scope from the event-day close to 1 day, 1 week or 1 month later.",
     read: "Validate scores each call on the group's reaction at the NEXT event (macro: each release; earnings / ex-dividend: each name's next event in the quarter), using only earlier events.",
   },
+  "pgc-bear-widen": {
+    does: "Widen the bear end of each group's range (20th percentile of its own past outcomes on this view) in log space.",
+    read: "Validate checks how often the group's realised outcome fell below / inside / above the range at every check and reports the fitted widening for 20% below.",
+  },
+  "pgc-bull-widen": {
+    does: "Widen the bull end of each group's range (80th percentile of its own past outcomes) in log space.",
+    read: "Validate reports the fitted bull widening that would have left 20% of outcomes above.",
+  },
   "pgc-month": {
     does: "Which calendar month the Monthly group calls look at: the current month or the next one.",
     read: "Scores are each name's average excess return vs the equal-weight rest of the scope in that month, over every complete prior year.",

@@ -7,6 +7,50 @@ import { barsPricing } from "@shared/seasonalCourse";
 import { groupScoreCalls, type GSMeta, type GSStatus } from "./groupScoreCalls";
 import { buildReturnTable, forecastAt, calendarPlacebo, yearAxis, doyIndex } from "@shared/seasonalRank";
 import { isoAddDays } from "@shared/seasonalScan";
+import { widenRangeBear, widenRangeBull, fitBullWiden, type GroupRange } from "./seasonalGroupRange";
+import { fitBearWiden } from "./bullBearMultiple";
+
+// ── Ranges (bear / mid / bull of the group's outcome from its own past instances) ──
+//
+// Every view's outcome (a month's excess, an excess over the next horizon, a reaction…) has
+// a history of past instances for each group. Bear / mid / bull = their 20th / median / 80th
+// percentile. Calibrated in each walk-forward on EVERY group at every check (the range doesn't
+// depend on the call), with optional bear / bull widening in log space, and fitted factors.
+export interface RangeStat { n: number; below: number; inside: number; above: number }
+export interface RangeCalib { raw: RangeStat; widened: RangeStat; kBear: number; kBull: number; fittedBear: number | null; fittedBull: number | null }
+export function rangeFromValues(vals: number[], minN = 5): GroupRange | null {
+  const v = vals.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+  if (v.length < minN) return null;
+  const q = (p: number) => { const pos = (v.length - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos); return v[lo] + (v[hi] - v[lo]) * (pos - lo); };
+  return { bear: q(0.2), mid: q(0.5), bull: q(0.8), n: v.length };
+}
+class RangeAcc {
+  raw: RangeStat = { n: 0, below: 0, inside: 0, above: 0 };
+  wid: RangeStat = { n: 0, below: 0, inside: 0, above: 0 };
+  bp: [number, number][] = []; up: [number, number][] = [];
+  constructor(public kBear: number, public kBull: number) {}
+  private t(st: RangeStat, v: number, lo: number, hi: number) { st.n++; if (v < lo) st.below++; else if (v > hi) st.above++; else st.inside++; }
+  add(real: number | null, rg: GroupRange | null) {
+    if (real === null || !Number.isFinite(real) || !rg) return;
+    this.t(this.raw, real, rg.bear, rg.bull);
+    this.t(this.wid, real, widenRangeBear(rg.bear, this.kBear), widenRangeBull(rg.bull, this.kBull));
+    this.bp.push([1 + real / 100, 1 + rg.bear / 100]); this.up.push([1 + real / 100, 1 + rg.bull / 100]);
+  }
+  result(): RangeCalib { return { raw: this.raw, widened: this.wid, kBear: this.kBear, kBull: this.kBull, fittedBear: fitBearWiden(this.bp, 0.2), fittedBull: fitBullWiden(this.up, 0.2) }; }
+}
+/** Groups (≥ 3 members) at every level with contrast; duplicates across levels kept once. */
+function rangeGroups(names: string[], metas: GSMeta[], levels: string[]): string[][] {
+  const by = new Map(metas.map((m) => [m.ticker, m]));
+  const out = new Map<string, string[]>();
+  for (const lv of levels) {
+    const g = new Map<string, string[]>();
+    for (const t of names) { const v = by.get(t)?.[lv]; if (v) g.set(v, [...(g.get(v) ?? []), t]); }
+    if (g.size < 2) continue;
+    for (const mem of g.values()) if (mem.length >= 3) out.set(mem.slice().sort().join("|"), mem);
+  }
+  return [...out.values()];
+}
+const meanOf = (xs: (number | null)[], need: number) => { const v = xs.filter((x): x is number => x !== null && Number.isFinite(x)); return v.length >= need ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 
 export type Bars = { date: string; close: number }[];
 
@@ -47,6 +91,8 @@ export function monthlyScores(barsBy: Record<string, Bars>, m: number, minYears 
 
 export interface PGOutcome { n: number; hit: number; mean: number; t: number | null }
 export interface PGValidateResult {
+  /** Range calibration (every group, every check) + fitted widening. */
+  range?: RangeCalib;
   view: string;
   checks: number;
   first: string;
@@ -70,7 +116,7 @@ export function outcomeStat(byDate: Map<string, number[]>): PGOutcome {
   return { n: all.length, hit: (all.filter((x) => x > 0).length / all.length) * 100, mean: all.reduce((a, b) => a + b, 0) / all.length, t };
 }
 
-export interface MonthlyValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; minYears?: number; permutations?: number }
+export interface MonthlyValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; minYears?: number; permutations?: number; kBear?: number; kBull?: number }
 
 /**
  * Monthly: for each month m of each year Y, score every name on month m over years < Y only,
@@ -107,8 +153,11 @@ export function validateMonthly(p: MonthlyValidateInput, onProgress?: (d: number
     return groupScoreCalls(sc, p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
   };
   let done = 0;
+  const racc = new RangeAcc(p.kBear ?? 1, p.kBull ?? 1);
+  const rgroups = rangeGroups(names, p.metas, p.levels);
   for (const [Y, m] of checks) {
     const key = `${Y}-${MM(m)}`;
+    for (const mem of rgroups) racc.add(groupOutcome(mem, Y, m), rangeFromValues(allYears.filter((y) => y < Y).map((y) => groupOutcome(mem, y, m) ?? NaN)));
     for (const [rows, which] of [[callsFor(Y, m), "real"], [callsFor(Y, ((m + 5) % 12) + 1), "p1"]] as const) {
       for (const r of rows) {
         const members = names.filter((t) => metaBy.get(t)?.[r.level] === r.group);
@@ -129,7 +178,7 @@ export function validateMonthly(p: MonthlyValidateInput, onProgress?: (d: number
     onProgress?.(++done, checks.length);
   }
   return {
-    view: "monthly", checks: checks.length,
+    view: "monthly", checks: checks.length, range: racc.result(),
     first: checks.length ? `${checks[0][0]}-${MM(checks[0][1])}` : "", last: checks.length ? `${checks[checks.length - 1][0]}-${MM(checks[checks.length - 1][1])}` : "",
     placebos: ["Wrong month (scores of month +6)", "Random group, same month"],
     byStatus: {
@@ -159,7 +208,7 @@ export function seasonalRankScores(barsBy: Record<string, Bars>, iso: string, o:
   return out;
 }
 
-export interface SRValidateInput extends SRScoreOpts { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number }
+export interface SRValidateInput extends SRScoreOpts { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number; kBear?: number; kBull?: number }
 
 /**
  * Seasonal Rank: on the 1st and 15th of every month, score every name from prior years only,
@@ -205,7 +254,15 @@ export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number
   const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
   const examples: PGValidateResult["examples"] = [];
   let done = 0;
+  const racc = new RangeAcc(p.kBear ?? 1, p.kBull ?? 1);
+  const rgroups = rangeGroups(names, p.metas, p.levels);
+  const priorAt = (members: string[], iso: string) => {
+    const vals: number[] = [];
+    for (let y = axis.firstYear; y < +iso.slice(0, 4); y++) { const v = groupOutcome(members, `${y}${iso.slice(4)}`.replace(/-02-29$/, "-02-28")); if (v !== null) vals.push(v); }
+    return vals;
+  };
   for (const iso of checks) {
+    for (const mem of rgroups) racc.add(groupOutcome(mem, iso), rangeFromValues(priorAt(mem, iso)));
     for (const [src, which] of [[tables, "real"], [placebo, "p1"]] as const) {
       const rows = groupScoreCalls(scoresAt(src, iso), p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
       for (const r of rows) {
@@ -227,7 +284,7 @@ export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number
     onProgress?.(++done, checks.length);
   }
   return {
-    view: "seasonal-rank", checks: checks.length, first: checks[0] ?? "", last: checks[checks.length - 1] ?? "",
+    view: "seasonal-rank", checks: checks.length, range: racc.result(), first: checks[0] ?? "", last: checks[checks.length - 1] ?? "",
     placebos: ["Calendar-rotated history", "Random group, same dates"],
     byStatus: {
       call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
@@ -263,7 +320,7 @@ export function momentumScores(barsBy: Record<string, Bars>, lookbackBars: numbe
   return out;
 }
 
-export interface MomentumValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; lookbackBars: number; permutations?: number }
+export interface MomentumValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; lookbackBars: number; permutations?: number; kBear?: number; kBull?: number }
 
 /**
  * Momentum: at every month-end, score each name on its trailing excess return over the lookback,
@@ -292,7 +349,21 @@ export function validateMomentum(p: MomentumValidateInput, onProgress?: (d: numb
   const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
   const examples: PGValidateResult["examples"] = [];
   let done = 0;
+  const racc = new RangeAcc(p.kBear ?? 1, p.kBull ?? 1);
+  const rgroups = rangeGroups(names, p.metas, p.levels);
+  // Past non-overlapping L-bar windows that ended by the check (on the reference calendar).
+  const pastWindows = (members: string[], iso: string) => {
+    const i = idxAtOrBefore(p.bars[ref], iso);
+    const vals: number[] = [];
+    for (let e = i; e - L >= 0 && vals.length < 60; e -= L) {
+      const sD = cal[e - L], eD = cal[e];
+      const v = meanOf(members.map((t) => { const b = p.bars[t]; return chg(b, idxAtOrBefore(b, sD), idxAtOrBefore(b, eD)); }), Math.max(2, Math.ceil(members.length / 2)));
+      if (v !== null) vals.push(v);
+    }
+    return vals;
+  };
   for (const iso of checks) {
+    for (const mem of rgroups) racc.add(groupFwd(mem, iso, 0), rangeFromValues(pastWindows(mem, iso)));
     const sub: Record<string, Bars> = {};
     for (const t of names) sub[t] = p.bars[t];
     const rows = groupScoreCalls(momentumScores(sub, L, iso), p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
@@ -314,7 +385,7 @@ export function validateMomentum(p: MomentumValidateInput, onProgress?: (d: numb
     onProgress?.(++done, checks.length);
   }
   return {
-    view: "momentum", checks: checks.length, first: checks[0] ?? "", last: checks[checks.length - 1] ?? "",
+    view: "momentum", checks: checks.length, range: racc.result(), first: checks[0] ?? "", last: checks[checks.length - 1] ?? "",
     placebos: ["Same call, six months later", "Random group, same dates"],
     // checks are one lookback apart (non-overlapping outcomes)
     byStatus: {
@@ -354,7 +425,7 @@ export function eventScores(barsBy: Record<string, Bars>, eventsBy: Record<strin
   return out;
 }
 
-export interface EventValidateInput { bars: Record<string, Bars>; eventsBy: Record<string, string[]>; macro: boolean; windowBars: number; minEvents?: number; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number }
+export interface EventValidateInput { bars: Record<string, Bars>; eventsBy: Record<string, string[]>; macro: boolean; windowBars: number; minEvents?: number; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number; kBear?: number; kBull?: number }
 
 /**
  * Event Returns: macro events — each event date is a check; company events — each calendar
@@ -394,6 +465,13 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
   const examples: PGValidateResult["examples"] = [];
   let done = 0, used = 0;
   const usedAt: string[] = [];
+  const racc = new RangeAcc(p.kBear ?? 1, p.kBull ?? 1);
+  const rgroups = rangeGroups(names, p.metas, p.levels);
+  for (let ci = 0; ci < checks.length; ci++) {
+    const c = checks[ci];
+    // Range: the group's reaction at every EARLIER check (macro: earlier releases; company: earlier quarters).
+    for (const mem of rgroups) racc.add(groupOut(mem, c.eventOf, 0), rangeFromValues(checks.slice(Math.max(0, ci - 60), ci).map((pc) => groupOut(mem, pc.eventOf, 0) ?? NaN)));
+  }
   for (const c of checks) {
     const sub: Record<string, Bars> = {};
     for (const t of names) sub[t] = p.bars[t];
@@ -420,7 +498,7 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
     onProgress?.(++done, checks.length);
   }
   return {
-    view: "events", checks: used, first: usedAt[0] ?? "", last: usedAt[usedAt.length - 1] ?? "",
+    view: "events", checks: used, range: racc.result(), first: usedAt[0] ?? "", last: usedAt[usedAt.length - 1] ?? "",
     placebos: ["Same call on a non-event date (+15 days)", "Random group, same events"],
     byStatus: {
       call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
@@ -460,7 +538,7 @@ export function regimeScores(barsBy: Record<string, Bars>, tl: RegimeTL, state: 
   return out;
 }
 
-export interface RegimeValidateInput { bars: Record<string, Bars>; tl: RegimeTL; metas: GSMeta[]; scope: string[]; levels: string[]; horizonBars?: number; minDays?: number; permutations?: number }
+export interface RegimeValidateInput { bars: Record<string, Bars>; tl: RegimeTL; metas: GSMeta[]; scope: string[]; levels: string[]; horizonBars?: number; minDays?: number; permutations?: number; kBear?: number; kBull?: number }
 
 /**
  * Regimes: every `horizonBars` (non-overlapping), read the state known that day, score each name
@@ -512,8 +590,18 @@ export function validateRegimes(p: RegimeValidateInput, onProgress?: (d: number,
     return out;
   };
   let done = 0;
+  const racc = new RangeAcc(p.kBear ?? 1, p.kBull ?? 1);
+  const rgroups = rangeGroups(names, p.metas, p.levels);
+  // Range: next-H returns from earlier H-spaced dates in the same state whose window ended by the check.
+  const sameStatePast = (members: string[], iso: string, st: number) => {
+    const i = idxAtOrBefore(p.bars[ref], iso);
+    const vals: number[] = [];
+    for (let k = i - H; k >= 0 && vals.length < 80; k -= H) if (stateAt(p.tl, cal[k]) === st) { const v = groupFwd(members, cal[k]); if (v !== null) vals.push(v); }
+    return vals;
+  };
   for (const iso of checks) {
     const st = stateAt(p.tl, iso);
+    if (st >= 0) for (const mem of rgroups) racc.add(groupFwd(mem, iso), rangeFromValues(sameStatePast(mem, iso, st)));
     const others = p.tl.valid.filter((v) => v !== st);
     if (st < 0 || !others.length) { onProgress?.(++done, checks.length); continue; }
     const wrong = others[Math.floor(rand() * others.length)];
@@ -545,7 +633,7 @@ export function validateRegimes(p: RegimeValidateInput, onProgress?: (d: number,
     onProgress?.(++done, checks.length);
   }
   return {
-    view: "regimes", checks: usedAt.length, first: usedAt[0] ?? "", last: usedAt[usedAt.length - 1] ?? "",
+    view: "regimes", checks: usedAt.length, range: racc.result(), first: usedAt[0] ?? "", last: usedAt[usedAt.length - 1] ?? "",
     placebos: ["Scores from a different regime state", "Random group, same dates"],
     byStatus: {
       call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
@@ -553,4 +641,66 @@ export function validateRegimes(p: RegimeValidateInput, onProgress?: (d: number,
     },
     examples: examples.slice(-12),
   };
+}
+
+
+// ── Current ranges for the panels (same history rules, as of today) ─────────
+
+const mtCache = new WeakMap<Bars, MonthTable>();
+const mt = (b: Bars) => { let t = mtCache.get(b); if (!t) { t = monthTable(b); mtCache.set(b, t); } return t; };
+/** Monthly: the group's excess in month m over every complete prior year. */
+export function monthlyGroupRange(bars: Record<string, Bars>, members: string[], m: number): GroupRange | null {
+  const now = new Date(), Y = now.getFullYear(), curM = now.getMonth() + 1;
+  const years = new Set<number>();
+  for (const t of members) if (bars[t]) for (const y of mt(bars[t]).years) if (y < Y || (y === Y && m < curM)) years.add(y);
+  const vals = [...years].map((y) => meanOf(members.map((t) => { const v = bars[t] ? mt(bars[t]).rets.get(y)?.[m - 1] : undefined; return v === undefined || !Number.isFinite(v) ? null : v; }), Math.max(2, Math.ceil(members.length / 2))) ?? NaN);
+  return rangeFromValues(vals);
+}
+/** Seasonal Rank: the group's excess over the next horizon from today's MM-DD in every prior year. */
+export function seasonalRankGroupRange(bars: Record<string, Bars>, members: string[], iso: string, horizonDays: number): GroupRange | null {
+  const y0 = +iso.slice(0, 4);
+  const vals: number[] = [];
+  for (let y = y0 - 1; y >= y0 - 25; y--) {
+    const s = `${y}${iso.slice(4)}`.replace(/-02-29$/, "-02-28"), e = isoAddDays(s, horizonDays);
+    const v = meanOf(members.map((t) => { const b = bars[t]; if (!b) return null; const i = idxOnOrAfter(b, s), j = idxOnOrAfter(b, e); return i < 0 || j < 0 ? null : chg(b, i, j); }), Math.max(2, Math.ceil(members.length / 2)));
+    if (v !== null) vals.push(v);
+  }
+  return rangeFromValues(vals);
+}
+/** Momentum: the group's excess over past non-overlapping L-bar windows. */
+export function momentumGroupRange(bars: Record<string, Bars>, members: string[], L: number): GroupRange | null {
+  const ref = members.reduce((best, t) => ((bars[t]?.length ?? 0) > (bars[best]?.length ?? 0) ? t : best), members[0]);
+  const cal = bars[ref]?.map((x) => x.date) ?? [];
+  const vals: number[] = [];
+  for (let e = cal.length - 1; e - L >= 0 && vals.length < 60; e -= L) {
+    const v = meanOf(members.map((t) => { const b = bars[t]; if (!b) return null; return chg(b, idxAtOrBefore(b, cal[e - L]), idxAtOrBefore(b, cal[e])); }), Math.max(2, Math.ceil(members.length / 2)));
+    if (v !== null) vals.push(v);
+  }
+  return rangeFromValues(vals);
+}
+/** Event Returns: the group's reaction at past events (macro: each release; company: each quarter's first event per member). */
+export function eventGroupRange(bars: Record<string, Bars>, eventsBy: Record<string, string[]>, members: string[], w: number, macro: boolean): GroupRange | null {
+  const need = Math.max(2, Math.ceil(members.length / 2));
+  const vals: number[] = [];
+  if (macro) {
+    const all = [...new Set(members.flatMap((t) => eventsBy[t] ?? []))].sort().slice(-80);
+    for (const e of all) { const v = meanOf(members.map((t) => (bars[t] && (eventsBy[t] ?? []).includes(e) ? eventReaction(bars[t], e, w) : null)), need); if (v !== null) vals.push(v); }
+  } else {
+    const byQ = new Map<string, (number | null)[]>();
+    for (const t of members) for (const e of eventsBy[t] ?? []) { if (!bars[t]) continue; const q = `${e.slice(0, 4)}Q${Math.floor((+e.slice(5, 7) - 1) / 3)}`; const arr = byQ.get(q) ?? []; arr.push(eventReaction(bars[t], e, w)); byQ.set(q, arr); }
+    for (const arr of byQ.values()) { const v = meanOf(arr, need); if (v !== null) vals.push(v); }
+  }
+  return rangeFromValues(vals);
+}
+/** Regimes: the group's next-H excess from past H-spaced days in `state`. */
+export function regimeGroupRange(bars: Record<string, Bars>, tl: RegimeTL, members: string[], state: number, H = 21): GroupRange | null {
+  const ref = members.reduce((best, t) => ((bars[t]?.length ?? 0) > (bars[best]?.length ?? 0) ? t : best), members[0]);
+  const cal = bars[ref]?.map((x) => x.date) ?? [];
+  const vals: number[] = [];
+  for (let k = cal.length - 1 - H; k >= 0 && vals.length < 80; k -= H) {
+    if (stateAt(tl, cal[k]) !== state) continue;
+    const v = meanOf(members.map((t) => { const b = bars[t]; if (!b) return null; const i = idxAtOrBefore(b, cal[k]); return i < 0 ? null : chg(b, i, i + H); }), Math.max(2, Math.ceil(members.length / 2)));
+    if (v !== null) vals.push(v);
+  }
+  return rangeFromValues(vals);
 }

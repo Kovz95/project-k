@@ -38,10 +38,17 @@ import { excessVsOthersBars } from "@/lib/excessBars";
 import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
 import { Hinted } from "@/components/Hinted";
-import { monthlyScores, seasonalRankScores, momentumScores, eventScores } from "@/lib/perfGroupScores";
+import { monthlyScores, seasonalRankScores, momentumScores, eventScores, monthlyGroupRange, seasonalRankGroupRange, momentumGroupRange, eventGroupRange } from "@/lib/perfGroupScores";
 import { srHorizon } from "@shared/seasonalRank";
 import "@/lib/hints/perfGroupCalls";
 
+/** Per-view default range widening (set from each view's walk-forward fit on prod — see the plan). */
+const PGC_WIDEN_DEFAULTS = {
+  monthly: { bear: 1, bull: 1 },
+  seasonalRank: { bear: 1, bull: 1 },
+  momentum: { bear: 1, bull: 1 },
+  events: { bear: 1, bull: 1 },
+};
 const PGC_LOOKBACKS = [{ bars: 21, label: "1M" }, { bars: 63, label: "3M" }, { bars: 126, label: "6M" }, { bars: 252, label: "12M" }] as const;
 const PGC_EVENT_WINS = [{ bars: 1, key: "1D", label: "+1D" }, { bars: 5, key: "1W", label: "+1W" }, { bars: 21, key: "1M", label: "+1M" }] as const;
 const PGC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -1442,6 +1449,11 @@ export default function PerfFamily() {
     return { by, macro };
   }, [allEventsData, eventType, sgcScope]);
   const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcEventWin) : null), [viewMode, exBarsObj, pgcEventsBy, pgcEventWin]);
+  // Ranges per view (docs/perf-group-calls-plan.md: "Ranges"): the group's own past outcomes.
+  const pgcRangeMonthly = useCallback((mem: string[]) => (exBarsObj ? monthlyGroupRange(exBarsObj, mem, pgcMonth) : null), [exBarsObj, pgcMonth]);
+  const pgcRangeSR = useCallback((mem: string[]) => (exBarsObj ? seasonalRankGroupRange(exBarsObj, mem, new Date().toISOString().slice(0, 10), srOpts.horizonDays) : null), [exBarsObj, srOpts.horizonDays]);
+  const pgcRangeMomentum = useCallback((mem: string[]) => (exBarsObj ? momentumGroupRange(exBarsObj, mem, pgcLookback) : null), [exBarsObj, pgcLookback]);
+  const pgcRangeEvents = useCallback((mem: string[]) => (exBarsObj && pgcEventsBy ? eventGroupRange(exBarsObj, pgcEventsBy.by, mem, pgcEventWin, pgcEventsBy.macro) : null), [exBarsObj, pgcEventsBy, pgcEventWin]);
   const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth) : null), [viewMode, exBarsObj, pgcMonth]);
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
     queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars],
@@ -2108,6 +2120,8 @@ export default function PerfFamily() {
               scoreNote={`Score = each name's point-in-time seasonal score (shrunk t of its excess return vs the equal-weight rest of the scope over the next ${seasonalRank.horizon}, prior years only; this view's min years / lookback / shrink settings).`}
               validateMsg={exBarsObj ? { view: "seasonal-rank", bars: exBarsObj, ...srOpts } : null}
               outcomeLabel={`the group's mean excess return over the next ${seasonalRank.horizon}`}
+              rangeFor={pgcRangeSR}
+              widenDefaults={PGC_WIDEN_DEFAULTS.seasonalRank}
               finding="Validated 2026-11-13 on prod (1M, non-overlapping checks 2015–2026): 249 calls came true 53% of the time with a mean excess of +0.05% (t 0.0) — no edge, same as the single-name Seasonal Rank test."
             />
           )}
@@ -2180,6 +2194,8 @@ export default function PerfFamily() {
               }
               validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcLookback } : null}
               outcomeLabel={`the group's mean excess return over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
+              rangeFor={pgcRangeMomentum}
+              widenDefaults={PGC_WIDEN_DEFAULTS.momentum}
               finding="Validated 2026-11-13 on prod (3M, 62 non-overlapping checks 2011–2026): 145 calls came true 52% of the time with a mean excess of −0.22% (t −0.2) — group leadership has not persisted. Read the calls as who has led, not who will."
             />
           )}
@@ -2202,6 +2218,8 @@ export default function PerfFamily() {
               }
               validateMsg={exBarsObj && pgcEventsBy ? { view: "events", bars: exBarsObj, eventsBy: pgcEventsBy.by, macro: pgcEventsBy.macro, windowBars: pgcEventWin } : null}
               outcomeLabel="the group's mean excess reaction at the next event"
+              rangeFor={pgcRangeEvents}
+              widenDefaults={PGC_WIDEN_DEFAULTS.events}
               finding={eventType === "earnings" && pgcEventWin === 5 ? "Validated 2026-11-13 on prod (earnings, +1W, quarterly checks): 31 calls came true only 35% of the time (mean −1.16%, t −1.6) — no edge. Read the calls as how groups have reacted, not how they will." : undefined}
             />
           )}
@@ -2224,6 +2242,8 @@ export default function PerfFamily() {
               }
               validateMsg={exBarsObj ? { view: "monthly", bars: exBarsObj, minYears: 5 } : null}
               outcomeLabel="the group's mean excess return in that month of that year"
+              rangeFor={pgcRangeMonthly}
+              widenDefaults={PGC_WIDEN_DEFAULTS.monthly}
               finding="Validated 2026-11-13 on prod (142 monthly checks 2015–2026): 233 calls came true 55% of the time with a mean excess of +0.02% (t 0.0) — no edge. Read the calls as where month-of-year history clusters, not a forecast."
             />
           )}

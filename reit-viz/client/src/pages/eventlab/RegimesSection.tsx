@@ -5,7 +5,7 @@
 // regime parameter is editable and a sensitivity grid shows how the result moves.
 // Workbook names come from the server (with vs-subindustry); baskets, pairs and
 // names outside the workbook run the same engine in a worker (absolute only).
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarRange, Download, ExternalLink, Loader2, Play, Plus, SlidersHorizontal, X } from "lucide-react";
 import { openPeriodInCharts } from "@/lib/periodCharts";
@@ -24,7 +24,10 @@ import { PathPanel } from "./PathPanel";
 import { loadLegCloses, mapPool } from "@/lib/pairLegSeries";
 import { buildTimeline } from "@/lib/macroRegimesClient";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
-import { regimeScores, stateAt } from "@/lib/perfGroupScores";
+import { regimeScores, stateAt, regimeGroupRange } from "@/lib/perfGroupScores";
+
+/** Default range widening for the Regimes group calls (set from the walk-forward fit — see the plan). */
+const REGIME_WIDEN_DEFAULTS = { bear: 1, bull: 1 };
 import {
   DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
   labelDates, episodePaths, specLabel, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL, type RankValidateResult,
@@ -201,6 +204,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const tl2 = useMemo(() => (rSpec2 && k2.data ? regimeTimeline(k2.data.known, rSpec2, end) : null), [k2.data, rSpec2, end]);
   const tl = useMemo<Timeline | null>(() => (k1.data && (!dSpec2 || k2.data) ? buildTimeline(k1.data.known, rSpec, end, k2.data?.known ?? null, rSpec2) : null), [k1.data, k2.data, rSpec, rSpec2, dSpec2, end]);
   const gcState = useMemo(() => (tl ? stateAt({ start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, end) : -1), [tl, end]);
+  const gcRangeFor = useCallback((mem: string[]) => (groupCalls?.bars && tl && gcState >= 0 ? regimeGroupRange(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, mem, gcState) : null), [groupCalls?.bars, tl, gcState]);
   const gcScores = useMemo(() => (groupCalls?.bars && tl && gcState >= 0 ? regimeScores(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, gcState) : null), [groupCalls?.bars, tl, gcState]);
   const summary = useMemo(() => (tl ? timelineSummary(tl) : null), [tl]);
   const names: string[] = tl?.names ?? serverQ.data?.names ?? driverOf(spec).dirNames;
@@ -415,6 +419,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           scoreNote={`Score = each name's annualised excess return vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ 126 days in the state.`}
           validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid } } : null}
           outcomeLabel="the group's excess return over the next month"
+          rangeFor={gcRangeFor}
+          widenDefaults={REGIME_WIDEN_DEFAULTS}
           finding={cfg.preset === REGIME_PRESETS[0].key && !cfg.spec2 ? "Validated 2026-11-13 on prod (10Y yield 91d change, 166 monthly checks 2013–2026): 311 calls came true 51% of the time with a mean excess of −0.70% (t −0.6) — no edge. Read the calls as how groups have behaved in this state, not a forecast." : undefined}
         />
       )}

@@ -166,5 +166,20 @@ console.log("7. Regimes: a state-dependent group validates and beats the 'other 
   check(nz.byStatus.call.real.t == null || Math.abs(nz.byStatus.call.real.t) < 2, "noise: no significant edge");
 }
 
+console.log("8. range calibration on random walks (history ranges ≈ calibrated on noise)");
+{
+  const bars = Object.fromEntries(excessVsOthersBars(world(21, false)));
+  const pc = (st: { n: number; below: number; inside: number; above: number }) => `${st.n}: ${(st.below / st.n * 100).toFixed(1)} / ${(st.inside / st.n * 100).toFixed(1)} / ${(st.above / st.n * 100).toFixed(1)}`;
+  const m = validateMonthly({ bars, metas, scope, levels: ["subindustry"], permutations: 100 });
+  const mo = validateMomentum({ bars, metas, scope, levels: ["subindustry"], lookbackBars: 63, permutations: 100 });
+  console.log(`     monthly ${pc(m.range!.raw)} fitted ${m.range!.fittedBear}/${m.range!.fittedBull} · momentum ${pc(mo.range!.raw)} fitted ${mo.range!.fittedBear}/${mo.range!.fittedBull}`);
+  for (const [name, r] of [["monthly", m], ["momentum", mo]] as const) {
+    const st = r.range!.raw;
+    check(st.n > 100 && Math.abs(st.below / st.n - 0.2) < 0.1 && Math.abs(st.above / st.n - 0.2) < 0.1, `${name}: history ranges roughly calibrated on noise`);
+  }
+  const w = validateMonthly({ bars, metas, scope, levels: ["subindustry"], permutations: 100, kBear: 1.5, kBull: 1.5 });
+  check(w.range!.widened.inside > w.range!.raw.inside, "widening both ends raises the inside share");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);
