@@ -38,8 +38,8 @@ export const SEASONAL_GROUP_HINTS: HintCatalog = {
     read: "Descriptive only: a name beating its own peers says nothing about the group vs the rest, so these never feed the group calls.",
   },
   "sgc-bear-widen": {
-    does: "Widen the bear end of each call's range (the group's excess return over the period, 20th / median / 80th percentile of past years) in log space: x1.25 / x1.5.",
-    read: "Validate checks how often the group's realised move fell below / inside / above the range and reports the fitted widening that would have put 20% below. Ranges need the vs-scope windows on.",
+    does: "Widen the bear end of each call's range (the group's excess return over the period, 20th / median / 80th percentile of past years) in log space: ×1.5 / ×2 / ×2.25.",
+    read: "Fitted on prod 2026-11-13 (684 group-periods): the raw range had 33.2% of outcomes below it, 39.2% inside, 27.6% above; ×2.27 would have put 20% below, so ×2.25 is the default. The bull end is also too narrow (27.6% above vs 20%). Validate re-fits for your settings. Ranges need the vs-scope windows on.",
   },
   "sgc-export": { does: "Download every group row (all levels, sections and window types) with its votes, p and q." },
 };

@@ -18,10 +18,13 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import "@/lib/hints/seasonalGroupCalls";
 import { groupPeriodRange, widenRangeBear, type GroupRange } from "@/lib/seasonalGroupRange";
-import { BEAR_WIDENS } from "@/components/valuation/bullBearControls";
 
-/** Default bear widening for the group ranges (set from the walk-forward fit — see the plan). */
-const SGC_BEAR_WIDEN_DEFAULT = 1;
+/** Bear widening for the group ranges. Short-period group means from ~10–15 past years give
+ *  narrow ranges: the prod walk-forward (684 group-periods, 2026-11-13) had 33.2% below / 39.2%
+ *  inside / 27.6% above a raw 20/80 range and fitted the bear widening at ×2.27 — hence ×2.25 by
+ *  default (wider options than Bull / Bear's ×1.5). */
+const SGC_BEAR_WIDENS = [{ k: 1, label: "Off" }, { k: 1.5, label: "×1.5" }, { k: 2, label: "×2" }, { k: 2.25, label: "×2.25" }] as const;
+const SGC_BEAR_WIDEN_DEFAULT = 2.25;
 const pcOf = (x: number, n: number) => `${((x / n) * 100).toFixed(1)}%`;
 
 const STREAM_LABEL: Record<SGStream, string> = { ex: "vs rest of scope", rel: "pair windows", abs: "price windows" };
@@ -289,7 +292,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
         </div>
         <span className="text-muted-foreground">Widen bear:</span>
         <div className="flex border border-border rounded">
-          {BEAR_WIDENS.map((o) => <Hinted key={o.k} id="sgc-bear-widen"><button onClick={() => setBearWiden(o.k)} data-testid={`sgc-bear-widen-${o.k}`} data-active={bearWiden === o.k ? "true" : undefined}
+          {SGC_BEAR_WIDENS.map((o) => <Hinted key={o.k} id="sgc-bear-widen"><button onClick={() => setBearWiden(o.k)} data-testid={`sgc-bear-widen-${o.k}`} data-active={bearWiden === o.k ? "true" : undefined}
             className={`px-1.5 py-0.5 ${bearWiden === o.k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{o.label}</button></Hinted>)}
         </div>
         <Hinted id="sgc-ex"><button onClick={() => onExEnabled(!exEnabled)} data-testid="sgc-ex"
