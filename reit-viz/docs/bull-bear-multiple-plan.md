@@ -271,6 +271,26 @@ eye before scaling it to the universe.
   re-ratings. **Decision needed before B1 ships numbers to the page** (§6): widen rates and peer by adding their
   residual variance, add a calibration factor, or show them as scenarios outside the blend.
 
+### B0.1: fix (a), peer and rates anchors become distributions (2026-11-13)
+
+User decision: option (a).
+- **Peer:** each past window's outcome = where the premium ended up (t+h) **+** the peer group's own NTM-median
+  re-rate over the window (`PeerPremium.peerNtm`, the empirical joint).
+- **Rates:** residual e = Δln(NTM) − β·Δ10Y over past h-bar windows. The outcomes pool 10Y ±shock with every
+  residual. The bare rate leg is kept in `extra.rateUp` / `extra.rateDown`.
+- **Re-measured** (same 92 names, every 63 bars, 12M):
+
+  | Anchor | Below | Inside | Above |
+  |---|---|---|---|
+  | Peer | 25.5 | 48.2 (was 36.7) | 26.3 |
+  | Rates | 26.5 | 53.6 (was 26.0) | 19.9 |
+  | **Blend** | **25.1** | **53.9** (was 45.1) | **21.0** |
+
+- **Shock size barely matters** (50bp → 53.2 inside, 100bp → 53.9, historical q80 |Δ| → 53.9), so it stays
+  "hist".
+- **Remaining gap:** about 6 points, mostly on the downside. That belongs to B3 (an optional calibration factor).
+  Calibration now takes 26 s for 92 names (pooled sorts), which is fine in the worker.
+
 **Gotcha:** writing the probe's JS with Python string escapes turned `"
 "` into a real newline inside a JS
 string literal (SyntaxError twice). Use template literals or the Edit tool.
@@ -284,7 +304,7 @@ string literal (SyntaxError twice). Use template literals or the Edit tool.
 - **Band default q20/q80:** a "realistic" range. q10/q90 matches Re-Rate's extremes framing.
 - **Not in scope:** estimate flex (Street high/low), extra regressors in anchor C (leverage, size, dividend
   payout), and group-level re-rating scenarios for anchor B. Each would be a follow-up.
-- **Narrow bands (B0 calibration, §5): open decision.** Options:
+- **Narrow bands (B0 calibration, §5): decided (a), done in B0.1.** Options:
   (a) rates and peer anchors add their residual 12-month variance, so they become distributions;
   (b) inflate the blend's band by a calibration factor fitted walk-forward;
   (c) keep rates and peer as labelled scenarios outside the blend, so the blend = own history (+ growth when it

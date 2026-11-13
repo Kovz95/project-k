@@ -361,6 +361,8 @@ export interface PeerPremium {
   peerMed: Float64Array;
   /** ln(subject raw / peer median). */
   prem: Float64Array;
+  /** Peer median NTM multiple (the group's own re-rating, roll-free). */
+  peerNtm: Float64Array;
 }
 
 /** Exclude-self peer median + log premium on the subject's dates. Peers
@@ -370,22 +372,29 @@ export function peerPremiumSeries(subject: BBTickerInput, peers: BBTickerInput[]
   const n = subject.dates.length;
   const peerMed = new Float64Array(n).fill(NaN);
   const prem = new Float64Array(n).fill(NaN);
+  const peerNtm = new Float64Array(n).fill(NaN);
   const others = peers.filter((q) => q.ticker !== subject.ticker);
-  if (!others.length) return { peerMed, prem };
+  if (!others.length) return { peerMed, prem, peerNtm };
   const minC = Math.max(1, Math.min(3, others.length));
-  const maps = others.map((q) => { const m = new Map<string, number>(); q.dates.forEach((d, i) => { if (fin(q.raw[i]) && q.raw[i] > 0) m.set(d, q.raw[i]); }); return m; });
-  const buf: number[] = [];
+  const maps = others.map((q) => { const m = new Map<string, number>(); q.dates.forEach((d, i) => { if (fin(q.raw[i]) && q.raw[i] > 0) m.set(d, i); }); return { m, q }; });
+  const buf: number[] = [], bufN: number[] = [];
   for (let i = 0; i < n; i++) {
-    buf.length = 0;
-    for (const m of maps) { const v = m.get(subject.dates[i]); if (v !== undefined) buf.push(v); }
+    buf.length = 0; bufN.length = 0;
+    for (const { m, q } of maps) {
+      const j = m.get(subject.dates[i]);
+      if (j === undefined) continue;
+      buf.push(q.raw[j]);
+      if (fin(q.ntm[j]) && q.ntm[j] > 0) bufN.push(q.ntm[j]);
+    }
     if (buf.length < minC) continue;
     buf.sort((a, b) => a - b);
     const med = quantile(buf, 0.5);
     peerMed[i] = med;
+    if (bufN.length >= minC) { bufN.sort((a, b) => a - b); peerNtm[i] = quantile(bufN, 0.5); }
     const v = subject.raw[i];
     if (fin(v) && v > 0) prem[i] = Math.log(v / med);
   }
-  return { peerMed, prem };
+  return { peerMed, prem, peerNtm };
 }
 
 export function anchorPeer(pp: PeerPremium | null, subject: BBTickerInput, d: number, s: BBSettings, nPeers: number, level: string): Anchor {
@@ -395,21 +404,34 @@ export function anchorPeer(pp: PeerPremium | null, subject: BBTickerInput, d: nu
   for (let k = d; k >= Math.max(0, d - 5); k--) if (fin(pp.peerMed[k])) { pm = pp.peerMed[k]; break; }
   if (!fin(pm)) return emptyAnchor("peer", "no peer median today");
   const lo = Math.max(0, d - s.lookback);
+  const h = s.horizon;
   const hist: number[] = [];
   for (let k = lo; k <= d; k++) if (fin(pp.prem[k])) hist.push(pp.prem[k]);
   if (hist.length < Math.min(s.minHistory, 252)) return emptyAnchor("peer", `only ${hist.length} days of premium history`, hist.length);
   hist.sort((a, b) => a - b);
   const now = fin(pp.prem[d]) ? pp.prem[d] : NaN;
   const nowPctile = fin(now) ? (hist.filter((x) => x < now).length / Math.max(1, hist.length - 1)) * 100 : NaN;
+  // Outcome per past window t: where the premium ended up (t+h) PLUS how much
+  // the peer group itself re-rated over the window (NTM median change) — the
+  // empirical joint, so the group's own moves are in the range (B0
+  // calibration: holding the peer multiple flat left 37% inside a q20–q80 band).
+  const x: number[] = [];
+  for (let t = lo; t + h <= d; t++) {
+    const p1 = pp.prem[t + h], a = pp.peerNtm[t], b = pp.peerNtm[t + h];
+    if (fin(p1) && fin(a) && fin(b) && a > 0 && b > 0) x.push(p1 + Math.log(b / a));
+  }
+  if (x.length < Math.min(s.minHistory, 252)) return emptyAnchor("peer", `only ${x.length} completed windows with the peer group`, x.length);
+  x.sort((a, b) => a - b);
+  const groupMoves = sortedFinite(Array.from({ length: Math.max(0, d - h - lo + 1) }, (_, k) => { const a = pp.peerNtm[lo + k], b = pp.peerNtm[lo + k + h]; return a > 0 && b > 0 ? Math.log(b / a) : NaN; }));
   return {
     key: "peer",
-    bear: pm * Math.exp(quantile(hist, s.qLo)),
-    mid: pm * Math.exp(quantile(hist, 0.5)),
-    bull: pm * Math.exp(quantile(hist, s.qHi)),
+    bear: pm * Math.exp(quantile(x, s.qLo)),
+    mid: pm * Math.exp(quantile(x, 0.5)),
+    bull: pm * Math.exp(quantile(x, s.qHi)),
     ok: true,
-    n: hist.length,
-    note: `${nPeers} peers (${level}); peer median ${pm.toFixed(1)}×, premium now ${fin(now) ? ((Math.exp(now) - 1) * 100).toFixed(0) + "%" : "—"}`,
-    extra: { peerMed: pm, premNow: fin(now) ? Math.exp(now) - 1 : NaN, premPctile: nowPctile, peers: nPeers, level },
+    n: x.length,
+    note: `${nPeers} peers (${level}); peer median ${pm.toFixed(1)}×, premium now ${fin(now) ? ((Math.exp(now) - 1) * 100).toFixed(0) + "%" : "—"}; usual premium + group re-rating ${groupMoves.length ? `(group ${((Math.exp(quantile(groupMoves, s.qLo)) - 1) * 100).toFixed(0)}%…+${((Math.exp(quantile(groupMoves, s.qHi)) - 1) * 100).toFixed(0)}%)` : ""}`,
+    extra: { peerMed: pm, premNow: fin(now) ? Math.exp(now) - 1 : NaN, premPctile: nowPctile, premLo: Math.exp(quantile(hist, s.qLo)) - 1, premHi: Math.exp(quantile(hist, s.qHi)) - 1, peers: nPeers, level },
   };
 }
 
@@ -522,17 +544,29 @@ export function anchorRates(p: BBPrepared, d: number, s: BBSettings): Anchor {
   } else {
     shock = s.rateShock / 100;
   }
-  const up = m0 * Math.exp(beta * shock), down = m0 * Math.exp(-beta * shock);
+  // The rest of the multiple's h-bar swing: residual e_t = Δln(ntm) − β·Δ10Y
+  // over past windows. Outcomes pool the two rate scenarios (10Y ± shock) with
+  // every residual, so the range is a distribution, not just the rate leg
+  // (B0 calibration: the rate leg alone left 26% inside a q20–q80 band).
+  const resid: number[] = [];
+  for (let t = lo; t + s.horizon <= d; t++) {
+    const a = ntm[t], b = ntm[t + s.horizon], ra = p.rate[t], rb = p.rate[t + s.horizon];
+    if (fin(a) && fin(b) && a > 0 && b > 0 && fin(ra) && fin(rb)) resid.push(Math.log(b / a) - beta * (rb - ra));
+  }
+  if (resid.length < 252) return emptyAnchor("rates", `only ${resid.length} completed windows with the 10Y`, n);
+  const pooled: number[] = [];
+  for (const e of resid) { pooled.push(beta * shock + e, -beta * shock + e); }
+  pooled.sort((a, b) => a - b);
   const ok = beta < 0;
   return {
     key: "rates",
-    bear: Math.min(up, down),
-    mid: m0,
-    bull: Math.max(up, down),
+    bear: m0 * Math.exp(quantile(pooled, s.qLo)),
+    mid: m0 * Math.exp(quantile(pooled, 0.5)),
+    bull: m0 * Math.exp(quantile(pooled, s.qHi)),
     ok,
     n,
     note: `+100bp 10Y = ${((Math.exp(beta) - 1) * 100).toFixed(1)}% multiple (t≈${fin(tStat) ? tStat.toFixed(1) : "—"}); shock ±${Math.round(shock * 100)}bp${ok ? "" : " — multiple rose with rates (not used)"}`,
-    extra: { beta, tStat, shockBp: shock * 100 },
+    extra: { beta, tStat, shockBp: shock * 100, rateUp: m0 * Math.exp(beta * shock), rateDown: m0 * Math.exp(-beta * shock) },
   };
 }
 

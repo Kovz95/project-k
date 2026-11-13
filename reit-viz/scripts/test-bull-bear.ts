@@ -237,7 +237,8 @@ console.log("7. rates anchor: β < 0 used, β > 0 flagged");
   check(!ap.ok && (ap.extra!.beta as number) > 0, `β ${f(ap.extra!.beta as number, 3)} > 0 → not ok`);
   check(an.bear < an.mid && an.mid < an.bull && ap.bear < ap.mid && ap.mid < ap.bull, "bear < m0 < bull either way");
   const fixed = anchorRates(prepareTicker(neg, rate, S), d, { ...S, rateShock: 50 });
-  check(near(fixed.extra!.shockBp as number, 50) && near(fixed.bear, neg.raw[d] * Math.exp((fixed.extra!.beta as number) * 0.5)), "fixed ±50bp shock");
+  check(near(fixed.extra!.shockBp as number, 50) && near(fixed.extra!.rateUp as number, neg.raw[d] * Math.exp((fixed.extra!.beta as number) * 0.5)), "fixed ±50bp shock (rate leg)");
+  check(an.bear < (an.extra!.rateUp as number) && an.bull > (an.extra!.rateDown as number), "residual swing widens the range beyond the rate leg alone");
 }
 
 // ── 8. Blend, Skew, prices ───────────────────────────────────────────────────
