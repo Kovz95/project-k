@@ -1,6 +1,6 @@
 # Group calls on every Performance view (plan)
 
-_Drafted 2026-11-13. Status: **P0–P3 SHIPPED 2026-11-13** (3cbd8a0, c7b122e, 38d6262, cd9318a; prod-verified; notes §5). P4 (Event Returns) and P5 (Regimes) next. Extends the Seasonal Patterns "Group calls" panel
+_Drafted 2026-11-13. Status: **P0–P4 SHIPPED 2026-11-13** (3cbd8a0, c7b122e, 38d6262, cd9318a, c7debbc; prod-verified; notes §5). P5 (Regimes) next. Extends the Seasonal Patterns "Group calls" panel
 (docs/seasonal-group-calls-plan.md: `lib/seasonalGroupCalls.ts`, `components/seasonal/SeasonalGroupCalls.tsx`,
 `lib/excessBars.ts`, `lib/seasonalGroupValidate.ts`) to the other Event Lab › Performance views. It reuses the
 point-in-time seasonal machinery in `shared/seasonalRank.ts` (`buildReturnTable`, `forecastAt`,
@@ -231,3 +231,41 @@ and 0.00% for the random group; noise shows no edge.
 | Leans | 50 · 66% · +1.87% (t 1.1) | | |
 
 **Reading:** group momentum has not persisted. Calls identify who led, not who will.
+
+### P4: Event Returns (c7debbc + date fix, prod-verified)
+
+**Implementation:**
+- `eventReaction` / `eventScores` / `validateEvents`, with a worker branch `view: "events"`.
+- The panel sits on the Event Returns view for the selected event type, with window +1D / +1W / +1M
+  (`pgc-ewin-*`). It uses the view's convention: event-day close → +w bars.
+- Events come from `getEvents()`: macro releases are shared from `__macro__`; earnings and ex-dividend are per
+  ticker.
+- Validate:
+  - Macro: every release is a check.
+  - Company: every quarter is a check, and each member's outcome is its first event inside the quarter.
+  - Scores use only earlier events.
+  - Placebos: the same call on a non-event date (+15 days), and a random group.
+- **Fix:** junk event dates (Excel's 1899 zero date) labelled the check range "1899 → …". Dates are now
+  filtered to the price history, and first / last report the checks actually used.
+
+**Golden tests:**
+- A planted post-event bump: macro t 74 and company t 50; the non-event placebo is about 0.
+- Noise: no edge.
+
+**Prod (2026-11-13, 72 names):**
+- **Earnings (+1W):**
+  - Office underperform: −0.45% vs pool +0.07%, 5/5, q 0.07.
+  - Retail and Towers lean outperform.
+- **CPI (+1W):**
+  - Retail underperform: −0.31%, 10/10, q 0.007.
+  - Industrial outperform: +0.27%, 7/7, q 0.017.
+
+**Walk-forward (earnings, +1W, 62 quarterly checks):**
+
+| | Real | Non-event date | Random group |
+|---|---|---|---|
+| Calls | 31 · hit **35%** · −1.16% (t −1.6) | 31 · 32% · −0.23% | 31 · 45% · −0.04% |
+| Leans | 64 · 56% · +0.36% (t 1.3) | | |
+
+**Reading:** no edge. Calls, if anything, reversed, but not significantly. CPI and the other macro types can
+be validated from the panel; only earnings is recorded here.

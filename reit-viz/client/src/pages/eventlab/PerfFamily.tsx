@@ -2201,6 +2201,7 @@ export default function PerfFamily() {
               }
               validateMsg={exBarsObj && pgcEventsBy ? { view: "events", bars: exBarsObj, eventsBy: pgcEventsBy.by, macro: pgcEventsBy.macro, windowBars: pgcEventWin } : null}
               outcomeLabel="the group's mean excess reaction at the next event"
+              finding={eventType === "earnings" && pgcEventWin === 5 ? "Validated 2026-11-13 on prod (earnings, +1W, quarterly checks): 31 calls came true only 35% of the time (mean −1.16%, t −1.6) — no edge. Read the calls as how groups have reacted, not how they will." : undefined}
             />
           )}
           {viewMode === "monthly" && group.source !== "global" && (

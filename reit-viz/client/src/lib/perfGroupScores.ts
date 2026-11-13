@@ -370,7 +370,9 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
   let seed = 2718; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const lastDate = names.reduce((m, t) => { const b = p.bars[t]; const d = b[b.length - 1].date; return d > m ? d : m; }, "");
   // Check points and, per check, each name's outcome event date.
-  const all = [...new Set(names.flatMap((t) => p.eventsBy[t] ?? []))].sort();
+  // Only dates inside the price history (the workbook carries junk like Excel's 1899-12-30 zero date).
+  const firstDate = names.reduce((m, t) => { const d = p.bars[t][0].date; return !m || d < m ? d : m; }, "");
+  const all = [...new Set(names.flatMap((t) => p.eventsBy[t] ?? []))].filter((d) => d >= firstDate && d <= lastDate).sort();
   const checks: { at: string; eventOf: (t: string) => string | null }[] = [];
   if (p.macro) {
     for (const e of all) if (isoAddDays(e, Math.ceil(p.windowBars * 1.5) + 20) < lastDate) checks.push({ at: e, eventOf: (t) => ((p.eventsBy[t] ?? []).includes(e) ? e : null) });
@@ -391,12 +393,13 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
   const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
   const examples: PGValidateResult["examples"] = [];
   let done = 0, used = 0;
+  const usedAt: string[] = [];
   for (const c of checks) {
     const sub: Record<string, Bars> = {};
     for (const t of names) sub[t] = p.bars[t];
     const sc = eventScores(sub, p.eventsBy, p.windowBars, minEvents, c.at);
     if (sc.size >= 6) {
-      used++;
+      used++; usedAt.push(c.at);
       const rows = groupScoreCalls(sc, p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
       for (const r of rows) {
         const members = names.filter((t) => metaBy.get(t)?.[r.level] === r.group);
@@ -416,9 +419,8 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
     }
     onProgress?.(++done, checks.length);
   }
-  const usedChecks = checks.filter((_, i) => i >= 0);
   return {
-    view: "events", checks: used, first: usedChecks[0]?.at ?? "", last: usedChecks[usedChecks.length - 1]?.at ?? "",
+    view: "events", checks: used, first: usedAt[0] ?? "", last: usedAt[usedAt.length - 1] ?? "",
     placebos: ["Same call on a non-event date (+15 days)", "Random group, same events"],
     byStatus: {
       call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
