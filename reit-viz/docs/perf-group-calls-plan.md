@@ -207,8 +207,7 @@ and 0.00% for the random group; noise shows no edge.
 - Momentum and Seasonal Rank now use non-overlapping checks; noise shows no edge.
 - Seasonal Rank re-measured on prod (1M): **249 calls, hit 53%, +0.05% (t 0.0)**, the same conclusion. Its
   panel text is updated.
-- **Caveat:** the G3 Seasonal Patterns walk-forward still checks every half month with windows up to 180
-  days, so its t-stats are inflated. Its result was null anyway, so the conclusion stands.
+- The G3 Seasonal Patterns walk-forward got the same fix later (b255f84): 0 calls; 10 leans, −0.71% (t −1.1).
 
 **Golden tests:**
 - Persistent drift: real calls t 25 and the +6M placebo also t 22. That's the honest "always ahead" case;
@@ -304,7 +303,7 @@ reversed; noise shows no calls.
 
 | View | Calls (walk-forward) | Mean outcome (signed) | t |
 |---|---|---|---|
-| Seasonal Patterns (window votes) | 0 calls · 11 leans | −0.5% | −0.8 |
+| Seasonal Patterns (window votes) | 0 calls · 10 leans | −0.71% | −1.1 |
 | Monthly | 233 | +0.02% | 0.0 |
 | Seasonal Rank (1M) | 249 | +0.05% | 0.0 |
 | Periods / momentum (3M) | 145 | −0.22% | −0.2 |

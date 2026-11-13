@@ -50,7 +50,7 @@ export const SEASONAL_GROUP_EXPLAINERS: ExplainerCatalog = {
       { label: "Price windows", does: "Plain windows on each name. Bullish = goes up.", reads: "Often the market's own seasonality: if everything is bullish, no group stands out." },
       { label: "Call", does: "≥ 3 voting names, ≥ 40% of the group, and q ≤ 0.10 after a permutation test (shuffle which group each name belongs to) and Benjamini–Hochberg across every test.", reads: "Lean = p ≤ 0.10 but not after the multiple-testing correction: could be chance." },
     ],
-    finding: "Validated 2026-11-13 on prod (walk-forward, 249 check dates 2016–2026, windows mined from years ≤ Y−2, two-sided permutation p): no calls in ten years; 11 leans came true 45% of the time (mean −0.5%, t −0.8) — no edge. (An earlier run showed leans at t −2.1; that came from a one-sided p that doubled false positives, fixed 3cbd8a0.) Read the panel as where seasonal evidence clusters, not a forecast.",
+    finding: "Validated 2026-11-13 on prod (walk-forward, 249 check dates 2016–2026, windows mined from years ≤ Y−2, two-sided permutation p, non-overlapping outcomes): no calls in ten years; 10 leans came true 40% of the time (mean −0.7%, t −1.1) — no edge. Read the panel as where seasonal evidence clusters, not a forecast.",
     more: "docs/seasonal-group-calls-plan.md",
   },
 };

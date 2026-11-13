@@ -314,3 +314,14 @@ both engines.
 
 The earlier "37 leans, t −2.1" and "Hotels / Multi-Type / Retail leans" readings were inflated by the bug and
 are superseded. The finding text in the hints is updated.
+
+### Non-overlapping outcomes (2026-11-13, b255f84, prod-verified)
+
+**The fix:** the walk-forward re-scored the same group whenever a long window stayed relevant across
+several half-month checks. A call is now scored only when its period starts after the last scored period for
+the same level / group / direction / status has ended; placebos follow the call.
+
+**Effect:**
+- Random-walk control: lean t went from −2.0 to −1.3.
+- **Prod: 0 calls; 10 leans, hit 40%, −0.71% (t −1.1)** (placebos: +15 days −1.69%, random group +0.18%).
+- No edge, as before. This supersedes the earlier 11 leans / t −0.8 reading.
