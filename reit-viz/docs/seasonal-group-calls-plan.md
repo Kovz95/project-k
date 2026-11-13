@@ -1,6 +1,6 @@
 # Seasonal group calls: which groups should outperform now? (plan)
 
-_Drafted 2026-11-13. Status: **PLAN — nothing built.** Builds on Event Lab › Performance › Seasonal Patterns
+_Drafted 2026-11-13. Status: **G0 BUILT 2026-11-13** (engine + golden tests + prod hand-check; build notes §5). G1–G4 not started. Builds on Event Lab › Performance › Seasonal Patterns
 (`pages/eventlab/PerfFamily.tsx`, `pages/eventlab/SeasonalSections.tsx`): the scan in `shared/seasonalScan.ts`,
 window relevance and the Upcoming pool in `lib/seasonalWindows.ts` (`checkWindowRelevance`, `seasonalWindowPool`,
 `visibleSeasonalRows`, `liveTrack`), pair rows from the page's pair set (`lib/pairSet.ts`, `pairRowData`),
@@ -143,7 +143,7 @@ evidence, so they might do better, but the placebo is there so a null result rea
 |---|---|---|
 | **G0** | Engine + golden tests (votes, roll-up, permutation + BH, overlap period) | Tests green; hand-check on today's prod pool (which groups come out, and why) |
 | **G1** | Panel at the top of Seasonal Patterns: live / upcoming sections, cards, level table, click-to-filter, CSV, hints, mode note | Probe local + prod |
-| **G2** | Coverage helpers: **"Pairs from scope"** (leg set = the filtered names, up to the existing 32-leg / 496-pair cap) so the relative stream has data; baskets as group votes; "leaders inside the group" note | Probe: storage legs → relative calls appear |
+| **G2** _(now essential, see §5)_ | Relative coverage: **each name ÷ the equal-weight scope basket** (one "vs universe" row per name, the purest "beats everything else"), plus **"Pairs from scope"** (leg set = the filtered names, up to the existing 32-leg / 496-pair cap) so the relative stream has data; baskets as group votes; "leaders inside the group" note | Probe: storage legs → relative calls appear |
 | **G3** | Walk-forward validation vs the calendar placebo (§2.5); finding on the panel with its date | Results written into §5 with prod numbers |
 | **G4** _(optional)_ | Nightly alert "new group call"; open a group's equal-weight basket ratio vs the rest in Charts with the period shaded (the regime-band primitive) | Only if G3 shows calls beat the placebo |
 
@@ -157,4 +157,44 @@ evidence, so they might do better, but the placebo is there so a null result rea
 
 ## 5. Build notes / results
 
-_(empty: fill in per phase.)_
+### G0: engine + golden tests (2026-11-13)
+
+**Files:**
+- `client/src/lib/seasonalGroupCalls.ts` (pure, worker-safe).
+- `client/src/lib/seasonalGroupInputs.ts` (page side: `buildGroupWindows(rows, today, lookahead, { legsOf,
+  basketGroupOf })` over `seasonalWindowPool`; kept apart because `lib/seasonalWindows` pulls in React-side
+  modules).
+- `scripts/test-seasonal-group-calls.ts` (all checks pass).
+
+**Engine API:**
+- `windowVotes` and `groupCalls(windows, metas, scope, { levels })` → `{ levels (contrast flags), rows,
+  counts, tests }`.
+- Helpers: `bhAdjust` and `overlapPeriod`.
+
+**Golden tests:**
+- Vote signs and weights; ended windows dropped.
+- BH and overlap.
+- A planted "Storage beats everyone" relative call (q 0.02); within-group pairs dropped; single-group level →
+  no contrast.
+- A uniformly bullish pool → no call.
+- 6/6 bullish storage in a 33% pool → call; thin flags; live vs upcoming separate; deterministic.
+
+**Two rules the tests added beyond the plan:**
+1. **Leave-one-group-out for relative calls** (`robustMargin` 0.05). When Storage beats everyone, the other
+   groups mechanically "underperform", but only against Storage. A relative call must hold with any single
+   counter-group's votes removed; it's skipped at two-group levels. Without the rule, Office and Resi came out
+   as false underperform calls.
+2. **Small groups are hard to call honestly.** With a 55%-bullish pool in a 24-name universe, 6 of 6 bullish
+   gives p ≈ 0.04 and q 0.24 across all the tests, which is the honest answer. Expect calls mainly from big
+   groups or strong contrasts.
+
+**Prod hand-check (2026-11-13, FactSet mode, 76 names):**
+- The page's default scan (semimonth, 30–180 d, top-5 per side, |t| ≥ 2) has 45 live or ≤ 14-day upcoming
+  windows. **Every one is bullish** (the mid-Nov → year-end rally): the absolute pool is 100% bullish, so 0
+  tests and 0 calls. That is correct, and it is exactly the market-wide case §2.3 guards against.
+- Levels: sub-industry has 16 groups; every broader FactSet level has just 2 (Equity REITs vs the rest), so
+  sub-industry is where any contrast lives.
+- **Consequence:** absolute windows alone will often say "everything is seasonally up". The useful
+  "outperform the rest" signal needs relative windows, so **G2 is now essential**. The best version is each
+  name ÷ the equal-weight scope basket (a relative window per name, directly "vs everything else"), with
+  pairs-from-scope as the second source.
