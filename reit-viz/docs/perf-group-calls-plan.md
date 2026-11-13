@@ -1,6 +1,6 @@
 # Group calls on every Performance view (plan)
 
-_Drafted 2026-11-13. Status: **P0–P4 SHIPPED 2026-11-13** (3cbd8a0, c7b122e, 38d6262, cd9318a, c7debbc; prod-verified; notes §5). P5 (Regimes) next. Extends the Seasonal Patterns "Group calls" panel
+_Drafted 2026-11-13. Status: **COMPLETE: P0–P5 SHIPPED 2026-11-13** (3cbd8a0, c7b122e, 38d6262, cd9318a, c7debbc, 7de8c42; all prod-verified; notes §5). **Finding: no view's group calls have an out-of-sample edge.** Extends the Seasonal Patterns "Group calls" panel
 (docs/seasonal-group-calls-plan.md: `lib/seasonalGroupCalls.ts`, `components/seasonal/SeasonalGroupCalls.tsx`,
 `lib/excessBars.ts`, `lib/seasonalGroupValidate.ts`) to the other Event Lab › Performance views. It reuses the
 point-in-time seasonal machinery in `shared/seasonalRank.ts` (`buildReturnTable`, `forecastAt`,
@@ -269,3 +269,53 @@ and 0.00% for the random group; noise shows no edge.
 
 **Reading:** no edge. Calls, if anything, reversed, but not significantly. CPI and the other macro types can
 be validated from the panel; only earnings is recorded here.
+
+### P5: Regimes (7de8c42, prod-verified)
+
+**Implementation:**
+- `regimeScores` / `validateRegimes` / `stateAt`, with a worker branch `view: "regimes"`.
+- The panel renders inside `RegimesSection` from the view's own point-in-time timeline (presets, custom
+  drivers, crossed regimes). The page passes the vs-scope bars through the `groupCalls` prop.
+- Score = annualised mean daily excess return on past days in today's state (the state known at the prior
+  close), with ≥ 126 days in the state.
+- Validate:
+  - Monthly checks, 21 bars apart (non-overlapping), using the state known that day.
+  - Scores come from earlier days only, via per-state prefix sums (19 s → under 1 s in the golden test).
+  - Outcome = the group's excess return over the next 21 bars.
+- Placebos: the scores of a different state, and a random group.
+
+**Golden test:** a state-dependent group gives real calls t 16.7; the other-state placebo is exactly
+reversed; noise shows no calls.
+
+**Prod (2026-11-13, default preset: 10Y yield, 91-day change ±25bp; today = Rising):**
+- Office underperform: −9.5% annualised excess vs pool +0.4%, 5/5, q 0.03.
+- Leans: Self-Storage outperform (+9.0%) and Apartments underperform (−5.5%).
+
+**Walk-forward (166 monthly checks, 2013-01 → 2026-10):**
+
+| | Real | Different state | Random group |
+|---|---|---|---|
+| Calls | 311 · hit 51% · −0.70% (t −0.6) | 371 · 53% · +0.16% | 309 · 50% · +0.02% |
+| Leans | 230 · 52% · +0.88% (t 1.5) | | |
+
+**Reading:** no edge.
+
+## 6. Summary across views (prod, 2026-11-13)
+
+| View | Calls (walk-forward) | Mean outcome (signed) | t |
+|---|---|---|---|
+| Seasonal Patterns (window votes) | 0 calls · 11 leans | −0.5% | −0.8 |
+| Monthly | 233 | +0.02% | 0.0 |
+| Seasonal Rank (1M) | 249 | +0.05% | 0.0 |
+| Periods / momentum (3M) | 145 | −0.22% | −0.2 |
+| Event Returns (earnings +1W) | 31 | −1.16% | −1.6 |
+| Regimes (10Y 91d) | 311 | −0.70% | −0.6 |
+
+**Conclusion:**
+- Every panel describes where the evidence clusters today. Across views it keeps pointing the same way
+  (Hotels / Retail up, NNN down on the seasonal views; Office weak around earnings and in rising-rate
+  regimes).
+- No view's calls have come true out of sample.
+- Two method lessons carried through the build:
+  - **two-sided p** when the direction is read off the data;
+  - **non-overlapping checks** whenever outcomes span more than the check spacing.

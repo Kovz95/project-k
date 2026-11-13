@@ -415,6 +415,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           scoreNote={`Score = each name's annualised excess return vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ 126 days in the state.`}
           validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid } } : null}
           outcomeLabel="the group's excess return over the next month"
+          finding={cfg.preset === REGIME_PRESETS[0].key && !cfg.spec2 ? "Validated 2026-11-13 on prod (10Y yield 91d change, 166 monthly checks 2013–2026): 311 calls came true 51% of the time with a mean excess of −0.70% (t −0.6) — no edge. Read the calls as how groups have behaved in this state, not a forecast." : undefined}
         />
       )}
       {/* Presets */}
