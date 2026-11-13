@@ -1,7 +1,7 @@
 // Performance group calls — walk-forward checks (docs/perf-group-calls-plan.md). Kernels: lib/perfGroupScores.
 //   in:  { view: "monthly", ...MonthlyValidateInput }
 //   out: { type: "progress", done, total } · { type: "result", result } · { type: "error", error }
-import { validateMonthly, validateSeasonalRank } from "@/lib/perfGroupScores";
+import { validateMonthly, validateSeasonalRank, validateMomentum } from "@/lib/perfGroupScores";
 
 self.onmessage = (e: MessageEvent) => {
   const m = e.data;
@@ -10,6 +10,7 @@ self.onmessage = (e: MessageEvent) => {
     let result;
     if (m.view === "monthly") result = validateMonthly(m, progress);
     else if (m.view === "seasonal-rank") result = validateSeasonalRank(m, progress);
+    else if (m.view === "momentum") result = validateMomentum(m, progress);
     else throw new Error(`unknown view ${m.view}`);
     (self as any).postMessage({ type: "result", result });
   } catch (err: any) {

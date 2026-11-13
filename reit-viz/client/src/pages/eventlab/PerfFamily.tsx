@@ -38,10 +38,11 @@ import { excessVsOthersBars } from "@/lib/excessBars";
 import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
 import { Hinted } from "@/components/Hinted";
-import { monthlyScores, seasonalRankScores } from "@/lib/perfGroupScores";
+import { monthlyScores, seasonalRankScores, momentumScores } from "@/lib/perfGroupScores";
 import { srHorizon } from "@shared/seasonalRank";
 import "@/lib/hints/perfGroupCalls";
 
+const PGC_LOOKBACKS = [{ bars: 21, label: "1M" }, { bars: 63, label: "3M" }, { bars: 126, label: "6M" }, { bars: 252, label: "12M" }] as const;
 const PGC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 import { yieldMain } from "@/lib/yieldMain";
 import { navigateToTicker } from "@/lib/navigateToTicker";
@@ -1398,7 +1399,7 @@ export default function PerfFamily() {
   const sgcScope = useMemo(() => tickerRows.filter((r: any) => !r.priceOnly && !r.isBasket && !r.isPair).map((r: any) => String(r.ticker)).slice(0, 200), [tickerRows]);
   // Scope closes + each name ÷ the equal-weight rest of scope, loaded ONCE for every view that
   // needs group calls (Seasonal Patterns vs-scope windows, Monthly, …). Query cache only.
-  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank");
+  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank" || viewMode === "periods" || viewMode === "seasonality");
   const { data: scopeBars, isFetching: scopeBarsLoading } = useQuery({
     queryKey: ["/perf-scope-bars", sgcScope.join("|")],
     enabled: needScopeBars,
@@ -1419,6 +1420,9 @@ export default function PerfFamily() {
   // Seasonal Rank group calls (P2): the view's own point-in-time seasonal score, on excess bars.
   const srOpts = useMemo(() => ({ horizonDays: srHorizon(seasonalRank.horizon).days, minYears: seasonalRank.minYears, lookback: seasonalRank.lookback, shrinkK: seasonalRank.shrinkK }), [seasonalRank.horizon, seasonalRank.minYears, seasonalRank.lookback, seasonalRank.shrinkK]);
   const srGroupScores = useMemo(() => (viewMode === "seasonal-rank" && exBarsObj ? seasonalRankScores(exBarsObj, new Date().toISOString().slice(0, 10), srOpts) : null), [viewMode, exBarsObj, srOpts]);
+  // Periods / Quarterly group calls (P3): trailing excess return = relative momentum.
+  const [pgcLookback, setPgcLookback] = useState<21 | 63 | 126 | 252>(63);
+  const momentumGroupScores = useMemo(() => ((viewMode === "periods" || viewMode === "seasonality") && exBarsObj ? momentumScores(exBarsObj, pgcLookback) : null), [viewMode, exBarsObj, pgcLookback]);
   const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth) : null), [viewMode, exBarsObj, pgcMonth]);
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
     queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars],
@@ -2137,6 +2141,27 @@ export default function PerfFamily() {
           </>
         ) : (
           <>
+          {(viewMode === "periods" || viewMode === "seasonality") && group.source !== "global" && (
+            <PerfGroupCalls
+              title={`over the last ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
+              scores={momentumGroupScores}
+              busy={scopeBarsLoading}
+              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              scope={sgcScope}
+              fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`}
+              scoreNote={`Momentum, not seasonality: score = each name's excess return vs the equal-weight rest of the scope over the last ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}. Validate asks whether the leaders kept leading over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}.`}
+              controls={
+                <div className="flex border border-border rounded">
+                  {PGC_LOOKBACKS.map((l) => (
+                    <Hinted key={l.bars} id="pgc-lookback"><button onClick={() => setPgcLookback(l.bars)} data-testid={`pgc-lookback-${l.label}`}
+                      className={`px-1.5 py-0.5 ${pgcLookback === l.bars ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{l.label}</button></Hinted>
+                  ))}
+                </div>
+              }
+              validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcLookback } : null}
+              outcomeLabel={`the group's mean excess return over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
+            />
+          )}
           {viewMode === "monthly" && group.source !== "global" && (
             <PerfGroupCalls
               title={`in ${PGC_MONTHS[pgcMonth - 1]}`}

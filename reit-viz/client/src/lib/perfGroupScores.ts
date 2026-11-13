@@ -181,6 +181,12 @@ export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number
     const iso = `${y}-${MM(m)}-${String(d).padStart(2, "0")}`;
     if (isoAddDays(iso, p.horizonDays + 7) < lastDate) checks.push(iso);
   }
+  // Non-overlapping: keep checks at least one horizon apart (overlapping spans share outcomes
+  // and inflate t).
+  for (let i = checks.length - 1, keep: string[] = [], last = ""; i >= -1; i--) {
+    if (i === -1) { checks.splice(0, checks.length, ...keep.reverse()); break; }
+    if (!last || isoAddDays(checks[i], p.horizonDays) <= last) { keep.push(checks[i]); last = checks[i]; }
+  }
   const outcomeOf = (t: string, iso: string) => {
     const tb = tables.get(t)!; const yi = +iso.slice(0, 4) - tb.firstYear;
     const v = yi >= 0 && yi < tb.Y ? tb.R[doyIndex(iso) * tb.Y + yi] : NaN;
@@ -223,6 +229,94 @@ export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number
   return {
     view: "seasonal-rank", checks: checks.length, first: checks[0] ?? "", last: checks[checks.length - 1] ?? "",
     placebos: ["Calendar-rotated history", "Random group, same dates"],
+    byStatus: {
+      call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
+      lean: { real: outcomeStat(buckets.lean.real), p1: outcomeStat(buckets.lean.p1), p2: outcomeStat(buckets.lean.p2) },
+    },
+    examples: examples.slice(-12),
+  };
+}
+
+// ── P3: Periods / Quarterly (momentum) ───────────────────────────────────────
+
+/** Last bar index with date ≤ iso (−1 when none). */
+function idxAtOrBefore(b: Bars, iso: string): number {
+  let lo = 0, hi = b.length - 1, ans = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (b[m].date <= iso) { ans = m; lo = m + 1; } else hi = m - 1; }
+  return ans;
+}
+/** % change of bars from index i0 to i1 (null when out of range / unpriced). */
+function chg(b: Bars, i0: number, i1: number): number | null {
+  if (i0 < 0 || i1 >= b.length || i1 <= i0) return null;
+  const a = b[i0].close, c = b[i1].close;
+  return a > 0 && c > 0 ? (c / a - 1) * 100 : null;
+}
+
+/** Trailing excess return over `bars` trading days as of the last bar (or `iso`). */
+export function momentumScores(barsBy: Record<string, Bars>, lookbackBars: number, iso?: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [t, b] of Object.entries(barsBy)) {
+    const i = iso ? idxAtOrBefore(b, iso) : b.length - 1;
+    const r = chg(b, i - lookbackBars, i);
+    if (r !== null && Number.isFinite(r)) out.set(t, r);
+  }
+  return out;
+}
+
+export interface MomentumValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; lookbackBars: number; permutations?: number }
+
+/**
+ * Momentum: at every month-end, score each name on its trailing excess return over the lookback,
+ * make the calls, and score each on the group's mean excess return over the NEXT lookback
+ * (does leadership persist?). Placebos: (1) the same call scored six months later (126 bars on —
+ * is the group just always ahead?); (2) a random same-size group.
+ */
+export function validateMomentum(p: MomentumValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
+  const names = p.scope.filter((t) => p.bars[t]?.length);
+  const L = p.lookbackBars, SHIFT = 126;
+  const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
+  let seed = 31337; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  // Month-end check dates on the longest name's calendar, with room for the forward window.
+  const ref = names.reduce((best, t) => (p.bars[t].length > (p.bars[best]?.length ?? 0) ? t : best), names[0]);
+  const cal = ref ? p.bars[ref].map((x) => x.date) : [];
+  // Non-overlapping: checks one forward window (L bars) apart — overlapping forward windows
+  // share outcomes and inflate t (pure noise gave t 3.0 with monthly checks at L = 63).
+  const checks: string[] = [];
+  for (let i = L + 252; i + L < cal.length; i += L) checks.push(cal[i]);
+  const fwd = (t: string, iso: string, shift: number) => { const b = p.bars[t]; const i = idxAtOrBefore(b, iso); return i < 0 ? null : chg(b, i + shift, i + shift + L); };
+  const groupFwd = (members: string[], iso: string, shift: number) => {
+    const xs = members.map((t) => fwd(t, iso, shift)).filter((x): x is number => x !== null && Number.isFinite(x));
+    return xs.length >= Math.max(2, Math.ceil(members.length / 2)) ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  };
+  const buckets = { call: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() }, lean: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() } };
+  const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
+  const examples: PGValidateResult["examples"] = [];
+  let done = 0;
+  for (const iso of checks) {
+    const sub: Record<string, Bars> = {};
+    for (const t of names) sub[t] = p.bars[t];
+    const rows = groupScoreCalls(momentumScores(sub, L, iso), p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
+    for (const r of rows) {
+      const members = names.filter((t) => metaBy.get(t)?.[r.level] === r.group);
+      const sign = r.direction === "out" ? 1 : -1;
+      const o = groupFwd(members, iso, 0);
+      if (o === null) continue;
+      const b = buckets[r.status as "call" | "lean"];
+      push(b.real, iso, sign * o);
+      const sh = groupFwd(members, iso, SHIFT);
+      if (sh !== null) push(b.p1, iso, sign * sh);
+      const pool = names.slice();
+      for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      const rg = groupFwd(pool.slice(0, members.length), iso, 0);
+      if (rg !== null) push(b.p2, iso, sign * rg);
+      if (r.status === "call") examples.push({ date: iso, level: r.level, group: r.group, direction: r.direction, outcome: sign * o });
+    }
+    onProgress?.(++done, checks.length);
+  }
+  return {
+    view: "momentum", checks: checks.length, first: checks[0] ?? "", last: checks[checks.length - 1] ?? "",
+    placebos: ["Same call, six months later", "Random group, same dates"],
+    // checks are one lookback apart (non-overlapping outcomes)
     byStatus: {
       call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
       lean: { real: outcomeStat(buckets.lean.real), p1: outcomeStat(buckets.lean.p1), p2: outcomeStat(buckets.lean.p2) },

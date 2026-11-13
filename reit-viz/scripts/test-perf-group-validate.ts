@@ -1,6 +1,6 @@
 // Golden tests for lib/perfGroupScores (docs/perf-group-calls-plan.md P1+).
 // Run: npx tsx scripts/test-perf-group-validate.ts
-import { validateMonthly, monthlyScores, monthTable, monthScore, seasonalRankScores, validateSeasonalRank } from "../client/src/lib/perfGroupScores";
+import { validateMonthly, monthlyScores, monthTable, monthScore, seasonalRankScores, validateSeasonalRank, momentumScores, validateMomentum } from "../client/src/lib/perfGroupScores";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
 import type { GSMeta } from "../client/src/lib/groupScoreCalls";
 
@@ -72,6 +72,29 @@ console.log("4. Seasonal Rank: planted March effect validates; noise doesn't");
   console.log(`     ${r.checks} checks; calls real ${JSON.stringify(c.real)} · rotated ${JSON.stringify(c.p1)} · random ${JSON.stringify(c.p2)}`);
   check((c.real.t ?? 0) > 2 && c.real.mean > (c.p1.mean || 0) && c.real.mean > (c.p2.mean || 0), "planted effect: real calls significant and beat both placebos");
   const noise = validateSeasonalRank({ bars: Object.fromEntries(excessVsOthersBars(marchWorld(5, false))), metas, scope, levels: ["subindustry"], ...opts, permutations: 150 });
+  console.log(`     noise calls ${JSON.stringify(noise.byStatus.call.real)}`);
+  check(noise.byStatus.call.real.t == null || Math.abs(noise.byStatus.call.real.t) < 2, "noise: no significant edge");
+}
+
+console.log("5. Momentum: persistent drift validates (and the +6M placebo too — 'always ahead'); noise doesn't");
+{
+  const driftWorld = (seed: number, plant: boolean) => {
+    let a = seed; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+    const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+    return new Map(metas.map((m) => {
+      let v = 100;
+      const st = plant && m.subindustry === "Storage";
+      return [m.ticker, days.map((d) => ({ time: d, value: (v *= 1 + 0.008 * nrm() + (st ? 0.0015 : 0)) }))] as [string, { time: string; value: number }[]];
+    }));
+  };
+  const bars = Object.fromEntries(excessVsOthersBars(driftWorld(6, true)));
+  const sc = momentumScores(bars, 63);
+  check(sc.size === 30 && sc.get("STO0")! > sc.get("OFF0")!, "trailing 3M scores for every name; drifting Storage ahead");
+  const r = validateMomentum({ bars, metas, scope, levels: ["subindustry"], lookbackBars: 63, permutations: 150 });
+  const c = r.byStatus.call;
+  console.log(`     ${r.checks} checks; calls real ${JSON.stringify(c.real)} · +6M ${JSON.stringify(c.p1)} · random ${JSON.stringify(c.p2)}`);
+  check((c.real.t ?? 0) > 2 && c.real.mean > (c.p2.mean || 0), "drift: real calls significant and beat the random group");
+  const noise = validateMomentum({ bars: Object.fromEntries(excessVsOthersBars(driftWorld(7, false))), metas, scope, levels: ["subindustry"], lookbackBars: 63, permutations: 150 });
   console.log(`     noise calls ${JSON.stringify(noise.byStatus.call.real)}`);
   check(noise.byStatus.call.real.t == null || Math.abs(noise.byStatus.call.real.t) < 2, "noise: no significant edge");
 }
