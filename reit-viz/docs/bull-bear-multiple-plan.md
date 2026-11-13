@@ -491,3 +491,13 @@ pairs (`fitBearWiden`, `WalkForwardResult.fittedBearWiden`). It's shown as `bbs-
 - **Fitted ×1.49** at 20/80, 12M, FY1 (the same 155-date walk-forward). **×1.5 is the calibrated
   choice.**
 - PLD at ×1.5: bear 15.0 → 12.8, downside −26.9% → −37.5%.
+
+### ×1.5 is the default (2026-11-13, 1b3580d, prod-verified)
+
+- `DEFAULT_UI.bearWiden = 1.5` on the lens and the tab. Saved workspaces without the key get it; the engine
+  default stays at 1.
+- **Walk-forward with ×1.5 on prod** (same 155 dates): **blend 19.8% below / 59.7% inside / 20.5% above**,
+  on the 20/60/20 target. The raw blend was 26.9 / 52.6 / 20.5.
+- Probe gotchas:
+  - After a deploy the app can reload once during boot, so every probe now retries the first load.
+  - On bb2, "all ↑" Skew cells (bear above today) display no number; the order check skips them.

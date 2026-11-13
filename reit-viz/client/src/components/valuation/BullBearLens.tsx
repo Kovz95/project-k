@@ -348,7 +348,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
         <HistoryChart input={me} row={row} lookback={lookback} target={target} />
         <div className="text-[10px] text-muted-foreground max-w-[1100px]" data-testid="bb-footnote">
           Multiple only: the consensus estimate is held at today's value, so a price = multiple × today's estimate. Own-history and rates ranges use the constant-maturity (NTM) P/FFO, which has no February roll step.
-          Validated 2026-11-13 on prod (72 names, monthly 2013–2025): a 20/80 blend held 52.6% of 12-month outcomes (target 60%; 26.9% fell below the bear case), so the bear case is widened ×1.5 by default (the walk-forward fit was ×1.49; "Widen bear: Off" shows the raw blend). Skew did not predict 12-month returns (IC −0.04, t −1.3): use it for framing, not timing.
+          Validated 2026-11-13 on prod (72 names, monthly 2013–2025): a 20/80 blend held 52.6% of 12-month outcomes (target 60%; 26.9% fell below the bear case), so the bear case is widened ×1.5 by default (fit ×1.49); with it the range held 59.7% (19.8% below / 20.5% above, on target). "Widen bear: Off" shows the raw blend. Skew did not predict 12-month returns (IC −0.04, t −1.3): use it for framing, not timing.
         </div>
       </>}
     </div>
