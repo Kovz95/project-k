@@ -1,6 +1,6 @@
 # Bull / Bear P/FFO multiple (plan)
 
-_Drafted 2026-11-13. Status: **B0 + B0.1 + B1 + B2 BUILT 2026-11-13** (00dc0d7, ea16dcf, 512bc94 prod-verified; B2 commit; build notes §5). B3 not started. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
+_Drafted 2026-11-13. Status: **B0–B3 BUILT and prod-verified 2026-11-13** (00dc0d7, ea16dcf, 512bc94, 7a56016, a13f69b; build notes §5). B4 optional, not recommended given the B3 finding. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
 / R:R, `impliedMoveToMultiple`), the own-history convention (`lib/valuationContext.ts`), the attribution loader with
 the FY-roll chain-link (`lib/attribution.ts` `loadBasisAligned`), the peer taxonomy (`lib/classTaxonomy.ts`
 `PEER_GROUP_KEYS`), the macro static pipeline (`lib/macroStatic.ts` `fetchStaticSeries("DGS10")`), the Valuation
@@ -410,6 +410,45 @@ The worker-path check is strict on prod only.
   at about today's multiple.
 - Read Skew next to Agree. Option for B3/B4: a headline that doesn't divide by a near-zero downside
   (up − |down|, or the mid's move).
+
+### B3: Validate (2026-11-13, a13f69b, prod-verified)
+
+**Files and wiring:**
+- `lib/bullBearValidate.ts` (pure, in the worker).
+- `walkForward()` in the engine: one pass gives the calibration (per anchor, blend, sub-industry) and every
+  name's point-in-time Skew and percentile on each rebalance date. Calibration now wraps it.
+- The samples feed `buildRankPanel` + `runRankValidate`: IC, Newey-West t, quintiles, top-minus-bottom, at
+  3 / 6 / 12M. Plain cheapness (a low own-history percentile is better) runs as the control.
+- UI: the **Validate** button on the Screener tab (`bbs-validate-*`) reuses the last run's inputs. The result
+  is persisted with the rows. Skew's 2% floor now also applies when the bear case is above today.
+
+**Prod finding** (72 names, FY1, 12M, 20/80; 155 rebalance dates 2013-01 → 2025-11, about 824 independent
+observations; 30 s in the worker):
+
+| Calibration | Below (20) | Inside (60) | Above (20) |
+|---|---|---|---|
+| Own | 28.0 | 47.8 | 24.1 |
+| Peer | 27.9 | 45.8 | 26.3 |
+| Growth | 24.5 | 46.0 | 29.5 |
+| Rates | 27.3 | 53.2 | 19.5 |
+| **Blend** | **26.9** | **52.6** | **20.5** |
+
+- **By sub-industry:** NNN 56%, Industrial 57%, Office 58% (only 9% above), Retail 48%, Apartments 48% (30%
+  above), Hotels 49%.
+
+| Rank test | IC 3M / 6M / 12M | Top − bottom 12M | 12M by quintile (Q1 → Q5) |
+|---|---|---|---|
+| Skew | −0.018 / −0.031 / −0.043 (t −0.9 / −1.2 / −1.3) | −1.7% (t −0.9) | +6.1 / +4.7 / +3.8 / +5.2 / +7.4% |
+| Cheapness | −0.040 / −0.045 / −0.053 (t ≤ 1.3) | −3.5% (t −1.0) | +3.8 / +6.3 / +5.6 / +4.5 / +7.1% |
+
+**Reading:**
+- The ranges are too narrow: about 53% inside against 60%, with the miss on the downside, so bear cases are
+  too mild.
+- **Skew has no forward-return edge.** It is slightly negative and not significant, and so is plain
+  cheapness. This matches every other valuation ranking tested in the app.
+- The finding text in the lens, the tab and the hints now quotes these prod numbers.
+- **B4 (Skew as a Rank Matrix metric, alerts) is not recommended.** A calibration-factor option (widening
+  bear cases by about 1.3×) would be the only follow-up worth considering.
 
 **Gotcha:** writing the probe's JS with Python string escapes turned `"
 "` into a real newline inside a JS

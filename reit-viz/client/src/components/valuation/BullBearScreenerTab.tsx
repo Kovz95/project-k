@@ -375,7 +375,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
         </span>}
         {stale && !running && <span className="text-amber-400" data-testid="bbs-stale">settings changed since the last run — Run again to apply</span>}
         {err && <span className="text-rose-400" data-testid="bbs-error">{err}</span>}
-        <span className="ml-auto">Multiple only: prices = multiple × today's consensus. Validated 2026-11-13: a 20/80 blend held 54% of 12-month outcomes (target 60%).</span>
+        <span className="ml-auto">Multiple only: prices = multiple × today's consensus. Validated 2026-11-13 on prod: a 20/80 blend held 52.6% of 12-month outcomes (target 60%); Skew did not rank returns (IC −0.04, t −1.3).</span>
       </div>
       {(valBusy || valMsg) && <div className="px-3 py-1 text-[10px] text-muted-foreground border-b border-border/50 inline-flex items-center gap-1" data-testid="bbs-validate-progress">{valBusy && <Loader2 className="w-3 h-3 animate-spin text-amber-400" />}{valMsg}</div>}
       {val && <ValidatePanel val={val} withSettings={valWith} open={showVal} onToggle={() => setShowVal((v) => !v)} />}

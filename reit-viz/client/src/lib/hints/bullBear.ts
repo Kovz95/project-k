@@ -9,7 +9,7 @@ export const HINT_PAGE: HintPageSpec = {
   files: ["client/src/components/valuation/BullBearLens.tsx"],
 };
 
-const CALIB = "Validated 2026-11-13 (92 names, quarterly since 2010, 12M, 20/80): the blend held 54% of outcomes vs the 60% target — slightly too narrow, mostly on the downside.";
+const CALIB = "Validated 2026-11-13 on prod (72 names, monthly 2013–2025, 12M, 20/80): the blend held 52.6% of outcomes vs the 60% target (26.9% fell below, 20.5% above) — too narrow, mostly on the downside. Skew did not rank 12-month returns (IC −0.04, t −1.3), and neither did plain cheapness.";
 
 export const BULL_BEAR_HINTS: HintCatalog = {
   "bb-period": {
