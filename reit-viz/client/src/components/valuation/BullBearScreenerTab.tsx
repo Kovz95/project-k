@@ -27,7 +27,7 @@ import type { BBValidateResult, BBRvSummary } from "@/lib/bullBearValidate";
 import type { CalibKey, CalibStat } from "@/lib/bullBearMultiple";
 import { PEER_GROUP_KEYS } from "@/lib/classTaxonomy";
 import {
-  TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, DEFAULT_UI, Seg, fin, fx, fpct, fusd, move,
+  TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, BEAR_WIDENS, DEFAULT_UI, Seg, fin, fx, fpct, fusd, move,
   settingsFrom, readUiSettings, peerPool, type BBUiSettings,
 } from "@/components/valuation/bullBearControls";
 import "@/lib/hints/bullBear";
@@ -139,6 +139,8 @@ function ValidatePanel({ val, withSettings, open, onToggle }: { val: BBValidateR
         <button onClick={onToggle} className="font-semibold text-[11px] inline-flex items-center gap-1" data-testid="bbs-validate-toggle">{open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}Validate</button>
         <span className="text-muted-foreground" data-testid="bbs-validate-headline">
           {val.first} → {val.last} · {val.dates} rebalance dates · ~{val.indep.toFixed(0)} independent obs. · blend held <b className="text-foreground">{fx(inside, 1)}%</b> inside its {lo}/{100 - lo} band (target {100 - 2 * lo}%)
+          {(val.bearWiden ?? 1) !== 1 && <> · bear widened ×{val.bearWiden}</>}
+          {val.fittedBearWiden != null && <span data-testid="bbs-validate-fitted"> · fitted bear widening <b className="text-foreground">×{val.fittedBearWiden.toFixed(2)}</b> (would have put {lo}% below the bear case)</span>}
           {withSettings && <> · P/FFO {withSettings.period}, {hLabel}</>}
         </span>
       </div>
@@ -348,6 +350,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
         <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">Lookback:</span><Seg testId="bbs-lookback" options={LOOKBACKS} value={ui.lookback} onChange={set("lookback")} /></div>
         <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">Peers:</span><Seg testId="bbs-peers" options={PEER_GROUP_KEYS.map((k) => ({ k, label: PEER_LABELS[k] }))} value={ui.peerLevel} onChange={set("peerLevel")} /></div>
         <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">10Y move:</span><Seg testId="bbs-shock" options={SHOCKS} value={ui.shock} onChange={set("shock")} /></div>
+        <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">Widen bear:</span><Seg testId="bbs-bear-widen" options={BEAR_WIDENS} value={ui.bearWiden as 1 | 1.25 | 1.5} onChange={set("bearWiden")} /></div>
         <Hinted id="bbs-anchors-toggle">
           <button onClick={() => setShowAnchors((v) => !v)} data-testid="bbs-anchors-toggle"
             className={`px-1.5 py-0.5 text-[10px] border rounded ${showAnchors ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>Anchor columns {showAnchors ? "on" : "off"}</button>

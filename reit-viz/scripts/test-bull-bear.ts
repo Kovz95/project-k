@@ -2,7 +2,7 @@
 // Run: npx tsx scripts/test-bull-bear.ts
 import {
   DEFAULT_BB_SETTINGS, rollingPercentile, theilSen, anchorOwn, anchorRates, anchorGrowth, prepareTicker,
-  peerPremiumSeries, resolvePeers, blendAnchors, buildContext, bullBearAt, calibrate, impliedMove, ntmEstimate, SKEW_MIN_DOWN,
+  peerPremiumSeries, resolvePeers, blendAnchors, buildContext, bullBearAt, calibrate, impliedMove, ntmEstimate, SKEW_MIN_DOWN, widenBear, fitBearWiden, walkForward,
   type BBTickerInput, type BBMeta, type BBSettings, type RateSeries, type Anchor,
 } from "../client/src/lib/bullBearMultiple";
 import { percentileRank } from "../client/src/lib/valuationContext";
@@ -294,6 +294,31 @@ console.log("10. resolvePeers");
   const r9 = resolvePeers("A", metas, all, "subindustry", 9);
   check(r9.level === "sector" && r9.peers.length === 4, "never enough → widest level reached");
   check(resolvePeers("A", metas, new Set(["A", "C"]), "subindustry", 1).peers.join() === "C", "only names with data count");
+}
+
+console.log("11. bear widening");
+{
+  check(near(widenBear(20, 18, 1.5), 20 * Math.exp(1.5 * Math.log(0.9))), "×1.5 in log space: 18 on 20 → 20·0.9^1.5");
+  check(widenBear(20, 22, 1.5) === 22 && widenBear(20, 18, 1) === 18, "bear above today / k = 1 unchanged");
+  const dates = calendar(2600);
+  const inp = walkInput("W", dates, 5);
+  const r1 = bullBearAt(buildContext([inp], [], null, S), "W")!;
+  const r2 = bullBearAt(buildContext([inp], [], null, { ...S, bearWiden: 1.5 }), "W")!;
+  check(r2.bearRaw === r1.bear && r2.bear < r1.bear && r2.down < r1.down && near(r2.bearPrice, r2.bear * r2.est), `×1.5: bear ${f(r1.bear, 2)} → ${f(r2.bear, 2)}, down ${f(r1.down, 1)}% → ${f(r2.down, 1)}%`);
+  check(r2.bull === r1.bull && r2.mid === r1.mid, "bull / mid untouched");
+  // Fit: outcomes log-normal with σ 0.2; the bear sits at exp(−0.1) (too mild for q20 = exp(−0.168)).
+  let a = 3; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+  const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+  const pairs: [number, number][] = Array.from({ length: 4000 }, () => [Math.exp(0.2 * nrm()), Math.exp(-0.1)]);
+  const k = fitBearWiden(pairs, 0.2)!;
+  check(Math.abs(k - 1.68) < 0.1, `fitted k ${k} ≈ 0.168 / 0.1 = 1.68`);
+  const below = pairs.filter(([r, br]) => r < Math.pow(br, k)).length / pairs.length;
+  check(Math.abs(below - 0.2) < 0.02, `with k, ${f(below * 100, 1)}% fall below (target 20%)`);
+  check(fitBearWiden(pairs.slice(0, 10), 0.2) === null, "too few pairs → null");
+  // Walk-forward reports a fitted factor on random walks (anchor A was a bit narrow there).
+  const rw = Array.from({ length: 12 }, (_, k2) => walkInput(`RW${k2}`, calendar(4200), 500 + k2));
+  const wf = walkForward(buildContext(rw, [], null, S), { every: 42 });
+  check(wf.fittedBearWiden !== null && wf.fittedBearWiden >= 0.8 && wf.fittedBearWiden <= 2, `random-walk fitted bear widening ×${wf.fittedBearWiden}`);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

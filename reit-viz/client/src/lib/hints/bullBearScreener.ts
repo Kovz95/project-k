@@ -25,6 +25,7 @@ export const BULL_BEAR_SCREENER_HINTS: HintCatalog = {
     note: "Peers are drawn from the whole workbook universe, not just the scope above — screening one sub-industry still compares each name with its full peer group (so the load covers more names than the scope).",
   },
   "bbs-shock": same("bb-shock"),
+  "bbs-bear-widen": same("bb-bear-widen"),
   "bbs-anchors-toggle": {
     does: "Show each anchor's bear–bull range as its own column (✗ = computed but not in the blend).",
   },

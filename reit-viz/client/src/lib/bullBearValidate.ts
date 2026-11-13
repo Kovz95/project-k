@@ -37,6 +37,10 @@ export interface BBValidateResult {
   skew: BBRvSummary | null;
   cheap: BBRvSummary | null;
   qLo: number;
+  /** Bear widening that would have put qLo of outcomes below the raw blended bear (walk-forward). */
+  fittedBearWiden: number | null;
+  /** The widening in force during this run. */
+  bearWiden: number;
 }
 
 const slimRv = (r: RankValidateResult): BBRvSummary => ({
@@ -78,5 +82,6 @@ export function runBullBearValidation(p: BBValidateInput, onProgress?: (phase: s
   return {
     byKey: wf.byKey, byGroup: wf.byGroup, dates: wf.dates.length, first: wf.dates[0] ?? "", last: wf.dates[wf.dates.length - 1] ?? "",
     indep: wf.indep, samples: wf.samples.length, skew, cheap, qLo: p.settings.qLo,
+    fittedBearWiden: wf.fittedBearWiden, bearWiden: p.settings.bearWiden ?? 1,
   };
 }

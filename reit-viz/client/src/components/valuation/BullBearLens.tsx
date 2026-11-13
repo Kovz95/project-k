@@ -18,7 +18,7 @@ import { type TickerOption, TickerSearchSelect } from "@/components/TickerSearch
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/bullBear"; // registers the bb-* hint catalog
-import { TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, Seg, fin, fx, fpct, fusd, move, quantileOf, settingsFrom, readUiSettings, peerPool, type BBUiSettings } from "@/components/valuation/bullBearControls";
+import { TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, BEAR_WIDENS, Seg, fin, fx, fpct, fusd, move, quantileOf, settingsFrom, readUiSettings, peerPool, type BBUiSettings } from "@/components/valuation/bullBearControls";
 
 // ── Football field: one bar per anchor, bear → bull, mid tick, today + your line ──
 function FootballField({ row, target, axis, selected, onSelect }: { row: BBRow; target: number; axis: "mult" | "price"; selected: AnchorKey; onSelect: (k: AnchorKey) => void }) {
@@ -155,9 +155,10 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
   const [lookback, setLookback] = useState<number>(2520);
   const [peerLevel, setPeerLevel] = useState<PeerGroupKey>("subindustry");
   const [shock, setShock] = useState<"hist" | number>("hist");
+  const [bearWiden, setBearWiden] = useState<number>(1);
   const [axis, setAxis] = useState<"mult" | "price">("mult");
   const [selected, setSelected] = useState<AnchorKey>("own");
-  const serialize = useCallback(() => ({ period, band, horizon, lookback, peerLevel, shock, axis, selected }), [period, band, horizon, lookback, peerLevel, shock, axis, selected]);
+  const serialize = useCallback(() => ({ period, band, horizon, lookback, peerLevel, shock, bearWiden, axis, selected }), [period, band, horizon, lookback, peerLevel, shock, bearWiden, axis, selected]);
   const applyUi = useCallback((u: Partial<BBUiSettings>) => {
     if (u.period) setPeriod(u.period);
     if (u.band !== undefined) setBand(u.band);
@@ -165,6 +166,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
     if (u.lookback !== undefined) setLookback(u.lookback);
     if (u.peerLevel) setPeerLevel(u.peerLevel);
     if (u.shock !== undefined) setShock(u.shock);
+    if (u.bearWiden !== undefined) setBearWiden(u.bearWiden);
   }, []);
   const restore = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
@@ -177,7 +179,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
   // Declared after the workspace restore so it wins on that visit.
   useEffect(() => { if (settingsRequest) applyUi(settingsRequest); }, [settingsRequest, applyUi]);
 
-  const settings: BBSettings = useMemo(() => settingsFrom({ band, horizon, lookback, peerLevel, shock }), [band, horizon, lookback, peerLevel, shock]);
+  const settings: BBSettings = useMemo(() => settingsFrom({ band, horizon, lookback, peerLevel, shock, bearWiden }), [band, horizon, lookback, peerLevel, shock, bearWiden]);
 
   // ── Your multiple, per ticker + period (server prefs, per data mode) ──
   const [targets, setTargets] = useState<Record<string, number>>({});
@@ -257,6 +259,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
         <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">Lookback:</span><Seg testId="bb-lookback" options={LOOKBACKS} value={lookback} onChange={setLookback} /></div>
         <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">Peers:</span><Seg testId="bb-peers" options={PEER_GROUP_KEYS.map((k) => ({ k, label: PEER_LABELS[k] }))} value={peerLevel} onChange={setPeerLevel} /></div>
         <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">10Y move:</span><Seg testId="bb-shock" options={SHOCKS} value={shock} onChange={setShock} /></div>
+        <div className="flex items-center gap-1"><span className="text-[10px] text-muted-foreground">Widen bear:</span><Seg testId="bb-bear-widen" options={BEAR_WIDENS} value={bearWiden as 1 | 1.25 | 1.5} onChange={setBearWiden} /></div>
         <div className="flex items-center gap-1">
           <span className="text-[10px] text-muted-foreground">Your P/FFO:</span>
           <Hinted id="bb-target">
@@ -282,7 +285,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
             <div className="text-[10px] text-muted-foreground">own-history pctile {fx(row.pct, 0)} · ${fusd(row.close)} · est {fx(row.est, 2)}</div>
           </div>
           <div className="border border-border rounded px-2 py-1">
-            <div className="text-[10px] text-muted-foreground">Bear · Mid · Bull (blend of {row.nOk})</div>
+            <div className="text-[10px] text-muted-foreground">Bear · Mid · Bull (blend of {row.nOk}){bearWiden !== 1 && fin(row.bearRaw) && row.bearRaw !== row.bear ? <span data-testid="bb-bear-widened"> · bear widened ×{bearWiden} from {fx(row.bearRaw)}</span> : null}</div>
             <div className="text-sm font-bold" data-testid="bb-blend"><span className="text-rose-400">{fx(row.bear)}</span> · {fx(row.mid)} · <span className="text-emerald-400">{fx(row.bull)}</span></div>
             <div className="text-[10px] text-muted-foreground">${fusd(row.bearPrice)} – ${fusd(row.bullPrice)}</div>
           </div>

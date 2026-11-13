@@ -37,6 +37,10 @@ export const BULL_BEAR_HINTS: HintCatalog = {
     does: "The 10Y move in the rates anchor: Hist = the 80th percentile of 12-month 10Y moves in the lookback, or a fixed ±50 / ±100bp.",
     read: "The anchor pools 10Y up and 10Y down with the rest of the multiple's usual swing, so the shock size changes the range less than you'd think (calibration barely moved between ±50bp and ±100bp).",
   },
+  "bb-bear-widen": {
+    does: "Widen the blended bear case in log space: ×1.25 turns a −10% downside into about −12.3%, ×1.5 into about −14.6%. Bull and mid are unchanged.",
+    read: "The walk-forward check found the 20/80 bear too mild (26.9% of 12-month outcomes fell below it vs the 20% target). The screener's Validate reports the fitted factor that would have hit 20%. Skew and bear prices use the widened bear.",
+  },
   "bb-target": {
     does: "Your own P/FFO for this name and basis. It's saved per ticker (and per data mode) and follows you between machines.",
     read: "Shows the implied price, whether it falls inside the blended range, and which percentile of each anchor's outcomes it sits at.",

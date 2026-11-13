@@ -98,6 +98,9 @@ export interface BBSettings {
   rateShock: "hist" | number;
   /** Blend: anchors' mids spread wider than this fraction of M0 → disagree. */
   disagreeAt: number;
+  /** Widen the blended bear case: bear = m0 · exp(k · ln(bear / m0)) for a bear below today
+   *  (k = 1 off). B3 found the 20/80 blend too mild on the downside (26.9% fell below vs 20%). */
+  bearWiden?: number;
   /** Explicit peer list (e.g. a basket) instead of the taxonomy. */
   peerTickers?: string[];
 }
@@ -118,6 +121,7 @@ export const DEFAULT_BB_SETTINGS: BBSettings = {
   rateStep: 5,
   rateShock: "hist",
   disagreeAt: 0.25,
+  bearWiden: 1,
 };
 
 export interface Anchor {
@@ -154,7 +158,9 @@ export interface BBRow {
   /** Own-history percentile of today's multiple (ntm series, lookback window). */
   pct: number;
   anchors: Record<AnchorKey, Anchor>;
+  /** Blended bear after any widening (`bearRaw` = before). */
   bear: number;
+  bearRaw: number;
   mid: number;
   bull: number;
   /** Implied % price moves to the blended bear / mid / bull. */
@@ -176,6 +182,25 @@ export interface BBRow {
 /** Skew floor on the downside (percentage points): a bear case a hair under today
  *  would otherwise send up ÷ |down| into the hundreds (B2: 107.75 on one name). */
 export const SKEW_MIN_DOWN = 2;
+
+/** The blended bear widened by `k` in log space (only when it is below today). */
+export function widenBear(m0: number, bear: number, k: number): number {
+  if (!fin(m0) || !fin(bear) || m0 <= 0 || bear <= 0 || bear >= m0 || !(k > 0) || k === 1) return bear;
+  return m0 * Math.exp(k * Math.log(bear / m0));
+}
+
+/** The widening k that puts `qLo` of realised re-rates below the bear case: smallest k in
+ *  [0.5, 4] (step 0.01) with share(realised < (bear/m0)^k) ≤ qLo. `pairs` = [realised, bear/m0]. */
+export function fitBearWiden(pairs: [number, number][], qLo: number): number | null {
+  if (pairs.length < 50) return null;
+  const n = pairs.length;
+  for (let k = 0.5; k <= 4.0001; k += 0.01) {
+    let below = 0;
+    for (const [r, br] of pairs) if (r < (br < 1 && br > 0 ? Math.pow(br, k) : br)) below++;
+    if (below / n <= qLo) return Math.round(k * 100) / 100;
+  }
+  return 4;
+}
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -670,7 +695,8 @@ export function bullBearAt(ctx: BBContext, ticker: string, date?: string): BBRow
   };
   const b = blendAnchors(ANCHOR_KEYS.map((k) => anchors[k]), m0, s);
   const est = close / m0;
-  const down = impliedMove(m0, b.bear), up = impliedMove(m0, b.bull);
+  const bear = widenBear(m0, b.bear, s.bearWiden ?? 1);
+  const down = impliedMove(m0, bear), up = impliedMove(m0, b.bull);
   return {
     ticker,
     date: inp.dates[d],
@@ -679,13 +705,14 @@ export function bullBearAt(ctx: BBContext, ticker: string, date?: string): BBRow
     est,
     pct: p.pct[d],
     anchors,
-    bear: b.bear,
+    bear,
+    bearRaw: b.bear,
     mid: b.mid,
     bull: b.bull,
     down,
     toMid: impliedMove(m0, b.mid),
     up,
-    bearPrice: b.bear * est,
+    bearPrice: bear * est,
     bullPrice: b.bull * est,
     skew: fin(up) && fin(down) ? up / Math.max(-down, SKEW_MIN_DOWN) : NaN,
     spread: b.spread,
@@ -724,6 +751,8 @@ const emptyStat = (): CalibStat => ({ n: 0, below: 0, inside: 0, above: 0 });
 export interface BBSample { date: string; ticker: string; skew: number; pct: number }
 
 export interface WalkForwardResult extends CalibResult {
+  /** The bear widening that would have put qLo of realised outcomes below the (raw) blended bear. */
+  fittedBearWiden: number | null;
   /** Blend calibration per group (e.g. sub-industry). */
   byGroup: Record<string, CalibStat>;
   /** Every name's point-in-time Skew / percentile on every rebalance date — including the
@@ -750,6 +779,7 @@ export function walkForward(
   const warm = opts.warmBars ?? s.minHistory;
   const byKey = { own: emptyStat(), peer: emptyStat(), growth: emptyStat(), rates: emptyStat(), blend: emptyStat() } as Record<CalibKey, CalibStat>;
   const byGroup: Record<string, CalibStat> = {};
+  const bearPairs: [number, number][] = [];
   const samples: BBSample[] = [];
   const used: string[] = [];
   const idxs: number[] = [];
@@ -780,6 +810,7 @@ export function walkForward(
       }
       if (fin(row.bear) && fin(row.bull)) {
         tally(byKey.blend, realised, row.bear / row.m0, row.bull / row.m0);
+        if (fin(row.bearRaw)) bearPairs.push([realised, row.bearRaw / row.m0]);
         const g = opts.groups?.[t];
         if (g) tally((byGroup[g] ??= emptyStat()), realised, row.bear / row.m0, row.bull / row.m0);
       }
@@ -789,7 +820,7 @@ export function walkForward(
     if (any) used.push(date);
     opts.onProgress?.(++done, idxs.length);
   }
-  return { byKey, byGroup, samples, dates: used, indep: (pairs * every) / s.horizon };
+  return { byKey, byGroup, samples, dates: used, indep: (pairs * every) / s.horizon, fittedBearWiden: fitBearWiden(bearPairs, s.qLo) };
 }
 
 /** Calibration only (walkForward without the samples). */

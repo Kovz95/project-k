@@ -15,6 +15,8 @@ export const HORIZONS = [{ k: 63, label: "3M" }, { k: 126, label: "6M" }, { k: 2
 export const LOOKBACKS = [{ k: 1260, label: "5Y" }, { k: 2520, label: "10Y" }, { k: 100000, label: "Max" }] as const;
 export const PEER_LABELS: Record<PeerGroupKey, string> = { subindustry: "Sub-ind.", industry: "Industry", industryGroup: "Ind. group", sector: "Sector" };
 export const SHOCKS: { k: "hist" | number; label: string }[] = [{ k: "hist", label: "Hist" }, { k: 50, label: "±50bp" }, { k: 100, label: "±100bp" }];
+/** Bear-case widening (log space): B3 found the blend's bear too mild (26.9% fell below vs 20%). */
+export const BEAR_WIDENS = [{ k: 1, label: "Off" }, { k: 1.25, label: "×1.25" }, { k: 1.5, label: "×1.5" }] as const;
 
 export const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 export const fx = (x: number | undefined, d = 1) => (fin(x) ? x.toFixed(d) : "—");
@@ -35,8 +37,9 @@ export interface BBUiSettings {
   lookback: number;
   peerLevel: PeerGroupKey;
   shock: "hist" | number;
+  bearWiden: number;
 }
-export const DEFAULT_UI: BBUiSettings = { period: "FY1", band: 20, horizon: 252, lookback: 2520, peerLevel: "subindustry", shock: "hist" };
+export const DEFAULT_UI: BBUiSettings = { period: "FY1", band: 20, horizon: 252, lookback: 2520, peerLevel: "subindustry", shock: "hist", bearWiden: 1 };
 
 /** Validated subset of `c` (workspace restore, presets, hand-offs). */
 export function readUiSettings(c: any): Partial<BBUiSettings> {
@@ -48,12 +51,13 @@ export function readUiSettings(c: any): Partial<BBUiSettings> {
   if (LOOKBACKS.some((l) => l.k === c.lookback)) out.lookback = c.lookback;
   if ((PEER_GROUP_KEYS as readonly string[]).includes(c.peerLevel)) out.peerLevel = c.peerLevel;
   if (SHOCKS.some((s) => s.k === c.shock)) out.shock = c.shock;
+  if (BEAR_WIDENS.some((b) => b.k === c.bearWiden)) out.bearWiden = c.bearWiden;
   return out;
 }
 
 /** Engine settings for the UI choices. */
 export function settingsFrom(u: Omit<BBUiSettings, "period">): BBSettings {
-  return { ...DEFAULT_BB_SETTINGS, qLo: u.band / 100, qHi: 1 - u.band / 100, horizon: u.horizon, lookback: u.lookback, peerLevel: u.peerLevel, rateShock: u.shock };
+  return { ...DEFAULT_BB_SETTINGS, qLo: u.band / 100, qHi: 1 - u.band / 100, horizon: u.horizon, lookback: u.lookback, peerLevel: u.peerLevel, rateShock: u.shock, bearWiden: u.bearWiden ?? 1 };
 }
 
 /** Peer pool for `subjects`: for each, the narrowest taxonomy rung at or above
