@@ -42,7 +42,7 @@ export const SEASONAL_GROUP_EXPLAINERS: ExplainerCatalog = {
       { label: "Price windows", does: "Plain windows on each name. Bullish = goes up.", reads: "Often the market's own seasonality: if everything is bullish, no group stands out." },
       { label: "Call", does: "≥ 3 voting names, ≥ 40% of the group, and q ≤ 0.10 after a permutation test (shuffle which group each name belongs to) and Benjamini–Hochberg across every test.", reads: "Lean = p ≤ 0.10 but not after the multiple-testing correction: could be chance." },
     ],
-    finding: "Not yet validated (phase G3). Prod hand-check 2026-11-13: all 45 live / upcoming price windows were bullish, so price windows alone made no calls; relative windows are needed.",
+    finding: "Validated 2026-11-13 on prod (walk-forward, 249 check dates 2016–2026, windows mined from years ≤ Y−2): only 3 calls in ten years (2 of 3 right — too few to judge); 37 leans came true just 38% of the time (mean −1.1%, t −2.1), but pure random walks gave the same t ≈ −2 in the golden test, so treat it as noise, not a fade signal. Read the panel as where seasonal evidence clusters, not a forecast.",
     more: "docs/seasonal-group-calls-plan.md",
   },
 };

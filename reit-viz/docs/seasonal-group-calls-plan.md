@@ -1,6 +1,6 @@
 # Seasonal group calls: which groups should outperform now? (plan)
 
-_Drafted 2026-11-13. Status: **G0 + G1 + G2 SHIPPED 2026-11-13** (6ef0736, 3483012; prod-verified; build notes §5). G3 (validation) next; G4 optional. Builds on Event Lab › Performance › Seasonal Patterns
+_Drafted 2026-11-13. Status: **G0–G3 SHIPPED 2026-11-13** (6ef0736, 3483012, d598f4c; prod-verified; build notes §5). G4 not recommended (no validated edge). Builds on Event Lab › Performance › Seasonal Patterns
 (`pages/eventlab/PerfFamily.tsx`, `pages/eventlab/SeasonalSections.tsx`): the scan in `shared/seasonalScan.ts`,
 window relevance and the Upcoming pool in `lib/seasonalWindows.ts` (`checkWindowRelevance`, `seasonalWindowPool`,
 `visibleSeasonalRows`, `liveTrack`), pair rows from the page's pair set (`lib/pairSet.ts`, `pairRowData`),
@@ -239,3 +239,39 @@ turned tomorrow's end into 0 days, so the panel now passes midnight.
 
 **Probe:** `verify-sgc.mjs` (session scratchpad), local + prod all pass. It covers: panel mounted, the mode
 note, a contrast level, table rows, vs-scope votes, card detail, look-ahead 30 d, and no page errors.
+
+### G3: walk-forward validation (2026-11-13, d598f4c, prod-verified)
+
+**Files:**
+- `lib/seasonalGroupValidate.ts` + `workers/seasonalGroupValidate.worker.ts`.
+- `runGroupValidationJob` in `lib/seasonalGroupRun.ts`: worker only, no fallback.
+- The panel's **Validate** button (`sgc-validate-run`) and its result block (`sgc-validate`).
+- PerfFamily now also returns the vs-scope bars from `/perf-ex-rows` (query cache only).
+
+**Method:**
+- For each year Y: mine each name's vs-scope windows from years ≤ Y−2. Windows that wrap year-end in Y−1
+  would otherwise read Y's data.
+- Check dates are the 1st and 15th of each month, using the page's scan settings and visible-window rules, at
+  the panel's look-ahead. Votes, the test and call rules are identical to the panel's (400 permutations).
+- Each call is scored on its group's equal-weight mean excess return over its period, signed by direction.
+- Placebos: the same call +182 days, and a random same-size group over the same period. t-stats are taken over
+  per-date means.
+
+**Golden test (random walks, |t| filter off so noise produces votes):**
+- 214 checks: 17 calls (59% hit, t 0.8) and 83 leans (46%, t −2.0). Calls + leans pooled: 48%.
+- So **a lean t of about −2 can appear on pure noise**.
+- With the page's |t| ≥ 2 filter on, random walks produce no votes at all (the best mined window has t ≈ 1.3).
+
+**Prod finding (FactSet, 249 check dates 2016–2026, 14-day look-ahead, 4 s in the worker):**
+
+| | Real | Same call +6 months | Random group, same period |
+|---|---|---|---|
+| Calls | 3 · hit 67% · +0.32% | 3 · 33% · −0.32% | 3 · 33% · −0.12% |
+| Leans | 37 · hit 38% · −1.06% (t −2.1) | 37 · 51% · −0.68% (t −1.1) | 37 · 65% · +0.38% (t 1.6) |
+
+**Reading:**
+- The call rule (q ≤ 0.10 after FDR) almost never fires on REIT history: 3 calls in ten years, too few to
+  judge.
+- Leans went the wrong way, but the noise test shows the same magnitude, so this is not a fade signal.
+- The panel says so (the explainer finding and the live verdict line).
+- **G4 (alerts / Charts hand-off) is not recommended** without a validated edge.
