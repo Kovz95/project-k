@@ -12,7 +12,7 @@ import { getDefaultFilters, serializeFilters, deserializeFilters } from "@/lib/f
 import { filterPerformanceData } from "@/lib/filterPerformanceData";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { fetchPerfData } from "@/lib/fetchPerfData";
-import { getMetricSeries, getTickers } from "@/lib/dataService";
+import { getMetricSeries, getTickers, getEvents, isMacroEvent } from "@/lib/dataService";
 import { fetchMonthlySeasonality } from "@/lib/fetchMonthlySeasonality";
 import { fetchSeasonalPatterns } from "@/lib/fetchSeasonalPatterns";
 import { MONTHLY_LABELS } from "@/lib/monthlyLabels";
@@ -38,11 +38,12 @@ import { excessVsOthersBars } from "@/lib/excessBars";
 import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
 import { Hinted } from "@/components/Hinted";
-import { monthlyScores, seasonalRankScores, momentumScores } from "@/lib/perfGroupScores";
+import { monthlyScores, seasonalRankScores, momentumScores, eventScores } from "@/lib/perfGroupScores";
 import { srHorizon } from "@shared/seasonalRank";
 import "@/lib/hints/perfGroupCalls";
 
 const PGC_LOOKBACKS = [{ bars: 21, label: "1M" }, { bars: 63, label: "3M" }, { bars: 126, label: "6M" }, { bars: 252, label: "12M" }] as const;
+const PGC_EVENT_WINS = [{ bars: 1, key: "1D", label: "+1D" }, { bars: 5, key: "1W", label: "+1W" }, { bars: 21, key: "1M", label: "+1M" }] as const;
 const PGC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 import { yieldMain } from "@/lib/yieldMain";
 import { navigateToTicker } from "@/lib/navigateToTicker";
@@ -1399,7 +1400,7 @@ export default function PerfFamily() {
   const sgcScope = useMemo(() => tickerRows.filter((r: any) => !r.priceOnly && !r.isBasket && !r.isPair).map((r: any) => String(r.ticker)).slice(0, 200), [tickerRows]);
   // Scope closes + each name ÷ the equal-weight rest of scope, loaded ONCE for every view that
   // needs group calls (Seasonal Patterns vs-scope windows, Monthly, …). Query cache only.
-  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank" || viewMode === "periods" || viewMode === "seasonality");
+  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank" || viewMode === "periods" || viewMode === "seasonality" || viewMode === "events");
   const { data: scopeBars, isFetching: scopeBarsLoading } = useQuery({
     queryKey: ["/perf-scope-bars", sgcScope.join("|")],
     enabled: needScopeBars,
@@ -1423,6 +1424,24 @@ export default function PerfFamily() {
   // Periods / Quarterly group calls (P3): trailing excess return = relative momentum.
   const [pgcLookback, setPgcLookback] = useState<21 | 63 | 126 | 252>(63);
   const momentumGroupScores = useMemo(() => ((viewMode === "periods" || viewMode === "seasonality") && exBarsObj ? momentumScores(exBarsObj, pgcLookback) : null), [viewMode, exBarsObj, pgcLookback]);
+  // Event Returns group calls (P4): average excess reaction to the selected event type.
+  const [pgcEventWin, setPgcEventWin] = useState<1 | 5 | 21>(5);
+  const { data: allEventsData } = useQuery({ queryKey: ["pgc-events"], queryFn: getEvents, enabled: viewMode === "events", staleTime: 30 * 60_000 });
+  const pgcEventsBy = useMemo(() => {
+    if (!allEventsData) return null;
+    const conv = (d: string) => { const q = d.split("/"); return q.length === 3 ? `${q[2]}-${q[0].padStart(2, "0")}-${q[1].padStart(2, "0")}` : d; };
+    const et = eventType as EventType;
+    const macro = isMacroEvent(et);
+    const shared = macro ? ((allEventsData["__macro__"]?.[et] ?? []) as string[]).map(conv).sort() : [];
+    const key = et === "ex_div" ? "ex_dividend" : et;
+    const by: Record<string, string[]> = {};
+    for (const t of sgcScope) {
+      const own = allEventsData[t] ?? allEventsData[t.toUpperCase()] ?? {};
+      by[t] = macro ? shared : (((own[key] ?? own[et] ?? []) as string[]).map(conv).sort());
+    }
+    return { by, macro };
+  }, [allEventsData, eventType, sgcScope]);
+  const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcEventWin) : null), [viewMode, exBarsObj, pgcEventsBy, pgcEventWin]);
   const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth) : null), [viewMode, exBarsObj, pgcMonth]);
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
     queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars],
@@ -2161,6 +2180,27 @@ export default function PerfFamily() {
               validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcLookback } : null}
               outcomeLabel={`the group's mean excess return over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
               finding="Validated 2026-11-13 on prod (3M, 62 non-overlapping checks 2011–2026): 145 calls came true 52% of the time with a mean excess of −0.22% (t −0.2) — group leadership has not persisted. Read the calls as who has led, not who will."
+            />
+          )}
+          {viewMode === "events" && group.source !== "global" && (
+            <PerfGroupCalls
+              title={`around ${eventType === "ex_div" ? "ex-dividend dates" : eventType === "earnings" ? "earnings" : eventType} (${PGC_EVENT_WINS.find((w) => w.bars === pgcEventWin)!.label})`}
+              scores={eventGroupScores}
+              busy={scopeBarsLoading || !pgcEventsBy}
+              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              scope={sgcScope}
+              fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`}
+              scoreNote={`Score = each name's average excess return vs the equal-weight rest of the scope from the event-day close to ${PGC_EVENT_WINS.find((w) => w.bars === pgcEventWin)!.label} later, over every past ${eventType === "ex_div" ? "ex-dividend date" : eventType === "earnings" ? "earnings report" : eventType + " release"} (≥ 4 events).`}
+              controls={
+                <div className="flex border border-border rounded">
+                  {PGC_EVENT_WINS.map((w) => (
+                    <Hinted key={w.bars} id="pgc-ewin"><button onClick={() => setPgcEventWin(w.bars)} data-testid={`pgc-ewin-${w.key}`}
+                      className={`px-1.5 py-0.5 ${pgcEventWin === w.bars ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{w.label}</button></Hinted>
+                  ))}
+                </div>
+              }
+              validateMsg={exBarsObj && pgcEventsBy ? { view: "events", bars: exBarsObj, eventsBy: pgcEventsBy.by, macro: pgcEventsBy.macro, windowBars: pgcEventWin } : null}
+              outcomeLabel="the group's mean excess reaction at the next event"
             />
           )}
           {viewMode === "monthly" && group.source !== "global" && (

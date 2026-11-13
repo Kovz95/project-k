@@ -324,3 +324,106 @@ export function validateMomentum(p: MomentumValidateInput, onProgress?: (d: numb
     examples: examples.slice(-12),
   };
 }
+
+// ── P4: Event Returns ────────────────────────────────────────────────────────
+
+/** First bar index with date ≥ iso, within 5 calendar days (−1 otherwise). */
+function idxOnOrAfter(b: Bars, iso: string): number {
+  let lo = 0, hi = b.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (b[m].date < iso) lo = m + 1; else hi = m; }
+  return lo < b.length && b[lo].date <= isoAddDays(iso, 5) ? lo : -1;
+}
+/** Excess % reaction from the event-day close to `w` bars later (the view's post-event convention). */
+export function eventReaction(b: Bars, iso: string, w: number): number | null {
+  const i = idxOnOrAfter(b, iso);
+  return i < 0 ? null : chg(b, i, i + w);
+}
+
+/** Average excess reaction per name over its events before `before` (all when omitted); ≥ minEvents. */
+export function eventScores(barsBy: Record<string, Bars>, eventsBy: Record<string, string[]>, w: number, minEvents = 4, before?: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [t, b] of Object.entries(barsBy)) {
+    const xs: number[] = [];
+    for (const e of eventsBy[t] ?? []) {
+      if (before && e >= before) continue;
+      const r = eventReaction(b, e, w);
+      if (r !== null && Number.isFinite(r)) xs.push(r);
+    }
+    if (xs.length >= minEvents) out.set(t, xs.reduce((a, c) => a + c, 0) / xs.length);
+  }
+  return out;
+}
+
+export interface EventValidateInput { bars: Record<string, Bars>; eventsBy: Record<string, string[]>; macro: boolean; windowBars: number; minEvents?: number; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number }
+
+/**
+ * Event Returns: macro events — each event date is a check; company events — each calendar
+ * quarter is a check and each member's outcome is its first event inside the quarter. Scores use
+ * only events before the check; outcome = the group's mean excess reaction (signed). Placebos:
+ * (1) the same call scored on a non-event date (15 calendar days after each event);
+ * (2) a random same-size group.
+ */
+export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
+  const names = p.scope.filter((t) => p.bars[t]?.length);
+  const minEvents = p.minEvents ?? 4;
+  const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
+  let seed = 2718; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const lastDate = names.reduce((m, t) => { const b = p.bars[t]; const d = b[b.length - 1].date; return d > m ? d : m; }, "");
+  // Check points and, per check, each name's outcome event date.
+  const all = [...new Set(names.flatMap((t) => p.eventsBy[t] ?? []))].sort();
+  const checks: { at: string; eventOf: (t: string) => string | null }[] = [];
+  if (p.macro) {
+    for (const e of all) if (isoAddDays(e, Math.ceil(p.windowBars * 1.5) + 20) < lastDate) checks.push({ at: e, eventOf: (t) => ((p.eventsBy[t] ?? []).includes(e) ? e : null) });
+  } else if (all.length) {
+    const y0 = +all[0].slice(0, 4), y1 = +lastDate.slice(0, 4);
+    for (let y = y0; y <= y1; y++) for (let q = 0; q < 4; q++) {
+      const s = `${y}-${MM(q * 3 + 1)}-01`, e = q === 3 ? `${y + 1}-01-01` : `${y}-${MM(q * 3 + 4)}-01`;
+      if (isoAddDays(e, Math.ceil(p.windowBars * 1.5) + 20) >= lastDate) continue;
+      checks.push({ at: s, eventOf: (t) => (p.eventsBy[t] ?? []).find((d) => d >= s && d < e) ?? null });
+    }
+  }
+  const groupOut = (members: string[], eventOf: (t: string) => string | null, shiftDays: number) => {
+    const xs: number[] = [];
+    for (const t of members) { const e = eventOf(t); if (!e) continue; const r = eventReaction(p.bars[t], shiftDays ? isoAddDays(e, shiftDays) : e, p.windowBars); if (r !== null && Number.isFinite(r)) xs.push(r); }
+    return xs.length >= Math.max(2, Math.ceil(members.length / 2)) ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  };
+  const buckets = { call: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() }, lean: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() } };
+  const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
+  const examples: PGValidateResult["examples"] = [];
+  let done = 0, used = 0;
+  for (const c of checks) {
+    const sub: Record<string, Bars> = {};
+    for (const t of names) sub[t] = p.bars[t];
+    const sc = eventScores(sub, p.eventsBy, p.windowBars, minEvents, c.at);
+    if (sc.size >= 6) {
+      used++;
+      const rows = groupScoreCalls(sc, p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
+      for (const r of rows) {
+        const members = names.filter((t) => metaBy.get(t)?.[r.level] === r.group);
+        const sign = r.direction === "out" ? 1 : -1;
+        const o = groupOut(members, c.eventOf, 0);
+        if (o === null) continue;
+        const b = buckets[r.status as "call" | "lean"];
+        push(b.real, c.at, sign * o);
+        const pl = groupOut(members, c.eventOf, 15);
+        if (pl !== null) push(b.p1, c.at, sign * pl);
+        const pool = names.slice();
+        for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+        const rg = groupOut(pool.slice(0, members.length), c.eventOf, 0);
+        if (rg !== null) push(b.p2, c.at, sign * rg);
+        if (r.status === "call") examples.push({ date: c.at, level: r.level, group: r.group, direction: r.direction, outcome: sign * o });
+      }
+    }
+    onProgress?.(++done, checks.length);
+  }
+  const usedChecks = checks.filter((_, i) => i >= 0);
+  return {
+    view: "events", checks: used, first: usedChecks[0]?.at ?? "", last: usedChecks[usedChecks.length - 1]?.at ?? "",
+    placebos: ["Same call on a non-event date (+15 days)", "Random group, same events"],
+    byStatus: {
+      call: { real: outcomeStat(buckets.call.real), p1: outcomeStat(buckets.call.p1), p2: outcomeStat(buckets.call.p2) },
+      lean: { real: outcomeStat(buckets.lean.real), p1: outcomeStat(buckets.lean.p1), p2: outcomeStat(buckets.lean.p2) },
+    },
+    examples: examples.slice(-12),
+  };
+}

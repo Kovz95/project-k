@@ -1,6 +1,6 @@
 // Golden tests for lib/perfGroupScores (docs/perf-group-calls-plan.md P1+).
 // Run: npx tsx scripts/test-perf-group-validate.ts
-import { validateMonthly, monthlyScores, monthTable, monthScore, seasonalRankScores, validateSeasonalRank, momentumScores, validateMomentum } from "../client/src/lib/perfGroupScores";
+import { validateMonthly, monthlyScores, monthTable, monthScore, seasonalRankScores, validateSeasonalRank, momentumScores, validateMomentum, eventScores, validateEvents } from "../client/src/lib/perfGroupScores";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
 import type { GSMeta } from "../client/src/lib/groupScoreCalls";
 
@@ -97,6 +97,42 @@ console.log("5. Momentum: persistent drift validates (and the +6M placebo too �
   const noise = validateMomentum({ bars: Object.fromEntries(excessVsOthersBars(driftWorld(7, false))), metas, scope, levels: ["subindustry"], lookbackBars: 63, permutations: 150 });
   console.log(`     noise calls ${JSON.stringify(noise.byStatus.call.real)}`);
   check(noise.byStatus.call.real.t == null || Math.abs(noise.byStatus.call.real.t) < 2, "noise: no significant edge");
+}
+
+console.log("6. Event Returns: planted post-event reaction validates (macro + company paths); noise doesn't");
+{
+  // Macro: the 10th of every month. Company: each name reports ~Feb/May/Aug/Nov (staggered).
+  const macroDates: string[] = [];
+  for (let y = 2008; y <= 2024; y++) for (let m = 1; m <= 12; m++) macroDates.push(`${y}-${String(m).padStart(2, "0")}-10`);
+  const coDates = (k: number) => { const out: string[] = []; for (let y = 2008; y <= 2024; y++) for (const m of [2, 5, 8, 11]) out.push(`${y}-${String(m).padStart(2, "0")}-${String(3 + (k % 20)).padStart(2, "0")}`); return out; };
+  const evWorld = (seed: number, plant: boolean, evOf: (t: string, k: number) => string[]) => {
+    let a = seed; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+    const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+    return new Map(metas.map((m, k) => {
+      const ev = new Set(evOf(m.ticker, k));
+      const bumpDays = new Set<string>();
+      // the bar AFTER the event day (the view measures from the event-day close)
+      for (let i = 0; i + 1 < days.length; i++) { const d = days[i]; const prev = days[i - 1]; for (const e of ev) if (d >= e && (!prev || prev < e)) bumpDays.add(days[i + 1]); }
+      let v = 100;
+      const st = plant && m.subindustry === "Storage";
+      return [m.ticker, days.map((d) => ({ time: d, value: (v *= 1 + 0.008 * nrm() + (st && bumpDays.has(d) ? 0.02 : 0)) }))] as [string, { time: string; value: number }[]];
+    }));
+  };
+  const macroEv = Object.fromEntries(metas.map((m) => [m.ticker, macroDates]));
+  const mb = Object.fromEntries(excessVsOthersBars(evWorld(8, true, () => macroDates)));
+  const sc = eventScores(mb, macroEv, 1);
+  check(sc.get("STO0")! > 1 && sc.get("STO0")! > sc.get("OFF0")!, `+1D macro reaction: Storage ${sc.get("STO0")!.toFixed(2)}% vs Office ${sc.get("OFF0")!.toFixed(2)}%`);
+  const r = validateEvents({ bars: mb, eventsBy: macroEv, macro: true, windowBars: 1, metas, scope, levels: ["subindustry"], permutations: 150 });
+  console.log(`     macro: ${r.checks} checks; calls real ${JSON.stringify(r.byStatus.call.real)} · non-event ${JSON.stringify(r.byStatus.call.p1)}`);
+  check((r.byStatus.call.real.t ?? 0) > 2 && r.byStatus.call.real.mean > (r.byStatus.call.p1.mean || 0), "macro: real calls significant and beat the non-event placebo");
+  const coEv = Object.fromEntries(metas.map((m, k) => [m.ticker, coDates(k)]));
+  const cb = Object.fromEntries(excessVsOthersBars(evWorld(9, true, (t, k) => coDates(k))));
+  const rc = validateEvents({ bars: cb, eventsBy: coEv, macro: false, windowBars: 1, metas, scope, levels: ["subindustry"], permutations: 150 });
+  console.log(`     company: ${rc.checks} checks; calls real ${JSON.stringify(rc.byStatus.call.real)} · non-event ${JSON.stringify(rc.byStatus.call.p1)}`);
+  check((rc.byStatus.call.real.t ?? 0) > 2, "company: real calls significant");
+  const nz = validateEvents({ bars: Object.fromEntries(excessVsOthersBars(evWorld(10, false, () => macroDates))), eventsBy: macroEv, macro: true, windowBars: 1, metas, scope, levels: ["subindustry"], permutations: 150 });
+  console.log(`     noise calls ${JSON.stringify(nz.byStatus.call.real)}`);
+  check(nz.byStatus.call.real.t == null || Math.abs(nz.byStatus.call.real.t) < 2, "noise: no significant edge");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

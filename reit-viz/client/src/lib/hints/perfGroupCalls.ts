@@ -25,6 +25,10 @@ export const PERF_GROUP_HINTS: HintCatalog = {
     does: "The trailing window for the Periods / Quarterly group calls: each name's excess return vs the rest of the scope over the last 1, 3, 6 or 12 months.",
     read: "This is momentum, not seasonality. Validate checks whether the groups that led kept leading over the next window of the same length (non-overlapping checks).",
   },
+  "pgc-ewin": {
+    does: "The reaction window for the Event Returns group calls: each name's excess return vs the rest of the scope from the event-day close to 1 day, 1 week or 1 month later.",
+    read: "Validate scores each call on the group's reaction at the NEXT event (macro: each release; earnings / ex-dividend: each name's next event in the quarter), using only earlier events.",
+  },
   "pgc-month": {
     does: "Which calendar month the Monthly group calls look at: the current month or the next one.",
     read: "Scores are each name's average excess return vs the equal-weight rest of the scope in that month, over every complete prior year.",
