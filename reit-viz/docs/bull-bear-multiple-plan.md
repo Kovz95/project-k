@@ -1,6 +1,6 @@
 # Bull / Bear P/FFO multiple (plan)
 
-_Drafted 2026-11-13. Status: **B0 BUILT 2026-11-13** (engine + loader + golden tests, uncommitted; build notes §5). B1–B3 not started. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
+_Drafted 2026-11-13. Status: **B0 + B0.1 + B1 BUILT 2026-11-13** (00dc0d7, ea16dcf, B1 commit; local-verified, not yet pushed; build notes §5). B2–B3 not started. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
 / R:R, `impliedMoveToMultiple`), the own-history convention (`lib/valuationContext.ts`), the attribution loader with
 the FY-roll chain-link (`lib/attribution.ts` `loadBasisAligned`), the peer taxonomy (`lib/classTaxonomy.ts`
 `PEER_GROUP_KEYS`), the macro static pipeline (`lib/macroStatic.ts` `fetchStaticSeries("DGS10")`), the Valuation
@@ -130,7 +130,9 @@ or basket subject shows "single names only".
   p10/p90 as faint lines, using the shared chart chrome (`components/pairs/MiniChart`).
 - **Anchor A histogram:** the r-distribution from similar starts, with q20/q80 marked.
 - **Controls:** period · band · horizon · lookback · peer level / basket · rates shock mode · your multiple.
-- **Hand-off:** "Open in Charts" draws bear/bull **prices** as price lines through `chartIndicatorHandoff`.
+- **Hand-off:** "Open in Charts" opens the ticker. _B1: drawing bear/bull as price lines is deferred. The Charts
+  hand-off has no horizontal-line field yet (signals are vertical lines), and adding one means changing the Charts
+  consumer._
 
 ### 2.4 Universe view: Valuation Screener › Bull / Bear tab
 
@@ -290,6 +292,55 @@ User decision: option (a).
   "hist".
 - **Remaining gap:** about 6 points, mostly on the downside. That belongs to B3 (an optional calibration factor).
   Calibration now takes 26 s for 92 names (pooled sorts), which is fine in the worker.
+
+### B1: Workbench › Bull / Bear lens (2026-11-13)
+
+**Files:**
+- `components/valuation/BullBearLens.tsx`
+- `lib/hints/bullBear.ts` (10 hints + the four-anchor explainer)
+- `ValuationWorkbench.tsx`: mode `bullbear` (`attr-mode-bullbear`). The attribution Basis / Est / Window,
+  Templates and CSV controls are hidden in this mode; the lens scope filters stay, since they narrow the picker.
+- `dataModeBoot.ts`: `SCOPED_KEYS` += `reit-viz:bullbear:targets`.
+- `workers/bullBear.worker.ts` + `lib/bullBearRun.ts`, built for B2 (rows + calibrate) and not used by the lens.
+
+**What the lens shows:**
+- Controls: ticker (plain names only; a pair or basket gets the `bb-single-only` note), Multiple FY1/FY2/LTM,
+  Band 10/90 · 20/80 · 25/75, Horizon 3M/6M/12M, Lookback 5Y/10Y/Max, Peers (start level), 10Y move
+  Hist/±50/±100bp.
+- **Your P/FFO** is saved per ticker|period to server prefs (per data mode).
+- Summary cards: m0 + pctile, blend, down/up, Skew + agreement, yours.
+- Football field (P/FFO ↔ price axis), anchor table (+ "Yours at" percentile per anchor).
+- Outcome histogram for the selected anchor, built from `Anchor.samples` (≤101 quantiles, new in B1).
+- P/FFO history with the blended band and own p10/p90; footnote with the calibration finding.
+- Settings live in workspace key `valuation-bullbear`.
+
+**Loading:**
+- The subject comes first: own + rates anchors in about 0.5 s.
+- The peer pool comes next: the narrowest rung ≥ max(peer level, industry) with ≥ 12 names. PLD → Equity REITs,
+  91 names, about 26 s on local 5001.
+- Loads are cached per session (`bullBearData` input + 10Y caches), so settings changes only recompute.
+
+**Compute on the main thread, not the worker:**
+- In the lens, worker replies were intermittent on the Vite dev server. The first job sat for 25 s, then got
+  cancelled; one run never replied in 5 min. The likely cause: the worker's module requests queue behind the 92
+  peer-data fetches (6 connections per host). Calling the same worker directly from the page took 243 ms.
+- Fix: `prepareTicker` is now lazy (percentile and 10Y series only for names that need them). A one-subject row
+  then costs a few ms, so the lens computes on the main thread (in a `setTimeout`).
+- B2 (the universe) uses the worker. Re-check the worker on the prod bundle before relying on it.
+
+**Probe:** `verify-bb1.mjs` (session scratchpad), 18 checks, all pass locally. It covers:
+- the mode button and pick → first numbers → full result;
+- four anchor rows, peer used, field / history / distribution drawn;
+- your multiple (card, per-anchor percentile, pref write), then cleared again;
+- the price axis, anchor select, 10/90 widening the blend, FY2 loading;
+- the pair → single-only note, and no page errors.
+
+**Probe gotchas:**
+- `#/route?kiosk=1` is a 404 under the hash router. Use `/?kiosk=1#/valuation-workbench`.
+- A triple-click + type on `bb-target` appends in headless. Use the native value setter.
+
+`scripts/test-hints.ts`: the bb page passes. Two failures elsewhere (`srk-w-sort-*`, `shared-preset-*`) predate
+this work.
 
 **Gotcha:** writing the probe's JS with Python string escapes turned `"
 "` into a real newline inside a JS

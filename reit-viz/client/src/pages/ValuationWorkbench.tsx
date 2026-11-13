@@ -38,15 +38,16 @@ import {
   type AttrRunConfig,
 } from "@/components/valuation/AttributionLens";
 import { PremiumDiscountLens, PdTrackRecordPanel, type PdTrackRecord } from "@/components/valuation/PremiumDiscountLens";
+import { BullBearLens } from "@/components/valuation/BullBearLens";
 
 /** P/D valuation metrics that match an Attribution basis (first available wins). */
 const basisMultipleMetrics = (fam: string, period: string): string[] =>
   fam === "EPS" ? [`P/E ${period}`, `P/EPS ${period}`] : [`P/${fam} ${period}`];
 
-const WORKBENCH_MODES = ["single", "pd", "compare", "runs", "basket", "table"] as const;
+const WORKBENCH_MODES = ["single", "pd", "bullbear", "compare", "runs", "basket", "table"] as const;
 type WorkbenchMode = typeof WORKBENCH_MODES[number];
 const MODE_LABELS: Record<WorkbenchMode, string> = {
-  single: "Attribution", pd: "Premium ÷ Discount", compare: "Compare", runs: "Side by Side", basket: "Basket", table: "Universe Table",
+  single: "Attribution", pd: "Premium ÷ Discount", bullbear: "Bull / Bear", compare: "Compare", runs: "Side by Side", basket: "Basket", table: "Universe Table",
 };
 /** Alias entrances: /attribution → the Attribution lens, /premium-discount → the P/D lens. */
 export type WorkbenchLens = "attribution" | "pd";
@@ -507,11 +508,13 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
       <div className="px-3 py-2 border-b border-border flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-3">
           <h1 className="text-sm font-bold tracking-tight" data-testid="vwb-title">Valuation Workbench</h1>
-          <span className="text-[10px] text-muted-foreground">{mode === "pd"
+          <span className="text-[10px] text-muted-foreground">{mode === "bullbear"
+            ? "bear and bull P/FFO from four anchors — own history, peers, growth, rates — and the implied prices at today's consensus"
+            : mode === "pd"
             ? "growth-adjusted premium ÷ discount of the subject vs peers, a ticker, a group or a basket"
             : "Δln(P) = Δln(M) + Δln(E) — decompose returns into multiple expansion vs estimate revisions"}</span>
           {/* Templates per lens: the Attribution lenses share this store; the P/D lens keeps its own. */}
-          {mode !== "pd" && <PagePresets
+          {mode !== "pd" && mode !== "bullbear" && <PagePresets
             storageKey="reit-viz:attribution:presets"
             label="Templates"
             testIdPrefix="attr-presets"
@@ -528,14 +531,14 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
           {/* Mode toggle */}
           <div className="flex items-center gap-0.5 border border-border rounded">
             {WORKBENCH_MODES.map(m => (
-              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] whitespace-nowrap ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`} title={m === "runs" ? "2–3 independent runs next to each other — each with its own ticker, basis, period and window" : m === "pd" ? "Premium ÷ Discount: the subject's growth-adjusted premium vs a comparison (the former Premium / Discount page)" : m === "single" ? "Single-subject attribution: Δln(P) = Δln(M) + Δln(E)" : undefined}>
+              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] whitespace-nowrap ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`} title={m === "bullbear" ? "Bull / Bear: a bear and a bull P/FFO for one name from four anchors, the implied prices and upside ÷ downside" : m === "runs" ? "2–3 independent runs next to each other — each with its own ticker, basis, period and window" : m === "pd" ? "Premium ÷ Discount: the subject's growth-adjusted premium vs a comparison (the former Premium / Discount page)" : m === "single" ? "Single-subject attribution: Δln(P) = Δln(M) + Δln(E)" : undefined}>
                 {MODE_LABELS[m]}
               </button>
             ))}
           </div>
           {mode === "runs" && <span className="text-[10px] text-muted-foreground" data-testid="attr-runs-note">Each column has its own settings ↓</span>}
           {/* Basis */}
-          {mode !== "runs" && mode !== "pd" && <div className="flex items-center gap-1">
+          {mode !== "runs" && mode !== "pd" && mode !== "bullbear" && <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">Basis:</span>
             <div className="flex items-center gap-0.5 border border-border rounded">
               {(["auto", ...basisFamilies] as BasisMode[]).map(b => (
@@ -546,7 +549,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             </div>
           </div>}
           {/* Estimate period */}
-          {mode !== "runs" && mode !== "pd" && <div className="flex items-center gap-1">
+          {mode !== "runs" && mode !== "pd" && mode !== "bullbear" && <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">Est:</span>
             <div className="flex items-center gap-0.5 border border-border rounded">
               {BASIS_PERIODS.map(p => (
@@ -562,7 +565,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             </button>
           </div>}
           {/* Window */}
-          {mode !== "runs" && mode !== "pd" && <div className="flex items-center gap-1">
+          {mode !== "runs" && mode !== "pd" && mode !== "bullbear" && <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">Window:</span>
             <div className="flex items-center gap-0.5 border border-border rounded">
               {WINDOW_OPTIONS.map(o => (
@@ -735,7 +738,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
               <FlaskConical className="w-3 h-3 mr-1" /> Backtest
             </Button>
           )}
-          {mode !== "runs" && mode !== "pd" && (
+          {mode !== "runs" && mode !== "pd" && mode !== "bullbear" && (
             <Button variant="outline" size="sm" onClick={handleExport} className="h-7 px-2 text-[10px]" data-testid="attr-export">
               <Download className="w-3 h-3 mr-1" /> CSV
             </Button>
@@ -776,7 +779,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
 
       {/* Body — flex row so the indicators panel docks as a right sibling */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-      <div className={mode === "pd" ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden" : "flex-1 min-w-0 overflow-auto"}>
+      <div className={mode === "pd" || mode === "bullbear" ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden" : "flex-1 min-w-0 overflow-auto"}>
         {mode === "single" ? (
           <SinglePanel
             indicatorsMap={indicatorsMap}
@@ -810,6 +813,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             onTrackRecord={setPdTrack}
             handoffSeq={pdEntrances}
           />
+        ) : mode === "bullbear" ? (
+          <BullBearLens subject={activeTicker} onSubjectChange={setActiveTicker} tickerOptions={tickerOptions} />
         ) : mode === "compare" ? (
           <AttributionCompare
             tickerOptions={tickerOptions}

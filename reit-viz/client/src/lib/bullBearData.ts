@@ -26,8 +26,22 @@ export const BB_PERIODS: { key: BBPeriod; label: string }[] = [
   { key: "LTM", label: "P/FFO LTM" },
 ];
 
-/** One name's engine input, or null when it has no positive P/FFO history. */
-export async function loadBullBearInput(ticker: string, period: BBPeriod): Promise<BBTickerInput | null> {
+// Session cache: settings changes re-run the engine, never the loads. Keyed by
+// period + ticker; a data-mode switch reloads the page (boot mode), so no mode key.
+const inputCache = new Map<string, Promise<BBTickerInput | null>>();
+
+/** One name's engine input (cached per session), or null when it has no positive P/FFO history. */
+export function loadBullBearInput(ticker: string, period: BBPeriod): Promise<BBTickerInput | null> {
+  const key = `${period}:${ticker}`;
+  let p = inputCache.get(key);
+  if (!p) {
+    p = loadBullBearInputUncached(ticker, period).catch(() => null);
+    inputCache.set(key, p);
+  }
+  return p;
+}
+
+async function loadBullBearInputUncached(ticker: string, period: BBPeriod): Promise<BBTickerInput | null> {
   const raw = await loadBasisAligned(ticker, "FFO", period, { rollAdjust: false }).catch(() => null);
   if (!raw || raw.basis !== "FFO" || raw.aligned.dates.length < 2) return null;
   const [f1, f2] = await Promise.all([
@@ -72,8 +86,14 @@ export async function loadBullBearInputs(
   return { inputs, skipped: skipped.sort() };
 }
 
-/** DGS10 (percent) for anchor D; null when the macro pipeline has nothing. */
-export async function loadTenYear(): Promise<RateSeries | null> {
+let tenYear: Promise<RateSeries | null> | null = null;
+/** DGS10 (percent) for anchor D (cached per session); null when the macro pipeline has nothing. */
+export function loadTenYear(): Promise<RateSeries | null> {
+  if (!tenYear) tenYear = loadTenYearUncached().catch(() => null);
+  return tenYear;
+}
+
+async function loadTenYearUncached(): Promise<RateSeries | null> {
   const rows = await fetchStaticSeries("DGS10").catch(() => []);
   const pts = rows
     .map((r) => ({ time: String(r.time).slice(0, 10), value: Number(r.value) }))

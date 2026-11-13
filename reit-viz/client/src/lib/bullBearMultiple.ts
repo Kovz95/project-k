@@ -133,6 +133,15 @@ export interface Anchor {
   note: string;
   /** Anchor-specific diagnostics. */
   extra?: Record<string, number | string>;
+  /** Outcome distribution as multiples on the raw scale (sorted, ≤ 101 quantiles) — the lens histogram. */
+  samples?: number[];
+}
+
+/** ≤ 101 evenly spaced quantiles of a sorted array (keeps payloads small). */
+function quantileSamples(sorted: number[], scale: (x: number) => number): number[] {
+  if (!sorted.length) return [];
+  const k = Math.min(101, sorted.length);
+  return Array.from({ length: k }, (_, i) => scale(quantile(sorted, k === 1 ? 0.5 : i / (k - 1))));
 }
 
 export interface BBRow {
@@ -283,11 +292,14 @@ export function rateOnDates(dates: string[], rates: RateSeries | null): Float64A
   return out;
 }
 
+/** Lazy: a name that only serves as a peer never needs its percentile or 10Y
+ *  series, so a one-subject context costs ~the peer premium, not 92 percentiles. */
 export function prepareTicker(input: BBTickerInput, rates: RateSeries | null, s: BBSettings): BBPrepared {
+  let pct: Float64Array | null = null, rate: Float64Array | null = null;
   return {
     input,
-    pct: rollingPercentile(input.ntm, s.lookback, Math.min(s.minHistory, 252)),
-    rate: rateOnDates(input.dates, rates),
+    get pct() { return (pct ??= rollingPercentile(input.ntm, s.lookback, Math.min(s.minHistory, 252))); },
+    get rate() { return (rate ??= rateOnDates(input.dates, rates)); },
   };
 }
 
@@ -324,6 +336,7 @@ export function anchorOwn(p: BBPrepared, d: number, s: BBSettings): Anchor {
     n: r.length,
     note: `${r.length} start days (~${ni.toFixed(1)} indep. windows) at pctile ${nowPct.toFixed(0)} ${bandUsed}`,
     extra: { pct: nowPct, band: bandUsed, indep: ni, p10: ext(0.1), p90: ext(0.9) },
+    samples: quantileSamples(r, (x) => m0 * x),
   };
 }
 
@@ -431,6 +444,7 @@ export function anchorPeer(pp: PeerPremium | null, subject: BBTickerInput, d: nu
     ok: true,
     n: x.length,
     note: `${nPeers} peers (${level}); peer median ${pm.toFixed(1)}×, premium now ${fin(now) ? ((Math.exp(now) - 1) * 100).toFixed(0) + "%" : "—"}; usual premium + group re-rating ${groupMoves.length ? `(group ${((Math.exp(quantile(groupMoves, s.qLo)) - 1) * 100).toFixed(0)}%…+${((Math.exp(quantile(groupMoves, s.qHi)) - 1) * 100).toFixed(0)}%)` : ""}`,
+    samples: quantileSamples(x, (v) => pm * Math.exp(v)),
     extra: { peerMed: pm, premNow: fin(now) ? Math.exp(now) - 1 : NaN, premPctile: nowPctile, premLo: Math.exp(quantile(hist, s.qLo)) - 1, premHi: Math.exp(quantile(hist, s.qHi)) - 1, peers: nPeers, level },
   };
 }
@@ -505,6 +519,7 @@ export function anchorGrowth(subject: BBPrepared, d: number, ladder: FitLadder, 
     n: xs.length,
     note: `${xs.length} names (${level}); R² ${fin(fit.r2) ? fit.r2.toFixed(2) : "—"}, +1pt growth = ${((Math.exp(fit.b / 100) - 1) * 100).toFixed(1)}% multiple; growth ${(me.g * 100).toFixed(1)}%${why ? " — " + why : ""}`,
     extra: { a: fit.a, b: fit.b, r2: fit.r2, growth: me.g, fitted: Math.exp(yhat), level },
+    samples: quantileSamples(res, (e) => Math.exp(yhat + e)),
   };
 }
 
@@ -566,6 +581,7 @@ export function anchorRates(p: BBPrepared, d: number, s: BBSettings): Anchor {
     ok,
     n,
     note: `+100bp 10Y = ${((Math.exp(beta) - 1) * 100).toFixed(1)}% multiple (t≈${fin(tStat) ? tStat.toFixed(1) : "—"}); shock ±${Math.round(shock * 100)}bp${ok ? "" : " — multiple rose with rates (not used)"}`,
+    samples: quantileSamples(pooled, (v) => m0 * Math.exp(v)),
     extra: { beta, tStat, shockBp: shock * 100, rateUp: m0 * Math.exp(beta * shock), rateDown: m0 * Math.exp(-beta * shock) },
   };
 }
@@ -596,13 +612,14 @@ export interface BBContext {
   peerInfo: Map<string, { peers: string[]; level: string; fitLadder: { level: string; tickers: string[] }[]; pp: PeerPremium | null }>;
 }
 
-export function buildContext(inputs: BBTickerInput[], metas: BBMeta[], rates: RateSeries | null, s: BBSettings): BBContext {
+/** `subjects`: only these names get peer info (rows); the rest serve as peers. Default: every name. */
+export function buildContext(inputs: BBTickerInput[], metas: BBMeta[], rates: RateSeries | null, s: BBSettings, subjects?: string[]): BBContext {
   const prepared = new Map<string, BBPrepared>();
   for (const inp of inputs) if (inp.dates.length >= 2) prepared.set(inp.ticker, prepareTicker(inp, rates, s));
   const metaMap = new Map(metas.map((m) => [m.ticker, m]));
   const available = new Set(prepared.keys());
   const peerInfo: BBContext["peerInfo"] = new Map();
-  for (const t of available) {
+  for (const t of subjects ? subjects.filter((x) => available.has(x)) : available) {
     let peers: string[], level: string;
     const fitLadder: { level: string; tickers: string[] }[] = [];
     if (s.peerTickers && s.peerTickers.length) {
@@ -638,7 +655,8 @@ export function bullBearAt(ctx: BBContext, ticker: string, date?: string): BBRow
   const m0 = inp.raw[d], close = inp.close[d];
   if (!fin(m0) || m0 <= 0 || !fin(close) || close <= 0) return null;
   const s = ctx.s;
-  const info = ctx.peerInfo.get(ticker)!;
+  const info = ctx.peerInfo.get(ticker);
+  if (!info) return null;
   const ladder: FitLadder = info.fitLadder.map((r) => ({ level: r.level, group: r.tickers.map((x) => ctx.prepared.get(x)!).filter(Boolean) }));
   const anchors: Record<AnchorKey, Anchor> = {
     own: anchorOwn(p, d, s),
@@ -677,7 +695,7 @@ export function bullBearAt(ctx: BBContext, ticker: string, date?: string): BBRow
 /** Rows for every prepared name (optionally as of a past date). */
 export function computeBullBearRows(ctx: BBContext, date?: string): BBRow[] {
   const out: BBRow[] = [];
-  for (const t of ctx.prepared.keys()) {
+  for (const t of ctx.peerInfo.keys()) {
     const r = bullBearAt(ctx, t, date);
     if (r) out.push(r);
   }

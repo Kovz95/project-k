@@ -53,6 +53,8 @@ const SCOPED_KEYS: RegExp[] = [
   /^reit-viz:(dist|rerate|sentiment)-pairs$/, /^reit-viz:mtf-bookmarks$/,
   /^reit-viz:weekly-ranks:lists$/, /^reit-viz:disloc-last-config$/,
   /^reit-viz:vrr:metricKeys$/, /^pca\.metrics$/,
+  // per-ticker bull / bear target multiples (names exist in one mode's universe)
+  /^reit-viz:bullbear:targets$/,
 ];
 
 export const isModeScopedKey = (key: string): boolean => SCOPED_KEYS.some((re) => re.test(key));
