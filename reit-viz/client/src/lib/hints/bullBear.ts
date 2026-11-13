@@ -39,7 +39,7 @@ export const BULL_BEAR_HINTS: HintCatalog = {
   },
   "bb-bear-widen": {
     does: "Widen the blended bear case in log space: ×1.25 turns a −10% downside into about −12.3%, ×1.5 into about −14.6%. Bull and mid are unchanged.",
-    read: "The walk-forward check found the 20/80 bear too mild (26.9% of 12-month outcomes fell below it vs the 20% target). Fitted on prod 2026-11-13: ×1.49 would have put exactly 20% below — so ×1.5 is the calibrated choice at 20/80, 12M. The screener's Validate re-fits it for your settings. Skew and bear prices use the widened bear.",
+    read: "The walk-forward check found the 20/80 bear too mild (26.9% of 12-month outcomes fell below it vs the 20% target). Fitted on prod 2026-11-13: ×1.49 would have put exactly 20% below — so ×1.5 is the default (the calibrated choice at 20/80, 12M); Off shows the raw blend. The screener's Validate re-fits it for your settings. Skew and bear prices use the widened bear.",
   },
   "bb-target": {
     does: "Your own P/FFO for this name and basis. It's saved per ticker (and per data mode) and follows you between machines.",

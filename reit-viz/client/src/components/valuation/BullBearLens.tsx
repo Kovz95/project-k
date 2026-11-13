@@ -18,7 +18,7 @@ import { type TickerOption, TickerSearchSelect } from "@/components/TickerSearch
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/bullBear"; // registers the bb-* hint catalog
-import { TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, BEAR_WIDENS, Seg, fin, fx, fpct, fusd, move, quantileOf, settingsFrom, readUiSettings, peerPool, type BBUiSettings } from "@/components/valuation/bullBearControls";
+import { TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, BEAR_WIDENS, DEFAULT_UI, Seg, fin, fx, fpct, fusd, move, quantileOf, settingsFrom, readUiSettings, peerPool, type BBUiSettings } from "@/components/valuation/bullBearControls";
 
 // ── Football field: one bar per anchor, bear → bull, mid tick, today + your line ──
 function FootballField({ row, target, axis, selected, onSelect }: { row: BBRow; target: number; axis: "mult" | "price"; selected: AnchorKey; onSelect: (k: AnchorKey) => void }) {
@@ -155,7 +155,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
   const [lookback, setLookback] = useState<number>(2520);
   const [peerLevel, setPeerLevel] = useState<PeerGroupKey>("subindustry");
   const [shock, setShock] = useState<"hist" | number>("hist");
-  const [bearWiden, setBearWiden] = useState<number>(1);
+  const [bearWiden, setBearWiden] = useState<number>(DEFAULT_UI.bearWiden);
   const [axis, setAxis] = useState<"mult" | "price">("mult");
   const [selected, setSelected] = useState<AnchorKey>("own");
   const serialize = useCallback(() => ({ period, band, horizon, lookback, peerLevel, shock, bearWiden, axis, selected }), [period, band, horizon, lookback, peerLevel, shock, bearWiden, axis, selected]);
@@ -348,7 +348,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
         <HistoryChart input={me} row={row} lookback={lookback} target={target} />
         <div className="text-[10px] text-muted-foreground max-w-[1100px]" data-testid="bb-footnote">
           Multiple only: the consensus estimate is held at today's value, so a price = multiple × today's estimate. Own-history and rates ranges use the constant-maturity (NTM) P/FFO, which has no February roll step.
-          Validated 2026-11-13 on prod (72 names, monthly 2013–2025): a 20/80 blend held 52.6% of 12-month outcomes (target 60%; 26.9% fell below the bear case), so treat the range as too narrow, especially on the downside. Skew did not predict 12-month returns (IC −0.04, t −1.3): use it for framing, not timing.
+          Validated 2026-11-13 on prod (72 names, monthly 2013–2025): a 20/80 blend held 52.6% of 12-month outcomes (target 60%; 26.9% fell below the bear case), so the bear case is widened ×1.5 by default (the walk-forward fit was ×1.49; "Widen bear: Off" shows the raw blend). Skew did not predict 12-month returns (IC −0.04, t −1.3): use it for framing, not timing.
         </div>
       </>}
     </div>

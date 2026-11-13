@@ -15,7 +15,8 @@ export const HORIZONS = [{ k: 63, label: "3M" }, { k: 126, label: "6M" }, { k: 2
 export const LOOKBACKS = [{ k: 1260, label: "5Y" }, { k: 2520, label: "10Y" }, { k: 100000, label: "Max" }] as const;
 export const PEER_LABELS: Record<PeerGroupKey, string> = { subindustry: "Sub-ind.", industry: "Industry", industryGroup: "Ind. group", sector: "Sector" };
 export const SHOCKS: { k: "hist" | number; label: string }[] = [{ k: "hist", label: "Hist" }, { k: 50, label: "±50bp" }, { k: 100, label: "±100bp" }];
-/** Bear-case widening (log space): B3 found the blend's bear too mild (26.9% fell below vs 20%). */
+/** Bear-case widening (log space): B3 found the blend's bear too mild (26.9% fell below vs 20%);
+ *  the walk-forward fit on prod was ×1.49, so ×1.5 is the default (2026-11-13). */
 export const BEAR_WIDENS = [{ k: 1, label: "Off" }, { k: 1.25, label: "×1.25" }, { k: 1.5, label: "×1.5" }] as const;
 
 export const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
@@ -39,7 +40,7 @@ export interface BBUiSettings {
   shock: "hist" | number;
   bearWiden: number;
 }
-export const DEFAULT_UI: BBUiSettings = { period: "FY1", band: 20, horizon: 252, lookback: 2520, peerLevel: "subindustry", shock: "hist", bearWiden: 1 };
+export const DEFAULT_UI: BBUiSettings = { period: "FY1", band: 20, horizon: 252, lookback: 2520, peerLevel: "subindustry", shock: "hist", bearWiden: 1.5 };
 
 /** Validated subset of `c` (workspace restore, presets, hand-offs). */
 export function readUiSettings(c: any): Partial<BBUiSettings> {
