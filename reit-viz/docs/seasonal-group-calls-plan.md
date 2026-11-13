@@ -275,3 +275,27 @@ note, a contrast level, table rows, vs-scope votes, card detail, look-ahead 30 d
 - Leans went the wrong way, but the noise test shows the same magnitude, so this is not a fade signal.
 - The panel says so (the explainer finding and the live verdict line).
 - **G4 (alerts / Charts hand-off) is not recommended** without a validated edge.
+
+### Pairs from scope, inside each sub-industry, pair breadth (2026-11-13: 0da8a74, 44bed40, prod-verified)
+
+**Pairs from scope (`sgc-pairs-scope`):**
+- Replaces the pair-set legs (explicit pairs stay). The scope must fit the 32-leg / 496-pair cap; a bigger
+  scope is spread round-robin across the finest groups (`spreadLegs`).
+- Prod: 76 names → 32 legs over 16 sub-industries; 496 pairs scanned in 7–8 s; 320 live and 76 upcoming pair
+  votes.
+
+**Inside each sub-industry (`sgc-within`, toggle `sgc-in-toggle`):**
+- Windows on each name ÷ the other members of its own sub-industry (`excessVsOthersBars` per group with ≥ 3
+  names), built from the same closes as the vs-scope scan.
+- Shows leaders ▲ and laggards ▼, live and upcoming. Descriptive only: it never votes.
+- Prod example: Retail ▲ SKT / SPG, ▼ REG / BRX / FRT; NNN ▲ EPRT, ▼ DOC / BNL / EPR.
+
+**Pair breadth fix (44bed40):**
+- With about 2 legs per group, the old gate (≥ 3 names, ≥ 40% of scope members) made every pair row thin by
+  construction.
+- Pair windows are now judged against the group's legs in the pair set: min names = max(2, min(3, legs)),
+  share = voting ÷ legs. A group with 1 leg stays thin; leave-one-group-out is unchanged.
+- Prod after the fix, live: **Hotels 97% (2/2 legs, vs 19 names, p 0.039), Multi-Type 94% (2/2, vs 27, p 0.067)
+  and Retail 82% (3/3, vs 13, p 0.099) became leans** (q 0.27).
+- Towers, Single-Family, NNN, Office and Apartments are now tested but come out "none".
+- Still no calls (q ≈ 0.27 after about 30 tests).
