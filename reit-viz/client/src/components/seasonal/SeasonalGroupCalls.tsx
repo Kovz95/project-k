@@ -23,10 +23,11 @@ import { groupPeriodRange, widenRangeBear, widenRangeBull, type GroupRange } fro
  *  narrow ranges: the prod walk-forward (684 group-periods, 2026-11-13) had 33.2% below / 39.2%
  *  inside / 27.6% above a raw 20/80 range and fitted the bear widening at ×2.27 — hence ×2.25 by
  *  default (wider options than Bull / Bear's ×1.5). */
-const SGC_BEAR_WIDENS = [{ k: 1, label: "Off" }, { k: 1.5, label: "×1.5" }, { k: 2, label: "×2" }, { k: 2.25, label: "×2.25" }] as const;
+const SGC_BEAR_WIDENS = [{ k: 1, label: "Off" }, { k: 1.5, label: "×1.5" }, { k: 1.75, label: "×1.75" }, { k: 2, label: "×2" }, { k: 2.25, label: "×2.25" }] as const;
 const SGC_BEAR_WIDEN_DEFAULT = 2.25;
-/** Bull widening (same options; the raw bull end had 27.6% of outcomes above it on prod). */
-const SGC_BULL_WIDEN_DEFAULT = 1;
+/** Bull widening (same options): the raw bull end had 27.6% of outcomes above it on prod; the fit was
+ *  ×1.73 (684 group-periods, 2026-11-13), so ×1.75 is the default. */
+const SGC_BULL_WIDEN_DEFAULT = 1.75;
 const pcOf = (x: number, n: number) => `${((x / n) * 100).toFixed(1)}%`;
 
 const STREAM_LABEL: Record<SGStream, string> = { ex: "vs rest of scope", rel: "pair windows", abs: "price windows" };

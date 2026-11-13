@@ -221,7 +221,8 @@ console.log("12. group ranges + bear widening");
 console.log("13. bull widening");
 {
   check(near(widenRangeBull(10, 1.5), (Math.pow(1.1, 1.5) - 1) * 100) && near(widenRangeBull(-5, 1.5), -5) && near(widenRangeBull(10, 1), 10), "bull widening in log space; negative bull / k = 1 untouched");
-  let a = 9; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+  // mulberry32 (the LCG + Box–Muller pair used elsewhere gives biased normals for some seeds).
+  let a = 9 >>> 0; const u = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
   // Outcomes log-normal σ 0.2; the bull sits at exp(+0.1) (too tight for q80 = exp(+0.168)).
   const pairs: [number, number][] = Array.from({ length: 4000 }, () => [Math.exp(0.2 * nrm()), Math.exp(0.1)]);
