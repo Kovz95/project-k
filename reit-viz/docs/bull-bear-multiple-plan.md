@@ -471,3 +471,23 @@ string literal (SyntaxError twice). Use template literals or the Edit tool.
   Recommendation: (a) first, then re-measure.
 - **Re-Rate's existing ↑Rich / ↓Cheap** also cross FY rolls on the raw series. They are left unchanged here, but
   the bias is noted. Worth a separate look.
+
+### Bear-case widening (2026-11-13, 1db27f2, prod-verified)
+
+**The option:**
+- "Widen bear" Off / ×1.25 / ×1.5 (`bb-bear-widen-*`, `bbs-bear-widen-*`, in `BBUiSettings.bearWiden`).
+- The blended bear becomes m0 · exp(k · ln(bear / m0)) when below today. Bull and mid are unchanged.
+- Skew, the bear price and the walk-forward use the widened bear. The lens notes the raw bear
+  (`bb-bear-widened`), and `BBRow.bearRaw` keeps it.
+
+**Validate's fitted factor:** the smallest k with share(realised < (bear/m0)^k) ≤ q_lo over the walk-forward
+pairs (`fitBearWiden`, `WalkForwardResult.fittedBearWiden`). It's shown as `bbs-validate-fitted`.
+
+**Golden tests:**
+- The fit recovers 1.68 on a synthetic, giving 20.0% below.
+- Random walks fit ×1.39.
+
+**Prod:**
+- **Fitted ×1.49** at 20/80, 12M, FY1 (the same 155-date walk-forward). **×1.5 is the calibrated
+  choice.**
+- PLD at ×1.5: bear 15.0 → 12.8, downside −26.9% → −37.5%.
