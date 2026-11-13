@@ -2136,6 +2136,7 @@ export default function PerfFamily() {
               }
               validateMsg={exBarsObj ? { view: "monthly", bars: exBarsObj, minYears: 5 } : null}
               outcomeLabel="the group's mean excess return in that month of that year"
+              finding="Validated 2026-11-13 on prod (142 monthly checks 2015–2026): 233 calls came true 55% of the time with a mean excess of +0.02% (t 0.0) — no edge. Read the calls as where month-of-year history clusters, not a forecast."
             />
           )}
           <ColumnFilterBar cf={cfMain} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />

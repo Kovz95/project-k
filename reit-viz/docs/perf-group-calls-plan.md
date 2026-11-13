@@ -1,6 +1,6 @@
 # Group calls on every Performance view (plan)
 
-_Drafted 2026-11-13. Status: **PLAN, nothing built.** Extends the Seasonal Patterns "Group calls" panel
+_Drafted 2026-11-13. Status: **P0 + P1 SHIPPED 2026-11-13** (3cbd8a0, c7b122e; prod-verified; notes §5). P2–P5 next. Extends the Seasonal Patterns "Group calls" panel
 (docs/seasonal-group-calls-plan.md: `lib/seasonalGroupCalls.ts`, `components/seasonal/SeasonalGroupCalls.tsx`,
 `lib/excessBars.ts`, `lib/seasonalGroupValidate.ts`) to the other Event Lab › Performance views. It reuses the
 point-in-time seasonal machinery in `shared/seasonalRank.ts` (`buildReturnTable`, `forecastAt`,
@@ -113,4 +113,48 @@ Order: P0 → P1 → P2 → P3 → P4 → P5, pushing and prod-verifying after e
 
 ## 5. Build notes / results
 
-_(empty: fill in per phase.)_
+### P0: score engine (3cbd8a0)
+
+- `lib/groupScoreCalls.ts`: winsorised group mean vs pool, permutation (sizes kept), **two-sided p**, BH,
+  breadth (≥ 3 names, ≥ 60% on side), leave-one-name-out, and leave-one-group-out (vs the rest without any one
+  other group, the gap must keep its sign and half its size).
+- Tests: `scripts/test-group-score-calls.ts`; 20 noise draws give 1 call.
+- The noise test exposed a **one-sided p in the Seasonal Patterns engine**, fixed in both engines (see
+  docs/seasonal-group-calls-plan.md, Correction).
+
+### P1: Monthly (c7b122e, prod-verified)
+
+**Files:**
+- `lib/perfGroupScores.ts` (`monthTable`, `monthScore`, `monthlyScores`, `validateMonthly`, the generic
+  `PGValidateResult`)
+- `workers/perfGroupValidate.worker.ts` + `lib/perfGroupRun.ts`
+- `components/perf/PerfGroupCalls.tsx` (the shared panel)
+- `lib/hints/perfGroupCalls.ts` (prefix `pgc`)
+- PerfFamily: the shared `/perf-scope-bars` query (closes + vs-scope bars, used by Seasonal Patterns too); the
+  panel mounts on the Monthly view with a this / next month toggle (`pgc-month-*`).
+
+**Golden tests** (`scripts/test-perf-group-validate.ts`):
+- A planted Storage December effect: real calls t 3.5, mean +3.1%; the wrong-month placebo gets +0.4% and
+  the random group +0.8%.
+- Random walks: 7 false calls in 130 checks (within the 10% FDR budget); calls + leans hit 37%, no
+  significant edge.
+
+**Prod (2026-11-13, FactSet, 70 names scored; only sub-industry has contrast):**
+- **November calls:**
+  - Hotels outperform, +3.18% vs pool −0.05%, 6/6 names, q 0.003.
+  - **NNN underperform**, −1.59%, 14/14, q 0.003.
+  - Multi-Type outperform, +1.99%, q 0.084.
+  - Retail outperform, +1.09%, q 0.084.
+- **December:** only a Hotels lean (+0.58%, q 0.35).
+- These agree with the Seasonal Patterns readings (Retail / Hotels up, NNN down).
+
+**Walk-forward** (142 monthly checks, 2015-01 → 2026-10):
+
+| | Real | Wrong month (+6) | Random group |
+|---|---|---|---|
+| Calls | 233 · hit 55% · +0.02% (t 0.0) | 231 · 44% · −0.45% | 232 · 53% · −0.03% |
+| Leans | 158 · hit 45% · −0.25% | 159 · 50% · −0.18% | 158 · 53% · +0.18% |
+
+**Reading:** Monthly makes many calls (about 1.6 per month), but **they have not come true out of sample**.
+The mean excess is zero (t 0.0). Same answer as every seasonal REIT test so far.
+
