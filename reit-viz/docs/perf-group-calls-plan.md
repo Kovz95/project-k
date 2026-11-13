@@ -1,6 +1,6 @@
 # Group calls on every Performance view (plan)
 
-_Drafted 2026-11-13. Status: **P0 + P1 SHIPPED 2026-11-13** (3cbd8a0, c7b122e; prod-verified; notes §5). P2–P5 next. Extends the Seasonal Patterns "Group calls" panel
+_Drafted 2026-11-13. Status: **P0–P2 SHIPPED 2026-11-13** (3cbd8a0, c7b122e, 38d6262; prod-verified; notes §5). P3–P5 next. Extends the Seasonal Patterns "Group calls" panel
 (docs/seasonal-group-calls-plan.md: `lib/seasonalGroupCalls.ts`, `components/seasonal/SeasonalGroupCalls.tsx`,
 `lib/excessBars.ts`, `lib/seasonalGroupValidate.ts`) to the other Event Lab › Performance views. It reuses the
 point-in-time seasonal machinery in `shared/seasonalRank.ts` (`buildReturnTable`, `forecastAt`,
@@ -158,3 +158,36 @@ Order: P0 → P1 → P2 → P3 → P4 → P5, pushing and prod-verifying after e
 **Reading:** Monthly makes many calls (about 1.6 per month), but **they have not come true out of sample**.
 The mean excess is zero (t 0.0). Same answer as every seasonal REIT test so far.
 
+
+### P2: Seasonal Rank (38d6262, prod-verified)
+
+**Implementation:**
+- `seasonalRankScores` / `validateSeasonalRank` in `lib/perfGroupScores.ts`, with a worker branch
+  `view: "seasonal-rank"`.
+- The panel sits above `SeasonalRankSection` and follows the view's horizon, min years, lookback and shrink.
+- Score = `forecastAt` (shrunk t) on each name's **excess** span table (vs the equal-weight rest of scope),
+  prior years only.
+- Validate: 1st and 15th of each month; outcome = the group's mean excess return over the horizon, read from
+  the same span table for the realised year.
+- Placebos: `calendarPlacebo` tables (MM-DD alignment broken) and a random same-size group.
+
+**Golden test:** a planted March effect gives real calls t 6.9 (+3.7%) against −0.07% for the rotated placebo
+and 0.00% for the random group; noise shows no edge.
+
+**Prod (1M horizon, 70 names, 2026-11-13):**
+
+| Group | Call | Mean score vs pool | Names | q |
+|---|---|---|---|---|
+| Hotels | outperform | +0.73 vs −0.11 | 6/6 | 0.014 |
+| NNN | underperform | −0.52 | 14/14 | 0.058 |
+| Industrial | outperform | +0.50 | 6/7 | 0.058 |
+| Apartments | underperform (lean) | | | 0.10 |
+
+**Walk-forward** (283 checks, 2015-01 → 2026-10):
+
+| | Real | Calendar-rotated | Random group |
+|---|---|---|---|
+| Calls | 547 · hit 51% · −0.04% (t −0.1) | 138 · 57% · +0.64% (t 1.4) | 546 · 51% · −0.01% |
+| Leans | 272 · 50% · −0.12% | | |
+
+**Reading:** no edge. This matches the Seasonal Rank single-name finding (2026-11-11).

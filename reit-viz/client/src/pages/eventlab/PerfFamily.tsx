@@ -2084,6 +2084,7 @@ export default function PerfFamily() {
               scoreNote={`Score = each name's point-in-time seasonal score (shrunk t of its excess return vs the equal-weight rest of the scope over the next ${seasonalRank.horizon}, prior years only; this view's min years / lookback / shrink settings).`}
               validateMsg={exBarsObj ? { view: "seasonal-rank", bars: exBarsObj, ...srOpts } : null}
               outcomeLabel={`the group's mean excess return over the next ${seasonalRank.horizon}`}
+              finding="Validated 2026-11-13 on prod (1M, 283 checks 2015–2026): 547 calls came true 51% of the time with a mean excess of −0.04% (t −0.1) — no edge, same as the single-name Seasonal Rank test."
             />
           )}
           <SeasonalRankSection scanOpts={seasonalScan} rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank}
