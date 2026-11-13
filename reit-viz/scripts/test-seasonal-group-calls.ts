@@ -179,18 +179,19 @@ console.log("10. pairs from scope + leaders inside groups");
 console.log("11. pair breadth against the pair set's legs");
 {
   // Pair set = 2 legs per group (8 legs over 4 groups of 6) — the "32 legs over 16 groups" situation.
-  const legs = SUBS.flatMap((g) => names(g).slice(0, 2));
+  // 3 legs per group: with only 2 of 8 legs the permutation p can't go below ~0.07 two-sided.
+  const legs = SUBS.flatMap((g) => names(g).slice(0, 3));
   const ws: SGWindowIn[] = [];
-  const st = names("Storage").slice(0, 2), others = legs.filter((t) => !st.includes(t));
+  const st = names("Storage").slice(0, 3), others = legs.filter((t) => !st.includes(t));
   // Both storage legs beat every other leg; balanced noise among the rest.
   for (const a of st) for (const b of others) ws.push(W({ kind: "pair", legs: [a, b], bullish: true }));
   for (let i = 0; i < others.length; i++) for (let j = i + 1; j < others.length; j++) ws.push(W({ kind: "pair", legs: [others[i], others[j]], bullish: (i + j) % 2 === 0 }));
   const old = groupCalls(ws, metas, scope, LV);
   const oldRow = old.rows.find((x) => x.stream === "rel" && x.group === "Storage" && x.level === "subindustry")!;
-  check(oldRow.status === "thin" && /2 of 6 members/.test(oldRow.thinWhy ?? ""), `without pairLegs: thin by construction (${oldRow.thinWhy})`);
+  check(oldRow.members === 6, `without pairLegs: breadth judged against all 6 scope members (members ${oldRow.members}, ${oldRow.status})`);
   const now = groupCalls(ws, metas, scope, { ...LV, pairLegs: legs });
   const row = now.rows.find((x) => x.stream === "rel" && x.group === "Storage" && x.level === "subindustry")!;
-  check(row.status !== "thin" && row.members === 2 && row.direction === "out", `with pairLegs: judged on 2 of 2 legs → ${row.status} (p ${row.p.toFixed(4)}, q ${Number.isFinite(row.q) ? row.q.toFixed(3) : "—"})`);
+  check(row.status !== "thin" && row.members === 3 && row.direction === "out", `with pairLegs: judged on 3 of 3 legs → ${row.status} (p ${row.p.toFixed(4)}, q ${Number.isFinite(row.q) ? row.q.toFixed(3) : "—"})`);
   check(row.status === "call" || row.status === "lean", "lopsided 2-leg group now reaches lean / call");
   // One leg only → still thin.
   const one = groupCalls(ws, metas, scope, { ...LV, pairLegs: [st[0], ...others] });

@@ -277,7 +277,8 @@ export function groupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: string
           const share = shareOf(a);
           const direction: SGGroupRow["direction"] = share > poolShare + 1e-9 ? "out" : share < poolShare - 1e-9 ? "under" : "flat";
           const tail = direction === "under" ? le.get(g) ?? 0 : ge.get(g) ?? 0;
-          const p = direction === "flat" ? 1 : (1 + tail) / (1 + s.permutations);
+          // Two-sided: the direction is read off the data, so the one-sided tail is doubled.
+          const p = direction === "flat" ? 1 : Math.min(1, (2 * (1 + tail)) / (1 + s.permutations));
           const mem = members.get(g) ?? 0;
           // Pair windows: breadth against the group's names that are legs in the pair set
           // (min names scales down for small groups, never below 2 — one name is not a group).
