@@ -17,6 +17,10 @@ import { barsPricing } from "@shared/seasonalCourse";
 import { scanSeasonalWindows, isoAddDays, type SeasonalScanOpts } from "@shared/seasonalScan";
 import { checkWindowRelevance, visibleSeasonalRows, type SeasonalPatternRow, type SeasonalView } from "./seasonalWindows";
 import { groupCalls, type SGMeta, type SGWindowIn, type SGStatus } from "./seasonalGroupCalls";
+import { groupPeriodRange, widenRangeBear } from "./seasonalGroupRange";
+import { fitBearWiden } from "./bullBearMultiple";
+
+export interface RangeStat { n: number; below: number; inside: number; above: number }
 
 export interface SGValidateInput {
   /** name → its ÷ rest-of-scope bars (lib/excessBars). */
@@ -28,6 +32,8 @@ export interface SGValidateInput {
   view: SeasonalView;
   lookahead: number;
   permutations?: number;
+  /** Bear widening applied to each call's range (1 = off). */
+  bearWiden?: number;
 }
 
 export interface SGOutcomeStat { n: number; hit: number; mean: number; t: number | null }
@@ -38,6 +44,9 @@ export interface SGValidateResult {
   byStatus: Record<"call" | "lean", { real: SGOutcomeStat; shifted: SGOutcomeStat; randomGroup: SGOutcomeStat }>;
   /** A few recent calls with their outcome (for the panel's drill-down). */
   examples: { date: string; level: string; group: string; direction: string; status: SGStatus; period: string; excess: number }[];
+  /** Calibration of each scored call's bear / bull range (from earlier years' same span) against the
+   *  realised group excess: raw, with the run's widening, and the fitted widening for 20% below. */
+  range: { raw: RangeStat; widened: RangeStat; k: number; fitted: number | null };
 }
 
 function stat(xsByDate: Map<string, number[]>): SGOutcomeStat {
@@ -79,6 +88,10 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
 
   const out = { call: { real: new Map<string, number[]>(), shifted: new Map<string, number[]>(), randomGroup: new Map<string, number[]>() }, lean: { real: new Map<string, number[]>(), shifted: new Map<string, number[]>(), randomGroup: new Map<string, number[]>() } };
   const examples: SGValidateResult["examples"] = [];
+  const kW = p.bearWiden ?? 1;
+  const rangeRaw: RangeStat = { n: 0, below: 0, inside: 0, above: 0 }, rangeW: RangeStat = { n: 0, below: 0, inside: 0, above: 0 };
+  const rangePairs: [number, number][] = [];
+  const tallyR = (st: RangeStat, v: number, lo: number, hi: number) => { st.n++; if (v < lo) st.below++; else if (v > hi) st.above++; else st.inside++; };
   const checksAll: string[] = [];
   for (let y = firstYear; y <= lastYear; y++) for (let m = 1; m <= 12; m++) for (const d of [1, 15]) {
     const iso = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -129,6 +142,13 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
         const bucket = out[c.status as "call" | "lean"];
         const push = (mp: Map<string, number[]>, v: number) => { const a = mp.get(D) ?? []; a.push(v); mp.set(D, a); };
         push(bucket.real, sign * real);
+        // The call's range from earlier years' same span (point-in-time: spans that ended before D).
+        const rg0 = groupPeriodRange(p.bars, members, s, e, D);
+        if (rg0) {
+          tallyR(rangeRaw, real, rg0.bear, rg0.bull);
+          tallyR(rangeW, real, widenRangeBear(rg0.bear, kW), rg0.bull);
+          rangePairs.push([1 + real / 100, 1 + rg0.bear / 100]);
+        }
         const sh = groupMean(members, isoAddDays(s, 182), isoAddDays(e, 182));
         if (sh !== null && isoAddDays(e, 182) <= lastDate) push(bucket.shifted, sign * sh);
         const pool = names.slice();
@@ -147,5 +167,6 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
       lean: { real: stat(out.lean.real), shifted: stat(out.lean.shifted), randomGroup: stat(out.lean.randomGroup) },
     },
     examples: examples.slice(-12),
+    range: { raw: rangeRaw, widened: rangeW, k: kW, fitted: fitBearWiden(rangePairs, 0.2) },
   };
 }

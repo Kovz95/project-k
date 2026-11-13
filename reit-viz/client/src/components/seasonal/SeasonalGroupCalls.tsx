@@ -17,6 +17,12 @@ import type { SeasonalView } from "@/lib/seasonalWindows";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import "@/lib/hints/seasonalGroupCalls";
+import { groupPeriodRange, widenRangeBear, type GroupRange } from "@/lib/seasonalGroupRange";
+import { BEAR_WIDENS } from "@/components/valuation/bullBearControls";
+
+/** Default bear widening for the group ranges (set from the walk-forward fit — see the plan). */
+const SGC_BEAR_WIDEN_DEFAULT = 1;
+const pcOf = (x: number, n: number) => `${((x / n) * 100).toFixed(1)}%`;
 
 const STREAM_LABEL: Record<SGStream, string> = { ex: "vs rest of scope", rel: "pair windows", abs: "price windows" };
 const STREAM_TITLE: Record<SGStream, string> = {
@@ -32,7 +38,15 @@ const fmtDay = (days: number) => {
 const periodText = (p: SGGroupRow["period"]) => (p ? `${p.start <= 0 ? "now" : fmtDay(p.start)} → ${fmtDay(p.end)}${p.n > 1 ? ` (${p.depth} of ${p.n} windows overlap)` : ""}` : "—");
 const pct = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "—");
 
-function Card({ r, levelLabel, open, onToggle }: { r: SGGroupRow; levelLabel: string; open: boolean; onToggle: () => void }) {
+const fpctR = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`;
+/** "bear -3.1% (raw -2.1%) · mid +0.4% · bull +3.0% · 12 yrs" */
+function rangeText(rg: GroupRange | null | undefined, k: number): string {
+  if (!rg) return "";
+  const wb = widenRangeBear(rg.bear, k);
+  return `bear ${fpctR(wb)}${k !== 1 && wb !== rg.bear ? ` (raw ${fpctR(rg.bear)})` : ""} · mid ${fpctR(rg.mid)} · bull ${fpctR(rg.bull)} · ${rg.n} yrs`;
+}
+
+function Card({ r, levelLabel, open, onToggle, range, k }: { r: SGGroupRow; levelLabel: string; open: boolean; onToggle: () => void; range?: GroupRange | null; k: number }) {
   const out = r.direction === "out";
   const lean = r.status === "lean";
   return (
@@ -50,6 +64,7 @@ function Card({ r, levelLabel, open, onToggle }: { r: SGGroupRow; levelLabel: st
         {r.stream === "rel" ? ` · vs ${r.counters.length} different names` : ""} · q {Number.isFinite(r.q) ? r.q.toFixed(3) : "—"}
         {r.basketVotes.bull + r.basketVotes.bear > 0 && ` · group basket: ${r.basketVotes.bull} bull / ${r.basketVotes.bear} bear`}
       </div>
+      {range && <div className="text-muted-foreground mt-0.5" data-testid="sgc-card-range" title="The group's equal-weight excess return vs the rest of scope over this period in past years: 20th / median / 80th percentile (bear widened per the Widen bear setting)">Range over the period: {rangeText(range, k)}</div>}
       {open && (
         <div className="mt-1 border-t border-border/50 pt-1 space-y-0.5" data-testid="sgc-card-detail">
           {r.votes.slice(0, 40).map((v, i) => (
@@ -110,6 +125,13 @@ function ValidateBlock({ v }: { v: SGValidateResult }) {
         ))}</tbody>
       </table>
       <div className="text-muted-foreground mt-1" data-testid="sgc-validate-verdict">{verdict} t-stats over check dates (calls on one date share a market).</div>
+      {v.range && v.range.raw.n > 0 && (
+        <div className="text-muted-foreground mt-1" data-testid="sgc-validate-range">
+          Ranges (20 / 80, from earlier years with the same span) vs what the group did, {v.range.raw.n} scored calls: raw {pcOf(v.range.raw.below, v.range.raw.n)} below · {pcOf(v.range.raw.inside, v.range.raw.n)} inside · {pcOf(v.range.raw.above, v.range.raw.n)} above (target 20 / 60 / 20)
+          {v.range.k !== 1 && <> · widened ×{v.range.k}: {pcOf(v.range.widened.below, v.range.widened.n)} below · {pcOf(v.range.widened.inside, v.range.widened.n)} inside</>}
+          {v.range.fitted != null && <> · fitted bear widening <b className="text-foreground">×{v.range.fitted.toFixed(2)}</b></>}
+        </div>
+      )}
       {v.examples.length > 0 && <div className="text-muted-foreground mt-1">Recent calls: {v.examples.slice(-6).map((e) => `${e.date} ${e.group} ${e.direction === "out" ? "▲" : "▼"} ${e.excess >= 0 ? "+" : ""}${e.excess.toFixed(1)}%`).join(" · ")}</div>}
     </div>
   );
@@ -140,6 +162,7 @@ function WithinBlock({ groups, title, testId }: { groups: SGWithinGroup[]; title
 
 export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts, exBars, scan, view, inRows, onPairsFromScope, pairCount = 0, pairLegs, pairsBusy = false, pairProgress = null }: SeasonalGroupCallsProps) {
   const [showIn, setShowIn] = useState(true);
+  const [bearWiden, setBearWiden] = useState<number>(SGC_BEAR_WIDEN_DEFAULT);
   const [val, setVal] = useState<SGValidateResult | null>(null);
   const [valBusy, setValBusy] = useState<[number, number] | null>(null);
   const [valErr, setValErr] = useState("");
@@ -174,7 +197,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
   function startValidate() {
     if (!exBars || !scan || !view) return;
     setValErr(""); setValBusy([0, 1]);
-    const job = runGroupValidationJob({ bars: exBars, metas, scope, levels: [...tax.keys].reverse(), scan, view, lookahead }, (d, t) => setValBusy([d, t]));
+    const job = runGroupValidationJob({ bars: exBars, metas, scope, levels: [...tax.keys].reverse(), scan, view, lookahead, bearWiden }, (d, t) => setValBusy([d, t]));
     setValCancel(() => job.cancel);
     job.promise.then((r) => setVal(r)).catch((e) => setValErr(String(e?.message ?? e))).finally(() => { setValBusy(null); setValCancel(null); });
   }
@@ -191,6 +214,24 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
     if (pairCount > 0 && !window.confirm(`Replace the page's pair legs with ${scopeLegs.length} names from the scope (${(scopeLegs.length * (scopeLegs.length - 1)) / 2} pairs)? Pairs you added one by one stay.`)) return;
     onPairsFromScope(scopeLegs);
   };
+
+  // Each row's range over its period from past years (vs-scope bars; needs "vs-scope windows on").
+  const rangeOf = useMemo(() => {
+    const cache = new Map<string, GroupRange | null>();
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const iso = (d: number) => { const x = new Date(today); x.setDate(x.getDate() + d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+    const todayIso = iso(0);
+    const metaBy = new Map(metas.map((m: any) => [m.ticker, m]));
+    return (r: SGGroupRow): GroupRange | null => {
+      if (!exBars || !r.period) return null;
+      const key = `${r.level}|${r.group}|${r.period.start}|${r.period.end}`;
+      if (cache.has(key)) return cache.get(key)!;
+      const members = scope.filter((t) => (metaBy.get(t) as any)?.[r.level] === r.group);
+      const rg = groupPeriodRange(exBars, members, iso(Math.max(0, r.period.start)), iso(r.period.end), todayIso);
+      cache.set(key, rg);
+      return rg;
+    };
+  }, [exBars, scope, metas]);
 
   const contrastLevels = res?.levels.filter((l) => l.contrast).map((l) => l.level) ?? [];
   const lv = level && contrastLevels.includes(level) ? level : contrastLevels[0] ?? "";
@@ -228,8 +269,8 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-1.5">
-            <div className="space-y-1.5">{outs.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} />; })}</div>
-            <div className="space-y-1.5">{unders.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} />; })}</div>
+            <div className="space-y-1.5">{outs.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} range={rangeOf(r)} k={bearWiden} />; })}</div>
+            <div className="space-y-1.5">{unders.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} range={rangeOf(r)} k={bearWiden} />; })}</div>
           </div>
         )}
       </div>
@@ -245,6 +286,11 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
         <span className="text-muted-foreground">Look ahead:</span>
         <div className="flex border border-border rounded">
           {LOOKAHEADS.map((d) => <Hinted key={d} id="sgc-lookahead"><button onClick={() => setLookahead(d)} data-testid={`sgc-lookahead-${d}`} className={`px-1.5 py-0.5 ${lookahead === d ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{d}d</button></Hinted>)}
+        </div>
+        <span className="text-muted-foreground">Widen bear:</span>
+        <div className="flex border border-border rounded">
+          {BEAR_WIDENS.map((o) => <Hinted key={o.k} id="sgc-bear-widen"><button onClick={() => setBearWiden(o.k)} data-testid={`sgc-bear-widen-${o.k}`} data-active={bearWiden === o.k ? "true" : undefined}
+            className={`px-1.5 py-0.5 ${bearWiden === o.k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{o.label}</button></Hinted>)}
         </div>
         <Hinted id="sgc-ex"><button onClick={() => onExEnabled(!exEnabled)} data-testid="sgc-ex"
           className={`px-1.5 py-0.5 border rounded ${exEnabled ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>vs-scope windows {exEnabled ? "on" : "off"}</button></Hinted>
@@ -297,7 +343,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
               <thead><tr className="text-muted-foreground text-left">
                 <th className="px-1.5">Group</th><th className="px-1.5">Windows</th><th className="px-1.5">Direction</th><th className="px-1.5">Status</th>
                 <th className="px-1.5 text-right">Favour</th><th className="px-1.5 text-right">Pool</th><th className="px-1.5 text-right">Names</th><th className="px-1.5 text-right">Counter</th>
-                <th className="px-1.5">Period</th><th className="px-1.5 text-right">p</th><th className="px-1.5 text-right">q</th><th className="px-1.5">Note</th>
+                <th className="px-1.5">Period</th><th className="px-1.5">Range (bear · mid · bull)</th><th className="px-1.5 text-right">p</th><th className="px-1.5 text-right">q</th><th className="px-1.5">Note</th>
               </tr></thead>
               <tbody>
                 {table.map((r, i) => (
@@ -311,6 +357,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
                     <td className="px-1.5 text-right">{r.names.length}/{r.members}</td>
                     <td className="px-1.5 text-right">{r.stream === "rel" ? r.counters.length : "—"}</td>
                     <td className="px-1.5 whitespace-nowrap">{periodText(r.period)}</td>
+                    <td className="px-1.5 whitespace-nowrap">{rangeText(rangeOf(r), bearWiden) || "—"}</td>
                     <td className="px-1.5 text-right">{r.p.toFixed(3)}</td>
                     <td className="px-1.5 text-right">{Number.isFinite(r.q) ? r.q.toFixed(3) : "—"}</td>
                     <td className="px-1.5">{r.thinWhy ?? ""}</td>

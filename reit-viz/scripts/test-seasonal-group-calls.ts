@@ -3,6 +3,7 @@
 import { windowVotes, groupCalls, bhAdjust, overlapPeriod, spreadLegs, withinGroupLeaders, type SGWindowIn, type SGMeta } from "../client/src/lib/seasonalGroupCalls";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
 import { runGroupValidation } from "../client/src/lib/seasonalGroupValidate";
+import { groupPeriodRange, widenRangeBear } from "../client/src/lib/seasonalGroupRange";
 import { SEASONAL_SCAN_DEFAULTS } from "../shared/seasonalScan";
 
 let failures = 0;
@@ -200,6 +201,21 @@ console.log("11. pair breadth against the pair set's legs");
   // The absolute / vs-scope streams are unaffected by pairLegs.
   const ab = groupCalls([W({ kind: "single", legs: [names("Office")[0]], bullish: false }), W({ kind: "single", legs: [names("Office")[1]], bullish: false })], metas, scope, { ...LV, pairLegs: legs });
   check(ab.rows.every((x) => x.stream !== "abs" || /2 voting names \(< 3\)/.test(x.thinWhy ?? "") || x.status !== "call"), "absolute stream still uses scope members");
+}
+
+console.log("12. group ranges + bear widening");
+{
+  // Two names that gain exactly +1%/yr-day in March and are flat otherwise → every past March span = same return.
+  const days: string[] = []; const d0 = new Date(Date.UTC(2008, 0, 2));
+  while (days.length < 252 * 17) { const wd = d0.getUTCDay(); if (wd && wd !== 6) days.push(d0.toISOString().slice(0, 10)); d0.setUTCDate(d0.getUTCDate() + 1); }
+  const mk = (gain: number) => { let v = 100; return days.map((d) => ({ date: d, close: (v *= d.slice(5, 7) === "03" ? 1 + gain : 1) })); };
+  const bars = { A: mk(0.001), B: mk(0.003), C: mk(0) };
+  const rg = groupPeriodRange(bars, ["A", "B"], "2024-03-01", "2024-03-31", "2024-03-01")!;
+  check(!!rg && rg.n >= 15 && Math.abs(rg.mid - rg.bear) < 0.5 && rg.mid > 3, `same span every year → tight range around +${rg?.mid.toFixed(2)}% (n ${rg?.n})`);
+  const pit = groupPeriodRange(bars, ["A", "B"], "2024-03-01", "2024-03-31", "2015-06-01")!;
+  check(!!pit && pit.n === 8, `point-in-time: only spans that ended before 2015-06 (n ${pit?.n}, expect Mar 2008–2015 = 8)`);
+  check(near(widenRangeBear(-10, 1.5), (Math.pow(0.9, 1.5) - 1) * 100) && near(widenRangeBear(5, 1.5), 5), "range bear widening in log space; positive bear untouched");
+  check(groupPeriodRange(bars, ["A", "B"], "2024-03-01", "2024-03-31", "2010-01-01") === null, "fewer than 5 years → null");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

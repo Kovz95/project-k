@@ -37,6 +37,10 @@ export const SEASONAL_GROUP_HINTS: HintCatalog = {
     does: "Show who leads or lags inside each sub-industry: windows on each name ÷ the other members of its own group, live and upcoming.",
     read: "Descriptive only: a name beating its own peers says nothing about the group vs the rest, so these never feed the group calls.",
   },
+  "sgc-bear-widen": {
+    does: "Widen the bear end of each call's range (the group's excess return over the period, 20th / median / 80th percentile of past years) in log space: x1.25 / x1.5.",
+    read: "Validate checks how often the group's realised move fell below / inside / above the range and reports the fitted widening that would have put 20% below. Ranges need the vs-scope windows on.",
+  },
   "sgc-export": { does: "Download every group row (all levels, sections and window types) with its votes, p and q." },
 };
 
