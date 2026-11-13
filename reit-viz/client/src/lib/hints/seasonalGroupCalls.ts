@@ -24,6 +24,11 @@ export const SEASONAL_GROUP_HINTS: HintCatalog = {
     read: "Greyed levels put every name in scope into one group, so there is nothing to compare.",
   },
   "sgc-section": { does: "Table rows for windows live now, or for windows starting within the look-ahead." },
+  "sgc-validate-run": {
+    does: "Walk forward through past years: on the 1st and 15th of each month, mine each name's vs-scope windows from years up to Y−2 only, make the calls exactly as this panel does, and score them on what the group then did vs the rest of scope.",
+    read: "Compared with two placebos: the same call six months later, and a random group of the same size over the same period. Takes ~half a minute.",
+  },
+  "sgc-validate-cancel": { does: "Stop the walk-forward check." },
   "sgc-export": { does: "Download every group row (all levels, sections and window types) with its votes, p and q." },
 };
 

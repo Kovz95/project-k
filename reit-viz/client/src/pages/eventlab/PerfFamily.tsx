@@ -1406,7 +1406,8 @@ export default function PerfFamily() {
         seasonal.push(Object.assign(row, { name: "vs rest of scope", isEx: true, exOf: t, isBasket: false }));
       }
       setExProgress(null);
-      return { seasonal };
+      // Bars stay in the query cache (never persisted) for the panel's walk-forward check (G3).
+      return { seasonal, bars: Object.fromEntries(bars) as Record<string, BasketBar[]> };
     },
   });
   const exVisible = useMemo(
@@ -2039,6 +2040,9 @@ export default function PerfFamily() {
                   onExEnabled={setSgcExPersist}
                   scope={sgcScope}
                   opts={sgcOpts}
+                  exBars={sgcEx ? exRowData?.bars ?? null : null}
+                  scan={seasonalScan}
+                  view={seasonalView}
                 />
               )}
               <ScanSettingsSection

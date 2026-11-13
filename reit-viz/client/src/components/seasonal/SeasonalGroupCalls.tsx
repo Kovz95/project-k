@@ -3,14 +3,17 @@
 // underperform over this period" — only where the pattern is broad and more one-sided than the
 // whole pool in the same period. Engine: lib/seasonalGroupCalls (worker, main-thread fallback).
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Download, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, FlaskConical, Loader2, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers } from "@/lib/dataService";
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import type { SeasonalPatternRow } from "@/lib/seasonalWindows";
 import { buildGroupWindows, type GroupWindowOpts } from "@/lib/seasonalGroupInputs";
 import type { SGGroupRow, SGResult, SGSection, SGStream } from "@/lib/seasonalGroupCalls";
-import { runGroupCalls } from "@/lib/seasonalGroupRun";
+import { runGroupCalls, runGroupValidationJob } from "@/lib/seasonalGroupRun";
+import type { SGValidateResult, SGOutcomeStat } from "@/lib/seasonalGroupValidate";
+import type { SeasonalScanOpts } from "@shared/seasonalScan";
+import type { SeasonalView } from "@/lib/seasonalWindows";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import "@/lib/hints/seasonalGroupCalls";
@@ -73,9 +76,41 @@ export interface SeasonalGroupCallsProps {
   /** The names the page is looking at (group sizes + permutation universe). */
   scope: string[];
   opts: GroupWindowOpts;
+  /** G3: the vs-scope bars (name → bars) + the page's scan settings and view, for the walk-forward check. */
+  exBars?: Record<string, { date: string; close: number }[]> | null;
+  scan?: SeasonalScanOpts;
+  view?: SeasonalView;
 }
 
-export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts }: SeasonalGroupCallsProps) {
+const fmtStat = (st: SGOutcomeStat) => (st.n ? `${st.n} · hit ${st.hit.toFixed(0)}% · ${st.mean >= 0 ? "+" : ""}${st.mean.toFixed(2)}%${st.t != null ? ` (t ${st.t.toFixed(1)})` : ""}` : "—");
+
+function ValidateBlock({ v }: { v: SGValidateResult }) {
+  const rows: ["call" | "lean", string][] = [["call", "Calls"], ["lean", "Leans"]];
+  const c = v.byStatus.call.real, cs = v.byStatus.call.shifted, cr = v.byStatus.call.randomGroup;
+  const verdict = !c.n ? "No past calls to score." :
+    c.t != null && c.t >= 2 && c.mean > Math.max(cs.mean || 0, cr.mean || 0) ? "Past calls beat both placebos: the group-and-period combination carried information." :
+    c.t != null && c.t >= 2 ? "Past calls made money, but a placebo did about as well: the edge is not specific to the call." :
+    "Past calls did not reliably come true (|t| < 2): read the panel as where seasonal evidence clusters, not a forecast.";
+  return (
+    <div className="mt-2 border-t border-border/50 pt-1 text-[10px]" data-testid="sgc-validate">
+      <div className="font-semibold text-[11px]">Walk-forward check <span className="font-normal text-muted-foreground">· {v.checks} check dates, {v.firstYear}–{v.lastYear} · windows mined from years ≤ Y−2 only · outcome = the group's mean excess return vs the rest of scope over the call's period, signed by its direction</span></div>
+      <table className="mt-1" data-testid="sgc-validate-table">
+        <thead><tr className="text-muted-foreground text-left"><th className="px-1.5"></th><th className="px-1.5">Real (n · hit · mean)</th><th className="px-1.5">Same call 6 months later</th><th className="px-1.5">Random group, same period</th></tr></thead>
+        <tbody>{rows.map(([k, label]) => (
+          <tr key={k}><td className="px-1.5 font-semibold">{label}</td><td className="px-1.5">{fmtStat(v.byStatus[k].real)}</td><td className="px-1.5">{fmtStat(v.byStatus[k].shifted)}</td><td className="px-1.5">{fmtStat(v.byStatus[k].randomGroup)}</td></tr>
+        ))}</tbody>
+      </table>
+      <div className="text-muted-foreground mt-1" data-testid="sgc-validate-verdict">{verdict} t-stats over check dates (calls on one date share a market).</div>
+      {v.examples.length > 0 && <div className="text-muted-foreground mt-1">Recent calls: {v.examples.slice(-6).map((e) => `${e.date} ${e.group} ${e.direction === "out" ? "▲" : "▼"} ${e.excess >= 0 ? "+" : ""}${e.excess.toFixed(1)}%`).join(" · ")}</div>}
+    </div>
+  );
+}
+
+export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts, exBars, scan, view }: SeasonalGroupCallsProps) {
+  const [val, setVal] = useState<SGValidateResult | null>(null);
+  const [valBusy, setValBusy] = useState<[number, number] | null>(null);
+  const [valErr, setValErr] = useState("");
+  const [valCancel, setValCancel] = useState<(() => void) | null>(null);
   const tax = getClassTaxonomy();
   const [open, setOpen] = useState(true);
   const [lookahead, setLookahead] = useState(14);
@@ -102,6 +137,14 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
     job.promise.then((r) => { if (live) setRes(r); }).catch(() => {}).finally(() => { if (live) setBusy(false); });
     return () => { live = false; job.cancel(); };
   }, [windows, metas, scope, tax]);
+
+  function startValidate() {
+    if (!exBars || !scan || !view) return;
+    setValErr(""); setValBusy([0, 1]);
+    const job = runGroupValidationJob({ bars: exBars, metas, scope, levels: [...tax.keys].reverse(), scan, view, lookahead }, (d, t) => setValBusy([d, t]));
+    setValCancel(() => job.cancel);
+    job.promise.then((r) => setVal(r)).catch((e) => setValErr(String(e?.message ?? e))).finally(() => { setValBusy(null); setValCancel(null); });
+  }
 
   const contrastLevels = res?.levels.filter((l) => l.contrast).map((l) => l.level) ?? [];
   const lv = level && contrastLevels.includes(level) ? level : contrastLevels[0] ?? "";
@@ -161,6 +204,11 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
           className={`px-1.5 py-0.5 border rounded ${exEnabled ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>vs-scope windows {exEnabled ? "on" : "off"}</button></Hinted>
         {(busy || exBusy) && <span className="inline-flex items-center gap-1 text-muted-foreground" data-testid="sgc-busy"><Loader2 className="w-3 h-3 animate-spin" />{exBusy ? `Scanning names vs the rest of scope${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…` : "Testing groups…"}</span>}
         <div className="flex-1" />
+        {valBusy ? (
+          <Hinted id="sgc-validate-cancel"><button onClick={() => { valCancel?.(); setValBusy(null); }} data-testid="sgc-validate-cancel" className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-rose-500/50 rounded text-rose-300"><X className="w-3 h-3" />Stop ({valBusy[0]}/{valBusy[1]})</button></Hinted>
+        ) : (
+          <Hinted id="sgc-validate-run"><button onClick={startValidate} disabled={!exBars || !scan || !view || !metas.length} data-testid="sgc-validate-run" className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-border rounded hover:bg-muted disabled:opacity-40"><FlaskConical className="w-3 h-3" />Validate</button></Hinted>
+        )}
         <Hinted id="sgc-export"><button onClick={exportCsv} disabled={!res} data-testid="sgc-export" className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-border rounded hover:bg-muted disabled:opacity-40"><Download className="w-3 h-3" />CSV</button></Hinted>
       </div>
       {open && res && (
@@ -211,7 +259,8 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
               </tbody>
             </table>
           </div>
-          <div className="text-[10px] text-muted-foreground mt-1" data-testid="sgc-honesty">Not yet validated: whether past group calls came true is phase G3 (docs/seasonal-group-calls-plan.md). Read calls as "where the seasonal evidence clusters", not a forecast.</div>
+          {val ? <ValidateBlock v={val} /> : <div className="text-[10px] text-muted-foreground mt-1" data-testid="sgc-honesty">Run Validate to check whether past calls came true (walk-forward, two placebos). Until then read calls as "where the seasonal evidence clusters", not a forecast.</div>}
+          {valErr && <div className="text-[10px] text-rose-400" data-testid="sgc-validate-error">{valErr}</div>}
         </div>
       )}
       {open && !res && <div className="px-2 pb-2 text-[10px] text-muted-foreground">Preparing…</div>}

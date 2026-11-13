@@ -27,3 +27,21 @@ export function runGroupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: str
   });
   return { promise, cancel: stop };
 }
+
+/** G3 walk-forward validation (tens of seconds) — worker only, no main-thread fallback. */
+export function runGroupValidationJob(input: import("./seasonalGroupValidate").SGValidateInput, onProgress?: (done: number, total: number) => void) {
+  let w: Worker | null = null;
+  const promise = new Promise<import("./seasonalGroupValidate").SGValidateResult>((resolve, reject) => {
+    try { w = new Worker(new URL("../workers/seasonalGroupValidate.worker.ts", import.meta.url), { type: "module" }); }
+    catch (e) { reject(e); return; }
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "progress") { onProgress?.(m.done, m.total); return; }
+      w?.terminate(); w = null;
+      if (m.type === "result") resolve(m.result); else reject(new Error(m.error));
+    };
+    w.onerror = (e) => { w?.terminate(); w = null; reject(new Error(e.message || "validation worker failed")); };
+    w.postMessage(input);
+  });
+  return { promise, cancel: () => { w?.terminate(); w = null; } };
+}

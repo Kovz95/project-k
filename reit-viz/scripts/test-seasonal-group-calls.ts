@@ -2,6 +2,8 @@
 // Run: npx tsx scripts/test-seasonal-group-calls.ts
 import { windowVotes, groupCalls, bhAdjust, overlapPeriod, type SGWindowIn, type SGMeta } from "../client/src/lib/seasonalGroupCalls";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
+import { runGroupValidation } from "../client/src/lib/seasonalGroupValidate";
+import { SEASONAL_SCAN_DEFAULTS } from "../shared/seasonalScan";
 
 let failures = 0;
 const check = (c: boolean, m: string) => { if (c) console.log("  ok   " + m); else { failures++; console.log("  FAIL " + m); } };
@@ -110,6 +112,46 @@ console.log("7. deterministic");
   const ws = names("Retail").map((t) => W({ kind: "single", legs: [t], bullish: false }));
   const a = groupCalls(ws, metas, scope, LV), b = groupCalls(ws, metas, scope, LV);
   check(JSON.stringify(a.rows.map((r) => r.p)) === JSON.stringify(b.rows.map((r) => r.p)), "same seed → same p-values");
+}
+
+console.log("8. excess-vs-others bars + excess votes");
+{
+  const days = Array.from({ length: 6 }, (_, i) => `2026-01-0${i + 1}`);
+  // A and B rise 1%/day; C rises 3%/day; D flat. C ÷ mean(A,B,D) should rise 1.03 / (1 + 0.02/3) per day.
+  const mk = (g: number) => days.map((d, i) => ({ time: d, value: 100 * (1 + g) ** i }));
+  const m = new Map([["A", mk(0.01)], ["B", mk(0.01)], ["C", mk(0.03)], ["D", mk(0)]]);
+  const ex = excessVsOthersBars(m, 3);
+  const c = ex.get("C")!;
+  const step = c[1].close / c[0].close;
+  check(near(step, 1.03 / (1 + 0.02 / 3), 1e-12), `C's excess grows ${(step - 1).toFixed(5)}/day = 1.03 ÷ (1 + 0.02/3)`);
+  const d = ex.get("D")!;
+  check(d[5].close < d[0].close, "flat D falls vs the others");
+  const v = windowVotes([W({ kind: "excess", legs: ["EXR"], bullish: true })]);
+  check(v.length === 1 && v[0].stream === "ex" && v[0].sign === 1 && v[0].name === "EXR" && v[0].counter === undefined, "excess window → one 'ex' vote, no counter-party");
+  const ws = names("Storage").map((t) => W({ kind: "excess", legs: [t], bullish: true }));
+  scope.filter((t) => !names("Storage").includes(t)).forEach((t, i) => ws.push(W({ kind: "excess", legs: [t], bullish: i % 3 === 0 })));
+  const r = groupCalls(ws, metas, scope, LV);
+  const row = r.rows.find((x) => x.stream === "ex" && x.group === "Storage" && x.level === "subindustry")!;
+  check(row.status === "call" && row.direction === "out", `Storage excess call (q ${row.q.toFixed(3)})`);
+}
+
+console.log("9. walk-forward validation on random walks: calls ≈ coin flips");
+{
+  let a = 99; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+  const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+  const days: string[] = []; const d0 = new Date(Date.UTC(2008, 0, 2));
+  while (days.length < 252 * 17) { const wd = d0.getUTCDay(); if (wd && wd !== 6) days.push(d0.toISOString().slice(0, 10)); d0.setUTCDate(d0.getUTCDate() + 1); }
+  const series = new Map(metas.map((m) => { let v = 100; return [m.ticker, days.map((d) => ({ time: d, value: (v *= 1 + 0.012 * nrm()) }))] as [string, { time: string; value: number }[]]; }));
+  const ex = excessVsOthersBars(series);
+  const t0 = Date.now();
+  const r = runGroupValidation({ bars: Object.fromEntries(ex), metas, scope, levels: ["subindustry", "industry"], scan: { ...SEASONAL_SCAN_DEFAULTS, grid: "semimonth", minDays: 30, maxDays: 180, steps: 3, minYears: 5, top: 30, distinct: true }, view: { showN: 5, rankBy: "t", minAbsT: 0 }, lookahead: 14, permutations: 200 }); // |t| filter off: on noise nothing passes |t| ≥ 2
+  console.log(`     ${r.checks} checks ${r.firstYear}–${r.lastYear} in ${((Date.now() - t0) / 1000).toFixed(1)}s · calls ${JSON.stringify(r.byStatus.call.real)} · leans ${JSON.stringify(r.byStatus.lean.real)}`);
+  check(r.checks > 100, "enough check dates");
+  const lean = r.byStatus.lean.real, call = r.byStatus.call.real;
+  const pooledN = lean.n + call.n;
+  const pooledHit = pooledN ? ((lean.n ? lean.hit * lean.n : 0) + (call.n ? call.hit * call.n : 0)) / pooledN : NaN;
+  check(pooledN === 0 || Math.abs(pooledHit - 50) < 15, `random walks: calls + leans hit ${Number.isFinite(pooledHit) ? pooledHit.toFixed(0) : "—"}% (≈ 50, n ${pooledN})`);
+  check(call.t == null || Math.abs(call.t) < 2.5, `no significant 'edge' on noise (call t ${call.t?.toFixed(2) ?? "—"})`);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
