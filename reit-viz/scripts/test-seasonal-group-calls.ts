@@ -1,6 +1,6 @@
 // Golden tests for lib/seasonalGroupCalls (docs/seasonal-group-calls-plan.md, phase G0).
 // Run: npx tsx scripts/test-seasonal-group-calls.ts
-import { windowVotes, groupCalls, bhAdjust, overlapPeriod, type SGWindowIn, type SGMeta } from "../client/src/lib/seasonalGroupCalls";
+import { windowVotes, groupCalls, bhAdjust, overlapPeriod, spreadLegs, withinGroupLeaders, type SGWindowIn, type SGMeta } from "../client/src/lib/seasonalGroupCalls";
 import { excessVsOthersBars } from "../client/src/lib/excessBars";
 import { runGroupValidation } from "../client/src/lib/seasonalGroupValidate";
 import { SEASONAL_SCAN_DEFAULTS } from "../shared/seasonalScan";
@@ -16,7 +16,7 @@ const W = (o: Partial<SGWindowIn> & Pick<SGWindowIn, "kind" | "legs" | "bullish"
 // Universe: 4 sub-industries × 6 names; two industries; one sector (no contrast).
 const SUBS = ["Storage", "Office", "Retail", "Resi"];
 const metas: SGMeta[] = [];
-for (const [k, sub] of SUBS.entries()) for (let i = 0; i < 6; i++) metas.push({ ticker: `${sub.slice(0, 2).toUpperCase()}${i}`, subindustry: sub, industry: k < 2 ? "IndA" : "IndB", sector: "Real Estate" });
+for (const [k, sub] of SUBS.entries()) for (let i = 0; i < 6; i++) metas.push({ ticker: `${sub.slice(0, 3).toUpperCase()}${i}`, subindustry: sub, industry: k < 2 ? "IndA" : "IndB", sector: "Real Estate" });
 const scope = metas.map((m) => m.ticker);
 const names = (sub: string) => metas.filter((m) => m.subindustry === sub).map((m) => m.ticker);
 const LV = { levels: ["sector", "industry", "subindustry"], permutations: 2000 };
@@ -152,6 +152,28 @@ console.log("9. walk-forward validation on random walks: calls ≈ coin flips");
   const pooledHit = pooledN ? ((lean.n ? lean.hit * lean.n : 0) + (call.n ? call.hit * call.n : 0)) / pooledN : NaN;
   check(pooledN === 0 || Math.abs(pooledHit - 50) < 15, `random walks: calls + leans hit ${Number.isFinite(pooledHit) ? pooledHit.toFixed(0) : "—"}% (≈ 50, n ${pooledN})`);
   check(call.t == null || Math.abs(call.t) < 2.5, `no significant 'edge' on noise (call t ${call.t?.toFixed(2) ?? "—"})`);
+}
+
+console.log("10. pairs from scope + leaders inside groups");
+{
+  const all = spreadLegs(scope.slice(0, 10), metas, "subindustry", 32);
+  check(all.length === 10, "scope ≤ cap → every name");
+  const big = spreadLegs(scope, metas, "subindustry", 8);
+  const per = new Map<string, number>();
+  for (const t of big) { const g = metas.find((m) => m.ticker === t)!.subindustry!; per.set(g, (per.get(g) ?? 0) + 1); }
+  check(big.length === 8 && per.size === 4 && [...per.values()].every((n) => n === 2), `cap 8 over 4 groups → 2 legs each (${[...per.entries()].map(([g, n]) => `${g} ${n}`).join(", ")})`);
+  const ws: SGWindowIn[] = [
+    W({ kind: "within", legs: ["STO0"], bullish: true, tStat: 2.4, basketGroup: { level: "subindustry", value: "Storage" } }),
+    W({ kind: "within", legs: ["STO0"], bullish: true, tStat: 3.1, basketGroup: { level: "subindustry", value: "Storage" } }),
+    W({ kind: "within", legs: ["STO1"], bullish: false, tStat: -2.2, basketGroup: { level: "subindustry", value: "Storage" } }),
+    W({ kind: "within", legs: ["OFF0"], bullish: true, tStat: 2.0, daysUntilStart: 6, basketGroup: { level: "subindustry", value: "Office" } }),
+  ];
+  const lg = withinGroupLeaders(ws);
+  const st = lg.live.find((g) => g.group === "Storage")!;
+  check(st.leaders.length === 1 && st.leaders[0].name === "STO0" && near(st.leaders[0].tStat, 3.1), "one entry per name (its strongest window)");
+  check(st.laggards.length === 1 && st.laggards[0].name === "STO1", "bearish vs peers → laggard");
+  check(lg.upcoming.length === 1 && lg.upcoming[0].group === "Office", "upcoming kept separate");
+  check(windowVotes(ws).length === 0, "within windows never vote in group calls");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

@@ -12,7 +12,7 @@ import { getDefaultFilters, serializeFilters, deserializeFilters } from "@/lib/f
 import { filterPerformanceData } from "@/lib/filterPerformanceData";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { fetchPerfData } from "@/lib/fetchPerfData";
-import { getMetricSeries } from "@/lib/dataService";
+import { getMetricSeries, getTickers } from "@/lib/dataService";
 import { fetchMonthlySeasonality } from "@/lib/fetchMonthlySeasonality";
 import { fetchSeasonalPatterns } from "@/lib/fetchSeasonalPatterns";
 import { MONTHLY_LABELS } from "@/lib/monthlyLabels";
@@ -1405,15 +1405,35 @@ export default function PerfFamily() {
         const row: any = basketSeasonalRow({ id: `EX:${t}`, name: `${t} ÷ scope`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan);
         seasonal.push(Object.assign(row, { name: "vs rest of scope", isEx: true, exOf: t, isBasket: false }));
       }
+      // Each name ÷ the other members of its own sub-industry (same closes, no extra fetch):
+      // who leads / lags inside each group. Groups need ≥ 3 names (≥ 2 peers).
+      const subOf = new Map((await getTickers().catch(() => [])).map((t: any) => [t.ticker as string, t.subindustry as string | undefined]));
+      const groups = new Map<string, string[]>();
+      for (const t of series.keys()) { const g = subOf.get(t); if (g) groups.set(g, [...(groups.get(g) ?? []), t]); }
+      const inSeasonal: any[] = [];
+      for (const [g, members] of groups) {
+        if (members.length < 3) continue;
+        const inBars = excessVsOthersBars(new Map(members.map((m) => [m, series.get(m)!])), 2);
+        for (const [t, b] of inBars) {
+          if (++i % 10 === 0) await yieldMain();
+          const row: any = basketSeasonalRow({ id: `IN:${t}`, name: `${t} ÷ ${g}`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan);
+          inSeasonal.push(Object.assign(row, { name: "vs own sub-industry", isIn: true, inOf: t, inLevel: "subindustry", inGroup: g, isBasket: false }));
+        }
+      }
       setExProgress(null);
       // Bars stay in the query cache (never persisted) for the panel's walk-forward check (G3).
-      return { seasonal, bars: Object.fromEntries(bars) as Record<string, BasketBar[]> };
+      return { seasonal, inSeasonal, bars: Object.fromEntries(bars) as Record<string, BasketBar[]> };
     },
   });
   const exVisible = useMemo(
     () => (sgcEx && exRowData ? visibleSeasonalRows(exRowData.seasonal as SeasonalPatternRow[], seasonalView) : null),
     [sgcEx, exRowData, seasonalView],
   );
+  const inVisible = useMemo(
+    () => (sgcEx && exRowData?.inSeasonal ? visibleSeasonalRows(exRowData.inSeasonal as SeasonalPatternRow[], seasonalView) : null),
+    [sgcEx, exRowData, seasonalView],
+  );
+  const pairsFromScope = useCallback((legs: string[]) => { pairSet.clearLegs(); pairSet.addLegs(legs); }, [pairSet.clearLegs, pairSet.addLegs]);
   const sgcOpts = useMemo(() => {
     const legSet = new Set(pairSet.legs);
     return {
@@ -2040,6 +2060,11 @@ export default function PerfFamily() {
                   onExEnabled={setSgcExPersist}
                   scope={sgcScope}
                   opts={sgcOpts}
+                  inRows={inVisible}
+                  onPairsFromScope={pairsFromScope}
+                  pairCount={pairDefs.length}
+                  pairsBusy={pairsComputing}
+                  pairProgress={pairProgress}
                   exBars={sgcEx ? exRowData?.bars ?? null : null}
                   scan={seasonalScan}
                   view={seasonalView}

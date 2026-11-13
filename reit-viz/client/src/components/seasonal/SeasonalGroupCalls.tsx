@@ -9,7 +9,7 @@ import { getTickers } from "@/lib/dataService";
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import type { SeasonalPatternRow } from "@/lib/seasonalWindows";
 import { buildGroupWindows, type GroupWindowOpts } from "@/lib/seasonalGroupInputs";
-import type { SGGroupRow, SGResult, SGSection, SGStream } from "@/lib/seasonalGroupCalls";
+import { spreadLegs, withinGroupLeaders, type SGGroupRow, type SGResult, type SGSection, type SGStream, type SGWithinGroup } from "@/lib/seasonalGroupCalls";
 import { runGroupCalls, runGroupValidationJob } from "@/lib/seasonalGroupRun";
 import type { SGValidateResult, SGOutcomeStat } from "@/lib/seasonalGroupValidate";
 import type { SeasonalScanOpts } from "@shared/seasonalScan";
@@ -76,6 +76,13 @@ export interface SeasonalGroupCallsProps {
   /** The names the page is looking at (group sizes + permutation universe). */
   scope: string[];
   opts: GroupWindowOpts;
+  /** Name ÷ its own sub-industry's other members (isIn / inOf / inGroup), through the same filters. */
+  inRows?: SeasonalPatternRow[] | null;
+  /** Replace the page's pair-set legs (explicit pairs stay) — "Pairs from scope". */
+  onPairsFromScope?: (legs: string[]) => void;
+  pairCount?: number;
+  pairsBusy?: boolean;
+  pairProgress?: [number, number] | null;
   /** G3: the vs-scope bars (name → bars) + the page's scan settings and view, for the walk-forward check. */
   exBars?: Record<string, { date: string; close: number }[]> | null;
   scan?: SeasonalScanOpts;
@@ -106,7 +113,31 @@ function ValidateBlock({ v }: { v: SGValidateResult }) {
   );
 }
 
-export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts, exBars, scan, view }: SeasonalGroupCallsProps) {
+const LEG_CAP = 32;
+
+function WithinBlock({ groups, title, testId }: { groups: SGWithinGroup[]; title: string; testId: string }) {
+  const fmt = (e: SGWithinGroup["leaders"][number]) => `${e.name} (t ${Math.abs(e.tStat).toFixed(1)}, ${e.start <= 0 ? "now" : fmtDay(e.start)} → ${fmtDay(e.end)}${e.against ? ", moving against" : ""})`;
+  return (
+    <div className="flex-1 min-w-[320px]" data-testid={testId}>
+      <div className="text-[11px] font-semibold mb-0.5">{title}</div>
+      {!groups.length ? <div className="text-[10px] text-muted-foreground">No name stands out against its own peers.</div> : (
+        <div className="space-y-0.5 text-[10px]">
+          {groups.slice(0, 12).map((g) => (
+            <div key={g.group} data-testid={`sgc-in-${g.group.replace(/[^A-Za-z0-9]+/g, "_")}`}>
+              <span className="font-semibold">{g.group}</span>
+              {g.leaders.length > 0 && <span className="text-emerald-300"> · ▲ {g.leaders.slice(0, 4).map(fmt).join(", ")}</span>}
+              {g.laggards.length > 0 && <span className="text-rose-300"> · ▼ {g.laggards.slice(0, 4).map(fmt).join(", ")}</span>}
+            </div>
+          ))}
+          {groups.length > 12 && <div className="text-muted-foreground">… {groups.length - 12} more groups</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts, exBars, scan, view, inRows, onPairsFromScope, pairCount = 0, pairsBusy = false, pairProgress = null }: SeasonalGroupCallsProps) {
+  const [showIn, setShowIn] = useState(true);
   const [val, setVal] = useState<SGValidateResult | null>(null);
   const [valBusy, setValBusy] = useState<[number, number] | null>(null);
   const [valErr, setValErr] = useState("");
@@ -145,6 +176,19 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
     setValCancel(() => job.cancel);
     job.promise.then((r) => setVal(r)).catch((e) => setValErr(String(e?.message ?? e))).finally(() => { setValBusy(null); setValCancel(null); });
   }
+
+  const within = useMemo(() => {
+    if (!inRows) return null;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    return withinGroupLeaders(buildGroupWindows(inRows, today, lookahead, opts));
+  }, [inRows, lookahead, opts]);
+  const finest = tax.keys[tax.keys.length - 1] ?? "subindustry";
+  const scopeLegs = useMemo(() => (metas.length ? spreadLegs(scope, metas, finest, LEG_CAP) : []), [scope, metas, finest]);
+  const pairsFromScope = () => {
+    if (!onPairsFromScope || !scopeLegs.length) return;
+    if (pairCount > 0 && !window.confirm(`Replace the page's pair legs with ${scopeLegs.length} names from the scope (${(scopeLegs.length * (scopeLegs.length - 1)) / 2} pairs)? Pairs you added one by one stay.`)) return;
+    onPairsFromScope(scopeLegs);
+  };
 
   const contrastLevels = res?.levels.filter((l) => l.contrast).map((l) => l.level) ?? [];
   const lv = level && contrastLevels.includes(level) ? level : contrastLevels[0] ?? "";
@@ -202,6 +246,12 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
         </div>
         <Hinted id="sgc-ex"><button onClick={() => onExEnabled(!exEnabled)} data-testid="sgc-ex"
           className={`px-1.5 py-0.5 border rounded ${exEnabled ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>vs-scope windows {exEnabled ? "on" : "off"}</button></Hinted>
+        {onPairsFromScope && <Hinted id="sgc-pairs-scope"><button onClick={pairsFromScope} disabled={!scopeLegs.length || pairsBusy} data-testid="sgc-pairs-scope"
+          title={scope.length > LEG_CAP ? `${scope.length} names in scope: takes ${LEG_CAP}, spread across ${tax.label(finest)} groups` : `All ${scope.length} names in scope`}
+          className="px-1.5 py-0.5 border border-border rounded hover:bg-muted disabled:opacity-40">Pairs from scope ({scopeLegs.length} legs → {(scopeLegs.length * (scopeLegs.length - 1)) / 2})</button></Hinted>}
+        {pairCount > 0 && <span className="text-muted-foreground" data-testid="sgc-pair-count">{pairCount} pairs{pairsBusy ? ` · scanning${pairProgress ? ` ${pairProgress[0]}/${pairProgress[1]}` : ""}…` : ""}</span>}
+        {inRows && <Hinted id="sgc-in-toggle"><button onClick={() => setShowIn((v) => !v)} data-testid="sgc-in-toggle"
+          className={`px-1.5 py-0.5 border rounded ${showIn ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>inside each {tax.label(finest).toLowerCase()} {showIn ? "on" : "off"}</button></Hinted>}
         {(busy || exBusy) && <span className="inline-flex items-center gap-1 text-muted-foreground" data-testid="sgc-busy"><Loader2 className="w-3 h-3 animate-spin" />{exBusy ? `Scanning names vs the rest of scope${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…` : "Testing groups…"}</span>}
         <div className="flex-1" />
         {valBusy ? (
@@ -217,6 +267,15 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
             <Section sec="live" title="Live now" />
             <Section sec="upcoming" title={`Starting in the next ${lookahead} days`} />
           </div>
+          {showIn && within && (
+            <div className="mt-2 border-t border-border/50 pt-1" data-testid="sgc-within">
+              <div className="text-[10px] text-muted-foreground mb-1">Inside each {tax.label(finest).toLowerCase()}: windows on each name ÷ the other members of its own group — who tends to lead (▲) or lag (▼) its peers in this period. Descriptive: it says nothing about the group vs the rest.</div>
+              <div className="flex gap-4 flex-wrap">
+                <WithinBlock groups={within.live} title="Live now" testId="sgc-within-live" />
+                <WithinBlock groups={within.upcoming} title={`Starting in the next ${lookahead} days`} testId="sgc-within-upcoming" />
+              </div>
+            </div>
+          )}
           <div className="mt-2 flex items-center gap-2 text-[10px] flex-wrap">
             <span className="font-semibold text-[11px]">Every group at</span>
             <div className="flex border border-border rounded">

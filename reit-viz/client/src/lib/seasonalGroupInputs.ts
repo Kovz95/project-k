@@ -17,6 +17,8 @@ export function buildGroupWindows(rows: SeasonalPatternRow[], today: Date, looka
   const out: SGWindowIn[] = [];
   // "vs scope" rows (isEx) carry the name they stand for in `exOf` (their ticker is "EXR ÷ scope").
   const exOf = new Map(rows.filter((r: any) => r.isEx && r.exOf).map((r: any) => [r.ticker as string, r.exOf as string]));
+  // "vs own group" rows (isIn) carry the name (inOf) and its group (inLevel / inGroup).
+  const inOf = new Map(rows.filter((r: any) => r.isIn && r.inOf).map((r: any) => [r.ticker as string, { name: r.inOf as string, level: r.inLevel as string, value: r.inGroup as string }]));
   for (const it of seasonalWindowPool(rows, today, lookaheadDays, "all")) {
     if (it.daysUntilEnd < 0) continue; // recently ended — the Upcoming panel keeps a week of them
     const bullish = it.direction === "bullish";
@@ -29,8 +31,11 @@ export function buildGroupWindows(rows: SeasonalPatternRow[], today: Date, looka
       label: `${it.window.startLabel} → ${it.window.endLabel}`,
       against: liveTrack(it.window, bullish) === "against",
     };
+    const inInfo = inOf.get(it.ticker);
     const exName = exOf.get(it.ticker);
-    if (exName) {
+    if (inInfo) {
+      out.push({ ...base, kind: "within", legs: [inInfo.name], basketGroup: { level: inInfo.level, value: inInfo.value } });
+    } else if (exName) {
       out.push({ ...base, kind: "excess", legs: [exName] });
     } else if (it.isPair) {
       const legs = opts.legsOf?.(it.ticker) ?? null;

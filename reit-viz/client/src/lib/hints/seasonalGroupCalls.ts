@@ -29,6 +29,14 @@ export const SEASONAL_GROUP_HINTS: HintCatalog = {
     read: "Compared with two placebos: the same call six months later, and a random group of the same size over the same period. Takes ~half a minute.",
   },
   "sgc-validate-cancel": { does: "Stop the walk-forward check." },
+  "sgc-pairs-scope": {
+    does: "Fill the page's pair set from the scope: every name as a leg (up to 32 legs = 496 pairs; a bigger scope is spread evenly across the finest classification groups). Pairs you added one by one stay.",
+    read: "Pair windows become relative votes (bullish A/B = A +1, B −1). The pairs also appear in the tables below, like any pair set. Scanning hundreds of pairs takes a while.",
+  },
+  "sgc-in-toggle": {
+    does: "Show who leads or lags inside each sub-industry: windows on each name ÷ the other members of its own group, live and upcoming.",
+    read: "Descriptive only: a name beating its own peers says nothing about the group vs the rest, so these never feed the group calls.",
+  },
   "sgc-export": { does: "Download every group row (all levels, sections and window types) with its votes, p and q." },
 };
 

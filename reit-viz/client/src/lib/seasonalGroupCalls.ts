@@ -31,10 +31,10 @@ export type SGSection = "live" | "upcoming";
 export interface SGWindowIn {
   /** Row subject ("EXR", "EXR/O", basket display name). */
   subject: string;
-  kind: "single" | "pair" | "basket" | "excess";
+  kind: "single" | "pair" | "basket" | "excess" | "within";
   /** single / excess: [name]; pair: [numerator, denominator]; basket: []. */
   legs: string[];
-  /** basket only: the classification group it stands for. */
+  /** basket: the classification group it stands for; within: the name's own group. */
   basketGroup?: { level: string; value: string } | null;
   bullish: boolean;
   tStat: number;
@@ -315,4 +315,50 @@ export function groupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: string
   const rank = (r: SGGroupRow) => (r.status === "call" ? 0 : r.status === "lean" ? 1 : r.status === "none" ? 2 : 3);
   rows.sort((a, b) => rank(a) - rank(b) || (a.q || 1) - (b.q || 1) || a.p - b.p || Math.abs(b.share - b.poolShare) - Math.abs(a.share - a.poolShare));
   return { levels, rows, counts, tests: tested.length };
+}
+
+// ── Pairs from scope (G2) ────────────────────────────────────────────────────
+
+/** Up to `cap` legs from `scope`, round-robin across the groups at `level` (page order
+ *  inside a group) so every group is represented when the scope is bigger than the cap. */
+export function spreadLegs(scope: string[], metas: SGMeta[], level: string, cap = 32): string[] {
+  if (scope.length <= cap) return scope.slice();
+  const by = new Map(metas.map((m) => [m.ticker, m]));
+  const groups = new Map<string, string[]>();
+  for (const t of scope) { const g = by.get(t)?.[level] ?? "—"; const a = groups.get(g) ?? []; a.push(t); groups.set(g, a); }
+  const queues = [...groups.values()].sort((a, b) => b.length - a.length);
+  const out: string[] = [];
+  for (let round = 0; out.length < cap; round++) {
+    let added = false;
+    for (const q of queues) { if (round < q.length && out.length < cap) { out.push(q[round]); added = true; } }
+    if (!added) break;
+  }
+  return out;
+}
+
+// ── Inside each group: who leads / lags its own peers ─────────────────────────
+
+/** A name's window on name ÷ its own group's other members (kind "within"). */
+export interface SGWithinEntry { name: string; bullish: boolean; tStat: number; section: SGSection; label: string; start: number; end: number; against: boolean }
+export interface SGWithinGroup { level: string; group: string; leaders: SGWithinEntry[]; laggards: SGWithinEntry[] }
+
+/** Leaders (bullish vs peers) and laggards (bearish) per group and section, strongest first.
+ *  Descriptive only: a name beating its own group says nothing about the group vs the rest. */
+export function withinGroupLeaders(windows: SGWindowIn[]): Record<SGSection, SGWithinGroup[]> {
+  const out: Record<SGSection, Map<string, SGWithinGroup>> = { live: new Map(), upcoming: new Map() };
+  for (const w of windows) {
+    if (w.kind !== "within" || !w.legs[0] || !w.basketGroup || w.daysUntilEnd < 0) continue;
+    const section: SGSection = w.daysUntilStart <= 0 ? "live" : "upcoming";
+    const key = `${w.basketGroup.level}|${w.basketGroup.value}`;
+    let g = out[section].get(key);
+    if (!g) { g = { level: w.basketGroup.level, group: w.basketGroup.value, leaders: [], laggards: [] }; out[section].set(key, g); }
+    const e: SGWithinEntry = { name: w.legs[0], bullish: w.bullish, tStat: w.tStat, section, label: w.label, start: w.daysUntilStart, end: w.daysUntilEnd, against: !!w.against };
+    (w.bullish ? g.leaders : g.laggards).push(e);
+  }
+  const finish = (m: Map<string, SGWithinGroup>) => [...m.values()].map((g) => {
+    // One entry per name (its strongest window), strongest first.
+    const best = (arr: SGWithinEntry[]) => [...arr.reduce((mp, e) => { const p = mp.get(e.name); if (!p || Math.abs(e.tStat) > Math.abs(p.tStat)) mp.set(e.name, e); return mp; }, new Map<string, SGWithinEntry>()).values()].sort((a, b) => Math.abs(b.tStat) - Math.abs(a.tStat));
+    return { ...g, leaders: best(g.leaders), laggards: best(g.laggards) };
+  }).sort((a, b) => (b.leaders.length + b.laggards.length) - (a.leaders.length + a.laggards.length) || a.group.localeCompare(b.group));
+  return { live: finish(out.live), upcoming: finish(out.upcoming) };
 }
