@@ -393,6 +393,24 @@ fallback produced the same table. Prod check below.
 
 The worker-path check is strict on prod only.
 
+**B2 prod-verified 2026-11-13** (deploy run 43477890663): `verify-bb2.mjs PROD=1`, all 15 checks pass,
+**including the worker replying on the prod bundle** (no fallback). The silent worker is a dev-server artifact.
+- Run on 72 names in scope: 21.8 s. 15 names have Skew ≥ 1.5, 28 have ≤ 0.67, and 43 disagree. Lens blend =
+  row blend for PLD (15.6 / 18.2 / 20.7 at 25/75).
+- **The top of the Skew sort is "cheap names whose anchors disagree":**
+
+  | Name | P/FFO (pctile) | Down / Up | Skew | Agree |
+  |---|---|---|---|---|
+  | BXP | 8.9× (13) | −1% / +76% | 38 | 50% |
+  | GLPI | 9.5× (3) | 0% / +25% | 12.7 | 50% |
+  | REG | 15.5× (28) | −1% / +19% | 9.3 | 26% |
+  | PK | 8.5× (58) | −4% / +29% | 6.9 | 69% |
+
+  The blended bear is a median, so when one or two anchors put the name well above today, the bear case lands
+  at about today's multiple.
+- Read Skew next to Agree. Option for B3/B4: a headline that doesn't divide by a near-zero downside
+  (up − |down|, or the mid's move).
+
 **Gotcha:** writing the probe's JS with Python string escapes turned `"
 "` into a real newline inside a JS
 string literal (SyntaxError twice). Use template literals or the Edit tool.

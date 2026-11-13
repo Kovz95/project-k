@@ -163,7 +163,7 @@ export interface BBRow {
   up: number;
   bearPrice: number;
   bullPrice: number;
-  /** up ÷ max(|down|, SKEW_MIN_DOWN); NaN when the bear case is not below today. */
+  /** up ÷ max(downside, SKEW_MIN_DOWN) — a bear case at or above today counts as the floor. */
   skew: number;
   /** Spread of the ok anchors' mids as a fraction of m0. */
   spread: number;
@@ -687,7 +687,7 @@ export function bullBearAt(ctx: BBContext, ticker: string, date?: string): BBRow
     up,
     bearPrice: b.bear * est,
     bullPrice: b.bull * est,
-    skew: fin(up) && fin(down) && down < 0 ? up / Math.max(-down, SKEW_MIN_DOWN) : NaN,
+    skew: fin(up) && fin(down) ? up / Math.max(-down, SKEW_MIN_DOWN) : NaN,
     spread: b.spread,
     disagree: b.disagree,
     nOk: b.nOk,
@@ -720,52 +720,83 @@ export interface CalibResult {
 
 const emptyStat = (): CalibStat => ({ n: 0, below: 0, inside: 0, above: 0 });
 
+/** One point-in-time observation (validation input for the Skew ranking). */
+export interface BBSample { date: string; ticker: string; skew: number; pct: number }
+
+export interface WalkForwardResult extends CalibResult {
+  /** Blend calibration per group (e.g. sub-industry). */
+  byGroup: Record<string, CalibStat>;
+  /** Every name's point-in-time Skew / percentile on every rebalance date — including the
+   *  last horizon, whose outcomes are not in yet (the return test handles its own horizons). */
+  samples: BBSample[];
+}
+
 /**
- * Every `every` bars of the union calendar, compute each name's point-in-time
- * bear / bull and record where the realised re-rate landed `horizon` bars later.
- * The realised re-rate is ntm[d+h] / ntm[d] (constant-maturity: no roll step, no drift); each anchor's band
- * is compared as a ratio to that day's raw multiple. Only anchors with ok=true
- * are scored (as they would enter the blend).
+ * Walk forward every `every` bars of the union calendar. On each date, each
+ * subject's bear / bull is recomputed from data available that day
+ * (bullBearAt is point-in-time), and — when the outcome is in — scored against
+ * the realised re-rate `horizon` bars later: ntm[d+h] / ntm[d] (constant
+ * maturity: no roll step, no drift), each band as a ratio to that day's raw
+ * multiple. Only anchors with ok=true are scored, as they would enter the blend.
  */
-export function calibrate(
+export function walkForward(
   ctx: BBContext,
-  opts: { every?: number; warmBars?: number; onProgress?: (done: number, total: number) => void } = {},
-): CalibResult {
+  opts: { every?: number; warmBars?: number; groups?: Record<string, string>; onProgress?: (done: number, total: number) => void } = {},
+): WalkForwardResult {
   const every = opts.every ?? 21;
   const s = ctx.s;
-  const cal = [...new Set([...ctx.prepared.values()].flatMap((p) => p.input.dates))].sort();
+  const subjects = [...ctx.peerInfo.keys()];
+  const cal = [...new Set(subjects.flatMap((t) => ctx.prepared.get(t)!.input.dates))].sort();
   const warm = opts.warmBars ?? s.minHistory;
   const byKey = { own: emptyStat(), peer: emptyStat(), growth: emptyStat(), rates: emptyStat(), blend: emptyStat() } as Record<CalibKey, CalibStat>;
+  const byGroup: Record<string, CalibStat> = {};
+  const samples: BBSample[] = [];
   const used: string[] = [];
   const idxs: number[] = [];
   for (let i = warm; i < cal.length; i += every) idxs.push(i);
-  let done = 0;
-  let pairs = 0;
+  if (idxs.length && idxs[idxs.length - 1] !== cal.length - 1 && cal.length - 1 > warm) idxs.push(cal.length - 1);
+  let done = 0, pairs = 0;
+  const tally = (st: CalibStat, realised: number, lo: number, hi: number) => {
+    st.n++;
+    if (realised < lo) st.below++; else if (realised > hi) st.above++; else st.inside++;
+  };
   for (const ci of idxs) {
     const date = cal[ci];
     let any = false;
-    for (const [t, p] of ctx.prepared) {
+    for (const t of subjects) {
+      const p = ctx.prepared.get(t)!;
       const d = indexAsOf(p.input.dates, date, 0);
-      if (d < 0 || d + s.horizon >= p.input.dates.length) continue;
-      const a0 = p.input.ntm[d], a1 = p.input.ntm[d + s.horizon];
-      if (!fin(a0) || !fin(a1) || a0 <= 0 || a1 <= 0) continue;
+      if (d < 0) continue;
       const row = bullBearAt(ctx, t, date);
       if (!row) continue;
+      samples.push({ date, ticker: t, skew: row.skew, pct: row.pct });
+      if (d + s.horizon >= p.input.dates.length) continue;
+      const a0 = p.input.ntm[d], a1 = p.input.ntm[d + s.horizon];
+      if (!fin(a0) || !fin(a1) || a0 <= 0 || a1 <= 0) continue;
       const realised = a1 / a0;
-      const score = (key: CalibKey, bear: number, bull: number) => {
-        if (!fin(bear) || !fin(bull)) return;
-        const st = byKey[key];
-        const lo = bear / row.m0, hi = bull / row.m0;
-        st.n++;
-        if (realised < lo) st.below++; else if (realised > hi) st.above++; else st.inside++;
-      };
-      for (const k of ANCHOR_KEYS) { const a = row.anchors[k]; if (a.ok) score(k, a.bear, a.bull); }
-      score("blend", row.bear, row.bull);
+      for (const k of ANCHOR_KEYS) {
+        const a = row.anchors[k];
+        if (a.ok && fin(a.bear) && fin(a.bull)) tally(byKey[k], realised, a.bear / row.m0, a.bull / row.m0);
+      }
+      if (fin(row.bear) && fin(row.bull)) {
+        tally(byKey.blend, realised, row.bear / row.m0, row.bull / row.m0);
+        const g = opts.groups?.[t];
+        if (g) tally((byGroup[g] ??= emptyStat()), realised, row.bear / row.m0, row.bull / row.m0);
+      }
       any = true;
       pairs++;
     }
     if (any) used.push(date);
     opts.onProgress?.(++done, idxs.length);
   }
-  return { byKey, dates: used, indep: (pairs * every) / s.horizon };
+  return { byKey, byGroup, samples, dates: used, indep: (pairs * every) / s.horizon };
+}
+
+/** Calibration only (walkForward without the samples). */
+export function calibrate(
+  ctx: BBContext,
+  opts: { every?: number; warmBars?: number; onProgress?: (done: number, total: number) => void } = {},
+): CalibResult {
+  const { byKey, dates, indep } = walkForward(ctx, opts);
+  return { byKey, dates, indep };
 }

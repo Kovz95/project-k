@@ -293,7 +293,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
           </div>
           <div className="border border-border rounded px-2 py-1">
             <div className="text-[10px] text-muted-foreground" title="Downside floored at 2%; all ↑ = the bear case is above today">Skew (up ÷ |down|)</div>
-            <div className={`text-sm font-bold ${fin(row.skew) ? (row.skew >= 1.5 ? "text-emerald-400" : row.skew <= 0.67 ? "text-rose-400" : "") : ""}`} data-testid="bb-skew">{!fin(row.skew) && fin(row.down) && row.down >= 0 ? "all ↑" : fx(row.skew, 2)}</div>
+            <div className={`text-sm font-bold ${fin(row.skew) ? (row.skew >= 1.5 ? "text-emerald-400" : row.skew <= 0.67 ? "text-rose-400" : "") : ""}`} data-testid="bb-skew">{fin(row.down) && row.down >= 0 ? "all ↑" : fx(row.skew, 2)}</div>
             <div className="text-[10px]" data-testid="bb-agree">{row.disagree ? <span className="text-amber-400">anchors disagree (mids {fx(row.spread * 100, 0)}% apart)</span> : <span className="text-muted-foreground">anchors agree ({fx(row.spread * 100, 0)}% apart)</span>}</div>
           </div>
           {fin(target) && <div className="border border-sky-400/50 rounded px-2 py-1" data-testid="bb-yours">

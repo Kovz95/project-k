@@ -7,7 +7,7 @@
 // Data: lib/bullBearData (session-cached); compute: workers/bullBear.worker.ts, with a
 // main-thread fallback (chunked) if the worker fails or stalls.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Download, ExternalLink, Filter, Loader2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, ExternalLink, Filter, FlaskConical, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { P as PlayIcon } from "@/lib/play";
 import { PagePresets } from "@/components/PagePresets";
@@ -22,7 +22,9 @@ import { loadServerPref } from "@/lib/serverPrefs";
 import type { ScreenerScope } from "@/components/valuation/screenerScope";
 import { BB_PERIODS, loadBullBearInputs, loadTenYear } from "@/lib/bullBearData";
 import { ANCHOR_KEYS, ANCHOR_LABELS, buildContext, bullBearAt, type AnchorKey, type BBRow } from "@/lib/bullBearMultiple";
-import { runBullBearRows, type BBRunPayload } from "@/lib/bullBearRun";
+import { runBullBearRows, runBullBearValidation, type BBRunPayload } from "@/lib/bullBearRun";
+import type { BBValidateResult, BBRvSummary } from "@/lib/bullBearValidate";
+import type { CalibKey, CalibStat } from "@/lib/bullBearMultiple";
 import { PEER_GROUP_KEYS } from "@/lib/classTaxonomy";
 import {
   TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, DEFAULT_UI, Seg, fin, fx, fpct, fusd, move,
@@ -79,6 +81,93 @@ export const BBS_COLUMNS: FilterColumn<BBSlimRow & { yours?: number; yoursMove?:
 ];
 
 type SortKey = string;
+
+const pct1 = (n: number, d: number) => (d > 0 ? (n / d) * 100 : NaN);
+const CALIB_LABELS: Record<CalibKey, string> = { ...ANCHOR_LABELS, blend: "Blend" } as Record<CalibKey, string>;
+
+function CalibCells({ st, lo }: { st: CalibStat; lo: number }) {
+  const inT = 100 - 2 * lo;
+  const b = pct1(st.below, st.n), i = pct1(st.inside, st.n), a = pct1(st.above, st.n);
+  const tone = (v: number, t: number) => (!fin(v) ? "" : Math.abs(v - t) <= 5 ? "text-emerald-300" : Math.abs(v - t) <= 10 ? "text-amber-300" : "text-rose-300");
+  return <>
+    <td className="px-2 text-right">{st.n}</td>
+    <td className={`px-2 text-right ${tone(b, lo)}`}>{fx(b, 1)}%</td>
+    <td className={`px-2 text-right font-semibold ${tone(i, inT)}`}>{fx(i, 1)}%</td>
+    <td className={`px-2 text-right ${tone(a, lo)}`}>{fx(a, 1)}%</td>
+  </>;
+}
+
+function RvTable({ name, rv, testId }: { name: string; rv: BBRvSummary | null; testId: string }) {
+  if (!rv) return <div className="text-[10px] text-muted-foreground" data-testid={testId}>{name}: not enough history for the rank test.</div>;
+  const hLast = rv.horizons[rv.horizons.length - 1];
+  const q = rv.buckets.filter((b) => b.h === hLast).sort((x, y) => x.bucket - y.bucket);
+  const sig = (t: number | null | undefined, m: number | null | undefined) => (t != null && m != null && Math.abs(t) >= 2 ? (m > 0 ? "text-emerald-300" : "text-rose-300") : "");
+  return (
+    <table className="text-[10px]" data-testid={testId}>
+      <thead><tr className="text-muted-foreground"><th className="px-2 text-left">{name}</th>{rv.labels.map((l) => <th key={l} className="px-2 text-right">{l}</th>)}</tr></thead>
+      <tbody>
+        <tr><td className="px-2 text-muted-foreground">IC (mean, t)</td>{rv.summaries.map((s) => <td key={s.h} className={`px-2 text-right ${sig(s.icT, s.icMean)}`}>{s.icMean == null ? "—" : `${s.icMean.toFixed(3)} (${s.icT == null ? "—" : s.icT.toFixed(1)})`}</td>)}</tr>
+        <tr><td className="px-2 text-muted-foreground">Top − bottom quintile</td>{rv.summaries.map((s) => <td key={s.h} className={`px-2 text-right ${sig(s.lsT, s.lsMean)}`}>{s.lsMean == null ? "—" : `${fpct(s.lsMean * 100, 1)} (t ${s.lsT == null ? "—" : s.lsT.toFixed(1)})`}</td>)}</tr>
+        <tr><td className="px-2 text-muted-foreground">Rebalances won</td>{rv.summaries.map((s) => <td key={s.h} className="px-2 text-right">{s.lsHit == null ? "—" : `${(s.lsHit * 100).toFixed(0)}%`}</td>)}</tr>
+        <tr><td className="px-2 text-muted-foreground">{rv.labels[rv.labels.length - 1]} by quintile (Q1 = best)</td><td className="px-2 text-right" colSpan={rv.labels.length}>{q.map((b) => `Q${b.bucket + 1} ${fpct(b.mean * 100, 1)}`).join(" · ")}</td></tr>
+      </tbody>
+    </table>
+  );
+}
+
+function ValidatePanel({ val, withSettings, open, onToggle }: { val: BBValidateResult; withSettings: BBUiSettings | null; open: boolean; onToggle: () => void }) {
+  const lo = Math.round(val.qLo * 100);
+  const groups = Object.entries(val.byGroup).sort((a, b) => b[1].n - a[1].n).slice(0, 14);
+  const blend = val.byKey.blend;
+  const inside = pct1(blend.inside, blend.n);
+  const hLabel = HORIZONS.find((h) => h.k === withSettings?.horizon)?.label ?? "";
+  const s12 = val.skew?.summaries[val.skew.summaries.length - 1];
+  const c12 = val.cheap?.summaries[val.cheap.summaries.length - 1];
+  const sig = (t: number | null | undefined) => t != null && Math.abs(t) >= 2;
+  const verdict = (() => {
+    if (!s12 || s12.icMean == null) return "";
+    const sk = sig(s12.icT) && s12.icMean > 0;
+    const ch = !!c12 && c12.icMean != null && sig(c12.icT) && c12.icMean > 0;
+    if (sk && (!ch || s12.icMean > (c12?.icMean ?? 0) + 0.02)) return "Skew ranked 12-month returns better than plain cheapness on this sample.";
+    if (sk && ch) return "Skew ranked 12-month returns, but no better than plain cheapness: it is mostly a cheapness signal.";
+    if (ch) return "Plain cheapness ranked 12-month returns; Skew did not add to it.";
+    return "Neither Skew nor plain cheapness ranked 12-month returns reliably (|t| < 2): use the ranges for framing, not timing.";
+  })();
+  return (
+    <div className="px-3 py-2 border-b border-border bg-card/30 text-[10px]" data-testid="bbs-validate">
+      <div className="flex items-center gap-2 flex-wrap">
+        <button onClick={onToggle} className="font-semibold text-[11px] inline-flex items-center gap-1" data-testid="bbs-validate-toggle">{open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}Validate</button>
+        <span className="text-muted-foreground" data-testid="bbs-validate-headline">
+          {val.first} → {val.last} · {val.dates} rebalance dates · ~{val.indep.toFixed(0)} independent obs. · blend held <b className="text-foreground">{fx(inside, 1)}%</b> inside its {lo}/{100 - lo} band (target {100 - 2 * lo}%)
+          {withSettings && <> · P/FFO {withSettings.period}, {hLabel}</>}
+        </span>
+      </div>
+      {open && <div className="flex flex-wrap gap-6 mt-2">
+        <div>
+          <div className="font-semibold mb-1">Calibration: where the realised {hLabel} re-rate landed</div>
+          <table data-testid="bbs-validate-calib">
+            <thead><tr className="text-muted-foreground"><th className="px-2 text-left">Anchor</th><th className="px-2 text-right">n</th><th className="px-2 text-right">Below ({lo}%)</th><th className="px-2 text-right">Inside ({100 - 2 * lo}%)</th><th className="px-2 text-right">Above ({lo}%)</th></tr></thead>
+            <tbody>{(["own", "peer", "growth", "rates", "blend"] as CalibKey[]).map((k) => <tr key={k} className={k === "blend" ? "border-t border-border font-semibold" : ""}><td className="px-2">{CALIB_LABELS[k]}</td><CalibCells st={val.byKey[k]} lo={lo} /></tr>)}</tbody>
+          </table>
+        </div>
+        <div>
+          <div className="font-semibold mb-1">Blend by sub-industry</div>
+          <table data-testid="bbs-validate-groups">
+            <thead><tr className="text-muted-foreground"><th className="px-2 text-left">Sub-industry</th><th className="px-2 text-right">n</th><th className="px-2 text-right">Below</th><th className="px-2 text-right">Inside</th><th className="px-2 text-right">Above</th></tr></thead>
+            <tbody>{groups.map(([g, st]) => <tr key={g}><td className="px-2 truncate max-w-[200px]" title={g}>{g}</td><CalibCells st={st} lo={lo} /></tr>)}</tbody>
+          </table>
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="font-semibold">Does Skew rank forward price returns?</div>
+          <RvTable name="Skew (high = better)" rv={val.skew} testId="bbs-validate-skew" />
+          <RvTable name="Control: cheap vs own history" rv={val.cheap} testId="bbs-validate-cheap" />
+          <div className="text-muted-foreground max-w-[520px]" data-testid="bbs-validate-verdict">{verdict} Month-end rebalances, point-in-time (each date sees only data up to it); t-stats Newey-West. Price returns, no dividends.</div>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
 // Rows take < 1 s in the worker; a silent worker past this is stuck (seen on the Vite dev
 // server: module fetches queued behind the peer loads) and the main-thread fallback runs.
 const TIMEOUT_MS = 15_000;
@@ -102,13 +191,23 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
   const [progress, setProgress] = useState("");
   const [err, setErr] = useState("");
   const cancelRef = useRef(false);
+  // Last run's loaded inputs (the Validate pass reuses them, no reload).
+  const lastRun = useRef<(BBRunPayload & { groups: Record<string, string> }) | null>(null);
+  const [val, setVal] = useState<BBValidateResult | null>(null);
+  const [valWith, setValWith] = useState<BBUiSettings | null>(null);
+  const [valBusy, setValBusy] = useState(false);
+  const [valMsg, setValMsg] = useState("");
+  const [showVal, setShowVal] = useState(true);
+  const valCancel = useRef<(() => void) | null>(null);
   useWorkspaceState("bullbear-screener",
-    () => ({ rows: running ? [] : rows, ranWith, skipped }),
+    () => ({ rows: running ? [] : rows, ranWith, skipped, val, valWith }),
     (st: any) => {
       if (!st || typeof st !== "object") return;
       if (Array.isArray(st.rows)) setRows(st.rows.filter((r: any) => r && typeof r.ticker === "string").map(revive));
       if (st.ranWith) setRanWith({ ...DEFAULT_UI, ...readUiSettings(st.ranWith) });
       if (Array.isArray(st.skipped)) setSkipped(st.skipped.filter((t: any) => typeof t === "string"));
+      if (st.val && typeof st.val === "object" && st.val.byKey) setVal(st.val);
+      if (st.valWith) setValWith({ ...DEFAULT_UI, ...readUiSettings(st.valWith) });
     },
     { resultFields: ["rows"] });
   const serializeWs = useCallback(() => ({ ...ui, showAnchors, sort, colFilters: cf.filters }), [ui, showAnchors, sort, cf.filters]);
@@ -141,6 +240,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
       const subj = subjects.filter((t) => inputs.some((i) => i.ticker === t));
       setProgress(`Computing ${subj.length} names…`);
       const payload: BBRunPayload = { inputs, metas, rates, settings, subjects: subj };
+      lastRun.current = { ...payload, groups: Object.fromEntries(allTickers.filter((t) => subj.includes(t.ticker)).map((t) => [t.ticker, t.subindustry || "-"])) };
       let out: BBRow[];
       const job = runBullBearRows(payload);
       try {
@@ -170,6 +270,23 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
     }
   }
   const stale = !!ranWith && JSON.stringify(ranWith) !== JSON.stringify(ui);
+
+  // Validate (B3): walk-forward calibration + Skew rank test, in the worker.
+  async function validate() {
+    const p = lastRun.current;
+    if (!p || !ranWith) return;
+    setValBusy(true); setValMsg("Starting…"); setShowVal(true);
+    const job = runBullBearValidation(p, 21, (d, t, phase) => setValMsg(phase === "rank" ? `Ranking forward returns ${d}/${t}…` : `Walking forward ${d}/${t} rebalance dates…`));
+    valCancel.current = job.cancel;
+    try {
+      const r = await job.promise;
+      setVal(r); setValWith(ranWith); setValMsg("");
+    } catch (e: any) {
+      if (e?.message !== "cancelled") setValMsg(`Validation failed: ${e?.message ?? e}`);
+    } finally {
+      setValBusy(false); valCancel.current = null;
+    }
+  }
 
   // ── Table ──
   const period = ranWith?.period ?? ui.period;
@@ -242,6 +359,11 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
         ) : (
           <Hinted id="bbs-run"><Button size="sm" className="h-7 text-[11px]" onClick={run} disabled={!scope.loaded || subjects.length === 0} data-testid="bbs-run"><PlayIcon className="w-3 h-3 mr-1" />Run on {subjects.length}</Button></Hinted>
         )}
+        {valBusy ? (
+          <Hinted id="bbs-validate-cancel"><Button size="sm" variant="destructive" className="h-7 text-[11px]" onClick={() => { valCancel.current?.(); setValBusy(false); setValMsg(""); }} data-testid="bbs-validate-cancel"><X className="w-3 h-3 mr-1" />Stop validating</Button></Hinted>
+        ) : (
+          <Hinted id="bbs-validate-run"><Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={validate} disabled={running || !lastRun.current || !rows.length} data-testid="bbs-validate-run"><FlaskConical className="w-3 h-3 mr-1" />Validate</Button></Hinted>
+        )}
         <Hinted id="bbs-export"><Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={exportCsv} disabled={!rows.length} data-testid="bbs-export"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
       </div>
       <div className="px-3 py-1 flex items-center gap-3 text-[10px] text-muted-foreground border-b border-border/50 flex-wrap">
@@ -255,6 +377,8 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
         {err && <span className="text-rose-400" data-testid="bbs-error">{err}</span>}
         <span className="ml-auto">Multiple only: prices = multiple × today's consensus. Validated 2026-11-13: a 20/80 blend held 54% of 12-month outcomes (target 60%).</span>
       </div>
+      {(valBusy || valMsg) && <div className="px-3 py-1 text-[10px] text-muted-foreground border-b border-border/50 inline-flex items-center gap-1" data-testid="bbs-validate-progress">{valBusy && <Loader2 className="w-3 h-3 animate-spin text-amber-400" />}{valMsg}</div>}
+      {val && <ValidatePanel val={val} withSettings={valWith} open={showVal} onToggle={() => setShowVal((v) => !v)} />}
       {rows.length > 0 && <ColumnFilterBar cf={cf} shown={sorted.length} total={rows.length} className="px-3 py-1 border-b border-border bg-card/40" />}
       <div className="flex-1 min-h-0 overflow-auto">
         {rows.length === 0 && !running ? (
@@ -301,7 +425,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
                   <td className="px-2 py-1 text-right text-emerald-300">{fx(r.bull)}</td>
                   <td className="px-2 py-1 text-right text-rose-300">{fpct(r.down, 0)}</td>
                   <td className="px-2 py-1 text-right text-emerald-300">{fpct(r.up, 0)}</td>
-                  <td className={`px-2 py-1 text-right font-semibold ${fin(r.skew) ? (r.skew >= 1.5 ? "text-emerald-300" : r.skew <= 0.67 ? "text-rose-300" : "") : "text-muted-foreground"}`} data-testid={`bbs-skew-${r.ticker}`} title={!fin(r.skew) && fin(r.down) && r.down >= 0 ? "The bear case is above today's multiple — no downside on this read" : undefined}>{!fin(r.skew) && fin(r.down) && r.down >= 0 ? <span className="text-emerald-300/80 font-normal">all ↑</span> : fx(r.skew, 2)}</td>
+                  <td className={`px-2 py-1 text-right font-semibold ${fin(r.skew) ? (r.skew >= 1.5 ? "text-emerald-300" : r.skew <= 0.67 ? "text-rose-300" : "") : "text-muted-foreground"}`} data-testid={`bbs-skew-${r.ticker}`} title={fin(r.down) && r.down >= 0 ? "The bear case is above today's multiple — no downside on this read" : undefined}>{fin(r.down) && r.down >= 0 ? <span className="text-emerald-300/80 font-normal">all ↑</span> : fx(r.skew, 2)}</td>
                   <td className="px-2 py-1 text-right text-foreground/70">{fusd(r.bearPrice)}</td>
                   <td className="px-2 py-1 text-right text-foreground/70">{fusd(r.bullPrice)}</td>
                   <td className={`px-2 py-1 text-right ${r.disagree ? "text-amber-400" : "text-foreground/60"}`}>{fin(r.spread) && r.nOk > 0 ? `${fx(r.spread, 0)}%` : "—"}</td>

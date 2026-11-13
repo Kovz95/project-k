@@ -1,0 +1,160 @@
+# Seasonal group calls: which groups should outperform now? (plan)
+
+_Drafted 2026-11-13. Status: **PLAN — nothing built.** Builds on Event Lab › Performance › Seasonal Patterns
+(`pages/eventlab/PerfFamily.tsx`, `pages/eventlab/SeasonalSections.tsx`): the scan in `shared/seasonalScan.ts`,
+window relevance and the Upcoming pool in `lib/seasonalWindows.ts` (`checkWindowRelevance`, `seasonalWindowPool`,
+`visibleSeasonalRows`, `liveTrack`), pair rows from the page's pair set (`lib/pairSet.ts`, `pairRowData`),
+basket rows (`basketRowData`), the classification taxonomy (`lib/classTaxonomy.ts` `getClassTaxonomy()`), and the
+point-in-time seasonal machinery from Seasonal Rank (`shared/seasonalRank.ts`)._
+
+## 0. Ask (user's words)
+
+> "based on the live windows currently and the upcoming windows, can you maybe at the top make conclusions about
+> which subsectors or categories are going to outperform? … if you see exr paired with any other company is going
+> to be bullish during a live window or an upcoming window, then you can make the conclusion that maybe storage
+> stocks go up relative to everything else. come up with conclusions using the six levels of classification. for
+> bi use either facts or bic depending on the mode you're in and make a conclusion like 'hey these stocks do well
+> in this period, these stocks do poorly' if there is some pattern"
+
+So: roll the page's individual live and upcoming windows up into **group-level calls** at every classification
+level, such as "Self-Storage tends to outperform from now to mid-December" or "Office tends to lag over the next
+two weeks". A call should appear only when the pattern is broad enough to be more than one name or one pair.
+
+## 1. What exists
+
+| Today | Where | Gap |
+|---|---|---|
+| Per-name / per-pair / per-basket top bullish and bearish windows, with avg, side-aware win %, t, and the live `current` | Seasonal Patterns tables | One row per subject; nothing adds them up by group |
+| Upcoming panel: every window live now, starting within the lookahead, or just ended | `UpcomingWindowsPanel` (`seasonalWindowPool`) | A flat list, often hundreds of rows. You have to spot "lots of storage names" yourself |
+| Pair rows (A/B ratio windows) from the pair set (leg set → all pairs) | `pairRowData.seasonal` | A bullish EXR/PSA window and a bullish EXR/O window both say "EXR beats X", but nothing combines them |
+| Auto-basket rows (one per sub-industry, etc.) | `basketRowData.seasonal` | Already a group view, but absolute (not vs the rest) and not compared across groups |
+| Taxonomy: FactSet = 6 levels; Bloomberg BICS = 4 (Sector, Industry Group, Industry, Sub-Industry) | `getClassTaxonomy()` | — |
+| Point-in-time seasonal returns (prior years only), calendar placebo | Seasonal Rank (`shared/seasonalRank.ts`) | Used for single-name ranking, not group calls |
+
+## 2. Design
+
+### 2.1 Turn every relevant window into votes
+
+The input is the page's **visible** window pool. It passes the same filters the user sees (min |t|, column filters,
+rank / showN via `visibleSeasonalRows`) and keeps only windows that are **live** or **start within the
+lookahead** (the Upcoming panel's lookahead setting, default 14 days). Each window becomes one or two signed votes:
+
+| Subject | Bullish window | Bearish window |
+|---|---|---|
+| Single name `EXR` | EXR +1 (absolute) | EXR −1 (absolute) |
+| Pair `EXR/O` (ratio up = EXR beats O) | **EXR +1, O −1** (relative) | EXR −1, O +1 |
+| Basket (auto basket for a group) | that group +1 (absolute) | that group −1 |
+
+- **Vote weight:** `min(|t|, 4) / 2`, so a t = 2 window counts 1 and a strong window at most 2. The confidence
+  is in the t-stat, and capping it stops one huge window from dominating. A window **live and moving with**
+  its pattern keeps full weight. A window **live and moving against** it is shown, but marked (the live-window
+  course study found "stays the course" ≈ random, 2026-11-12).
+- **Relative and absolute stay separate.** Pair votes say "beats the other leg". Single-name and basket votes
+  say "goes up". In November–December most REITs go up together, so an absolute "storage up" is not
+  "storage beats everything". The two are scored as separate evidence streams (§2.3) and labelled separately.
+
+### 2.2 Roll the votes up every classification level
+
+For each visible taxonomy level (`getClassTaxonomy().keys`: 6 levels in FactSet mode, 4 in Bloomberg/BICS mode;
+labels from the taxonomy), each group gets:
+
+- **Net score** = Σ weighted votes of its members. Reported per stream: relative (pairs) and absolute (singles
+  + baskets).
+- **Breadth** = distinct member names that voted, out of the group's members in scope. "5 of 6 storage names"
+  carries more weight than "EXR five times".
+- **Counter-party breadth (pairs):** distinct names on the other side of the pairs. "EXR beats 8 different
+  names" is broad; "EXR beats PSA" alone is one data point.
+- **Within-group pairs are dropped at that level.** EXR/CUBE says nothing about storage vs the rest; at the
+  sub-industry level it nets to zero anyway. Those pairs feed an optional "leaders inside the group" note instead
+  ("inside Storage, EXR leads CUBE").
+- **Period:** the date range where most of the group's voting windows overlap, shown as "now → Dec 15" or
+  "starts in 6 days, Nov 19 → Dec 10". Windows that don't overlap the majority are listed, not merged.
+- **A level with one group among the voters** (BICS Sector / Industry Group / Industry are all "Real Estate"
+  for the REIT workbook) has no contrast. It's shown as "no contrast at this level", never as a call.
+
+### 2.3 When is it a call? (significance, not just counting)
+
+Each group gets two tests, and both must pass:
+
+1. **Breadth:** at least 3 distinct member names voting (and for the relative stream, at least 3 distinct
+   counter-parties), and at least 40% of the group's in-scope members voting.
+2. **More one-sided than the pool:** compare the group's bullish share of votes with the share across **all**
+   votes in the same period, using a permutation test. Shuffle which group each name belongs to (keeping group
+   sizes) 2,000 times and see how often a random group is as one-sided. This automatically adjusts for
+   market-wide seasonality (if 80% of names are bullish in December, storage at 85% is not a call).
+   - Benjamini–Hochberg FDR across every group × level × stream tested.
+   - **Call** when q ≤ 0.10. **Lean** when p ≤ 0.10 but q > 0.10, shown greyed with a "could be chance" note.
+
+The relative stream needs pairs, so the panel says so when the pair set is empty ("add pairs, e.g. legs = the
+scope, for relative calls"). G2 makes that one click.
+
+### 2.4 What the user sees (top of Seasonal Patterns)
+
+A **"Group calls"** panel above the settings and tables, collapsed to one line when there are no calls:
+
+- **Two sections: "Live now" and "Starting in the next N days".**
+  - Each section has **Outperform** cards on the left and **Underperform** cards on the right, top 3 each.
+  - Example card: **Self-Storage (Sub-industry) · outperform · now → Dec 15**. "9 of 11 relative windows favour
+    storage names (6 of 7 members, beating 8 different names); pool rate 48%; q = 0.04. Absolute: 5 of 6
+    bullish."
+  - Each card shows a mini list of the contributing windows; a click filters the tables below to the group's
+    members and its pairs.
+- **Level table** (`sgc-level-*` picker, default the finest level with contrast). Every group at that level, with:
+  - net (rel / abs), bull and bear vote counts, breadth, counter-party breadth;
+  - the period, p, q, and a call / lean / – status.
+  - It sorts and filters like the other tables, and has a CSV export.
+- **Mode note:** "Classification: BICS (Bloomberg mode)" or "FactSet RBICS (FactSet mode)", read from the
+  taxonomy, so it is clear which six (or four) levels these are.
+- **Honesty line:** with the latest validation finding (§2.5) and its date. Until G3 runs it reads "not yet
+  validated".
+
+### 2.5 Does it work? (G3)
+
+Calls are only useful if past calls came true. The walk-forward test:
+
+1. **Point-in-time calls.** For each past year Y and each check date (1st and 15th of each month), mine the
+   windows using **only years before Y** (`scanSeasonalWindows` with the prior-year list), apply the same
+   relevance, vote, roll-up and test, and record the calls.
+2. **Outcome.** Over the call's period in year Y, did the group's equal-weight return beat the rest of the scope
+   (relative call) or go up (absolute call)? The pricing is the same as the scan's.
+3. **Report:**
+   - hit rate and average excess return of the calls, against a **calendar placebo** (the same procedure with
+     each year's calendar rotated, as in Seasonal Rank §6);
+   - per level and per stream;
+   - plus how often a "call" was later reversed.
+
+Expectation: the single-name seasonal rank showed no out-of-sample edge (2026-11-11). Group calls pool more
+evidence, so they might do better, but the placebo is there so a null result reads as an answer.
+
+### 2.6 Engine and files
+
+| File | What |
+|---|---|
+| `lib/seasonalGroupCalls.ts` (new, **pure**) | `windowVotes(rows, today, lookahead)`, `rollUp(votes, metas, levels)`, `permutationTest(…)`, `bhAdjust`, `groupCalls(…)` returning cards + the level table; `overlapPeriod`. Worker-safe |
+| `components/seasonal/SeasonalGroupCalls.tsx` (new) | The panel (§2.4) |
+| `pages/eventlab/PerfFamily.tsx` | Mount above the Seasonal Patterns settings; feed it the same visible rows the tables use (singles + `pairRowData.seasonal` + `basketRowData.seasonal`) and `group.source` metas |
+| `workers/seasonalGroupCalls.worker.ts` (new) | The permutation test (2,000 shuffles × groups × levels; fast, but kept off the main thread per house rule) and G3 |
+| `lib/hints/seasonalGroupCalls.ts` | Control hints + an explainer of votes / breadth / pool rate / q |
+| `scripts/test-seasonal-group-calls.ts` | Golden tests: pair vote signs; within-group pairs dropped; BICS single-group levels give "no contrast"; a group uniformly bullish in a uniformly bullish pool is **not** a call; a planted 6-of-6 group in a 50% pool is; BH ordering; overlap period |
+
+## 3. Phases
+
+| Phase | Scope | Done when |
+|---|---|---|
+| **G0** | Engine + golden tests (votes, roll-up, permutation + BH, overlap period) | Tests green; hand-check on today's prod pool (which groups come out, and why) |
+| **G1** | Panel at the top of Seasonal Patterns: live / upcoming sections, cards, level table, click-to-filter, CSV, hints, mode note | Probe local + prod |
+| **G2** | Coverage helpers: **"Pairs from scope"** (leg set = the filtered names, up to the existing 32-leg / 496-pair cap) so the relative stream has data; baskets as group votes; "leaders inside the group" note | Probe: storage legs → relative calls appear |
+| **G3** | Walk-forward validation vs the calendar placebo (§2.5); finding on the panel with its date | Results written into §5 with prod numbers |
+| **G4** _(optional)_ | Nightly alert "new group call"; open a group's equal-weight basket ratio vs the rest in Charts with the period shaded (the regime-band primitive) | Only if G3 shows calls beat the placebo |
+
+## 4. Open points (defaults chosen; change if wanted)
+
+- **Lookahead:** reuse the Upcoming panel's setting (default 14 days) so the panel and the list agree.
+- **Thresholds:** ≥ 3 voting names, ≥ 40% of members, q ≤ 0.10 for a call. Tighten if it is noisy on prod.
+- **Pairs:** the relative stream needs a pair set. G2's "pairs from scope" makes that one click; a full
+  universe of pairs (77 names → 2,926 pairs) is too heavy for the client scan, so it stays capped.
+- **BICS mode** has four levels, not six. The panel uses whatever the mode provides and says which.
+
+## 5. Build notes / results
+
+_(empty: fill in per phase.)_
