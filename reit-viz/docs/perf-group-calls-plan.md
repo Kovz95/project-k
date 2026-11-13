@@ -318,3 +318,43 @@ reversed; noise shows no calls.
 - Two method lessons carried through the build:
   - **two-sided p** when the direction is read off the data;
   - **non-overlapping checks** whenever outcomes span more than the check spacing.
+
+## 7. Ranges + widening on every view (2026-11-13: 275f54b, 51992dd; prod-verified)
+
+**What each row shows:**
+- Every group row (cards + table) shows **bear / mid / bull = the 20th / median / 80th percentile of the
+  group's own past outcomes** under that view's rule.
+- The rules live in `perfGroupScores`: `monthlyGroupRange`, `seasonalRankGroupRange`, `momentumGroupRange`,
+  `eventGroupRange`, `regimeGroupRange`:
+
+  | View | Past instances |
+  |---|---|
+  | Monthly | the same month in earlier years |
+  | Seasonal Rank | the same span in earlier years |
+  | Periods | earlier non-overlapping windows |
+  | Event Returns | earlier events (company: earlier quarters) |
+  | Regimes | earlier H-spaced days in the same state |
+
+- Widen bear / bull options are Off / ×1.25 / ×1.5 / ×1.75 / ×2 / ×2.25 (`pgc-bear-widen-*`,
+  `pgc-bull-widen-*`), in log space.
+
+**Validate:** each walk-forward calibrates the ranges on **every group at every check**
+(`RangeAcc` / `rangeGroups`; history strictly before the check) and reports fitted bear / bull factors
+(`pgc-validate-range`).
+
+**Golden test (noise):** history ranges come out somewhat narrow (Monthly 28 / 43 / 29, momentum 23 / 53 / 24)
+because early checks have few past instances.
+
+**Prod fits → defaults (nearest option) → calibration with the defaults:**
+
+| View | Raw below / inside / above | Fit bear / bull | Default | With default |
+|---|---|---|---|---|
+| Monthly | 29.8 / 42.0 / 28.3 | ×1.68 / ×1.67 | ×1.75 / ×1.75 | **19.2 / 61.6 / 19.2** |
+| Seasonal Rank 1M | 27.9 / 44.4 / 27.7 | ×1.57 / ×1.60 | ×1.5 / ×1.5 | **21.3 / 57.3 / 21.4** |
+| Periods 3M | 25.1 / 49.8 / 25.1 | ×1.27 / ×1.26 | ×1.25 / ×1.25 | **20.2 / 59.4 / 20.4** |
+| Event Returns (earnings +1W) | 26.3 / 49.0 / 24.8 | ×1.39 / ×1.27 | ×1.5 / ×1.25 | **18.9 / 60.6 / 20.5** |
+| Regimes (10Y 91d) | 25.4 / 49.5 / 25.1 | ×1.30 / ×1.26 | ×1.25 / ×1.25 | **20.6 / 59.3 / 20.0** |
+
+**Notes:**
+- The defaults are fitted at each view's default settings; other settings re-fit via Validate.
+- Views built on fewer past instances (Monthly, Seasonal Rank: about 10–16 years) need the most widening.
