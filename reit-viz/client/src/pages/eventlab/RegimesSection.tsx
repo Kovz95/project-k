@@ -26,8 +26,9 @@ import { buildTimeline } from "@/lib/macroRegimesClient";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
 import { regimeScores, stateAt, regimeGroupRange } from "@/lib/perfGroupScores";
 
-/** Default range widening for the Regimes group calls (set from the walk-forward fit — see the plan). */
-const REGIME_WIDEN_DEFAULTS = { bear: 1, bull: 1 };
+/** Default range widening for the Regimes group calls: nearest option to the prod walk-forward fit
+ *  (10Y 91d preset, 2026-11-13: ×1.30 / ×1.26). Validate re-fits for other regimes. */
+const REGIME_WIDEN_DEFAULTS = { bear: 1.25, bull: 1.25 };
 import {
   DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
   labelDates, episodePaths, specLabel, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL, type RankValidateResult,

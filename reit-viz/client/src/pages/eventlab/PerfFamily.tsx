@@ -42,12 +42,14 @@ import { monthlyScores, seasonalRankScores, momentumScores, eventScores, monthly
 import { srHorizon } from "@shared/seasonalRank";
 import "@/lib/hints/perfGroupCalls";
 
-/** Per-view default range widening (set from each view's walk-forward fit on prod — see the plan). */
+/** Per-view default range widening = the nearest option to each view's walk-forward fit on prod
+ *  (2026-11-13, at the view's default settings): Monthly ×1.68 / ×1.67, Seasonal Rank 1M ×1.57 / ×1.60,
+ *  Periods 3M ×1.27 / ×1.26, Event Returns earnings +1W ×1.39 / ×1.27. Validate re-fits for other settings. */
 const PGC_WIDEN_DEFAULTS = {
-  monthly: { bear: 1, bull: 1 },
-  seasonalRank: { bear: 1, bull: 1 },
-  momentum: { bear: 1, bull: 1 },
-  events: { bear: 1, bull: 1 },
+  monthly: { bear: 1.75, bull: 1.75 },
+  seasonalRank: { bear: 1.5, bull: 1.5 },
+  momentum: { bear: 1.25, bull: 1.25 },
+  events: { bear: 1.5, bull: 1.25 },
 };
 const PGC_LOOKBACKS = [{ bars: 21, label: "1M" }, { bars: 63, label: "3M" }, { bars: 126, label: "6M" }, { bars: 252, label: "12M" }] as const;
 const PGC_EVENT_WINS = [{ bars: 1, key: "1D", label: "+1D" }, { bars: 5, key: "1W", label: "+1W" }, { bars: 21, key: "1M", label: "+1M" }] as const;
