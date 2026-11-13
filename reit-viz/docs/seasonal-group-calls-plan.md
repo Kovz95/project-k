@@ -299,3 +299,18 @@ note, a contrast level, table rows, vs-scope votes, card detail, look-ahead 30 d
   and Retail 82% (3/3, vs 13, p 0.099) became leans** (q 0.27).
 - Towers, Single-Family, NNN, Office and Apartments are now tested but come out "none".
 - Still no calls (q ≈ 0.27 after about 30 tests).
+
+### Correction: two-sided p (2026-11-13, 3cbd8a0, prod-verified)
+
+**The bug:** the direction (out / under) was read off the data, but the permutation p was the one-sided tail,
+which doubles false positives. It was found by the noise test of the new score engine
+(docs/perf-group-calls-plan.md P0): 6 calls in 20 noise draws before the fix, 1 after. p is now 2 × tail in
+both engines.
+
+**Prod after the fix:**
+- Live: **Retail lean (q 0.24)** is the only card. NNN's lean is gone.
+- Pair rows: Hotels is the only lean (p 0.078).
+- **Walk-forward: 0 calls; 11 leans, hit 45%, mean −0.5% (t −0.8).**
+
+The earlier "37 leans, t −2.1" and "Hotels / Multi-Type / Retail leans" readings were inflated by the bug and
+are superseded. The finding text in the hints is updated.
