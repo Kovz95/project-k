@@ -127,7 +127,7 @@ function ValidateBlock({ v }: { v: SGValidateResult }) {
       <div className="text-muted-foreground mt-1" data-testid="sgc-validate-verdict">{verdict} t-stats over check dates (calls on one date share a market).</div>
       {v.range && v.range.raw.n > 0 && (
         <div className="text-muted-foreground mt-1" data-testid="sgc-validate-range">
-          Ranges (20 / 80, from earlier years with the same span) vs what the group did, {v.range.raw.n} scored calls: raw {pcOf(v.range.raw.below, v.range.raw.n)} below · {pcOf(v.range.raw.inside, v.range.raw.n)} inside · {pcOf(v.range.raw.above, v.range.raw.n)} above (target 20 / 60 / 20)
+          Ranges (20 / 80, from earlier years with the same span) vs what the group did, {v.range.raw.n} group-periods (every listed group, non-overlapping): raw {pcOf(v.range.raw.below, v.range.raw.n)} below · {pcOf(v.range.raw.inside, v.range.raw.n)} inside · {pcOf(v.range.raw.above, v.range.raw.n)} above (target 20 / 60 / 20)
           {v.range.k !== 1 && <> · widened ×{v.range.k}: {pcOf(v.range.widened.below, v.range.widened.n)} below · {pcOf(v.range.widened.inside, v.range.widened.n)} inside</>}
           {v.range.fitted != null && <> · fitted bear widening <b className="text-foreground">×{v.range.fitted.toFixed(2)}</b></>}
         </div>

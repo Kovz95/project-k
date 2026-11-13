@@ -44,8 +44,9 @@ export interface SGValidateResult {
   byStatus: Record<"call" | "lean", { real: SGOutcomeStat; shifted: SGOutcomeStat; randomGroup: SGOutcomeStat }>;
   /** A few recent calls with their outcome (for the panel's drill-down). */
   examples: { date: string; level: string; group: string; direction: string; status: SGStatus; period: string; excess: number }[];
-  /** Calibration of each scored call's bear / bull range (from earlier years' same span) against the
-   *  realised group excess: raw, with the run's widening, and the fitted widening for 20% below. */
+  /** Calibration of the bear / bull ranges (from earlier years' same span) of every listed group against
+   *  the realised group excess (non-overlapping per group): raw, with the run's widening, and the fitted
+   *  widening for 20% below. */
   range: { raw: RangeStat; widened: RangeStat; k: number; fitted: number | null };
 }
 
@@ -91,6 +92,7 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
   const kW = p.bearWiden ?? 1;
   const rangeRaw: RangeStat = { n: 0, below: 0, inside: 0, above: 0 }, rangeW: RangeStat = { n: 0, below: 0, inside: 0, above: 0 };
   const rangePairs: [number, number][] = [];
+  const rangeLastEnd = new Map<string, string>();
   const tallyR = (st: RangeStat, v: number, lo: number, hi: number) => { st.n++; if (v < lo) st.below++; else if (v > hi) st.above++; else st.inside++; };
   const checksAll: string[] = [];
   for (let y = firstYear; y <= lastYear; y++) for (let m = 1; m <= 12; m++) for (const d of [1, 15]) {
@@ -128,6 +130,23 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
     }
     if (wins.length) {
       const res = groupCalls(wins, p.metas, names, { levels: p.levels, permutations: p.permutations ?? 400 });
+      // Range calibration on EVERY listed group (the range doesn't depend on the call; calls alone are
+      // far too few), non-overlapping per level / group: realised group excess vs its point-in-time range.
+      for (const c of res.rows) {
+        if (!c.period || c.stream !== "ex") continue;
+        const s = isoAddDays(D, Math.max(0, c.period.start)), e = isoAddDays(D, c.period.end);
+        if (e <= s) continue;
+        const rk = `${c.level}|${c.group}`;
+        if ((rangeLastEnd.get(rk) ?? "") >= s) continue;
+        const members = names.filter((t) => metaBy.get(t)?.[c.level] === c.group);
+        const real = groupMean(members, s, e);
+        const rg0 = real === null ? null : groupPeriodRange(p.bars, members, s, e, D);
+        if (real === null || !rg0) continue;
+        rangeLastEnd.set(rk, e);
+        tallyR(rangeRaw, real, rg0.bear, rg0.bull);
+        tallyR(rangeW, real, widenRangeBear(rg0.bear, kW), rg0.bull);
+        rangePairs.push([1 + real / 100, 1 + rg0.bear / 100]);
+      }
       for (const c of res.rows) {
         if ((c.status !== "call" && c.status !== "lean") || !c.period || c.stream !== "ex") continue;
         const s = isoAddDays(D, Math.max(0, c.period.start)), e = isoAddDays(D, c.period.end);
@@ -142,13 +161,7 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
         const bucket = out[c.status as "call" | "lean"];
         const push = (mp: Map<string, number[]>, v: number) => { const a = mp.get(D) ?? []; a.push(v); mp.set(D, a); };
         push(bucket.real, sign * real);
-        // The call's range from earlier years' same span (point-in-time: spans that ended before D).
-        const rg0 = groupPeriodRange(p.bars, members, s, e, D);
-        if (rg0) {
-          tallyR(rangeRaw, real, rg0.bear, rg0.bull);
-          tallyR(rangeW, real, widenRangeBear(rg0.bear, kW), rg0.bull);
-          rangePairs.push([1 + real / 100, 1 + rg0.bear / 100]);
-        }
+
         const sh = groupMean(members, isoAddDays(s, 182), isoAddDays(e, 182));
         if (sh !== null && isoAddDays(e, 182) <= lastDate) push(bucket.shifted, sign * sh);
         const pool = names.slice();
