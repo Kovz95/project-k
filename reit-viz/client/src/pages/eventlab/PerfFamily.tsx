@@ -2088,7 +2088,7 @@ export default function PerfFamily() {
               scoreNote={`Score = each name's point-in-time seasonal score (shrunk t of its excess return vs the equal-weight rest of the scope over the next ${seasonalRank.horizon}, prior years only; this view's min years / lookback / shrink settings).`}
               validateMsg={exBarsObj ? { view: "seasonal-rank", bars: exBarsObj, ...srOpts } : null}
               outcomeLabel={`the group's mean excess return over the next ${seasonalRank.horizon}`}
-              finding="Validated 2026-11-13 on prod (1M, 283 checks 2015–2026): 547 calls came true 51% of the time with a mean excess of −0.04% (t −0.1) — no edge, same as the single-name Seasonal Rank test."
+              finding="Validated 2026-11-13 on prod (1M, non-overlapping checks 2015–2026): 249 calls came true 53% of the time with a mean excess of +0.05% (t 0.0) — no edge, same as the single-name Seasonal Rank test."
             />
           )}
           <SeasonalRankSection scanOpts={seasonalScan} rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank}
@@ -2160,6 +2160,7 @@ export default function PerfFamily() {
               }
               validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcLookback } : null}
               outcomeLabel={`the group's mean excess return over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
+              finding="Validated 2026-11-13 on prod (3M, 62 non-overlapping checks 2011–2026): 145 calls came true 52% of the time with a mean excess of −0.22% (t −0.2) — group leadership has not persisted. Read the calls as who has led, not who will."
             />
           )}
           {viewMode === "monthly" && group.source !== "global" && (

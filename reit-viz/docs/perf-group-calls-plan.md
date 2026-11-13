@@ -1,6 +1,6 @@
 # Group calls on every Performance view (plan)
 
-_Drafted 2026-11-13. Status: **P0–P2 SHIPPED 2026-11-13** (3cbd8a0, c7b122e, 38d6262; prod-verified; notes §5). P3–P5 next. Extends the Seasonal Patterns "Group calls" panel
+_Drafted 2026-11-13. Status: **P0–P3 SHIPPED 2026-11-13** (3cbd8a0, c7b122e, 38d6262, cd9318a; prod-verified; notes §5). P4 (Event Returns) and P5 (Regimes) next. Extends the Seasonal Patterns "Group calls" panel
 (docs/seasonal-group-calls-plan.md: `lib/seasonalGroupCalls.ts`, `components/seasonal/SeasonalGroupCalls.tsx`,
 `lib/excessBars.ts`, `lib/seasonalGroupValidate.ts`) to the other Event Lab › Performance views. It reuses the
 point-in-time seasonal machinery in `shared/seasonalRank.ts` (`buildReturnTable`, `forecastAt`,
@@ -191,3 +191,43 @@ and 0.00% for the random group; noise shows no edge.
 | Leans | 272 · 50% · −0.12% | | |
 
 **Reading:** no edge. This matches the Seasonal Rank single-name finding (2026-11-11).
+
+### P3: Periods / Quarterly momentum (cd9318a, prod-verified)
+
+**Implementation:**
+- `momentumScores` / `validateMomentum`, with a worker branch `view: "momentum"`.
+- The panel sits on both the Periods and Quarterly views, with lookback 1M / 3M / 6M / 12M (`pgc-lookback-*`)
+  and a "momentum, not seasonality" label.
+- Validate: checks one window apart (non-overlapping); outcome = the group's excess over the next window.
+- Placebos: the same call +126 bars, and a random group.
+
+**Fix in this phase: overlapping outcomes.**
+- With month-end checks and a 3M window, consecutive checks shared about two thirds of their outcome. Pure
+  noise gave t 3.0.
+- Momentum and Seasonal Rank now use non-overlapping checks; noise shows no edge.
+- Seasonal Rank re-measured on prod (1M): **249 calls, hit 53%, +0.05% (t 0.0)**, the same conclusion. Its
+  panel text is updated.
+- **Caveat:** the G3 Seasonal Patterns walk-forward still checks every half month with windows up to 180
+  days, so its t-stats are inflated. Its result was null anyway, so the conclusion stands.
+
+**Golden tests:**
+- Persistent drift: real calls t 25 and the +6M placebo also t 22. That's the honest "always ahead" case;
+  both beat the random group.
+- Noise: 5 calls, no t.
+
+**Prod (2026-11-13, 72 names):**
+- **3M calls:**
+  - Hotels outperform: +15.5% excess vs pool +0.7%, 6/6, q 0.006.
+  - Towers outperform: +12.7%, 3/3, q 0.03.
+  - NNN underperform: −4.3%, 14/14, q 0.03.
+  - Apartments lean underperform.
+- **12M:** Hotels +36.8% (q 0.008); NNN and Apartments are leans.
+
+**Walk-forward (3M, 62 checks 2011-04 → 2026-07):**
+
+| | Real | +6 months | Random group |
+|---|---|---|---|
+| Calls | 145 · hit 52% · −0.22% (t −0.2) | 138 · 56% · +0.76% (t 0.7) | 144 · 49% · +0.08% |
+| Leans | 50 · 66% · +1.87% (t 1.1) | | |
+
+**Reading:** group momentum has not persisted. Calls identify who led, not who will.
