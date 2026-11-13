@@ -325,3 +325,32 @@ the same level / group / direction / status has ended; placebos follow the call.
 - Random-walk control: lean t went from −2.0 to −1.3.
 - **Prod: 0 calls; 10 leans, hit 40%, −0.71% (t −1.1)** (placebos: +15 days −1.69%, random group +0.18%).
 - No edge, as before. This supersedes the earlier 11 leans / t −0.8 reading.
+
+### Ranges + bear widening (2026-11-13: ef22917, 05ee089, 737539c; prod-verified)
+
+**The range:**
+- Every group row (cards + table) gets a **range for the group's excess return over its period**: 20th /
+  median / 80th percentile of the same span in past years.
+- Built in `lib/seasonalGroupRange.ts` (`groupPeriodRange`, `groupSpanReturn`) from the vs-scope bars, so it
+  needs vs-scope windows on.
+- Point-in-time: only spans that ended before the check count.
+
+**Widen bear:**
+- Off / ×1.5 / ×2 / ×2.25 (`sgc-bear-widen-*`); `widenRangeBear` = (1 + bear)^k − 1, applied when bear < 0.
+- **The default is ×2.25.**
+
+**Calibration in Validate (`sgc-validate-range`):**
+- It covers **every listed group** at each check, non-overlapping per level / group. The first version
+  scored only calls / leans, which was 10 observations.
+- It reports raw / widened below-inside-above and the fitted widening (`fitBearWiden`).
+
+**Prod (684 group-periods):**
+
+| | Below | Inside | Above |
+|---|---|---|---|
+| Raw | 33.2% | 39.2% | 27.6% |
+| **×2.25** | **20.2%** | **52.2%** | 27.6% |
+
+- **Fitted ×2.27.**
+- Short-period group means from about 10–15 past years make narrow ranges at both ends. **The bull end is
+  also too narrow (27.6% above)**; bull widening is not built.
