@@ -1,7 +1,8 @@
 // Seasonal group calls — walk-forward validation (docs/seasonal-group-calls-plan.md G3).
 // Runs in workers/seasonalGroupValidate.worker.ts.
 //
-// For each past year Y and each check date D (1st and 15th of every month):
+// For each past year Y and each check date D (1st and 15th of every month; a call is scored only
+// when its period does not overlap the last scored period of the same group / direction):
 //   1. mine every scope name's vs-rest-of-scope windows from years ≤ Y−2 only (a window
 //      that wraps year-end in Y−1 would otherwise read Y's data — one year is the price
 //      of no lookahead), with the page's scan settings and visible-window rules;
@@ -84,6 +85,11 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
     if (isoAddDays(iso, p.scan.maxDays + p.lookahead) < lastDate) checksAll.push(iso); // outcome must be in
   }
   const mined = new Map<string, SeasonalPatternRow[]>(); // per year: rows mined from years ≤ Y−2
+  // Non-overlapping outcomes: a call stays relevant across several half-month checks (windows run
+  // up to maxDays + look-ahead), and re-scoring the same group over an overlapping period counts one
+  // move many times and inflates t. Score a call only once its period starts after the last scored
+  // period for the same level / group / direction / status has ended (placebos follow the call).
+  const lastEnd = new Map<string, string>();
   let done = 0;
   for (const D of checksAll) {
     const Y = parseInt(D.slice(0, 4));
@@ -113,6 +119,9 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
         if ((c.status !== "call" && c.status !== "lean") || !c.period || c.stream !== "ex") continue;
         const s = isoAddDays(D, Math.max(0, c.period.start)), e = isoAddDays(D, c.period.end);
         if (e <= s) continue;
+        const key = `${c.level}|${c.group}|${c.direction}|${c.status}`;
+        if ((lastEnd.get(key) ?? "") >= s) continue;
+        lastEnd.set(key, e);
         const members = names.filter((t) => metaBy.get(t)?.[c.level] === c.group);
         const sign = c.direction === "out" ? 1 : -1;
         const real = groupMean(members, s, e);
