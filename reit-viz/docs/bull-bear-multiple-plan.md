@@ -1,0 +1,294 @@
+# Bull / Bear P/FFO multiple (plan)
+
+_Drafted 2026-11-13. Status: **B0 BUILT 2026-11-13** (engine + loader + golden tests, uncommitted; build notes §5). B1–B3 not started. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
+/ R:R, `impliedMoveToMultiple`), the own-history convention (`lib/valuationContext.ts`), the attribution loader with
+the FY-roll chain-link (`lib/attribution.ts` `loadBasisAligned`), the peer taxonomy (`lib/classTaxonomy.ts`
+`PEER_GROUP_KEYS`), the macro static pipeline (`lib/macroStatic.ts` `fetchStaticSeries("DGS10")`), the Valuation
+Screener shell (`pages/ValuationScreener.tsx`), the Valuation Workbench shell (`pages/ValuationWorkbench.tsx`) and the
+Validate harness (`lib/rankValidate.ts`)._
+
+## 0. Ask (user's words)
+
+> "is there a feature currently or one we could make to help me gauge what the bull case and bear case multiple
+> should be for each stock — upside multiple vs downside multiple."
+
+Decisions (2026-11-13): **both** a universe view and a single-name view · **multiple only** (consensus estimate
+held flat — no estimate flex) · **P/FFO**.
+
+The question: for each name, what is a defensible **bear P/FFO** and **bull P/FFO** over the next 12 months? What
+price does each imply at today's consensus, and how does the upside compare with the downside? The answer should be
+triangulated from independent anchors, not a single percentile.
+
+## 1. What exists
+
+| Today | Where | Gap |
+|---|---|---|
+| ↑Rich / ↓Cheap = implied move to own-history p90 / p10; R:R | Re-Rate (`/val-rerate`) Columns | History **extremes**, not a realistic 12-month range; own history only |
+| ↑Res / ↓Supp = move to nearest S/R level on the multiple | Re-Rate critical mode | Technical, one anchor |
+| →Med = move to the median multiple | Re-Rate | Point estimate, no range |
+| Premium / discount vs peers, verdict + walk-forward | Workbench › P/D lens | Shows where the name trades vs peers today, but gives no bull/bear multiple |
+| P = M × E split, roll-adjusted | Workbench › Attribution lens | Explains the past only |
+| Beta to the 10Y | Macro Sensitivity | Beta of **returns**, not of the multiple; not turned into a range |
+
+Nothing combines these into one bear / bull multiple with implied prices. Nothing checks whether a range the app
+produced actually contained what happened next.
+
+## 2. Design
+
+### 2.0 Conventions
+
+- **Multiple:** P/FFO. Period picker **FY1 (default) · FY2 · LTM**, P/FFO only. The source is
+  `loadBasisAligned(ticker, "FFO", period)`, which gives aligned close / multiple / estimate.
+- **Time-series anchors read the constant-maturity NTM P/FFO** _(changed in B0, see §5)_: close ÷ (w·FFO FY1 +
+  (1−w)·FFO FY2), w = share of the fiscal year still to run (roll dates from `loadBasisAligned(…, { rollAdjust:
+  true }).aligned.rollDates`). The raw FY1 multiple steps down by the growth spread at every roll. The chain-linked
+  multiple (`applyRollAdjust`) removes the step but **drifts up by FFO growth every year**, and it biased anchor
+  A's mid +4–9% in the spot check. NTM has neither problem. Today's level, the premium (B) and the cross-section (C)
+  stay on the raw multiple of the chosen basis. LTM: NTM = raw.
+- **Multiple only:** the estimate is held at today's consensus. A target multiple M\* implies
+  `price* = M* × E_now`, with `E_now = close_now / M0`. The move is `impliedMoveToMultiple(M0, M*, "direct")`, the
+  same function Re-Rate uses, so the numbers line up with ↑Rich / ↓Cheap.
+- **Band:** bear = **q20**, bull = **q80** of each anchor's distribution. The band can be changed to q10/q90 or
+  q25/q75. Quantiles and percentiles go through `lib/valuationContext`, never a local helper.
+- **Horizon:** 12M (252 bars) by default, with 3M and 6M options. **Lookback:** 10Y by default, Max available.
+- **Exclusions:** names with M ≤ 0 or no FFO (negative or missing FFO) are left out and counted in a "skipped"
+  note. A name needs ≥ 3 years of multiple history for anchors A and D.
+- **Data-source modes:** works in Workbook / Bloomberg / FactSet modes through the existing loaders. Any new
+  persisted key that holds data goes in `SCOPED_KEYS`.
+
+### 2.1 The four anchors
+
+Each anchor returns `{ bear, bull, mid, n, note, ok }` on the multiple's scale.
+
+**A. Own history: forward outcomes from similar starting points.** This is the realistic version of ↑Rich / ↓Cheap.
+For every past date t in the lookback:
+1. Compute the as-of-t percentile `pct_t` of M(t) using only the trailing lookback window ending at t, so there
+   is no lookahead.
+2. Compute `r_t = M(t+h) / M(t)`.
+3. Keep the t whose `pct_t` is within ±10 pts of today's percentile. If fewer than ~3 independent windows (span ÷
+   h) qualify, widen to ±20, then to all dates. The note says which.
+
+Then bear = M0 × q20(r), bull = M0 × q80(r), mid = M0 × median(r). The output also reports the number of
+independent windows (overlapping windows are not independent) and the static p10/p90 as "History extremes" for
+reference. That is the number Re-Rate shows today.
+
+**B. Peer-relative: premium reverting within its usual range.**
+1. Peer group = the name's class at a chosen level (`PEER_GROUP_KEYS`, default **subindustry**). If fewer than 5
+   peers have P/FFO, step up a level automatically. A basket can be used as the peer group instead.
+2. Peer multiple = the cross-sectional **median of peers excluding the subject**. The minimum number of
+   contributors per date adapts: `max(1, min(3, peers))`, the same fix as the 2026-07 P/D small-group guard.
+3. Premium `p_t = ln(M_subject / M_peer)` over the lookback.
+4. Bear = M_peer_now × exp(q20(p)), bull = M_peer_now × exp(q80(p)).
+
+This anchor holds the **peer multiple flat**. It answers "where would the name trade if its premium went back
+inside its normal range." It says nothing about the group re-rating, and the tooltip says so. The peer median is
+computed in the engine (pure, from the loaded aligned peers), not through the async `computePremiumSeries`, so
+the anchor can run inside a worker.
+
+**C. Growth-justified: the cross-section today.**
+1. Take the peer group: the narrowest taxonomy rung with ≥ 8 names carrying growth + P/FFO **on that date**.
+   Stale names don't count; the GB industrials stopped in 2026-03, which left PLD's subindustry with 7. Fit `ln(P/FFO) = a + b · g` across names, where
+   `g = FFO FY2 / FFO FY1 − 1` from the same aligned estimates, so FY1 vs FY2 is consistent.
+2. Use a **Theil–Sen** fit, which holds up in small groups with outliers.
+3. Fitted multiple = exp(a + b·g_subject). Bear and bull = fitted × exp(q20 / q80 of the residuals).
+4. Report R² and b. If R² < 0.10, or b ≤ 0 (more growth does not mean a higher multiple in this group), set
+   `ok = false`. The anchor then shows greyed out with "growth doesn't explain multiples here" and **is left out
+   of the blend**.
+
+**D. Rates-conditioned: the multiple's sensitivity to the 10Y.**
+1. Use DGS10 from `fetchStaticSeries`.
+2. Sample weekly over the lookback. Regress the 13-week change of ln(M) on the 13-week change of the 10Y. This
+   uses changes, not levels, because level regressions are spurious. The result is β (log-multiple per 100bp).
+3. Shock = q80 of the absolute 12-month change in the 10Y over the lookback. ±50bp is available as a fixed
+   option.
+4. Bear = M0 × exp(β · +shock), bull = M0 × exp(β · −shock).
+
+If β ≥ 0 (the multiple rose with rates), the bear/bull are still reported, but the anchor is flagged
+"rate-insensitive / inverted" and left out of the blend.
+
+### 2.2 Blend, skew, your multiple
+
+- **Blend:** bear = median of the `ok` anchors' bears, bull = median of their bulls, mid = median of their mids.
+  With one `ok` anchor the blend is that anchor; with none it is blank.
+- **Upside / downside:** `up = impliedMove(M0, bull)`, `down = impliedMove(M0, bear)`, plus the implied prices.
+- **Skew** = up ÷ |down|, the headline sortable number.
+- **Agreement:** the spread of the anchors' mids as % of M0. If it is wide (> 25%), the row gets a "disagree" tag.
+  When the anchors conflict, that is worth knowing.
+- **Your multiple** (optional, per ticker): type a P/FFO and see the implied price, where it falls inside each
+  anchor's distribution (its quantile), and a ✓ or ⚠ next to each anchor. It is stored in server prefs
+  (`serverPrefs.ts`), keyed by data mode + ticker + period, so it follows you between machines.
+
+### 2.3 Single-name view: Workbench › Bull / Bear lens
+
+This is a new Workbench mode, `bullbear` (`attr-mode-bullbear`), following the subject rule: ticker only. A pair
+or basket subject shows "single names only".
+- **Football field** (`bb-field`): one horizontal bar per anchor from bear to bull, with a tick for the mid, a
+  vertical line at M0 and a dashed line at your multiple. The blend bar sits on top. The axis can be switched
+  between multiple and implied price. Greyed bars mark `ok=false` anchors.
+- **Anchor table** (`bb-anchors`): bear / mid / bull multiple, implied price, %, n, note.
+- **History chart:** P/FFO (roll-adjusted) with the blended bear/bull drawn as horizontal bands and the static
+  p10/p90 as faint lines, using the shared chart chrome (`components/pairs/MiniChart`).
+- **Anchor A histogram:** the r-distribution from similar starts, with q20/q80 marked.
+- **Controls:** period · band · horizon · lookback · peer level / basket · rates shock mode · your multiple.
+- **Hand-off:** "Open in Charts" draws bear/bull **prices** as price lines through `chartIndicatorHandoff`.
+
+### 2.4 Universe view: Valuation Screener › Bull / Bear tab
+
+A third tab, `bullbear` (`vscr-tab-bullbear`), on the shared `ScreenerScope` (class cascade, search, manual, geo,
+basket).
+- **Columns:** Ticker · Name · P/FFO · Pctile · Bear · Mid · Bull · ↓Bear% · ↑Bull% · **Skew** · Bear$ · Bull$ ·
+  Agree · per-anchor mini cells (A/B/C/D bear–bull, toggled under Columns › Anchors) · Your M · skipped reason.
+- **Standard table behaviour:** every column sorts (null-last convention), header-popover column filters,
+  collapsible group rows by class (`useCollapsedGroups`), CSV export, PagePresets, templates with the universe pin,
+  and a workspace key `valuation-screener` (extended with the tab's settings).
+- **Row click** opens the Workbench Bull / Bear lens for that name (the existing `reit-viz:attr-handoff` pattern).
+- **Compute:** the whole universe runs on a worker, `workers/bullBear.worker.ts`, with progress shown. Data loads
+  on the main thread through the existing batch loaders (slim records). The worker receives aligned arrays plus
+  DGS10 and returns rows. No big results go in `usePersistedState`.
+
+### 2.5 Does it work? (Validate)
+
+Two tests, both walk-forward and point-in-time (estimates, peers and the cross-section as of each date):
+
+1. **Calibration (primary).** The tool's job is to produce honest ranges. Every 21 bars, for every name, the
+   engine computes the blended bear/bull from data available that day, then records whether M(t+h) landed below
+   bear, inside the band, or above bull. A q20/q80 band should give **~20 / 60 / 20**. Results are reported per
+   anchor and for the blend, overall and by sector, with independent-window counts. A blend that tends to be too
+   narrow or too wide is the main finding. If one is found, an "inflate band ×k" calibration factor could be added
+   as a follow-up, but it is not built by default.
+2. **Skew → forward return.** Feed the point-in-time Skew as one member into `runRankValidate` and report IC,
+   quintile spreads and hit rate at 3/6/12M. **Honesty note on the page:** every valuation ranking tested in this
+   app so far (P/D verdict, Re-Rate, attribution, Rank Matrix) has shown little or no out-of-sample edge. Skew is a
+   framing tool first. A weak result is a finding, not a bug.
+
+The UI lives in a "Validate" sub-panel of the Bull / Bear screener tab (`bb-validate`) and runs in a worker. It
+reuses `rankValidate.worker.ts` for test 2.
+
+## 3. Engine and files
+
+| File | What |
+|---|---|
+| `lib/bullBearMultiple.ts` (new, **pure**) | `anchorOwnForward`, `anchorPeerPremium`, `anchorGrowthFit` (Theil–Sen), `anchorRates`, `blendAnchors`, `bullBearRow`, `pointInTimeBullBear(t)`; uses `valuationContext` quantiles + `impliedMoveToMultiple` |
+| `lib/bullBearData.ts` (new) | Loads roll-adjusted aligned P/FFO for subject + peers (`loadBasisAligned(..., { rollAdjust: true })`), DGS10, peer resolution with level step-up; builds the worker payload |
+| `workers/bullBear.worker.ts` (new) | Universe rows + Validate calibration; `vite worker.format "es"` (already set) |
+| `components/valuation/BullBearLens.tsx` (new) | Workbench lens (§2.3) |
+| `components/valuation/BullBearScreenerTab.tsx` (new) | Screener tab (§2.4) + Validate panel (§2.5) |
+| `pages/ValuationWorkbench.tsx` | Add `bullbear` to `WORKBENCH_MODES`, mode button, hand-off reader |
+| `pages/ValuationScreener.tsx` | Add `bullbear` to `ValuationScreenerTabKey` / `TABS`, mount-on-first-visit pane, workspace restore accepts it |
+| `scripts/test-bull-bear.ts` (new) | Golden tests (below) |
+| Control-hints catalog | `Hinted` entries for every control + an explainer for the four anchors (control-hints plan) |
+
+**Golden tests (`scripts/test-bull-bear.ts`):**
+- Anchor A on a synthetic random walk: calibration is about 20/60/20.
+- **No lookahead:** truncating the series at t leaves `pointInTimeBullBear(t)` unchanged.
+- Roll adjustment: a synthetic FY1 series with a February step gives the same anchor A as the smooth series.
+- Theil–Sen matches a hand-computed slope; `ok=false` when R² < 0.10 or b ≤ 0.
+- Anchor D sign handling; blend ignores `ok=false`; Skew and implied prices match `impliedMoveToMultiple`.
+- Peer median excludes self; the small-group contributor guard holds.
+
+## 4. Phases
+
+| Phase | Scope | Done when |
+|---|---|---|
+| **B0** | `bullBearMultiple.ts` + `bullBearData.ts` + golden tests | `test-bull-bear.ts` green; spot-check 5 names by hand (e.g. PLD, O, EQIX, AMT, a small-cap) |
+| **B1** | Workbench Bull / Bear lens (§2.3), your-multiple prefs, Charts price-line hand-off | Probe `verify-bb1.mjs` local + prod |
+| **B2** | Screener tab + worker (§2.4), hand-off to lens, CSV / presets / templates / filters / sort / workspace | Probe `verify-bb2.mjs`; full-universe run time recorded; no main-thread stall in `/api/stalls` |
+| **B3** | Validate: calibration + Skew IC (§2.5) | Results written into §5 of this doc, prod numbers |
+| **B4** _(optional)_ | Skew as a metric for Rank Matrix / Universal; nightly alert "Skew crosses X"; Re-Rate gets a "Bull/Bear" column group linking to the tab | Only if B3 shows the ranges are calibrated |
+
+Order: B0 → B1 → B2 → B3. B1 comes before B2 because the single-name view is how the anchor maths gets checked by
+eye before scaling it to the universe.
+
+## 5. Build notes / results
+
+### B0: engine, loader, golden tests (2026-11-13, uncommitted)
+
+**Files:**
+- `client/src/lib/bullBearMultiple.ts` (pure, worker-safe; imports only `valuationContext` + `classTaxonomy`)
+- `client/src/lib/bullBearData.ts` (main-thread loader)
+- `scripts/test-bull-bear.ts` (`npx tsx scripts/test-bull-bear.ts`; all checks pass)
+- `tsc` from `reit-viz/` reports 0 errors.
+
+**Engine API:**
+- Setup: `buildContext(inputs, metas, rates, settings)`.
+- Rows: `bullBearAt(ctx, ticker, date?)` and `computeBullBearRows(ctx, date?)`.
+- Validation: `calibrate(ctx, { every })`.
+- Building blocks: `ntmEstimate`, `rollingPercentile` (Fenwick, causal), `theilSen`, `resolvePeers`,
+  `peerPremiumSeries`, the four `anchor*` functions and `blendAnchors`.
+- Point-in-time by construction. The per-bar percentile and premium are causal, and the growth fit ladder is
+  resolved per date. A test checks that a row as of D is identical when the data stops at D.
+
+**Golden tests:**
+- Rolling percentile = `percentileRank` brute force (ties, NaN gap).
+- Theil–Sen on a hand-computed fixture.
+- Random-walk calibration of anchor A: 23.9 / 53.3 / 22.8 (passes the tolerance; slightly narrow even on a
+  random walk).
+- No lookahead (all four anchors + blend).
+- Raw-roll steps don't move A.
+- NTM: a 0.05% max move at a roll where FY1 itself jumps 6%; a flat NTM multiple gives mid ≈ today; the
+  chain-linked series would drift the mid +5.8%.
+- Growth ok / not ok + ladder (skips the narrow rung and stale names).
+- Rates β sign + fixed shock.
+- Blend / Skew / prices.
+- Peer median excludes self + small-group guard.
+- `resolvePeers` step-up.
+
+**Spot check:**
+- Run against local 5001 data (ends 2026-07-24; 5210 Vite verify server; probe in the session scratchpad
+  `probe-bb0.mjs`, in-page `import()`), on PLD / O / EQIX / AMT / PSA plus every name sharing their industry
+  (92 loaded).
+- Timing: load 26 s, compute 1 s, calibration 5 s.
+
+| | P/FFO (pct) | Bear / Mid / Bull | Down / Up | Skew | Note |
+|---|---|---|---|---|---|
+| PLD | 23.6 (63) | 20.7 / 23.6 / 26.3 | −12% / +11% | 0.92 | disagree: peers 16.1× (46% premium) |
+| O | 15.0 (32) | 14.2 / 15.0 / 16.5 | −6% / +10% | 1.75 | |
+| EQIX | 25.2 (72) | 20.6 / 23.3 / 26.9 | −18% / +7% | 0.38 | |
+| AMT | 15.2 (0) | 13.0 / 15.2 / 17.8 | −15% / +17% | 1.17 | disagree: own vs peer |
+| PSA | 19.0 (41) | 17.3 / 18.8 / 20.9 | −9% / +10% | 1.10 | |
+
+**What the spot check changed:**
+- **Chain-linked → NTM.** The first run used the chain-linked multiple. PLD's 2010 multiple was rescaled from 37×
+  to 13×, and every own-history mid sat 4–9% above today.
+- **Growth fit ladder** is resolved per date (stale GB names had starved PLD's subindustry).
+
+**Findings to carry into B1/B3:**
+- **Growth anchor never qualifies on REITs:** R² 0.05–0.08 at subindustry and industry level, so it is always
+  greyed out. That is an honest result (P/FFO dispersion isn't explained by FY2/FY1 growth). B1 shows it greyed
+  with its fitted value.
+- **First calibration** (92 names, every 63 bars, 12M, q20/q80; target 20 / 60 / 20):
+
+  | Anchor | Below | Inside | Above |
+  |---|---|---|---|
+  | Own | 26.8 | 48.1 | 25.1 |
+  | Peer | 31.4 | 36.7 | 31.9 |
+  | Growth | 24.1 | 48.9 | 27.0 |
+  | Rates | 38.2 | 26.0 | 35.8 |
+  | **Blend** | **29.0** | **45.1** | **25.9** |
+
+  Every anchor is too narrow. Rates is narrowest by design: it models only the rate-driven part of the move, so
+  it's a scenario, not a distribution. Peer is next: it holds the group multiple flat, so it misses group
+  re-ratings. **Decision needed before B1 ships numbers to the page** (§6): widen rates and peer by adding their
+  residual variance, add a calibration factor, or show them as scenarios outside the blend.
+
+**Gotcha:** writing the probe's JS with Python string escapes turned `"
+"` into a real newline inside a JS
+string literal (SyntaxError twice). Use template literals or the Edit tool.
+
+## 6. Open points (defaults chosen; change if wanted)
+
+- **FY1 vs FY2 default:** FY1. FY2 is closer to "12 months out" late in the year. A future "blended NTM" P/FFO
+  (time-weighted FY1/FY2) would remove the choice, but it is out of scope.
+- **Peer level default:** subindustry with step-up. Some REIT subindustries are tiny (towers = 3 names), so
+  step-up will be common there.
+- **Band default q20/q80:** a "realistic" range. q10/q90 matches Re-Rate's extremes framing.
+- **Not in scope:** estimate flex (Street high/low), extra regressors in anchor C (leverage, size, dividend
+  payout), and group-level re-rating scenarios for anchor B. Each would be a follow-up.
+- **Narrow bands (B0 calibration, §5): open decision.** Options:
+  (a) rates and peer anchors add their residual 12-month variance, so they become distributions;
+  (b) inflate the blend's band by a calibration factor fitted walk-forward;
+  (c) keep rates and peer as labelled scenarios outside the blend, so the blend = own history (+ growth when it
+  qualifies).
+  Recommendation: (a) first, then re-measure.
+- **Re-Rate's existing ↑Rich / ↓Cheap** also cross FY rolls on the raw series. They are left unchanged here, but
+  the bias is noted. Worth a separate look.
