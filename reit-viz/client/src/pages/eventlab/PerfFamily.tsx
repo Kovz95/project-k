@@ -36,6 +36,12 @@ import { splitPairKey } from "@/lib/wallPairs";
 import { loadLegCloses, mapPool, ratioBars, type LegPoint } from "@/lib/pairLegSeries";
 import { excessVsOthersBars } from "@/lib/excessBars";
 import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
+import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
+import { Hinted } from "@/components/Hinted";
+import { monthlyScores } from "@/lib/perfGroupScores";
+import "@/lib/hints/perfGroupCalls";
+
+const PGC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 import { yieldMain } from "@/lib/yieldMain";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -1389,15 +1395,33 @@ export default function PerfFamily() {
   const setSgcExPersist = useCallback((on: boolean) => { setSgcEx(on); try { localStorage.setItem("reit-viz:sgc-ex", on ? "1" : "0"); } catch { /* blocked */ } }, []);
   const [exProgress, setExProgress] = useState<[number, number] | null>(null);
   const sgcScope = useMemo(() => tickerRows.filter((r: any) => !r.priceOnly && !r.isBasket && !r.isPair).map((r: any) => String(r.ticker)).slice(0, 200), [tickerRows]);
-  const { data: exRowData, isFetching: exComputing } = useQuery({
-    queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey],
-    enabled: viewMode === "seasonal-patterns" && sgcEx && group.source !== "global" && sgcScope.length >= 6,
+  // Scope closes + each name ÷ the equal-weight rest of scope, loaded ONCE for every view that
+  // needs group calls (Seasonal Patterns vs-scope windows, Monthly, …). Query cache only.
+  const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly");
+  const { data: scopeBars, isFetching: scopeBarsLoading } = useQuery({
+    queryKey: ["/perf-scope-bars", sgcScope.join("|")],
+    enabled: needScopeBars,
+    staleTime: 30 * 60_000,
     queryFn: async () => {
       const series = new Map<string, LegPoint[]>();
       setExProgress([0, sgcScope.length]);
       let loaded = 0;
       await mapPool(sgcScope, 6, async (sym) => { const s = await loadLegCloses(sym).catch(() => [] as LegPoint[]); if (s.length > 250) series.set(sym, s); setExProgress([++loaded, sgcScope.length]); });
-      const bars = excessVsOthersBars(series);
+      setExProgress(null);
+      return { series, ex: excessVsOthersBars(series) };
+    },
+  });
+  // Monthly group calls (docs/perf-group-calls-plan.md P1).
+  const exBarsObj = useMemo(() => (scopeBars ? Object.fromEntries(scopeBars.ex) as Record<string, BasketBar[]> : null), [scopeBars]);
+  const [pgcMonthOffset, setPgcMonthOffset] = useState<0 | 1>(0);
+  const pgcMonth = ((new Date().getMonth() + pgcMonthOffset) % 12) + 1;
+  const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth) : null), [viewMode, exBarsObj, pgcMonth]);
+  const { data: exRowData, isFetching: exRowsFetching } = useQuery({
+    queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars],
+    enabled: viewMode === "seasonal-patterns" && sgcEx && !!scopeBars,
+    queryFn: async () => {
+      const series = scopeBars!.series;
+      const bars = scopeBars!.ex;
       const seasonal: any[] = [];
       let i = 0;
       for (const [t, b] of bars) {
@@ -1420,7 +1444,6 @@ export default function PerfFamily() {
           inSeasonal.push(Object.assign(row, { name: "vs own sub-industry", isIn: true, inOf: t, inLevel: "subindustry", inGroup: g, isBasket: false }));
         }
       }
-      setExProgress(null);
       // Bars stay in the query cache (never persisted) for the panel's walk-forward check (G3).
       return { seasonal, inSeasonal, bars: Object.fromEntries(bars) as Record<string, BasketBar[]> };
     },
@@ -2056,7 +2079,7 @@ export default function PerfFamily() {
                 <SeasonalGroupCalls
                   rows={seasonalVisible as SeasonalPatternRow[]}
                   exRows={exVisible}
-                  exBusy={exComputing}
+                  exBusy={scopeBarsLoading || exRowsFetching}
                   exProgress={exProgress}
                   exEnabled={sgcEx}
                   onExEnabled={setSgcExPersist}
@@ -2094,6 +2117,27 @@ export default function PerfFamily() {
           </>
         ) : (
           <>
+          {viewMode === "monthly" && group.source !== "global" && (
+            <PerfGroupCalls
+              title={`in ${PGC_MONTHS[pgcMonth - 1]}`}
+              scores={monthlyGroupScores}
+              busy={scopeBarsLoading}
+              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              scope={sgcScope}
+              fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`}
+              scoreNote={`Score = each name's average excess return vs the equal-weight rest of the scope in ${PGC_MONTHS[pgcMonth - 1]}, over every complete prior year (≥ 5 years).`}
+              controls={
+                <div className="flex border border-border rounded">
+                  {([0, 1] as const).map((o) => (
+                    <Hinted key={o} id="pgc-month"><button onClick={() => setPgcMonthOffset(o)} data-testid={`pgc-month-${o === 0 ? "this" : "next"}`}
+                      className={`px-1.5 py-0.5 ${pgcMonthOffset === o ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{o === 0 ? "This month" : "Next month"}</button></Hinted>
+                  ))}
+                </div>
+              }
+              validateMsg={exBarsObj ? { view: "monthly", bars: exBarsObj, minYears: 5 } : null}
+              outcomeLabel="the group's mean excess return in that month of that year"
+            />
+          )}
           <ColumnFilterBar cf={cfMain} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
           {/* Windowed past 200 rows; short tables render as before. */}
           <TableWindow count={renderItems.length} threshold={200} testId="performance-table-window">{(w) => (

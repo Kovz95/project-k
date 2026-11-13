@@ -1,0 +1,56 @@
+// Golden tests for lib/perfGroupScores (docs/perf-group-calls-plan.md P1+).
+// Run: npx tsx scripts/test-perf-group-validate.ts
+import { validateMonthly, monthlyScores, monthTable, monthScore } from "../client/src/lib/perfGroupScores";
+import { excessVsOthersBars } from "../client/src/lib/excessBars";
+import type { GSMeta } from "../client/src/lib/groupScoreCalls";
+
+let failures = 0;
+const check = (c: boolean, m: string) => { if (c) console.log("  ok   " + m); else { failures++; console.log("  FAIL " + m); } };
+const SUBS = ["Storage", "Office", "Retail", "Resi", "Hotel"];
+const metas: GSMeta[] = [];
+for (const sub of SUBS) for (let i = 0; i < 6; i++) metas.push({ ticker: `${sub.slice(0, 3).toUpperCase()}${i}`, subindustry: sub });
+const scope = metas.map((m) => m.ticker);
+const days: string[] = []; const d0 = new Date(Date.UTC(2008, 0, 2));
+while (days.length < 252 * 17) { const wd = d0.getUTCDay(); if (wd && wd !== 6) days.push(d0.toISOString().slice(0, 10)); d0.setUTCDate(d0.getUTCDate() + 1); }
+const world = (seed: number, plant: boolean) => {
+  let a = seed; const u = () => { a = (a * 1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+  const nrm = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, u()))) * Math.cos(2 * Math.PI * u());
+  return new Map(metas.map((m) => {
+    let v = 100;
+    const storage = plant && m.subindustry === "Storage";
+    return [m.ticker, days.map((d) => ({ time: d, value: (v *= 1 + 0.008 * nrm() + (storage && d.slice(5, 7) === "12" ? 0.006 : 0)) }))] as [string, { time: string; value: number }[]];
+  }));
+};
+
+console.log("1. month table + score");
+{
+  const bars = Object.fromEntries(excessVsOthersBars(world(1, true)));
+  const t = monthTable(bars["STO0"]);
+  const dec = monthScore(t, 12, t.years.filter((y) => y < 2024), 5), jun = monthScore(t, 6, t.years.filter((y) => y < 2024), 5);
+  check(dec > 5 && Math.abs(jun) < 3, `planted Storage December excess ${dec.toFixed(2)}% vs June ${jun.toFixed(2)}%`);
+  const sc = monthlyScores(bars, 12, 5, 2024);
+  check(sc.size === 30 && sc.get("STO1")! > sc.get("OFF1")!, "panel scores for every name; Storage above Office in December");
+}
+
+console.log("2. walk-forward: planted December effect validates, wrong-month placebo doesn't");
+{
+  const r = validateMonthly({ bars: Object.fromEntries(excessVsOthersBars(world(2, true))), metas, scope, levels: ["subindustry"], permutations: 200 });
+  const c = r.byStatus.call, l = r.byStatus.lean;
+  console.log(`     ${r.checks} checks ${r.first}→${r.last}; calls real ${JSON.stringify(c.real)} · wrong-month ${JSON.stringify(c.p1)} · random ${JSON.stringify(c.p2)}`);
+  check(c.real.n > 0 && (c.real.t ?? 0) > 2, `real calls significant (hit ${c.real.hit?.toFixed(0)}%, mean +${c.real.mean?.toFixed(2)}%, t ${c.real.t?.toFixed(2)})`);
+  check(c.real.mean > (c.p1.mean || 0) && c.real.mean > (c.p2.mean || 0), `beats both placebos (wrong month ${c.p1.mean?.toFixed(2)}%, random group ${c.p2.mean?.toFixed(2)}%)`);
+}
+
+console.log("3. walk-forward on random walks ≈ coin flips");
+{
+  const r = validateMonthly({ bars: Object.fromEntries(excessVsOthersBars(world(3, false))), metas, scope, levels: ["subindustry"], permutations: 200 });
+  const all = [r.byStatus.call.real, r.byStatus.lean.real];
+  const n = all.reduce((a, s) => a + s.n, 0), hit = n ? all.reduce((a, s) => a + (s.n ? s.hit * s.n : 0), 0) / n : NaN;
+  console.log(`     calls ${JSON.stringify(r.byStatus.call.real)} · leans ${JSON.stringify(r.byStatus.lean.real)}`);
+  check(n === 0 || Math.abs(hit - 50) < 15, `noise: calls + leans hit ${Number.isFinite(hit) ? hit.toFixed(0) : "—"}% (n ${n})`);
+  check(r.byStatus.call.real.n <= Math.ceil(0.1 * r.checks), `false calls within the 10% FDR budget (${r.byStatus.call.real.n} in ${r.checks} checks)`);
+  check(r.byStatus.call.real.t == null || Math.abs(r.byStatus.call.real.t) < 2, "no significant 'edge' on noise");
+}
+
+console.log(failures ? `\n${failures} FAILED` : "\nall passed");
+process.exit(failures ? 1 : 0);

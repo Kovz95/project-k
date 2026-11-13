@@ -1,0 +1,43 @@
+// Performance views › Group calls hints (docs/perf-group-calls-plan.md; catalog rules in
+// docs/control-hints-plan.md). Keyed by data-testid; view-specific controls are listed here too.
+import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+
+export const HINT_PAGE: HintPageSpec = {
+  routes: ["event-lab", "performance"],
+  name: "Performance group calls",
+  prefix: "pgc",
+  files: ["client/src/components/perf/PerfGroupCalls.tsx", "client/src/pages/eventlab/PerfFamily.tsx"],
+};
+
+export const PERF_GROUP_HINTS: HintCatalog = {
+  "pgc-toggle": { does: "Show or hide the group calls for this view: which classification groups stand out against the rest of the scope." },
+  "pgc-level": {
+    does: "Which classification level the table lists (FactSet: six levels; Bloomberg BICS: four).",
+    read: "Greyed levels put every scored name into one group, so there is nothing to compare.",
+  },
+  "pgc-validate-run": {
+    does: "Walk forward through history: on each check date, score every name from earlier data only, make the calls exactly as this panel does, and score them on what the group then did vs the rest of scope.",
+    read: "Compared with two placebos (shown as column headers). |t| ≥ 2 and beating both placebos is the bar.",
+  },
+  "pgc-validate-cancel": { does: "Stop the walk-forward check." },
+  "pgc-export": { does: "Download every group row (all levels) with its mean, pool, breadth, p and q." },
+  "pgc-month": {
+    does: "Which calendar month the Monthly group calls look at: the current month or the next one.",
+    read: "Scores are each name's average excess return vs the equal-weight rest of the scope in that month, over every complete prior year.",
+  },
+};
+
+export const PERF_GROUP_EXPLAINERS: ExplainerCatalog = {
+  "pgc-explain": {
+    title: "How a group call is made on this view",
+    intro: "Every name gets one score from this view, always relative to the rest of the scope (so a market-wide move is never a call). Scores are averaged per group at each classification level and compared with the pool.",
+    rows: [
+      { label: "Test", does: "Permutation: shuffle which group each scored name belongs to (sizes kept) and see how often a random group is as far from the pool. Two-sided; Benjamini–Hochberg across every test.", reads: "Call = q ≤ 0.10. Lean = p ≤ 0.10 but not after the correction: could be chance." },
+      { label: "Breadth", does: "≥ 3 scored names, ≥ 60% of them on the call's side of the pool.", reads: "Scores are winsorised at the scope's 5th / 95th percentile so one wild name can't carry a group." },
+      { label: "Leave-one-out", does: "The call must survive dropping its most extreme name, and must hold against the rest of the scope with any one other group removed.", reads: "Stops a single strong group (which lifts the pool) from making every other group look like it underperforms." },
+    ],
+    more: "docs/perf-group-calls-plan.md",
+  },
+};
+
+registerHints(PERF_GROUP_HINTS, PERF_GROUP_EXPLAINERS, HINT_PAGE);
