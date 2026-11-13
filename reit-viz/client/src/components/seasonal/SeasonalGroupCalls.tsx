@@ -81,6 +81,8 @@ export interface SeasonalGroupCallsProps {
   /** Replace the page's pair-set legs (explicit pairs stay) — "Pairs from scope". */
   onPairsFromScope?: (legs: string[]) => void;
   pairCount?: number;
+  /** Every name in the page's pair set (pair breadth is judged against these legs). */
+  pairLegs?: string[];
   pairsBusy?: boolean;
   pairProgress?: [number, number] | null;
   /** G3: the vs-scope bars (name → bars) + the page's scan settings and view, for the walk-forward check. */
@@ -136,7 +138,7 @@ function WithinBlock({ groups, title, testId }: { groups: SGWithinGroup[]; title
   );
 }
 
-export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts, exBars, scan, view, inRows, onPairsFromScope, pairCount = 0, pairsBusy = false, pairProgress = null }: SeasonalGroupCallsProps) {
+export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts, exBars, scan, view, inRows, onPairsFromScope, pairCount = 0, pairLegs, pairsBusy = false, pairProgress = null }: SeasonalGroupCallsProps) {
   const [showIn, setShowIn] = useState(true);
   const [val, setVal] = useState<SGValidateResult | null>(null);
   const [valBusy, setValBusy] = useState<[number, number] | null>(null);
@@ -163,11 +165,11 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
   useEffect(() => {
     if (!metas.length || !scope.length) return;
     setBusy(true);
-    const job = runGroupCalls(windows, metas, scope, { levels: [...tax.keys].reverse() });
+    const job = runGroupCalls(windows, metas, scope, { levels: [...tax.keys].reverse(), pairLegs });
     let live = true;
     job.promise.then((r) => { if (live) setRes(r); }).catch(() => {}).finally(() => { if (live) setBusy(false); });
     return () => { live = false; job.cancel(); };
-  }, [windows, metas, scope, tax]);
+  }, [windows, metas, scope, tax, pairLegs]);
 
   function startValidate() {
     if (!exBars || !scan || !view) return;

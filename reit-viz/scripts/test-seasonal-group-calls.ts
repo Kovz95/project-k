@@ -176,5 +176,30 @@ console.log("10. pairs from scope + leaders inside groups");
   check(windowVotes(ws).length === 0, "within windows never vote in group calls");
 }
 
+console.log("11. pair breadth against the pair set's legs");
+{
+  // Pair set = 2 legs per group (8 legs over 4 groups of 6) — the "32 legs over 16 groups" situation.
+  const legs = SUBS.flatMap((g) => names(g).slice(0, 2));
+  const ws: SGWindowIn[] = [];
+  const st = names("Storage").slice(0, 2), others = legs.filter((t) => !st.includes(t));
+  // Both storage legs beat every other leg; balanced noise among the rest.
+  for (const a of st) for (const b of others) ws.push(W({ kind: "pair", legs: [a, b], bullish: true }));
+  for (let i = 0; i < others.length; i++) for (let j = i + 1; j < others.length; j++) ws.push(W({ kind: "pair", legs: [others[i], others[j]], bullish: (i + j) % 2 === 0 }));
+  const old = groupCalls(ws, metas, scope, LV);
+  const oldRow = old.rows.find((x) => x.stream === "rel" && x.group === "Storage" && x.level === "subindustry")!;
+  check(oldRow.status === "thin" && /2 of 6 members/.test(oldRow.thinWhy ?? ""), `without pairLegs: thin by construction (${oldRow.thinWhy})`);
+  const now = groupCalls(ws, metas, scope, { ...LV, pairLegs: legs });
+  const row = now.rows.find((x) => x.stream === "rel" && x.group === "Storage" && x.level === "subindustry")!;
+  check(row.status !== "thin" && row.members === 2 && row.direction === "out", `with pairLegs: judged on 2 of 2 legs → ${row.status} (p ${row.p.toFixed(4)}, q ${Number.isFinite(row.q) ? row.q.toFixed(3) : "—"})`);
+  check(row.status === "call" || row.status === "lean", "lopsided 2-leg group now reaches lean / call");
+  // One leg only → still thin.
+  const one = groupCalls(ws, metas, scope, { ...LV, pairLegs: [st[0], ...others] });
+  const r1 = one.rows.find((x) => x.stream === "rel" && x.group === "Storage" && x.level === "subindustry")!;
+  check(r1.status === "thin" && /1 leg in the pair set/.test(r1.thinWhy ?? ""), `1 leg in the pair set → thin (${r1.thinWhy})`);
+  // The absolute / vs-scope streams are unaffected by pairLegs.
+  const ab = groupCalls([W({ kind: "single", legs: [names("Office")[0]], bullish: false }), W({ kind: "single", legs: [names("Office")[1]], bullish: false })], metas, scope, { ...LV, pairLegs: legs });
+  check(ab.rows.every((x) => x.stream !== "abs" || /2 voting names \(< 3\)/.test(x.thinWhy ?? "") || x.status !== "call"), "absolute stream still uses scope members");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

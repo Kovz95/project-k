@@ -46,7 +46,7 @@ export const SEASONAL_GROUP_EXPLAINERS: ExplainerCatalog = {
     intro: "Every live or upcoming window on the page becomes a vote (weight = |t| capped at 4, halved). Votes are added up per group at each classification level, and a group is called only when its votes are broad and more one-sided than the whole pool in the same period.",
     rows: [
       { label: "vs rest of scope", does: "A window on name ÷ equal-weight rest of the scope. Bullish = the name tends to beat everything else then.", reads: "The cleanest 'outperform' evidence." },
-      { label: "Pair windows", does: "A ÷ B windows from the page's pair set. Bullish = A +1 and B −1.", reads: "A call must not rest on one other group: 'Office loses only to Storage' is Storage's call, not Office's." },
+      { label: "Pair windows", does: "A ÷ B windows from the page's pair set. Bullish = A +1 and B −1.", reads: "Breadth is judged against the group's names that are legs in the pair set (at least 2 of them voting, and 40% of its legs). A call must not rest on one other group: 'Office loses only to Storage' is Storage's call, not Office's." },
       { label: "Price windows", does: "Plain windows on each name. Bullish = goes up.", reads: "Often the market's own seasonality: if everything is bullish, no group stands out." },
       { label: "Call", does: "≥ 3 voting names, ≥ 40% of the group, and q ≤ 0.10 after a permutation test (shuffle which group each name belongs to) and Benjamini–Hochberg across every test.", reads: "Lean = p ≤ 0.10 but not after the multiple-testing correction: could be chance." },
     ],

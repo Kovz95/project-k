@@ -64,6 +64,10 @@ export interface SGSettings {
   seed: number;
   /** Cap on |t| in the vote weight. */
   tCap: number;
+  /** Names in the page's pair set. When given, pair-window (rel) breadth is judged against the
+   *  group's names that are actually legs — a 32-leg set spread over 16 groups has ~2 per group,
+   *  and "2 of 6 members" would make every pair row thin by construction. */
+  pairLegs?: string[];
 }
 
 export const SG_DEFAULTS: Omit<SGSettings, "levels"> = {
@@ -111,6 +115,7 @@ export interface SGGroupRow {
   wBear: number;
   nVotes: number;
   names: string[];
+  /** Group size the breadth gate used: scope members, or (pair windows with a pair set) its legs. */
   members: number;
   counters: string[];
   p: number;
@@ -222,6 +227,7 @@ export function groupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: string
   const votes = windowVotes(windows, s.tCap);
   const metaBy = new Map(metas.map((m) => [m.ticker, m]));
   const scopeSet = new Set(scope);
+  const pairLegSet = s.pairLegs && s.pairLegs.length ? new Set(s.pairLegs) : null;
   const counts: SGResult["counts"] = { live: { rel: 0, ex: 0, abs: 0 }, upcoming: { rel: 0, ex: 0, abs: 0 } };
   for (const v of votes) counts[v.section][v.stream]++;
   const rows: SGGroupRow[] = [];
@@ -273,9 +279,15 @@ export function groupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: string
           const tail = direction === "under" ? le.get(g) ?? 0 : ge.get(g) ?? 0;
           const p = direction === "flat" ? 1 : (1 + tail) / (1 + s.permutations);
           const mem = members.get(g) ?? 0;
+          // Pair windows: breadth against the group's names that are legs in the pair set
+          // (min names scales down for small groups, never below 2 — one name is not a group).
+          const legsIn = stream === "rel" && pairLegSet ? names.filter((t) => pairLegSet.has(t) && assign.get(t) === g).length : mem;
+          const needNames = stream === "rel" && pairLegSet ? Math.max(2, Math.min(s.minNames, legsIn)) : s.minNames;
+          const unit = stream === "rel" && pairLegSet ? "legs" : "members";
           const thin: string[] = [];
-          if (a.names.size < s.minNames) thin.push(`${a.names.size} voting name${a.names.size === 1 ? "" : "s"} (< ${s.minNames})`);
-          if (mem > 0 && a.names.size / mem < s.minShareOfMembers) thin.push(`${a.names.size} of ${mem} members (< ${Math.round(s.minShareOfMembers * 100)}%)`);
+          if (stream === "rel" && pairLegSet && legsIn < 2) thin.push(`${legsIn} leg${legsIn === 1 ? "" : "s"} in the pair set (< 2)`);
+          else if (a.names.size < needNames) thin.push(`${a.names.size} voting name${a.names.size === 1 ? "" : "s"} (< ${needNames})`);
+          if (legsIn > 0 && a.names.size / legsIn < s.minShareOfMembers) thin.push(`${a.names.size} of ${legsIn} ${unit} (< ${Math.round(s.minShareOfMembers * 100)}%)`);
           if (stream === "rel" && a.counters.size < s.minCounters) thin.push(`${a.counters.size} counter-part${a.counters.size === 1 ? "y" : "ies"} (< ${s.minCounters})`);
           if (stream === "rel" && members.size > 2 && direction !== "flat") {
             // Leave-one-counter-group-out: the call must not rest on one other group.
@@ -294,7 +306,7 @@ export function groupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: string
           rows.push({
             section, stream, level, group: g, share, poolShare, direction,
             wBull: a.wBull, wBear: a.wTot - a.wBull, nVotes: gv.length,
-            names: [...a.names].sort(), members: mem, counters: [...a.counters].sort(),
+            names: [...a.names].sort(), members: legsIn, counters: [...a.counters].sort(),
             p, q: NaN, status: thin.length ? "thin" : "none", thinWhy: thin.length ? thin.join("; ") : undefined,
             period: overlapPeriod(gv.map((v) => ({ start: v.start, end: v.end }))),
             basketVotes: { bull: bv.filter((v) => v.sign > 0).length, bear: bv.filter((v) => v.sign < 0).length },

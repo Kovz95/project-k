@@ -1433,6 +1433,8 @@ export default function PerfFamily() {
     () => (sgcEx && exRowData?.inSeasonal ? visibleSeasonalRows(exRowData.inSeasonal as SeasonalPatternRow[], seasonalView) : null),
     [sgcEx, exRowData, seasonalView],
   );
+  // Every name in the pair set (explicit pairs + leg combos): pair breadth is judged against these.
+  const sgcPairLegs = useMemo(() => legsOf(pairDefs, new Set(pairSet.legs)), [pairDefs, pairSet.legs]);
   const pairsFromScope = useCallback((legs: string[]) => { pairSet.clearLegs(); pairSet.addLegs(legs); }, [pairSet.clearLegs, pairSet.addLegs]);
   const sgcOpts = useMemo(() => {
     const legSet = new Set(pairSet.legs);
@@ -2063,6 +2065,7 @@ export default function PerfFamily() {
                   inRows={inVisible}
                   onPairsFromScope={pairsFromScope}
                   pairCount={pairDefs.length}
+                  pairLegs={sgcPairLegs}
                   pairsBusy={pairsComputing}
                   pairProgress={pairProgress}
                   exBars={sgcEx ? exRowData?.bars ?? null : null}
