@@ -13,43 +13,12 @@ import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { PEER_GROUP_KEYS, type PeerGroupKey } from "@/lib/classTaxonomy";
 import { parseAttributionPair } from "@/lib/attribution";
 import { BB_PERIODS, loadBullBearInput, loadBullBearInputs, loadTenYear, type BBPeriod } from "@/lib/bullBearData";
-import { ANCHOR_KEYS, ANCHOR_LABELS, DEFAULT_BB_SETTINGS, buildContext, bullBearAt, type AnchorKey, type BBRow, type BBSettings, type BBTickerInput, type RateSeries } from "@/lib/bullBearMultiple";
+import { ANCHOR_KEYS, ANCHOR_LABELS, buildContext, bullBearAt, type AnchorKey, type BBRow, type BBSettings, type BBTickerInput, type RateSeries } from "@/lib/bullBearMultiple";
 import { type TickerOption, TickerSearchSelect } from "@/components/TickerSearchSelect";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/bullBear"; // registers the bb-* hint catalog
-
-const TARGETS_KEY = "reit-viz:bullbear:targets";
-
-const BANDS = [{ k: 10, label: "10/90" }, { k: 20, label: "20/80" }, { k: 25, label: "25/75" }] as const;
-const HORIZONS = [{ k: 63, label: "3M" }, { k: 126, label: "6M" }, { k: 252, label: "12M" }] as const;
-const LOOKBACKS = [{ k: 1260, label: "5Y" }, { k: 2520, label: "10Y" }, { k: 100000, label: "Max" }] as const;
-const PEER_LABELS: Record<PeerGroupKey, string> = { subindustry: "Sub-ind.", industry: "Industry", industryGroup: "Ind. group", sector: "Sector" };
-const SHOCKS: { k: "hist" | number; label: string }[] = [{ k: "hist", label: "Hist" }, { k: 50, label: "±50bp" }, { k: 100, label: "±100bp" }];
-
-const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
-const fx = (x: number | undefined, d = 1) => (fin(x) ? x.toFixed(d) : "—");
-const fpct = (x: number | undefined, d = 1) => (fin(x) ? `${x >= 0 ? "+" : ""}${x.toFixed(d)}%` : "—");
-const fusd = (x: number | undefined) => (fin(x) ? (x >= 1000 ? x.toFixed(0) : x.toFixed(2)) : "—");
-const move = (m0: number, m: number) => (fin(m0) && fin(m) && m0 > 0 ? (m / m0 - 1) * 100 : NaN);
-/** Share of an anchor's outcome samples below `x` (0–100). */
-const quantileOf = (samples: number[] | undefined, x: number) => {
-  if (!samples?.length || !fin(x)) return NaN;
-  return (samples.filter((v) => v < x).length / samples.length) * 100;
-};
-
-function Seg<T extends string | number>({ testId, options, value, onChange }: { testId: string; options: readonly { k: T; label: string }[]; value: T; onChange: (v: T) => void }) {
-  return (
-    <div className="flex items-center gap-0.5 border border-border rounded">
-      {options.map((o) => (
-        <Hinted key={String(o.k)} id={testId}>
-          <button onClick={() => onChange(o.k)} data-testid={`${testId}-${o.k}`} data-active={value === o.k ? "true" : undefined}
-            className={`px-1.5 py-0.5 text-[10px] ${value === o.k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{o.label}</button>
-        </Hinted>
-      ))}
-    </div>
-  );
-}
+import { TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, Seg, fin, fx, fpct, fusd, move, quantileOf, settingsFrom, readUiSettings, peerPool, type BBUiSettings } from "@/components/valuation/bullBearControls";
 
 // ── Football field: one bar per anchor, bear → bull, mid tick, today + your line ──
 function FootballField({ row, target, axis, selected, onSelect }: { row: BBRow; target: number; axis: "mult" | "price"; selected: AnchorKey; onSelect: (k: AnchorKey) => void }) {
@@ -169,9 +138,11 @@ export interface BullBearLensProps {
   subject?: string;
   onSubjectChange?: (subject: string) => void;
   tickerOptions: TickerOption[];
+  /** One-shot settings (screener row hand-off); the Workbench clears it after this render. */
+  settingsRequest?: Partial<BBUiSettings> | null;
 }
 
-export function BullBearLens({ subject = "", onSubjectChange, tickerOptions }: BullBearLensProps) {
+export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, settingsRequest = null }: BullBearLensProps) {
   const { filteredTickersList } = useAppContext();
   const plain = !!subject && !parseAttributionPair(subject) && !subject.startsWith("BASKET:");
   const options = useMemo(() => tickerOptions.filter((o) => !o.ticker.startsWith("BASKET:") && !o.ticker.includes("/")), [tickerOptions]);
@@ -187,22 +158,26 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions }: B
   const [axis, setAxis] = useState<"mult" | "price">("mult");
   const [selected, setSelected] = useState<AnchorKey>("own");
   const serialize = useCallback(() => ({ period, band, horizon, lookback, peerLevel, shock, axis, selected }), [period, band, horizon, lookback, peerLevel, shock, axis, selected]);
+  const applyUi = useCallback((u: Partial<BBUiSettings>) => {
+    if (u.period) setPeriod(u.period);
+    if (u.band !== undefined) setBand(u.band);
+    if (u.horizon !== undefined) setHorizon(u.horizon);
+    if (u.lookback !== undefined) setLookback(u.lookback);
+    if (u.peerLevel) setPeerLevel(u.peerLevel);
+    if (u.shock !== undefined) setShock(u.shock);
+  }, []);
   const restore = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
-    if (BB_PERIODS.some((p) => p.key === c.period)) setPeriod(c.period);
-    if (BANDS.some((b) => b.k === c.band)) setBand(c.band);
-    if (HORIZONS.some((h) => h.k === c.horizon)) setHorizon(c.horizon);
-    if (LOOKBACKS.some((l) => l.k === c.lookback)) setLookback(c.lookback);
-    if ((PEER_GROUP_KEYS as readonly string[]).includes(c.peerLevel)) setPeerLevel(c.peerLevel);
-    if (SHOCKS.some((s) => s.k === c.shock)) setShock(c.shock);
+    applyUi(readUiSettings(c));
     if (c.axis === "mult" || c.axis === "price") setAxis(c.axis);
     if ((ANCHOR_KEYS as string[]).includes(c.selected)) setSelected(c.selected);
-  }, []);
+  }, [applyUi]);
   useWorkspaceTab("valuation-bullbear", serialize, restore);
+  // One-shot settings from the Valuation Screener's Bull / Bear tab (row → lens).
+  // Declared after the workspace restore so it wins on that visit.
+  useEffect(() => { if (settingsRequest) applyUi(settingsRequest); }, [settingsRequest, applyUi]);
 
-  const settings: BBSettings = useMemo(() => ({
-    ...DEFAULT_BB_SETTINGS, qLo: band / 100, qHi: 1 - band / 100, horizon, lookback, peerLevel, rateShock: shock,
-  }), [band, horizon, lookback, peerLevel, shock]);
+  const settings: BBSettings = useMemo(() => settingsFrom({ band, horizon, lookback, peerLevel, shock }), [band, horizon, lookback, peerLevel, shock]);
 
   // ── Your multiple, per ticker + period (server prefs, per data mode) ──
   const [targets, setTargets] = useState<Record<string, number>>({});
@@ -239,18 +214,9 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions }: B
       setRates(r);
       if (!me) { setLoadErr(`${subject} has no positive P/FFO ${period} history — names without FFO (or with negative FFO) are left out.`); setLoadMsg(""); return; }
       setInputs([me]);
-      // Peer pool: the narrowest rung at or above max(peer level, industry) with ≥ 12 names —
-      // enough for the premium and the growth cross-section (which steps up inside it).
-      const all = metasRef.current;
-      const mine = all.find((m) => m.ticker === subject);
-      const startK = Math.max(PEER_GROUP_KEYS.indexOf(peerLevel), PEER_GROUP_KEYS.indexOf("industry"));
-      let pool: string[] = [];
-      for (let k = startK; mine && k < PEER_GROUP_KEYS.length; k++) {
-        const key = PEER_GROUP_KEYS[k], cls = (mine as any)[key];
-        if (!cls) continue;
-        pool = all.filter((m) => m.ticker !== subject && (m as any)[key] === cls).map((m) => m.ticker);
-        if (pool.length >= 12) break;
-      }
+      // Peer pool (shared rule, bullBearControls.peerPool): the narrowest rung at or
+      // above max(peer level, industry) with ≥ 12 names.
+      const pool = peerPool([subject], metasRef.current, peerLevel).filter((t) => t !== subject);
       if (!pool.length) { setLoadMsg(""); return; }
       setLoadMsg(`Loading ${pool.length} peers… 0/${pool.length}`);
       const { inputs: peers } = await loadBullBearInputs(pool, period, (d, t) => { if (!cancelled) setLoadMsg(`Loading ${t} peers… ${d}/${t}`); });
@@ -326,8 +292,8 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions }: B
             <div className="text-[10px] text-muted-foreground">to mid {fpct(row.toMid)}</div>
           </div>
           <div className="border border-border rounded px-2 py-1">
-            <div className="text-[10px] text-muted-foreground">Skew (up ÷ |down|)</div>
-            <div className={`text-sm font-bold ${fin(row.skew) ? (row.skew >= 1.5 ? "text-emerald-400" : row.skew <= 0.67 ? "text-rose-400" : "") : ""}`} data-testid="bb-skew">{fx(row.skew, 2)}</div>
+            <div className="text-[10px] text-muted-foreground" title="Downside floored at 2%; all ↑ = the bear case is above today">Skew (up ÷ |down|)</div>
+            <div className={`text-sm font-bold ${fin(row.skew) ? (row.skew >= 1.5 ? "text-emerald-400" : row.skew <= 0.67 ? "text-rose-400" : "") : ""}`} data-testid="bb-skew">{!fin(row.skew) && fin(row.down) && row.down >= 0 ? "all ↑" : fx(row.skew, 2)}</div>
             <div className="text-[10px]" data-testid="bb-agree">{row.disagree ? <span className="text-amber-400">anchors disagree (mids {fx(row.spread * 100, 0)}% apart)</span> : <span className="text-muted-foreground">anchors agree ({fx(row.spread * 100, 0)}% apart)</span>}</div>
           </div>
           {fin(target) && <div className="border border-sky-400/50 rounded px-2 py-1" data-testid="bb-yours">

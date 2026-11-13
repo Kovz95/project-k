@@ -60,7 +60,7 @@ export const BULL_BEAR_EXPLAINERS: ExplainerCatalog = {
     rows: [
       { label: "Own history", does: "What the multiple did over the next 12 months from past days when it sat at a similar percentile of its own history (±10 pts, widened when there are too few).", reads: "The realistic version of Re-Rate's ↓Cheap / ↑Rich, which use the all-time p10 / p90." },
       { label: "Peer-relative", does: "Where the premium to the peer median (excluding the stock) ended up, plus how much the peer group itself re-rated, over past 12-month windows.", reads: "Wide when the stock's premium swings, or when the whole group re-rates." },
-      { label: "Growth-justified", does: "A robust fit of ln(P/FFO) on FFO FY2 ÷ FY1 growth across the peer group today, ± the usual miss.", reads: "Only used when higher growth means a higher multiple (R² ≥ 0.10, slope > 0). On REITs it rarely qualifies — growth explains little of the P/FFO spread." },
+      { label: "Growth-justified", does: "A robust fit of ln(P/FFO) on FFO FY2 ÷ FY1 growth across the peer group today, ± the usual miss.", reads: "Only used when higher growth means a higher multiple (R² ≥ 0.10, slope > 0). How well growth explains P/FFO depends on the data and the peer level: R² 0.58 across Equity REITs on prod data (2026-11-13), under 0.10 on the stale July local copy. The note shows this name's fit." },
       { label: "Rates", does: "The multiple's sensitivity to the 10Y (13-week changes), applied to a typical 12-month 10Y move up or down, plus the rest of the multiple's usual swing.", reads: "Only used when the multiple falls as rates rise." },
     ],
     finding: CALIB,

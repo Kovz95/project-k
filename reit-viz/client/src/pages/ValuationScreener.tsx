@@ -17,12 +17,14 @@ import ClassificationFilters, {
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { AttributionScreenerTab } from "@/components/valuation/AttributionScreenerTab";
 import { PremiumDiscountScreenerTab } from "@/components/valuation/PremiumDiscountScreenerTab";
+import { BullBearScreenerTab } from "@/components/valuation/BullBearScreenerTab";
 import type { ScreenerScope } from "@/components/valuation/screenerScope";
 
-export type ValuationScreenerTabKey = "attribution" | "pd";
+export type ValuationScreenerTabKey = "attribution" | "pd" | "bullbear";
 const TABS: { key: ValuationScreenerTabKey; label: string; blurb: string }[] = [
   { key: "attribution", label: "Attribution", blurb: "re-rating vs estimate revisions (own history + peers), and what happened after any attribution setup" },
   { key: "pd", label: "Premium ÷ Discount", blurb: "peer-relative premium ÷ discount adjusted for growth, with an RV verdict per name" },
+  { key: "bullbear", label: "Bull / Bear", blurb: "bear and bull P/FFO per name from four anchors, the implied prices and upside ÷ downside (Skew)" },
 ];
 
 export default function ValuationScreener({ initialTab }: { initialTab?: ValuationScreenerTabKey } = {}) {
@@ -72,7 +74,7 @@ export default function ValuationScreener({ initialTab }: { initialTab?: Valuati
   }), [tab, classFilters, search, manualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
   const restoreWs = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
-    if (s.tab === "attribution" || s.tab === "pd") setTab(s.tab);
+    if (s.tab === "attribution" || s.tab === "pd" || s.tab === "bullbear") setTab(s.tab);
     if (s.classFiltersSer) setClassFilters(deserializeClassFilters(s.classFiltersSer));
     if (typeof s.search === "string") setSearch(s.search);
     if (Array.isArray(s.manualTickers)) setManualTickers(new Set(s.manualTickers.filter((t: any) => typeof t === "string")));
@@ -123,6 +125,9 @@ export default function ValuationScreener({ initialTab }: { initialTab?: Valuati
         )}
         {mounted.has("pd") && (
           <div className={tab === "pd" ? "h-full" : "hidden"} data-testid="vscr-pane-pd"><PremiumDiscountScreenerTab scope={scope} /></div>
+        )}
+        {mounted.has("bullbear") && (
+          <div className={tab === "bullbear" ? "h-full" : "hidden"} data-testid="vscr-pane-bullbear"><BullBearScreenerTab scope={scope} /></div>
         )}
       </div>
     </div>

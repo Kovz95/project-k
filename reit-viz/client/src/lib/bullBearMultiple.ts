@@ -163,7 +163,7 @@ export interface BBRow {
   up: number;
   bearPrice: number;
   bullPrice: number;
-  /** up ÷ |down|; NaN when the bear case is not below today. */
+  /** up ÷ max(|down|, SKEW_MIN_DOWN); NaN when the bear case is not below today. */
   skew: number;
   /** Spread of the ok anchors' mids as a fraction of m0. */
   spread: number;
@@ -172,6 +172,10 @@ export interface BBRow {
   peers: string[];
   peerLevel: string;
 }
+
+/** Skew floor on the downside (percentage points): a bear case a hair under today
+ *  would otherwise send up ÷ |down| into the hundreds (B2: 107.75 on one name). */
+export const SKEW_MIN_DOWN = 2;
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -683,7 +687,7 @@ export function bullBearAt(ctx: BBContext, ticker: string, date?: string): BBRow
     up,
     bearPrice: b.bear * est,
     bullPrice: b.bull * est,
-    skew: fin(up) && fin(down) && down < 0 ? up / Math.abs(down) : NaN,
+    skew: fin(up) && fin(down) && down < 0 ? up / Math.max(-down, SKEW_MIN_DOWN) : NaN,
     spread: b.spread,
     disagree: b.disagree,
     nOk: b.nOk,

@@ -2,7 +2,7 @@
 // Run: npx tsx scripts/test-bull-bear.ts
 import {
   DEFAULT_BB_SETTINGS, rollingPercentile, theilSen, anchorOwn, anchorRates, anchorGrowth, prepareTicker,
-  peerPremiumSeries, resolvePeers, blendAnchors, buildContext, bullBearAt, calibrate, impliedMove, ntmEstimate,
+  peerPremiumSeries, resolvePeers, blendAnchors, buildContext, bullBearAt, calibrate, impliedMove, ntmEstimate, SKEW_MIN_DOWN,
   type BBTickerInput, type BBMeta, type BBSettings, type RateSeries, type Anchor,
 } from "../client/src/lib/bullBearMultiple";
 import { percentileRank } from "../client/src/lib/valuationContext";
@@ -257,7 +257,7 @@ console.log("8. blend ignores ok=false; Skew and prices follow impliedMove");
   const row = bullBearAt(buildContext([inp], [], null, S), "E")!;
   check(near(row.up, impliedMove(row.m0, row.bull)) && near(row.down, impliedMove(row.m0, row.bear)), "row up / down");
   check(near(row.bearPrice, row.bear * row.close / row.m0) && near(row.est, row.close / row.m0), "prices = multiple × (close ÷ m0)");
-  check(row.down < 0 ? near(row.skew, row.up / -row.down) : Number.isNaN(row.skew), `skew ${f(row.skew, 2)}`);
+  check(row.down < 0 ? near(row.skew, row.up / Math.max(-row.down, SKEW_MIN_DOWN)) : Number.isNaN(row.skew), `skew ${f(row.skew, 2)} (downside floored at ${SKEW_MIN_DOWN}%)`);
 }
 
 // ── 9. Peer premium: exclude self, small-group guard ─────────────────────────

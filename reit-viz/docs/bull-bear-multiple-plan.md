@@ -1,6 +1,6 @@
 # Bull / Bear P/FFO multiple (plan)
 
-_Drafted 2026-11-13. Status: **B0 + B0.1 + B1 BUILT 2026-11-13** (00dc0d7, ea16dcf, B1 commit; local-verified, not yet pushed; build notes §5). B2–B3 not started. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
+_Drafted 2026-11-13. Status: **B0 + B0.1 + B1 + B2 BUILT 2026-11-13** (00dc0d7, ea16dcf, 512bc94 prod-verified; B2 commit; build notes §5). B3 not started. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
 / R:R, `impliedMoveToMultiple`), the own-history convention (`lib/valuationContext.ts`), the attribution loader with
 the FY-roll chain-link (`lib/attribution.ts` `loadBasisAligned`), the peer taxonomy (`lib/classTaxonomy.ts`
 `PEER_GROUP_KEYS`), the macro static pipeline (`lib/macroStatic.ts` `fetchStaticSeries("DGS10")`), the Valuation
@@ -341,6 +341,57 @@ User decision: option (a).
 
 `scripts/test-hints.ts`: the bb page passes. Two failures elsewhere (`srk-w-sort-*`, `shared-preset-*`) predate
 this work.
+
+**B1 prod-verified 2026-11-13** (deploy run 43468631903): `verify-bb1.mjs PROD=1`, all 18 checks pass. PLD on prod data:
+20.5× (pctile 17), blend 15.1 / 18.2 / 21.1, Skew 0.10, anchors disagree. **The growth anchor qualifies on prod**
+(R² 0.58, 71 names in Equity REITs). The "never qualifies" finding above came from the stale July local copy;
+the explainer text is corrected. The 54% calibration was also measured on local data, so B3 must re-measure it
+on prod.
+
+### B2: Valuation Screener › Bull / Bear tab (2026-11-13)
+
+**Files:**
+- `components/valuation/BullBearScreenerTab.tsx`
+- `components/valuation/bullBearControls.tsx` (shared by lens and tab): option lists, `Seg`, formatters,
+  `BBUiSettings` + `readUiSettings` / `settingsFrom`, and `peerPool` (the shared peer-pool rule).
+- `lib/hints/bullBearScreener.ts` (prefix `bbs`; reuses the lens hints and the explainer).
+- `ValuationScreener.tsx`: tab `bullbear` (`vscr-tab-bullbear`, `vscr-pane-bullbear`).
+- `ValuationWorkbench.tsx`: hand-off reader for `reit-viz:bullbear-handoff`, which opens the lens with the row's
+  settings through the new `settingsRequest` prop.
+
+**How a run works:**
+- Scope = the shell's shared scope. Peers = `peerPool(scope, all workbook names, level)`, so peers can sit
+  outside the scope.
+- Loads go through `loadBullBearInputs` (session cache). Compute runs in `workers/bullBear.worker.ts`, with a
+  15 s silent-worker timeout, then the same engine on the main thread in chunks of 5 names.
+- Rows are slim (no samples) and persisted with `useWorkspaceState("bullbear-screener", { resultFields:
+  ["rows"] })`. Settings live in workspace key `valuation-screener-bullbear`.
+
+**The table:**
+- Columns: Ticker · Name · Sub-industry · P/FFO · Pctile · Bear · Mid · Bull · ↓Bear · ↑Bull · Skew · Bear$ ·
+  Bull$ · Agree · Used, optional per-anchor bear–bull columns, Yours · Yours %, and a lens ↗ link.
+- Every column sorts (blanks last) and has a header filter (`colfilt:bullbear-screener`).
+- Also: CSV of the visible rows, Templates (`reit-viz:bullbear-screener:presets`, with universe), and a stale
+  note when the settings differ from the last run.
+- Not built: group-by-class rows and the alert (B4).
+
+**Skew floor:** `SKEW_MIN_DOWN = 2`. Skew = up ÷ max(|down|, 2%). The first local run showed 107.75 for a name
+whose bear case was a hair under today. When the bear case is above today, the cell reads "all ↑".
+
+**Local run:** 99 in scope, 98 rows (1 skipped), 32 s. 28 names have Skew ≥ 1.5, 30 have ≤ 0.67, and 32
+disagree. ARE's spread is 273%: own history 6–9× against life-science peers near 30×.
+
+**Worker on the dev server:** it replied on the first run and stayed silent past 90 s on the second. The
+fallback produced the same table. Prod check below.
+
+**Probe:** `verify-bb2.mjs`, 15 checks. It covers:
+- the empty state, then a run → rows;
+- Skew desc with blanks last, then asc, then ticker A→Z;
+- the anchor columns (+4), CSV enabled, the stale note on and off;
+- row → lens on the same ticker with the 25/75 band, and lens blend = row blend;
+- no page errors.
+
+The worker-path check is strict on prod only.
 
 **Gotcha:** writing the probe's JS with Python string escapes turned `"
 "` into a real newline inside a JS

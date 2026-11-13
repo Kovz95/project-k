@@ -39,6 +39,8 @@ import {
 } from "@/components/valuation/AttributionLens";
 import { PremiumDiscountLens, PdTrackRecordPanel, type PdTrackRecord } from "@/components/valuation/PremiumDiscountLens";
 import { BullBearLens } from "@/components/valuation/BullBearLens";
+import { BB_HANDOFF_KEY } from "@/components/valuation/BullBearScreenerTab";
+import { readUiSettings, type BBUiSettings } from "@/components/valuation/bullBearControls";
 
 /** P/D valuation metrics that match an Attribution basis (first available wins). */
 const basisMultipleMetrics = (fam: string, period: string): string[] =>
@@ -278,6 +280,24 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
       setModeRaw("single");
     } catch { /* malformed */ }
   }, [initialLens]); // re-read on every alias entrance (no remount between the Workbench's routes)
+
+  // Hand-off from the Valuation Screener's Bull / Bear tab ("lens ↗"): open that
+  // name in the Bull / Bear lens with the screener's settings (one-shot request).
+  const [bbRequest, setBbRequest] = useState<Partial<BBUiSettings> | null>(null);
+  useEffect(() => { if (bbRequest) setBbRequest(null); }, [bbRequest]);
+  useEffect(() => {
+    let raw: string | null = null;
+    try { raw = sessionStorage.getItem(BB_HANDOFF_KEY); sessionStorage.removeItem(BB_HANDOFF_KEY); } catch { /* blocked */ }
+    if (!raw) return;
+    try {
+      const h = JSON.parse(raw);
+      if (typeof h?.ticker !== "string" || !h.ticker) return;
+      handoffRef.current = true;
+      setActiveTicker(h.ticker);
+      setModeRaw("bullbear");
+      setBbRequest(readUiSettings(h));
+    } catch { /* malformed */ }
+  }, [initialLens]);
 
   useEffect(() => {
     if (!showEarnings || !activeTicker) {
@@ -814,7 +834,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             handoffSeq={pdEntrances}
           />
         ) : mode === "bullbear" ? (
-          <BullBearLens subject={activeTicker} onSubjectChange={setActiveTicker} tickerOptions={tickerOptions} />
+          <BullBearLens subject={activeTicker} onSubjectChange={setActiveTicker} tickerOptions={tickerOptions} settingsRequest={bbRequest} />
         ) : mode === "compare" ? (
           <AttributionCompare
             tickerOptions={tickerOptions}
