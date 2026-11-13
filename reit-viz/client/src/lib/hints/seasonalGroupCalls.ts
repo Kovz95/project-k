@@ -1,0 +1,45 @@
+// Seasonal Patterns › Group calls hints (docs/seasonal-group-calls-plan.md G1; catalog rules in
+// docs/control-hints-plan.md). Keyed by data-testid (templated buttons by their base id).
+import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+
+export const HINT_PAGE: HintPageSpec = {
+  routes: ["event-lab", "performance"],
+  name: "Seasonal group calls",
+  prefix: "sgc",
+  files: ["client/src/components/seasonal/SeasonalGroupCalls.tsx"],
+};
+
+export const SEASONAL_GROUP_HINTS: HintCatalog = {
+  "sgc-toggle": { does: "Show or hide the group calls: which classification groups the live and upcoming seasonal windows favour." },
+  "sgc-lookahead": {
+    does: "How far ahead 'upcoming' reaches: windows starting within 7, 14 or 30 days.",
+    read: "Live windows are always included. A longer look-ahead adds more votes but blurs the period.",
+  },
+  "sgc-ex": {
+    does: "Also scan every name ÷ the equal-weight rest of the scope, so a bullish window means 'beats everything else' rather than 'goes up'.",
+    read: "This is the main source of relative calls. Plain price windows often all point the same way (in mid-November all 45 live / upcoming windows on prod were bullish), and then no group can stand out. Takes ~half a minute the first time (one close series per name), then it is cached.",
+  },
+  "sgc-level": {
+    does: "Which classification level the table below lists (FactSet: six levels; Bloomberg BICS: four).",
+    read: "Greyed levels put every name in scope into one group, so there is nothing to compare.",
+  },
+  "sgc-section": { does: "Table rows for windows live now, or for windows starting within the look-ahead." },
+  "sgc-export": { does: "Download every group row (all levels, sections and window types) with its votes, p and q." },
+};
+
+export const SEASONAL_GROUP_EXPLAINERS: ExplainerCatalog = {
+  "sgc-explain": {
+    title: "How a group call is made",
+    intro: "Every live or upcoming window on the page becomes a vote (weight = |t| capped at 4, halved). Votes are added up per group at each classification level, and a group is called only when its votes are broad and more one-sided than the whole pool in the same period.",
+    rows: [
+      { label: "vs rest of scope", does: "A window on name ÷ equal-weight rest of the scope. Bullish = the name tends to beat everything else then.", reads: "The cleanest 'outperform' evidence." },
+      { label: "Pair windows", does: "A ÷ B windows from the page's pair set. Bullish = A +1 and B −1.", reads: "A call must not rest on one other group: 'Office loses only to Storage' is Storage's call, not Office's." },
+      { label: "Price windows", does: "Plain windows on each name. Bullish = goes up.", reads: "Often the market's own seasonality: if everything is bullish, no group stands out." },
+      { label: "Call", does: "≥ 3 voting names, ≥ 40% of the group, and q ≤ 0.10 after a permutation test (shuffle which group each name belongs to) and Benjamini–Hochberg across every test.", reads: "Lean = p ≤ 0.10 but not after the multiple-testing correction: could be chance." },
+    ],
+    finding: "Not yet validated (phase G3). Prod hand-check 2026-11-13: all 45 live / upcoming price windows were bullish, so price windows alone made no calls; relative windows are needed.",
+    more: "docs/seasonal-group-calls-plan.md",
+  },
+};
+
+registerHints(SEASONAL_GROUP_HINTS, SEASONAL_GROUP_EXPLAINERS, HINT_PAGE);

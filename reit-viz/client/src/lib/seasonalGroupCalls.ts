@@ -5,6 +5,7 @@
 // to Dec 15", "Office tends to lag over the next two weeks".
 //
 //   votes    a single name's window = an ABSOLUTE vote for that name (+1 bull / −1 bear);
+//            a name ÷ equal-weight-rest-of-scope window (lib/excessBars) = an EXCESS vote;
 //            a pair A/B window = a RELATIVE vote: A +1 and B −1 (bull), reversed (bear);
 //            an auto-basket window = an absolute vote for its group (shown, not tested).
 //            Weight = min(|t|, 4) / 2.
@@ -22,15 +23,16 @@
 // The page builds the inputs (lib/seasonalGroupInputs.ts) from the same visible rows its
 // tables use.
 
-export type SGStream = "rel" | "abs";
+/** rel = pair windows (A vs B); ex = a name vs the equal-weight rest of the scope; abs = plain price windows. */
+export type SGStream = "rel" | "ex" | "abs";
 export type SGSection = "live" | "upcoming";
 
 /** One relevant window, already placed in time by the caller. */
 export interface SGWindowIn {
   /** Row subject ("EXR", "EXR/O", basket display name). */
   subject: string;
-  kind: "single" | "pair" | "basket";
-  /** single: [name]; pair: [numerator, denominator]; basket: []. */
+  kind: "single" | "pair" | "basket" | "excess";
+  /** single / excess: [name]; pair: [numerator, denominator]; basket: []. */
   legs: string[];
   /** basket only: the classification group it stands for. */
   basketGroup?: { level: string; value: string } | null;
@@ -144,6 +146,7 @@ export function windowVotes(windows: SGWindowIn[], tCap = SG_DEFAULTS.tCap): SGV
     const s: 1 | -1 = w.bullish ? 1 : -1;
     const base = { section, weight, start: w.daysUntilStart, end: w.daysUntilEnd, subject: w.subject, label: w.label, against: !!w.against };
     if (w.kind === "single" && w.legs[0]) out.push({ ...base, name: w.legs[0], stream: "abs", sign: s });
+    else if (w.kind === "excess" && w.legs[0]) out.push({ ...base, name: w.legs[0], stream: "ex", sign: s });
     else if (w.kind === "pair" && w.legs.length === 2 && w.legs[0] !== w.legs[1]) {
       out.push({ ...base, name: w.legs[0], counter: w.legs[1], stream: "rel", sign: s });
       out.push({ ...base, name: w.legs[1], counter: w.legs[0], stream: "rel", sign: (-s) as 1 | -1 });
@@ -219,7 +222,7 @@ export function groupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: string
   const votes = windowVotes(windows, s.tCap);
   const metaBy = new Map(metas.map((m) => [m.ticker, m]));
   const scopeSet = new Set(scope);
-  const counts: SGResult["counts"] = { live: { rel: 0, abs: 0 }, upcoming: { rel: 0, abs: 0 } };
+  const counts: SGResult["counts"] = { live: { rel: 0, ex: 0, abs: 0 }, upcoming: { rel: 0, ex: 0, abs: 0 } };
   for (const v of votes) counts[v.section][v.stream]++;
   const rows: SGGroupRow[] = [];
   const levels: SGLevelInfo[] = [];
@@ -238,7 +241,7 @@ export function groupCalls(windows: SGWindowIn[], metas: SGMeta[], scope: string
     const groupsArr = names.map((n) => assign.get(n)!);
 
     for (const section of ["live", "upcoming"] as SGSection[]) {
-      for (const stream of ["rel", "abs"] as SGStream[]) {
+      for (const stream of ["ex", "rel", "abs"] as SGStream[]) {
         const vs = votes.filter((v) => v.section === section && v.stream === stream && v.name && assign.has(v.name));
         const basket = votes.filter((v) => v.section === section && v.stream === "abs" && v.group?.level === level);
         if (!vs.length) continue;

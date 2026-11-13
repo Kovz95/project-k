@@ -1,6 +1,7 @@
 // Golden tests for lib/seasonalGroupCalls (docs/seasonal-group-calls-plan.md, phase G0).
 // Run: npx tsx scripts/test-seasonal-group-calls.ts
 import { windowVotes, groupCalls, bhAdjust, overlapPeriod, type SGWindowIn, type SGMeta } from "../client/src/lib/seasonalGroupCalls";
+import { excessVsOthersBars } from "../client/src/lib/excessBars";
 
 let failures = 0;
 const check = (c: boolean, m: string) => { if (c) console.log("  ok   " + m); else { failures++; console.log("  FAIL " + m); } };

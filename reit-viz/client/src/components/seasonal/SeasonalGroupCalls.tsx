@@ -1,0 +1,220 @@
+// Seasonal Patterns › "Group calls" panel (docs/seasonal-group-calls-plan.md G1/G2): the page's live
+// and upcoming windows rolled up by classification level into "these groups tend to outperform /
+// underperform over this period" — only where the pattern is broad and more one-sided than the
+// whole pool in the same period. Engine: lib/seasonalGroupCalls (worker, main-thread fallback).
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, Download, Loader2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { getTickers } from "@/lib/dataService";
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
+import type { SeasonalPatternRow } from "@/lib/seasonalWindows";
+import { buildGroupWindows, type GroupWindowOpts } from "@/lib/seasonalGroupInputs";
+import type { SGGroupRow, SGResult, SGSection, SGStream } from "@/lib/seasonalGroupCalls";
+import { runGroupCalls } from "@/lib/seasonalGroupRun";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { downloadCsv } from "@/components/valuation/AttributionLens";
+import "@/lib/hints/seasonalGroupCalls";
+
+const STREAM_LABEL: Record<SGStream, string> = { ex: "vs rest of scope", rel: "pair windows", abs: "price windows" };
+const STREAM_TITLE: Record<SGStream, string> = {
+  ex: "Windows on each name ÷ the equal-weight rest of the scope: bullish = beats everything else",
+  rel: "Pair windows (A ÷ B): bullish = A beats B",
+  abs: "Plain price windows: bullish = goes up (often just the market's own seasonality)",
+};
+const LOOKAHEADS = [7, 14, 30];
+const fmtDay = (days: number) => {
+  const d = new Date(); d.setDate(d.getDate() + days);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+};
+const periodText = (p: SGGroupRow["period"]) => (p ? `${p.start <= 0 ? "now" : fmtDay(p.start)} → ${fmtDay(p.end)}${p.n > 1 ? ` (${p.depth} of ${p.n} windows overlap)` : ""}` : "—");
+const pct = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "—");
+
+function Card({ r, levelLabel, open, onToggle }: { r: SGGroupRow; levelLabel: string; open: boolean; onToggle: () => void }) {
+  const out = r.direction === "out";
+  const lean = r.status === "lean";
+  return (
+    <div className={`border rounded px-2 py-1.5 text-[10px] cursor-pointer ${lean ? "border-border opacity-70" : out ? "border-emerald-500/50 bg-emerald-500/[0.06]" : "border-rose-500/50 bg-rose-500/[0.06]"}`}
+      onClick={onToggle} data-testid={`sgc-card-${r.section}-${r.direction}-${r.group.replace(/[^A-Za-z0-9]+/g, "_")}`}>
+      <div className="flex items-baseline gap-1.5 flex-wrap">
+        <span className={`font-semibold text-[11px] ${out ? "text-emerald-300" : "text-rose-300"}`}>{r.group}</span>
+        <span className="text-muted-foreground">({levelLabel})</span>
+        <span className="font-semibold">{out ? "outperform" : "underperform"}</span>
+        <span className="text-muted-foreground">· {periodText(r.period)}</span>
+        {lean && <span className="text-amber-400">lean — could be chance</span>}
+      </div>
+      <div className="text-muted-foreground mt-0.5" title={STREAM_TITLE[r.stream]}>
+        {pct(r.share)} of {STREAM_LABEL[r.stream]} favour it (pool {pct(r.poolShare)}) · {r.names.length} of {r.members} names
+        {r.stream === "rel" ? ` · vs ${r.counters.length} different names` : ""} · q {Number.isFinite(r.q) ? r.q.toFixed(3) : "—"}
+        {r.basketVotes.bull + r.basketVotes.bear > 0 && ` · group basket: ${r.basketVotes.bull} bull / ${r.basketVotes.bear} bear`}
+      </div>
+      {open && (
+        <div className="mt-1 border-t border-border/50 pt-1 space-y-0.5" data-testid="sgc-card-detail">
+          {r.votes.slice(0, 40).map((v, i) => (
+            <div key={i} className={v.against ? "text-yellow-300/80" : ""}>
+              <span className={v.sign > 0 ? "text-emerald-300" : "text-rose-300"}>{v.sign > 0 ? "▲" : "▼"}</span> {v.name}{v.counter ? ` vs ${v.counter}` : ""} · {v.subject} · {v.label} · w {v.weight.toFixed(2)}{v.against ? " · live, moving against" : ""}
+            </div>
+          ))}
+          {r.votes.length > 40 && <div className="text-muted-foreground">… {r.votes.length - 40} more</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface SeasonalGroupCallsProps {
+  /** The rows the tables show (singles, pairs, baskets) — already through the page's window filters. */
+  rows: SeasonalPatternRow[];
+  /** Name ÷ rest-of-scope rows (isEx / exOf), through the same filters; null while off. */
+  exRows: SeasonalPatternRow[] | null;
+  exBusy: boolean;
+  exProgress?: [number, number] | null;
+  exEnabled: boolean;
+  onExEnabled: (on: boolean) => void;
+  /** The names the page is looking at (group sizes + permutation universe). */
+  scope: string[];
+  opts: GroupWindowOpts;
+}
+
+export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled, onExEnabled, scope, opts }: SeasonalGroupCallsProps) {
+  const tax = getClassTaxonomy();
+  const [open, setOpen] = useState(true);
+  const [lookahead, setLookahead] = useState(14);
+  const [level, setLevel] = useState<string>("");
+  const [section, setSection] = useState<SGSection>("live");
+  const [openCard, setOpenCard] = useState<string | null>(null);
+  const { data: tickers } = useQuery({ queryKey: ["sgc-tickers"], queryFn: getTickers, staleTime: 10 * 60_000 });
+  const metas = useMemo(() => (tickers ?? []).map((t: any) => ({ ticker: t.ticker, ...Object.fromEntries(tax.keys.map((k) => [k, t[k]])) })), [tickers, tax]);
+
+  const windows = useMemo(() => {
+    // Midnight: the relevance helper rounds day differences from `today`, and a mid-afternoon
+    // "now" turned tomorrow's end into "0 days" (shown as today).
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    return [...buildGroupWindows(rows, today, lookahead, opts), ...(exEnabled && exRows ? buildGroupWindows(exRows, today, lookahead, opts) : [])];
+  }, [rows, exRows, exEnabled, lookahead, opts]);
+
+  const [res, setRes] = useState<SGResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!metas.length || !scope.length) return;
+    setBusy(true);
+    const job = runGroupCalls(windows, metas, scope, { levels: [...tax.keys].reverse() });
+    let live = true;
+    job.promise.then((r) => { if (live) setRes(r); }).catch(() => {}).finally(() => { if (live) setBusy(false); });
+    return () => { live = false; job.cancel(); };
+  }, [windows, metas, scope, tax]);
+
+  const contrastLevels = res?.levels.filter((l) => l.contrast).map((l) => l.level) ?? [];
+  const lv = level && contrastLevels.includes(level) ? level : contrastLevels[0] ?? "";
+  const cards = (sec: SGSection, dir: "out" | "under") => {
+    if (!res) return [];
+    const calls = res.rows.filter((r) => r.section === sec && r.direction === dir && r.status === "call");
+    const pick = calls.length ? calls : res.rows.filter((r) => r.section === sec && r.direction === dir && r.status === "lean");
+    // One card per group (best level / stream first — rows are pre-sorted).
+    const seen = new Set<string>();
+    return pick.filter((r) => { const k = r.group; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3);
+  };
+  const table = useMemo(() => (res ? res.rows.filter((r) => r.level === lv && r.section === section) : []), [res, lv, section]);
+  const pool = (sec: SGSection) => {
+    if (!res) return "";
+    const c = res.counts[sec];
+    const n = c.ex + c.rel + c.abs;
+    return n ? `${c.ex} vs-scope · ${c.rel} pair · ${c.abs} price votes` : "no windows";
+  };
+  const exportCsv = () => {
+    if (!res) return;
+    const head = "section,level,group,stream,direction,status,share,pool_share,bull_weight,bear_weight,votes,voting_names,members,counterparties,period_start_days,period_end_days,p,q,thin_why";
+    const lines = res.rows.map((r) => [r.section, r.level, `"${r.group}"`, r.stream, r.direction, r.status, r.share.toFixed(3), r.poolShare.toFixed(3), r.wBull.toFixed(2), r.wBear.toFixed(2), r.nVotes, r.names.length, r.members, r.counters.length, r.period?.start ?? "", r.period?.end ?? "", r.p.toFixed(4), Number.isFinite(r.q) ? r.q.toFixed(4) : "", `"${r.thinWhy ?? ""}"`].join(","));
+    downloadCsv([`# seasonal group calls · lookahead ${lookahead}d · ${tax.isBics ? "BICS" : "FactSet"} levels`, head, ...lines].join("\n"), "seasonal_group_calls.csv");
+  };
+
+  const Section = ({ sec, title }: { sec: SGSection; title: string }) => {
+    const outs = cards(sec, "out"), unders = cards(sec, "under");
+    const label = (r: SGGroupRow) => tax.label(r.level);
+    return (
+      <div className="flex-1 min-w-[320px]" data-testid={`sgc-section-${sec}`}>
+        <div className="text-[11px] font-semibold mb-1">{title} <span className="font-normal text-muted-foreground">· {pool(sec)}</span></div>
+        {!outs.length && !unders.length ? (
+          <div className="text-[10px] text-muted-foreground" data-testid={`sgc-none-${sec}`}>
+            No group stands out{res && res.counts[sec].abs > 0 && res.counts[sec].ex + res.counts[sec].rel === 0 ? " — price windows alone mostly move together (the market's own seasonality); turn on vs-scope windows for relative calls" : ""}.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="space-y-1.5">{outs.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} />; })}</div>
+            <div className="space-y-1.5">{unders.map((r) => { const k = `${sec}|${r.level}|${r.group}|${r.stream}`; return <Card key={k} r={r} levelLabel={label(r)} open={openCard === k} onToggle={() => setOpenCard(openCard === k ? null : k)} />; })}</div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="border border-border rounded mb-2 bg-card/30" data-testid="sgc-panel">
+      <div className="flex items-center gap-2 px-2 py-1 flex-wrap text-[10px]">
+        <Hinted id="sgc-toggle"><button onClick={() => setOpen((v) => !v)} className="font-semibold text-[11px] inline-flex items-center gap-1" data-testid="sgc-toggle">{open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}Group calls</button></Hinted>
+        <HintExplainer id="sgc-explain" />
+        <span className="text-muted-foreground" data-testid="sgc-mode">{tax.isBics ? "BICS" : "FactSet"} levels: {tax.keys.map((k) => tax.label(k)).join(" › ")}</span>
+        <span className="text-muted-foreground">Look ahead:</span>
+        <div className="flex border border-border rounded">
+          {LOOKAHEADS.map((d) => <Hinted key={d} id="sgc-lookahead"><button onClick={() => setLookahead(d)} data-testid={`sgc-lookahead-${d}`} className={`px-1.5 py-0.5 ${lookahead === d ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{d}d</button></Hinted>)}
+        </div>
+        <Hinted id="sgc-ex"><button onClick={() => onExEnabled(!exEnabled)} data-testid="sgc-ex"
+          className={`px-1.5 py-0.5 border rounded ${exEnabled ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>vs-scope windows {exEnabled ? "on" : "off"}</button></Hinted>
+        {(busy || exBusy) && <span className="inline-flex items-center gap-1 text-muted-foreground" data-testid="sgc-busy"><Loader2 className="w-3 h-3 animate-spin" />{exBusy ? `Scanning names vs the rest of scope${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…` : "Testing groups…"}</span>}
+        <div className="flex-1" />
+        <Hinted id="sgc-export"><button onClick={exportCsv} disabled={!res} data-testid="sgc-export" className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-border rounded hover:bg-muted disabled:opacity-40"><Download className="w-3 h-3" />CSV</button></Hinted>
+      </div>
+      {open && res && (
+        <div className="px-2 pb-2">
+          <div className="flex gap-4 flex-wrap">
+            <Section sec="live" title="Live now" />
+            <Section sec="upcoming" title={`Starting in the next ${lookahead} days`} />
+          </div>
+          <div className="mt-2 flex items-center gap-2 text-[10px] flex-wrap">
+            <span className="font-semibold text-[11px]">Every group at</span>
+            <div className="flex border border-border rounded">
+              {res.levels.map((l) => (
+                <Hinted key={l.level} id="sgc-level"><button disabled={!l.contrast} onClick={() => setLevel(l.level)} data-testid={`sgc-level-${l.level}`}
+                  title={l.contrast ? `${l.groups} groups` : "Every name in scope is in one group at this level — no contrast"}
+                  className={`px-1.5 py-0.5 ${lv === l.level ? "bg-primary text-primary-foreground" : l.contrast ? "hover:bg-muted" : "text-muted-foreground/40"}`}>{tax.label(l.level)}</button></Hinted>
+              ))}
+            </div>
+            <div className="flex border border-border rounded">
+              {(["live", "upcoming"] as SGSection[]).map((s) => <Hinted key={s} id="sgc-section"><button onClick={() => setSection(s)} data-testid={`sgc-section-${s}-btn`} className={`px-1.5 py-0.5 ${section === s ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{s === "live" ? "Live" : "Upcoming"}</button></Hinted>)}
+            </div>
+            <span className="text-muted-foreground">{res.tests} tests run · calls need ≥ 3 voting names, ≥ 40% of the group and q ≤ 0.10 (FDR); relative calls must not rest on one other group</span>
+          </div>
+          <div className="overflow-x-auto mt-1">
+            <table className="text-[10px] w-full" data-testid="sgc-table">
+              <thead><tr className="text-muted-foreground text-left">
+                <th className="px-1.5">Group</th><th className="px-1.5">Windows</th><th className="px-1.5">Direction</th><th className="px-1.5">Status</th>
+                <th className="px-1.5 text-right">Favour</th><th className="px-1.5 text-right">Pool</th><th className="px-1.5 text-right">Names</th><th className="px-1.5 text-right">Counter</th>
+                <th className="px-1.5">Period</th><th className="px-1.5 text-right">p</th><th className="px-1.5 text-right">q</th><th className="px-1.5">Note</th>
+              </tr></thead>
+              <tbody>
+                {table.map((r, i) => (
+                  <tr key={i} className={`border-t border-border/40 ${r.status === "thin" || r.status === "none" ? "text-muted-foreground" : ""}`} data-testid={`sgc-row-${r.stream}-${r.group.replace(/[^A-Za-z0-9]+/g, "_")}`}>
+                    <td className="px-1.5 font-semibold">{r.group}</td>
+                    <td className="px-1.5" title={STREAM_TITLE[r.stream]}>{STREAM_LABEL[r.stream]}</td>
+                    <td className={`px-1.5 ${r.direction === "out" ? "text-emerald-300" : r.direction === "under" ? "text-rose-300" : ""}`}>{r.direction === "out" ? "outperform" : r.direction === "under" ? "underperform" : "flat"}</td>
+                    <td className={`px-1.5 ${r.status === "call" ? "font-semibold" : ""}`}>{r.status}</td>
+                    <td className="px-1.5 text-right">{pct(r.share)}</td>
+                    <td className="px-1.5 text-right">{pct(r.poolShare)}</td>
+                    <td className="px-1.5 text-right">{r.names.length}/{r.members}</td>
+                    <td className="px-1.5 text-right">{r.stream === "rel" ? r.counters.length : "—"}</td>
+                    <td className="px-1.5 whitespace-nowrap">{periodText(r.period)}</td>
+                    <td className="px-1.5 text-right">{r.p.toFixed(3)}</td>
+                    <td className="px-1.5 text-right">{Number.isFinite(r.q) ? r.q.toFixed(3) : "—"}</td>
+                    <td className="px-1.5">{r.thinWhy ?? ""}</td>
+                  </tr>
+                ))}
+                {!table.length && <tr><td className="px-1.5 text-muted-foreground" colSpan={12}>No windows for this level / section.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="text-[10px] text-muted-foreground mt-1" data-testid="sgc-honesty">Not yet validated: whether past group calls came true is phase G3 (docs/seasonal-group-calls-plan.md). Read calls as "where the seasonal evidence clusters", not a forecast.</div>
+        </div>
+      )}
+      {open && !res && <div className="px-2 pb-2 text-[10px] text-muted-foreground">Preparing…</div>}
+    </div>
+  );
+}

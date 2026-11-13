@@ -34,6 +34,8 @@ import { usePairSet } from "@/lib/usePairSet";
 import { legsOf } from "@/lib/pairSet";
 import { splitPairKey } from "@/lib/wallPairs";
 import { loadLegCloses, mapPool, ratioBars, type LegPoint } from "@/lib/pairLegSeries";
+import { excessVsOthersBars } from "@/lib/excessBars";
+import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
 import { yieldMain } from "@/lib/yieldMain";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -1380,6 +1382,50 @@ export default function PerfFamily() {
     () => (viewMode === "seasonal-patterns" ? visibleSeasonalRows(displayRows as SeasonalPatternRow[], seasonalView) : []),
     [viewMode, displayRows, seasonalView],
   );
+  // Group calls (docs/seasonal-group-calls-plan.md G1/G2): every scope name ÷ the equal-weight
+  // rest of the scope, scanned like a pair — a bullish window = "beats everything else then".
+  // Only feeds the Group calls panel (these rows never join the tables).
+  const [sgcEx, setSgcEx] = useState<boolean>(() => { try { return localStorage.getItem("reit-viz:sgc-ex") !== "0"; } catch { return true; } });
+  const setSgcExPersist = useCallback((on: boolean) => { setSgcEx(on); try { localStorage.setItem("reit-viz:sgc-ex", on ? "1" : "0"); } catch { /* blocked */ } }, []);
+  const [exProgress, setExProgress] = useState<[number, number] | null>(null);
+  const sgcScope = useMemo(() => tickerRows.filter((r: any) => !r.priceOnly && !r.isBasket && !r.isPair).map((r: any) => String(r.ticker)).slice(0, 200), [tickerRows]);
+  const { data: exRowData, isFetching: exComputing } = useQuery({
+    queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey],
+    enabled: viewMode === "seasonal-patterns" && sgcEx && group.source !== "global" && sgcScope.length >= 6,
+    queryFn: async () => {
+      const series = new Map<string, LegPoint[]>();
+      setExProgress([0, sgcScope.length]);
+      let loaded = 0;
+      await mapPool(sgcScope, 6, async (sym) => { const s = await loadLegCloses(sym).catch(() => [] as LegPoint[]); if (s.length > 250) series.set(sym, s); setExProgress([++loaded, sgcScope.length]); });
+      const bars = excessVsOthersBars(series);
+      const seasonal: any[] = [];
+      let i = 0;
+      for (const [t, b] of bars) {
+        if (++i % 10 === 0) await yieldMain();
+        const row: any = basketSeasonalRow({ id: `EX:${t}`, name: `${t} ÷ scope`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan);
+        seasonal.push(Object.assign(row, { name: "vs rest of scope", isEx: true, exOf: t, isBasket: false }));
+      }
+      setExProgress(null);
+      return { seasonal };
+    },
+  });
+  const exVisible = useMemo(
+    () => (sgcEx && exRowData ? visibleSeasonalRows(exRowData.seasonal as SeasonalPatternRow[], seasonalView) : null),
+    [sgcEx, exRowData, seasonalView],
+  );
+  const sgcOpts = useMemo(() => {
+    const legSet = new Set(pairSet.legs);
+    return {
+      legsOf: (t: string) => splitPairKey(t, legSet) as [string, string] | null,
+      // Auto baskets stand for one classification group: id "auto:<level>:<value>".
+      basketGroupOf: (name: string) => {
+        const id = basketIdByName.get(name);
+        const m = id ? /^auto:([A-Za-z]+):([^:]+)$/.exec(id) : null;
+        return m ? { level: m[1], value: m[2] } : null;
+      },
+    };
+  }, [pairSet.legs, basketIdByName]);
+
   // Seasonal Rank › Windows: the same visible windows (scan settings, window
   // filters, min |t|, rank-by, Show N) for the scope's names — workbook rows from
   // the scan, price-only scope names scanned on their own.
@@ -1983,6 +2029,18 @@ export default function PerfFamily() {
             {/* Sections: Scan settings → Upcoming → Top Bullish → Top Bearish.
                 All read seasonalVisible (ticker + window filters, rank, Show N). */}
             <div data-testid="seasonal-patterns-view">
+              {group.source !== "global" && (
+                <SeasonalGroupCalls
+                  rows={seasonalVisible as SeasonalPatternRow[]}
+                  exRows={exVisible}
+                  exBusy={exComputing}
+                  exProgress={exProgress}
+                  exEnabled={sgcEx}
+                  onExEnabled={setSgcExPersist}
+                  scope={sgcScope}
+                  opts={sgcOpts}
+                />
+              )}
               <ScanSettingsSection
                 s={seasonal}
                 set={patchSeasonal}

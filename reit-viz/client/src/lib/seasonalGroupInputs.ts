@@ -15,6 +15,8 @@ export interface GroupWindowOpts {
 /** Live and upcoming windows (within `lookaheadDays`) of the visible rows, placed in time. */
 export function buildGroupWindows(rows: SeasonalPatternRow[], today: Date, lookaheadDays: number, opts: GroupWindowOpts = {}): SGWindowIn[] {
   const out: SGWindowIn[] = [];
+  // "vs scope" rows (isEx) carry the name they stand for in `exOf` (their ticker is "EXR ÷ scope").
+  const exOf = new Map(rows.filter((r: any) => r.isEx && r.exOf).map((r: any) => [r.ticker as string, r.exOf as string]));
   for (const it of seasonalWindowPool(rows, today, lookaheadDays, "all")) {
     if (it.daysUntilEnd < 0) continue; // recently ended — the Upcoming panel keeps a week of them
     const bullish = it.direction === "bullish";
@@ -27,7 +29,10 @@ export function buildGroupWindows(rows: SeasonalPatternRow[], today: Date, looka
       label: `${it.window.startLabel} → ${it.window.endLabel}`,
       against: liveTrack(it.window, bullish) === "against",
     };
-    if (it.isPair) {
+    const exName = exOf.get(it.ticker);
+    if (exName) {
+      out.push({ ...base, kind: "excess", legs: [exName] });
+    } else if (it.isPair) {
       const legs = opts.legsOf?.(it.ticker) ?? null;
       if (legs) out.push({ ...base, kind: "pair", legs });
     } else if (it.isBasket) {
