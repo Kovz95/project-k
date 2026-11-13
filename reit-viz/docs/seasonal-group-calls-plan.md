@@ -354,3 +354,14 @@ the same level / group / direction / status has ended; placebos follow the call.
 - **Fitted ×2.27.**
 - Short-period group means from about 10–15 past years make narrow ranges at both ends. **The bull end is
   also too narrow (27.6% above)**; bull widening is not built.
+
+### Bull widening (2026-11-13: 756b8cd, 86dfb10; prod-verified)
+
+- "Widen bull" (`sgc-bull-widen-*`; options Off / ×1.5 / ×1.75 / ×2 / ×2.25, shared with the bear setting):
+  `widenRangeBull` = (1 + bull)^k − 1 when bull > 0.
+- Validate also reports the fitted bull widening (`fitBullWiden`: the smallest k leaving ≤ 20% above).
+- **Prod fit: ×1.73 → default ×1.75.**
+- **With bear ×2.25 + bull ×1.75 (the defaults), the walk-forward is 20.2% below / 60.2% inside / 19.6% above**
+  over 684 group-periods: on the 20 / 60 / 20 target. The raw range was 33.2 / 39.2 / 27.6.
+- Test gotcha: the LCG + Box–Muller generator used in the older tests gives biased normals for some seeds.
+  The bull-fit test uses mulberry32.
