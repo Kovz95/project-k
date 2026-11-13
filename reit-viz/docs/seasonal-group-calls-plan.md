@@ -1,6 +1,6 @@
 # Seasonal group calls: which groups should outperform now? (plan)
 
-_Drafted 2026-11-13. Status: **G0 BUILT 2026-11-13** (engine + golden tests + prod hand-check; build notes §5). G1–G4 not started. Builds on Event Lab › Performance › Seasonal Patterns
+_Drafted 2026-11-13. Status: **G0 + G1 + G2 SHIPPED 2026-11-13** (6ef0736, 3483012; prod-verified; build notes §5). G3 (validation) next; G4 optional. Builds on Event Lab › Performance › Seasonal Patterns
 (`pages/eventlab/PerfFamily.tsx`, `pages/eventlab/SeasonalSections.tsx`): the scan in `shared/seasonalScan.ts`,
 window relevance and the Upcoming pool in `lib/seasonalWindows.ts` (`checkWindowRelevance`, `seasonalWindowPool`,
 `visibleSeasonalRows`, `liveTrack`), pair rows from the page's pair set (`lib/pairSet.ts`, `pairRowData`),
@@ -198,3 +198,44 @@ evidence, so they might do better, but the placebo is there so a null result rea
   "outperform the rest" signal needs relative windows, so **G2 is now essential**. The best version is each
   name ÷ the equal-weight scope basket (a relative window per name, directly "vs everything else"), with
   pairs-from-scope as the second source.
+
+### G1 + G2: panel + vs-scope windows (2026-11-13, 3483012, prod-verified)
+
+**Files:**
+- `components/seasonal/SeasonalGroupCalls.tsx` (the panel), mounted at the top of Seasonal Patterns in
+  `PerfFamily.tsx` (hidden in the Global group view).
+- `lib/excessBars.ts`: each name ÷ the equal-weight index of the OTHER scope names (daily-rebalanced,
+  self-excluded via sum − own).
+- `workers/seasonalGroupCalls.worker.ts` + `lib/seasonalGroupRun.ts`: worker with an 8 s main-thread fallback.
+- `lib/hints/seasonalGroupCalls.ts` (prefix `sgc`, explainer `sgc-explain`).
+- Engine stream `ex` (kind "excess").
+
+**PerfFamily wiring:**
+- The `/perf-ex-rows` query loads each scope name's closes (`loadLegCloses`, 6 at a time), builds the excess
+  bars, and scans them with `basketSeasonalRow` at the page's scan settings.
+- The rows are branded `isEx` / `exOf` and **never join the tables**. They pass through the page's
+  `visibleSeasonalRows` (min |t|, filters, showN), like everything else the panel reads.
+- The toggle is persisted in `reit-viz:sgc-ex` (default on).
+- Scope = the page's ticker rows (no price-only names, baskets or pairs), capped at 200.
+
+**What the panel shows:**
+- Live / Upcoming sections with up to 3 outperform and 3 underperform cards each. Calls come first; leans
+  only when there are no calls.
+- A card click lists the contributing windows (a live window moving against its pattern is marked).
+- "Every group at <level>" table: levels without contrast are disabled.
+- Look-ahead 7 / 14 / 30 d, CSV, the mode note (FactSet / BICS levels), and an honesty line ("not yet
+  validated").
+
+**Fixed during the build:** the relevance helper rounds day differences from `today`; a mid-afternoon "now"
+turned tomorrow's end into 0 days, so the panel now passes midnight.
+
+**Prod reading (2026-11-13, FactSet mode):**
+- Settled in 10 s. Live: 34 vs-scope votes, 38 price votes; upcoming (14 d): 4 vs-scope, 6 price.
+- **Retail leans outperform:** 5 of 10 names have bullish vs-scope windows; pool 39%; p 0.044, q 0.122.
+  The windows end around Nov 14.
+- **NNN leans underperform:** 8 of 14 names; 0% bullish vs pool 39%; p 0.061, q 0.122.
+- No calls at q ≤ 0.10. Price windows are 100% bullish, so they're flat (no information).
+- On prod's in-scope names, only sub-industry has contrast; every broader FactSet level is one group.
+
+**Probe:** `verify-sgc.mjs` (session scratchpad), local + prod all pass. It covers: panel mounted, the mode
+note, a contrast level, table rows, vs-scope votes, card detail, look-ahead 30 d, and no page errors.
