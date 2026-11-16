@@ -266,37 +266,37 @@ Commits: pilot 32985f4 · P0 24fa7a7 · P1 bef99fa · P2 825c9c8 · P3 f23ac70 �
 1. **FIXED 33eeb5d.** P/D score and verdict are inverted on YIELD metrics (Dividend Yield, FFO/AFFO Yield, Implied Cap Rate): `lib/rvVerdict.ts` `computePairDelta` scores a low premium as cheap.
 2. **FIXED 33eeb5d.** Setups Screener composite score: a bearish setup (negative median × below-normal % up) scores positive and lands in "Top long setups".
 3. **FIXED 33eeb5d** (pairs only; Scanner single is still open). Pairs › Predictive Signals (`lib/pairSignalAnalyzer.ts:302`) counts continuation as a hit, while the code comment says mean reversion. It is labelled "% kept going" for now. Scanner bucket "% reverted" uses the same misnamed `isLong` pattern (`scannerSingle.ts:135`).
-4. MA Slope "t" is the t of the raw mean return, not of the edge, and is not signed to the trade side.
-5. Auto Trendline "Avg return" is not signed to the trade, so negative is good on S rows. Its horizons are always daily even in weekly or monthly mode.
-6. DistributionViews z colours (green below −1) ignore direction, so they read backwards on yields.
-7. Pair Optimizer detail table colours the sell side backwards. Its half-life colour thresholds are day-based but are applied to weekly and monthly bars.
+4. **FIXED 1b12b01.** MA Slope "t" is the t of the raw mean return, not of the edge, and is not signed to the trade side.
+5. **FIXED 1b12b01.** Auto Trendline "Avg return" is not signed to the trade, so negative is good on S rows. Its horizons are always daily even in weekly or monthly mode.
+6. **FIXED 1b12b01.** DistributionViews z colours (green below −1) ignore direction, so they read backwards on yields.
+7. **FIXED 1b12b01.** Pair Optimizer detail table colours the sell side backwards. Its half-life colour thresholds are day-based but are applied to weekly and monthly bars.
 
 **Wrong units or windows**
 8. **FIXED 07ec643.** Ranking revisions "30d/60d/90d" count data points, not days, and ignore the Ranking Date setting.
 9. **FIXED 07ec643.** PCA residual z and half-life are computed on daily residual RETURNS, not on the cumulative residual (half-life is usually ∞ or under a day). A real reversion half-life would fit on `residualCum`.
-10. Pair Optimizer on the `weekly_on_daily` / `monthly_on_daily` modes: half-life and the other stats are computed on a forward-filled daily series, so they are biased long.
-11. Signal Engine 20d stats count bars, not days. Cohort "3M" is 60 trading days while 6M and 12M are 126 and 252.
-12. Seasonal Rank Forecast "Starting ≤14d" is hard-coded to 14 and ignores the Windows tab's "within N days" setting.
-13. Pair Ratios 90d change shows 0 instead of blank when the lookback is 60d.
+10. **FIXED 1b12b01.** Pair Optimizer on the `weekly_on_daily` / `monthly_on_daily` modes: half-life and the other stats are computed on a forward-filled daily series, so they are biased long.
+11. **FIXED 1b12b01.** Signal Engine 20d stats count bars, not days. Cohort "3M" is 60 trading days while 6M and 12M are 126 and 252.
+12. **FIXED 1b12b01.** Seasonal Rank Forecast "Starting ≤14d" is hard-coded to 14 and ignores the Windows tab's "within N days" setting.
+13. **FIXED 1b12b01.** Pair Ratios 90d change shows 0 instead of blank when the lookback is 60d.
 
 **Mixed samples or baselines**
-14. Earnings Screen "vs all prints": a pooled matched median is compared with the name's own baseline.
-15. MA Slope with holdout on: % up and Avg return use the full history, while Edge, t and Score use the train window only.
-16. Weekly Ranks "Places moved" means one thing in the main table (raw ranks) and another in the movers table (re-ranked overlap).
-17. Drivers pooled view overwrites the raw reading with a within-name z, so the "Latest" and "Latest z" columns are identical.
-18. HARSI Today table always uses the "all" split and ignores the All/Train/Test switch.
+14. **FIXED 1b12b01.** Earnings Screen "vs all prints": a pooled matched median is compared with the name's own baseline.
+15. **FIXED 1b12b01.** MA Slope with holdout on: % up and Avg return use the full history, while Edge, t and Score use the train window only.
+16. **FIXED 1b12b01.** Weekly Ranks "Places moved" means one thing in the main table (raw ranks) and another in the movers table (re-ranked overlap).
+17. **FIXED 1b12b01.** Drivers pooled view overwrites the raw reading with a within-name z, so the "Latest" and "Latest z" columns are identical.
+18. **FIXED 1b12b01.** HARSI Today table always uses the "all" split and ignores the All/Train/Test switch.
 
 **Scale or statistics**
 19. Optimizer blended Score is about ½ × composite, so the 0.4 × hit-rate term adds at most 0.4 points. HARSI, SlowStoch and TVA show two score scales on one page.
-20. Attribution backtest t-stat is unclustered (optimistic). The verdict modals' t-stats use overlapping windows.
-21. Fib: every consecutive bar near a level counts as a separate touch. Avg bounce leaves out negative moves. Recency is measured from today even when As of is set.
-22. Pattern Screener: the "R²" on pattern rows is just the confidence again. Channel touches are hard-coded to 0.
-23. Z-Score PF column shows the buy side if there are buys, otherwise the sell side.
+20. **Attribution part FIXED 1b12b01** (month-clustered t). STILL OPEN: Attribution backtest t-stat is unclustered (optimistic) — fixed; the Ratings/SI verdict modals' t-stats use overlapping windows.
+21. **FIXED 1b12b01.** Fib: every consecutive bar near a level counts as a separate touch. Avg bounce leaves out negative moves. Recency is measured from today even when As of is set.
+22. **FIXED 1b12b01.** Pattern Screener: the "R²" on pattern rows is just the confidence again. Channel touches are hard-coded to 0.
+23. **FIXED 1b12b01.** Z-Score PF column shows the buy side if there are buys, otherwise the sell side.
 
 **Smaller**
 24. Momentum results table has no Signals (n) column. Liquidity "Mean $ ADV" in Global mode falls back to the FactSet snapshot.
-25. Earnings upcoming verdict treats a missing run-up as "down". Pair Rank Agree% shows 0% instead of a dash when the value is null.
-26. Find Best MA `MODE_LABELS` (Hug / S/R / Trend) disagree with the panel headers. Global filter labels keep FactSet spellings in BICS mode.
+25. **FIXED 1b12b01.** Earnings upcoming verdict treats a missing run-up as "down". Pair Rank Agree% shows 0% instead of a dash when the value is null.
+26. **FIXED 1b12b01.** Find Best MA `MODE_LABELS` (Hug / S/R / Trend) disagree with the panel headers. Global filter labels keep FactSet spellings in BICS mode.
 
 # Per-page rename tables
 
