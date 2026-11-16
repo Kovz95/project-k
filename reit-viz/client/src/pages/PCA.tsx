@@ -487,18 +487,20 @@ function LoadingsHeatmap({
 // Resid Z filters on the signed value shown (sort uses |z|); ∞ half-life counts as blank.
 // Built (and the sort/filter state held) by the page so a workspace can capture it.
 // Plain-English headers (docs/plain-english-headers-plan.md §G8); keys unchanged.
-const RESID_LABEL = { ticker: "Ticker", z: "Idio move z (last day)", halfLife: G.halfLifeDays } as const;
+const RESID_LABEL = { ticker: "Ticker", z: "Stretch vs factors (s-score)", halfLife: G.halfLifeDays } as const;
 const betaLabel = (c: number) => `Beta to factor ${c + 1}`;
+/** |s| for ranking; non-reverting names (NaN) sort last. */
+const absOrNeg = (v: number) => (Number.isFinite(v) ? Math.abs(v) : -Infinity);
 const RESID_HINT: Record<"ticker" | "z" | "halfLife", Hint> = {
   ticker: { does: "The name. Click a row to plot its cumulative residual above." },
   z: {
-    does: "The latest day's return that the factors don't explain (actual minus factor-model fit), in standard deviations of this name's daily residual.",
-    read: "Amber when |z| ≥ 2. Sorts by |z|; the filter uses the signed value shown.",
-    note: "One day's idiosyncratic move, not the cumulative dislocation — see Residual s-score rank for that.",
+    does: "How far the name's cumulative return that the factors don't explain sits from its own mean-reverting level, in equilibrium standard deviations (Avellaneda–Lee s-score, fitted over the whole PCA window).",
+    read: "+ = it has run AHEAD of its factors (rich), − = it has lagged them (cheap). Amber when |s| ≥ 2. Sorts by |s|; the filter uses the signed value.",
+    note: "— when the cumulative residual doesn't mean-revert over this window. Residual s-score rank below re-fits on a rolling 60-day window and tests it.",
   },
   halfLife: {
-    does: "AR(1) half-life of the daily residual returns, in trading days: how long a day's idiosyncratic move keeps echoing.",
-    read: "∞ = no positive day-to-day carry-over (the usual case for returns). Shorter = the echo fades faster.",
+    does: "Half-life of the cumulative residual from an OU (AR(1)) fit, in trading days: how long half of a stretch vs the factors has taken to close.",
+    read: "Shorter = faster mean reversion. ∞ = the cumulative residual doesn't mean-revert over this window.",
   },
 };
 const betaHint = (c: number): Hint => ({
@@ -509,7 +511,7 @@ const betaHint = (c: number): Hint => ({
 function residualFilterColumns(numFactors: number): FilterColumn<ResidualRow>[] {
   return [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "z", type: "num", label: RESID_LABEL.z, get: (r) => r.residualZ },
+    { key: "z", type: "num", label: RESID_LABEL.z, get: (r) => (Number.isFinite(r.residualZ) ? r.residualZ : null) },
     { key: "halfLife", type: "num", label: RESID_LABEL.halfLife, get: (r) => r.halfLife },
     ...Array.from({ length: numFactors }, (_, c): FilterColumn<ResidualRow> => ({
       key: `beta:${c}`, type: "num", label: betaLabel(c), get: (r) => r.betas[c],
@@ -556,7 +558,7 @@ function ResidualTable({
     const dir = sortDir === "asc" ? 1 : -1;
     const val = (r: ResidualRow): number | string => {
       if (sortKey === "ticker") return r.ticker;
-      if (sortKey === "z") return Math.abs(r.residualZ);
+      if (sortKey === "z") return Number.isFinite(r.residualZ) ? Math.abs(r.residualZ) : -Infinity;
       if (sortKey === "halfLife") return r.halfLife;
       if (sortKey.startsWith("beta:")) return r.betas[parseInt(sortKey.slice(5), 10)] ?? NaN;
       return 0;
@@ -601,7 +603,7 @@ function ResidualTable({
                 className="p-1 text-right"
                 style={{ color: Math.abs(r.residualZ) >= 2 ? "#f59e0b" : "#94a3b8" }}
               >
-                {r.residualZ.toFixed(2)}
+                {Number.isFinite(r.residualZ) ? r.residualZ.toFixed(2) : "—"}
               </td>
               <td className="p-1 text-right text-muted-foreground">
                 {Number.isFinite(r.halfLife) ? r.halfLife.toFixed(0) : "∞"}
@@ -682,8 +684,8 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
           <div>
             <div className="text-foreground font-semibold uppercase tracking-wider text-[10px] mb-1">Residual table cheat-sheet</div>
             <ul className="space-y-0.5">
-              <li><b className="text-foreground">Idio move z (last day)</b> — the latest day's return the factors don't explain, in σ of the name's daily residual. <b className="text-foreground">|z| ≥ 2</b> is a big one-day idiosyncratic move. For the cumulative stretch (cheap / rich vs factors) use the Residual s-score rank below.</li>
-              <li><b className="text-foreground">Half-life (days)</b> — AR(1) half-life of the daily residual returns: how long a day's idio move keeps echoing; ∞ = no carry-over. Click a row to plot its cumulative residual path.</li>
+              <li><b className="text-foreground">Stretch vs factors (s-score)</b> — how far the cumulative return the factors don't explain sits from its mean-reverting level, in equilibrium σ. <b className="text-foreground">+</b> = ran ahead of its factors (rich), <b className="text-foreground">−</b> = lagged (cheap); <b className="text-foreground">|s| ≥ 2</b> is a big stretch. — = no mean reversion over this window.</li>
+              <li><b className="text-foreground">Half-life (days)</b> — OU half-life of that cumulative residual: how long half of a stretch has taken to close; ∞ = no mean reversion. Click a row to plot its cumulative residual path.</li>
               <li><b className="text-foreground">Beta to factor n</b> — the name's regression loading on factor n.</li>
             </ul>
           </div>
@@ -891,7 +893,7 @@ export default function PCA() {
           if (!out || cancelRef.current) return;
           const clusterKey = out.clusters?.map((c: number) => `Cluster ${c + 1}`);
           if (mode === "residual") {
-            const top = [...(out.residuals as ResidualRow[])].sort((a, b) => Math.abs(b.residualZ) - Math.abs(a.residualZ))[0];
+            const top = [...(out.residuals as ResidualRow[])].sort((a, b) => absOrNeg(b.residualZ) - absOrNeg(a.residualZ))[0];
             if (top) setResidualTicker(top.ticker);
           }
           setGroupResult({
@@ -964,7 +966,7 @@ export default function PCA() {
       let residuals: ResidualRow[] | undefined;
       if (mode === "residual") {
         residuals = factorModelResiduals(returns, pca.scores, numComponents, cleaned.tickers);
-        const top = [...residuals].sort((a, b) => Math.abs(b.residualZ) - Math.abs(a.residualZ))[0];
+        const top = [...residuals].sort((a, b) => absOrNeg(b.residualZ) - absOrNeg(a.residualZ))[0];
         if (top) setResidualTicker(top.ticker);
       }
 

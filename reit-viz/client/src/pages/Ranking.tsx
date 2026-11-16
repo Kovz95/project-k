@@ -843,8 +843,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
   // Fetch revision momentum data
   const { data: revisionData = [], isLoading: revLoading } = useQuery({
-    queryKey: ["revision-momentum", revMetric],
-    queryFn: () => getRevisionMomentumAll(revMetric),
+    queryKey: ["revision-momentum", revMetric, dateInput],
+    queryFn: () => getRevisionMomentumAll(revMetric, dateInput || undefined),
     enabled: showRevisions,
   });
 

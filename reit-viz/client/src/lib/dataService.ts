@@ -7,6 +7,7 @@
  */
 
 import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
+import { computeRevisionMomentum } from "@shared/revisionMomentum";
 import { periodStartDate } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
@@ -2284,7 +2285,8 @@ export interface RevisionData {
   industry: string;
   // Current estimate values
   currentEstimate: number | null;
-  // Revision momentum: % change from N days ago
+  // Revision momentum: % change over the last N CALENDAR days to the as-of date
+  // (shared/revisionMomentum — step-held estimate).
   rev30d: number | null;
   rev60d: number | null;
   rev90d: number | null;
@@ -2294,16 +2296,18 @@ export interface RevisionData {
 }
 
 /** Compute revision momentum for a given estimate metric across all tickers.
- *  revNd = (current - Nd_ago) / Nd_ago * 100 */
+ *  revNd = % change in the estimate over the last N calendar days ending on
+ *  `asOf` (the Ranking Date; latest data when omitted). */
 export async function getRevisionMomentumAll(
-  metric: string = "FFO FY2"
+  metric: string = "FFO FY2",
+  asOf?: string | null,
 ): Promise<RevisionData[]> {
   const tickersMeta = await getTickers();
 
   // Try server-side batch endpoint first
   try {
     const { apiRequest } = await import("@/lib/queryClient");
-    const resp = await apiRequest("POST", "/api/batch-revision-momentum", { metric });
+    const resp = await apiRequest("POST", "/api/batch-revision-momentum", asOf ? { metric, asOf } : { metric });
     if (resp.ok) {
       const json = await resp.json();
       const batchData = json.data as Record<string, {
@@ -2346,31 +2350,9 @@ export async function getRevisionMomentumAll(
         try {
           const rawData = await getTickerRaw(t.ticker);
           if (!rawData[metric]) return base;
-          const pairs = rawData[metric]
-            .filter(([idx]: [number, number]) => idx < allDates.length)
-            .sort((a: [number, number], b: [number, number]) => a[0] - b[0]);
-          if (pairs.length === 0) return base;
-
-          const lastPair = pairs[pairs.length - 1];
-          const latestVal = lastPair[1];
-          base.currentEstimate = latestVal;
-
-          for (const lb of [30, 60, 90] as const) {
-            const targetIdx = pairs.length - 1 - lb;
-            if (targetIdx >= 0) {
-              const pastVal = pairs[targetIdx][1];
-              if (pastVal !== 0) {
-                const rev = ((latestVal - pastVal) / Math.abs(pastVal)) * 100;
-                if (lb === 30) base.rev30d = rev;
-                else if (lb === 60) base.rev60d = rev;
-                else if (lb === 90) base.rev90d = rev;
-              }
-            }
-          }
-
-          const trail = pairs.slice(-120);
-          base.trailValues = trail.map(([, val]: [number, number]) => val);
-          base.trailDates = trail.map(([idx]: [number, number]) => allDates[idx]);
+          const rm = computeRevisionMomentum(rawData[metric] as [number, number][], allDates, asOf);
+          if (rm.currentEstimate == null) return base;
+          Object.assign(base, { currentEstimate: rm.currentEstimate, rev30d: rm.rev30d, rev60d: rm.rev60d, rev90d: rm.rev90d, trailValues: rm.trailValues, trailDates: rm.trailDates });
         } catch { /* skip */ }
         return base;
       })

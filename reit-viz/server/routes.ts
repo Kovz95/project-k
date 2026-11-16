@@ -32,6 +32,7 @@ import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseTransformName } from "@shared/fundamentalTransforms";
+import { computeRevisionMomentum, type RevisionMomentum } from "@shared/revisionMomentum";
 import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
 import { isReportedDerivedName, scopedReportedName, reportedDerivedMapped } from "@shared/derivedMetrics";
 import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundamentalsSheets, applyFundamentalsDirIfAny } from "./fundamentals/routes";
@@ -997,7 +998,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Returns: { data: { ADC: { currentEstimate, rev30d, rev60d, rev90d, trailValues, trailDates }, ... } }
   app.post("/api/batch-revision-momentum", cachedScanRoute("/api/batch-revision-momentum", async (req, res) => {
     try {
-      const { metric = "FFO FY2" } = req.body as { metric?: string };
+      const { metric = "FFO FY2", asOf = null } = req.body as { metric?: string; asOf?: string | null };
 
       const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) return res.json({ data: {} });
@@ -1006,11 +1007,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const allDates: string[] = fs.existsSync(datesPath) ? readJSON(datesPath) : [];
 
       const files = fs.readdirSync(tickerDir).filter(f => f.endsWith(".json"));
-      const result: Record<string, {
-        currentEstimate: number | null;
-        rev30d: number | null; rev60d: number | null; rev90d: number | null;
-        trailValues: number[]; trailDates: string[];
-      }> = {};
+      const result: Record<string, RevisionMomentum> = {};
 
       for (const file of files) {
         await yieldToLoop();
@@ -1025,34 +1022,9 @@ export async function registerRoutes(server: Server, app: Express) {
           for (const [idx, val] of decoded.entries()) {
             if (idx < allDates.length) pairs.push([idx, val]);
           }
-          pairs.sort((a, b) => a[0] - b[0]);
-          if (pairs.length === 0) continue;
-
-          const latestVal = pairs[pairs.length - 1][1];
-          let rev30d: number | null = null;
-          let rev60d: number | null = null;
-          let rev90d: number | null = null;
-
-          for (const lb of [30, 60, 90]) {
-            const targetIdx = pairs.length - 1 - lb;
-            if (targetIdx >= 0) {
-              const pastVal = pairs[targetIdx][1];
-              if (pastVal !== 0) {
-                const rev = ((latestVal - pastVal) / Math.abs(pastVal)) * 100;
-                if (lb === 30) rev30d = rev;
-                else if (lb === 60) rev60d = rev;
-                else if (lb === 90) rev90d = rev;
-              }
-            }
-          }
-
-          const trail = pairs.slice(-120);
-          result[ticker] = {
-            currentEstimate: latestVal,
-            rev30d, rev60d, rev90d,
-            trailValues: trail.map(p => p[1]),
-            trailDates: trail.map(p => allDates[p[0]]),
-          };
+          const rm = computeRevisionMomentum(pairs, allDates, asOf);
+          if (rm.currentEstimate == null) continue;
+          result[ticker] = rm;
         } catch { /* skip */ }
       }
 

@@ -391,8 +391,13 @@ export function solveOLS(X: number[][], y: number[]): number[] {
 export interface ResidualRow {
   ticker: string;
   betas: number[]; // factor loadings (excludes intercept)
-  residualZ: number; // current residual, standardized by residual std
-  halfLife: number; // AR(1) mean-reversion half-life (trading days); Infinity if non-reverting
+  /** Avellaneda–Lee s-score of the CUMULATIVE residual: (X_now − m) ÷ σ_eq from an
+   *  OU (AR(1)) fit on X = Σ residuals. + = the name has run ahead of its factors.
+   *  NaN when X doesn't mean-revert (AR coefficient outside (0, 1)). */
+  residualZ: number;
+  /** OU half-life of the cumulative residual, in observations (trading days for
+   *  daily data); Infinity when it doesn't mean-revert. */
+  halfLife: number;
   residualCum: number[]; // cumulative residual series (for plotting)
 }
 
@@ -434,33 +439,9 @@ export function factorModelResiduals(
       resid[i] = y[i] - fit;
     }
 
-    // Residual std for z-scoring the latest observation.
-    let mean = 0;
-    for (const r of resid) mean += r;
-    mean /= obs || 1;
-    let ss = 0;
-    for (const r of resid) ss += (r - mean) * (r - mean);
-    const sd = Math.sqrt(ss / Math.max(1, obs - 1)) || 1;
-
-    // AR(1) half-life on the residual: r_t = a + φ·r_{t-1}.
-    let sxx = 0;
-    let sxy = 0;
-    let sx = 0;
-    let sy = 0;
-    const m = obs - 1;
-    for (let i = 1; i < obs; i++) {
-      const x = resid[i - 1];
-      const yy = resid[i];
-      sx += x;
-      sy += yy;
-      sxx += x * x;
-      sxy += x * yy;
-    }
-    const denom = m * sxx - sx * sx;
-    const phi = denom !== 0 ? (m * sxy - sx * sy) / denom : 0;
-    const halfLife = phi > 0 && phi < 1 ? -Math.log(2) / Math.log(phi) : Infinity;
-
-    // Cumulative residual (mean-reversion level indicator).
+    // Cumulative residual X — the idiosyncratic LEVEL (how far the name has drifted
+    // from its factor-predicted path). Mean reversion lives in X, not in the daily
+    // residual returns (an AR(1) on those is ~0, so its "half-life" was ∞ or < 1 day).
     const residualCum = new Array<number>(obs);
     let acc = 0;
     for (let i = 0; i < obs; i++) {
@@ -468,10 +449,32 @@ export function factorModelResiduals(
       residualCum[i] = acc;
     }
 
+    // OU via AR(1) on X: X_t = a + b·X_{t−1} + ζ (same fit as lib/pcaResidRank).
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    const m = obs - 1;
+    for (let i = 1; i < obs; i++) {
+      const x = residualCum[i - 1], yy = residualCum[i];
+      sx += x; sy += yy; sxx += x * x; sxy += x * yy;
+    }
+    const denom = m * sxx - sx * sx;
+    const bAr = denom !== 0 ? (m * sxy - sx * sy) / denom : 0;
+    const aAr = m > 0 ? (sy - bAr * sx) / m : 0;
+    let halfLife = Infinity;
+    let sScore = NaN;
+    if (bAr > 0 && bAr < 1 && m > 2) {
+      halfLife = -Math.LN2 / Math.log(bAr);
+      let vz = 0;
+      for (let i = 1; i < obs; i++) vz += (residualCum[i] - aAr - bAr * residualCum[i - 1]) ** 2;
+      vz /= Math.max(1, m - 2);
+      const sigEq = Math.sqrt(vz / (1 - bAr * bAr));
+      const ouMean = aAr / (1 - bAr);
+      if (sigEq > 0) sScore = (residualCum[obs - 1] - ouMean) / sigEq;
+    }
+
     out.push({
       ticker: tickers[j],
       betas: beta.slice(1),
-      residualZ: (resid[obs - 1] - mean) / sd,
+      residualZ: sScore,
       halfLife,
       residualCum,
     });

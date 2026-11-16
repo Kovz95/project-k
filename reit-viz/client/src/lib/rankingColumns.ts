@@ -78,14 +78,14 @@ export const RANK_TABLE_COLUMNS: ColumnDef<RankColCtx>[] = [
   ...([30, 60, 90] as const).map((d): ColumnDef<RankColCtx> => ({
     key: `rev${d}d`, section: "revisions", header: `Est. chg ${d}d %`,
     help: (c) => ({
-      does: `% change in the consensus ${c.revMetric} over the last ${d} data points (trading days on a daily series).`,
+      does: `% change in the consensus ${c.revMetric} over the last ${d} calendar days, ending on the ranking date (latest data when none is set).`,
       read: "Above 0 = upward revisions.",
-      note: "Measured from the latest value in the data, not from the ranking date.",
+      note: `The estimate is step-held: its value ${d} days ago is the last print on or before that date. Blank when the history doesn't reach back that far.`,
     }),
   })),
   {
     key: "revEst", section: "revisions", header: "Est. now", filterLabel: "Est. now (metric units)",
-    help: (c) => ({ does: `Current consensus ${c.revMetric}, in the metric's units (latest value in the data).` }),
+    help: (c) => ({ does: `Consensus ${c.revMetric} on the ranking date (latest value when none is set), in the metric's units.` }),
   },
   {
     key: "revTrail", section: "revisions", header: "Est. history",
