@@ -66,7 +66,7 @@ function writeStore(s: Store): void {
 
 /** One calendar window, split while FMP's 4000-row cap (it keeps the tail) bites. null = failed. */
 async function fetchWindow(a: string, b: string, key: string, depth = 0): Promise<any[] | null> {
-  const url = `https://financialmodelingprep.com/stable/earnings-calendar?from=${a}&to=${b}&apikey=${key}`;
+  const url = `https://financialmodelingprep.com/stable/earnings-calendar?from=${a}&to=${b}&includeReportTimes=true&apikey=${key}`;
   try {
     const resp = await fetch(url);
     if (!resp.ok) return null;
