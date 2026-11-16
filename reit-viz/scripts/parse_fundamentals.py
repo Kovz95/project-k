@@ -87,7 +87,10 @@ FYE_LABEL_RE = re.compile(r"fiscal\s*year\s*end|^fye$|fy\s*end|year\s*end\s*mont
 TICKER_LABEL_RE = re.compile(r"^ticker$|^symbol$", re.I)
 SKIP_LABELS = {"calendar", "fiscal", "fiscal date", "fiscal quarter", "period", "period end",
                "unit", "units", "currency", "source", "tag id", "notes", "metric", "metrics", "line item"}
-SHEET_SKIP_RE = re.compile(r"^(cover|notes?|readme|index|contents|summary|instructions)$|_mktdata$|_bbg$|^(tickerlist|field map|periods|bql query)$", re.I)
+SHEET_SKIP_RE = re.compile(r"^(cover|notes?|readme|index|contents|summary|instructions)$|_mktdata$|_bbg$|^(tickerlist|field map|periods|bql query)$"
+                            # market-workbook event sheets (parse-workbook.py reads them) — never companies
+                            r"|^(ex[\s-]*dividend dates?|earnings (report|announcement) dates?|fiscal (quarter|year) end dates?)$", re.I)
+TICKER_RE = re.compile(r"^[A-Z0-9.\-/]{1,12}$")
 
 
 # ─── small helpers ───
@@ -379,8 +382,12 @@ def sheet_ticker(sheet):
             if TICKER_LABEL_RE.match(text(cell(sheet.rows, r, c))):
                 v = text(cell(sheet.rows, r, c + 1))
                 if v:
-                    return re.sub(r"[-_ ]US$|\s+(US\s+)?EQUITY$", "", v, flags=re.I).strip().upper()
-    return t
+                    v = re.sub(r"[-_ ]US$|\s+(US\s+)?EQUITY$", "", v, flags=re.I).strip().upper()
+                    if TICKER_RE.match(v):
+                        return v
+    # Neither the sheet name nor a Ticker cell is a ticker ("EARNINGS REPORT
+    # DATES"): not a company sheet — storing it would mint a fake company.
+    return None
 
 
 def find_header_row(sheet):
@@ -533,6 +540,8 @@ def parse_sheet(sheet, events, warnings):
     if header_row < 0:
         return None, "no period header row (needs 2+ period labels from column D)"
     ticker = sheet_ticker(sheet)
+    if ticker is None:
+        return None, "sheet name is not a ticker and no Ticker cell (not a company sheet)"
     rows = sheet.rows
 
     # Estimate columns are not expected (actuals-only template).

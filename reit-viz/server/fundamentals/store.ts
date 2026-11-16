@@ -446,6 +446,28 @@ export function wipeFundamentals(dataDir: string): void {
   }
 }
 
+/** A stored table name that can't be a ticker: market-workbook sheet labels
+ *  ("EARNINGS REPORT DATES", "EX DIVIDEND DATES") an older parser stored as
+ *  companies. Real tickers never contain whitespace. */
+export const isJunkTableName = (name: string): boolean => /\s/.test(name) || !name.trim();
+
+/** Remove junk tables (+ their history and upload-log entries) and rebuild the
+ *  catalog. Returns the removed names; caller re-projects when non-empty. */
+export function purgeJunkTables(dataDir: string): string[] {
+  const junk = listTables(dataDir).filter(isJunkTableName);
+  if (!junk.length) return [];
+  for (const t of junk) {
+    try { fs.unlinkSync(path.join(tablesDir(dataDir), `${t}.json`)); } catch { /* absent */ }
+    try { fs.unlinkSync(historyFile(dataDir, t)); } catch { /* absent */ }
+  }
+  const s = readSources(dataDir);
+  for (const t of junk) delete s.byTicker[t];
+  s.uploads = s.uploads.map((u) => ({ ...u, tickers: (u.tickers ?? []).filter((t) => !isJunkTableName(t)) }));
+  writeJSON(sourcesFile(dataDir), s, true);
+  writeCatalog(dataDir);
+  return junk;
+}
+
 export interface FundamentalsStatus {
   tickers: number;
   metrics: number;

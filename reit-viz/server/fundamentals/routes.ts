@@ -26,7 +26,7 @@ import path from "path";
 import { beginDataWrite, withDataWrite } from "../dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, DATA_MODES, type DataMode } from "../dataMode";
 import { runFundamentalsParser } from "./parse";
-import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion, writeCatalog, readRevisions, readSources } from "./store";
+import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion, writeCatalog, readRevisions, readSources, purgeJunkTables } from "./store";
 import { fundamentalsHealth } from "./health";
 import { exportFundamentalsWorkbook } from "./exportWorkbook";
 import { readConceptOverrides, writeConceptOverride } from "./concepts";
@@ -168,6 +168,18 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
     if (moved.length) console.log(`[fundamentals] moved per-mode stores into data/ (shared): ${moved.map((d) => path.basename(d)).join(", ")}`);
   } catch (e: any) {
     console.warn(`[fundamentals] store migration failed: ${e?.message ?? e}`);
+  }
+  // Market-workbook sheet labels an older parser stored as companies
+  // ("EARNINGS REPORT DATES"…): drop them and re-project so their series go too.
+  try {
+    const junk = purgeJunkTables(sharedDataDir());
+    if (junk.length) {
+      console.log(`[fundamentals] removed non-company tables: ${junk.join(", ")} — re-projecting both modes`);
+      withDataWrite("fundamentals junk purge", async () => { await projectAllModes(); deps.invalidate(); })
+        .catch((e) => console.warn(`[fundamentals] re-projection failed: ${e?.message ?? e}`));
+    }
+  } catch (e: any) {
+    console.warn(`[fundamentals] junk purge failed: ${e?.message ?? e}`);
   }
   // First boot after series became per company ("<TICKER> · <row> (Q)"): the
   // catalog is rebuilt from the tables and every mode re-projected (the old
