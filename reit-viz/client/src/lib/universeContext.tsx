@@ -150,7 +150,7 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const [advFilter, setAdvFilter] = useState("");
   const [fundamentalsOnly, setFundamentalsOnly] = useState(false);
-  const [reportedWithinDays, setReportedWithinDays] = useState(30);
+  const [reportedWithinDays, setReportedWithinDays] = useState(14);
   const fundPeriods = useFundamentalPeriods();
   const lastRep = useLastReported();
   const coveredTickers = useMemo(() => {
@@ -405,7 +405,7 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     setExchangeFilter(new Set(Array.isArray(data.exchangeFilter) ? data.exchangeFilter : []));
     setAdvFilter(typeof data.advFilter === "string" ? data.advFilter : "");
     setFundamentalsOnly(data.fundamentalsOnly === true);
-    setReportedWithinDays(typeof data.reportedWithinDays === "number" && data.reportedWithinDays >= 0 ? data.reportedWithinDays : 30);
+    setReportedWithinDays(typeof data.reportedWithinDays === "number" && data.reportedWithinDays >= 0 ? data.reportedWithinDays : 14);
     setAdvWindow(data.advWindow === 30 ? 30 : 90);
     setUniverseBasketId(typeof data.universeBasketId === "string" ? data.universeBasketId : "");
   }, []);
