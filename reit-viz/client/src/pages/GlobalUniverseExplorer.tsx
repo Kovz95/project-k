@@ -17,6 +17,7 @@ import { Undo2 } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useEarningsNow } from "@/lib/earningsNow";
+import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { basketSymbolOf } from "@/lib/basketMembers";
 import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
@@ -63,7 +64,7 @@ const LABELS: Record<string, string> = {
   ticker: "Ticker", name: "Name", nation: "Nation", exchange: "Exch", economy: "Economy", sector: "Sector",
   subsector: "Sub-Sector", industryGroup: "Industry Group", industry: "Industry", subindustry: "Sub-Industry",
   price: "Px", marketCapMM: "Mkt Cap", salesMM: "Sales", adv: "ADV (M sh)", dollarVolMM: "$ ADV", peFy2: "P/E Fy2",
-  nextEarnings: "Next Earn", earnDays: "Days",
+  nextEarnings: "Next Earn", earnDays: "Days", reported: "Reported",
 };
 // Mkt Cap / Sales / $ ADV are stored in $ millions (shown as …M / …B) → scale 1e6
 // so "> 2B" / "500M-2B" filter in the units on screen.
@@ -74,6 +75,8 @@ const GU_COLUMNS: FilterColumn<GlobalRecord>[] = [
   guCol("ticker", "text"), guCol("name", "text"),
   ...CAT.map((k) => guCol(k, "cat")), ...NUM.map((k) => guCol(k, "num")),
   guCol("nextEarnings", "date"),
+  // Same meaning as Universe › Workbook's Reported column: uploaded fundamentals on file.
+  { key: "reported", type: "cat", label: "Reported", get: (r) => (r.reported ? "on file" : "none") },
 ];
 
 function fmtNum(val: number | null | undefined, decimals = 2): string {
@@ -196,16 +199,26 @@ export default function GlobalUniverseExplorer() {
   // Next earnings date (FMP forward calendar) + days-until, per row, plus
   // FMP's `confirmed` flag (company-confirmed vs FMP's projected date).
   const earnings = useEarningsNow(!loading && records.length > 0);
+  // Reported: the last print of the company's uploaded fundamentals (stored under
+  // the workbook ticker), live from /api/fundamentals/periods like the Workbook tab.
+  const fundPeriods = useFundamentalPeriods();
   const recordsWithEarnings = useMemo(
     () =>
       (records as any[]).map((r) => {
         const st = earnings.statusFor(String(r.ticker ?? ""));
         const earnStatus = st ? (st.confirmed === true ? "Confirmed" : st.confirmed === false ? "Projected" : "") : "";
+        let lp = null as ReturnType<typeof latestPrint>;
+        if (fundPeriods && Object.keys(fundPeriods).length) {
+          for (const k of [overrideKeyFor(r, wbIndex).workbookTicker, r.ticker, r.fdsTicker]) {
+            if (k && (lp = latestPrint(fundPeriods, String(k)))) break;
+          }
+        }
+        const rep = lp ? { reported: lp.label, reportedDate: lp.print.slice(0, 10), reportedFull: lp.full } : { reported: null, reportedDate: null, reportedFull: null };
         return st
-          ? { ...r, nextEarnings: st.date, earnDays: st.days, earnTime: st.time, earnStatus }
-          : { ...r, nextEarnings: null, earnDays: null, earnTime: "", earnStatus };
+          ? { ...r, nextEarnings: st.date, earnDays: st.days, earnTime: st.time, earnStatus, ...rep }
+          : { ...r, nextEarnings: null, earnDays: null, earnTime: "", earnStatus, ...rep };
       }),
-    [records, earnings],
+    [records, earnings, fundPeriods, wbIndex],
   );
 
   // Page-level filters first; column filters on top (baseRows feed the popovers' value lists).
@@ -220,9 +233,11 @@ export default function GlobalUniverseExplorer() {
     const dir = sort.dir === "asc" ? 1 : -1;
     // Nulls sink to the BOTTOM regardless of direction (otherwise a
     // descending sort floats every "—" row above the real values).
+    // Reported sorts by the print date, not the "2Q26" label.
+    const sk = sort.key === "reported" ? "reportedDate" : sort.key;
     arr.sort((a: any, b: any) => {
-      const av = a[sort.key];
-      const bv = b[sort.key];
+      const av = a[sk];
+      const bv = b[sk];
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
@@ -311,6 +326,8 @@ export default function GlobalUniverseExplorer() {
       "nextEarnings",
       "earnStatus",
       "earnDays",
+      "reported",
+      "reportedDate",
     ];
     const escape = (v: any) => {
       if (v == null) return "";
@@ -588,6 +605,7 @@ ${orphans.join(", ")}
                 {ColHeader("peFy2", "P/E Fy2", "right")}
                 {ColHeader("nextEarnings", "Next Earn")}
                 {ColHeader("earnDays", "Days", "right")}
+                {ColHeader("reported", "Reported")}
                 <th className="px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 w-10">
                   {" "}
                 </th>
@@ -687,6 +705,13 @@ ${orphans.join(", ")}
                   >
                     {row.earnDays ?? "—"}
                   </td>
+                  <td
+                    className="px-2 py-1 font-mono"
+                    data-testid={`global-universe-fund-${row.ticker}`}
+                    title={row.reported ? `Uploaded fundamentals on file — last print ${row.reportedFull} (${row.reportedDate})` : "No uploaded fundamentals for this name"}
+                  >
+                    {row.reported ? <span className="px-1 rounded bg-primary/10 text-primary">{row.reported}</span> : <span className="opacity-50 italic">—</span>}
+                  </td>
                   <td className="px-2 py-1 text-center">
                     <button
                       type="button"
@@ -706,7 +731,7 @@ ${orphans.join(", ")}
               {pageRows.length === 0 && (
                 <tr>
                   <td
-                    colSpan={17}
+                    colSpan={99}
                     className="px-4 py-8 text-center text-muted-foreground text-xs"
                   >
                     No tickers match the current filters. Pick at least one facet, type in the

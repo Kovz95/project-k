@@ -64,9 +64,42 @@ export function loadFundamentalPeriods(): Promise<AllPeriods> {
       return (j && j.tickers && typeof j.tickers === "object" ? j.tickers : {}) as AllPeriods;
     } catch { return {} as AllPeriods; }
   })()
-    .then((p) => { loaded = p; notify(); return p; })
+    .then((p) => { loaded = p; loadedAt = Date.now(); notify(); return p; })
     .finally(() => { inflight = null; });
   return inflight;
+}
+
+// ── staying current in a long-open tab ──
+// An upload in another tab / by the nightly jobs changes the store without
+// this tab hearing about it, so the Reported columns (Universe › Workbook,
+// Global) re-ask the server when the tab comes back after a while and on an
+// hourly beat while visible. Silent: keeps the old value on a failed fetch and
+// only notifies when the body actually changed.
+let loadedAt = 0;
+let lastBody = "";
+const STALE_MS = 30 * 60 * 1000;
+async function refreshFundamentalPeriods(): Promise<void> {
+  if (inflight || !loaded) return;
+  try {
+    const r = await fetch(`${API_BASE || ""}/api/fundamentals/periods`, { cache: "no-store" });
+    const text = r.ok ? await r.text() : "";
+    if (!text || /^\s*</.test(text)) return;
+    loadedAt = Date.now();
+    if (text === lastBody) return;
+    const j = JSON.parse(text);
+    if (!j || typeof j.tickers !== "object") return;
+    const first = !lastBody;
+    lastBody = text;
+    const next = j.tickers as AllPeriods;
+    if (first && JSON.stringify(next) === JSON.stringify(loaded)) return;
+    loaded = next;
+    notify();
+  } catch { /* keep what we have */ }
+}
+if (typeof document !== "undefined") {
+  const maybeRefresh = () => { if (document.visibilityState === "visible" && loaded && Date.now() - loadedAt > STALE_MS) void refreshFundamentalPeriods(); };
+  document.addEventListener("visibilitychange", maybeRefresh);
+  setInterval(() => { if (document.visibilityState === "visible" && loaded && listeners.size) void refreshFundamentalPeriods(); }, 60 * 60 * 1000);
 }
 export const getFundamentalPeriodsSync = (): AllPeriods | null => loaded;
 
@@ -84,6 +117,7 @@ export function useFundamentalPeriods(): AllPeriods | null {
 export function clearFundamentalPeriodCache(): void {
   loaded = null;
   inflight = null;
+  lastBody = "";
   notify();
 }
 
