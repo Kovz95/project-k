@@ -47,6 +47,12 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
     does: "Open a name box; saving captures the page's current inputs as a new preset.",
     note: "Transient state is left out of the capture: the selected ticker or pair legs, results, expanded rows and sort order.",
   },
+  "shared-preset-live": {
+    does: "Apply the template and rebuild its universe from the saved basket / group / filters, picking up names added or removed since it was saved.",
+  },
+  "shared-preset-exact": {
+    does: "Apply the template on exactly the tickers the page had when it was saved.",
+  },
   "shared-preset-name": { does: "Name for the new preset: Enter saves it, Esc cancels." },
   "shared-preset-save-confirm": { does: "Save the current inputs under this name and select the new preset in the list." },
   "shared-preset-save-cancel": { does: "Close the name box without saving anything." },

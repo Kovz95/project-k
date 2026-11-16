@@ -5,6 +5,7 @@
 
 import type { SeasonalCourse } from "@shared/seasonalScan";
 import { applyColumnFilterState, type ColumnFilterState, type FilterColumn } from "@/lib/columnFilters";
+import { swFilterLabel } from "@/lib/seasonalWindowColumns";
 
 export interface SeasonalWindow {
   startMMDD: string;
@@ -74,18 +75,19 @@ export interface SeasonalView {
 
 const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** Window-level filter columns, one set per side (keys are side-free). */
+/** Window-level filter columns, one set per side (keys are side-free). Labels come from
+ *  the seasonal-window column catalog (lib/seasonalWindowColumns) so they match the headers. */
 export const SEASONAL_WINDOW_COLUMNS: FilterColumn<SeasonalWindow>[] = [
-  { key: "window", type: "text", label: "Window", get: (w) => `${w.startLabel} → ${w.endLabel}` },
+  { key: "window", type: "text", label: swFilterLabel("window"), get: (w) => `${w.startLabel} → ${w.endLabel}` },
   { key: "month", type: "cat", label: "Start month", get: (w) => MONTH_ABBR[parseInt(w.startMMDD.slice(0, 2)) - 1] },
-  { key: "days", type: "num", label: "Days", get: (w) => w.calendarDays },
-  { key: "avg", type: "num", label: "Avg %", get: (w) => w.avgReturn },
-  { key: "med", type: "num", label: "Med %", get: (w) => w.medianReturn },
-  { key: "win", type: "num", label: "Win %", get: (w) => w.winRate },
-  { key: "n", type: "num", label: "N", get: (w) => w.years },
-  { key: "t", type: "num", label: "t-stat", get: (w) => w.tStat },
-  { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the pattern's way (live windows)", get: (w) => courseSharePct(w) },
-  { key: "rest", type: "num", label: "Rest of window avg % (past years in the same spot, live windows)", get: (w) => w.course?.restMean ?? null },
+  { key: "days", type: "num", label: swFilterLabel("days"), get: (w) => w.calendarDays },
+  { key: "avg", type: "num", label: swFilterLabel("avg"), get: (w) => w.avgReturn },
+  { key: "med", type: "num", label: swFilterLabel("med"), get: (w) => w.medianReturn },
+  { key: "win", type: "num", label: swFilterLabel("win"), get: (w) => w.winRate },
+  { key: "n", type: "num", label: swFilterLabel("n"), get: (w) => w.years },
+  { key: "t", type: "num", label: swFilterLabel("t"), get: (w) => w.tStat },
+  { key: "course", type: "num", label: swFilterLabel("course"), get: (w) => courseSharePct(w) },
+  { key: "rest", type: "num", label: swFilterLabel("rest"), get: (w) => w.course?.restMean ?? null },
 ];
 
 /** Live windows: % of comparable past years (against or on track by the same day, like this

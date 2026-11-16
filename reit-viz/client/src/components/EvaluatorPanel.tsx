@@ -21,6 +21,9 @@ import MetricPicker from "@/components/MetricPicker";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
 import { wilderRSI } from "@/lib/rsi";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import { getHint } from "@/lib/hints/types";
+import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
 import "@/lib/hints/evaluatorPanel"; // control hints (shared-eval-* catalog; registers on import)
 export { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult };
 
@@ -1522,45 +1525,16 @@ function SignalStatsTable({ rows }: SignalStatsTableProps) {
       <table className="w-full text-xs">
         <thead>
           <tr className="text-muted-foreground border-b border-border">
-            <th className="text-left px-2 py-1 font-medium" data-testid="shared-eval-col-horizon" title={hintTitle("shared-eval-col-horizon")}>Horizon</th>
-            <th className="text-right px-2 py-1 font-medium" data-testid="shared-eval-col-n" title={hintTitle("shared-eval-col-n")}>N</th>
-            <th
-              className="text-right px-2 py-1 font-medium"
-              data-testid="shared-eval-col-hit"
-              title={hintTitle("shared-eval-col-hit")}
-            >
-              Hit
-            </th>
-            <th
-              className="text-right px-2 py-1 font-medium"
-              data-testid="shared-eval-col-win"
-              title={hintTitle("shared-eval-col-win")}
-            >
-              Win
-            </th>
-            <th className="text-right px-2 py-1 font-medium" data-testid="shared-eval-col-avg" title={hintTitle("shared-eval-col-avg")}>Avg</th>
-            <th className="text-right px-2 py-1 font-medium" data-testid="shared-eval-col-median" title={hintTitle("shared-eval-col-median")}>Median</th>
-            <th
-              className="text-right px-2 py-1 font-medium"
-              data-testid="shared-eval-col-std"
-              title={hintTitle("shared-eval-col-std")}
-            >
-              Std
-            </th>
-            <th
-              className="text-right px-2 py-1 font-medium"
-              data-testid="shared-eval-col-t"
-              title={hintTitle("shared-eval-col-t")}
-            >
-              t
-            </th>
-            <th
-              className="text-right px-2 py-1 font-medium"
-              data-testid="shared-eval-col-maxdd"
-              title={hintTitle("shared-eval-col-maxdd")}
-            >
-              Max DD
-            </th>
+            <th className="text-left px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-horizon"><ColHead col="horizon" label={optHeader("horizon")} hint={getHint("shared-eval-col-horizon")} hintId="shared-eval-col-horizon" /></th>
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-n"><ColHead col="n" label={optHeader("signals")} hint={getHint("shared-eval-col-n")} hintId="shared-eval-col-n" align="right" /></th>
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-hit"><ColHead col="hit" label={optHeader("hit")} hint={getHint("shared-eval-col-hit")} hintId="shared-eval-col-hit" align="right" /></th>
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-win"><ColHead col="win" label={optHeader("win")} hint={getHint("shared-eval-col-win")} hintId="shared-eval-col-win" align="right" /></th>
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-avg"><ColHead col="avg" label={optHeader("avg")} hint={getHint("shared-eval-col-avg")} hintId="shared-eval-col-avg" align="right" /></th>
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-median"><ColHead col="median" label={optHeader("median")} hint={getHint("shared-eval-col-median")} hintId="shared-eval-col-median" align="right" /></th>
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-std"><ColHead col="std" label={optHeader("std")} hint={getHint("shared-eval-col-std")} hintId="shared-eval-col-std" align="right" /></th>
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-t"><ColHead col="t" label={optHeader("tStat")} hint={getHint("shared-eval-col-t")} hintId="shared-eval-col-t" align="right" /></th>
+            {/* Was "Max DD": it is the AVERAGE worst adverse excursion, not an equity drawdown (plan §4a). */}
+            <th className="text-right px-2 py-1 font-medium align-bottom" data-testid="shared-eval-col-maxdd"><ColHead col="maxdd" label={optHeader("trough")} hint={getHint("shared-eval-col-maxdd")} hintId="shared-eval-col-maxdd" align="right" /></th>
           </tr>
         </thead>
         <tbody>
@@ -1619,11 +1593,11 @@ interface SignalDetailTableProps {
 
 const SIGNAL_LOG_FILTER_COLUMNS: FilterColumn<SignalDetailRow>[] = [
   { key: "date", type: "date", label: "Date", get: (s) => s.date },
-  { key: "entry", type: "num", label: "Entry", get: (s) => s.entryPrice },
+  { key: "entry", type: "num", label: optFilterLabel("entryPrice"), get: (s) => s.entryPrice },
   ...(HORIZONS as { label: string }[]).map((h): FilterColumn<SignalDetailRow> => ({
     key: h.label,
     type: "num",
-    label: `${h.label} %`,
+    label: `Fwd ${h.label} %`,
     get: (s) => {
       return s.returns[h.label] ?? null; // already percent
     },
@@ -1764,7 +1738,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                     data-testid="shared-eval-sig-col-entry"
                     title={hintTitle("shared-eval-sig-col-entry")}
                   >
-                    Entry{sortKey === "entry" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                    {optHeader("entryPrice")}{sortKey === "entry" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                     {fb("entry")}
                   </th>
                   {(HORIZONS as { label: string; days: number }[]).map((h) => (
@@ -1775,7 +1749,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                       data-testid={`shared-eval-sig-col-hz-${h.label}`}
                       title={`${h.label} = ${h.days} bars after the signal. ${hintTitle("shared-eval-sig-col-hz") ?? ""}`}
                     >
-                      {h.label}
+                      Fwd {h.label} %
                       {sortKey === h.label ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                       {fb(h.label)}
                     </th>
@@ -1937,14 +1911,14 @@ function HitConditionsTable({
       { key: "indicator", type: "text", label: "Indicator", get: (r) => `${r.feature.category.split("-")[0].slice(0, 4)} ${r.feature.label}` },
       { key: "hitMedian", type: "num", label: "Hit median", get: (r) => hcDisplay(r, r.hitMedian) },
       { key: "missMedian", type: "num", label: "Miss median", get: (r) => hcDisplay(r, r.missMedian) },
-      { key: "medianSpread", type: "num", label: "Δ med", get: (r) => hcDisplay(r, r.medianSpread) },
-      { key: "cohensD", type: "num", label: "|d|", get: (r) => Math.abs(r.cohensD) },
-      { key: "ks", type: "num", label: "KS", get: (r) => r.ks },
-      { key: "auc", type: "num", label: "AUC", get: (r) => r.auc },
-      { key: "p", type: "num", label: "p", get: (r) => r.ksPVal },
-      { key: "q", type: "num", label: "q", get: (r) => qValues[r.feature.id] },
-      { key: "hitN", type: "num", label: "n hit", get: (r) => r.hitN },
-      { key: "missN", type: "num", label: "n miss", get: (r) => r.missN },
+      { key: "medianSpread", type: "num", label: "Hit − miss median", get: (r) => hcDisplay(r, r.medianSpread) },
+      { key: "cohensD", type: "num", label: "Effect size |d|", get: (r) => Math.abs(r.cohensD) },
+      { key: "ks", type: "num", label: "Separation (KS)", get: (r) => r.ks },
+      { key: "auc", type: "num", label: "Hit odds (AUC)", get: (r) => r.auc },
+      { key: "p", type: "num", label: "p (raw)", get: (r) => r.ksPVal },
+      { key: "q", type: "num", label: "q (FDR-adj.)", get: (r) => qValues[r.feature.id] },
+      { key: "hitN", type: "num", label: "Hits (n)", get: (r) => r.hitN },
+      { key: "missN", type: "num", label: "Misses (n)", get: (r) => r.missN },
     ],
     [qValues]
   );
@@ -2131,17 +2105,17 @@ function HitConditionsTable({
         <table className="w-full text-[10px] font-mono">
           <thead className="text-[9px] text-muted-foreground uppercase tracking-wide border-b border-border/40">
             <tr>
-              <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-indicator"><SortHeader label="Indicator" columnKey="indicator" sort={sort} filter={fb("indicator")} title={hintTitle("shared-eval-hc-col-indicator")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-hit-median"><SortHeader label="Hit median" columnKey="hitMedian" sort={sort} align="center" filter={fb("hitMedian")} title={hintTitle("shared-eval-hc-col-hit-median")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-miss-median"><SortHeader label="Miss median" columnKey="missMedian" sort={sort} align="center" filter={fb("missMedian")} title={hintTitle("shared-eval-hc-col-miss-median")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-spread"><SortHeader label="Δ med" columnKey="medianSpread" sort={sort} align="center" filter={fb("medianSpread")} title={hintTitle("shared-eval-hc-col-spread")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-d"><SortHeader label="|d|" columnKey="cohensD" sort={sort} align="center" filter={fb("cohensD")} title={hintTitle("shared-eval-hc-col-d")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-ks"><SortHeader label="KS" columnKey="ks" sort={sort} align="center" filter={fb("ks")} title={hintTitle("shared-eval-hc-col-ks")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-auc"><SortHeader label="AUC" columnKey="auc" sort={sort} align="center" filter={fb("auc")} title={hintTitle("shared-eval-hc-col-auc")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-p"><SortHeader label="p" columnKey="p" sort={sort} align="center" filter={fb("p")} title={hintTitle("shared-eval-hc-col-p")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-q"><SortHeader label="q" columnKey="q" sort={sort} align="center" filter={fb("q")} title={hintTitle("shared-eval-hc-col-q")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-hit"><SortHeader label="n hit" columnKey="hitN" sort={sort} align="center" filter={fb("hitN")} title={hintTitle("shared-eval-hc-col-n-hit")} /></th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-miss"><SortHeader label="n miss" columnKey="missN" sort={sort} align="center" filter={fb("missN")} title={hintTitle("shared-eval-hc-col-n-miss")} /></th>
+              <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-indicator"><SortHeader label="Indicator" columnKey="indicator" sort={sort} filter={fb("indicator")} hint={getHint("shared-eval-hc-col-indicator")} hintId="shared-eval-hc-col-indicator" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-hit-median"><SortHeader label="Hit median" columnKey="hitMedian" sort={sort} align="center" filter={fb("hitMedian")} hint={getHint("shared-eval-hc-col-hit-median")} hintId="shared-eval-hc-col-hit-median" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-miss-median"><SortHeader label="Miss median" columnKey="missMedian" sort={sort} align="center" filter={fb("missMedian")} hint={getHint("shared-eval-hc-col-miss-median")} hintId="shared-eval-hc-col-miss-median" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-spread"><SortHeader label="Hit − miss median" columnKey="medianSpread" sort={sort} align="center" filter={fb("medianSpread")} hint={getHint("shared-eval-hc-col-spread")} hintId="shared-eval-hc-col-spread" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-d"><SortHeader label="Effect size |d|" columnKey="cohensD" sort={sort} align="center" filter={fb("cohensD")} hint={getHint("shared-eval-hc-col-d")} hintId="shared-eval-hc-col-d" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-ks"><SortHeader label="Separation (KS)" columnKey="ks" sort={sort} align="center" filter={fb("ks")} hint={getHint("shared-eval-hc-col-ks")} hintId="shared-eval-hc-col-ks" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-auc"><SortHeader label="Hit odds (AUC)" columnKey="auc" sort={sort} align="center" filter={fb("auc")} hint={getHint("shared-eval-hc-col-auc")} hintId="shared-eval-hc-col-auc" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-p"><SortHeader label="p (raw)" columnKey="p" sort={sort} align="center" filter={fb("p")} hint={getHint("shared-eval-hc-col-p")} hintId="shared-eval-hc-col-p" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-q"><SortHeader label="q (FDR-adj.)" columnKey="q" sort={sort} align="center" filter={fb("q")} hint={getHint("shared-eval-hc-col-q")} hintId="shared-eval-hc-col-q" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-hit"><SortHeader label="Hits (n)" columnKey="hitN" sort={sort} align="center" filter={fb("hitN")} hint={getHint("shared-eval-hc-col-n-hit")} hintId="shared-eval-hc-col-n-hit" /></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-miss"><SortHeader label="Misses (n)" columnKey="missN" sort={sort} align="center" filter={fb("missN")} hint={getHint("shared-eval-hc-col-n-miss")} hintId="shared-eval-hc-col-n-miss" /></th>
               <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-dist" title={hintTitle("shared-eval-hc-col-dist")}>Distribution (IQR + median)</th>
               <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-filter" title={hintTitle("shared-eval-hc-col-filter")}>Filter</th>
             </tr>

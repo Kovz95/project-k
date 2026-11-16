@@ -3,6 +3,9 @@
 // expected way. Seasonal windows (ctx "seasonal") and the current regime spell
 // (ctx "regime", direction = the name's usual move after the state starts).
 import type { SeasonalCourse } from "@shared/seasonalScan";
+// Column header text + hover for every Course / Rest column (P1.8) — pure .ts so
+// lib/seasonalWindows (server-side too) can use it; re-exported here for pages.
+export * from "@/lib/courseColumns";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 export type CourseCtx = "seasonal" | "regime";

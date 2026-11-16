@@ -15,6 +15,14 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import "@/lib/hints/perfGroupCalls";
 import { widenRangeBear, widenRangeBull, type GroupRange } from "@/lib/seasonalGroupRange";
+import { ColHead } from "@/components/ColHead";
+import { gcHeader, gcHint, type GcKey, type GcCtx } from "@/lib/groupCallsColumns";
+
+// Column headers + hovers from lib/groupCallsColumns (shared with SeasonalGroupCalls).
+const GC: GcCtx = { kind: "perf" };
+const gcTh = (k: GcKey, align: "left" | "right" = "left", label?: string) => (
+  <th className={`px-1.5 align-bottom ${align === "right" ? "text-right" : ""}`}><ColHead col={k} hintId={`pgc-col-${k}`} label={label ?? gcHeader(k, GC)} hint={gcHint(k, GC)} align={align} /></th>
+);
 
 /** Bear / bull widening options for the ranges (same as the Seasonal Patterns panel). */
 export const PGC_WIDENS = [{ k: 1, label: "Off" }, { k: 1.25, label: "×1.25" }, { k: 1.5, label: "×1.5" }, { k: 1.75, label: "×1.75" }, { k: 2, label: "×2" }, { k: 2.25, label: "×2.25" }] as const;
@@ -38,7 +46,7 @@ function ValidateBlock({ v, what }: { v: PGValidateResult; what: string }) {
     <div className="mt-2 border-t border-border/50 pt-1 text-[10px]" data-testid="pgc-validate">
       <div className="font-semibold text-[11px]">Walk-forward check <span className="font-normal text-muted-foreground">· {v.checks} checks, {v.first} → {v.last} · each check sees only earlier data · outcome = {what}, signed by the call's direction</span></div>
       <table className="mt-1" data-testid="pgc-validate-table">
-        <thead><tr className="text-muted-foreground text-left"><th className="px-1.5"></th><th className="px-1.5">Real (n · hit · mean)</th><th className="px-1.5">{v.placebos[0]}</th><th className="px-1.5">{v.placebos[1]}</th></tr></thead>
+        <thead><tr className="text-muted-foreground text-left">{gcTh("vRow")}{gcTh("vReal")}{gcTh("vPlacebo", "left", v.placebos[0])}{gcTh("vPlacebo", "left", v.placebos[1])}</tr></thead>
         <tbody>{(["call", "lean"] as const).map((k) => (
           <tr key={k}><td className="px-1.5 font-semibold">{k === "call" ? "Calls" : "Leans"}</td><td className="px-1.5">{fmtOutcome(v.byStatus[k].real)}</td><td className="px-1.5">{fmtOutcome(v.byStatus[k].p1)}</td><td className="px-1.5">{fmtOutcome(v.byStatus[k].p2)}</td></tr>
         ))}</tbody>
@@ -210,8 +218,8 @@ export function PerfGroupCalls({ title, scores, busy, busyText, scope, fmtScore,
               <div className="overflow-x-auto mt-1">
                 <table className="text-[10px] w-full" data-testid="pgc-table">
                   <thead><tr className="text-muted-foreground text-left">
-                    <th className="px-1.5">Group</th><th className="px-1.5">Direction</th><th className="px-1.5">Status</th><th className="px-1.5 text-right">Mean</th><th className="px-1.5 text-right">Pool</th>
-                    <th className="px-1.5 text-right">Names</th><th className="px-1.5 text-right">On side</th>{rangeFor && <th className="px-1.5">Range (bear · mid · bull)</th>}<th className="px-1.5 text-right">p</th><th className="px-1.5 text-right">q</th><th className="px-1.5">Note</th>
+                    {gcTh("group")}{gcTh("direction")}{gcTh("status")}{gcTh("mean", "right")}{gcTh("poolMean", "right")}
+                    {gcTh("names", "right")}{gcTh("onSide", "right")}{rangeFor && gcTh("range")}{gcTh("p", "right")}{gcTh("q", "right")}{gcTh("note")}
                   </tr></thead>
                   <tbody>{table.map((r, i) => (
                     <tr key={i} className={`border-t border-border/40 ${r.status === "thin" || r.status === "none" ? "text-muted-foreground" : ""}`} data-testid={`pgc-row-${r.group.replace(/[^A-Za-z0-9]+/g, "_")}`}>

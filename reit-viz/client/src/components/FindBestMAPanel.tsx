@@ -224,10 +224,10 @@ export function FindBestMAPanel({
               <div className="rounded border border-border overflow-hidden">
                 <div className={`${cols} px-1.5 py-1 bg-muted/40 text-[9px] uppercase tracking-wider text-muted-foreground`}>
                   <span>Type · Period</span>
-                  <span className="text-right">Hug</span>
-                  <span className="text-right">S/R</span>
-                  <span className="text-right">Trend</span>
-                  <span className="text-right">Comp</span>
+                  <span className="text-right" title="exp(−mean |price − MA| / price). Higher = the MA hugs price more tightly.">Tracks price</span>
+                  <span className="text-right" title="Share of touches that bounced without crossing.">Bounce rate</span>
+                  <span className="text-right" title="Gap between forward returns above vs below the MA, mapped to 0–1.">Regime split</span>
+                  <span className="text-right" title="Cube root of tracks price × bounce rate × regime split.">Overall</span>
                   <span className="text-right">Add</span>
                 </div>
                 {ranked.map((c, i) => (

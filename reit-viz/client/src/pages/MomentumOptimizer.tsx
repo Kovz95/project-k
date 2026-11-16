@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/MomentumOptimizer-rZsUBkFq.js on 2026-06-11
+import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -106,10 +107,10 @@ const x100 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v * 
 const MOM_SCREEN_COLUMNS: FilterColumn<ScreenRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "last", type: "date", label: "Last signal", get: (r) => r.lastDate },
-  { key: "barsSince", type: "num", label: "Bars since", get: (r) => r.barsSince },
-  { key: "count", type: "num", label: "Signals", get: (r) => r.count },
-  { key: "hit", type: "num", label: "Hit 3M %", get: (r) => x100(r.hit) },
-  { key: "avg", type: "num", label: "Avg 3M %", get: (r) => (typeof r.avg === "number" && Number.isFinite(r.avg) ? r.avg : null) }, // kernel avg is already percent
+  { key: "barsSince", type: "num", label: optFilterLabel("barsSince"), get: (r) => r.barsSince },
+  { key: "count", type: "num", label: optFilterLabel("signals"), get: (r) => r.count },
+  { key: "hit", type: "num", label: optFilterLabel("hit", { h: "3M" }), get: (r) => x100(r.hit) },
+  { key: "avg", type: "num", label: optFilterLabel("avg", { h: "3M" }), get: (r) => (typeof r.avg === "number" && Number.isFinite(r.avg) ? r.avg : null) }, // kernel avg is already percent
 ];
 
 
@@ -780,19 +781,19 @@ export default function MomentumOptimizer() {
   // ── Column filters (main results table) — displayed units: hit/avg in %. ──
   const resultColumns = useMemo<FilterColumn<any>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "signal", type: "cat", label: "Current Signal", get: (r) => r.currentSignal },
-    { key: "category", type: "cat", label: "Best Category", get: (r) => r.bestCategory },
+    { key: "signal", type: "cat", label: optFilterLabel("signalNow"), get: (r) => r.currentSignal },
+    { key: "category", type: "cat", label: optFilterLabel("bestSignal"), get: (r) => r.bestCategory },
     ...MOM_HORIZONS_SHOWN.map((h): FilterColumn<any> => ({
-      key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+      key: `hit-${h.label}`, type: "num", label: optFilterLabel("hit", { h: h.label, band: returnMode === "band" }),
       get: (r) => { const s = momBestSummary(r); return s ? x100(returnMode === "band" ? (s.bandHitRate?.[h.label] ?? s.hitRate[h.label]) : s.hitRate[h.label]) : null; },
     })),
     ...MOM_HORIZONS_SHOWN.map((h): FilterColumn<any> => ({
-      key: `avg-${h.label}`, type: "num", label: `Avg ${h.label} %`, get: (r) => x100(momBestSummary(r)?.avgReturn[h.label]),
+      key: `avg-${h.label}`, type: "num", label: optFilterLabel("avg", { h: h.label }), get: (r) => x100(momBestSummary(r)?.avgReturn[h.label]),
     })),
     ...MOM_HORIZONS_SHOWN.map((h): FilterColumn<any> => ({
-      key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => momBestSummary(r)?.profitFactor[h.label] ?? null,
+      key: `pf-${h.label}`, type: "num", label: optFilterLabel("pf", { h: h.label }), get: (r) => momBestSummary(r)?.profitFactor[h.label] ?? null,
     })),
-    { key: "score", type: "num", label: "Score", get: (r) => r.bestScore },
+    { key: "score", type: "num", label: optFilterLabel("score"), get: (r) => r.bestScore },
   ], [returnMode]);
   const cf = useColumnFilters(resultColumns, { persistKey: "momentum-opt-results" });
 
@@ -1470,10 +1471,10 @@ export default function MomentumOptimizer() {
                         <tr className="bg-card text-muted-foreground">
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={firingRows} /></span></th>
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Last signal<ColumnFilterButton cf={cfScreen} columnKey="last" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Bars since<ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Signals<ColumnFilterButton cf={cfScreen} columnKey="count" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Hit 3M<ColumnFilterButton cf={cfScreen} columnKey="hit" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Avg 3M<ColumnFilterButton cf={cfScreen} columnKey="avg" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("barsSince")}>{optHeader("barsSince")}<ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("signals")}>{optHeader("signals")}<ColumnFilterButton cf={cfScreen} columnKey="count" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("hit", { h: "3M" })}>{optHeader("hit", { h: "3M" })}<ColumnFilterButton cf={cfScreen} columnKey="hit" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("avg", { h: "3M" })}>{optHeader("avg", { h: "3M" })}<ColumnFilterButton cf={cfScreen} columnKey="avg" rows={firingRows} /></span></th>
                           <th className="text-right px-2 py-1 font-bold"></th>
                         </tr>
                       </thead>
@@ -1832,21 +1833,21 @@ export default function MomentumOptimizer() {
                     <thead>
                       <tr className="bg-card text-muted-foreground">
                         <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} title={hintText(MOM_COL.ticker)} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} title={hintText(MOM_COL.signal)} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Category" columnKey="category" sort={headerSort} title={hintText(MOM_COL.category)} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("signalNow")} columnKey="signal" sort={headerSort} hint={MOM_COL.signal} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("bestSignal")} columnKey="category" sort={headerSort} hint={MOM_COL.category} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
                           <th key={h.label} className="text-center px-2 py-1 font-bold">
-                            <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} title={hintText(MOM_COL.hit)} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
+                            <SortHeader label={optHeader("hit", { h: h.label, band: returnMode === "band" })} columnKey={`hit-${h.label}`} sort={headerSort} hint={MOM_COL.hit} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
-                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} title={hintText(MOM_COL.avg)} filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={sortedResults} />} align="center" /></th>
+                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("avg", { h: h.label })} columnKey={`avg-${h.label}`} sort={headerSort} hint={MOM_COL.avg} filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={sortedResults} />} align="center" /></th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
-                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} title={hintText(MOM_COL.pf)} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
+                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("pf", { h: h.label })} columnKey={`pf-${h.label}`} sort={headerSort} hint={MOM_COL.pf} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
                         ))}
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} title={hintText(MOM_COL.score)} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold" title={hintText(MOM_COL.charts)}>Charts</th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("score")} columnKey="score" sort={headerSort} hint={MOM_COL.score} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold" title={hintText(MOM_COL.charts)}>{optHeader("actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1955,14 +1956,14 @@ export default function MomentumOptimizer() {
                                 <table className="w-full text-[9px] font-mono">
                                   <thead>
                                     <tr className="text-muted-foreground">
-                                      <th className="text-left px-1 py-0.5">Horizon</th>
-                                      <th className="text-center px-1 py-0.5">Hit</th>
-                                      <th className="text-center px-1 py-0.5">Win</th>
-                                      <th className="text-center px-1 py-0.5">Avg</th>
-                                      <th className="text-center px-1 py-0.5">Med</th>
-                                      <th className="text-center px-1 py-0.5">Peak</th>
-                                      <th className="text-center px-1 py-0.5">Trough</th>
-                                      <th className="text-center px-1 py-0.5">PF</th>
+                                      <th className="text-left px-1 py-0.5" title={optTitle("horizon")}>{optHeader("horizon")}</th>
+                                      <th className="text-center px-1 py-0.5" title={optTitle("hit")}>{optHeader("hit")}</th>
+                                      <th className="text-center px-1 py-0.5" title={optTitle("win")}>{optHeader("win")}</th>
+                                      <th className="text-center px-1 py-0.5" title={optTitle("avg")}>{optHeader("avg")}</th>
+                                      <th className="text-center px-1 py-0.5" title={optTitle("median")}>{optHeader("median")}</th>
+                                      <th className="text-center px-1 py-0.5" title={optTitle("pathHigh")}>{optHeader("pathHigh")}</th>
+                                      <th className="text-center px-1 py-0.5" title={optTitle("pathLow")}>{optHeader("pathLow")}</th>
+                                      <th className="text-center px-1 py-0.5" title={optTitle("pf")}>{optHeader("pf")}</th>
                                     </tr>
                                   </thead>
                                   <tbody>

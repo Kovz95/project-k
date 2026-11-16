@@ -1,10 +1,13 @@
 // PCA › Residual s-score Rank: every name's stretch away from its PCA-factor-
 // predicted path (Avellaneda–Lee s-score), with a month-end walk-forward test.
 // Kernel lib/pcaResidRank, worker workers/pcaResidRank.worker.ts.
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { HintTh, ValidateTable } from "@/components/ValidateTable";
+import { G } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { loadBars, sinceForWindow } from "@/lib/yahooBars";
@@ -12,6 +15,7 @@ import { PR_DEFAULTS, validatePcaResid, type PRCfg, type PRDate } from "@/lib/pc
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
+const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`prr-col-${col}`} />;
 
 /** Above this many names a run is flagged as slow (it still runs — never trimmed). */
 const LARGE_RUN = 800;
@@ -149,13 +153,14 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="prr-table">
                   <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-                    <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th>
-                    <th className="px-1.5 text-right" title="(residual level − mean) ÷ equilibrium σ">s-score</th><th className="px-1.5 text-left">Signal</th>
-                    <th className="px-1.5 text-right" title="OU half-life of the residual level, days (short-window estimate — read as fast / slow)">Half-life</th>
-                    <th className="px-1.5 text-right" title={`Return the factors don't explain over the last ${cfg.L} days (actual − β·factors, drift included)`}>Idio {cfg.L}d</th>
-                    <th className="px-1.5 text-right" title={`Raw return over the last ${cfg.L} days`}>Raw {cfg.L}d</th>
-                    <th className="px-1.5 text-right" title="Share of daily variance the factors explain">Factor R²</th>
-                    {Array.from({ length: Math.min(cfg.k, 3) }, (_, i) => <th key={i} className="px-1.5 text-right" title={`Loading on factor ${i + 1}`}>β{i + 1}</th>)}
+                    {th("rank", "Rank", "Position in the list.")}{th("ticker", "Ticker", "The stock.", "left")}
+                    {th("s", "Residual z (s)", { does: "(Residual level − its mean) ÷ equilibrium σ: how far the name has drifted from its factor-predicted path.", read: "Above 0 = rich vs the factors, below 0 = cheap." })}
+                    {th("signal", "Trade signal", `Long if s ≤ −${cfg.sEntry}, Short if s ≥ +${cfg.sEntry}; blank otherwise.`, "left")}
+                    {th("half-life", G.halfLifeDays, { does: "OU half-life of the residual level, in days.", read: "Short-window estimate — read it as fast / slow, not a precise date." })}
+                    {th("idio", `Unexplained ${cfg.L}d %`, `Return the factors don't explain over the last ${cfg.L} days (actual − β·factors, drift included).`)}
+                    {th("raw", `Price chg ${cfg.L}d %`, `Raw return over the last ${cfg.L} days.`)}
+                    {th("r2", "Factor R²", "Share of daily variance the factors explain (0–1).")}
+                    {Array.from({ length: Math.min(cfg.k, 3) }, (_, i) => <Fragment key={i}>{th(`beta${i + 1}`, `Factor ${i + 1} beta`, `Loading on PCA factor ${i + 1}.`)}</Fragment>)}
                     <th />
                   </tr></thead>
                   <tbody>
@@ -184,15 +189,12 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
                 <div className="border border-border/40 rounded p-2 space-y-1" data-testid="prr-validate">
                   <div className="text-[10px] text-muted-foreground"><span className="font-semibold text-foreground text-[11px]">Validate</span> — at each month-end over {cfg.years}y the factors, betas and s-scores were refit from returns up to that date only; outcomes are the next {cfg.h} days' raw return and residual return (same factor weights and betas held fixed). Names with half-life ≤ {cfg.maxHalfLife}d. {val.decisions.toLocaleString()} stock-months · {val.months} month-ends.</div>
                   <div className="text-[11px]" data-testid="prr-val-verdict"><b>{verdict}</b></div>
-                  <table className="text-[11px]" data-testid="prr-val-table">
-                    <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Test</th><th className="text-right pr-2">Mean</th><th className="text-right pr-2">t</th><th className="text-left">What it is</th></tr></thead>
-                    <tbody>
-                      <tr className="border-t border-border/40" data-testid="prr-val-res"><td className="pr-3 py-0.5 font-medium">−s vs residual return (IC)</td><td className="pr-2 text-right font-mono">{f2(val.icRes.mean, 3)}</td><td className={`pr-2 text-right font-mono ${Math.abs(val.icRes.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(val.icRes.t)}</td><td className="text-muted-foreground">does a stretched residual revert, factor moves hedged out?</td></tr>
-                      <tr className="border-t border-border/40" data-testid="prr-val-raw"><td className="pr-3 py-0.5 font-medium">−s vs raw return (IC)</td><td className="pr-2 text-right font-mono">{f2(val.icRaw.mean, 3)}</td><td className="pr-2 text-right font-mono">{f2(val.icRaw.t)}</td><td className="text-muted-foreground">the same, unhedged</td></tr>
-                      <tr className="border-t border-border/40" data-testid="prr-val-sig"><td className="pr-3 py-0.5 font-medium">Trade |s| ≥ {cfg.sEntry}</td><td className="pr-2 text-right font-mono">{pct(val.signals.mean, 2)}</td><td className="pr-2 text-right font-mono">{f2(val.signals.t)}</td><td className="text-muted-foreground">mean factor-hedged return of long cheap / short rich, per {cfg.h}d ({val.signals.perMonth.toFixed(1)} names a month, positive in {f2(val.signals.hit, 0)}% of months)</td></tr>
-                      <tr className="border-t border-border/40" data-testid="prr-val-rev"><td className="pr-3 py-0.5 font-medium">Short-term reversal (control)</td><td className="pr-2 text-right font-mono">{f2(val.icRev.mean, 3)}</td><td className="pr-2 text-right font-mono">{f2(val.icRev.t)}</td><td className="text-muted-foreground">−(raw {cfg.L}-day return) vs raw forward return — no factor model</td></tr>
-                    </tbody>
-                  </table>
+                  <ValidateTable testId="prr-val-table" whatLabel="What it is" rows={[
+                    { testId: "prr-val-res", test: "Cheapness (−s) vs residual return", unit: "corr", mean: val.icRes.mean, t: val.icRes.t, what: "does a stretched residual revert, factor moves hedged out?" },
+                    { testId: "prr-val-raw", test: "Cheapness (−s) vs raw return", unit: "corr", mean: val.icRaw.mean, t: val.icRaw.t, what: "the same, unhedged" },
+                    { testId: "prr-val-sig", test: `Trade |s| ≥ ${cfg.sEntry}`, unit: "%", unitNote: `per ${cfg.h}d`, mean: val.signals.mean, t: val.signals.t, what: `mean factor-hedged return of long cheap / short rich, per ${cfg.h}d (${val.signals.perMonth.toFixed(1)} names a month, positive in ${f2(val.signals.hit, 0)}% of months)` },
+                    { testId: "prr-val-rev", test: "Short-term reversal (control)", unit: "corr", mean: val.icRev.mean, t: val.icRev.t, what: `−(raw ${cfg.L}-day return) vs raw forward return — no factor model` },
+                  ]} />
                 </div>
               )}
             </>

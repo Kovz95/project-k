@@ -18,6 +18,9 @@ import {
   type RankValidateCfg, type RankValidateResult, type RankValidatePayload, type RvHorizonSummary,
 } from "@/lib/rankValidate";
 import { Hinted, HintExplainer } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import { G, GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import "@/lib/hints/ranking"; // control hints (shared catalog with pages/Ranking.tsx)
 
 export interface RankingValidateProps {
@@ -45,6 +48,8 @@ const num2 = (v: number | null | undefined) => (v == null || !Number.isFinite(v)
 const pct1 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1)}%`);
 const tone = (v: number | null | undefined) => ((v ?? 0) > 0 ? "text-emerald-400" : (v ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground");
 const tcls = (t: number | null | undefined) => (Math.abs(t ?? 0) >= 2 ? "font-semibold text-foreground" : "text-muted-foreground");
+/** Plain-English header label with hover definition (docs/plain-english-headers-plan.md §A2). */
+const ch = (col: string, label: React.ReactNode, hint: Hint | string, align: "left" | "right" | "center" = "right") => <ColHead col={col} label={label} hint={hint} align={align} hintId={`rk-val-col-${col}`} />;
 
 interface RunMeta { n: number; dropped: number; scopeLabel: string; ms: number; metrics: string[]; weights: number[]; dirs: Array<1 | -1> }
 
@@ -204,12 +209,12 @@ function SummaryCard({ s, nBuckets, periodBars }: { s: RvHorizonSummary; nBucket
     <div className="border border-border/60 rounded p-2" data-testid={`rk-val-summary-${s.label}`} title={overlap ? `${s.label} windows overlap across rebalances (Newey–West lag ${Math.ceil(s.h / periodBars) - 1}); with few independent periods the t-stats run optimistic — weigh the ${s.n > 0 ? "hit rates" : "counts"} too.` : undefined}>
       <div className="font-semibold mb-1">{s.label} forward · {s.n} rebalances{overlap ? <span className="text-muted-foreground font-normal"> · overlapping</span> : null}</div>
       <div className="grid grid-cols-3 gap-x-3 gap-y-1">
-        <div><div className="text-muted-foreground">mean IC</div><div className={`font-mono text-sm ${tone(s.icMean)}`}>{num2(s.icMean)}</div></div>
-        <div><div className="text-muted-foreground">IC t-stat</div><div className={`font-mono text-sm ${tcls(s.icT)}`}>{num2(s.icT)}</div></div>
-        <div><div className="text-muted-foreground">IC &gt; 0</div><div className="font-mono text-sm">{pct1(s.icHit)}</div></div>
-        <div><div className="text-muted-foreground">Q1−Q{nBuckets} / period</div><div className={`font-mono text-sm ${tone(s.lsMean)}`}>{pct1(s.lsMean)}</div></div>
-        <div><div className="text-muted-foreground">spread t-stat</div><div className={`font-mono text-sm ${tcls(s.lsT)}`}>{num2(s.lsT)}</div></div>
-        <div><div className="text-muted-foreground">spread &gt; 0</div><div className="font-mono text-sm">{pct1(s.lsHit)}</div></div>
+        <div><div className="text-muted-foreground">{ch(`card-ic-${s.label}`, "Avg rank corr.", { does: "Mean Spearman correlation of the composite with forward returns, per rebalance.", read: "Above 0 = a higher score did better." }, "left")}</div><div className={`font-mono text-sm ${tone(s.icMean)}`}>{num2(s.icMean)}</div></div>
+        <div><div className="text-muted-foreground">{ch(`card-ict-${s.label}`, G.rankCorrT(), { does: "Newey–West t of the per-rebalance rank-correlation series.", read: "|t| ≥ 2 ≈ significant." }, "left")}</div><div className={`font-mono text-sm ${tcls(s.icT)}`}>{num2(s.icT)}</div></div>
+        <div><div className="text-muted-foreground">{ch(`card-icpos-${s.label}`, G.pctNounIcPos("rebalances"), GH.pctNounIcPos("rebalances"), "left")}</div><div className="font-mono text-sm">{pct1(s.icHit)}</div></div>
+        <div><div className="text-muted-foreground">{ch(`card-ls-${s.label}`, "Best − worst bucket % per period", `Mean return of the top bucket (Q1) minus the bottom bucket (Q${nBuckets}), per rebalance period.`, "left")}</div><div className={`font-mono text-sm ${tone(s.lsMean)}`}>{pct1(s.lsMean)}</div></div>
+        <div><div className="text-muted-foreground">{ch(`card-lst-${s.label}`, "Best − worst t", "t-stat of the best-minus-worst bucket series (Newey–West).", "left")}</div><div className={`font-mono text-sm ${tcls(s.lsT)}`}>{num2(s.lsT)}</div></div>
+        <div><div className="text-muted-foreground">{ch(`card-lspos-${s.label}`, "% periods best wins", "Share of rebalance periods in which the best bucket beat the worst.", "left")}</div><div className="font-mono text-sm">{pct1(s.lsHit)}</div></div>
       </div>
     </div>
   );
@@ -266,10 +271,18 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
           <div className="mb-1"><b>By member</b> <span className="text-muted-foreground">— each metric alone (its own sign), same loop; the composite row is the blend. Bold t = |t| ≥ 2.</span></div>
           <table className="w-full">
             <thead className="text-[10px] text-muted-foreground"><tr>
-              <th className="text-left pr-2 py-0.5">Metric</th><th className="text-right pr-2">w</th><th className="text-right pr-2">sign</th>
-              <th className="text-right pr-2">IC {r.labels[0]}</th><th className="text-right pr-2">t</th><th className="text-right pr-2">IC &gt; 0</th><th className="text-right pr-2">Q1−Q{B} {r.labels[0]}</th>
-              <th className="text-right pr-2">IC {r.labels[1]}</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Q1−Q{B} {r.labels[1]}</th>
-              <th className="text-right pr-2">IC {r.labels[3] ?? r.labels[r.labels.length - 1]}</th><th className="text-right pr-2">t</th>
+              <th className="text-left pr-2 py-0.5 align-bottom font-normal">{ch("m-metric", "Metric", "The composite, then each member metric alone (with its own sign).", "left")}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-weight", "Weight", "The metric's weight in the composite.")}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-dir", "Direction", "+ = higher is better, − = lower is better.")}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ic0", G.rankCorr(r.labels[0]), GH.rankCorr(r.labels[0]))}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ict0", G.rankCorrT(r.labels[0]), GH.rankCorrT(r.labels[0]))}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-icpos0", G.pctNounIcPos("rebalances", r.labels[0]), GH.pctNounIcPos("rebalances"))}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ls0", `Best − worst ${r.labels[0]} %`, `Top-bucket (Q1) minus bottom-bucket (Q${B}) mean ${r.labels[0]} return, per rebalance.`)}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ic1", G.rankCorr(r.labels[1]), GH.rankCorr(r.labels[1]))}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ict1", G.rankCorrT(r.labels[1]), GH.rankCorrT(r.labels[1]))}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ls1", `Best − worst ${r.labels[1]} %`, `Top-bucket (Q1) minus bottom-bucket (Q${B}) mean ${r.labels[1]} return, per rebalance.`)}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ic3", G.rankCorr(r.labels[3] ?? r.labels[r.labels.length - 1]), GH.rankCorr(r.labels[3] ?? r.labels[r.labels.length - 1]))}</th>
+              <th className="text-right pr-2 align-bottom font-normal">{ch("m-ict3", G.rankCorrT(r.labels[3] ?? r.labels[r.labels.length - 1]), GH.rankCorrT(r.labels[3] ?? r.labels[r.labels.length - 1]))}</th>
             </tr></thead>
             <tbody>
               {[{ metric: "Composite", weight: null as number | null, dir: null as number | null, summaries: r.summaries, composite: true }, ...r.byMember.map((m) => ({ ...m, composite: false }))].map((m, k) => {
@@ -293,11 +306,15 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
         <div className="mb-1"><b>Buckets</b> <span className="text-muted-foreground">— pooled forward returns of each composite bucket per horizon (mean / median / hit ≥ {pct1(r.cfg.hitThreshold)}); group-relative when the scope is a level.</span></div>
         <table className="w-full">
           <thead className="text-[10px] text-muted-foreground"><tr>
-            <th className="text-left pr-2 py-0.5">Bucket</th>
-            {r.labels.map((l) => <th key={l} colSpan={3} className="text-center pr-2 border-l border-border/40">{l}</th>)}
+            <th className="text-left pr-2 py-0.5 font-normal">{ch("b-bucket", "Bucket", `Composite bucket at each rebalance: Q1 = best-scored, Q${B} = worst.`, "left")}</th>
+            {r.labels.map((l) => <th key={l} colSpan={3} className="text-center pr-2 border-l border-border/40">Fwd {l}</th>)}
           </tr><tr>
             <th />
-            {r.labels.map((l) => [<th key={l + "m"} className="text-right pr-2 border-l border-border/40">mean</th>, <th key={l + "d"} className="text-right pr-2">median</th>, <th key={l + "h"} className="text-right pr-2">hit</th>])}
+            {r.labels.map((l) => [
+              <th key={l + "m"} className="text-right pr-2 border-l border-border/40 align-bottom font-normal">{ch(`b-mean-${l}`, `Avg ${l} %`, `Pooled mean ${l} forward return of the bucket.`)}</th>,
+              <th key={l + "d"} className="text-right pr-2 align-bottom font-normal">{ch(`b-median-${l}`, `Median ${l} %`, `Pooled median ${l} forward return of the bucket.`)}</th>,
+              <th key={l + "h"} className="text-right pr-2 align-bottom font-normal">{ch(`b-hit-${l}`, r.cfg.hitThreshold ? `% at/above ${pct1(r.cfg.hitThreshold)} ${l}` : G.pctUp(l), `Share of the bucket's ${l} forward returns at or above the hit threshold (${pct1(r.cfg.hitThreshold)}).`)}</th>,
+            ])}
           </tr></thead>
           <tbody>
             {Array.from({ length: B }, (_, b) => (
@@ -319,7 +336,11 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
           <div className="mb-1"><b>Quadrant</b> <span className="text-muted-foreground">— two members: median split on each (sign applied, so "good" = the better half); forward returns of the four cells, and "both good" minus the rest per rebalance.</span></div>
           <div className="flex flex-wrap gap-3">
             <table>
-              <thead className="text-[10px] text-muted-foreground"><tr><th className="text-left pr-3 py-0.5">Cell</th>{r.labels.map((l) => <th key={l} className="text-right pr-3">{l} mean</th>)}<th className="text-right pr-2">n</th></tr></thead>
+              <thead className="text-[10px] text-muted-foreground"><tr>
+                <th className="text-left pr-3 py-0.5 align-bottom font-normal">{ch("q-cell", "Cell", "Median split on each of the two members (sign applied): both good, one good, or neither.", "left")}</th>
+                {r.labels.map((l) => <th key={l} className="text-right pr-3 align-bottom font-normal">{ch(`q-mean-${l}`, `Avg ${l} %`, `Mean ${l} forward return of the cell.`)}</th>)}
+                <th className="text-right pr-2 align-bottom font-normal">{ch("q-n", "Obs.", GH.sampleSize("name-dates in the cell"))}</th>
+              </tr></thead>
               <tbody>
                 {(["both", "m1", "m2", "neither"] as const).map((key) => { const cells = r.quadrant!.cells.filter((c) => c.key === key); return (
                   <tr key={key} className="border-t border-border/40 font-mono" data-testid={`rk-val-quad-${key}`}>
@@ -331,7 +352,13 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
               </tbody>
             </table>
             <table>
-              <thead className="text-[10px] text-muted-foreground"><tr><th className="text-left pr-3 py-0.5">Both good − rest</th><th className="text-right pr-3">mean</th><th className="text-right pr-3">t</th><th className="text-right pr-3">&gt; 0</th><th className="text-right pr-2">dates</th></tr></thead>
+              <thead className="text-[10px] text-muted-foreground"><tr>
+                <th className="text-left pr-3 py-0.5 align-bottom font-normal">{ch("qb-h", "Both good − rest", "Per-rebalance return of the \"both good\" cell minus the other three cells, by horizon.", "left")}</th>
+                <th className="text-right pr-3 align-bottom font-normal">{ch("qb-mean", "Avg %", "Mean of the per-rebalance both-good-minus-rest return.")}</th>
+                <th className="text-right pr-3 align-bottom font-normal">{ch("qb-t", G.tStat, GH.tStat("Newey–West"))}</th>
+                <th className="text-right pr-3 align-bottom font-normal">{ch("qb-pos", "% rebalances > 0", "Share of rebalances where both-good beat the rest.")}</th>
+                <th className="text-right pr-2 align-bottom font-normal">{ch("qb-n", "Rebalances", GH.sampleSize("rebalance dates"))}</th>
+              </tr></thead>
               <tbody>
                 {r.quadrant.brMinusRest.map((q) => (
                   <tr key={q.label} className="border-t border-border/40 font-mono" data-testid={`rk-val-quad-br-${q.label}`}>
@@ -366,8 +393,12 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
       <div className="max-h-[360px] overflow-auto border-t border-border">
         <table className="w-full">
           <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground"><tr>
-            <th className="text-left px-2 py-1">Rebalance</th><th className="text-right px-2">n</th>
-            {r.labels.map((l) => [<th key={l + "i"} className="text-right px-2 border-l border-border/40">IC {l}</th>, <th key={l + "s"} className="text-right px-2">Q1−Q{B} {l}</th>])}
+            <th className="text-left px-2 py-1 align-bottom font-normal">{ch("d-date", "Date", "Rebalance date.", "left")}</th>
+            <th className="text-right px-2 align-bottom font-normal">{ch("d-n", "Names", "Names scored on that date.")}</th>
+            {r.labels.map((l) => [
+              <th key={l + "i"} className="text-right px-2 border-l border-border/40 align-bottom font-normal">{ch(`d-ic-${l}`, G.rankCorr(l), `Spearman correlation of the composite with the ${l} forward return, on this one rebalance.`)}</th>,
+              <th key={l + "s"} className="text-right px-2 align-bottom font-normal">{ch(`d-ls-${l}`, `Best − worst ${l} %`, `Top bucket (Q1) minus bottom bucket (Q${B}) ${l} return, on this one rebalance.`)}</th>,
+            ])}
           </tr></thead>
           <tbody>
             {r.rows.slice().reverse().map((row) => (

@@ -8,6 +8,9 @@ import { Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
+import { PS, PSH } from "@/lib/columns/pairStats";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { decomposeVerdicts, JUDGES, type JudgeSpec, type VerdictMatrix } from "@/lib/pairRank";
 import { BOOK_MODES, BOOK_SNAP_K, basisRanks, buildBook, diffBook, pairKeyOf, rankBook, pairTrade, scoreOfRow, snapListFor, type BookMode, type BookSnap, type PairTrade } from "@/lib/pairBook";
@@ -123,12 +126,15 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
   const disagreeCount = rows.filter((r) => !r.orderAgrees).length;
   const transitive = excessShare != null && excessShare < 0.05;
 
-  const th = (key: SortKey, label: string, title?: string, left = false) => (
-    <th className={`px-1.5 ${left ? "text-left" : "text-right"} cursor-pointer select-none hover:text-foreground`} title={title}
+  // Plain-English headers + hover definitions (docs/plain-english-headers-plan.md §B3;
+  // pair stats from lib/columns/pairStats). The CSV keeps its machine headers.
+  const th = (key: SortKey, label: string, hint: Hint, left = false) => (
+    <th className={`px-1.5 align-bottom ${left ? "text-left" : "text-right"} cursor-pointer select-none hover:text-foreground`}
       onClick={() => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === "rankLong" || key === "halfLife" ? 1 : -1 }))} data-testid={`prk-book-sort-${key}`}>
-      {label}{sort.key === key ? (sort.dir === -1 ? " ▼" : " ▲") : ""}
+      <ColHead col={key} label={label} hint={hint} align={left ? "left" : "right"} />{sort.key === key ? (sort.dir === -1 ? " ▼" : " ▲") : ""}
     </th>
   );
+  const modeLabel = BOOK_MODES.find((m) => m.v === mode)!.label;
   const csv = () => {
     const head = ["rank", "long", "short", "delta_vs_snapshot", "score", "s", "conf", "implied", "excess", "rank_long", "rank_short", "order_agrees", "corr", "ratio_vol_pct", "half_life_d", "min_adv_mm"];
     const lines = display.map((r, i) => [i + 1, legs[r.long], legs[r.short], deltaOf(r) ?? "", scoreOfRow(r, mode).toFixed(4), r.s.toFixed(4), r.conf.toFixed(3), r.implied.toFixed(4), r.excess.toFixed(4), r.rankLong, r.rankShort, r.orderAgrees, r.trade?.corr?.toFixed(3) ?? "", r.trade?.ratioVol?.toFixed(2) ?? "", r.trade?.halfLife?.toFixed(1) ?? "", r.minAdv?.toFixed(2) ?? ""].join(","));
@@ -194,20 +200,20 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
       <div className="max-h-[520px] overflow-auto">
         <table className="text-[11px] font-mono w-full" data-testid="prk-book-table">
           <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-            <th className="px-1.5 text-right">#</th>
-            <th className="px-1.5 text-left">Long ▸ Short</th>
-            {th("delta", "Δ", `Rank change on the ${basis === "e" ? "Excess" : "Direct"} list vs the comparison snapshot (uncapped rank; NEW = not in its top ${BOOK_SNAP_K})`)}
-            {th("score", BOOK_MODES.find((m) => m.v === mode)!.label, "The active sort score")}
-            {th("s", "s", "Verdict strength for the long leg")}
-            {th("conf", "Conf")}
-            {th("implied", "Implied", "tanh(u_long − u_short): what the name ranking alone would say")}
-            {th("excess", "Excess", "s − implied: the pair-specific part")}
-            {th("rankLong", "#L", "Name rank of the long leg")}
-            {th("rankShort", "#S", "Name rank of the short leg")}
-            {th("corr", "ρ", "Daily return correlation, last 252 days")}
-            {th("ratioVol", "Ratio σ", "Annualised volatility of the log ratio, %")}
-            {th("halfLife", "Half-life", "AR(1) half-life of the log ratio (only when Dickey-Fuller t ≤ −2.57)")}
-            {th("minAdv", "Min ADV", "Smaller leg's 90-day average daily $ volume, $MM")}
+            <th className="px-1.5 text-right align-bottom"><ColHead col="rank" label="Rank" align="right" hint={{ does: "Position in the book under the current sort." }} /></th>
+            <th className="px-1.5 text-left align-bottom"><ColHead col="pair" label="Long / short" hint={{ does: "Green leg = long, red leg = short. Click to open the pair detail.", read: "\"vs order\" = the name ranking puts the short leg higher." }} /></th>
+            {th("delta", "Rank chg vs snapshot", { does: `Rank change on the ${basis === "e" ? "Excess" : "Direct"} list vs the comparison snapshot (uncapped rank).`, read: `▲ = moved up. NEW = not in the snapshot's top ${BOOK_SNAP_K}.` })}
+            {th("score", `Book score (${modeLabel})`, { does: "The active sort score: Direct = |verdict| × confidence; Excess = |pair-only edge| × confidence; Tradable = Direct × return correlation (clipped at 0) × a half-life penalty for reversion judges." })}
+            {th("s", "Verdict (−1…+1)", { does: "Verdict strength for the long leg, from −1 to +1.", read: "Closer to +1 = the judges back the long leg more strongly." })}
+            {th("conf", "Confidence %", { does: "How much the judges trust the verdict (0–100%)." })}
+            {th("implied", "Name-rank implied", { does: "tanh(u_long − u_short): what the name ranking alone says about this pair.", read: "Same scale as the verdict (−1…+1)." })}
+            {th("excess", "Pair-only edge", { does: "Verdict minus name-rank implied: the pair-specific part the name ranking can't express.", read: "Coloured when |edge| ≥ 0.15." })}
+            {th("rankLong", "Long leg's rank", { does: "Name rank of the long leg (1 = top)." })}
+            {th("rankShort", "Short leg's rank", { does: "Name rank of the short leg (1 = top)." })}
+            {th("corr", PS.corr("1Y"), PSH.corr("252 trading days"))}
+            {th("ratioVol", "Ratio vol % (ann.)", { does: "Annualised volatility of the daily log-ratio change, in %.", read: "Higher = a wider-swinging pair: bigger moves per unit of position." })}
+            {th("halfLife", PS.halfLife("days"), PSH.halfLife("days", "AR(1) on the log ratio over the last 504 trading days. Shown only when the Dickey–Fuller t ≤ −2.57; otherwise \"no MR\" (no mean reversion)."))}
+            {th("minAdv", "Smaller leg ADV ($MM)", { does: "90-day average daily $ volume of the less liquid leg, in $ millions.", read: "The liquidity that binds the pair's size." })}
             <th />
           </tr></thead>
           <tbody>

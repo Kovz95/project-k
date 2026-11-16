@@ -516,8 +516,8 @@ export default function QuickAnalyzePanel({
                 <thead>
                   <tr className="text-muted-foreground">
                     <th className="text-left font-normal py-0.5">Stat</th>
-                    <th className="text-right font-normal py-0.5">Conditional Y</th>
-                    <th className="text-right font-normal py-0.5">Full-sample Y</th>
+                    <th className="text-right font-normal py-0.5" title="Y stats over bars where X sat in today's percentile band.">Y when X is like now</th>
+                    <th className="text-right font-normal py-0.5" title="Y stats over all bars.">Y, all history</th>
                   </tr>
                 </thead>
                 <tbody className="font-mono">

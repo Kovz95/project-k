@@ -6,6 +6,8 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { HintTh, ValidateTable } from "@/components/ValidateTable";
+import type { Hint } from "@/lib/hints/types";
 import { loadPrintEvents, type SurpriseConfig } from "@/lib/earningsReaction";
 import type { EMInputs } from "@/lib/earningsMomentum";
 import { PE_DEFAULTS, computePairEarnings, scopePairs, validatePairEarnings, type PEPair } from "@/lib/pairEarnings";
@@ -14,6 +16,7 @@ const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFin
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 type Peers = "subindustry" | "industry" | "any";
+const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`pe-col-${col}`} />;
 
 export function PairEarningsPanel({ scope, pairSet, surprise, surpriseLabel }: {
   /** The scope's names with their groups (used when there's no pair set). */
@@ -138,15 +141,18 @@ export function PairEarningsPanel({ scope, pairSet, surprise, surpriseLabel }: {
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="pe-table">
                   <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-                    <th className="px-1.5 text-right">#</th>
-                    <th className="px-1.5 text-left" title="The leg that reacted better">Lead</th><th className="px-1.5 text-left" title="The leg that reacted worse">Lag</th>
-                    <th className="px-1.5 text-right" title="Lead reaction − lag reaction, pp">Gap</th>
-                    <th className="px-1.5 text-right">Lead react</th><th className="px-1.5 text-right">Lag react</th>
-                    <th className="px-1.5 text-right">Lead surp</th><th className="px-1.5 text-right">Lag surp</th>
-                    <th className="px-1.5 text-left" title="beat/miss: the lead beat and the lag missed · against: the reverse">Tag</th>
-                    <th className="px-1.5 text-right" title="Lead ÷ lag move since the later reaction close">Drift since</th>
-                    <th className="px-1.5 text-right" title="Trading days since the later reaction bar">Days</th>
-                    <th className="px-1.5 text-right">Prints</th><th />
+                    {th("rank", "Rank", "Position by reaction gap.")}
+                    {th("lead", "Lead", "The leg that reacted better to its latest print.", "left")}
+                    {th("lag", "Lag", "The leg that reacted worse.", "left")}
+                    {th("gap", "Reaction gap (pp)", "Lead earnings-day move − lag earnings-day move, in percentage points.")}
+                    {th("lead-react", "Lead earnings move %", "The lead's reaction: prior close → reaction-bar close on its latest print.")}
+                    {th("lag-react", "Lag earnings move %", "The lag's reaction: prior close → reaction-bar close on its latest print.")}
+                    {th("lead-surp", "Lead surprise %", `The lead's surprise on the chosen basis (${surpriseLabel}).`)}
+                    {th("lag-surp", "Lag surprise %", `The lag's surprise on the chosen basis (${surpriseLabel}).`)}
+                    {th("tag", "Beat/miss split", "beat/miss = the lead beat and the lag missed (surprise sign); against = the reverse; blank = no split.", "left")}
+                    {th("drift", "Lead ÷ lag since later print %", "The lead ÷ lag log move since the later of the two reaction closes: how the gap has run since.")}
+                    {th("days", "Trading days since print", "Trading days since the later reaction bar.")}
+                    {th("prints", "Report dates (lead · lag)", "Report date of each leg's latest print.")}<th />
                   </tr></thead>
                   <tbody>
                     {shown.map((p: PEPair, i) => (
@@ -171,21 +177,13 @@ export function PairEarningsPanel({ scope, pairSet, surprise, surpriseLabel }: {
                 <div className="border border-border/40 rounded p-2 space-y-1" data-testid="pe-validate">
                   <div className="text-[10px] text-muted-foreground"><span className="font-semibold text-foreground text-[11px]">Validate</span> — at each month-end over {years}y, every pair whose legs had both printed (reaction bars ≤ that date, within {maxGapDays} days of each other, the later ≤ {PE_DEFAULTS.maxAgeBars} bars old; surprise only once its window closed); outcome = the lead's next {h}-bar log return minus the lag's. {val.decisions.toLocaleString()} pair-months · {val.months} month-ends. Pairs share legs, so a month's pairs are not independent — t is on the monthly series (Newey-West).</div>
                   <div className="text-[11px]" data-testid="pe-val-verdict"><b>{verdict}</b></div>
-                  <table className="text-[11px]" data-testid="pe-val-table">
-                    <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Test</th><th className="text-right pr-2">Mean</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Months +</th><th className="text-right pr-2">Pairs / month</th><th className="text-left">What it asks</th></tr></thead>
-                    <tbody>
-                      {val.tests.map((x) => (
-                        <tr key={x.k} className={`border-t border-border/40 ${x.k === "spread" ? "font-semibold" : ""}`} data-testid={`pe-val-${x.k}`}>
-                          <td className="pr-3 py-0.5">{x.label}</td>
-                          <td className="pr-2 text-right font-mono">{x.kind === "ic" ? f2(x.mean, 3) : pct(x.mean, 2)}</td>
-                          <td className={`pr-2 text-right font-mono ${Math.abs(x.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(x.t)}</td>
-                          <td className="pr-2 text-right font-mono">{x.hit == null ? "—" : `${x.hit.toFixed(0)}%`}</td>
-                          <td className="pr-2 text-right font-mono">{x.perMonth.toFixed(0)}</td>
-                          <td className="text-[10px] text-muted-foreground">{x.hint}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <ValidateTable testId="pe-val-table" showPctPos periods="months" tNote="Newey–West on the monthly series"
+                    perPeriod={{ label: "Pairs per month", hint: "Average number of pairs behind each month's value." }}
+                    rows={val.tests.map((x) => ({
+                      testId: `pe-val-${x.k}`, bold: x.k === "spread", test: x.label.replace(/ \(IC\)$/, ""),
+                      unit: x.kind === "ic" ? "corr" as const : "log %" as const, unitNote: x.kind === "ic" ? undefined : `per ${h} bars`,
+                      mean: x.mean, t: x.t, pctPos: x.hit, perPeriod: x.perMonth, what: x.hint,
+                    }))} />
                 </div>
               )}
             </>

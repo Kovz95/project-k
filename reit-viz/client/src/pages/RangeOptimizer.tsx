@@ -1,4 +1,7 @@
 // Reconstructed from recovered-bundle/RangeOptimizer-zhHihrAX.js on 2026-06-12
+import { G } from "@/lib/columns/glossary";
+import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
+import { getHint } from "@/lib/hints/types";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { useUniverse } from "@/lib/universeContext";
@@ -782,21 +785,21 @@ const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(
 function bandColumns(currentTickersByIdx: Map<number, string[]> | undefined): FilterColumn<BandRow>[] {
   return [
     { key: "band", type: "text", label: "Band", get: (r) => r.band.parts.map((p) => p.display).join(" ") },
-    { key: "hits", type: "num", label: "Hits", get: (r) => r.band.hits },
-    { key: "winRate", type: "num", label: "Win %", get: (r) => pct100(r.band.winRate) },
-    { key: "meanReturn", type: "num", label: "μ Ret %", get: (r) => pct100(r.band.meanReturn) },
-    { key: "medianReturn", type: "num", label: "Med %", get: (r) => pct100(r.band.medianReturn) },
-    { key: "stdReturn", type: "num", label: "σ %", get: (r) => pct100(r.band.stdReturn) },
-    { key: "lift", type: "num", label: "Lift %", get: (r) => pct100(r.band.lift) },
+    { key: "hits", type: "num", label: "Bars in band", get: (r) => r.band.hits },
+    { key: "winRate", type: "num", label: G.pctUp(), get: (r) => pct100(r.band.winRate) },
+    { key: "meanReturn", type: "num", label: optFilterLabel("avg"), get: (r) => pct100(r.band.meanReturn) },
+    { key: "medianReturn", type: "num", label: optFilterLabel("median"), get: (r) => pct100(r.band.medianReturn) },
+    { key: "stdReturn", type: "num", label: optFilterLabel("std"), get: (r) => pct100(r.band.stdReturn) },
+    { key: "lift", type: "num", label: "vs all bars (pp)", get: (r) => pct100(r.band.lift) },
     { key: "tStat", type: "num", label: "t-stat", get: (r) => r.band.tStat },
-    { key: "oosHits", type: "num", label: "OOS Hits", get: (r) => r.band.oosHits ?? 0 },
-    { key: "oosMean", type: "num", label: "OOS μ %", get: (r) => pct100(r.band.oosMean) },
-    { key: "oosLift", type: "num", label: "OOS Lift %", get: (r) => pct100(r.band.oosLift) },
-    { key: "oosWinRate", type: "num", label: "OOS Win %", get: (r) => pct100(r.band.oosWinRate) },
-    { key: "lastDate", type: "date", label: "Last Hit", get: (r) => r.band.lastDate ?? null },
+    { key: "oosHits", type: "num", label: "Test bars in band", get: (r) => r.band.oosHits ?? 0 },
+    { key: "oosMean", type: "num", label: "Test avg fwd %", get: (r) => pct100(r.band.oosMean) },
+    { key: "oosLift", type: "num", label: "Test vs all bars (pp)", get: (r) => pct100(r.band.oosLift) },
+    { key: "oosWinRate", type: "num", label: "Test % up", get: (r) => pct100(r.band.oosWinRate) },
+    { key: "lastDate", type: "date", label: "Last in band", get: (r) => r.band.lastDate ?? null },
     currentTickersByIdx
-      ? { key: "now", type: "text", label: "Now", get: (r) => (currentTickersByIdx.get(r.origIdx) ?? []).join(", ") || null }
-      : { key: "now", type: "bool", label: "Now", get: (r) => !!r.band.currentlyIn },
+      ? { key: "now", type: "text", label: "In band now", get: (r) => (currentTickersByIdx.get(r.origIdx) ?? []).join(", ") || null }
+      : { key: "now", type: "bool", label: "In band now", get: (r) => !!r.band.currentlyIn },
   ];
 }
 
@@ -814,8 +817,11 @@ function BandTable({
   plotTicker,
   onPlot,
   cf,
+  hz,
 }: {
   cf: ColumnFilters<BandRow>;
+  /** Forward-horizon label for the headers ("1M"). */
+  hz?: string;
   title: string;
   accent: "green" | "red";
   bands: Band[];
@@ -916,27 +922,27 @@ function BandTable({
           <table className="w-full text-[11px] font-mono">
             <thead className="bg-muted/40">
               <tr>
-                <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-band-${side}`}><SortHeader label="Band" columnKey="band" sort={sort} title={hintTitle("range-band-col-band")} filter={<ColumnFilterButton cf={cf} columnKey="band" rows={baseRows} />} /></th>
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-hits-${side}`}><SortHeader label="Hits" columnKey="hits" sort={sort} title={hintTitle("range-band-col-hits")} filter={<ColumnFilterButton cf={cf} columnKey="hits" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-win-${side}`}><SortHeader label="Win %" columnKey="winRate" sort={sort} title={hintTitle("range-band-col-win")} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-mean-${side}`}><SortHeader label="μ Ret" columnKey="meanReturn" sort={sort} title={hintTitle("range-band-col-mean")} filter={<ColumnFilterButton cf={cf} columnKey="meanReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-median-${side}`}><SortHeader label="Med" columnKey="medianReturn" sort={sort} title={hintTitle("range-band-col-median")} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-std-${side}`}><SortHeader label="σ" columnKey="stdReturn" sort={sort} title={hintTitle("range-band-col-std")} filter={<ColumnFilterButton cf={cf} columnKey="stdReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-lift-${side}`}><SortHeader label="Lift" columnKey="lift" sort={sort} title={hintTitle("range-band-col-lift")} filter={<ColumnFilterButton cf={cf} columnKey="lift" rows={baseRows} />} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-tstat-${side}`}><SortHeader label="t-stat" columnKey="tStat" sort={sort} title={hintTitle("range-band-col-tstat")} filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
+                <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-band-${side}`}><SortHeader label="Band" columnKey="band" sort={sort} hint={getHint("range-band-col-band")} hintId="range-band-col-band" filter={<ColumnFilterButton cf={cf} columnKey="band" rows={baseRows} />} /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-hits-${side}`}><SortHeader label="Bars in band" columnKey="hits" sort={sort} hint={getHint("range-band-col-hits")} hintId="range-band-col-hits" filter={<ColumnFilterButton cf={cf} columnKey="hits" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-win-${side}`}><SortHeader label={G.pctUp(hz)} columnKey="winRate" sort={sort} hint={getHint("range-band-col-win")} hintId="range-band-col-win" filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-mean-${side}`}><SortHeader label={optHeader("avg", { h: hz })} columnKey="meanReturn" sort={sort} hint={getHint("range-band-col-mean")} hintId="range-band-col-mean" filter={<ColumnFilterButton cf={cf} columnKey="meanReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-median-${side}`}><SortHeader label={optHeader("median", { h: hz })} columnKey="medianReturn" sort={sort} hint={getHint("range-band-col-median")} hintId="range-band-col-median" filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-std-${side}`}><SortHeader label={optHeader("std", { h: hz })} columnKey="stdReturn" sort={sort} hint={getHint("range-band-col-std")} hintId="range-band-col-std" filter={<ColumnFilterButton cf={cf} columnKey="stdReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-lift-${side}`}><SortHeader label="vs all bars (pp)" columnKey="lift" sort={sort} hint={getHint("range-band-col-lift")} hintId="range-band-col-lift" filter={<ColumnFilterButton cf={cf} columnKey="lift" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-tstat-${side}`}><SortHeader label="t-stat" columnKey="tStat" sort={sort} hint={getHint("range-band-col-tstat")} hintId="range-band-col-tstat" filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
                 {showOos && (
                   <>
                     <th className="text-right px-2 py-1 font-bold text-cyan-400 border-l border-border" data-testid={`range-band-col-oos-hits-${side}`}>
-                      <SortHeader label="OOS Hits" columnKey="oosHits" sort={sort} title={hintTitle("range-band-col-oos-hits")} filter={<ColumnFilterButton cf={cf} columnKey="oosHits" rows={baseRows} />} align="right" />
+                      <SortHeader label="Test bars in band" columnKey="oosHits" sort={sort} hint={getHint("range-band-col-oos-hits")} hintId="range-band-col-oos-hits" filter={<ColumnFilterButton cf={cf} columnKey="oosHits" rows={baseRows} />} align="right" />
                     </th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-mean-${side}`}><SortHeader label="OOS μ" columnKey="oosMean" sort={sort} title={hintTitle("range-band-col-oos-mean")} filter={<ColumnFilterButton cf={cf} columnKey="oosMean" rows={baseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-lift-${side}`}><SortHeader label="OOS Lift" columnKey="oosLift" sort={sort} title={hintTitle("range-band-col-oos-lift")} filter={<ColumnFilterButton cf={cf} columnKey="oosLift" rows={baseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-win-${side}`}><SortHeader label="OOS Win%" columnKey="oosWinRate" sort={sort} title={hintTitle("range-band-col-oos-win")} filter={<ColumnFilterButton cf={cf} columnKey="oosWinRate" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-mean-${side}`}><SortHeader label={`Test avg fwd${hz ? ` ${hz}` : ""} %`} columnKey="oosMean" sort={sort} hint={getHint("range-band-col-oos-mean")} hintId="range-band-col-oos-mean" filter={<ColumnFilterButton cf={cf} columnKey="oosMean" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-lift-${side}`}><SortHeader label="Test vs all bars (pp)" columnKey="oosLift" sort={sort} hint={getHint("range-band-col-oos-lift")} hintId="range-band-col-oos-lift" filter={<ColumnFilterButton cf={cf} columnKey="oosLift" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400" data-testid={`range-band-col-oos-win-${side}`}><SortHeader label={`Test ${G.pctUp(hz)}`} columnKey="oosWinRate" sort={sort} hint={getHint("range-band-col-oos-win")} hintId="range-band-col-oos-win" filter={<ColumnFilterButton cf={cf} columnKey="oosWinRate" rows={baseRows} />} align="right" /></th>
                   </>
                 )}
-                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-last-hit-${side}`}><SortHeader label="Last Hit" columnKey="lastDate" sort={sort} title={hintTitle("range-band-col-last-hit")} filter={<ColumnFilterButton cf={cf} columnKey="lastDate" rows={baseRows} />} align="right" /></th>
-                <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-now-${side}`}><SortHeader label="Now" columnKey="now" sort={sort} title={hintTitle("range-band-col-now")} filter={<ColumnFilterButton cf={cf} columnKey="now" rows={baseRows} />} /></th>
-                {onPlot && <th className="text-right px-2 py-1 font-bold" title="Plot this band's indicators on Charts">Charts</th>}
+                <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-last-hit-${side}`}><SortHeader label="Last in band" columnKey="lastDate" sort={sort} hint={getHint("range-band-col-last-hit")} hintId="range-band-col-last-hit" filter={<ColumnFilterButton cf={cf} columnKey="lastDate" rows={baseRows} />} align="right" /></th>
+                <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-now-${side}`}><SortHeader label="In band now" columnKey="now" sort={sort} hint={getHint("range-band-col-now")} hintId="range-band-col-now" filter={<ColumnFilterButton cf={cf} columnKey="now" rows={baseRows} />} /></th>
+                {onPlot && <th className="text-right px-2 py-1 font-bold" title="Plot this band's indicators on Charts">{optHeader("actions")}</th>}
               </tr>
             </thead>
             <tbody>
@@ -1371,6 +1377,7 @@ function ResultPanel({
         plotTicker={plotTicker}
         onPlot={mode === "single" ? (band) => onPlot(band, "long") : undefined}
         cf={cfLong}
+        hz={horizonLabel}
       />
       {/* Short bands */}
       <BandTable
@@ -1387,6 +1394,7 @@ function ResultPanel({
         plotTicker={plotTicker}
         onPlot={mode === "single" ? (band) => onPlot(band, "short") : undefined}
         cf={cfShort}
+        hz={horizonLabel}
       />
     </div>
   );

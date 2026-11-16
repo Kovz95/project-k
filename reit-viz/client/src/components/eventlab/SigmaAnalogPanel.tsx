@@ -6,6 +6,12 @@ import { FlaskConical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { THIN_N, type SigmaAnalogResult } from "@/lib/sigmaAnalogs";
+import { ColHead } from "@/components/ColHead";
+import { fsHead, type FsCtx } from "@/lib/forwardStatsColumns";
+import { SIGMA_PANEL_EVENT_HEADS } from "@/lib/sigmaColumns";
+
+// Stats table: rows are horizons in trading days after each past move (lib/forwardStatsColumns).
+const PANEL_FS_CTX: FsCtx = { from: "the past move day's close" };
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const share = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${Math.round(v * 100)}%`);
@@ -67,12 +73,12 @@ export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, l
       <div className="mt-2 flex flex-wrap items-start gap-6">
         <table className="text-[11px] font-mono self-start" data-testid={`sigma-analog-stats-${ticker}`}>
           <thead className="text-muted-foreground"><tr>
-            <th className="text-left pr-3 font-medium">Horizon</th>
-            <th className="text-right pr-3 font-medium">Median</th>
-            <th className="text-right pr-3 font-medium">Mean</th>
-            <th className="text-right pr-3 font-medium" title="Share of forward moves with today's sign">Continues</th>
-            <th className="text-right pr-3 font-medium" title="Unconditional share of all days moving in today's direction over the same history">Base</th>
-            <th className="text-right pr-3 font-medium">p25 / p75</th>
+            <th className="text-left pr-3 font-medium align-bottom"><ColHead {...fsHead("horizon", PANEL_FS_CTX)} /></th>
+            <th className="text-right pr-3 font-medium align-bottom"><ColHead {...fsHead("median", PANEL_FS_CTX)} align="right" /></th>
+            <th className="text-right pr-3 font-medium align-bottom"><ColHead {...fsHead("mean", PANEL_FS_CTX)} align="right" /></th>
+            <th className="text-right pr-3 font-medium align-bottom"><ColHead {...fsHead("keptGoing", PANEL_FS_CTX)} align="right" /></th>
+            <th className="text-right pr-3 font-medium align-bottom"><ColHead {...fsHead("anyDaySameWay", PANEL_FS_CTX)} align="right" /></th>
+            <th className="text-right pr-3 font-medium align-bottom"><ColHead {...fsHead("p25p75", PANEL_FS_CTX)} align="right" /></th>
           </tr></thead>
           <tbody>
             {result.stats.map((s, i) => {
@@ -98,9 +104,9 @@ export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, l
         </div>
         <table className="text-[11px] font-mono" data-testid={`sigma-analog-events-${ticker}`}>
           <thead className="text-muted-foreground"><tr>
-            <th className="text-left pr-3 font-medium">Date</th>
-            <th className="text-right pr-3 font-medium">σ</th>
-            {result.stats.map((s) => <th key={s.horizon} className="text-right pr-3 font-medium">+{s.horizon}d</th>)}
+            <th className="text-left pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.date} col="sap-date" /></th>
+            <th className="text-right pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.z} col="sap-z" align="right" /></th>
+            {result.stats.map((s) => <th key={s.horizon} className="text-right pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.fwd(s.horizon)} col={`sap-fwd${s.horizon}`} align="right" /></th>)}
           </tr></thead>
           <tbody>
             {events.map((e) => (

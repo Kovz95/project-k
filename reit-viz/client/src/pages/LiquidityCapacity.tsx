@@ -33,6 +33,9 @@ import { useWorkbookAdv, useBulkAdv, type AdvEntry } from "@/lib/workbookAdv";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
+import { PS, PSH } from "@/lib/columns/pairStats";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
@@ -69,6 +72,21 @@ import {
 } from "@/lib/liquidityCapacity";
 
 const ADV_WINDOW = 63; // trading days ≈ 3 months
+
+// Pairs table: header + hover + filter label per column (docs/plain-english-headers-plan.md
+// §C14; pair stats from lib/columns/pairStats). Keys are the persisted sort/filter keys;
+// the CSV keeps its snake_case headers.
+const LIQ_PAIR_COLS: Record<string, { label: string; hint: Hint }> = {
+  bucket: { label: "Size tier (worse leg)", hint: { does: "Sizing tier cleared by the less liquid leg; shows both tiers when the legs differ." } },
+  advA: { label: "Larger leg $ ADV ($M)", hint: { does: "The more liquid leg's daily $ volume on your ADV basis, after the stress haircut." } },
+  advB: { label: "Smaller leg $ ADV ($M)", hint: { does: "The less liquid leg's daily $ volume on your ADV basis, after the stress haircut.", read: "This leg usually binds the pair's size." } },
+  advRatio: { label: "Liquidity match %", hint: { does: "Smaller ÷ larger leg $ ADV.", read: "100% = perfectly matched liquidity; low = one leg will be much harder to trade." } },
+  corr: { label: PS.corr("3M"), hint: { ...PSH.corr(`${ADV_WINDOW} sessions`), note: "— = bars not cached server-side yet." } },
+  spreadZ: { label: PS.z("ratio", "3M"), hint: { ...PSH.z("ratio", `${ADV_WINDOW} sessions`), note: "+ = A rich vs B (fade: short A / long B). Sorts by |z|." } },
+  pairMaxPosPct: { label: "Max size per leg (% AUM)", hint: { does: "Largest equal-sized position per leg at your build/exit settings, as % of AUM.", read: "The smaller leg's max position binds the pair." } },
+  pairMaxPosMM: { label: "Max size per leg ($M)", hint: { does: "The same max position per leg, in $ millions." } },
+  pairExitDays: { label: "Days to exit (slower leg)", hint: { does: "Trading days to unwind the pair at your exit participation: the slower leg's days to exit." } },
+};
 const AUM_CHIPS_MM = [500, 1000, 2000, 3000, 5000];
 
 interface Row {
@@ -294,17 +312,17 @@ export default function LiquidityCapacity() {
   const pairStatsRef = useRef<Map<string, { corr: number | null; z: number | null; asOf: string | null; stale: boolean }>>(new Map());
   const pairFilterColumns = useMemo<FilterColumn<LiquidityPair>[]>(() => [
     { key: "pair", type: "text", label: "Pair", get: (p) => `${p.a.display}/${p.b.display}` },
-    { key: "bucket", type: "cat", label: "Bucket", get: (p) => filterBucketLabel(Math.max(p.a.bucket, p.b.bucket)) },
-    { key: "advA", type: "num", label: "ADV A", scale: 1e6, get: (p) => p.a.effAdvMM },
-    { key: "advB", type: "num", label: "ADV B", scale: 1e6, get: (p) => p.b.effAdvMM },
+    { key: "bucket", type: "cat", label: LIQ_PAIR_COLS.bucket.label, get: (p) => filterBucketLabel(Math.max(p.a.bucket, p.b.bucket)) },
+    { key: "advA", type: "num", label: LIQ_PAIR_COLS.advA.label, scale: 1e6, get: (p) => p.a.effAdvMM },
+    { key: "advB", type: "num", label: LIQ_PAIR_COLS.advB.label, scale: 1e6, get: (p) => p.b.effAdvMM },
     // Stored 0–1, shown as a % → filter in the % shown.
-    { key: "advRatio", type: "num", label: "ADV ratio %", get: (p) => (p.advRatio == null ? null : p.advRatio * 100) },
-    { key: "corr", type: "num", label: `Corr ${ADV_WINDOW}d`, get: (p) => pairStatsRef.current.get(p.key)?.corr ?? null },
+    { key: "advRatio", type: "num", label: LIQ_PAIR_COLS.advRatio.label, get: (p) => (p.advRatio == null ? null : p.advRatio * 100) },
+    { key: "corr", type: "num", label: LIQ_PAIR_COLS.corr.label, get: (p) => pairStatsRef.current.get(p.key)?.corr ?? null },
     // Signed z, as displayed (the sort uses |z|) so "<-2" / ">2" both work.
-    { key: "spreadZ", type: "num", label: "Spread z", get: (p) => pairStatsRef.current.get(p.key)?.z ?? null },
-    { key: "pairMaxPosPct", type: "num", label: "Pair max %", get: (p) => p.pairMaxPosPct },
-    { key: "pairMaxPosMM", type: "num", label: "Pair max $", scale: 1e6, get: (p) => p.pairMaxPosMM },
-    { key: "pairExitDays", type: "num", label: "Exit days", get: (p) => p.pairExitDays },
+    { key: "spreadZ", type: "num", label: LIQ_PAIR_COLS.spreadZ.label, get: (p) => pairStatsRef.current.get(p.key)?.z ?? null },
+    { key: "pairMaxPosPct", type: "num", label: LIQ_PAIR_COLS.pairMaxPosPct.label, get: (p) => p.pairMaxPosPct },
+    { key: "pairMaxPosMM", type: "num", label: LIQ_PAIR_COLS.pairMaxPosMM.label, scale: 1e6, get: (p) => p.pairMaxPosMM },
+    { key: "pairExitDays", type: "num", label: LIQ_PAIR_COLS.pairExitDays.label, get: (p) => p.pairExitDays },
   ], [filterBucketLabel]);
   const cfPairs = useColumnFilters(pairFilterColumns, { persistKey: "liquidity-pairs" });
 
@@ -1080,15 +1098,15 @@ export default function LiquidityCapacity() {
                 <thead className="bg-card/40 sticky top-0">
                   <tr>
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label="Pair" columnKey="pair" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pair" rows={pairBaseRows} />} /></th>
-                    <th className="text-left px-2 py-1 font-mono" title="Worse leg's tier"><SortHeader label="Bucket" columnKey="bucket" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="bucket" rows={pairBaseRows} />} /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Larger leg's basis ADV (after haircut)"><SortHeader label="ADV A" columnKey="advA" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advA" rows={pairBaseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Smaller leg's basis ADV (after haircut)"><SortHeader label="ADV B" columnKey="advB" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advB" rows={pairBaseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Smaller ÷ larger leg ADV — 100% = perfectly matched liquidity"><SortHeader label="ADV ratio" columnKey="advRatio" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advRatio" rows={pairBaseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title={`Pearson correlation of daily returns over the last ${ADV_WINDOW} sessions (— = bars not cached server-side yet)`}><SortHeader label={`Corr ${ADV_WINDOW}d`} columnKey="corr" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="corr" rows={pairBaseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title={`Z-score of the current A/B price ratio vs its own last ${ADV_WINDOW} sessions. + = A rich vs B (fade: short A / long B), − = A cheap. Sorts by magnitude.`}><SortHeader label="Spread z" columnKey="spreadZ" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="spreadZ" rows={pairBaseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Equal-sized legs: the smaller leg's max position binds the pair"><SortHeader label="Pair max %" columnKey="pairMaxPosPct" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pairMaxPosPct" rows={pairBaseRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Pair position per leg, in dollars"><span className="inline-flex items-center gap-0.5 flex-row-reverse">Pair max $<ColumnFilterButton cf={cfPairs} columnKey="pairMaxPosMM" rows={pairBaseRows} /></span></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Days to unwind the pair — the slower leg"><SortHeader label="Exit days" columnKey="pairExitDays" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pairExitDays" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-left px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.bucket.label} hint={LIQ_PAIR_COLS.bucket.hint} columnKey="bucket" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="bucket" rows={pairBaseRows} />} /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.advA.label} hint={LIQ_PAIR_COLS.advA.hint} columnKey="advA" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advA" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.advB.label} hint={LIQ_PAIR_COLS.advB.hint} columnKey="advB" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advB" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.advRatio.label} hint={LIQ_PAIR_COLS.advRatio.hint} columnKey="advRatio" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advRatio" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.corr.label} hint={LIQ_PAIR_COLS.corr.hint} columnKey="corr" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="corr" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.spreadZ.label} hint={LIQ_PAIR_COLS.spreadZ.hint} columnKey="spreadZ" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="spreadZ" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.pairMaxPosPct.label} hint={LIQ_PAIR_COLS.pairMaxPosPct.hint} columnKey="pairMaxPosPct" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pairMaxPosPct" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><ColHead col="pairMaxPosMM" align="right" label={LIQ_PAIR_COLS.pairMaxPosMM.label} hint={LIQ_PAIR_COLS.pairMaxPosMM.hint} filter={<ColumnFilterButton cf={cfPairs} columnKey="pairMaxPosMM" rows={pairBaseRows} />} /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.pairExitDays.label} hint={LIQ_PAIR_COLS.pairExitDays.hint} columnKey="pairExitDays" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pairExitDays" rows={pairBaseRows} />} align="right" /></th>
                   </tr>
                 </thead>
                 <tbody>

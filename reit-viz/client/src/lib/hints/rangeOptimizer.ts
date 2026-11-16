@@ -22,7 +22,7 @@ const BAND_RULE =
   "A band is one cell of the quantile grid: each selected indicator is cut into Bins quantile buckets (edges from the sample, per ticker in pool mode) and a combo of Combo Size indicators defines Bins^Combo cells. A cell qualifies when it has at least Min Hits bars and |lift| ≥ Min Lift.";
 const LIFT = "Lift = mean forward return of the bars in the band − baseline mean over ALL eligible bars at the same horizon. Positive lift → Long Bands, negative → Short Bands.";
 const WF =
-  "Walk-forward (single-name runs only): the first Train % of eligible bars set the quantile edges and the in-sample columns; the remaining bars are scored out of sample as OOS Hits / μ / Lift / Win %, with OOS lift measured against the OOS baseline.";
+  "Walk-forward (single-name runs only): the first Train % of eligible bars set the quantile edges and the in-sample columns; the remaining bars are scored out of sample as the Test columns (bars in band / avg fwd / vs all bars / % up), with OOS lift measured against the OOS baseline.";
 const WARMUP = "The first 252 daily (52 weekly, 24 monthly) bars are warm-up and never counted.";
 const HORIZONS = HORIZON_OPTIONS.map((h) => `${h.label} = ${h.days}d`).join(", ");
 
@@ -134,19 +134,19 @@ export const RANGE_HINTS: HintCatalog = {
   // ── Band tables ───────────────────────────────────────────────────────────
   "range-band-limit": { does: "How many of the qualifying bands to list, after the firing and column filters and the current sort." },
   "range-band-col-band": { does: "Sort by the band's definition: one line per indicator with its value range and quantile (pool mode shows the quantile only, since cut-offs are per ticker)." },
-  "range-band-col-hits": { does: "Sort by the number of bars that fell in the band (in-sample bars when walk-forward is on).", note: "Must be at least Min Hits." },
-  "range-band-col-win": { does: "Sort by the share of the band's forward returns above zero (not above the baseline)." },
+  "range-band-col-hits": { does: "Bars in band: the number of bars that fell in the band (in-sample bars when walk-forward is on).", note: "Must be at least Min Hits." },
+  "range-band-col-win": { does: "% up: share of the band's forward returns above zero (not above the baseline). Not a target hit." },
   "range-band-col-mean": { does: "Sort by the mean forward return of the band's bars at the horizon.", read: FWD },
   "range-band-col-median": { does: "Sort by the median forward return of the band's bars." },
   "range-band-col-std": { does: "Sort by the sample standard deviation of the band's forward returns." },
-  "range-band-col-lift": { does: "Sort by lift: band mean minus the baseline mean.", read: LIFT + " Must be at least Min Lift in size." },
+  "range-band-col-lift": { does: "vs all bars (pp): band mean minus the baseline mean over all eligible bars, in percentage points.", read: LIFT + " Must be at least Min Lift in size." },
   "range-band-col-tstat": { does: "Sort by t-stat = lift / (σ / √hits): how many standard errors the band's mean sits from the baseline.", read: "|t| ≥ 2 is the usual bar; overlapping forward windows inflate it, so treat it as a ranking aid, not a p-value." },
-  "range-band-col-oos-hits": { does: "Sort by the number of out-of-sample bars that fell in the band (walk-forward only).", read: WF },
+  "range-band-col-oos-hits": { does: "Test bars in band: the number of out-of-sample bars that fell in the band (walk-forward only).", read: WF },
   "range-band-col-oos-mean": { does: "Sort by the mean out-of-sample forward return of the band." },
-  "range-band-col-oos-lift": { does: "Sort by out-of-sample lift (OOS band mean − OOS baseline mean). Green when its sign agrees with the in-sample lift, amber when it flipped." },
+  "range-band-col-oos-lift": { does: "Test vs all bars: out-of-sample lift (OOS band mean − OOS baseline mean). Green when its sign agrees with the in-sample lift, amber when it flipped." },
   "range-band-col-oos-win": { does: "Sort by the share of out-of-sample band returns above zero." },
-  "range-band-col-last-hit": { does: "Sort by the most recent bar date that fell in the band." },
-  "range-band-col-now": { does: "Sort by whether the band is live: ● when the last bar sits in it (single), or the tickers currently in it (pool / basket)." },
+  "range-band-col-last-hit": { does: "Last in band: the most recent bar date that fell in the band." },
+  "range-band-col-now": { does: "In band now: whether the band is live: ● when the last bar sits in it (single), or the tickers currently in it (pool / basket)." },
 
   // ── Result panel ──────────────────────────────────────────────────────────
   "range-firing-filter": {
@@ -162,11 +162,11 @@ export const RANGE_EXPLAINERS: ExplainerCatalog = {
     intro: BAND_RULE + " " + FWD + " " + WARMUP,
     rows: [
       { label: "Baseline", does: "Mean and σ of the forward return over every eligible bar of every dataset in the run (the summary bar).", reads: "What a random bar did." },
-      { label: "Hits", does: "Bars inside the cell.", reads: "Sample size; ≥ Min Hits." },
-      { label: "Lift", does: "Cell mean − baseline mean. Positive → Long Bands, negative → Short Bands; tables sort by |lift|.", reads: "Edge per trade over doing nothing." },
-      { label: "Win %", does: "Share of the cell's forward returns above zero.", reads: "Consistency, independent of the baseline." },
+      { label: "Bars in band", does: "Bars inside the cell.", reads: "Sample size; ≥ Min Hits." },
+      { label: "vs all bars (pp)", does: "Cell mean − baseline mean. Positive → Long Bands, negative → Short Bands; tables sort by |lift|.", reads: "Edge per trade over doing nothing." },
+      { label: "% up", does: "Share of the cell's forward returns above zero.", reads: "Consistency, independent of the baseline." },
       { label: "t-stat", does: "lift / (sample σ / √hits).", reads: "|t| ≥ 2 is the usual bar; overlapping windows inflate it." },
-      { label: "Now / Last Hit", does: "Whether the last bar sits in the band (which tickers, in pool mode) and the last date any bar did.", reads: "Today's screen." },
+      { label: "In band now / Last in band", does: "Whether the last bar sits in the band (which tickers, in pool mode) and the last date any bar did.", reads: "Today's screen." },
     ],
     more: "lib/rangeSearch.ts",
   },
@@ -174,9 +174,9 @@ export const RANGE_EXPLAINERS: ExplainerCatalog = {
     title: "Walk-forward IS / OOS",
     intro: WF,
     rows: [
-      { label: "In-sample columns", does: "Hits, Win %, μ, Lift, t-stat from the first Train % of eligible bars; quantile edges come from the same bars.", reads: "What the search fitted." },
-      { label: "OOS columns", does: "The same cell (same edges) applied to the remaining bars: OOS Hits, OOS μ, OOS Lift (vs the OOS baseline), OOS Win %.", reads: "Did the edge survive unseen data?" },
-      { label: "Colour", does: "OOS Lift is green when its sign matches the in-sample lift, amber when it flipped.", reads: "Amber = weak or lucky band." },
+      { label: "In-sample columns", does: "Bars in band, % up, Avg fwd, vs all bars, t-stat from the first Train % of eligible bars; quantile edges come from the same bars.", reads: "What the search fitted." },
+      { label: "OOS columns", does: "The same cell (same edges) applied to the remaining bars: Test bars in band, Test avg fwd, Test vs all bars (vs the OOS baseline), Test % up.", reads: "Did the edge survive unseen data?" },
+      { label: "Colour", does: "Test vs all bars is green when its sign matches the in-sample lift, amber when it flipped.", reads: "Amber = weak or lucky band." },
     ],
     finding: "Only single-name runs (and Combined baskets) support it: pooled searches share edges across tickers and have no per-ticker split.",
   },

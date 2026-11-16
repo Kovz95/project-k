@@ -7,6 +7,9 @@ import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "luci
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
+import { HintTh, ValidateTable } from "@/components/ValidateTable";
+import { GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildSingleBundle } from "@/lib/universalSweep";
@@ -34,6 +37,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const cancel = useRef(false);
+  const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`sr-col-${col}`} />;
 
   const ids = useMemo(() => { const ok = new Set(srSignalIds(true)); return enabledSignalIds.filter((id) => ok.has(id)); }, [enabledSignalIds]);
   const runKey = `${tickers.join(",")}|${JSON.stringify(cfg)}|${ids.join(",")}|${minYears}`;
@@ -124,15 +128,20 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
           <div className="overflow-auto max-h-[480px] border border-border/40 rounded">
             <table className="text-[11px] font-mono w-full" data-testid="sr-table">
               <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-                <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-left">Live signal (pick)</th><th className="px-1.5 text-left">Dir</th>
-                <th className="px-1.5 text-right" title="Last time the picked signal fired">Fired</th>
-                <th className="px-1.5 text-right" title="Finished training trades of the picked signal">Train n</th>
-                <th className="px-1.5 text-right" title="Mean training trade over the horizon">Train mean</th>
-                <th className="px-1.5 text-right" title="Training t-stat (what an optimizer ranks by)">Train t</th>
-                <th className="px-1.5 text-right" title="Past month-end picks for this stock that have finished">WF picks</th>
-                <th className="px-1.5 text-right">WF mean</th>
-                <th className="px-1.5 text-right" title="WF mean · n / (n + 3)">WF exp.</th>
-                <th className="px-1.5 text-right">WF hit</th><th className="px-1.5 text-right">WF t</th><th />
+                {th("rank", "Rank", { does: "Position by the rank-by stat.", read: "— = not scored (fewer past picks than the minimum)." })}
+                {th("ticker", "Ticker", "The stock.", "left")}
+                {th("signal", "Live signal (pick)", "The signal setting picked for this stock today: the best-scoring live signal on trades finished so far.", "left")}
+                {th("side", "Side", "Long or Short: the direction the picked signal calls.", "left")}
+                {th("fired", "Last fired", "Date the picked signal last triggered.")}
+                {th("train-n", "Training trades", GH.sampleSize("finished in-sample trades of the picked signal"))}
+                {th("train-mean", `Training avg ${cfg.h} bars %`, `Mean in-sample trade return over the ${cfg.h}-bar horizon.`)}
+                {th("train-t", "Training t", { does: "In-sample t-stat of the picked signal's trades.", read: "What an optimizer ranks by; inflated by the search over settings." })}
+                {th("wf-picks", "Past picks", GH.sampleSize("finished past month-end walk-forward picks for this stock"))}
+                {th("wf-mean", `Past picks avg ${cfg.h} bars %`, `Mean ${cfg.h}-bar return of this stock's past walk-forward picks.`)}
+                {th("wf-exp", "Expected (shrunk) %", { does: "Past-picks avg × n ÷ (n + 3).", read: "Shrunk toward 0 when there are few past picks." })}
+                {th("wf-hit", "Past picks % up", "Share of past picks that made money over the horizon (in the pick's direction).")}
+                {th("wf-t", "Past picks t", GH.tStat("past picks' returns"))}
+                <th />
               </tr></thead>
               <tbody>
                 {ranked.length === 0 && <tr><td colSpan={14} className="px-2 py-2 text-muted-foreground">No stock has a qualifying live signal today.</td></tr>}
@@ -180,15 +189,12 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
                   <Input type="number" min={2} max={20} defaultValue={years} onChange={(e) => { const v = Math.round(+e.target.value); if (v >= 2) setYears(v); }} className="h-6 w-12 text-[11px]" data-testid="sr-val-years" /></label></Hinted>
               </div>
               <div className="text-[11px]" data-testid="sr-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{val.decisions.toLocaleString()} stock-month decisions · {val.months.length} month-ends</span></div>
-              <table className="text-[11px]" data-testid="sr-val-table">
-                <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Test</th><th className="text-right pr-2">Mean</th><th className="text-right pr-2">t</th><th className="text-left">What it is</th></tr></thead>
-                <tbody>
-                  <tr className="border-t border-border/40" data-testid="sr-val-ic"><td className="pr-3 py-0.5 font-medium">Record IC</td><td className="pr-2 text-right font-mono">{f2(val.ic.mean, 3)}</td><td className={`pr-2 text-right font-mono ${(val.ic.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(val.ic.t)}</td><td className="text-muted-foreground">rank correlation of the score with the pick's realised return, across that month's stocks</td></tr>
-                  <tr className="border-t border-border/40" data-testid="sr-val-tmb"><td className="pr-3 py-0.5 font-medium">Top − bottom half</td><td className="pr-2 text-right font-mono">{pct(val.tmb.mean)}</td><td className="pr-2 text-right font-mono">{f2(val.tmb.t)}</td><td className="text-muted-foreground">return of the better-scored half minus the worse half, per pick</td></tr>
-                  <tr className="border-t border-border/40" data-testid="sr-val-all"><td className="pr-3 py-0.5 font-medium">Act on every pick</td><td className="pr-2 text-right font-mono">{pct(val.all.mean)}</td><td className="pr-2 text-right font-mono">{f2(val.all.t)}</td><td className="text-muted-foreground">control: does picking the best live signal pay at all? (positive in {f2(val.all.hit, 0)}% of months)</td></tr>
-                  <tr className="border-t border-border/40" data-testid="sr-val-is"><td className="pr-3 py-0.5 font-medium">In-sample t IC</td><td className="pr-2 text-right font-mono">{f2(val.icIS.mean, 3)}</td><td className="pr-2 text-right font-mono">{f2(val.icIS.t)}</td><td className="text-muted-foreground">control: ranking by the picked signal's own training t, as an optimizer would</td></tr>
-                </tbody>
-              </table>
+              <ValidateTable testId="sr-val-table" whatLabel="What it is" rows={[
+                { testId: "sr-val-ic", test: "Past-record rank corr.", unit: "corr", mean: val.ic.mean, t: val.ic.t, what: "rank correlation of the score with the pick's realised return, across that month's stocks" },
+                { testId: "sr-val-tmb", test: "Top − bottom half", unit: "%", unitNote: "per pick", mean: val.tmb.mean, t: val.tmb.t, what: "return of the better-scored half minus the worse half, per pick" },
+                { testId: "sr-val-all", test: "Act on every pick", unit: "%", unitNote: "per pick", mean: val.all.mean, t: val.all.t, what: <>control: does picking the best live signal pay at all? (positive in {f2(val.all.hit, 0)}% of months)</> },
+                { testId: "sr-val-is", test: "Training-t rank corr.", unit: "corr", mean: val.icIS.mean, t: val.icIS.t, what: "control: ranking by the picked signal's own training t, as an optimizer would" },
+              ]} />
             </div>
           )}
         </>

@@ -1,4 +1,8 @@
 import MetricPicker from "@/components/MetricPicker";
+import { Hinted } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
+import { PS, PSH } from "@/lib/columns/pairStats";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { loadBasisAlignedAny, buildRollingPath } from "@/lib/attribution";
 import { computePremiumDiff } from "@/lib/premiumDiscount";
@@ -294,7 +298,7 @@ function SignalAnalyzerChart({
           <SignalStat label={`${tickerA}`} value={fmtLegA(analysis.currentA)} />
           <SignalStat label={`${tickerB}`} value={fmtLegB(analysis.currentB)} />
           <SignalStat label="Ratio" value={analysis.currentRatio.toFixed(4)} />
-          <SignalStat label="Half-life" value={analysis.halfLifeDays ? `${analysis.halfLifeDays.toFixed(1)}d` : "—"} />
+          <SignalStat label="Half-life (days)" value={analysis.halfLifeDays ? `${analysis.halfLifeDays.toFixed(1)}d` : "—"} />
         </div>
         {best ? (
           <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
@@ -358,25 +362,23 @@ function SignalAnalyzerChart({
           <table className="w-full text-[10px] font-mono">
             <thead className="bg-card/40 text-muted-foreground">
               <tr>
-                <th className="text-left px-2 py-1.5">Bucket</th>
-                <th className="text-right px-2 py-1.5">n</th>
+                <th className="text-left px-2 py-1.5"><ColHead col="band" label="Signal band" hint={{ does: "Range of the selected signal (z, RSI, percentile …) that defines this row.", read: "▶ marks the band the pair is in today." }} /></th>
+                <th className="text-right px-2 py-1.5"><ColHead col="n" align="right" label="Days in band" hint={{ does: "Historical trading days on which the signal sat in this band.", read: "Grey when under 20: too few days to trust the averages." }} /></th>
                 {SIGNAL_HORIZONS.map((hz) => (
                   <th key={hz.key} className="text-right px-2 py-1.5" colSpan={2}>
-                    {hz.label} avg / hit
+                    <ColHead col={`fwd-${hz.key}`} align="right" label={`Fwd ${hz.label}: avg % / % kept going`}
+                      hint={{ does: `Left: mean % change of the ${tickerA}/${tickerB} ratio ${hz.label} after days in this band. Right: share of those days on which the ratio kept moving AWAY from the centre (up from above-centre bands, down from below-centre ones).`, read: "A high right-hand number means the stretch tended to continue, not revert." }} />
                   </th>
                 ))}
-                <th className="text-right px-2 py-1.5">Ratio range</th>
-                <th className="text-right px-2 py-1.5" title={`${tickerA} price if ${tickerB} stays flat at current`}>
-                  {tickerA} {metricA === "close" ? "$ " : ""}tgt
+                <th className="text-right px-2 py-1.5"><ColHead col="ratio-range" align="right" label="Ratio range in band" hint={{ does: "The A ÷ B ratio levels that match this band's edges today." }} /></th>
+                <th className="text-right px-2 py-1.5">
+                  <ColHead col="tgt-a" align="right" label={`${tickerA} ${metricA === "close" ? "price" : "level"} if ${tickerB} flat`} hint={{ does: `${tickerA}'s level at the middle of this band if ${tickerB} stays where it is now.` }} />
                 </th>
-                <th className="text-right px-2 py-1.5" title={`${tickerB} price if ${tickerA} stays flat at current`}>
-                  {tickerB} {metricB === "close" ? "$ " : ""}tgt
+                <th className="text-right px-2 py-1.5">
+                  <ColHead col="tgt-b" align="right" label={`${tickerB} ${metricB === "close" ? "price" : "level"} if ${tickerA} flat`} hint={{ does: `${tickerB}'s level at the middle of this band if ${tickerA} stays where it is now.` }} />
                 </th>
-                <th
-                  className="text-right px-2 py-1.5"
-                  title="Quality = |20d avg| × (20d hit% − 50) × log10(n+1)/100"
-                >
-                  Q
+                <th className="text-right px-2 py-1.5">
+                  <ColHead col="quality" align="right" label="Setup quality" hint={{ does: "|20d avg| × (20d % kept going − 50) × log10(days in band + 1) ÷ 100.", read: "Higher = a stronger, better-sampled continuation edge; negative = the ratio tended to revert from this band." }} />
                 </th>
               </tr>
             </thead>
@@ -736,12 +738,12 @@ function PairResidenceChart({
           {/* Tail dwell */}
           <div className="grid grid-cols-2 gap-2">
             <SignalStat
-              label={`${res.bands[0].label} · dwell`}
+              label={`Time in ${res.bands[0].label}: median spell × count`}
               value={`${fmtDur(res.lowEx.medDur)} × ${res.lowEx.count}`}
               valueClass="text-sky-400"
             />
             <SignalStat
-              label={`${res.bands[res.bands.length - 1].label} · dwell`}
+              label={`Time in ${res.bands[res.bands.length - 1].label}: median spell × count`}
               value={`${fmtDur(res.highEx.medDur)} × ${res.highEx.count}`}
               valueClass="text-rose-400"
             />
@@ -2084,10 +2086,12 @@ export default function Pairs() {
               No current data · ends {pairDataEnds}
             </span>
           )}
-          <StatChip label="Ratio" value={stats.lastRatio?.toFixed(4)} />
-          <StatChip label="Log Ratio" value={stats.lastLogRatio?.toFixed(4)} />
+          <StatChip id="ratio" label={PS.ratioNow} hint={PSH.ratioNow()} value={stats.lastRatio?.toFixed(4)} />
+          <StatChip id="log-ratio" label={PS.logRatioNow} hint={PSH.logRatioNow()} value={stats.lastLogRatio?.toFixed(4)} />
           <StatChip
-            label={`Raw Z (${zWindow}d)`}
+            id="z-log"
+            label={PS.z("logRatio", `${zWindow}d`)}
+            hint={PSH.z("logRatio", `${zWindow} days`)}
             value={stats.lastZScore?.toFixed(3)}
             highlight={
               stats.lastZScore !== undefined
@@ -2098,7 +2102,9 @@ export default function Pairs() {
             }
           />
           <StatChip
-            label={`Spread Z`}
+            id="z-spread"
+            label={PS.z("hedgedSpread", `${spreadZWindow}d`)}
+            hint={{ ...PSH.z("hedgedSpread", `${spreadZWindow} days`), note: `β from a ${betaLookback}-day rolling regression of ln A on ln B.` }}
             value={stats.lastSpreadZ?.toFixed(3)}
             highlight={
               stats.lastSpreadZ !== undefined
@@ -2109,7 +2115,9 @@ export default function Pairs() {
             }
           />
           <StatChip
-            label={`OLS Z`}
+            id="z-ols"
+            label={PS.z("olsResid", `${olsResidWindow}d`)}
+            hint={PSH.z("olsResid", `${olsResidWindow} days`)}
             value={stats.lastOlsResidZ?.toFixed(3)}
             highlight={
               stats.lastOlsResidZ !== undefined
@@ -2120,7 +2128,9 @@ export default function Pairs() {
             }
           />
           <StatChip
-            label="Pct Rank"
+            id="ratio-pctile"
+            label={PS.ratioPctile}
+            hint={PSH.ratioPctile()}
             value={stats.lastPctRank !== undefined ? `${stats.lastPctRank.toFixed(1)}%` : undefined}
             highlight={
               stats.lastPctRank !== undefined
@@ -2130,25 +2140,27 @@ export default function Pairs() {
                 : undefined
             }
           />
-          <StatChip label={`Corr (${zWindow}d)`} value={stats.lastCorr?.toFixed(3)} />
+          <StatChip id="corr" label={PS.corr(`${zWindow}d`)} hint={PSH.corr(`${zWindow} days`)} value={stats.lastCorr?.toFixed(3)} />
           <div className="h-4 w-px bg-border" />
-          <StatChip label="Ratio μ" value={stats.ratioMean?.toFixed(4)} />
-          <StatChip label="Ratio σ" value={stats.ratioStd?.toFixed(4)} />
-          <StatChip label="Ratio Range" value={`${stats.ratioMin?.toFixed(3)} – ${stats.ratioMax?.toFixed(3)}`} />
+          <StatChip id="ratio-avg" label={PS.avgRatio()} hint={PSH.avgRatio()} value={stats.ratioMean?.toFixed(4)} />
+          <StatChip id="ratio-sd" label={PS.ratioSd()} hint={PSH.ratioSd()} value={stats.ratioStd?.toFixed(4)} />
+          <StatChip id="ratio-range" label={PS.ratioRange} hint={PSH.ratioRange()} value={`${stats.ratioMin?.toFixed(3)} – ${stats.ratioMax?.toFixed(3)}`} />
           <div className="h-4 w-px bg-border" />
-          <StatChip label="Beta" value={stats.lastBeta?.toFixed(3)} />
-          <StatChip label="R²" value={stats.lastR2?.toFixed(3)} />
+          <StatChip id="beta" label={PS.beta(`${zWindow}d`)} hint={PSH.beta(`${zWindow} days`)} value={stats.lastBeta?.toFixed(3)} />
+          <StatChip id="r2" label={PS.r2(`${zWindow}d`)} hint={PSH.r2(`${zWindow} days`)} value={stats.lastR2?.toFixed(3)} />
           {stats.cointStats && (
             <>
               <div className="h-4 w-px bg-border" />
-              <StatChip label="ADF" value={stats.cointStats.adfStat.toFixed(3)} />
+              <StatChip id="adf" label={PS.adf} hint={PSH.adf()} value={stats.cointStats.adfStat.toFixed(3)} />
               <StatChip
-                label="Coint p"
+                id="coint-p"
+                label={PS.cointP}
+                hint={PSH.cointP()}
                 value={stats.cointStats.pValue < 0.01 ? "<0.01" : stats.cointStats.pValue.toFixed(3)}
                 highlight={stats.cointStats.pValue < 0.05 ? "green" : stats.cointStats.pValue < 0.10 ? "yellow" : "red"}
               />
-              <StatChip label="Hedge" value={stats.cointStats.hedgeRatio.toFixed(3)} />
-              <StatChip label="Half-Life" value={stats.cointStats.halfLife > 0 && stats.cointStats.halfLife < 9999 ? `${stats.cointStats.halfLife.toFixed(1)}d` : "N/A"} />
+              <StatChip id="hedge" label={PS.hedgeRatio} hint={PSH.hedgeRatio()} value={stats.cointStats.hedgeRatio.toFixed(3)} />
+              <StatChip id="half-life" label={PS.halfLife("days")} hint={PSH.halfLife("days", "AR(1) fit on the full-history regression residual of ln A on ln B. N/A = not mean-reverting.")} value={stats.cointStats.halfLife > 0 && stats.cointStats.halfLife < 9999 ? `${stats.cointStats.halfLife.toFixed(1)}d` : "N/A"} />
             </>
           )}
           {/* Crosshair values now render inside each plot (per-chart readout),
@@ -2699,11 +2711,17 @@ const LEG_METRIC_TRIGGER = "h-7 text-xs min-w-[180px] max-w-[280px]";
 
 // Stat chip
 function StatChip({
+  id,
   label,
+  hint,
   value,
   highlight,
 }: {
+  /** Stable id: the hover carries data-hint-id="pairs-stat-<id>". */
+  id: string;
   label: string;
+  /** Plain-English definition shown on hover (lib/columns/pairStats). */
+  hint: Hint;
   value?: string;
   highlight?: "green" | "yellow" | "red";
 }) {
@@ -2717,8 +2735,8 @@ function StatChip({
       : "text-foreground";
 
   return (
-    <div className="flex items-center gap-1.5 text-[11px]">
-      <span className="text-muted-foreground">{label}:</span>
+    <div className="flex items-center gap-1.5 text-[11px]" data-col={id}>
+      <Hinted id={`pairs-stat-${id}`} hint={hint} span><span className="text-muted-foreground cursor-help">{label}:</span></Hinted>
       <span className={`font-mono font-semibold ${colorClass}`}>{value ?? "—"}</span>
     </div>
   );

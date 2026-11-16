@@ -70,6 +70,7 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { swHeader, swHint, swFilterLabel, type SwConcept } from "@/lib/seasonalWindowColumns";
 import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
@@ -363,17 +364,17 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
     { key: "status", type: "cat", label: "Status", get: (r) => (r.isActive ? "Live" : r.daysUntilEnd < 0 ? "Ended" : "Soon") },
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
     { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "dir", type: "cat", label: "Dir", get: (r) => (r.direction === "bullish" ? "Bullish" : "Bearish") },
-    { key: "window", type: "text", label: "Window", get: (r) => `${r.window.startLabel} → ${r.window.endLabel}` },
-    { key: "starts", type: "num", label: "Starts in (days; ≤0 = already started)", get: (r) => r.daysUntilStart },
-    { key: "now", type: "num", label: "Now % (live windows: return so far)", get: (r) => nowReturn(r) },
-    { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the pattern's way", get: (r) => courseShare(r.window.course) },
-    { key: "rest", type: "num", label: "Rest of window avg % (past years in the same spot)", get: (r) => r.window.course?.restMean ?? null },
-    { key: "avg", type: "num", label: "Avg %", get: (r) => r.window.avgReturn },
-    { key: "median", type: "num", label: "Med %", get: (r) => r.window.medianReturn },
-    { key: "win", type: "num", label: "Win %", get: (r) => r.window.winRate },
-    { key: "n", type: "num", label: "N", get: (r) => r.window.years },
-    { key: "t", type: "num", label: "t-stat", get: (r) => r.window.tStat },
+    { key: "dir", type: "cat", label: swFilterLabel("dir"), get: (r) => (r.direction === "bullish" ? "Bullish" : "Bearish") },
+    { key: "window", type: "text", label: swFilterLabel("window"), get: (r) => `${r.window.startLabel} → ${r.window.endLabel}` },
+    { key: "starts", type: "num", label: swFilterLabel("starts"), get: (r) => r.daysUntilStart },
+    { key: "now", type: "num", label: swFilterLabel("now"), get: (r) => nowReturn(r) },
+    { key: "course", type: "num", label: swFilterLabel("course"), get: (r) => courseShare(r.window.course) },
+    { key: "rest", type: "num", label: swFilterLabel("rest"), get: (r) => r.window.course?.restMean ?? null },
+    { key: "avg", type: "num", label: swFilterLabel("avg"), get: (r) => r.window.avgReturn },
+    { key: "median", type: "num", label: swFilterLabel("med"), get: (r) => r.window.medianReturn },
+    { key: "win", type: "num", label: swFilterLabel("win"), get: (r) => r.window.winRate },
+    { key: "n", type: "num", label: swFilterLabel("n"), get: (r) => r.window.years },
+    { key: "t", type: "num", label: swFilterLabel("t"), get: (r) => r.window.tStat },
   ], []);
   const cfUp = useColumnFilters(upcomingCols, { persistKey: "perf-upcoming" });
 
@@ -456,7 +457,8 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
 
   // Call-style ({sortableTh(...)}), not <SortableTh/>: a component declared in
   // the render body remounts every render and would close the filter popover.
-  const sortableTh = (k: UpcomingSortKey, label: string, className?: string) => (
+  // Window-stat headers come from lib/seasonalWindowColumns (pass the concept for a hover definition).
+  const sortableTh = (k: UpcomingSortKey, label: string, className?: string, concept?: SwConcept) => (
     <th
       key={k}
       className={`px-2 py-1 text-[10px] font-medium text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap ${className || ""}`}
@@ -464,7 +466,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
       data-testid={`upcoming-sort-${k}`}
     >
       <span className="inline-flex items-center gap-1">
-        {label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+        {concept ? <Hinted id={`upcoming-col-${k}`} hint={swHint(concept)} span><span className="whitespace-normal">{label}</span></Hinted> : label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
         <ColumnFilterButton cf={cfUp} columnKey={k} rows={baseWindows} />
       </span>
     </th>
@@ -589,18 +591,18 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                     {sortableTh("status", "Status", "text-left w-12")}
                     {sortableTh("ticker", "Ticker", "text-left w-16")}
                     {sortableTh("name", "Name", "text-left")}
-                    {sortableTh("dir", "Dir", "text-left w-10")}
-                    {sortableTh("window", "Window", "text-left")}
+                    {sortableTh("dir", swHeader("dir"), "text-left w-10", "dir")}
+                    {sortableTh("window", swHeader("window"), "text-left", "window")}
                     {showPaths && <th className="px-1 py-1.5 text-[10px] font-medium text-muted-foreground text-left" title="Average path through the window across finished years (ends on Avg)" data-testid="upcoming-path-col">Path</th>}
-                    {sortableTh("starts", "Starts", "text-right w-20")}
-                    {sortableTh("now", "Now", "text-right w-16")}
-                    {sortableTh("course", "Course", "text-right w-16")}
-                    {sortableTh("rest", "Rest", "text-right w-14")}
-                    {sortableTh("avg", "Avg", "text-right w-14")}
-                    {sortableTh("median", "Med", "text-right w-14")}
-                    {sortableTh("win", "Win%", "text-right w-12")}
-                    {sortableTh("n", "N", "text-right w-8")}
-                    {sortableTh("t", "t-stat", "text-right w-12")}
+                    {sortableTh("starts", swHeader("starts"), "text-right w-20", "starts")}
+                    {sortableTh("now", swHeader("now"), "text-right w-16", "now")}
+                    {sortableTh("course", swHeader("course"), "text-right w-16", "course")}
+                    {sortableTh("rest", swHeader("rest"), "text-right w-14", "rest")}
+                    {sortableTh("avg", swHeader("avg"), "text-right w-14", "avg")}
+                    {sortableTh("median", swHeader("med"), "text-right w-14", "med")}
+                    {sortableTh("win", swHeader("win"), "text-right w-12", "win")}
+                    {sortableTh("n", swHeader("n"), "text-right w-8", "n")}
+                    {sortableTh("t", swHeader("t"), "text-right w-12", "t")}
                   </tr>
                 </thead>
                 <tbody>
@@ -940,7 +942,7 @@ export default function PerfFamily() {
   const seasonalFilterCols = useMemo<FilterColumn<any>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
     { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "yearsOfData", type: "num", label: "Yrs", get: (r) => r.yearsOfData },
+    { key: "yearsOfData", type: "num", label: swFilterLabel("yrs"), get: (r) => r.yearsOfData },
   ], []);
   const cfSeasonal = useColumnFilters(seasonalFilterCols, { persistKey: "perf-seasonal" });
   const cfBull = useColumnFilters(SEASONAL_WINDOW_COLUMNS, { persistKey: "perf-seasonal-bull" });

@@ -23,7 +23,13 @@ import { PagePresets } from "@/components/PagePresets";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
-import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
+import { Hinted } from "@/components/Hinted";
+
+/** Course column hover (text from components/CourseBadge, P1.8). Built-in column only:
+ *  user-added heatmap columns keep their own saved label/short. */
+const HEATMAP_COURSE_HINT = courseHint("The name's strongest live Seasonal Patterns window on the side conviction favours (Conv ≥ 0 cheap → long → bullish window, Conv below 0 rich → bearish)");
+const HEATMAP_COURSE_HINT_ASOF = { ...HEATMAP_COURSE_HINT, note: "Blank on an as-of date: it reads today's live window." };
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -181,8 +187,8 @@ export default function Heatmap() {
       get: r => (groupBy === "none" ? r.subindustry : (r as any)[groupBy]) ?? "",
     },
     { key: "conviction", type: "num", label: "Conv", get: r => r.conviction },
-    { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the live window's way", get: r => courseShare(courseOf(r)?.c) },
-    { key: "rest", type: "num", label: "Rest of that live window, avg %", get: r => courseOf(r)?.c.restMean ?? null },
+    { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: r => courseShare(courseOf(r)?.c) },
+    { key: "rest", type: "num", label: REST_FILTER_LABEL, get: r => courseOf(r)?.c.restMean ?? null },
     ...COLUMNS.map((col): FilterColumn<HeatmapRow> => ({
       key: col.key, type: "num", label: col.short,
       get: r => displayMode === "zscore" ? r.zScores[col.key]
@@ -781,7 +787,7 @@ export default function Heatmap() {
         const lc = courseOf(r);
         return (<>
           <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap" data-testid={`heatmap-course-${r.ticker}`}
-            title={lc ? `Live ${lc.bull ? "bullish" : "bearish"} window ${lc.label} (t ${lc.t.toFixed(2)})` : asOfOffset > 0 ? "Blank on an as-of date — Course reads today's live window" : "No live seasonal window with a reading on the side conviction favours"}>
+            title={lc ? `Live ${lc.bull ? "bullish" : "bearish"} window ${lc.label} (t ${lc.t.toFixed(2)})` : asOfOffset > 0 ? "Blank on an as-of date — “Seasonal: on track?” reads today's live window" : "No live seasonal window with a reading on the side conviction favours"}>
             {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
           </td>
           <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap border-r border-border/40" data-testid={`heatmap-rest-${r.ticker}`}>
@@ -1445,18 +1451,16 @@ export default function Heatmap() {
                 <th
                   className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap"
                   onClick={() => toggleSort("course")}
-                  title={"The name's strongest live Seasonal Patterns window on the side conviction favours (Conv ≥ 0 cheap → long → bullish window, Conv < 0 rich → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail." + (asOfOffset > 0 ? " Blank on an as-of date — it reads today's live window." : "")}
                   data-testid="heatmap-sort-course"
                 >
-                  <div className="flex items-center justify-end gap-1">Course<SortIcon colKey="course" /><ColumnFilterButton cf={cf} columnKey="course" rows={baseRows} /></div>
+                  <div className="flex items-center justify-end gap-1"><Hinted id="heatmap-col-course" hint={asOfOffset > 0 ? HEATMAP_COURSE_HINT_ASOF : HEATMAP_COURSE_HINT} span><span className="whitespace-normal">{COURSE_HEADER}</span></Hinted><SortIcon colKey="course" /><ColumnFilterButton cf={cf} columnKey="course" rows={baseRows} /></div>
                 </th>
                 <th
                   className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap border-r border-border/40"
                   onClick={() => toggleSort("rest")}
-                  title="Average return over the rest of that window for those past years"
                   data-testid="heatmap-sort-rest"
                 >
-                  <div className="flex items-center justify-end gap-1">Rest<SortIcon colKey="rest" /><ColumnFilterButton cf={cf} columnKey="rest" rows={baseRows} /></div>
+                  <div className="flex items-center justify-end gap-1"><Hinted id="heatmap-col-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted><SortIcon colKey="rest" /><ColumnFilterButton cf={cf} columnKey="rest" rows={baseRows} /></div>
                 </th>
                 {COLUMNS.map(col => (
                   <th

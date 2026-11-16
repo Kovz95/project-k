@@ -5,6 +5,9 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Filter } from "lucide-react";
 import { RANK_HORIZONS, type MaPairRanking, type MaPairRankRow, type RankSide } from "@/lib/maPairRanking";
+import { ColHead } from "@/components/ColHead";
+import { optHeader, optHelp } from "@/lib/optimizerColumns";
+import type { Hint } from "@/lib/hints/types";
 
 type SortKey = "avgScore" | "medianScore" | "names" | "signals" | "ret" | "hit" | "bestFor" | "label";
 
@@ -51,14 +54,14 @@ export function MaPairRankingPanel({ ranking, onScreen, note, configHeader = "MA
       });
   }, [ranking, side, horizon, minNames, sort]);
 
-  const th = (key: SortKey, label: string, title: string, align: "left" | "right" = "right") => (
+  const th = (key: SortKey, label: string, title: string | Hint, align: "left" | "right" = "right") => (
     <th
-      className={`px-2 py-1 font-medium cursor-pointer select-none hover:text-foreground ${align === "left" ? "text-left" : "text-right"}`}
-      title={title}
-      onClick={() => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === "label" ? 1 : -1 }))}
+      className={`px-2 py-1 font-medium align-bottom ${align === "left" ? "text-left" : "text-right"}`}
       data-testid={`${testIdPrefix}-sort-${key}`}
     >
-      {label}{sort.key === key ? (sort.dir === -1 ? " ▼" : " ▲") : ""}
+      <ColHead col={key} label={label} hint={title} hintId={`${testIdPrefix}-col-${key}`} align={align}
+        active={sort.key === key} dir={sort.dir === -1 ? "desc" : "asc"}
+        onSort={() => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === "label" ? 1 : -1 }))} />
     </th>
   );
   const goodRet = (r: MaPairRankRow) => (side === "long" ? r.avgReturn[horizon] > 0 : r.avgReturn[horizon] < 0);
@@ -108,15 +111,15 @@ export function MaPairRankingPanel({ ranking, onScreen, note, configHeader = "MA
             <table className="w-full text-[11px] font-mono" data-testid={`${testIdPrefix}-table`}>
               <thead className="text-[10px] text-muted-foreground border-b border-border">
                 <tr>
-                  <th className="px-2 py-1 text-right w-8">#</th>
+                  <th className="px-2 py-1 text-right w-8 align-bottom">{optHeader("rank")}</th>
                   {th("label", configHeader, "Config tested by the optimizer", "left")}
-                  {th("names", "Names", "Names where this config fired on this side")}
-                  {th("signals", "Signals", "Total signals across those names")}
-                  {th("avgScore", "Avg score", scoreHint ?? "Mean composite score across names (the per-name score the optimizer ranks by)")}
-                  {th("medianScore", "Median", "Median composite score across names (robust to one outlier name)")}
-                  {th("ret", `Avg ${horizon}`, `Signal-weighted average ${horizon} forward return${side === "short" ? " (negative = good for shorts)" : ""}`)}
-                  {th("hit", `Hit ${horizon}`, `Signal-weighted ${horizon} hit rate`)}
-                  {th("bestFor", "Best for", "Names where this is THE best config on this side")}
+                  {th("names", optHeader("namesFired"), optHelp("namesFired"))}
+                  {th("signals", optHeader("totalSignals"), optHelp("totalSignals"))}
+                  {th("avgScore", optHeader("avgScore"), scoreHint ?? optHelp("avgScore"))}
+                  {th("medianScore", optHeader("medianScore"), scoreHint ? `Median across names of: ${scoreHint}` : optHelp("medianScore"))}
+                  {th("ret", optHeader("avg", { h: horizon }), { does: `Signal-weighted average ${horizon} forward return across the names.`, read: side === "short" ? "Raw sign: negative = good for shorts." : "Raw sign: positive = good for longs." })}
+                  {th("hit", optHeader("hit", { h: horizon }), { ...optHelp("hit", { h: horizon }), does: `Signal-weighted share of signals across the names whose path reached the target within ${horizon}.` })}
+                  {th("bestFor", optHeader("bestFor"), optHelp("bestFor"))}
                   <th className="px-2 py-1" />
                 </tr>
               </thead>

@@ -2,6 +2,7 @@
 // family). Keyed by data-testid; shared text from ./optimizerCommon. Engine facts:
 // lib/momentumSweep.ts (horizons, percentile classification, SIGNAL_CATEGORY_META),
 // lib/momentumEngine.ts (screen + firing), lib/forwardReturns.ts (hit / composite).
+import { scoreHelp } from "@/lib/optimizerColumns";
 import { MOMENTUM_HORIZONS, REVISION_HORIZONS, SIGNAL_CATEGORY_META } from "@/lib/momentumSweep";
 import { registerHints, type ExplainerCatalog, type Hint, type HintCatalog, type HintPageSpec } from "./types";
 import * as C from "./optimizerCommon";
@@ -24,12 +25,13 @@ const CLASSES =
 export const MOM_COL: Record<string, Hint> = {
   ticker: { does: "Sort by ticker. One row per name; click to expand the best config's six classes." },
   signal: { does: "The class this name is in on the last bar of the data under its best config (momentum percentile × revision trend).", read: CLASSES },
-  category: { does: "The class whose historical forward returns scored highest for this name — what the Hit / Avg / PF cells belong to." },
+  category: { does: "The class whose historical forward returns scored highest for this name — what the Hit target / Avg fwd / Profit factor cells belong to." },
   hit: { does: "Share of the best class's signals whose forward path reached the target (or entered the band) within this horizon.", read: C.HIT_DEF, note: C.HORIZONS_NOTE },
   avg: C.COL_AVG,
   pf: C.COL_PF,
-  score: C.COL_SCORE,
-  charts: { does: "Plot = open the best config's momentum series on Charts with its signal dates; Screen = run this config over the scope and list the names in the class now." },
+  // Score here is pickBestByRankMode (½ composite + 0.4 × mean hit), not the raw composite.
+  score: scoreHelp("blend", "config"),
+  charts: { does: "Actions: Plot = open the best config's momentum series on Charts with its signal dates; Screen = run this config over the scope and list the names in the class now." },
 };
 
 /** Inline text for the row Plot button (shared testid). */

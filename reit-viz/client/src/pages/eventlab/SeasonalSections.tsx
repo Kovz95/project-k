@@ -17,6 +17,8 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { CourseBadge, CourseRest } from "@/components/CourseBadge";
+import { Hinted } from "@/components/Hinted";
+import { swHeader, swHint, type SwConcept } from "@/lib/seasonalWindowColumns";
 import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import type { ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -174,7 +176,7 @@ export const RANK_OPTIONS: { key: SeasonalRankBy; label: string; title: string }
   { key: "t", label: "t-stat", title: "Rank by t-stat: average return ÷ its standard error — size AND consistency" },
   { key: "avg", label: "Avg", title: "Rank by average return over the window" },
   { key: "med", label: "Med", title: "Rank by median return (less swayed by one big year)" },
-  { key: "win", label: "Win %", title: "Rank by Win %: bullish = % of years up, bearish = % of years down" },
+  { key: "win", label: "% yrs right way", title: "Rank by % yrs right way: bullish = % of years up, bearish = % of years down" },
 ];
 
 export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }: {
@@ -254,7 +256,7 @@ export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }:
             </Field>
             <span className="text-[10px] text-muted-foreground" data-testid="seasonal-candidate-summary">
               Testing {starts} start dates × {durations.length} length{durations.length === 1 ? "" : "s"} ({durations.join(", ")}d) = <span className="text-foreground font-medium">{total.toLocaleString()}</span> windows per name.
-              {" "}{s.minAbsT > 0 ? `Windows with |t| < ${s.minAbsT} are hidden; ` : ""}filters on Win %, Avg, Med, N, t-stat, days and month (funnels in each table) pick from the {pool} strongest per side.
+              {" "}{s.minAbsT > 0 ? `Windows with |t| < ${s.minAbsT} are hidden; ` : ""}filters on % yrs right way, Avg / Median window %, Years tested, t-stat, length and start month (funnels in each table) pick from the {pool} strongest per side.
             </span>
           </div>
           {total > 300 && (
@@ -409,17 +411,20 @@ export function WindowsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout, withWindows, sideKey, sortKey, sortAsc, rankBy, side]);
 
-  const winTitle = bull ? "Win % = share of years the window closed UP" : "Win % = share of years the window closed DOWN (the short's hit rate)";
-  const th = (k: SortKey, label: string, align: "left" | "right", filter: ReactNode, title?: string) => (
+  // Window-stat headers + hovers come from lib/seasonalWindowColumns (pass the concept).
+  const swCtx = { side: bull ? "bull" : "bear" } as const;
+  const th = (k: SortKey, label: string, align: "left" | "right", filter: ReactNode, title?: string, concept?: SwConcept) => (
     <th
       key={k}
       className={`px-1.5 py-1 text-[10px] font-medium text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap text-${align}`}
       onClick={() => onSort(k)}
-      title={title ?? `Sort by ${label}`}
+      title={concept ? undefined : title ?? `Sort by ${label}`}
       data-testid={`seasonal-${side}-sort-${k}`}
     >
       <span className={`inline-flex items-center gap-1 ${align === "right" ? "flex-row-reverse" : ""}`}>
-        <span>{label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}</span>
+        {concept
+          ? <span><Hinted id={`seasonal-col-${k}`} hint={swHint(concept, swCtx)} span><span className="whitespace-normal">{label}</span></Hinted>{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}</span>
+          : <span>{label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}</span>}
         {filter}
       </span>
     </th>
@@ -560,7 +565,7 @@ export function WindowsSection({
             )}
           </>
         }
-        subtitle={bull ? "average return > 0 · Win % = years up" : "average return < 0 · Win % = years down"}
+        subtitle={bull ? "average return > 0 · % yrs right way = years up" : "average return < 0 · % yrs right way = years down"}
         right={
           <Seg
             value={layout}
@@ -581,17 +586,17 @@ export function WindowsSection({
               <tr>
                 {th("ticker", "Ticker", "left", tf("ticker"))}
                 {th("name", "Name", "left", tf("name"))}
-                {th("yrs", "Yrs", "right", tf("yearsOfData"), "Sort by years of price history")}
-                {th("window", "Window", "left", wf("window"), "Sort by start date · filter by window text or start month")}
+                {th("yrs", swHeader("yrs"), "right", tf("yearsOfData"), undefined, "yrs")}
+                {th("window", swHeader("window"), "left", wf("window"), undefined, "window")}
                 {showPaths && <th className="px-1 py-1 text-[10px] font-medium text-muted-foreground text-left" title="Average path through the window across finished years; its end = Avg. Click the row for the full chart." data-testid={`seasonal-${side}-path-col`}>Path</th>}
-                {th("days", "Days", "right", wf("days"), "Sort by window length (calendar days)")}
-                {th("avg", "Avg", "right", wf("avg"), "Average return over the window")}
-                {th("med", "Med", "right", wf("med"), "Median return over the window")}
-                {th("win", "Win%", "right", wf("win"), winTitle)}
-                {th("n", "N", "right", wf("n"), "Years the window was measured")}
-                {th("t", "t-stat", "right", wf("t"), "Average ÷ standard error; |t| ≥ 2 is the usual bar, higher with many windows tested")}
-                {th("course", "Course", "right", wf("course"), "Live windows: of the past years that were on the same side as this year by the same day, how many finished the pattern's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail.")}
-                {th("rest", "Rest", "right", wf("rest"), "Live windows: average return over the rest of the window for those past years")}
+                {th("days", swHeader("days"), "right", wf("days"), undefined, "days")}
+                {th("avg", swHeader("avg"), "right", wf("avg"), undefined, "avg")}
+                {th("med", swHeader("med"), "right", wf("med"), undefined, "med")}
+                {th("win", swHeader("win"), "right", wf("win"), undefined, "win")}
+                {th("n", swHeader("n"), "right", wf("n"), undefined, "n")}
+                {th("t", swHeader("t"), "right", wf("t"), undefined, "t")}
+                {th("course", swHeader("course"), "right", wf("course"), undefined, "course")}
+                {th("rest", swHeader("rest"), "right", wf("rest"), undefined, "rest")}
               </tr>
             </thead>
             <tbody>

@@ -1,4 +1,6 @@
 // Reconstructed from recovered-bundle/Oscillators-BTlPqSR6.js on 2026-06-12
+import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
+import { getHint } from "@/lib/hints/types";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { usePersistedState } from "@/lib/persistedState";
@@ -1144,16 +1146,16 @@ export default function Oscillators() {
   // Column filters on the results table (filter in displayed units: hit/avg are fractions shown as %).
   const resultColumns = useMemo<FilterColumn<any>[]>(() => {
     const usePct = subMode === "ewo" && ewoDisplay === "pct";
-    const valueLabel = subMode === "stoch" ? "%K" : usePct ? "EWO %" : "EWO";
+    const valueLabel = subMode === "stoch" ? "%K now" : usePct ? "EWO now %" : "EWO now";
     const hzs = (FORWARD_HORIZONS as readonly any[]).filter((_: any, i: number) => i >= 2);
     return [
       { key: "ticker", type: "text", label: "Ticker", get: (e) => e.ticker },
       { key: "value", type: "num", label: valueLabel, get: (e) => (usePct ? e.currentValuePct : e.currentValue) ?? null },
-      { key: "signal", type: "cat", label: "Current Signal", get: (e) => e.currentSignal ?? null },
-      { key: "config", type: "text", label: "Best Config", get: (e) => oscBest(e).bestCfg?.configLabel ?? null },
-      { key: "side", type: "cat", label: "Best Side", get: (e) => e.bestCategory ?? null },
+      { key: "signal", type: "cat", label: optFilterLabel("signalNow"), get: (e) => e.currentSignal ?? null },
+      { key: "config", type: "text", label: optFilterLabel("bestConfig"), get: (e) => oscBest(e).bestCfg?.configLabel ?? null },
+      { key: "side", type: "cat", label: optFilterLabel("side"), get: (e) => e.bestCategory ?? null },
       ...hzs.map((h: any): FilterColumn<any> => ({
-        key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+        key: `hit-${h.label}`, type: "num", label: optFilterLabel("hit", { h: h.label, band: returnMode === "band" }),
         get: (e) => {
           const s = oscBest(e).bestSummary;
           if (!s) return null;
@@ -1162,14 +1164,14 @@ export default function Oscillators() {
         },
       })),
       ...hzs.map((h: any): FilterColumn<any> => ({
-        key: `avg-${h.label}`, type: "num", label: `Avg ${h.label} %`,
+        key: `avg-${h.label}`, type: "num", label: optFilterLabel("avg", { h: h.label }),
         get: (e) => { const v = oscBest(e).bestSummary?.avgReturn[h.label]; return v == null ? null : v * 100; },
       })),
       ...hzs.map((h: any): FilterColumn<any> => ({
-        key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`,
+        key: `pf-${h.label}`, type: "num", label: optFilterLabel("pf", { h: h.label }),
         get: (e) => oscBest(e).bestSummary?.profitFactor[h.label] ?? null,
       })),
-      { key: "score", type: "num", label: "Score", get: (e) => e.bestScore ?? null },
+      { key: "score", type: "num", label: optFilterLabel("score"), get: (e) => e.bestScore ?? null },
     ];
   }, [subMode, ewoDisplay, returnMode]);
   const cf = useColumnFilters(resultColumns, { persistKey: "oscillators-results" });
@@ -1376,7 +1378,7 @@ export default function Oscillators() {
   })();
 
   const totalConfigs = subMode === "stoch" ? totalStochConfigs : totalEwoConfigs;
-  const valueColLabel = subMode === "stoch" ? "%K" : ewoDisplay === "pct" ? "EWO %" : "EWO";
+  const valueColLabel = subMode === "stoch" ? "%K now" : ewoDisplay === "pct" ? "EWO now %" : "EWO now";
 
   const formatValue = (e: any) => {
     if (subMode === "stoch") return e.currentValue != null ? e.currentValue.toFixed(1) : "–";
@@ -2134,21 +2136,21 @@ export default function Oscillators() {
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="osc-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} title={hintTitle("osc-col-ticker")} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-value"><SortHeader label={valueColLabel} columnKey="value" sort={headerSort} align="center" title={hintTitle("osc-col-value")} filter={<ColumnFilterButton cf={cf} columnKey="value" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-signal"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} align="center" title={hintTitle("osc-col-signal")} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-config"><SortHeader label="Best Config" columnKey="config" sort={headerSort} align="center" title={hintTitle("osc-col-config")} filter={<ColumnFilterButton cf={cf} columnKey="config" rows={filteredSortedResults} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-side"><SortHeader label="Best Side" columnKey="side" sort={headerSort} align="center" title={hintTitle("osc-col-side")} filter={<ColumnFilterButton cf={cf} columnKey="side" rows={filteredSortedResults} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="osc-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} hint={getHint("osc-col-ticker")} hintId="osc-col-ticker" filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-value"><SortHeader label={valueColLabel} columnKey="value" sort={headerSort} align="center" hint={getHint("osc-col-value")} hintId="osc-col-value" filter={<ColumnFilterButton cf={cf} columnKey="value" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-signal"><SortHeader label={optHeader("signalNow")} columnKey="signal" sort={headerSort} align="center" hint={getHint("osc-col-signal")} hintId="osc-col-signal" filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-config"><SortHeader label={optHeader("bestConfig")} columnKey="config" sort={headerSort} align="center" hint={getHint("osc-col-config")} hintId="osc-col-config" filter={<ColumnFilterButton cf={cf} columnKey="config" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-side"><SortHeader label={optHeader("side")} columnKey="side" sort={headerSort} align="center" hint={getHint("osc-col-side")} hintId="osc-col-side" filter={<ColumnFilterButton cf={cf} columnKey="side" rows={filteredSortedResults} />} /></th>
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={h.label} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-hit-${h.label}`}><SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} align="center" title={hintTitle("osc-col-hit")} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={filteredSortedResults} />} /></th>
+                          <th key={h.label} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-hit-${h.label}`}><SortHeader label={optHeader("hit", { h: h.label, band: returnMode === "band" })} columnKey={`hit-${h.label}`} sort={headerSort} align="center" hint={getHint("osc-col-hit")} hintId="osc-col-hit" filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-avg-${h.label}`}><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} align="center" title={hintTitle("osc-col-avg")} filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={filteredSortedResults} />} /></th>
+                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-avg-${h.label}`}><SortHeader label={optHeader("avg", { h: h.label })} columnKey={`avg-${h.label}`} sort={headerSort} align="center" hint={getHint("osc-col-avg")} hintId="osc-col-avg" filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-pf-${h.label}`}><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} align="center" title={hintTitle("osc-col-pf")} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={filteredSortedResults} />} /></th>
+                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-pf-${h.label}`}><SortHeader label={optHeader("pf", { h: h.label })} columnKey={`pf-${h.label}`} sort={headerSort} align="center" hint={getHint("osc-col-pf")} hintId="osc-col-pf" filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
-                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-score"><SortHeader label="Score" columnKey="score" sort={headerSort} align="center" title={hintTitle("osc-col-score")} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-score"><SortHeader label={optHeader("score")} columnKey="score" sort={headerSort} align="center" hint={getHint("osc-col-score")} hintId="osc-col-score" filter={<ColumnFilterButton cf={cf} columnKey="score" rows={filteredSortedResults} />} /></th>
                         <th className="text-left px-2 py-1 font-bold">Actions</th>
                       </tr>
                     </thead>
@@ -2311,14 +2313,14 @@ export default function Oscillators() {
                                         <table className="w-full text-[9px] font-mono">
                                           <thead>
                                             <tr className="text-muted-foreground">
-                                              <th className="text-left px-1 py-0.5" data-testid="osc-cfg-col-hz" title={hintTitle("osc-cfg-col-hz")}>Hz</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-hit" title={hintTitle("osc-cfg-col-hit")}>Hit</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-win" title={hintTitle("osc-cfg-col-win")}>Win</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-avg" title={hintTitle("osc-cfg-col-avg")}>Avg</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-med" title={hintTitle("osc-cfg-col-med")}>Med</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-peak" title={hintTitle("osc-cfg-col-peak")}>Peak</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-trough" title={hintTitle("osc-cfg-col-trough")}>Trough</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-pf" title={hintTitle("osc-cfg-col-pf")}>PF</th>
+                                              <th className="text-left px-1 py-0.5" data-testid="osc-cfg-col-hz" title={hintTitle("osc-cfg-col-hz")}>{optHeader("horizon")}</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-hit" title={hintTitle("osc-cfg-col-hit")}>{optHeader("hit")}</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-win" title={hintTitle("osc-cfg-col-win")}>{optHeader("win")}</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-avg" title={hintTitle("osc-cfg-col-avg")}>{optHeader("avg")}</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-med" title={hintTitle("osc-cfg-col-med")}>{optHeader("median")}</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-peak" title={hintTitle("osc-cfg-col-peak")}>{optHeader("pathHigh")}</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-trough" title={hintTitle("osc-cfg-col-trough")}>{optHeader("pathLow")}</th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-pf" title={hintTitle("osc-cfg-col-pf")}>{optHeader("pf")}</th>
                                             </tr>
                                           </thead>
                                           <tbody>

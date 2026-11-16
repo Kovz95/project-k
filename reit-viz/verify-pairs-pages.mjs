@@ -223,8 +223,9 @@ if (ONLY.includes('RATIOS')) {
   const nRows = await count('pair-row-');
   check(nRows > 0, 'R-9 /pair-ratios renders pair rows', `${nRows}`);
   const hdrs = await page.$$eval('thead th', (els) => els.map((e) => e.innerText.trim()));
-  // The Z column is headed "Z (log)" since aeb0911 (z on ln(ratio)); skip the "…Z-Score Chart" column.
-  const zIdx = hdrs.findIndex((h) => /^z \(log\)$|^z-score$/i.test(h));
+  // Select the z column by its sort key (data-col="zscore"), not its header text —
+  // headers are plain English and carry the lookback ("z (log ratio, 1Y)").
+  const zIdx = await page.$$eval('thead th', (els) => els.findIndex((e) => !!e.querySelector('[data-col="zscore"]')));
   const row0 = await page.$eval(sel('pair-row-0'), (el) => [...el.querySelectorAll('td')].map((td) => td.innerText.trim()));
   const tableZ = parseFloat((row0[zIdx] || '').replace(/[^\d.\-+]/g, ''));
   check(Number.isFinite(tableZ), 'R-9 row 0 has a numeric Z-Score', `hdrs=${hdrs.join('|')} row0=${row0.slice(0, 4).join('|')}`);

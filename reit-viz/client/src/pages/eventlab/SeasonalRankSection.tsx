@@ -13,8 +13,11 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
-import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
+import { swHeader, swHint, swFilterLabel, type SwConcept } from "@/lib/seasonalWindowColumns";
+import type { Hint } from "@/lib/hints/types";
 import { CourseStudyPanel } from "./CourseStudyPanel";
+import { RankCorrTable } from "@/components/ValidateTable";
 import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import type { SeasonalScanOpts } from "@shared/seasonalScan";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -163,7 +166,7 @@ export function SeasonalRankSection(props: SectionProps) {
 
 interface WinPick { row: SeasonalPatternRow; w: SeasonalWindow; strength: number; count: number; status: { live: boolean; startsIn: number; endsIn: number } | null }
 
-const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "Win %" };
+const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "% yrs right way" };
 
 type WSortKey = "rank" | "ticker" | "window" | "days" | "when" | "avg" | "med" | "win" | "t" | "n" | "now" | "course" | "rest" | "count";
 type RankedPick = WinPick & { rank: number };
@@ -188,18 +191,25 @@ const W_SORT_VAL: Record<Exclude<WSortKey, "rank">, (p: WinPick) => number | str
 const W_FILTER_COLS: FilterColumn<RankedPick>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (p) => String(p.row.ticker) },
   { key: "window", type: "text", label: "Best window", get: (p) => `${p.w.startLabel} → ${p.w.endLabel}` },
-  { key: "days", type: "num", label: "Window days", get: (p) => p.w.calendarDays ?? null },
-  { key: "when", type: "num", label: "Days until start (0 = live)", get: whenDays },
-  { key: "avg", type: "num", label: "Avg %", get: (p) => finite(p.w.avgReturn) },
-  { key: "med", type: "num", label: "Median %", get: (p) => finite(p.w.medianReturn) },
-  { key: "win", type: "num", label: "Win %", get: (p) => finite(p.w.winRate) },
-  { key: "t", type: "num", label: "t", get: (p) => finite(p.w.tStat) },
-  { key: "n", type: "num", label: "Years", get: (p) => p.w.years },
-  { key: "now", type: "num", label: "Now %", get: (p) => finite(p.w.current?.ret) },
-  { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the pattern's way", get: (p) => courseShare(p.w.course) },
-  { key: "rest", type: "num", label: "Rest of window avg % (past years in the same spot)", get: (p) => finite(p.w.course?.restMean) },
-  { key: "count", type: "num", label: "Qualifying windows", get: (p) => p.count },
+  { key: "days", type: "num", label: swFilterLabel("days"), get: (p) => p.w.calendarDays ?? null },
+  { key: "when", type: "num", label: swFilterLabel("starts"), get: whenDays },
+  { key: "avg", type: "num", label: swFilterLabel("avg"), get: (p) => finite(p.w.avgReturn) },
+  { key: "med", type: "num", label: swFilterLabel("med"), get: (p) => finite(p.w.medianReturn) },
+  { key: "win", type: "num", label: swFilterLabel("win"), get: (p) => finite(p.w.winRate) },
+  { key: "t", type: "num", label: swFilterLabel("t"), get: (p) => finite(p.w.tStat) },
+  { key: "n", type: "num", label: swFilterLabel("n"), get: (p) => p.w.years },
+  { key: "now", type: "num", label: swFilterLabel("now"), get: (p) => finite(p.w.current?.ret) },
+  { key: "course", type: "num", label: swFilterLabel("course"), get: (p) => courseShare(p.w.course) },
+  { key: "rest", type: "num", label: swFilterLabel("rest"), get: (p) => finite(p.w.course?.restMean) },
+  { key: "count", type: "num", label: swFilterLabel("count"), get: (p) => p.count },
 ];
+
+// Forecast-table hovers that need surface-specific wording (the rest come from lib/seasonalWindowColumns).
+const FORECAST_RANK_HINT: Hint = { does: "Position by seasonal score (highest first).", read: "Click to reverse." };
+const FORECAST_COURSE_HINT: Hint = {
+  ...courseHint("The strongest live Seasonal Patterns window on the forecast's side (score ≥ 0 → bullish, < 0 → bearish)"),
+  note: "Latest date only: blank on an as-of date. The window was picked because it worked in most years, so these counts flatter it.",
+};
 
 function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false, pairBars, scanOpts }: SectionProps & { pairsMode?: boolean }) {
   const studyTickers = useMemo(() => (rows ?? []).filter((r: any) => !r.isBasket && !r.isPair && !r.priceOnly).map((r: any) => String(r.ticker)), [rows]);
@@ -271,12 +281,13 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "seasonal_windows_rank.csv"; a.click();
   };
 
-  const wth = (k: WSortKey, text: string, cls = "text-right", title?: string) => (
-    <th className={`px-1.5 font-medium whitespace-nowrap ${cls}`} title={title}>
+  // Header text + hover from lib/seasonalWindowColumns (pass the concept); plain `title` text otherwise.
+  const wth = (k: WSortKey, text: string, cls = "text-right", title?: string, concept?: SwConcept) => (
+    <th className={`px-1.5 font-medium whitespace-nowrap ${cls}`}>
       <span className="inline-flex items-center gap-0.5">
-        <button className="hover:text-foreground" onClick={() => { if (wSortKey === k) setWSortAsc(!wSortAsc); else { setWSortKey(k); setWSortAsc(k === "rank" || k === "ticker" || k === "window" || k === "when"); } }} data-testid={`srk-w-sort-${k}`}>
-          {text}{wSortKey === k ? (wSortAsc ? " ▲" : " ▼") : ""}
-        </button>
+        <Hinted id={`srk-w-sort-${k}`} hint={concept ? swHint(concept) : title ?? "Click to sort by this column."}><button className="hover:text-foreground" onClick={() => { if (wSortKey === k) setWSortAsc(!wSortAsc); else { setWSortKey(k); setWSortAsc(k === "rank" || k === "ticker" || k === "window" || k === "when"); } }} data-testid={`srk-w-sort-${k}`}>
+          <span className={concept ? "whitespace-normal" : undefined}>{text}</span>{wSortKey === k ? (wSortAsc ? " ▲" : " ▼") : ""}
+        </button></Hinted>
         {k !== "rank" && <ColumnFilterButton cf={cf} columnKey={k} rows={allRanked} />}
       </span>
     </th>
@@ -290,9 +301,9 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
         <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span></div>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground border-b border-border"><tr>
-            {wth("rank", "#", "text-right", "Rank by the rank-by stat (click to reverse)")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "Sorts by calendar start date; filter on the label")}{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}{wth("when", "When", "text-left", "Days until the window starts (0 = live now)")}
-            {wth("avg", "Avg")}{wth("med", "Med")}{wth("win", "Win", "text-right", "Side-aware: % of years on the window's side")}{wth("t", "t")}{wth("n", "N")}
-            {wth("now", "Now", "text-right", "Live window: return from its start to the last close")}{wth("course", "Course", "text-right", "Live windows: of the past years that were on the same side as this year by the same day, how many finished the pattern's way (↺ = this year is against, ✓ = on track)")}{wth("rest", "Rest", "text-right", "Average return over the rest of the window for those past years")}{wth("count", "#W", "text-right", "Qualifying windows this stock has on this side")}<th />
+            {wth("rank", swHeader("rank"), "text-right", undefined, "rank")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "Sorts by calendar start date; filter on the label")}{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}{wth("when", swHeader("starts"), "text-left", undefined, "starts")}
+            {wth("avg", swHeader("avg"), "text-right", undefined, "avg")}{wth("med", swHeader("med"), "text-right", undefined, "med")}{wth("win", swHeader("win"), "text-right", undefined, "win")}{wth("t", swHeader("t"), "text-right", undefined, "t")}{wth("n", swHeader("n"), "text-right", undefined, "n")}
+            {wth("now", swHeader("now"), "text-right", undefined, "now")}{wth("course", swHeader("course"), "text-right", undefined, "course")}{wth("rest", swHeader("rest"), "text-right", undefined, "rest")}{wth("count", swHeader("count"), "text-right", undefined, "count")}<th />
           </tr></thead>
           <tbody>
             {list.map((p) => {
@@ -499,22 +510,23 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
     return list;
   }, [res, rowBy, cfg.peerLevel]);
 
+  const expHeader = cfg.peers && cfg.calendarOnly ? "Expected (adj.) %" : cfg.peers ? "Expected vs peers %" : cfg.calendarOnly ? "Expected vs calendar %" : swHeader("exp");
   const filterCols = useMemo<FilterColumn<View>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (v) => v.ticker },
     { key: "name", type: "text", label: "Name", get: (v) => v.name },
     { key: "group", type: "cat", label: "Peer group", get: (v) => v.group || "(none)" },
-    { key: "score", type: "num", label: "Score (shrunk t)", get: (v) => v.r.score },
-    { key: "exp", type: "num", label: "Exp. %", get: (v) => v.exp },
-    { key: "raw", type: "num", label: "Raw avg %", get: (v) => v.r.raw.mean },
-    { key: "median", type: "num", label: "Median %", get: (v) => v.chosen.median },
-    { key: "win", type: "num", label: "Win %", get: (v) => v.chosen.win },
-    { key: "t", type: "num", label: "t", get: (v) => v.chosen.t },
-    { key: "n", type: "num", label: "Years", get: (v) => v.chosen.n },
-    { key: "live", type: "num", label: "Live scan windows (+bull / −bear)", get: (v) => liveBy.get(v.ticker)?.live ?? null },
-    { key: "next", type: "num", label: "Windows starting ≤ 14d (+bull / −bear)", get: (v) => liveBy.get(v.ticker)?.next ?? null },
-    { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the way (strongest live window on the forecast's side)", get: (v) => courseShare(courseFor(v)?.c) },
-    { key: "rest", type: "num", label: "Rest of that live window, avg % (past years in the same spot)", get: (v) => courseFor(v)?.c.restMean ?? null },
-  ], [liveBy, courseBy, atLatest]); // eslint-disable-line react-hooks/exhaustive-deps
+    { key: "score", type: "num", label: swFilterLabel("score"), get: (v) => v.r.score },
+    { key: "exp", type: "num", label: expHeader, get: (v) => v.exp },
+    { key: "raw", type: "num", label: swFilterLabel("raw"), get: (v) => v.r.raw.mean },
+    { key: "median", type: "num", label: swFilterLabel("spanMed"), get: (v) => v.chosen.median },
+    { key: "win", type: "num", label: swFilterLabel("spanWin"), get: (v) => v.chosen.win },
+    { key: "t", type: "num", label: swFilterLabel("spanT"), get: (v) => v.chosen.t },
+    { key: "n", type: "num", label: swFilterLabel("spanN"), get: (v) => v.chosen.n },
+    { key: "live", type: "num", label: swFilterLabel("live"), get: (v) => liveBy.get(v.ticker)?.live ?? null },
+    { key: "next", type: "num", label: swFilterLabel("next"), get: (v) => liveBy.get(v.ticker)?.next ?? null },
+    { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (v) => courseShare(courseFor(v)?.c) },
+    { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (v) => courseFor(v)?.c.restMean ?? null },
+  ], [liveBy, courseBy, atLatest, expHeader]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-seasonal-rank" });
 
   const [sortKey, setSortKey] = useState<SortKey>("rank");
@@ -587,11 +599,12 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
   }, [view]);
 
   const spanLabel = res ? `${mmddOfDoy(doyIndex(res.asOf))} → +${res.horizonDays}d` : "";
-  const th = (k: SortKey, text: string, cls = "text-right", title?: string) => (
-    <th className={`px-1.5 py-1 font-medium whitespace-nowrap ${cls}`} title={title}>
+  // Header text + hover from lib/seasonalWindowColumns / CourseBadge (pass a hint); `title` only for the rest.
+  const th = (k: SortKey, text: string, cls = "text-right", title?: string, hint?: Hint) => (
+    <th className={`px-1.5 py-1 font-medium whitespace-nowrap ${cls}`} title={hint ? undefined : title}>
       <span className="inline-flex items-center gap-0.5">
         <button className="hover:text-foreground" onClick={() => { if (sortKey === k) setSortAsc(!sortAsc); else { setSortKey(k); setSortAsc(k === "rank" || k === "ticker" || k === "name" || k === "group"); } }} data-testid={`srk-sort-${k}`}>
-          {text}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+          {hint ? <Hinted id={`srk-col-${k}`} hint={hint} span><span className="whitespace-normal">{text}</span></Hinted> : text}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
         </button>
         {k !== "rank" && <ColumnFilterButton cf={cf} columnKey={k} rows={view} />}
       </span>
@@ -653,21 +666,21 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
       <table className="w-full text-xs" data-testid="srk-table">
         <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground">
           <tr>
-            {th("rank", "#", "text-right")}
+            {th("rank", swHeader("rank"), "text-right", undefined, FORECAST_RANK_HINT)}
             {th("ticker", "Ticker", "text-left")}
             {th("name", "Name", "text-left")}
             {th("group", "Peer group", "text-left")}
-            {th("score", "Score", "text-right", "Shrunk t-stat of the span's prior-years return (excess vs peers when on). Higher = better seasonal edge for the next span.")}
-            {th("exp", cfg.peers || cfg.calendarOnly ? "Exp. (adj.)" : "Exp. %", "text-right", "Average prior-years value of the score basis: the span's return, minus the peer mean ('vs peers') and minus that year's average span ('calendar only')")}
-            {th("raw", "Raw avg %", "text-right", "The name's own average return over the span, before peers")}
-            {th("median", "Median %")}
-            {th("win", "Win %", "text-right", "Side-aware: % of years on the average's side (the Seasonal Patterns rule)")}
-            {th("t", "t")}
-            {th("n", "Years")}
-            {th("live", "Live", "text-right", "Seasonal Patterns windows open on the as-of date: + bullish / − bearish (net), strongest named on hover")}
-            {th("next", "Next ≤14d", "text-right", "Windows starting within 14 days: + bullish / − bearish (net)")}
-            {th("course", "Course", "text-right", "The strongest live Seasonal Patterns window on the forecast's side (score ≥ 0 → bullish, < 0 → bearish): of the past years on the same side by the same day, how many finished its way (↺ = this year is against, ✓ = on track). Latest date only.")}
-            {th("rest", "Rest", "text-right", "Average return over the rest of that window for those past years")}
+            {th("score", swHeader("score"), "text-right", undefined, swHint("score"))}
+            {th("exp", expHeader, "text-right", undefined, swHint("exp"))}
+            {th("raw", swHeader("raw"), "text-right", undefined, swHint("raw"))}
+            {th("median", swHeader("spanMed"), "text-right", undefined, swHint("spanMed"))}
+            {th("win", swHeader("spanWin"), "text-right", undefined, swHint("spanWin"))}
+            {th("t", swHeader("spanT"), "text-right", undefined, swHint("spanT"))}
+            {th("n", swHeader("spanN"), "text-right", undefined, swHint("spanN"))}
+            {th("live", swHeader("live"), "text-right", undefined, swHint("live"))}
+            {th("next", swHeader("next"), "text-right", undefined, swHint("next"))}
+            {th("course", COURSE_HEADER, "text-right", undefined, FORECAST_COURSE_HINT)}
+            {th("rest", REST_HEADER, "text-right", undefined, restHint())}
             <th />
           </tr>
         </thead>
@@ -693,7 +706,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
                   <td className={`px-1.5 text-right font-mono ${tone(lv?.next)}`}>{lv ? (lv.next > 0 ? `+${lv.next}` : lv.next) : "—"}</td>
                   {(() => {
                     const lc = courseFor(v);
-                    const none = !atLatest ? "Course is for today's live windows — clear the as-of date" : `No live ${(v.r.score ?? 0) >= 0 ? "bullish" : "bearish"} window with a reading for this name`;
+                    const none = !atLatest ? "“Seasonal: on track?” is for today's live windows — clear the as-of date" : `No live ${(v.r.score ?? 0) >= 0 ? "bullish" : "bearish"} window with a reading for this name`;
                     return (
                       <>
                         <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-course-${v.ticker}`} title={lc ? `Live window ${lc.label} (t ${lc.t.toFixed(2)})` : none}>
@@ -785,25 +798,12 @@ function ValidateCard({ val }: { val: SRValidateResult }) {
   return (
     <div className="space-y-1" data-testid="srk-val-result">
       <div className="text-[11px]" data-testid="srk-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{val.names} names · {val.real.rows.length} rebalances · {(val.ms / 1000).toFixed(1)}s</span></div>
-      <table className="text-[11px]" data-testid="srk-val-table">
-        <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Score</th>{hs.map((x) => <Fragment key={x.h}><th className="pr-2 text-right">IC {x.label}</th><th className="pr-2 text-right">t</th><th className="pr-2 text-right">IC&gt;0</th><th className="pr-3 text-right">Q1−Q5 {x.label}</th></Fragment>)}<th className="text-left">What it is</th></tr></thead>
-        <tbody>
-          {lines.filter((l) => l.r).map((l) => (
-            <tr key={l.key} className="border-t border-border/40" data-testid={`srk-val-${l.key}`}>
-              <td className="pr-3 py-0.5 font-medium whitespace-nowrap">{l.label}</td>
-              {l.r!.summaries.map((s) => (
-                <Fragment key={s.h}>
-                  <td className="pr-2 text-right font-mono">{fmt(s.icMean, 3)}</td>
-                  <td className={`pr-2 text-right font-mono ${s.icT !== null && Math.abs(s.icT) >= 2 ? "font-bold" : ""}`}>{fmt(s.icT)}</td>
-                  <td className="pr-2 text-right font-mono">{s.icHit === null ? "—" : `${Math.round(s.icHit * 100)}%`}</td>
-                  <td className="pr-3 text-right font-mono">{s.lsMean === null ? "—" : pct(s.lsMean * 100)}</td>
-                </Fragment>
-              ))}
-              <td className="text-muted-foreground">{l.note}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <RankCorrTable testId="srk-val-table" rowHeader={{ label: "Score", hint: "The seasonal score, then controls run through the same walk-forward test." }}
+        horizons={hs.map((x) => x.label)} horizonInHeader stats={["ic", "icT", "icPos", "spread"]} bucket="fifth" periods="rebalances" noteLabel="What it is"
+        rows={lines.filter((l) => l.r).map((l) => ({
+          testId: `srk-val-${l.key}`, label: <span className="font-medium whitespace-nowrap">{l.label}</span>, note: l.note,
+          cells: l.r!.summaries.map((s) => ({ ic: s.icMean, icT: s.icT, icPos: s.icHit === null ? null : s.icHit * 100, spread: s.lsMean === null ? null : s.lsMean * 100 })),
+        }))} />
       <div className="text-[10px] text-muted-foreground">3M horizons on monthly rebalances overlap, so their t uses Newey-West lags and still reads optimistic. Bold = |t| ≥ 2.</div>
     </div>
   );

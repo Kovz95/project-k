@@ -35,12 +35,12 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 // applied within each category group like the shared sort).
 const SIGNAL_FILTER_COLUMNS: FilterColumn<SignalResult>[] = [
   { key: "signal", type: "text", label: "Signal", get: (s) => SIGNAL_DEFS[s.signal]?.label ?? s.signal },
-  { key: "now", type: "num", label: "Now", get: (s) => s.currentValue },
-  { key: "firing", type: "cat", label: "Firing", get: (s) => (s.firing ? s.firing.toUpperCase() : null) },
-  { key: "edge", type: "num", label: "20d edge %", get: (s) => s.meanForward20d },
-  { key: "hit", type: "num", label: "Hit %", get: (s) => s.hitRate20d },
-  { key: "n", type: "num", label: "n", get: (s) => s.currentBucket?.n ?? 0 },
-  { key: "trig", type: "num", label: "Trig", get: (s) => s.triggerCount },
+  { key: "now", type: "num", label: "Value now", get: (s) => s.currentValue },
+  { key: "firing", type: "cat", label: "Firing now", get: (s) => (s.firing ? s.firing.toUpperCase() : null) },
+  { key: "edge", type: "num", label: "Avg fwd 20d %", get: (s) => s.meanForward20d },
+  { key: "hit", type: "num", label: "Right sign 20d %", get: (s) => s.hitRate20d },
+  { key: "n", type: "num", label: "Bars in current bucket", get: (s) => s.currentBucket?.n ?? 0 },
+  { key: "trig", type: "num", label: "Triggers (n)", get: (s) => s.triggerCount },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1615,12 +1615,12 @@ function ResultView({
                     <tr>
                       <th className="text-left px-2 py-1 w-[44px]">Chart</th>
                       <th className="text-left px-2 py-1"><SortHeader label="Signal" columnKey="signal" sort={sort} filter={fb("signal")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Now" columnKey="now" sort={sort} align="right" filter={fb("now")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Firing" columnKey="firing" sort={sort} align="right" filter={fb("firing")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="20d edge" columnKey="edge" sort={sort} align="right" filter={fb("edge")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Hit" columnKey="hit" sort={sort} align="right" filter={fb("hit")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="n" columnKey="n" sort={sort} align="right" filter={fb("n")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Trig" columnKey="trig" sort={sort} align="right" filter={fb("trig")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Value now" columnKey="now" sort={sort} align="right" hint={{ does: "Latest indicator value." }} filter={fb("now")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Firing now" columnKey="firing" sort={sort} align="right" hint={{ does: "LONG / SHORT if today's value is in a signal zone." }} filter={fb("firing")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Avg fwd 20d %" columnKey="edge" sort={sort} align="right" hint={{ does: "Mean 20-bar return after past triggers (needs 5+ triggers).", read: "Raw average with no baseline subtracted, so it is not an edge over buy-and-hold." }} filter={fb("edge")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Right sign 20d %" columnKey="hit" sort={sort} align="right" hint={{ does: "Share of past triggers whose 20-bar return went the trigger's way (up for LONG, down for SHORT); size ignored." }} filter={fb("hit")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Bars in current bucket" columnKey="n" sort={sort} align="right" hint={{ does: "History bars whose value fell in today's value bucket: the sample behind the bucket stats." }} filter={fb("n")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Triggers (n)" columnKey="trig" sort={sort} align="right" hint={{ does: "Number of past trigger events for this signal." }} filter={fb("trig")} /></th>
                       <th className="text-right px-2 py-1 w-[20px]" />
                     </tr>
                   </thead>
@@ -1791,12 +1791,12 @@ function SignalDetail({ sig }: { sig: SignalResult }) {
           <thead className="bg-card/30 text-muted-foreground">
             <tr>
               <th className="text-left px-2 py-1">Bucket</th>
-              <th className="text-right px-2 py-1">n</th>
-              <th className="text-right px-2 py-1">5d avg/hit</th>
-              <th className="text-right px-2 py-1">10d avg/hit</th>
-              <th className="text-right px-2 py-1">20d avg/hit</th>
-              <th className="text-right px-2 py-1">60d avg/hit</th>
-              <th className="text-right px-2 py-1">Q</th>
+              <th className="text-right px-2 py-1" title="History bars in this bucket.">Bars (n)</th>
+              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 5-bar forward return / share whose return went the expected way.">Fwd 5d: avg % / right sign %</th>
+              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 10-bar forward return / share whose return went the expected way.">Fwd 10d: avg % / right sign %</th>
+              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 20-bar forward return / share whose return went the expected way.">Fwd 20d: avg % / right sign %</th>
+              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 60-bar forward return / share whose return went the expected way.">Fwd 60d: avg % / right sign %</th>
+              <th className="text-right px-2 py-1" title="|avg 20d| × (right sign 20d − 50) × log10(n + 1) / 100, signed by the 20d average. |Q| ≥ 1.5 is highlighted.">Bucket quality</th>
             </tr>
           </thead>
           <tbody>

@@ -22,18 +22,23 @@ export interface PairResult {
   backtestAvgPnL: number;
 }
 
-// Per-column header filters (lib/columnFilters). Keys = sort keys.
-export const PAIR_SCREENER_COLUMNS: FilterColumn<PairResult>[] = [
-  { key: "ticker", type: "text", label: "Pair", get: (r) => `${r.tickerA}/${r.tickerB}` },
-  { key: "pValue", type: "num", label: "Coint p", get: (r) => r.pValue },
-  { key: "adfStat", type: "num", label: "ADF", get: (r) => r.adfStat },
-  { key: "halfLife", type: "num", label: "Half-Life (d)", get: (r) => r.halfLife },
-  { key: "hedgeRatio", type: "num", label: "Hedge β", get: (r) => r.hedgeRatio },
-  // Shown signed; the column SORTS by |Z| — filter is on the signed value displayed.
-  { key: "absZ", type: "num", label: "Current Z (signed)", get: (r) => r.currentZ },
-  { key: "backtestWinRate", type: "num", label: "BT Win %", get: (r) => (r.backtestN > 0 && Number.isFinite(r.backtestWinRate) ? r.backtestWinRate * 100 : null) },
-  { key: "pValueRecent", type: "num", label: "Stability (recent p)", get: (r) => r.pValueRecent },
-];
+// Per-column header filters (lib/columnFilters). Keys = sort keys. Labels match
+// the table headers (lib/columns/pairStats wording; the page swaps the z label per
+// model via pairScreenerColumns). CSV headers are separate and unchanged.
+export function pairScreenerColumns(zLabel = "z now (regression residual)"): FilterColumn<PairResult>[] {
+  return [
+    { key: "ticker", type: "text", label: "Pair", get: (r) => `${r.tickerA}/${r.tickerB}` },
+    { key: "pValue", type: "num", label: "Cointegration p", get: (r) => r.pValue },
+    { key: "adfStat", type: "num", label: "ADF stat", get: (r) => r.adfStat },
+    { key: "halfLife", type: "num", label: "Half-life (days)", get: (r) => r.halfLife },
+    { key: "hedgeRatio", type: "num", label: "Hedge ratio (β)", get: (r) => r.hedgeRatio },
+    // Shown signed; the column SORTS by |Z| — filter is on the signed value displayed.
+    { key: "absZ", type: "num", label: zLabel, get: (r) => r.currentZ },
+    { key: "backtestWinRate", type: "num", label: "Backtest win %", get: (r) => (r.backtestN > 0 && Number.isFinite(r.backtestWinRate) ? r.backtestWinRate * 100 : null) },
+    { key: "pValueRecent", type: "num", label: "Recent cointegration p", get: (r) => r.pValueRecent },
+  ];
+}
+export const PAIR_SCREENER_COLUMNS: FilterColumn<PairResult>[] = pairScreenerColumns();
 
 export interface ClassFilters {
   economy: Set<string>;

@@ -13,7 +13,7 @@ export const G = {
   pctYrsRight: "% yrs right way",
   rankCorr: (h?: string) => `Rank corr.${h ? ` ${h}` : ""}`,
   pctPeriodsIcPos: "% periods rank corr. > 0",
-  tStat: "t-stat",
+  tStat: "t‑stat",
   vsNormal: (h?: string) => `vs normal${h ? ` ${h}` : ""}`,
   topMinusBottom: (h?: string) => `Top − bottom fifth${h ? ` ${h}` : ""}`,
   richness: "Richness (0–⁠100)",
@@ -24,6 +24,18 @@ export const G = {
   liveNow: "Live now",
   restOfWindow: "Rest of window",
   seasonalOnTrack: "Seasonal: on track?",
+  // Forward-stats tables (lib/forwardStatsColumns.ts): name the baseline, e.g. "vs any day", "vs all prints".
+  vsBaseline: (baseline: string, h?: string) => `vs ${baseline}${h ? ` ${h}` : ""}`,
+  pctKeptGoing: (h?: string) => `% kept going${h ? ` ${h}` : ""}`,
+  // Course / Rest of a regime spell (components/CourseBadge.tsx, ctx "regime").
+  regimeOnTrack: "Regime: on track?",
+  restOfHorizon: "Rest of horizon",
+  // Validate tables (components/ValidateTable.tsx).
+  rankCorrT: (h?: string) => `Rank corr. t${h ? ` ${h}` : ""}`,
+  pctNounIcPos: (noun: string, h?: string) => `% ${noun} rank corr. > 0${h ? ` ${h}` : ""}`,
+  topMinusBottomOf: (bucket: "half" | "third" | "fifth", h?: string) => `Top − bottom ${bucket}${h ? ` ${h}` : ""}`,
+  spreadT: (h?: string) => `Top − bottom t${h ? ` ${h}` : ""}`,
+  chanceAbsT: "Chance |t|",
 } as const;
 
 /** Hover-text building blocks. */
@@ -50,7 +62,7 @@ export const GH = {
   }),
   pctPeriodsIcPos: (): ColHelp => ({ does: "Share of test periods in which the rank correlation was above zero.", read: "Consistency: 50% = coin flip." }),
   tStat: (qual?: string): ColHelp => ({
-    does: `t-statistic of the mean${qual ? ` (${qual})` : ""}.`,
+    does: `t‑statistic of the mean${qual ? ` (${qual})` : ""}.`,
     read: "|t| ≥ 2 is the usual bar for 'probably not luck'; overlapping windows inflate it.",
   }),
   vsNormal: (baseline = "all days", h?: string): ColHelp => ({
@@ -75,4 +87,50 @@ export const GH = {
     read: "Low (< 5%) = unlikely to be luck.",
   }),
   sampleSize: (thing: string): ColHelp => ({ does: `Number of ${thing} behind the statistic.`, read: "Small samples are noisy." }),
+  // Forward-stats tables (lib/forwardStatsColumns.ts).
+  pctKeptGoing: (h?: string): ColHelp => ({
+    does: `Share of past moves whose forward return${h ? ` over ${h}` : ""} had the same sign as today's move.`,
+    read: "Above 50% = such moves tended to continue; below = they tended to snap back. Compare with the any-day share.",
+  }),
+  // Course / Rest (components/CourseBadge.tsx). `which` names the window, e.g.
+  // "The name's strongest live Seasonal Patterns window on the side the matrix favours (…)".
+  seasonalOnTrack: (which?: string): ColHelp => ({
+    does: `${which ? `${which}: of` : "Live windows: of"} the past years that stood on the same side as this year by the same day, the share that finished the pattern's way.`,
+    read: "↺ k/n = this year is AGAINST the pattern and k of n such years still recovered; ✓ k/n = on track and k of n held. Green ≥ 60%, amber 40–60%, red below 40%; grey when fewer than 3 years. Hover a cell for the detail.",
+    note: "The window was picked because it worked in most years, so these counts flatter it. Seasonal Rank › Windows › \"Does it stay the course?\" tests this out of sample.",
+  }),
+  restOfWindow: (): ColHelp => ({
+    does: "Average return over the rest of the window in those same past years (the ones that stood where this year stands today).",
+    read: "Green = the rest of the window went the pattern's way on average.",
+  }),
+  regimeOnTrack: (h?: string): ColHelp => ({
+    does: `Today's spell of the state: is this name going its usual way for this state (✓) or against it (↺)? Of the past spells of the same state that stood on the same side by the same day, the share that finished the${h ? ` +${h}` : ""} horizon the usual way.`,
+    read: "↺ k/n = against, k of n such spells still recovered; ✓ k/n = on track, k of n held. Hover a cell for the detail.",
+    note: "The usual direction comes from these same spells, so the counts flatter it.",
+  }),
+  restOfHorizon: (h?: string): ColHelp => ({
+    does: `Average return over the rest of the${h ? ` +${h}` : ""} horizon in those same past spells.`,
+    read: "Green = the rest of the horizon went this name's usual way on average.",
+  }),
+  // Validate tables (components/ValidateTable.tsx).
+  rankCorrT: (h?: string): ColHelp => ({
+    does: `t‑statistic of the rank correlation${h ? ` at ${h}` : ""} across test dates (Newey–West where windows overlap).`,
+    read: "|t| ≥ 2 ≈ probably not luck. Bold when |t| ≥ 2.",
+  }),
+  pctNounIcPos: (noun: string): ColHelp => ({
+    does: `Share of ${noun} in which the rank correlation was above zero.`,
+    read: "Consistency: 50% = coin flip.",
+  }),
+  topMinusBottomOf: (bucket: "half" | "third" | "fifth", h?: string): ColHelp => ({
+    does: `Average forward return${h ? ` (${h})` : ""} of the top-scored ${bucket} minus the bottom-scored ${bucket}, per test date.`,
+    read: "Positive = high scores beat low scores.",
+  }),
+  spreadT: (): ColHelp => ({
+    does: "t‑statistic of the top-minus-bottom return series across test dates.",
+    read: "|t| ≥ 2 ≈ probably not luck.",
+  }),
+  chanceAbsT: (): ColHelp => ({
+    does: "Median |rank corr. t| when the same test is run on time-shifted (placebo) versions of the input: what chance looks like here.",
+    read: "A real t should clear this comfortably, not just clear 2.",
+  }),
 } as const;

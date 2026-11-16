@@ -111,7 +111,9 @@ for (const page of PAGES) {
 
   // 3. Every Hinted/HintExplainer id resolves to a catalog entry (an inline `hint=` is allowed for Hinted).
   const unresolved = [...hintedIds].filter((h) => !hasKeyFor(h) && !hasKeyForBase(h) && !(page.explainers && h in page.explainers));
-  const inline = new Set([...src.matchAll(/<Hinted\b[^>]*\bid="([A-Za-z0-9_-]+)"[^>]*\bhint=/g)].map((m) => m[1]));
+  // Inline hints count for static ids and for templated ids (`id={`col-${k}`} hint={…}`,
+  // the column-header pattern of docs/plain-english-headers-plan.md).
+  const inline = new Set([...src.matchAll(/<(?:Hinted|HintExplainer)\b[^>]*\bid=(?:"([A-Za-z0-9_-]+)"|\{`([A-Za-z0-9_-]+?)-?\$\{[^`]*`\})[^>]*\b(?:hint|explainer)=/g)].map((m) => m[1] ?? m[2]));
   const reallyUnresolved = unresolved.filter((h) => !inline.has(h));
   if (reallyUnresolved.length) fail(`Hinted ids with no catalog entry: ${reallyUnresolved.join(", ")}`);
   else ok(`${hintedIds.size} Hinted / HintExplainer ids resolve`);

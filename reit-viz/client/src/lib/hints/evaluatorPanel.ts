@@ -21,13 +21,13 @@ const HORIZONS_NOTE =
   "Horizons are bars after the signal bar at the run's frequency: 1W = 5, 2W = 10, 1M = 21, 3M = 63, 6M = 126, 1Y = 252. A signal too close to the end of the data has no endpoint at the longer horizons and drops out of those cells.";
 
 const HIT_DEF =
-  "Hit = the close-to-close path from the bar after the signal to the horizon's end bar reached the target move in the trade's direction at ANY bar (best up-move for longs, best down-move for shorts), measured against the entry close. With a 0 target it degrades to 'endpoint return in the trade's direction'.";
+  "Hit target = the close-to-close path from the bar after the signal to the horizon's end bar reached the target move in the trade's direction at ANY bar (best up-move for longs, best down-move for shorts), measured against the entry close. With a 0 target it degrades to 'endpoint return in the trade's direction'.";
 
 const WIN_DEF =
-  "Win = the endpoint return (entry close to the horizon's end close) is in the trade's direction: > 0 for longs, < 0 for shorts. A hit can still be a loss (touched the target, then gave it back) and a win can miss the target.";
+  "Ended up = the endpoint return (entry close to the horizon's end close) is in the trade's direction: > 0 for longs, < 0 for shorts. A hit can still be a loss (touched the target, then gave it back) and a signal that ended up the right way can miss the target.";
 
 const AVG_DEF =
-  "Avg is the plain mean of endpoint returns in percent and is NOT direction-adjusted: a good short setup shows a negative Avg. Under the Relative return basis it is the return minus the benchmark's return over the same window.";
+  "Avg fwd is the plain mean of endpoint returns in percent and is NOT direction-adjusted: a good short setup shows a negative Avg fwd. Under the Relative return basis it is the return minus the benchmark's return over the same window.";
 
 const HC_SPLIT =
   "Hit Conditions splits the evaluated signals into hits and misses at ONE horizon (the Horizon control) using the same hit flag as the stats table (band hit when the host page scores a band), then compares every indicator's value AT the signal bar between the two groups.";
@@ -43,36 +43,37 @@ export const EVAL_HINTS: HintCatalog = {
     note: HORIZONS_NOTE,
   },
   "shared-eval-col-n": {
-    does: "Number of counted signals that have an endpoint at this horizon — the sample behind every statistic in the row.",
-    note: "Signals suppressed by the hold / cooldown spacing never enter N. Below ~10 treat the row as anecdote.",
+    does: "Signals (n): counted signals that have an endpoint at this horizon — the sample behind every statistic in the row.",
+    note: "Signals suppressed by the hold / cooldown spacing are not counted. Below ~10 treat the row as anecdote.",
   },
   "shared-eval-col-hit": {
-    does: "Share of the row's N signals that reached the target move inside the horizon (green ≥ 60 %, red ≤ 40 %).",
+    does: "Hit target %: share of the row's signals that reached the target move inside the horizon (green ≥ 60 %, red ≤ 40 %).",
     read: HIT_DEF,
   },
   "shared-eval-col-win": {
-    does: "Share of the row's N signals whose endpoint return is in the trade's direction.",
+    does: "Ended up %: share of the row's signals whose endpoint return is in the trade's direction (size ignored).",
     read: WIN_DEF,
   },
   "shared-eval-col-avg": {
-    does: "Mean endpoint return of the row's N signals, in percent (green when ≥ 0).",
+    does: "Avg fwd %: mean endpoint return of the row's signals, in percent (green when ≥ 0).",
     read: AVG_DEF,
   },
   "shared-eval-col-median": {
-    does: "Median endpoint return of the row's N signals, in percent; robust to one or two outsized moves that dominate Avg.",
-    note: "Like Avg it is not direction-adjusted: negative is good for shorts.",
+    does: "Median fwd %: median endpoint return of the row's signals, in percent; robust to one or two outsized moves that dominate the average.",
+    note: "Like Avg fwd it is not direction-adjusted: negative is good for shorts.",
   },
   "shared-eval-col-std": {
-    does: "Sample standard deviation (n − 1) of the endpoint returns at this horizon, in percent — the dispersion around Avg.",
-    note: "0 when N ≤ 1.",
+    does: "Return σ %: sample standard deviation (n − 1) of the endpoint returns at this horizon, in percent — the dispersion around Avg fwd.",
+    note: "0 when n ≤ 1.",
   },
   "shared-eval-col-t": {
-    does: "t-statistic of Avg against zero: Avg ÷ (Std ÷ √N). |t| ≥ 2 is roughly 95 % confidence that the mean is not noise; badge turns green there.",
-    note: "0 when N ≤ 1 or Std = 0. Signals overlap in time, so the effective sample is smaller than N and |t| flatters.",
+    does: "t-statistic of Avg fwd against zero: Avg fwd ÷ (σ ÷ √n). |t| ≥ 2 is roughly 95 % confidence that the mean is not noise; badge turns green there.",
+    note: "0 when n ≤ 1 or σ = 0. Signals overlap in time, so the effective sample is smaller than n and |t| flatters.",
   },
   "shared-eval-col-maxdd": {
-    does: "Average worst adverse excursion inside the horizon: for each signal the most negative close-to-close move against the trade (capped at 0), then averaged over the N signals.",
+    does: "Avg worst dip % (formerly labelled Max DD): average worst adverse excursion inside the horizon: for each signal the most negative close-to-close move against the trade (capped at 0), then averaged over the signals.",
     read: "For longs it is the deepest dip below entry; for shorts the biggest rally above entry, shown negative. How much heat a position typically took before the horizon ended.",
+    note: "Not an equity-curve maximum drawdown: it is a per-signal excursion averaged over the signals.",
   },
 
   // Per-signal detail (SignalDetailTable)
@@ -129,7 +130,7 @@ export const EVAL_HINTS: HintCatalog = {
   // Hit Conditions — column headers (SortHeader title)
   "shared-eval-hc-col-indicator": {
     does: "The indicator compared between hits and misses, with its category tag; hover a name for its exact definition. Click to sort alphabetically.",
-    note: "The default order (before any header click) is KS × √min(n hit, n miss), i.e. separation weighted by the smaller sample.",
+    note: "The default order (before any header click) is KS × √min(Hits (n), Misses (n)), i.e. separation weighted by the smaller sample.",
   },
   "shared-eval-hc-col-hit-median": {
     does: "Median value of this indicator at the signal bars that went on to hit. Click to sort by it.",
@@ -138,16 +139,16 @@ export const EVAL_HINTS: HintCatalog = {
     does: "Median value of this indicator at the signal bars that missed. Click to sort by it.",
   },
   "shared-eval-hc-col-spread": {
-    does: "Hit median minus miss median, in the indicator's own units (percent, bp, stdevs or raw). Sign tells you which side of the indicator the hits sat on. Click to sort by it.",
+    does: "Hit − miss median: hit median minus miss median, in the indicator's own units (percent, bp, stdevs or raw). Sign tells you which side of the indicator the hits sat on. Click to sort by it.",
   },
   "shared-eval-hc-col-d": {
-    does: "|Cohen's d|: difference of the hit and miss MEANS divided by the pooled standard deviation — a scale-free effect size. 0.2 small, 0.5 medium, 0.8 large (coloured from 0.5 up). Click to sort by it.",
+    does: "Effect size = |Cohen's d|: difference of the hit and miss MEANS divided by the pooled standard deviation — a scale-free effect size. 0.2 small, 0.5 medium, 0.8 large (coloured from 0.5 up). Click to sort by it.",
   },
   "shared-eval-hc-col-ks": {
-    does: "Two-sample Kolmogorov–Smirnov statistic between the hit and miss value distributions, 0–1; the largest vertical gap between their cumulative curves. Bigger = the two groups saw different indicator values. Click to sort by it.",
+    does: "Separation (KS): two-sample Kolmogorov–Smirnov statistic between the hit and miss value distributions, 0–1; the largest vertical gap between their cumulative curves. Bigger = the two groups saw different indicator values. Click to sort by it.",
   },
   "shared-eval-hc-col-auc": {
-    does: "Probability that a randomly chosen hit's value exceeds a randomly chosen miss's value (ties count half). 0.5 = no information; ≥ 0.7 or ≤ 0.3 is meaningful and is coloured. Below 0.5 means hits had LOWER values. Click to sort by it.",
+    does: "Hit odds (AUC): probability that a randomly chosen hit's value exceeds a randomly chosen miss's value (ties count half). 0.5 = no information; ≥ 0.7 or ≤ 0.3 is meaningful and is coloured. Below 0.5 means hits had LOWER values. Click to sort by it.",
   },
   "shared-eval-hc-col-p": {
     does: "Two-sided asymptotic p value of the KS statistic for this indicator alone, uncorrected. Click to sort by it (ascending shows the strongest first).",
@@ -172,7 +173,7 @@ export const EVAL_HINTS: HintCatalog = {
   // Hit Conditions — filter sandbox
   "shared-eval-hc-add-filter": {
     does: "Add this indicator as a sandbox rule, pre-filled as 'greater than the hit median'; the sandbox then recomputes the hit rate on the signals that pass every rule.",
-    note: "Up to 3 rules, one per indicator; the button greys out once the indicator is already a rule or 3 are set. Flip the operator if the hits sat on the low side (negative Δ med).",
+    note: "Up to 3 rules, one per indicator; the button greys out once the indicator is already a rule or 3 are set. Flip the operator if the hits sat on the low side (negative Hit − miss median).",
   },
   "shared-eval-hc-pick-filter": {
     does: "Start the sandbox with any indicator, including ones hidden by Min n or the Group filter: adds a 'greater than' rule with the indicator's hit median as threshold (0 when it has no row).",
@@ -194,20 +195,20 @@ export const EVAL_HINTS: HintCatalog = {
 
 // ── Explainers ───────────────────────────────────────────────────────────────
 const STATS_EXPLAINER: Explainer = {
-  title: "Evaluate statistics — Hit vs Win vs Avg",
+  title: "Evaluate statistics — Hit target vs Ended up vs Avg fwd",
   intro:
     "One exact setup on one series. Signals are the setup's firing bars over the date range, spaced by the hold / cooldown (a signal inside the window of the previous counted one is skipped). Each signal is then followed for six horizons.\n" + HORIZONS_NOTE,
   rows: [
-    { label: "N", does: "Counted signals with an end bar at the horizon.", reads: "Sample size; small N makes every other column fragile." },
-    { label: "Hit", does: HIT_DEF, reads: "Did the move happen at some point? The optimizer's hit rate uses the same rule." },
-    { label: "Win", does: WIN_DEF, reads: "Was the position green at the end of the window?" },
-    { label: "Avg / Median", does: AVG_DEF + " Median is the middle endpoint return.", reads: "Typical size of the move. Negative is good for shorts." },
-    { label: "Std / t", does: "Std = sample standard deviation of the endpoint returns; t = Avg ÷ (Std ÷ √N), 0 when N ≤ 1.", reads: "|t| ≥ 2 ≈ 95 %. Overlapping signals inflate it." },
-    { label: "Max DD", does: "Mean of each signal's worst close-to-close move against the trade inside the window (capped at 0).", reads: "Typical heat taken before the window closed." },
+    { label: "Signals (n)", does: "Counted signals with an end bar at the horizon.", reads: "Sample size; a small n makes every other column fragile." },
+    { label: "Hit target %", does: HIT_DEF, reads: "Did the move happen at some point? The optimizer's hit rate uses the same rule." },
+    { label: "Ended up %", does: WIN_DEF, reads: "Was the position green at the end of the window?" },
+    { label: "Avg fwd % / Median fwd %", does: AVG_DEF + " Median is the middle endpoint return.", reads: "Typical size of the move. Negative is good for shorts." },
+    { label: "Return σ % / t-stat", does: "σ = sample standard deviation of the endpoint returns; t = Avg fwd ÷ (σ ÷ √n), 0 when n ≤ 1.", reads: "|t| ≥ 2 ≈ 95 %. Overlapping signals inflate it." },
+    { label: "Avg worst dip %", does: "Mean of each signal's worst close-to-close move against the trade inside the window (capped at 0). Formerly labelled Max DD; it is not an equity-curve drawdown.", reads: "Typical heat taken before the window closed." },
     { label: "Equity curve", does: "Running sum of the direction-adjusted endpoint return at the host page's primary horizon, one step per counted signal, in signal order.", reads: "Steady slope = consistent edge; a few big steps = a handful of signals carry the result." },
   ],
   finding:
-    "Hit, Win and Avg disagree by design: a 70 % hit rate with a negative Avg means the target was usually touched and then lost. Read Hit for timing entries, Win / Avg for holding to the horizon.",
+    "Hit target, Ended up and Avg fwd disagree by design: a 70 % hit rate with a negative Avg fwd means the target was usually touched and then lost. Read Hit target for timing entries, Ended up / Avg fwd for holding to the horizon.",
   more: "lib/signalUtils.ts buildSignalProfile / aggregateSignalProfiles; lib/backtestResult.ts",
 };
 
@@ -216,13 +217,13 @@ const HC_STATS_EXPLAINER: Explainer = {
   intro: HC_SPLIT + "\n" + LOOKAHEAD,
   rows: [
     { label: "Hit / Miss median", does: "Median indicator value in each group, in the indicator's units.", reads: "Where the winners vs the losers sat." },
-    { label: "Δ med", does: "Hit median − miss median.", reads: "Direction and raw size of the gap." },
-    { label: "|d|", does: "Cohen's d on the group MEANS with pooled SD.", reads: "0.2 small · 0.5 medium · 0.8 large." },
-    { label: "KS", does: "Max gap between the two cumulative distributions, 0–1.", reads: "Shape-agnostic separation; drives the default sort (KS × √min n)." },
-    { label: "AUC", does: "P(random hit value > random miss value), ties half.", reads: "0.5 none; ≥ 0.7 or ≤ 0.3 meaningful; < 0.5 = hits had lower values." },
-    { label: "p", does: "Asymptotic two-sided KS p value, one indicator at a time.", reads: "Uncorrected — expect a few false positives in 40 tests." },
-    { label: "q", does: "Benjamini–Hochberg FDR adjustment of p across every row that clears Min n.", reads: "q < 0.05 is the bar; 'Only BH q<0.05' filters on it." },
-    { label: "n hit / n miss", does: "Finite observations per group; both must reach Min n.", reads: "Under 10 either side, treat a 100 % hit-rate filter as noise." },
+    { label: "Hit − miss median", does: "Hit median − miss median.", reads: "Direction and raw size of the gap." },
+    { label: "Effect size |d|", does: "Cohen's d on the group MEANS with pooled SD.", reads: "0.2 small · 0.5 medium · 0.8 large." },
+    { label: "Separation (KS)", does: "Max gap between the two cumulative distributions, 0–1.", reads: "Shape-agnostic separation; drives the default sort (KS × √min n)." },
+    { label: "Hit odds (AUC)", does: "P(random hit value > random miss value), ties half.", reads: "0.5 none; ≥ 0.7 or ≤ 0.3 meaningful; < 0.5 = hits had lower values." },
+    { label: "p (raw)", does: "Asymptotic two-sided KS p value, one indicator at a time.", reads: "Uncorrected — expect a few false positives in 40 tests." },
+    { label: "q (FDR-adj.)", does: "Benjamini–Hochberg FDR adjustment of p across every row that clears Min n.", reads: "q < 0.05 is the bar; 'Only BH q<0.05' filters on it." },
+    { label: "Hits (n) / Misses (n)", does: "Finite observations per group; both must reach Min n.", reads: "Under 10 either side, treat a 100 % hit-rate filter as noise." },
   ],
   finding:
     "Hits and misses were labelled with hindsight at the chosen horizon, so a strong separation shows association, not a tradeable rule, until the Filter sandbox confirms the lift on retained signals.",

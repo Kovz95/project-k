@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
+import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -318,14 +319,14 @@ const MA_HORIZONS_SHOWN = FORWARD_HORIZONS.filter((_, i) => i >= 2);
 function makeGridColumns(side: "long" | "short"): FilterColumn<any>[] {
   const sum = (c: any) => (side === "long" ? c.bullSummary : c.bearSummary);
   return [
-    { key: "side", type: "cat", label: "Side", get: () => (side === "long" ? "Long" : "Short") },
+    { key: "side", type: "cat", label: optFilterLabel("side"), get: () => (side === "long" ? "Long" : "Short") },
     { key: "legA", type: "text", label: "Leg A (Px vs MA)", get: (c) => c.legAlabel },
     { key: "legB", type: "text", label: "Leg B (MA vs MA)", get: (c) => c.legBlabel },
-    { key: "signals", type: "num", label: "Signals", get: (c) => (side === "long" ? c.bullSignals : c.bearSignals) },
-    ...["1M", "3M", "6M"].map((hz): FilterColumn<any> => ({ key: `hit-${hz}`, type: "num", label: `Hit ${hz} %`, get: (c) => fin100(sum(c)?.hitRate?.[hz]) })),
-    { key: "avg-3M", type: "num", label: "Avg 3M %", get: (c) => fin100(sum(c)?.avgReturn?.["3M"]) },
-    { key: "pf-3M", type: "num", label: "PF 3M", get: (c) => finNum(sum(c)?.profitFactor?.["3M"]) },
-    { key: "score", type: "num", label: "Score", get: (c) => finNum(side === "long" ? c.bullScore : c.bearScore) },
+    { key: "signals", type: "num", label: optFilterLabel("signals"), get: (c) => (side === "long" ? c.bullSignals : c.bearSignals) },
+    ...["1M", "3M", "6M"].map((hz): FilterColumn<any> => ({ key: `hit-${hz}`, type: "num", label: optFilterLabel("hit", { h: hz }), get: (c) => fin100(sum(c)?.hitRate?.[hz]) })),
+    { key: "avg-3M", type: "num", label: optFilterLabel("avg", { h: "3M" }), get: (c) => fin100(sum(c)?.avgReturn?.["3M"]) },
+    { key: "pf-3M", type: "num", label: optFilterLabel("pf", { h: "3M" }), get: (c) => finNum(sum(c)?.profitFactor?.["3M"]) },
+    { key: "score", type: "num", label: optFilterLabel("score"), get: (c) => finNum(side === "long" ? c.bullScore : c.bearScore) },
   ];
 }
 const MA_GRID_LONG_COLUMNS = makeGridColumns("long");
@@ -1231,27 +1232,27 @@ export default function MACrossoverOptimizer() {
     const sum = (r: MaSubRow) => r.data?.cat.summary ?? null;
     return [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.tr.ticker },
-      { key: "currentSignal", type: "cat", label: "Current Signal", get: (r) => (r.data ? maCurrentSignalOf(r.tr, r.data.cfg.configLabel) : null) },
-      { key: "side", type: "cat", label: "Side", get: (r) => (r.side === "long" ? "Long" : "Short") },
-      { key: "bestConfig", type: "text", label: "Best Config", get: (r) => r.data?.cfg.configLabel ?? null },
-      { key: "bestSignal", type: "cat", label: "Best Signal", get: (r) => r.data?.cat.label ?? null },
-      { key: "signals", type: "num", label: "N", get: (r) => sum(r)?.count ?? null },
+      { key: "currentSignal", type: "cat", label: optFilterLabel("signalNow"), get: (r) => (r.data ? maCurrentSignalOf(r.tr, r.data.cfg.configLabel) : null) },
+      { key: "side", type: "cat", label: optFilterLabel("side"), get: (r) => (r.side === "long" ? "Long" : "Short") },
+      { key: "bestConfig", type: "text", label: optFilterLabel("bestConfig"), get: (r) => r.data?.cfg.configLabel ?? null },
+      { key: "bestSignal", type: "cat", label: optFilterLabel("bestSignal"), get: (r) => r.data?.cat.label ?? null },
+      { key: "signals", type: "num", label: optFilterLabel("signals"), get: (r) => sum(r)?.count ?? null },
       ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({
-        key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+        key: `hit-${h.label}`, type: "num", label: optFilterLabel("hit", { h: h.label, band: returnMode === "band" }),
         get: (r) => { const s = sum(r); return s ? fin100(returnMode === "band" ? s.bandHitRate?.[h.label] ?? s.hitRate[h.label] : s.hitRate[h.label]) : null; },
       })),
-      ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({ key: `avg-${h.label}`, type: "num", label: `Avg ${h.label} %`, get: (r) => fin100(sum(r)?.avgReturn[h.label]) })),
-      ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({ key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => finNum(sum(r)?.profitFactor[h.label]) })),
-      { key: "score", type: "num", label: "Score", get: (r) => (r.data ? finNum(r.data.score) : null) },
+      ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({ key: `avg-${h.label}`, type: "num", label: optFilterLabel("avg", { h: h.label }), get: (r) => fin100(sum(r)?.avgReturn[h.label]) })),
+      ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({ key: `pf-${h.label}`, type: "num", label: optFilterLabel("pf", { h: h.label }), get: (r) => finNum(sum(r)?.profitFactor[h.label]) })),
+      { key: "score", type: "num", label: optFilterLabel("score"), get: (r) => (r.data ? finNum(r.data.score) : null) },
     ];
   }, [returnMode]);
   const cf = useColumnFilters(resultColumns, { persistKey: "ma-cross-results" });
   const screenLabel = screenCfg?.label;
   const screenColumns = useMemo<FilterColumn<{ tr: any; sig: string | null }>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.tr.ticker },
-    { key: "signal", type: "cat", label: "Current Signal", get: (r) => r.sig },
-    { key: "value", type: "num", label: "Value %", get: (r) => (screenLabel ? fin100(r.tr.currentValueByConfig?.[screenLabel]) : null) },
-    { key: "detail", type: "text", label: "Detail", get: (r) => maCurrentDetailOf(r.tr, screenLabel) },
+    { key: "signal", type: "cat", label: optFilterLabel("signalNow"), get: (r) => r.sig },
+    { key: "value", type: "num", label: `${optFilterLabel("valueNow")} %`, get: (r) => (screenLabel ? fin100(r.tr.currentValueByConfig?.[screenLabel]) : null) },
+    { key: "detail", type: "text", label: optFilterLabel("detail"), get: (r) => maCurrentDetailOf(r.tr, screenLabel) },
   ], [screenLabel]);
   const cfScreen = useColumnFilters(screenColumns, { persistKey: "ma-cross-screen" });
   const cfGridLong = useColumnFilters(MA_GRID_LONG_COLUMNS, { persistKey: "ma-cross-grid-long" });
@@ -2595,16 +2596,16 @@ export default function MACrossoverOptimizer() {
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium">#</th>
-                                    <th className={longHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => longClick("side")} data-testid={`sort-grid-long-${t.ticker}-side`} title={hintTitle("sort-grid-long-side")}><span className="inline-flex items-center gap-0.5">Side{longArrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullAll} /></span></th>
+                                    <th className={longHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => longClick("side")} data-testid={`sort-grid-long-${t.ticker}-side`} title={hintTitle("sort-grid-long-side")}><span className="inline-flex items-center gap-0.5">{optHeader("side")}{longArrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullAll} /></span></th>
                                     <th className={longHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legA")} data-testid={`sort-grid-long-${t.ticker}-legA`} title={hintTitle("sort-grid-long-legA")}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){longArrow("legA")}<ColumnFilterButton cf={cfGridLong} columnKey="legA" rows={bullAll} /></span></th>
                                     <th className={longHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legB")} data-testid={`sort-grid-long-${t.ticker}-legB`} title={hintTitle("sort-grid-long-legB")}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){longArrow("legB")}<ColumnFilterButton cf={cfGridLong} columnKey="legB" rows={bullAll} /></span></th>
-                                    <th className={longHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => longClick("signals")} data-testid={`sort-grid-long-${t.ticker}-signals`} title={hintTitle("sort-grid-long-signals")}><span className="inline-flex items-center gap-0.5">Signals{longArrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullAll} /></span></th>
-                                    <th className={longHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-1M")} data-testid={`sort-grid-long-${t.ticker}-hit-1M`} title={hintTitle("sort-grid-long-hit-1M")}><span className="inline-flex items-center gap-0.5">Hit 1M{longArrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-3M")} data-testid={`sort-grid-long-${t.ticker}-hit-3M`} title={hintTitle("sort-grid-long-hit-3M")}><span className="inline-flex items-center gap-0.5">Hit 3M{longArrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-6M")} data-testid={`sort-grid-long-${t.ticker}-hit-6M`} title={hintTitle("sort-grid-long-hit-6M")}><span className="inline-flex items-center gap-0.5">Hit 6M{longArrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("avg-3M")} data-testid={`sort-grid-long-${t.ticker}-avg-3M`} title={hintTitle("sort-grid-long-avg-3M")}><span className="inline-flex items-center gap-0.5">Avg 3M{longArrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("pf-3M")} data-testid={`sort-grid-long-${t.ticker}-pf-3M`} title={hintTitle("sort-grid-long-pf-3M")}><span className="inline-flex items-center gap-0.5">PF 3M{longArrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullAll} /></span></th>
-                                    <th className={longHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => longClick("score")} data-testid={`sort-grid-long-${t.ticker}-score`} title={hintTitle("sort-grid-long-score")}><span className="inline-flex items-center gap-0.5">Score{longArrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullAll} /></span></th>
+                                    <th className={longHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => longClick("signals")} data-testid={`sort-grid-long-${t.ticker}-signals`} title={hintTitle("sort-grid-long-signals")}><span className="inline-flex items-center gap-0.5">{optHeader("signals")}{longArrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-1M")} data-testid={`sort-grid-long-${t.ticker}-hit-1M`} title={hintTitle("sort-grid-long-hit-1M")}><span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: "1M" })}{longArrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-3M")} data-testid={`sort-grid-long-${t.ticker}-hit-3M`} title={hintTitle("sort-grid-long-hit-3M")}><span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: "3M" })}{longArrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-6M")} data-testid={`sort-grid-long-${t.ticker}-hit-6M`} title={hintTitle("sort-grid-long-hit-6M")}><span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: "6M" })}{longArrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("avg-3M")} data-testid={`sort-grid-long-${t.ticker}-avg-3M`} title={hintTitle("sort-grid-long-avg-3M")}><span className="inline-flex items-center gap-0.5">{optHeader("avg", { h: "3M" })}{longArrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("pf-3M")} data-testid={`sort-grid-long-${t.ticker}-pf-3M`} title={hintTitle("sort-grid-long-pf-3M")}><span className="inline-flex items-center gap-0.5">{optHeader("pf", { h: "3M" })}{longArrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => longClick("score")} data-testid={`sort-grid-long-${t.ticker}-score`} title={hintTitle("sort-grid-long-score")}><span className="inline-flex items-center gap-0.5">{optHeader("score")}{longArrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullAll} /></span></th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -2645,16 +2646,16 @@ export default function MACrossoverOptimizer() {
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium">#</th>
-                                    <th className={shortHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("side")} data-testid={`sort-grid-short-${t.ticker}-side`} title={hintTitle("sort-grid-short-side")}><span className="inline-flex items-center gap-0.5">Side{shortArrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("side")} data-testid={`sort-grid-short-${t.ticker}-side`} title={hintTitle("sort-grid-short-side")}><span className="inline-flex items-center gap-0.5">{optHeader("side")}{shortArrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearAll} /></span></th>
                                     <th className={shortHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legA")} data-testid={`sort-grid-short-${t.ticker}-legA`} title={hintTitle("sort-grid-short-legA")}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){shortArrow("legA")}<ColumnFilterButton cf={cfGridShort} columnKey="legA" rows={bearAll} /></span></th>
                                     <th className={shortHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legB")} data-testid={`sort-grid-short-${t.ticker}-legB`} title={hintTitle("sort-grid-short-legB")}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){shortArrow("legB")}<ColumnFilterButton cf={cfGridShort} columnKey="legB" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("signals")} data-testid={`sort-grid-short-${t.ticker}-signals`} title={hintTitle("sort-grid-short-signals")}><span className="inline-flex items-center gap-0.5">Signals{shortArrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-1M")} data-testid={`sort-grid-short-${t.ticker}-hit-1M`} title={hintTitle("sort-grid-short-hit-1M")}><span className="inline-flex items-center gap-0.5">Hit 1M{shortArrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-3M")} data-testid={`sort-grid-short-${t.ticker}-hit-3M`} title={hintTitle("sort-grid-short-hit-3M")}><span className="inline-flex items-center gap-0.5">Hit 3M{shortArrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-6M")} data-testid={`sort-grid-short-${t.ticker}-hit-6M`} title={hintTitle("sort-grid-short-hit-6M")}><span className="inline-flex items-center gap-0.5">Hit 6M{shortArrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("avg-3M")} data-testid={`sort-grid-short-${t.ticker}-avg-3M`} title={hintTitle("sort-grid-short-avg-3M")}><span className="inline-flex items-center gap-0.5">Avg 3M{shortArrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("pf-3M")} data-testid={`sort-grid-short-${t.ticker}-pf-3M`} title={hintTitle("sort-grid-short-pf-3M")}><span className="inline-flex items-center gap-0.5">PF 3M{shortArrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearAll} /></span></th>
-                                    <th className={shortHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("score")} data-testid={`sort-grid-short-${t.ticker}-score`} title={hintTitle("sort-grid-short-score")}><span className="inline-flex items-center gap-0.5">Score{shortArrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("signals")} data-testid={`sort-grid-short-${t.ticker}-signals`} title={hintTitle("sort-grid-short-signals")}><span className="inline-flex items-center gap-0.5">{optHeader("signals")}{shortArrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-1M")} data-testid={`sort-grid-short-${t.ticker}-hit-1M`} title={hintTitle("sort-grid-short-hit-1M")}><span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: "1M" })}{shortArrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-3M")} data-testid={`sort-grid-short-${t.ticker}-hit-3M`} title={hintTitle("sort-grid-short-hit-3M")}><span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: "3M" })}{shortArrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-6M")} data-testid={`sort-grid-short-${t.ticker}-hit-6M`} title={hintTitle("sort-grid-short-hit-6M")}><span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: "6M" })}{shortArrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("avg-3M")} data-testid={`sort-grid-short-${t.ticker}-avg-3M`} title={hintTitle("sort-grid-short-avg-3M")}><span className="inline-flex items-center gap-0.5">{optHeader("avg", { h: "3M" })}{shortArrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("pf-3M")} data-testid={`sort-grid-short-${t.ticker}-pf-3M`} title={hintTitle("sort-grid-short-pf-3M")}><span className="inline-flex items-center gap-0.5">{optHeader("pf", { h: "3M" })}{shortArrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("score")} data-testid={`sort-grid-short-${t.ticker}-score`} title={hintTitle("sort-grid-short-score")}><span className="inline-flex items-center gap-0.5">{optHeader("score")}{shortArrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearAll} /></span></th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -2794,9 +2795,9 @@ export default function MACrossoverOptimizer() {
                           <thead>
                             <tr className="text-muted-foreground border-b border-border/30">
                               <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={screenRows} /></span></th>
-                              <th className="text-center px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Current Signal<ColumnFilterButton cf={cfScreen} columnKey="signal" rows={screenRows} /></span></th>
-                              <th className="text-center px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Value<ColumnFilterButton cf={cfScreen} columnKey="value" rows={screenRows} /></span></th>
-                              <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Detail<ColumnFilterButton cf={cfScreen} columnKey="detail" rows={screenRows} /></span></th>
+                              <th className="text-center px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("signalNow")}>{optHeader("signalNow")}<ColumnFilterButton cf={cfScreen} columnKey="signal" rows={screenRows} /></span></th>
+                              <th className="text-center px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("valueNow")}>{optHeader("valueNow")}<ColumnFilterButton cf={cfScreen} columnKey="value" rows={screenRows} /></span></th>
+                              <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("detail")}>{optHeader("detail")}<ColumnFilterButton cf={cfScreen} columnKey="detail" rows={screenRows} /></span></th>
                               <th className="text-right px-2 py-1 font-bold">Actions</th>
                             </tr>
                           </thead>
@@ -2887,27 +2888,27 @@ export default function MACrossoverOptimizer() {
                           return (
                             <>
                               <th className={hcls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => toggleRunSort("ticker")} data-testid="sort-header-ticker" title={hintTitle("sort-header-ticker")}><span className="inline-flex items-center gap-0.5">Ticker{arrow("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseSubRows} /></span></th>
-                              <th className={hcls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("currentSignal")} data-testid="sort-header-currentSignal" title={hintText(COL_CURRENT_SIGNAL)}><span className="inline-flex items-center gap-0.5">Current Signal{arrow("currentSignal")}<ColumnFilterButton cf={cf} columnKey="currentSignal" rows={baseSubRows} /></span></th>
-                              <th className={hcls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("side")} data-testid="sort-header-side" title={hintTitle("sort-header-side")}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cf} columnKey="side" rows={baseSubRows} /></span></th>
-                              <th className={hcls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestConfig")} data-testid="sort-header-bestConfig" title={hintText(COL_BEST_CONFIG)}><span className="inline-flex items-center gap-0.5">Best Config{arrow("bestConfig")}<ColumnFilterButton cf={cf} columnKey="bestConfig" rows={baseSubRows} /></span></th>
-                              <th className={hcls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestSignal")} data-testid="sort-header-bestSignal" title={hintText(COL_BEST_SIGNAL)}><span className="inline-flex items-center gap-0.5">Best Signal{arrow("bestSignal")}<ColumnFilterButton cf={cf} columnKey="bestSignal" rows={baseSubRows} /></span></th>
-                              <th className={hcls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("signals")} data-testid="sort-header-signals" title={hintTitle("sort-header-signals")}><span className="inline-flex items-center gap-0.5">N{arrow("signals")}<ColumnFilterButton cf={cf} columnKey="signals" rows={baseSubRows} /></span></th>
+                              <th className={hcls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("currentSignal")} data-testid="sort-header-currentSignal" title={hintText(COL_CURRENT_SIGNAL)}><span className="inline-flex items-center gap-0.5">{optHeader("signalNow")}{arrow("currentSignal")}<ColumnFilterButton cf={cf} columnKey="currentSignal" rows={baseSubRows} /></span></th>
+                              <th className={hcls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("side")} data-testid="sort-header-side" title={hintTitle("sort-header-side")}><span className="inline-flex items-center gap-0.5">{optHeader("side")}{arrow("side")}<ColumnFilterButton cf={cf} columnKey="side" rows={baseSubRows} /></span></th>
+                              <th className={hcls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestConfig")} data-testid="sort-header-bestConfig" title={hintText(COL_BEST_CONFIG)}><span className="inline-flex items-center gap-0.5">{optHeader("bestConfig")}{arrow("bestConfig")}<ColumnFilterButton cf={cf} columnKey="bestConfig" rows={baseSubRows} /></span></th>
+                              <th className={hcls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestSignal")} data-testid="sort-header-bestSignal" title={hintText(COL_BEST_SIGNAL)}><span className="inline-flex items-center gap-0.5">{optHeader("bestSignal")}{arrow("bestSignal")}<ColumnFilterButton cf={cf} columnKey="bestSignal" rows={baseSubRows} /></span></th>
+                              <th className={hcls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("signals")} data-testid="sort-header-signals" title={hintTitle("sort-header-signals")}><span className="inline-flex items-center gap-0.5">{optHeader("signals")}{arrow("signals")}<ColumnFilterButton cf={cf} columnKey="signals" rows={baseSubRows} /></span></th>
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                                 <th key={h.label} className={hcls(`hit-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`hit-${h.label}`)} data-testid={`sort-header-hit-${h.label}`} title={hintTitle("sort-header-hit")}>
-                                  <span className="inline-flex items-center gap-0.5">{returnMode === "band" ? "Band" : "Hit"} {h.label}{arrow(`hit-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={baseSubRows} /></span>
+                                  <span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: h.label, band: returnMode === "band" })}{arrow(`hit-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                                 <th key={`avg-${h.label}`} className={hcls(`avg-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`avg-${h.label}`)} data-testid={`sort-header-avg-${h.label}`} title={hintTitle("sort-header-avg")}>
-                                  <span className="inline-flex items-center gap-0.5">Avg {h.label}{arrow(`avg-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={baseSubRows} /></span>
+                                  <span className="inline-flex items-center gap-0.5">{optHeader("avg", { h: h.label })}{arrow(`avg-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                                 <th key={`pf-${h.label}`} className={hcls(`pf-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`pf-${h.label}`)} data-testid={`sort-header-pf-${h.label}`} title={hintTitle("sort-header-pf")}>
-                                  <span className="inline-flex items-center gap-0.5">PF {h.label}{arrow(`pf-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={baseSubRows} /></span>
+                                  <span className="inline-flex items-center gap-0.5">{optHeader("pf", { h: h.label })}{arrow(`pf-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
-                              <th className={hcls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("score")} data-testid="sort-header-score" title={hintTitle("sort-header-score")}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cf} columnKey="score" rows={baseSubRows} /></span></th>
+                              <th className={hcls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("score")} data-testid="sort-header-score" title={hintTitle("sort-header-score")}><span className="inline-flex items-center gap-0.5">{optHeader("score")}{arrow("score")}<ColumnFilterButton cf={cf} columnKey="score" rows={baseSubRows} /></span></th>
                               <th className="text-right px-2 py-1 font-bold bg-card">Actions</th>
                             </>
                           );
@@ -3075,14 +3076,14 @@ export default function MACrossoverOptimizer() {
                                         <table className="w-full text-[9px] font-mono">
                                           <thead>
                                             <tr className="text-muted-foreground">
-                                              <th className="text-left px-1 py-0.5">Hz</th>
-                                              <th className="text-center px-1 py-0.5">Hit</th>
-                                              <th className="text-center px-1 py-0.5">Win</th>
-                                              <th className="text-center px-1 py-0.5">Avg</th>
-                                              <th className="text-center px-1 py-0.5">Med</th>
-                                              <th className="text-center px-1 py-0.5">Peak</th>
-                                              <th className="text-center px-1 py-0.5">Trough</th>
-                                              <th className="text-center px-1 py-0.5">PF</th>
+                                              <th className="text-left px-1 py-0.5" title={optTitle("horizon")}>{optHeader("horizon")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("hit")}>{optHeader("hit")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("win")}>{optHeader("win")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("avg")}>{optHeader("avg")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("median")}>{optHeader("median")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("pathHigh")}>{optHeader("pathHigh")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("pathLow")}>{optHeader("pathLow")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("pf")}>{optHeader("pf")}</th>
                                             </tr>
                                           </thead>
                                           <tbody>

@@ -7,6 +7,9 @@ import { Download, Loader2, Pin, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
+import { HintTh, ValidateTable } from "@/components/ValidateTable";
+import { GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { DR_DEFAULTS, DR_RANK_BY, drScore, type DRCfg, type DRPairNow, type DRRankBy, type DRValidateResult, type TickerSeries } from "@/lib/dislocRank";
 import { loadDislocSeries } from "@/lib/dislocRankLoad";
@@ -16,6 +19,7 @@ const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFin
 const fmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 const MAX_VALIDATE_PAIRS = 6000;
+const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`disloc-rank-col-${col}`} />;
 
 function run<T>(msg: object, onProgress: (d: number, t: number) => void, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -146,15 +150,20 @@ export function DislocRankPanel({ rows, scopeMeta, onPin }: {
           <div className="overflow-auto max-h-[460px]">
             <table className="text-[11px] font-mono w-full" data-testid="disloc-rank-table">
               <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-                <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Pair</th><th className="px-1.5 text-left" title="The fade trade on today's side">Fade</th>
-                <th className="px-1.5 text-right" title="Spread z vs its trailing window (+ = A rich)">z now</th>
-                <th className="px-1.5 text-left" title="What the scan flagged">Scan</th>
-                <th className="px-1.5 text-right" title="Daily correlation history mean">Hist ρ</th>
-                <th className="px-1.5 text-right" title="Dickey-Fuller mean reversion + half-life (scan)">MR · HL</th>
-                <th className="px-1.5 text-right" title="Past episodes on today's side">Eps</th>
-                <th className="px-1.5 text-right">Mean fade</th><th className="px-1.5 text-right" title="Mean · n / (n + 3)">Expected</th>
-                <th className="px-1.5 text-right">Hit</th><th className="px-1.5 text-right" title={`Spread back to |z| ≤ ${cfg.revertZ} within ${cfg.h}d`}>Reverted</th>
-                <th className="px-1.5 text-right" title="Median days to revert, when it did">Days</th><th className="px-1.5 text-right">t</th><th />
+                {th("rank", "Rank", { does: "Position by the rank-by stat.", read: "— = not scored (too few past episodes)." })}
+                {th("pair", "Pair", "The two names, A/B.", "left")}
+                {th("fade", "Fade trade", "Long the cheap leg / short the rich leg on today's side.", "left")}
+                {th("z", "Spread z", "Spread z vs its trailing window; + = A rich vs B.")}
+                {th("scan", "Flagged as", "What the dislocation scan flagged.", "left")}
+                {th("hist-corr", "Avg correlation", "Mean daily correlation of the two names over their history.")}
+                {th("mr", "Mean-reverts? · half-life", { does: "Dickey–Fuller mean-reversion pass, plus the spread half-life in days (from the scan).", read: "no MR = the spread failed the test." })}
+                {th("eps", "Past episodes", GH.sampleSize("past stretches on today's side"))}
+                {th("mean", `Avg fade ${cfg.h}d %`, `Mean fade return over ${cfg.h} days after past stretches on today's side.`)}
+                {th("expected", "Expected fade (shrunk) %", { does: "Avg fade × n ÷ (n + 3).", read: "Shrunk toward 0 when there are few episodes." })}
+                {th("hit", "% fades won", `Share of past fades that made money over ${cfg.h} days.`)}
+                {th("reverted", `% reverted in ${cfg.h}d`, `Share of past stretches where the spread came back to |z| ≤ ${cfg.revertZ} within ${cfg.h} days.`)}
+                {th("days", "Days to revert (median)", "Median days to revert, among the stretches that did.")}
+                {th("t", "Fade t", GH.tStat("past fade returns"))}<th />
               </tr></thead>
               <tbody>
                 {ranked.map((x, i) => {
@@ -195,15 +204,12 @@ export function DislocRankPanel({ rows, scopeMeta, onPin }: {
         {vCur && (
           <div className="space-y-1" data-testid="disloc-rank-val-result">
             <div className="text-[11px]" data-testid="disloc-rank-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{vCur.pairs.toLocaleString()} pairs · {vCur.candidates.toLocaleString()} stretched pair-dates · {vCur.rows.length} month-ends · {(vCur.ms / 1000).toFixed(0)}s</span></div>
-            <table className="text-[11px]" data-testid="disloc-rank-val-table">
-              <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Test</th><th className="text-right pr-2">Mean</th><th className="text-right pr-2">t</th><th className="text-left">What it is</th></tr></thead>
-              <tbody>
-                <tr className="border-t border-border/40" data-testid="disloc-rank-val-ic"><td className="pr-3 py-0.5 font-medium">Track-record IC</td><td className="pr-2 text-right font-mono">{fmt(vCur.ic.mean, 3)}</td><td className={`pr-2 text-right font-mono ${(vCur.ic.t ?? 0) >= 2 ? "font-bold" : ""}`}>{fmt(vCur.ic.t)}</td><td className="text-muted-foreground">rank correlation of the score with the realised fade return, among that day's stretched pairs</td></tr>
-                <tr className="border-t border-border/40" data-testid="disloc-rank-val-tmb"><td className="pr-3 py-0.5 font-medium">Top − bottom half</td><td className="pr-2 text-right font-mono">{pct(vCur.topMinusBottom.mean)}</td><td className="pr-2 text-right font-mono">{fmt(vCur.topMinusBottom.t)}</td><td className="text-muted-foreground">fade return of the better-scored half minus the worse half, per trade</td></tr>
-                <tr className="border-t border-border/40" data-testid="disloc-rank-val-fade"><td className="pr-3 py-0.5 font-medium">Fade every stretched pair</td><td className="pr-2 text-right font-mono">{pct(vCur.fadeAll.mean)}</td><td className="pr-2 text-right font-mono">{fmt(vCur.fadeAll.t)}</td><td className="text-muted-foreground">control: does fading pay at all here? (positive in {fmt(vCur.fadeAll.hit, 0)}% of months)</td></tr>
-                <tr className="border-t border-border/40" data-testid="disloc-rank-val-z"><td className="pr-3 py-0.5 font-medium">|z| alone IC</td><td className="pr-2 text-right font-mono">{fmt(vCur.icZ.mean, 3)}</td><td className="pr-2 text-right font-mono">{fmt(vCur.icZ.t)}</td><td className="text-muted-foreground">control: do bigger stretches revert more?</td></tr>
-              </tbody>
-            </table>
+            <ValidateTable testId="disloc-rank-val-table" whatLabel="What it is" rows={[
+              { testId: "disloc-rank-val-ic", test: "Track-record rank corr.", unit: "corr", mean: vCur.ic.mean, t: vCur.ic.t, what: "rank correlation of the score with the realised fade return, among that day's stretched pairs" },
+              { testId: "disloc-rank-val-tmb", test: "Top − bottom half", unit: "%", unitNote: "per trade", mean: vCur.topMinusBottom.mean, t: vCur.topMinusBottom.t, what: "fade return of the better-scored half minus the worse half, per trade" },
+              { testId: "disloc-rank-val-fade", test: "Fade every stretched pair", unit: "%", unitNote: "per trade", mean: vCur.fadeAll.mean, t: vCur.fadeAll.t, what: `control: does fading pay at all here? (positive in ${fmt(vCur.fadeAll.hit, 0)}% of months)` },
+              { testId: "disloc-rank-val-z", test: "|z| alone rank corr.", unit: "corr", mean: vCur.icZ.mean, t: vCur.icZ.t, what: "control: do bigger stretches revert more?" },
+            ]} />
           </div>
         )}
       </div>

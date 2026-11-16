@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
+import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -215,18 +216,18 @@ export default function SlowStochOptimizer() {
   const resultColumns = useMemo<FilterColumn<SSEnriched>[]>(() => {
     const cols: FilterColumn<SSEnriched>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (e) => e.tr.ticker },
-      { key: "currentSignal", type: "cat", label: "Live Signal", get: (e) => e.tr.currentSignal },
-      { key: "slowK", type: "num", label: "Slow K", get: (e) => e.tr.currentSlowK },
-      { key: "slowD", type: "num", label: "Slow D", get: (e) => e.tr.currentSlowD },
-      { key: "score", type: "num", label: "Score", get: (e) => ssBestOf(e)?.score ?? null },
-      { key: "bestConfig", type: "text", label: "Best Config", get: (e) => ssBestOf(e)?.cfg.configLabel ?? null },
-      { key: "side", type: "cat", label: "Side", get: (e) => ssBestOf(e)?.side ?? null },
-      { key: "sigs", type: "num", label: "Sigs", get: (e) => ssBestOf(e)?.summary.count ?? null },
+      { key: "currentSignal", type: "cat", label: optFilterLabel("signalNow"), get: (e) => e.tr.currentSignal },
+      { key: "slowK", type: "num", label: "%K now", get: (e) => e.tr.currentSlowK },
+      { key: "slowD", type: "num", label: "%D now", get: (e) => e.tr.currentSlowD },
+      { key: "score", type: "num", label: optFilterLabel("score"), get: (e) => ssBestOf(e)?.score ?? null },
+      { key: "bestConfig", type: "text", label: optFilterLabel("bestConfig"), get: (e) => ssBestOf(e)?.cfg.configLabel ?? null },
+      { key: "side", type: "cat", label: optFilterLabel("side"), get: (e) => ssBestOf(e)?.side ?? null },
+      { key: "sigs", type: "num", label: optFilterLabel("signals"), get: (e) => ssBestOf(e)?.summary.count ?? null },
     ];
     for (const h of FORWARD_HORIZONS) {
       const lbl = h.label as HorizonLabel;
       cols.push({
-        key: `hit-${lbl}`, type: "num", label: `${lbl} hit %`, get: (e) => {
+        key: `hit-${lbl}`, type: "num", label: optFilterLabel("hit", { h: lbl, band: returnMode === "band" }), get: (e) => {
           const b = ssBestOf(e);
           if (!b) return null;
           const hr = returnMode === "band" ? (b.summary.bandHitRate?.[lbl] ?? b.summary.hitRate[lbl]) : b.summary.hitRate[lbl];
@@ -236,7 +237,7 @@ export default function SlowStochOptimizer() {
     }
     for (const h of FORWARD_HORIZONS) {
       const lbl = h.label as HorizonLabel;
-      cols.push({ key: `avg-${lbl}`, type: "num", label: `${lbl} avg %`, get: (e) => { const b = ssBestOf(e); return b ? (b.summary.avgReturn[lbl] ?? 0) * 100 : null; } });
+      cols.push({ key: `avg-${lbl}`, type: "num", label: optFilterLabel("avg", { h: lbl }), get: (e) => { const b = ssBestOf(e); return b ? (b.summary.avgReturn[lbl] ?? 0) * 100 : null; } });
     }
     return cols;
   }, [returnMode]);
@@ -1224,12 +1225,12 @@ export default function SlowStochOptimizer() {
                 <thead className="sticky top-0 bg-card border-b border-border">
                   <tr>
                     {([
-                      ["ticker", "Ticker", "text-left px-3"], ["currentSignal", "Live Signal", "text-left px-2"],
-                      ["slowK", "Slow K", "text-right px-2"], ["slowD", "Slow D", "text-right px-2"],
-                      ["score", "Score", "text-right px-2"], ["bestConfig", "Best Config", "text-left px-2"],
-                      ["side", "Side", "text-left px-2"], ["sigs", "Sigs", "text-right px-2"],
-                      ...horizons.map((h: any) => [`hit-${h.label}`, `${h.label} hit`, "text-right px-1.5"]),
-                      ...horizons.map((h: any) => [`avg-${h.label}`, `${h.label} avg`, "text-right px-1.5"]),
+                      ["ticker", "Ticker", "text-left px-3"], ["currentSignal", optHeader("signalNow"), "text-left px-2"],
+                      ["slowK", "%K now", "text-right px-2"], ["slowD", "%D now", "text-right px-2"],
+                      ["score", optHeader("score"), "text-right px-2"], ["bestConfig", optHeader("bestConfig"), "text-left px-2"],
+                      ["side", optHeader("side"), "text-left px-2"], ["sigs", optHeader("signals"), "text-right px-2"],
+                      ...horizons.map((h: any) => [`hit-${h.label}`, optHeader("hit", { h: h.label, band: returnMode === "band" }), "text-right px-1.5"]),
+                      ...horizons.map((h: any) => [`avg-${h.label}`, optHeader("avg", { h: h.label }), "text-right px-1.5"]),
                     ] as [string, string, string][]).map(([key, label, cls]) => (
                       <th key={key} className={`${cls} py-1.5 cursor-pointer hover:bg-accent`} onClick={() => handleSort(key)} data-testid={`slowstoch-col-${key}`} title={hintTitle(`slowstoch-col-${key.replace(/-.*$/, "")}`)}>
                         <span className="inline-flex items-center gap-0.5">
@@ -1388,12 +1389,13 @@ function ExpandedDetail({ tr, horizons, useBand, priceContext, hitConditionsOpen
       <table className="w-full text-[11px]">
         <thead>
           <tr className="border-b border-border">
-            <th className="text-left px-2 py-1">Config</th>
-            <th className="text-left px-2 py-1">Side</th>
-            <th className="text-right px-2 py-1">Score</th>
-            <th className="text-right px-2 py-1">Sigs</th>
-            {horizons.map((h: any) => <th key={"hh" + h.label} className="text-right px-1.5 py-1">{h.label}</th>)}
-            <th className="text-right px-2 py-1">PF best</th>
+            <th className="text-left px-2 py-1" title={optTitle("config")}>{optHeader("config")}</th>
+            <th className="text-left px-2 py-1" title={optTitle("side")}>{optHeader("side")}</th>
+            {/* Composite (0–100) here; the results table's Rank score is the ½-composite blend. */}
+            <th className="text-right px-2 py-1" title={optTitle("score", { score: "composite" })}>Composite score</th>
+            <th className="text-right px-2 py-1" title={optTitle("signals")}>{optHeader("signals")}</th>
+            {horizons.map((h: any) => <th key={"hh" + h.label} className="text-right px-1.5 py-1" title={optTitle("hit", { h: h.label, band: useBand })}>{optHeader("hit", { h: h.label, band: useBand })}</th>)}
+            <th className="text-right px-2 py-1" title={optTitle("pfBest")}>{optHeader("pfBest")}</th>
           </tr>
         </thead>
         <tbody>

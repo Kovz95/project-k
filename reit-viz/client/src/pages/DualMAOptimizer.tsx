@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/DualMAOptimizer-Cbga92QD.js on 2026-06-11
+import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
@@ -142,20 +143,20 @@ type FiringFilter = "all" | "today" | "within";
 
 const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
 const statCols = <T,>(stats: (r: T) => BacktestStats | undefined): FilterColumn<T>[] => [
-  { key: "nTrades", type: "num", label: "Trades", get: (r) => stats(r)?.nTrades },
-  { key: "hitRate", type: "num", label: "Hit%", get: (r) => pct100(stats(r)?.hitRate) },
-  { key: "meanRet", type: "num", label: "Mean Ret %", get: (r) => pct100(stats(r)?.meanRet) },
+  { key: "nTrades", type: "num", label: optFilterLabel("trades"), get: (r) => stats(r)?.nTrades },
+  { key: "hitRate", type: "num", label: optFilterLabel("winRate"), get: (r) => pct100(stats(r)?.hitRate) },
+  { key: "meanRet", type: "num", label: optFilterLabel("avgTrade"), get: (r) => pct100(stats(r)?.meanRet) },
   { key: "sharpe", type: "num", label: "Sharpe", get: (r) => stats(r)?.sharpe },
-  { key: "profitFactor", type: "num", label: "PF", get: (r) => stats(r)?.profitFactor },
-  { key: "maxDD", type: "num", label: "MaxDD %", get: (r) => pct100(stats(r)?.maxDD) },
-  { key: "totalReturn", type: "num", label: "Total Ret %", get: (r) => pct100(stats(r)?.totalReturn) },
+  { key: "profitFactor", type: "num", label: optFilterLabel("pf"), get: (r) => stats(r)?.profitFactor },
+  { key: "maxDD", type: "num", label: optFilterLabel("maxDD"), get: (r) => pct100(stats(r)?.maxDD) },
+  { key: "totalReturn", type: "num", label: optFilterLabel("totalReturn"), get: (r) => pct100(stats(r)?.totalReturn) },
 ];
 const RESULT_COLUMNS: FilterColumn<TickerResult>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "bestParams", type: "text", label: "Best Params", get: (r) => (r.topK[0] ? paramsLabel(r.topK[0].params) : null) },
+  { key: "bestParams", type: "text", label: "Best params", get: (r) => (r.topK[0] ? paramsLabel(r.topK[0].params) : null) },
   ...statCols<TickerResult>((r) => r.topK[0]?.stats),
   {
-    key: "vsBH", type: "num", label: "vs B&H %",
+    key: "vsBH", type: "num", label: optFilterLabel("vsBH"),
     get: (r) => { const s = r.topK[0]?.stats; return s ? pct100(s.totalReturn - s.buyHoldReturn) : null; },
   },
 ];
@@ -167,19 +168,19 @@ const TOPK_COLUMNS: FilterColumn<TopKRow>[] = [
 type TradeRow = TradeRecord & { idx: number };
 const TRADE_COLUMNS: FilterColumn<TradeRow>[] = [
   { key: "side", type: "cat", label: "Side", get: (t) => t.side },
-  { key: "entryIdx", type: "num", label: "Entry Bar", get: (t) => t.entryIdx },
-  { key: "exitIdx", type: "num", label: "Exit Bar", get: (t) => t.exitIdx },
-  { key: "bars", type: "num", label: "Bars", get: (t) => t.bars },
-  { key: "entryPrice", type: "num", label: "Entry Px", get: (t) => t.entryPrice },
-  { key: "exitPrice", type: "num", label: "Exit Px", get: (t) => t.exitPrice },
+  { key: "entryIdx", type: "num", label: "Entry bar #", get: (t) => t.entryIdx },
+  { key: "exitIdx", type: "num", label: "Exit bar #", get: (t) => t.exitIdx },
+  { key: "bars", type: "num", label: "Bars held", get: (t) => t.bars },
+  { key: "entryPrice", type: "num", label: "Entry price", get: (t) => t.entryPrice },
+  { key: "exitPrice", type: "num", label: "Exit price", get: (t) => t.exitPrice },
   { key: "ret", type: "num", label: "Return %", get: (t) => pct100(t.ret) },
 ];
 const SCREEN_COLUMNS: FilterColumn<ScreenRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "lastEntry", type: "date", label: "Last entry", get: (r) => r.lastEntry?.date },
   { key: "lastSide", type: "cat", label: "Last side", get: (r) => r.lastEntry?.side },
-  { key: "barsAgo", type: "num", label: "Bars ago", get: (r) => r.lastEntry?.barsAgo },
-  { key: "position", type: "cat", label: "Position", get: (r) => r.inPosition ?? "flat" },
+  { key: "barsAgo", type: "num", label: "Bars since entry", get: (r) => r.lastEntry?.barsAgo },
+  { key: "position", type: "cat", label: "Position now", get: (r) => r.inPosition ?? "flat" },
   ...statCols<ScreenRow>((r) => r.stats).filter((c) => c.key === "nTrades" || c.key === "hitRate" || c.key === "sharpe" || c.key === "totalReturn"),
 ];
 
@@ -1018,31 +1019,31 @@ export default function DualMAOptimizer() {
                           <FH label={<>Ticker {sortIcon("ticker")}</>} cf={cfResults} k="ticker" rows={results} />
                         </th>
                         <th className="text-left px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("bestParams")} title={hintText(DUALMA_COL.bestParams)}>
-                          <FH label={<>Best Params {sortIcon("bestParams")}</>} cf={cfResults} k="bestParams" rows={results} />
+                          <FH label={<>Best params {sortIcon("bestParams")}</>} cf={cfResults} k="bestParams" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("nTrades")} title={hintText(DUALMA_COL.nTrades)}>
-                          <FH label={<>Trades {sortIcon("nTrades")}</>} cf={cfResults} k="nTrades" rows={results} />
+                          <FH label={<>{optHeader("trades")} {sortIcon("nTrades")}</>} cf={cfResults} k="nTrades" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("hitRate")} title={hintText(DUALMA_COL.hitRate)}>
-                          <FH label={<>Hit% {sortIcon("hitRate")}</>} cf={cfResults} k="hitRate" rows={results} />
+                          <FH label={<>{optHeader("winRate")} {sortIcon("hitRate")}</>} cf={cfResults} k="hitRate" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("meanRet")} title={hintText(DUALMA_COL.meanRet)}>
-                          <FH label={<>Mean Ret {sortIcon("meanRet")}</>} cf={cfResults} k="meanRet" rows={results} />
+                          <FH label={<>{optHeader("avgTrade")} {sortIcon("meanRet")}</>} cf={cfResults} k="meanRet" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("sharpe")} title={hintText(DUALMA_COL.sharpe)}>
                           <FH label={<>Sharpe {sortIcon("sharpe")}</>} cf={cfResults} k="sharpe" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("profitFactor")} title={hintText(DUALMA_COL.profitFactor)}>
-                          <FH label={<>PF {sortIcon("profitFactor")}</>} cf={cfResults} k="profitFactor" rows={results} />
+                          <FH label={<>{optHeader("pf")} {sortIcon("profitFactor")}</>} cf={cfResults} k="profitFactor" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("maxDD")} title={hintText(DUALMA_COL.maxDD)}>
-                          <FH label={<>MaxDD {sortIcon("maxDD")}</>} cf={cfResults} k="maxDD" rows={results} />
+                          <FH label={<>{optHeader("maxDD")} {sortIcon("maxDD")}</>} cf={cfResults} k="maxDD" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("totalReturn")} title={hintText(DUALMA_COL.totalReturn)}>
-                          <FH label={<>Total Ret {sortIcon("totalReturn")}</>} cf={cfResults} k="totalReturn" rows={results} />
+                          <FH label={<>{optHeader("totalReturn")} {sortIcon("totalReturn")}</>} cf={cfResults} k="totalReturn" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("vsBH")} title={hintText(DUALMA_COL.vsBH)}>
-                          <FH label={<>vs B&H {sortIcon("vsBH")}</>} cf={cfResults} k="vsBH" rows={results} />
+                          <FH label={<>{optHeader("vsBH")} {sortIcon("vsBH")}</>} cf={cfResults} k="vsBH" rows={results} />
                         </th>
                         <th className="text-right px-2 py-1 font-bold" title={hintText(DUALMA_COL.actions)}>Actions</th>
                       </tr>
@@ -1123,13 +1124,13 @@ export default function DualMAOptimizer() {
                                         <tr className="text-muted-foreground border-b border-border/30">
                                           <th className="text-left px-1 py-0.5">#</th>
                                           <th className="text-left px-1 py-0.5"><FH label="Params" cf={cfTopK} k="params" rows={topRows} /></th>
-                                          <th className="text-center px-1 py-0.5"><FH label="Trades" cf={cfTopK} k="nTrades" rows={topRows} /></th>
-                                          <th className="text-center px-1 py-0.5"><FH label="Hit%" cf={cfTopK} k="hitRate" rows={topRows} /></th>
-                                          <th className="text-center px-1 py-0.5"><FH label="Mean Ret" cf={cfTopK} k="meanRet" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label={optHeader("trades")} cf={cfTopK} k="nTrades" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label={optHeader("winRate")} cf={cfTopK} k="hitRate" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label={optHeader("avgTrade")} cf={cfTopK} k="meanRet" rows={topRows} /></th>
                                           <th className="text-center px-1 py-0.5"><FH label="Sharpe" cf={cfTopK} k="sharpe" rows={topRows} /></th>
-                                          <th className="text-center px-1 py-0.5"><FH label="PF" cf={cfTopK} k="profitFactor" rows={topRows} /></th>
-                                          <th className="text-center px-1 py-0.5"><FH label="MaxDD" cf={cfTopK} k="maxDD" rows={topRows} /></th>
-                                          <th className="text-center px-1 py-0.5"><FH label="Total Ret" cf={cfTopK} k="totalReturn" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label={optHeader("pf")} cf={cfTopK} k="profitFactor" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label={optHeader("maxDD")} cf={cfTopK} k="maxDD" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label={optHeader("totalReturn")} cf={cfTopK} k="totalReturn" rows={topRows} /></th>
                                         </tr>
                                       </thead>
                                       <tbody>
@@ -1355,12 +1356,12 @@ export default function DualMAOptimizer() {
                   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
                     {[
                       { label: "Trades", value: String(evalResult.stats.nTrades) },
-                      { label: "Hit Rate", value: fmtPct(evalResult.stats.hitRate), color: evalResult.stats.hitRate >= 0.5 ? "text-green-400" : "text-red-400" },
-                      { label: "Mean Ret", value: fmtPctSigned(evalResult.stats.meanRet), color: signedColor(evalResult.stats.meanRet) },
+                      { label: "Win rate", value: fmtPct(evalResult.stats.hitRate), color: evalResult.stats.hitRate >= 0.5 ? "text-green-400" : "text-red-400" },
+                      { label: "Avg trade", value: fmtPctSigned(evalResult.stats.meanRet), color: signedColor(evalResult.stats.meanRet) },
                       { label: "Sharpe", value: fmtNum(evalResult.stats.sharpe), color: sharpeColor(evalResult.stats.sharpe) },
                       { label: "Profit Factor", value: Number.isFinite(evalResult.stats.profitFactor) ? evalResult.stats.profitFactor > 99 ? "∞" : fmtNum(evalResult.stats.profitFactor) : "–", color: evalResult.stats.profitFactor >= 1 ? "text-green-400" : "text-red-400" },
                       { label: "Max DD", value: fmtPct(evalResult.stats.maxDD), color: drawdownColor(evalResult.stats.maxDD) },
-                      { label: "Total Ret", value: fmtPctSigned(evalResult.stats.totalReturn), color: signedColor(evalResult.stats.totalReturn) },
+                      { label: "Total return", value: fmtPctSigned(evalResult.stats.totalReturn), color: signedColor(evalResult.stats.totalReturn) },
                       { label: "Buy & Hold", value: fmtPctSigned(evalResult.stats.buyHoldReturn), color: signedColor(evalResult.stats.buyHoldReturn) },
                       { label: "Ann. Return", value: fmtPctSigned(evalResult.stats.annualReturn), color: signedColor(evalResult.stats.annualReturn) },
                       { label: "Ann. Vol", value: fmtPct(evalResult.stats.annualVol) },
@@ -1406,12 +1407,12 @@ export default function DualMAOptimizer() {
                           <tr className="text-muted-foreground border-b border-border/30">
                             <th className="text-left px-1 py-0.5">#</th>
                             <th className="text-center px-1 py-0.5"><FH label="Side" cf={cfTrades} k="side" rows={tradeRowsAll} /></th>
-                            <th className="text-center px-1 py-0.5"><FH label="Entry Bar" cf={cfTrades} k="entryIdx" rows={tradeRowsAll} /></th>
-                            <th className="text-center px-1 py-0.5"><FH label="Exit Bar" cf={cfTrades} k="exitIdx" rows={tradeRowsAll} /></th>
-                            <th className="text-center px-1 py-0.5"><FH label="Bars" cf={cfTrades} k="bars" rows={tradeRowsAll} /></th>
-                            <th className="text-right px-1 py-0.5"><FH label="Entry Px" cf={cfTrades} k="entryPrice" rows={tradeRowsAll} /></th>
-                            <th className="text-right px-1 py-0.5"><FH label="Exit Px" cf={cfTrades} k="exitPrice" rows={tradeRowsAll} /></th>
-                            <th className="text-right px-1 py-0.5"><FH label="Return" cf={cfTrades} k="ret" rows={tradeRowsAll} /></th>
+                            <th className="text-center px-1 py-0.5"><FH label="Entry bar #" cf={cfTrades} k="entryIdx" rows={tradeRowsAll} /></th>
+                            <th className="text-center px-1 py-0.5"><FH label="Exit bar #" cf={cfTrades} k="exitIdx" rows={tradeRowsAll} /></th>
+                            <th className="text-center px-1 py-0.5"><FH label="Bars held" cf={cfTrades} k="bars" rows={tradeRowsAll} /></th>
+                            <th className="text-right px-1 py-0.5"><FH label="Entry price" cf={cfTrades} k="entryPrice" rows={tradeRowsAll} /></th>
+                            <th className="text-right px-1 py-0.5"><FH label="Exit price" cf={cfTrades} k="exitPrice" rows={tradeRowsAll} /></th>
+                            <th className="text-right px-1 py-0.5"><FH label="Return %" cf={cfTrades} k="ret" rows={tradeRowsAll} /></th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1536,12 +1537,12 @@ export default function DualMAOptimizer() {
                               <ColumnFilterButton cf={cfScreen} columnKey="lastEntry" rows={baseFiringRows} />
                             </span>
                           </th>
-                          <th className="text-center px-2 py-1 font-bold"><FH label="Bars ago" cf={cfScreen} k="barsAgo" rows={baseFiringRows} /></th>
-                          <th className="text-center px-2 py-1 font-bold"><FH label="Position" cf={cfScreen} k="position" rows={baseFiringRows} /></th>
-                          <th className="text-center px-2 py-1 font-bold"><FH label="Trades" cf={cfScreen} k="nTrades" rows={baseFiringRows} /></th>
-                          <th className="text-center px-2 py-1 font-bold"><FH label="Hit%" cf={cfScreen} k="hitRate" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Bars since entry" cf={cfScreen} k="barsAgo" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Position now" cf={cfScreen} k="position" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label={optHeader("trades")} cf={cfScreen} k="nTrades" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label={optHeader("winRate")} cf={cfScreen} k="hitRate" rows={baseFiringRows} /></th>
                           <th className="text-center px-2 py-1 font-bold"><FH label="Sharpe" cf={cfScreen} k="sharpe" rows={baseFiringRows} /></th>
-                          <th className="text-center px-2 py-1 font-bold"><FH label="Total Ret" cf={cfScreen} k="totalReturn" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label={optHeader("totalReturn")} cf={cfScreen} k="totalReturn" rows={baseFiringRows} /></th>
                           <th className="text-right px-2 py-1 font-bold">Actions</th>
                         </tr>
                       </thead>

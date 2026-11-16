@@ -25,7 +25,7 @@ export const DUALMA_COL: Record<string, Hint> = {
   ticker: { does: "Sort by ticker. One row per name shows its best parameter set (ranked by Sharpe); click to expand the top-K." },
   bestParams: { does: "Bias MA type + length / trigger MA type + length · slope method (lookback[, min %]) · long-only when shorts were off.", read: STRATEGY },
   nTrades: { does: "Closed trades the parameter set produced over the date range (an open position is closed at the last bar). Sort to find busy vs sparse setups." },
-  hitRate: { does: "Share of closed trades with a positive return (trade-level win rate, not a forward-return hit)." },
+  hitRate: { does: "Win rate: share of closed trades with a positive return (trade-level, not the forward-return Hit target on the other optimizers)." },
   meanRet: { does: "Mean return per closed trade (entry to exit, sign-adjusted for shorts)." },
   sharpe: {
     does: "Annualised return ÷ annualised volatility, where volatility = std of trade returns × √(trades per year). The default ranking inside each name.",

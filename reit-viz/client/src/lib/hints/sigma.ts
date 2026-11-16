@@ -19,7 +19,8 @@ export const HINT_PAGE: HintPageSpec = {
     "refresh-quotes", "reload-earnings", "export-csv",
     "btn-index-group", "btn-hide-indices", "btn-show-indices",
   ],
-  files: ["client/src/pages/eventlab/SigmaFamily.tsx", "client/src/components/eventlab/SigmaAnalogPanel.tsx"],
+  // lib/sigmaColumns.ts holds the table headers (hintId: "sigma-*-head-*"), so it is scanned too.
+  files: ["client/src/pages/eventlab/SigmaFamily.tsx", "client/src/components/eventlab/SigmaAnalogPanel.tsx", "client/src/lib/sigmaColumns.ts"],
 };
 
 const LIVE_NOTE = "σ today is live and unfinished; analogs are close-to-close days, so read them as 'if it closes here'.";
@@ -43,7 +44,7 @@ export const SIGMA_HINTS: HintCatalog = {
   },
   "sigma-analog-1": {
     does: "Median next-day return after those past moves, with the share that kept going in today's direction underneath.",
-    read: "A high 'continues' share on a down move means it tended to keep falling; a low one means it tended to snap back. Compare with the Base column in the panel.",
+    read: "A high 'kept going' share on a down move means it tended to keep falling; a low one means it tended to snap back. Compare with the Any-day % same way column in the panel.",
     note: LIVE_NOTE,
   },
   "sigma-analog-5": { does: "Median 5-day return after the past moves, with the continuation share underneath.", note: LIVE_NOTE },
@@ -298,7 +299,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   },
 
   // ── Live table headers ────────────────────────────────────────────────────
-  "sigma-live-head-ticker": { does: "Sort by ticker. Added Yahoo symbols and A/B pairs sort with the rest; benchmark rows stay pinned above." },
+  "sigma-live-head-ticker": { does: "The symbol: a workbook ticker, an added Yahoo symbol or an A/B pair (the ratio of the two). Benchmark rows stay pinned above when sorted." },
   "sigma-live-head-name": { does: "Company name from the workbook (hover a cell for the full text). Filter only — not sortable." },
   "sigma-live-head-last": { does: "Live last price from Yahoo (~15-min delayed); pairs show lastA ÷ lastB. Dashes until the first quote batch lands." },
   "sigma-live-head-prev": { does: "Yahoo's previous regular-session close — the base of today's 1-bar move. Filter only." },
@@ -313,10 +314,10 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   "sigma-live-head-study": { does: "Flask per row: open the Event Study pre-set to this move (band, direction, σ window)." },
 
   // ── Period table headers ──────────────────────────────────────────────────
-  "sigma-period-head-ticker": { does: "Sort by ticker. Added Yahoo symbols and A/B pairs sort with the rest." },
+  "sigma-period-head-ticker": { does: "The symbol: a workbook ticker, an added Yahoo symbol or an A/B pair (the ratio of the two)." },
   "sigma-period-head-name": { does: "Company name from the workbook (hover a cell for the full text). Filter only — not sortable." },
   "sigma-period-head-last": { does: "Latest stored close — historical, not live. Under W / M it is the forming week's / month's latest close." },
-  "sigma-period-head-ago": { does: "The stored close W bars before the last one — the start of the window. Filter only." },
+  "sigma-period-head-ago": { does: "The stored close W bars before the last one — the start of the window. W counts bars of the chosen frequency, so under W / M it is W weeks / months ago. Filter only." },
   "sigma-period-head-dollar": { does: "Last close − close W bars ago, in price units." },
   "sigma-period-head-pct": { does: "Simple return over the W-bar window: exp(log return) − 1." },
   "sigma-period-head-hv": { does: HV_HEAD },
@@ -328,7 +329,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
 
   // ── Earnings table headers ────────────────────────────────────────────────
   "sigma-earnings-head-date": { does: "Stored earnings date, oldest or newest first. Hover a cell to see the reaction day when it differs (a date on a non-trading day rolls forward)." },
-  "sigma-earnings-head-ticker": { does: "Sort by ticker; a name has one row per print in the lookback." },
+  "sigma-earnings-head-ticker": { does: "The symbol. A name has one row per print in the lookback." },
   "sigma-earnings-head-name": { does: "Company name from the workbook. Filter only — not sortable." },
   "sigma-earnings-head-close": { does: "Close on the reaction day — or N−1 sessions later when the horizon is longer than 1." },
   "sigma-earnings-head-prior": { does: "Close the trading day before the reaction day: the base of the move and the last day of the σ window. Filter only." },

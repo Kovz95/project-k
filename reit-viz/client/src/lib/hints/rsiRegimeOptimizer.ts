@@ -142,7 +142,7 @@ export const RSI_HINTS: HintCatalog = {
 
   // ── Table headers ─────────────────────────────────────────────────────────
   "rsi-col-ticker": { does: "Sort by ticker. Click a row to expand its top 6 configs with every zone's forward-return table." },
-  "rsi-col-rsi": { does: "Sort by the latest RSI of the row's best config (0–100). Green ≤ 40, red ≥ 60." },
+  "rsi-col-rsi": { does: "RSI now: the latest RSI of the row's best config (0–100). Green ≤ 40, red ≥ 60." },
   "rsi-col-current-signal": {
     does: "Sort by the live state on the latest bar: the zone the RSI sits in, or a transition arrow (→ entering, ← exiting) when a level was crossed on that bar.",
     note: "Without a Screen run the firing filter uses these arrows.",

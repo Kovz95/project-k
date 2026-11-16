@@ -32,7 +32,10 @@ import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useLiveCourses, liveCourseFor } from "@/lib/liveCourse";
-import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
+
+/** Course column hover (text from components/CourseBadge, P1.8). */
+const PRK_COURSE_HINT = courseHint("The name's strongest live Seasonal Patterns window on the side this ranking favours (top half of the run / its group → bullish, bottom half → bearish)");
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -288,8 +291,8 @@ const RANK_COLUMNS: FilterColumn<any>[] = [
   { key: "margin", type: "num", label: "Avg margin", get: (r) => r.margin },
   { key: "agree", type: "num", label: "Agree%", get: (r) => (r.agree == null ? null : r.agree * 100) },
   // Live seasonal window on the side the ranking favours (top half → bullish, bottom half → bearish).
-  { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the live window's way", get: (r) => r.courseShare },
-  { key: "rest", type: "num", label: "Rest of that live window, avg % (past years in the same spot)", get: (r) => r.courseRest },
+  { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (r) => r.courseShare },
+  { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (r) => r.courseRest },
   { key: "best", type: "text", label: "Best pair", get: (r) => (r.bestT ? `${r.ticker}/${r.bestT}` : null) },
   { key: "worst", type: "text", label: "Worst pair", get: (r) => (r.worstT ? `${r.ticker}/${r.worstT}` : null) },
 ];
@@ -2142,8 +2145,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" filter={<ColumnFilterButton cf={cf} columnKey="neutral" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="margin" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" filter={<ColumnFilterButton cf={cf} columnKey="agree" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2" data-testid="prk-course-head"><SortHeader label="Course" columnKey="course" sort={sort} align="right" title="The name's strongest live Seasonal Patterns window on the side this ranking favours (top half of the run / its group → bullish, bottom half → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail." filter={<ColumnFilterButton cf={cf} columnKey="course" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Rest" columnKey="rest" sort={sort} align="right" title="Average return over the rest of that window for those past years" filter={<ColumnFilterButton cf={cf} columnKey="rest" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2" data-testid="prk-course-head"><SortHeader label={COURSE_HEADER} columnKey="course" sort={sort} align="right" hint={PRK_COURSE_HINT} filter={<ColumnFilterButton cf={cf} columnKey="course" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label={REST_HEADER} columnKey="rest" sort={sort} align="right" hint={restHint()} filter={<ColumnFilterButton cf={cf} columnKey="rest" rows={rows} />} /></th>
                 {rungRanks && rungRanks.freqs.map((f, k) => (
                   <th key={`rung${k}`} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-rung-head-${f}`}>
                     <SortHeader label={`${FREQ_LABEL[f]} #`} columnKey={`rung${k}`} sort={sort} align="right" title={`${k === 0 ? "Top rung" : "Rung"} ${FREQ_LABEL[f]}: this timeframe's own rank from its verdicts alone (same aggregation); amber = far from the ladder rank`} />

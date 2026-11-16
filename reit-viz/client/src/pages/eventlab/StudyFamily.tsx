@@ -73,6 +73,8 @@ import { printOrdinalsOnDates, printsKey, FUND_MEASURES, FUND_MEASURE_LABELS, fu
 import { CONCEPTS, CONCEPT_GROUPS } from "@shared/fundamentalConcepts";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ColHead } from "@/components/ColHead";
+import { fsHead, type FsCtx } from "@/lib/forwardStatsColumns";
 
 // Inline icon creation (from bundle)
 const UserIcon = createLucideIcon("User", [
@@ -485,6 +487,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
   // mode the study actually ran at.
   const horizons = result.stats.map((s) => s.horizon);
   const unit = BAR_UNIT[barMode];
+  const fsCtx: FsCtx = { counted: "events with a full forward window at this horizon", from: "the event bar" };
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -509,18 +512,18 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="text-left text-muted-foreground border-b border-border">
-                    <th className="py-1.5 pr-3 font-medium">Horizon</th>
-                    <th className="py-1.5 pr-3 font-medium">N</th>
-                    <th className="py-1.5 pr-3 font-medium">Mean</th>
-                    <th className="py-1.5 pr-3 font-medium">Median</th>
-                    <th className="py-1.5 pr-3 font-medium">Std</th>
-                    <th className="py-1.5 pr-3 font-medium">P(up)</th>
-                    <th className="py-1.5 pr-3 font-medium">Win/Loss</th>
-                    <th className="py-1.5 pr-3 font-medium">p25 / p75</th>
-                    <th className="py-1.5 pr-3 font-medium">Min / Max</th>
-                    <th className="py-1.5 pr-3 font-medium text-muted-foreground">Baseline Mean</th>
-                    <th className="py-1.5 pr-3 font-medium text-muted-foreground">Baseline P(up)</th>
-                    <th className="py-1.5 pr-3 font-medium">Edge vs. base</th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("horizon", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("events", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("mean", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("median", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("std", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("pUp", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("winLoss", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("p25p75", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("minMax", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom text-muted-foreground"><ColHead {...fsHead("anyDayMean", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom text-muted-foreground"><ColHead {...fsHead("anyDayPUp", fsCtx)} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...fsHead("vsAnyDay", fsCtx)} /></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -550,7 +553,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
               </table>
             </div>
             <div className="mt-2 text-[10px] text-muted-foreground leading-relaxed">
-              Returns are close-to-close from the event bar. <b>Edge vs. base</b> subtracts the unconditional mean at each horizon. <b>Win/Loss</b> = |mean(winners)| / |mean(losers)|.
+              Returns are close-to-close from the event bar. <b>vs any day</b> subtracts the unconditional (every-bar) average at each horizon. <b>Avg win ÷ avg loss</b> = |mean(winners)| / |mean(losers)|. <b>% up</b> counts positive returns whatever the trigger's direction. Hover a header for its definition.
             </div>
           </CardContent>
         </Card>

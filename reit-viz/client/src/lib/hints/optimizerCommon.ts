@@ -160,7 +160,7 @@ export const COL_SIDE: Hint = { does: "Long = the config's bullish signals score
 export const COL_BEST_CONFIG: Hint = { does: "The parameter set that scored highest for this name and side out of every config in the sweep. Sort alphabetically to group identical configs." };
 export const COL_BEST_SIGNAL: Hint = { does: "The signal category (e.g. Golden Cross, Price Cross Above, ROC Cross Above 0) whose forward returns earned the score." };
 export const COL_SIGNALS: Hint = {
-  does: "N = how many times the best config fired over the date range — the sample size behind every statistic in the row.",
+  does: "Signals (n) = how many times the best config fired over the date range (after min-hold spacing) — the sample size behind every statistic in the row.",
   note: "Under 20 signals the composite is penalised; under 10 treat the hit rates as anecdote.",
 };
 export const COL_HIT: Hint = {
@@ -220,7 +220,7 @@ export const HIT_CONDITIONS: Hint = {
   does: "Open the Hit Conditions panel for this signal set: for every other indicator, how its value at hit bars differed from miss bars, so you can see which conditions separate the winners.",
   note: "Needs at least 10 signals with price context.",
 };
-export const WINDOW_HEADER_COLS = "Hz = horizon; Hit = target reached inside the window; Win = positive point-to-point return (negative for shorts); Avg / Med = mean / median point-to-point return; Peak / Trough = average best and worst excursion inside the window; PF = profit factor.";
+export const WINDOW_HEADER_COLS = "Horizon; Hit target % = target reached inside the window; Ended up % = point-to-point return in the trade's direction; Avg fwd / Median fwd % = mean / median point-to-point return (raw sign); Avg path high / low % = average highest and lowest running return inside the window (raw sign); Profit factor.";
 
 // ── Shared signal-type keys (MA Cross and ROC both render `signal-type-slope_curvature`) ─
 export const SIGNAL_TYPE_SLOPE_CURVATURE: Hint = {

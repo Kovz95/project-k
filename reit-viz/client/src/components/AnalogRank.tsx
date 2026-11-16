@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { Hinted } from "@/components/Hinted";
+import { HintTh, RankCorrTable } from "@/components/ValidateTable";
+import { G, GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
@@ -24,6 +27,7 @@ import type { TickerMeta } from "@/lib/fetchWorkbookTickers";
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const fmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`analogs-rank-col-${col}`} />;
 
 function runTask<T>(task: object, onProgress: (p: { done: number; total: number }) => void, signal: AbortSignal): Promise<T> {
   const pool = createSweepPool(() => new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }), 1);
@@ -171,14 +175,17 @@ export function AnalogRank({
           <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
             <table className="text-[11px] w-full" data-testid="analogs-rank-table">
               <thead className="sticky top-0 bg-card text-muted-foreground"><tr>
-                <th className="text-right px-1.5 py-0.5">#</th><th className="text-left px-1.5">Name</th>
-                {condNames.map((n, i) => <th key={i} className="text-right px-1.5" title={`Today's reading — matched around it per the condition's settings`}>{n} today</th>)}
-                <th className="text-right px-1.5" title="Matching episodes in its history">Matches</th>
-                <th className="text-right px-1.5" title={`Finished, non-overlapping episodes at ${hLabel}`}>n</th>
-                <th className="text-right px-1.5">Median</th><th className="text-right px-1.5">Mean</th>
-                <th className="text-right px-1.5" title="The stock's every-day mean over the same horizon">Normal</th>
-                <th className="text-right px-1.5" title="Mean after matches minus normal">Edge</th>
-                <th className="text-right px-1.5">Hit</th><th className="text-right px-1.5">t</th><th />
+                {th("rank", "Rank", { does: "Position by the rank-by stat.", read: "— = not scored (fewer usable matches than the minimum)." })}
+                {th("ticker", "Ticker", "The name; click to open its full analog study above.", "left")}
+                {condNames.map((n, i) => <Fragment key={i}>{th(`cond-${i}`, `${n} today`, "Today's reading of this condition — past matches are found around it per the condition's settings.")}</Fragment>)}
+                {th("matches", "Matches (all)", GH.sampleSize("matching episodes in this name's history"))}
+                {th("n", `Usable matches ${hLabel}`, { does: `Finished, non-overlapping episodes at ${hLabel} — the sample behind the return columns.`, read: "Smaller than Matches (all): recent and overlapping matches drop out." })}
+                {th("median", `Median fwd ${hLabel} %`, `Median ${hLabel} forward return after this name's past matches.`)}
+                {th("mean", `Avg fwd ${hLabel} %`, `Mean ${hLabel} forward return after this name's past matches.`)}
+                {th("normal", `Avg any day ${hLabel} %`, `The name's every-day mean ${hLabel} return over the same history: the baseline.`)}
+                {th("edge", "After match − normal (pp)", GH.vsNormal("any day", hLabel))}
+                {th("hit", `% up after match ${hLabel}`, GH.pctUp(hLabel))}
+                {th("t", G.tStat, GH.tStat("post-match returns"))}<th />
               </tr></thead>
               <tbody>
                 {ranked.map((x, i) => {
@@ -218,24 +225,15 @@ export function AnalogRank({
             {valCurrent && (
               <div className="space-y-1" data-testid="analogs-rank-val-result">
                 <div className="text-[11px]" data-testid="analogs-rank-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{valCurrent.names} names · {valCurrent.real.rows.length} month-ends · {(valCurrent.ms / 1000).toFixed(0)}s</span></div>
-                <table className="text-[11px]" data-testid="analogs-rank-val-table">
-                  <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Ranking</th><th className="text-right pr-2">IC {hLabel}</th><th className="text-right pr-2">t</th><th className="text-right pr-2">IC &gt; 0</th><th className="text-right pr-2">Top − bottom fifth</th><th className="text-left">What it is</th></tr></thead>
-                  <tbody>
-                    {([["real", "Analog score", valCurrent.real, `${RANK_BY.find((b) => b.v === by)?.label}, ≥ ${minN} matches, rebuilt each month-end`], ["drift", "Drift control", valCurrent.drift, "each name's ordinary-day mean return up to the date (momentum)"]] as const).map(([k, l, r, note]) => {
-                      const s = r.summaries[0];
-                      return (
-                        <tr key={k} className="border-t border-border/40" data-testid={`analogs-rank-val-${k}`}>
-                          <td className="pr-3 py-0.5 font-medium">{l}</td>
-                          <td className="pr-2 text-right font-mono">{fmt(s?.icMean, 3)}</td>
-                          <td className={`pr-2 text-right font-mono ${s?.icT != null && Math.abs(s.icT) >= 2 ? "font-bold" : ""}`}>{fmt(s?.icT)}</td>
-                          <td className="pr-2 text-right font-mono">{s?.icHit == null ? "—" : `${Math.round(s.icHit * 100)}%`}</td>
-                          <td className="pr-2 text-right font-mono">{s?.lsMean == null ? "—" : pct(s.lsMean * 100, 2)}</td>
-                          <td className="text-muted-foreground">{note}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <RankCorrTable testId="analogs-rank-val-table" rowHeader={{ label: "Ranking", hint: "The analog ranking, and a drift (momentum) control ranked the same way." }}
+                  horizons={[hLabel]} horizonInHeader stats={["ic", "icT", "icPos", "spread"]} bucket="fifth" periods="months" noteLabel="What it is"
+                  rows={([["real", "Analog score", valCurrent.real, `${RANK_BY.find((b) => b.v === by)?.label}, ≥ ${minN} matches, rebuilt each month-end`], ["drift", "Drift control", valCurrent.drift, "each name's ordinary-day mean return up to the date (momentum)"]] as const).map(([k, l, r, note]) => {
+                    const s = r.summaries[0];
+                    return {
+                      testId: `analogs-rank-val-${k}`, label: l, note,
+                      cells: [{ ic: s?.icMean, icT: s?.icT, icPos: s?.icHit == null ? null : s.icHit * 100, spread: s?.lsMean == null ? null : s.lsMean * 100 }],
+                    };
+                  })} />
               </div>
             )}
           </div>

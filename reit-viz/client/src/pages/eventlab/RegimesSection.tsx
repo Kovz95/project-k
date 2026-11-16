@@ -9,9 +9,12 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useQuery } from "@tanstack/react-query";
 import { CalendarRange, Download, ExternalLink, Loader2, Play, Plus, SlidersHorizontal, X } from "lucide-react";
 import { openPeriodInCharts } from "@/lib/periodCharts";
-import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { CourseBadge, CourseRest, courseShare, regimeCourseHeader, regimeRestHeader, regimeCourseFilterLabel, regimeCourseHint, regimeRestHint } from "@/components/CourseBadge";
+import { Hinted } from "@/components/Hinted";
 
-const COURSE_TH = "Today's spell of the state: is this name going its usual way for this state (✓) or against it (↺)? Of the past spells of the same state that stood on the same side by the same day, how many finished the horizon the usual way. Hover a cell for the detail.";
+/** Course / Rest header labels with hover (text from components/CourseBadge, P1.8); `h` = AFTER_LABEL[H]. */
+const courseHead = (h: string) => <Hinted id="rg-col-course" hint={regimeCourseHint(h)} span><span className="whitespace-normal">{regimeCourseHeader(h)}</span></Hinted>;
+const restHead = (h: string) => <Hinted id="rg-col-rest" hint={regimeRestHint(h)} span><span className="whitespace-normal">{regimeRestHeader(h)}</span></Hinted>;
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { Button } from "@/components/ui/button";
@@ -19,6 +22,8 @@ import { Input } from "@/components/ui/input";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { RankCorrTable } from "@/components/ValidateTable";
+import { G, GH } from "@/lib/columns/glossary";
 import { compositeChartSymbol } from "./SeasonalSections";
 import { PathPanel } from "./PathPanel";
 import { loadLegCloses, mapPool } from "@/lib/pairLegSeries";
@@ -273,8 +278,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     const cols: FilterColumn<any>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "name", type: "text", label: "Name", get: (r) => r.name },
-      { key: "course", type: "num", label: `Course (+${AFTER_LABEL[H]}): % of past spells of today's state in the same spot that finished this name's usual way`, get: (r) => courseShare(courseOf(r)) },
-      { key: "rest", type: "num", label: `Rest of the +${AFTER_LABEL[H]} horizon avg % (those past spells)`, get: (r) => courseOf(r)?.restMean ?? null },
+      { key: "course", type: "num", label: regimeCourseFilterLabel(AFTER_LABEL[H]), get: (r) => courseShare(courseOf(r)) },
+      { key: "rest", type: "num", label: regimeRestHeader(AFTER_LABEL[H]), get: (r) => courseOf(r)?.restMean ?? null },
     ];
     if (rank) {
       const sf = rel ? "Rel" : "";
@@ -469,7 +474,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           ))}
         </div>
         {(
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" title={after ? "Forward horizon after each start (and of the Course column)" : "Horizon of the Course column: does today's spell keep this name's usual move over the first +1W / +1M / +3M / +6M?"}>{after ? "horizon" : "course horizon"}
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" title={after ? "Forward horizon after each start (and of the “Regime: on track?” column)" : "Horizon of the “Regime: on track?” column: does today's spell keep this name's usual move over the first +1W / +1M / +3M / +6M?"}>{after ? "horizon" : "course horizon"}
             {AFTER_H.map((h) => (
               <button key={h} onClick={() => setCfg({ horizon: h })} className={`px-1.5 py-0.5 rounded border text-[10px] ${H === h ? "border-primary bg-primary/15 text-foreground" : "border-border"}`} data-testid={`rg-h-${h}`}>+{AFTER_LABEL[h]}</button>
             ))}
@@ -545,8 +550,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                     {th("rankScore", "Score", "text-right", "t-stat of this name's 21-day block returns in today's state, shrunk by √(n / (n + 5)); higher = did better in this state before")}
                     {th("rankAvg", "Avg block", "text-right", "Average 21-day block return in today's state")}
                     {th("rankBlocks", "Blocks", "text-right", "Full 21-day blocks in today's state (needs 3 for a score)")}
-                    {th("course", `Course +${AFTER_LABEL[H]}`, "text-right border-l border-border", COURSE_TH)}
-                    {th("rest", "Rest", "text-right", "Rest of the horizon for those past spells")}
+                    {th("course", courseHead(AFTER_LABEL[H]), "text-right border-l border-border")}
+                    {th("rest", restHead(AFTER_LABEL[H]), "text-right")}
                   </tr>
                 </thead>
                 <tbody>
@@ -594,8 +599,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                     ))}
                   {!cross && th("spread", "Spread", "text-right border-l border-border", after ? `Average +${AFTER_LABEL[H]} after a start of ${names[0]} minus after a start of ${names[1]}${basisLbl}` : `Annualised ${names[0]} minus ${names[1]}${basisLbl}`)}
                   {!cross && !after && th("luck", "Luck", "text-right", "Share of time-shifted copies of the regime series with a gap at least this wide (two-sided). Shifting keeps the regimes' run lengths and the returns' own clustering.")}
-                  {th("course", `Course +${AFTER_LABEL[H]}`, "text-right border-l border-border", COURSE_TH)}
-                  {th("rest", "Rest", "text-right", "Rest of the horizon for those past spells")}
+                  {th("course", courseHead(AFTER_LABEL[H]), "text-right border-l border-border")}
+                  {th("rest", restHead(AFTER_LABEL[H]), "text-right")}
                 </tr>
               </thead>
               <tbody>
@@ -685,7 +690,6 @@ function ValidatePanel({ q, years, setYears, rel, todayName }: {
     : r1.icT >= 2 && r1.icT > 1.5 * (v.placeboMedAbsT[0] ?? 0) ? "Has ranked names in the right order before, beyond what shifted regimes give"
     : r1.icT > 0 ? "No reliable edge: within what time-shifted regimes produce by chance"
     : "No edge: the names that did well in this state before did not keep doing better";
-  const tCls = (t: number | null) => (t == null ? "text-muted-foreground" : Math.abs(t) >= 2 ? "font-semibold text-foreground" : "text-muted-foreground");
   return (
     <div className="px-3 py-2 border-b border-border bg-card/30 space-y-1.5" data-testid="rg-validate">
       <div className="flex items-center gap-2 flex-wrap text-[11px]">
@@ -704,22 +708,15 @@ function ValidatePanel({ q, years, setYears, rel, todayName }: {
       {v && (
         <>
           <div className="text-[11px]" data-testid="rg-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">· {v.names} names · {v.rebalances} month-ends {v.from} → {v.to} · {(v.ms / 1000).toFixed(1)}s{todayName ? ` · today's state: ${todayName}` : ""}</span></div>
-          <table className="text-[11px]" data-testid="rg-val-table">
-            <thead className="text-muted-foreground"><tr><th className="text-left pr-3 font-normal">Horizon</th><th className="pr-3 text-right font-medium">IC</th><th className="pr-3 text-right font-medium">IC t</th><th className="pr-3 text-right font-medium">IC &gt; 0</th><th className="pr-3 text-right font-medium">Q1 − Q5</th><th className="pr-3 text-right font-medium">t</th><th className="pr-3 text-right font-medium" title="Median |IC t| across the 5 time-shifted regime series — what chance looks like here">Placebo |t|</th></tr></thead>
-            <tbody>
-              {v.real.map((h, hi) => (
-                <tr key={h.h} data-testid={`rg-val-h${h.h}`}>
-                  <td className="pr-3">+{AFTER_LABEL[h.h]} <span className="text-muted-foreground">({h.dates} dates)</span></td>
-                  <td className="pr-3 text-right font-mono">{h.icMean == null ? "—" : h.icMean.toFixed(3)}</td>
-                  <td className={`pr-3 text-right font-mono ${tCls(h.icT)}`}>{h.icT == null ? "—" : h.icT.toFixed(2)}</td>
-                  <td className="pr-3 text-right font-mono">{h.icHit == null ? "—" : `${h.icHit.toFixed(0)}%`}</td>
-                  <td className={`pr-3 text-right font-mono ${tone(h.lsMean)}`}>{pct(h.lsMean, 2)}</td>
-                  <td className={`pr-3 text-right font-mono ${tCls(h.lsT)}`}>{h.lsT == null ? "—" : h.lsT.toFixed(2)}</td>
-                  <td className="pr-3 text-right font-mono text-muted-foreground">{v.placeboMedAbsT[hi] == null ? "—" : v.placeboMedAbsT[hi]!.toFixed(2)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <RankCorrTable testId="rg-val-table" rowHeader={{ label: "Horizon", hint: "Forward horizon tested, with the number of month-end dates behind it." }}
+            horizons={[""]} stats={["ic", "icT", "icPos", "spread", "spreadT"]} bucket="fifth" periods="dates"
+            extra={[{ col: "chance-t", label: G.chanceAbsT, hint: { ...GH.chanceAbsT(), does: "Median |rank corr. t| across the 5 time-shifted regime series: what chance looks like here." } }]}
+            rows={v.real.map((h, hi) => ({
+              testId: `rg-val-h${h.h}`,
+              label: <>+{AFTER_LABEL[h.h]} <span className="text-muted-foreground">({h.dates} dates)</span></>,
+              cells: [{ ic: h.icMean, icT: h.icT, icPos: h.icHit, spread: h.lsMean, spreadT: h.lsT }],
+              extra: [<span key="c" className="text-muted-foreground">{v.placeboMedAbsT[hi] == null ? "—" : v.placeboMedAbsT[hi]!.toFixed(2)}</span>],
+            }))} />
         </>
       )}
     </div>

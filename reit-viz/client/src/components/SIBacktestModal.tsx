@@ -1,10 +1,12 @@
 // Short-interest verdict backtest modal — per-state forward-return stats for
 // one ticker's SI percentile × trend state, plus a LONG/SHORT/no-edge verdict
 // for today. Fetches its own SI + close series (see lib/siBacktest.ts).
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { X, FlaskConical, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ColHead } from "@/components/ColHead";
+import { barHorizon, fsHead } from "@/lib/forwardStatsColumns";
 import { getMetricSeries } from "@/lib/dataService";
 import {
   runSIVerdictBacktest, DEFAULT_SI_BT, SI_STATES, SI_STATE_LABELS,
@@ -101,6 +103,9 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
       ? "bg-rose-500/15 text-rose-400 border-rose-500/40"
       : "bg-muted/40 text-muted-foreground border-border";
 
+  // Horizon / window labels: bar-count params count MONTHS in monthly bar mode.
+  const hl = (n: number) => barHorizon(n, barMode);
+
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose} data-testid="si-bt-modal">
       <div className="w-[min(900px,94vw)] max-h-[86vh] overflow-auto bg-card border border-border rounded-md shadow-2xl p-3 space-y-3" onClick={(e) => e.stopPropagation()}>
@@ -128,9 +133,9 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
           </div>
           {num("hi %ile", "hiPctile", { min: 50 })}
           {num("lo %ile", "loPctile", { min: 1 })}
-          {num("trend (d)", "trendLookback", { min: 1 })}
+          {num(barMode === "monthly" ? "trend (mo)" : "trend (d)", "trendLookback", { min: 1 })}
           {num("deadband pp", "deadband", { step: 0.05 })}
-          {num("step (d)", "stepDays", { min: 1 })}
+          {num(barMode === "monthly" ? "step (mo)" : "step (d)", "stepDays", { min: 1 })}
           <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">verdict horizon</span>
             <select
@@ -139,7 +144,7 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
               onChange={(e) => setNum("primaryHorizon", Number(e.target.value))}
               data-testid="si-bt-horizon"
             >
-              {params.horizons.map(h => <option key={h} value={h}>{h}d</option>)}
+              {params.horizons.map(h => <option key={h} value={h}>{hl(h)}</option>)}
             </select>
           </div>
           {result && (
@@ -160,12 +165,12 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
               {result.today && (
                 <span className="text-[11px]">
                   Today: <span className="font-semibold">{SI_STATE_LABELS[result.today.state].label}</span>
-                  <span className="opacity-70"> — SI {result.today.si.toFixed(2)}% · {result.today.pctile.toFixed(0)}th %ile ({params.pctileWindow}d) · Δ{params.trendLookback}d {fmtSigned(result.today.trend)}pp</span>
+                  <span className="opacity-70"> — SI {result.today.si.toFixed(2)}% · {result.today.pctile.toFixed(0)}th %ile ({hl(params.pctileWindow)}) · Δ{hl(params.trendLookback)} {fmtSigned(result.today.trend)}pp</span>
                 </span>
               )}
               {result.verdict.stats ? (
                 <span className="text-[10px] font-mono opacity-90">
-                  fwd {params.primaryHorizon}d: med {fmtSigned(result.verdict.stats.median)}% · hit {result.verdict.stats.hitRate.toFixed(0)}% · n={result.verdict.stats.n}
+                  fwd {hl(params.primaryHorizon)}: median {fmtSigned(result.verdict.stats.median)}% · % up {result.verdict.stats.hitRate.toFixed(0)}% · n={result.verdict.stats.n}
                 </span>
               ) : (
                 <span className="text-[10px] opacity-70">too few historical samples of this state to judge</span>
@@ -176,10 +181,15 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
             <table className="w-full text-[10px]" data-testid="si-bt-table">
               <thead className="text-[9px] uppercase tracking-wider text-muted-foreground border-b border-border">
                 <tr>
-                  <th className="px-2 py-1 text-left">State</th>
-                  <th className="px-1 py-1 text-right">Samples</th>
+                  <th rowSpan={2} className="px-2 py-1 text-left align-bottom">State</th>
+                  <th rowSpan={2} className="px-1 py-1 text-right align-bottom normal-case tracking-normal"><ColHead {...fsHead("datesInState")} align="right" /></th>
                   {params.horizons.map(h => (
-                    <th key={h} className="px-2 py-1 text-right">fwd {h}d — med · hit · t</th>
+                    <th key={h} colSpan={3} className="px-2 pt-1 text-center border-l border-border/40" data-testid={`si-bt-head-h${h}`}>Fwd {hl(h)}</th>
+                  ))}
+                </tr>
+                <tr>
+                  {params.horizons.map(h => (
+                    <FwdSubHeads key={h} h={hl(h)} />
                   ))}
                 </tr>
               </thead>
@@ -195,15 +205,16 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
                       const s = result.states[st][h];
                       const b = result.baseline[h];
                       return (
-                        <td key={h} className="px-2 py-1 text-right font-mono">
-                          {s ? (
-                            <>
+                        s ? (
+                          <Fragment key={h}>
+                            <td className="pl-2 pr-1 py-1 text-right font-mono border-l border-border/40">
                               <span className={s.median >= 0 ? "text-emerald-400" : "text-rose-400"}>{fmtSigned(s.median)}%</span>
-                              {b && <span className="text-muted-foreground/60" title="edge vs unconditional median"> ({fmtSigned(s.median - b.median, 1)})</span>}
-                              <span className="text-muted-foreground"> · {s.hitRate.toFixed(0)}%{s.tStat != null ? ` · t ${s.tStat.toFixed(1)}` : ""}</span>
-                            </>
-                          ) : <span className="text-muted-foreground/50">—</span>}
-                        </td>
+                              {b && <span className="text-muted-foreground/60" title="Median minus the all-dates median, pp"> ({fmtSigned(s.median - b.median, 1)})</span>}
+                            </td>
+                            <td className="px-1 py-1 text-right font-mono text-muted-foreground">{s.hitRate.toFixed(0)}%</td>
+                            <td className="pl-1 pr-2 py-1 text-right font-mono text-muted-foreground">{s.tStat != null ? s.tStat.toFixed(1) : "—"}</td>
+                          </Fragment>
+                        ) : <td key={h} colSpan={3} className="px-2 py-1 text-center font-mono text-muted-foreground/50 border-l border-border/40">—</td>
                       );
                     })}
                   </tr>
@@ -214,9 +225,13 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
                   {params.horizons.map(h => {
                     const b = result.baseline[h];
                     return (
-                      <td key={h} className="px-2 py-1 text-right font-mono text-muted-foreground">
-                        {b ? `${fmtSigned(b.median)}% · ${b.hitRate.toFixed(0)}%` : "—"}
-                      </td>
+                      b ? (
+                        <Fragment key={h}>
+                          <td className="pl-2 pr-1 py-1 text-right font-mono text-muted-foreground border-l border-border/40">{fmtSigned(b.median)}%</td>
+                          <td className="px-1 py-1 text-right font-mono text-muted-foreground">{b.hitRate.toFixed(0)}%</td>
+                          <td className="pl-1 pr-2 py-1" />
+                        </Fragment>
+                      ) : <td key={h} colSpan={3} className="px-2 py-1 text-center font-mono text-muted-foreground border-l border-border/40">—</td>
                     );
                   })}
                 </tr>
@@ -230,7 +245,7 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
                   const c = result.deltaFollowCorr[h];
                   return (
                     <span key={h}>
-                      <span className="text-muted-foreground uppercase">{h}d </span>
+                      <span className="text-muted-foreground uppercase">{hl(h)} </span>
                       {c ? (
                         <span className={c.r >= 0 ? "text-emerald-400" : "text-rose-400"}>r = {fmtSigned(c.r)} <span className="text-muted-foreground">n={c.n}</span></span>
                       ) : <span className="text-muted-foreground">—</span>}
@@ -239,20 +254,31 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
                 })}
               </div>
               <div className="text-[9px] text-muted-foreground">
-                Pearson corr of the trailing {params.trendLookback}d SI change vs the forward return. Persistently negative ⇒
+                Pearson corr of the trailing {hl(params.trendLookback)} SI change vs the forward return. Persistently negative ⇒
                 rising short interest actually precedes weakness in this name; near zero ⇒ SI changes carry no forward signal here.
               </div>
             </div>
 
             <p className="text-[9px] text-muted-foreground">
               Walk-forward: each sample's state uses only trailing data — SI percentile vs the prior {params.pctileWindow} obs
-              (as-of, no lookahead) and the trailing {params.trendLookback}d change — with fixed rules, sampled every{" "}
-              {params.stepDays}d; samples without a full forward window are dropped. Returns are log-% of close. SI is
+              (as-of, no lookahead) and the trailing {hl(params.trendLookback)} change — with fixed rules, sampled every{" "}
+              {hl(params.stepDays)}; samples without a full forward window are dropped. Returns are log-% of close. SI is
               step-held between exchange reports, and adjacent samples' forward windows overlap — treat t-stats as optimistic.
             </p>
           </>
         )}
       </div>
     </div>
+  );
+}
+
+/** Median · % up · t-stat sub-headers under one "Fwd {h}" group (lib/forwardStatsColumns). */
+function FwdSubHeads({ h }: { h: string }) {
+  return (
+    <>
+      <th className="pl-2 pr-1 pb-1 text-right font-normal normal-case tracking-normal border-l border-border/40"><ColHead {...fsHead("median_vsAll", { h })} col={`median_vsAll-${h}`} align="right" /></th>
+      <th className="px-1 pb-1 text-right font-normal normal-case tracking-normal"><ColHead {...fsHead("pUp", { h })} col={`pUp-${h}`} align="right" /></th>
+      <th className="pl-1 pr-2 pb-1 text-right font-normal normal-case tracking-normal"><ColHead {...fsHead("tStat", { h })} col={`tStat-${h}`} align="right" /></th>
+    </>
   );
 }

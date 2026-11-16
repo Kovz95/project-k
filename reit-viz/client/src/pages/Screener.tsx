@@ -111,6 +111,9 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import type { ScreenerPreset } from "@shared/schema";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
+import { PS, PSH } from "@/lib/columns/pairStats";
 
 import { conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -743,6 +746,9 @@ function ConditionRow({
 // ─────────────────────────────────────────────
 // Sort state
 // ─────────────────────────────────────────────
+/** Screener › Pairs / Pair Combo column: header, hover and filter in one place. */
+interface PairsColDef { key: string; label: string; hint: Hint; align?: "left"; type: "num" | "text" | "cat"; get: (r: any) => any }
+
 type SortKey = "ticker" | "name" | "sector" | "rv_label" | "rv_prem_pct" | "rv_growth_pct" | "rv_prem_gap" | string;
 interface SortState {
   key: SortKey;
@@ -950,42 +956,51 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   }, [conditions, rvFilter]);
   const cf = useColumnFilters(singleFilterColumns, { persistKey: "screener" });
 
-  // Pairs columns: Rel / MA columns exist only when the last run computed them.
-  const pairsFilterColumns = useMemo<FilterColumn<any>[]>(() => {
-    const cols: FilterColumn<any>[] = [
-      { key: "pair", type: "text", label: "Pair", get: (r) => `${r.tickerA}/${r.tickerB}` },
-      { key: "ratio", type: "num", label: "Ratio", get: (r) => r.ratio },
-      { key: "logRatio", type: "num", label: "Log Ratio", get: (r) => r.logRatio },
-      { key: "rawZ", type: "num", label: "Raw Z", get: (r) => r.rawZ },
-      { key: "absRawZ", type: "num", label: "|Raw Z|", get: (r) => (r.rawZ == null ? null : Math.abs(r.rawZ)) },
-      { key: "spreadZ", type: "num", label: "Spread Z", get: (r) => r.spreadZ },
-      { key: "olsResidZ", type: "num", label: "OLS Z", get: (r) => r.olsResidZ },
-      { key: "correlation", type: "num", label: "Corr", get: (r) => r.correlation },
-      { key: "rollingBeta", type: "num", label: "Beta", get: (r) => r.rollingBeta },
-      { key: "rollingR2", type: "num", label: "R²", get: (r) => r.rollingR2 },
-      { key: "betaAdjSpread", type: "num", label: "β-Adj Sprd", get: (r) => r.betaAdjSpread },
-      { key: "halfLife", type: "num", label: "Half-Life", get: (r) => r.halfLife },
-      { key: "dataPoints", type: "num", label: "Pts", get: (r) => r.dataPoints },
+  // Pairs columns: one catalog (header, hover, filter label) for the table and the
+  // column filters — lib/columns/pairStats. Rel / MA columns exist only when the
+  // last run computed them. CSV headers stay as they were (CSV policy).
+  const pairsColDefs = useMemo<PairsColDef[]>(() => {
+    const zw = `${pairsZWindow}d`, zwLong = `${pairsZWindow} days`;
+    const cols: PairsColDef[] = [
+      { key: "pair", label: "Pair", align: "left", hint: { does: "Leg A / leg B. Click a row to open the pair on the Pairs page." }, type: "text", get: (r) => `${r.tickerA}/${r.tickerB}` },
+      { key: "ratio", label: PS.ratioNow, hint: PSH.ratioNow(), type: "num", get: (r) => r.ratio },
+      { key: "logRatio", label: PS.logRatioNow, hint: PSH.logRatioNow(), type: "num", get: (r) => r.logRatio },
+      { key: "rawZ", label: PS.z("logRatio", zw), hint: PSH.z("logRatio", zwLong), type: "num", get: (r) => r.rawZ },
+      { key: "absRawZ", label: PS.absZ("logRatio"), hint: { ...PSH.absZ("logRatio"), note: "The default sort." }, type: "num", get: (r) => (r.rawZ == null ? null : Math.abs(r.rawZ)) },
+      { key: "spreadZ", label: PS.z("hedgedSpread", `${pairsSpreadZWindow}d`), hint: { ...PSH.z("hedgedSpread", `${pairsSpreadZWindow} days`), note: `β from a ${pairsBetaLookback}-day rolling regression of ln A on ln B.` }, type: "num", get: (r) => r.spreadZ },
+      { key: "olsResidZ", label: PS.z("olsResid", `${pairsOlsResidWindow}d`), hint: PSH.z("olsResid", `${pairsOlsResidWindow} days`), type: "num", get: (r) => r.olsResidZ },
+      { key: "correlation", label: PS.corr(zw), hint: PSH.corr(zwLong), type: "num", get: (r) => r.correlation },
+      { key: "rollingBeta", label: PS.beta(zw), hint: PSH.beta(zwLong), type: "num", get: (r) => r.rollingBeta },
+      { key: "rollingR2", label: PS.r2(zw), hint: PSH.r2(zwLong), type: "num", get: (r) => r.rollingR2 },
+      { key: "betaAdjSpread", label: PS.hedgedSpread, hint: PSH.hedgedSpread(), type: "num", get: (r) => r.betaAdjSpread },
+      { key: "halfLife", label: PS.halfLife("days"), hint: PSH.halfLife("days", "AR(1) fit on the log ratio over the full shared history (1:1 hedge). N/A = not mean-reverting."), type: "num", get: (r) => r.halfLife },
+      { key: "dataPoints", label: PS.overlap("days"), hint: PSH.overlap("days"), type: "num", get: (r) => r.dataPoints },
     ];
-    if (pairsRunExtras?.relMult) {
+    const rel = pairsRunExtras?.relMult;
+    if (rel) {
+      const win = rel.lookback ? `${Math.round(rel.lookback / 252)}Y` : "full history";
       cols.push(
-        { key: "relZ", type: "num", label: "Rel Z", get: (r) => r.relZ },
-        { key: "relPctile", type: "num", label: "Rel %ile", get: (r) => r.relPctile },
+        { key: "relZ", label: `z (relative ${rel.metric}, ${win})`, hint: { does: `z of the relative ${rel.metric} (A ÷ B) vs its ${win} window.`, read: "Below 0 = A cheap vs B on this multiple; above 0 = rich." }, type: "num", get: (r) => r.relZ },
+        { key: "relPctile", label: `Relative ${rel.metric} %ile`, hint: { does: `Percentile of the relative ${rel.metric} (A ÷ B) within the same ${win} window (0–100).`, read: "Low = A at its cheapest vs B." }, type: "num", get: (r) => r.relPctile },
       );
     }
-    if (pairsRunExtras?.maState) {
+    const ma = pairsRunExtras?.maState;
+    if (ma) {
+      const on = ma.source === "rel" ? "relative multiple" : "screen";
       cols.push(
-        { key: "maSlope", type: "num", label: "MA Slope", get: (r) => r.maSlope },
-        { key: "maCurv", type: "num", label: "Curv", get: (r) => r.maCurv },
+        { key: "maSlope", label: `${ma.maType}${ma.period} slope (bps/bar)`, hint: { does: `Slope of the ${ma.maType}${ma.period} now, in bps per bar, on the ${on} ratio A ÷ B.` }, type: "num", get: (r) => r.maSlope },
+        { key: "maCurv", label: "Slope change (bps/bar²)", hint: { does: "Raw change in the MA slope over the last bar (bps/bar²).", note: "The ▲/▼ curvature state uses /ma-slope's hysteresis, so a small opposite reading inside the dead zone doesn't flip it." }, type: "num", get: (r) => r.maCurv },
         // MA State column (sort key maCurvBarsAgo) filters on the regime label.
-        {
-          key: "maCurvBarsAgo", type: "cat", label: "MA State",
-          get: (r) => (r.maSlopeDir == null && r.maCurvDir == null ? null : `slope ${r.maSlopeDir ?? "?"} · curv ${r.maCurvDir ?? "?"}`),
-        },
+        { key: "maCurvBarsAgo", label: "Slope regime · bars since", hint: { does: "Slope / curvature regime (last inflection) and the bars since it.", read: "Sorts by bars since the last curvature inflection." }, type: "cat",
+          get: (r) => (r.maSlopeDir == null && r.maCurvDir == null ? null : `slope ${r.maSlopeDir ?? "?"} · curv ${r.maCurvDir ?? "?"}`) },
       );
     }
     return cols;
-  }, [pairsRunExtras]);
+  }, [pairsRunExtras, pairsZWindow, pairsSpreadZWindow, pairsBetaLookback, pairsOlsResidWindow]);
+  const pairsFilterColumns = useMemo<FilterColumn<any>[]>(
+    () => pairsColDefs.map((c) => ({ key: c.key, type: c.type, label: c.label, get: c.get }) as FilterColumn<any>),
+    [pairsColDefs],
+  );
   const cfPairs = useColumnFilters(pairsFilterColumns, { persistKey: "screener-pairs" });
 
   // ── Workspace persistence ──
@@ -2626,7 +2641,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                 <div className="text-center">
                   <p className="text-sm font-medium text-foreground/70">Pairs screening</p>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Ratio, Log Ratio, Raw Z, Spread Z, OLS Resid Z, Correlation, Beta, R², Beta-Adj Spread, Half-Life
+                    Ratio, log-ratio z, β-hedged spread z, regression residual z, return correlation, beta, fit R², half-life
                   </p>
                 </div>
                 <Button
@@ -2691,40 +2706,16 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                     <table className="w-full text-xs border-separate border-spacing-0">
                       <thead className="sticky top-0 z-10 bg-background">
                         <tr className="border-b border-border">
-                          {([
-                            { key: "pair", label: "Pair", align: "left" },
-                            { key: "ratio", label: "Ratio" },
-                            { key: "logRatio", label: "Log Ratio" },
-                            { key: "rawZ", label: "Raw Z" },
-                            { key: "absRawZ", label: "|Raw Z|" },
-                            { key: "spreadZ", label: "Spread Z" },
-                            { key: "olsResidZ", label: "OLS Z" },
-                            { key: "correlation", label: "Corr" },
-                            { key: "rollingBeta", label: "Beta" },
-                            { key: "rollingR2", label: "R²" },
-                            { key: "betaAdjSpread", label: "β-Adj Sprd" },
-                            { key: "halfLife", label: "Half-Life" },
-                            { key: "dataPoints", label: "Pts" },
-                            ...(pairsRelShown ? [
-                              { key: "relZ", label: "Rel Z", title: `Relative ${pairsRunExtras!.relMult!.metric} (A ÷ B) z vs its ${pairsRunExtras!.relMult!.lookback ? `${Math.round(pairsRunExtras!.relMult!.lookback / 252)}Y` : "full-history"} window` },
-                              { key: "relPctile", label: "Rel %ile", title: "Percentile of the relative multiple within the same window" },
-                            ] : []),
-                            ...(pairsMaShown ? [
-                              { key: "maSlope", label: `${pairsRunExtras!.maState!.maType}${pairsRunExtras!.maState!.period} Slope`, title: "MA slope now, bps/bar (on the " + (pairsRunExtras!.maState!.source === "rel" ? "relative multiple" : "screen") + " ratio A ÷ B)" },
-                              { key: "maCurv", label: "Curv", title: "Raw change in slope over the last bar (bps/bar²). The ▲/▼ curvature state uses /ma-slope's hysteresis, so a small opposite reading inside the dead zone doesn't flip it" },
-                              { key: "maCurvBarsAgo", label: "MA State", title: "Slope / curvature regime (last inflection) and bars since it — sorts by bars since the last curvature inflection" },
-                            ] : []),
-                          ] as { key: string; label: string; align?: string; title?: string }[]).map((col) => (
+                          {pairsColDefs.map((col) => (
                             <th
                               key={col.key}
-                              className={`px-1.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap ${
+                              className={`px-1.5 py-1.5 text-[10px] font-semibold align-bottom text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap ${
                                 col.align === "left" ? "text-left" : "text-right"
                               }`}
                               onClick={() => togglePairsSort(col.key)}
-                              title={col.title}
                               data-testid={`th-${col.key}`}
                             >
-                              {col.label} <PairsSortIcon colKey={col.key} />
+                              <ColHead col={col.key} label={col.label} hint={col.hint} hintId={`screener-pairs-col-${col.key}`} align={col.align === "left" ? "left" : "right"} />{" "}<PairsSortIcon colKey={col.key} />
                               <ColumnFilterButton cf={cfPairs} columnKey={col.key} rows={pairsBaseRows} className="ml-0.5" />
                             </th>
                           ))}

@@ -39,8 +39,8 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-book-limit": { does: "How many pairs to list." },
   "prk-book-vs": {
-    does: "Which earlier snapshot of this scope + judge the Δ column and NEW badges compare with. Each day's run saves its top 50 pairs (by Direct and by Excess) with the daily snapshot.",
-    read: "Δ is the change in a pair's uncapped rank on that list (▲ = moved up); NEW = in today's top 50 but not the snapshot's. Tradable compares with the Direct list.",
+    does: "Which earlier snapshot of this scope + judge the \"Rank chg vs snapshot\" column and NEW badges compare with. Each day's run saves its top 50 pairs (by Direct and by Excess) with the daily snapshot.",
+    read: "Rank chg is the change in a pair's uncapped rank on that list (▲ = moved up); NEW = in today's top 50 but not the snapshot's. Tradable compares with the Direct list.",
   },
   "prk-book-only-new": { does: "Only pairs that entered the top 50 since the comparison snapshot." },
   "prk-book-dropped": { does: "Show the pairs that were in the snapshot's top 50 and aren't any more, with where they rank now (or 'no call' if the verdict faded or flipped)." },

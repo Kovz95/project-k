@@ -7,6 +7,8 @@ import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "luci
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
+import { HintTh, RankCorrTable } from "@/components/ValidateTable";
+import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
@@ -17,6 +19,7 @@ import { computeLevelTicker, type LRBars } from "@/lib/levelRankRun";
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const KIND_SHORT: Record<LevelKind, string> = { sr: "S/R", trendline: "TL", fib: "Fib", gap: "Gap" };
+const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`lr-col-${col}`} />;
 const kindsOf = (s: Side | null) => (s ? [...new Set(s.confluence.map((l) => KIND_SHORT[l.kind]))].join("+") : "");
 
 async function loadBars(t: string): Promise<LRBars | null> {
@@ -134,10 +137,16 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
           <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
             <table className="text-[11px] font-mono w-full" data-testid="lr-table">
               <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-                <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-right">Close</th>
-                <th className="px-1.5 text-right" title="Nearest level below">Support</th><th className="px-1.5 text-right">%</th><th className="px-1.5 text-right" title="Distance in ATR(14)">ATR</th><th className="px-1.5 text-left" title="Level sources within the confluence band">Kinds</th>
-                <th className="px-1.5 text-right" title="Nearest level above">Resist.</th><th className="px-1.5 text-right">%</th><th className="px-1.5 text-right">ATR</th><th className="px-1.5 text-left">Kinds</th>
-                <th className="px-1.5 text-right" title="0 = on support, 1 = on resistance">Range pos</th><th />
+                {th("rank", "Rank", "Position in the list, in the order chosen above.")}{th("ticker", "Ticker", "The stock.", "left")}{th("close", "Close", "Latest close.")}
+                {th("support", "Support", "Nearest key level below price (S/R, trendline, Fibonacci or open gap).")}
+                {th("sup-pct", "% to support", "Distance from price down to the nearest support, as % of price.")}
+                {th("sup-atr", "ATRs to support", "Distance down to the nearest support in ATR(14) units.")}
+                {th("sup-kinds", "Support source", "Level types in the support's confluence band (S/R, TL = trendline, Fib, Gap); ×n = levels stacked there.", "left")}
+                {th("resistance", "Resistance", "Nearest key level above price.")}
+                {th("res-pct", "% to resistance", "Distance from price up to the nearest resistance, as % of price.")}
+                {th("res-atr", "ATRs to resistance", "Distance up to the nearest resistance in ATR(14) units.")}
+                {th("res-kinds", "Resistance source", "Level types in the resistance's confluence band (S/R, TL = trendline, Fib, Gap); ×n = levels stacked there.", "left")}
+                {th("pos", "Position in range (0–1)", "Where price sits between support and resistance: 0 = on support, 1 = on resistance.")}<th />
               </tr></thead>
               <tbody>
                 {ranked.length === 0 && <tr><td colSpan={13} className="px-2 py-2 text-muted-foreground">No stocks match.</td></tr>}
@@ -175,20 +184,12 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
             <div className="border border-border/40 rounded p-2 space-y-1" data-testid="lr-validate">
               <div className="text-[10px] text-muted-foreground"><span className="font-semibold text-foreground text-[11px]">Validate</span> — at each month-end over {cfg.years}y the levels were re-detected from bars up to that date only; the outcome is the next {cfg.h}-bar return. {val.decisions.toLocaleString()} stock-months · {val.months} month-ends.</div>
               <div className="text-[11px]" data-testid="lr-val-verdict"><b>{zoneVerdict}</b></div>
-              <table className="text-[11px]" data-testid="lr-val-table">
-                <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Score</th><th className="text-right pr-2">IC</th><th className="text-right pr-2">t</th><th className="text-right pr-2" title="Top third minus bottom third, per stock-month">Top − bottom ⅓</th><th className="text-right pr-2">t</th><th className="text-left">Reading</th></tr></thead>
-                <tbody>
-                  {LR_TESTS.map((x) => { const r = val.tests.find((t) => t.k === x.k)!; return (
-                    <tr key={x.k} className="border-t border-border/40" data-testid={`lr-val-${x.k}`}>
-                      <td className="pr-3 py-0.5 font-medium">{x.label}</td>
-                      <td className="pr-2 text-right font-mono">{f2(r.ic, 3)}</td>
-                      <td className={`pr-2 text-right font-mono ${Math.abs(r.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(r.t)}</td>
-                      <td className="pr-2 text-right font-mono">{pct(r.tmb)}</td>
-                      <td className="pr-2 text-right font-mono">{f2(r.tmbT)}</td>
-                      <td className="text-muted-foreground">{x.read}</td>
-                    </tr>); })}
-                </tbody>
-              </table>
+              <RankCorrTable testId="lr-val-table" rowHeader={{ label: "Score", hint: "Each closeness score, tested alone; the last two are controls with no level engine." }}
+                horizons={[`${cfg.h} bars`]} horizonInHeader stats={["ic", "icT", "spread", "spreadT"]} bucket="third" noteLabel="Reading"
+                rows={LR_TESTS.map((x) => { const r = val.tests.find((t) => t.k === x.k)!; return {
+                  testId: `lr-val-${x.k}`, label: x.label, note: x.read,
+                  cells: [{ ic: r.ic, icT: r.t, spread: r.tmb, spreadT: r.tmbT }],
+                }; })} />
             </div>
           )}
         </>

@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ComboOptimizer-DeA6DroV.js on 2026-06-11
 
+import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
@@ -162,22 +163,22 @@ function comboFilterColumns(horizon: string): FilterColumn<ComboFilterRow>[] {
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
     { key: "trigger", type: "text", label: "Trigger", get: (r) => r.combo.triggerLabel },
     { key: "filters", type: "text", label: "Filters", get: (r) => (r.combo.filterLabels.length ? r.combo.filterLabels.join(" & ") : "(trigger alone)") },
-    { key: "dir", type: "cat", label: "Dir", get: (r) => (r.combo.direction === "buy" ? "Buy" : "Sell") },
-    { key: "n", type: "num", label: "N", get: (r) => r.combo.summary.count },
-    { key: "hit", type: "num", label: `Hit ${horizon} %`, get: (r) => pct100(r.combo.summary.hitRate[horizon] ?? 0) },
-    { key: "base", type: "num", label: `Base ${horizon} %`, get: (r) => pct100(r.combo.baselineHitRate) },
-    { key: "lift", type: "num", label: "Lift %", get: (r) => pct100((r.combo.summary.hitRate[horizon] ?? 0) - r.combo.baselineHitRate) },
-    { key: "avg", type: "num", label: `Avg ${horizon} %`, get: (r) => pct100(r.combo.summary.avgReturn[horizon] ?? 0) },
-    { key: "pf", type: "num", label: `PF ${horizon}`, get: (r) => r.combo.summary.profitFactor[horizon] ?? 0 },
+    { key: "dir", type: "cat", label: optFilterLabel("side"), get: (r) => (r.combo.direction === "buy" ? "Buy" : "Sell") },
+    { key: "n", type: "num", label: optFilterLabel("signals"), get: (r) => r.combo.summary.count },
+    { key: "hit", type: "num", label: optFilterLabel("hit", { h: horizon }), get: (r) => pct100(r.combo.summary.hitRate[horizon] ?? 0) },
+    { key: "base", type: "num", label: `Trigger-alone hit ${horizon} %`, get: (r) => pct100(r.combo.baselineHitRate) },
+    { key: "lift", type: "num", label: "Hit lift (pp)", get: (r) => pct100((r.combo.summary.hitRate[horizon] ?? 0) - r.combo.baselineHitRate) },
+    { key: "avg", type: "num", label: optFilterLabel("avg", { h: horizon }), get: (r) => pct100(r.combo.summary.avgReturn[horizon] ?? 0) },
+    { key: "pf", type: "num", label: optFilterLabel("pf", { h: horizon }), get: (r) => r.combo.summary.profitFactor[horizon] ?? 0 },
   ];
 }
 const SCREEN_FILTER_COLUMNS: FilterColumn<ScreenRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "lastDate", type: "date", label: "Last signal", get: (r) => r.lastDate },
-  { key: "barsSince", type: "num", label: "Bars since", get: (r) => r.barsSince },
-  { key: "count", type: "num", label: "Signals", get: (r) => r.count },
-  { key: "hit", type: "num", label: "Hit %", get: (r) => pct100(r.hit) },
-  { key: "avg", type: "num", label: "Avg %", get: (r) => (r.avg == null || !Number.isFinite(r.avg) ? null : r.avg) }, // kernel avg is already percent
+  { key: "barsSince", type: "num", label: optFilterLabel("barsSince"), get: (r) => r.barsSince },
+  { key: "count", type: "num", label: optFilterLabel("signals"), get: (r) => r.count },
+  { key: "hit", type: "num", label: optFilterLabel("hit"), get: (r) => pct100(r.hit) },
+  { key: "avg", type: "num", label: optFilterLabel("avg"), get: (r) => (r.avg == null || !Number.isFinite(r.avg) ? null : r.avg) }, // kernel avg is already percent
 ];
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -1484,15 +1485,15 @@ export default function ComboOptimizer() {
                         <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={resultSort} title={hintText(COMBO_COL.ticker)} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={comboFilterBaseRows} />} /></th>
                         <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Trigger" columnKey="trigger" sort={resultSort} title={hintText(COMBO_COL.trigger)} filter={<ColumnFilterButton cf={cfResults} columnKey="trigger" rows={comboFilterBaseRows} />} /></th>
                         <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Filters" columnKey="filters" sort={resultSort} title={hintText(COMBO_COL.filters)} filter={<ColumnFilterButton cf={cfResults} columnKey="filters" rows={comboFilterBaseRows} />} /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Dir" columnKey="dir" sort={resultSort} title={hintText(COMBO_COL.dir)} filter={<ColumnFilterButton cf={cfResults} columnKey="dir" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="N" columnKey="n" sort={resultSort} title={hintText(COMBO_COL.n)} filter={<ColumnFilterButton cf={cfResults} columnKey="n" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Hit ${horizon}`} columnKey="hit" sort={resultSort} title={hintText(COMBO_COL.hit)} filter={<ColumnFilterButton cf={cfResults} columnKey="hit" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Base ${horizon}`} columnKey="base" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="base" rows={comboFilterBaseRows} />} align="center" title={hintText(COMBO_COL.base)} /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Lift" columnKey="lift" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="lift" rows={comboFilterBaseRows} />} align="center" title={hintText(COMBO_COL.lift)} /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Avg ${horizon}`} columnKey="avg" sort={resultSort} title={hintText(COMBO_COL.avg)} filter={<ColumnFilterButton cf={cfResults} columnKey="avg" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`PF ${horizon}`} columnKey="pf" sort={resultSort} title={hintText(COMBO_COL.pf)} filter={<ColumnFilterButton cf={cfResults} columnKey="pf" rows={comboFilterBaseRows} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card" title={hintText(COMBO_COL.hc)}>HC</th>
-                        <th className="text-center px-2 py-1 font-bold bg-card" title={hintText(COMBO_COL.charts)}>Charts</th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={optHeader("side")} columnKey="dir" sort={resultSort} title={hintText(COMBO_COL.dir)} filter={<ColumnFilterButton cf={cfResults} columnKey="dir" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={optHeader("signals")} columnKey="n" sort={resultSort} title={hintText(COMBO_COL.n)} filter={<ColumnFilterButton cf={cfResults} columnKey="n" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={optHeader("hit", { h: horizon })} columnKey="hit" sort={resultSort} title={hintText(COMBO_COL.hit)} filter={<ColumnFilterButton cf={cfResults} columnKey="hit" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Trigger-alone hit ${horizon} %`} columnKey="base" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="base" rows={comboFilterBaseRows} />} align="center" title={hintText(COMBO_COL.base)} /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Hit lift (pp)" columnKey="lift" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="lift" rows={comboFilterBaseRows} />} align="center" title={hintText(COMBO_COL.lift)} /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={optHeader("avg", { h: horizon })} columnKey="avg" sort={resultSort} title={hintText(COMBO_COL.avg)} filter={<ColumnFilterButton cf={cfResults} columnKey="avg" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={optHeader("pf", { h: horizon })} columnKey="pf" sort={resultSort} title={hintText(COMBO_COL.pf)} filter={<ColumnFilterButton cf={cfResults} columnKey="pf" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card" title={hintText(COMBO_COL.hc)}>{optHeader("hc")}</th>
+                        <th className="text-center px-2 py-1 font-bold bg-card" title={hintText(COMBO_COL.charts)}>{optHeader("actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1854,10 +1855,10 @@ export default function ComboOptimizer() {
                         <tr className="bg-card text-muted-foreground">
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={baseFiringRows} /></span></th>
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Last signal<ColumnFilterButton cf={cfScreen} columnKey="lastDate" rows={baseFiringRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Bars since<ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={baseFiringRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Signals<ColumnFilterButton cf={cfScreen} columnKey="count" rows={baseFiringRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Hit {screenMeta?.horizon ?? horizon}<ColumnFilterButton cf={cfScreen} columnKey="hit" rows={baseFiringRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Avg {screenMeta?.horizon ?? horizon}<ColumnFilterButton cf={cfScreen} columnKey="avg" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("barsSince")}>{optHeader("barsSince")}<ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("signals")}>{optHeader("signals")}<ColumnFilterButton cf={cfScreen} columnKey="count" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("hit", { h: screenMeta?.horizon ?? horizon })}>{optHeader("hit", { h: screenMeta?.horizon ?? horizon })}<ColumnFilterButton cf={cfScreen} columnKey="hit" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("avg", { h: screenMeta?.horizon ?? horizon })}>{optHeader("avg", { h: screenMeta?.horizon ?? horizon })}<ColumnFilterButton cf={cfScreen} columnKey="avg" rows={baseFiringRows} /></span></th>
                           <th className="text-right px-2 py-1 font-bold"></th>
                         </tr>
                       </thead>

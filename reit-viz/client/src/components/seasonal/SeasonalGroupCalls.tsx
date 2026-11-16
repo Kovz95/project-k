@@ -18,6 +18,14 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import "@/lib/hints/seasonalGroupCalls";
 import { groupPeriodRange, widenRangeBear, widenRangeBull, type GroupRange } from "@/lib/seasonalGroupRange";
+import { ColHead } from "@/components/ColHead";
+import { gcHeader, gcHint, type GcKey, type GcCtx } from "@/lib/groupCallsColumns";
+
+// Column headers + hovers from lib/groupCallsColumns (shared with PerfGroupCalls).
+const GC: GcCtx = { kind: "seasonal" };
+const gcTh = (k: GcKey, align: "left" | "right" = "left", label?: string) => (
+  <th className={`px-1.5 align-bottom ${align === "right" ? "text-right" : ""}`}><ColHead col={k} hintId={`sgc-col-${k}`} label={label ?? gcHeader(k, GC)} hint={gcHint(k, GC)} align={align} /></th>
+);
 
 /** Bear widening for the group ranges. Short-period group means from ~10–15 past years give
  *  narrow ranges: the prod walk-forward (684 group-periods, 2026-11-13) had 33.2% below / 39.2%
@@ -125,7 +133,7 @@ function ValidateBlock({ v }: { v: SGValidateResult }) {
     <div className="mt-2 border-t border-border/50 pt-1 text-[10px]" data-testid="sgc-validate">
       <div className="font-semibold text-[11px]">Walk-forward check <span className="font-normal text-muted-foreground">· {v.checks} check dates, {v.firstYear}–{v.lastYear} · windows mined from years ≤ Y−2 only · outcome = the group's mean excess return vs the rest of scope over the call's period, signed by its direction</span></div>
       <table className="mt-1" data-testid="sgc-validate-table">
-        <thead><tr className="text-muted-foreground text-left"><th className="px-1.5"></th><th className="px-1.5">Real (n · hit · mean)</th><th className="px-1.5">Same call 6 months later</th><th className="px-1.5">Random group, same period</th></tr></thead>
+        <thead><tr className="text-muted-foreground text-left">{gcTh("vRow")}{gcTh("vReal")}{gcTh("vPlacebo", "left", "Same call 6 months later")}{gcTh("vPlacebo", "left", "Random group, same period")}</tr></thead>
         <tbody>{rows.map(([k, label]) => (
           <tr key={k}><td className="px-1.5 font-semibold">{label}</td><td className="px-1.5">{fmtStat(v.byStatus[k].real)}</td><td className="px-1.5">{fmtStat(v.byStatus[k].shifted)}</td><td className="px-1.5">{fmtStat(v.byStatus[k].randomGroup)}</td></tr>
         ))}</tbody>
@@ -354,9 +362,9 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
           <div className="overflow-x-auto mt-1">
             <table className="text-[10px] w-full" data-testid="sgc-table">
               <thead><tr className="text-muted-foreground text-left">
-                <th className="px-1.5">Group</th><th className="px-1.5">Windows</th><th className="px-1.5">Direction</th><th className="px-1.5">Status</th>
-                <th className="px-1.5 text-right">Favour</th><th className="px-1.5 text-right">Pool</th><th className="px-1.5 text-right">Names</th><th className="px-1.5 text-right">Counter</th>
-                <th className="px-1.5">Period</th><th className="px-1.5">Range (bear · mid · bull)</th><th className="px-1.5 text-right">p</th><th className="px-1.5 text-right">q</th><th className="px-1.5">Note</th>
+                {gcTh("group")}{gcTh("stream")}{gcTh("direction")}{gcTh("status")}
+                {gcTh("favour", "right")}{gcTh("poolShare", "right")}{gcTh("names", "right")}{gcTh("counter", "right")}
+                {gcTh("period")}{gcTh("range")}{gcTh("p", "right")}{gcTh("q", "right")}{gcTh("note")}
               </tr></thead>
               <tbody>
                 {table.map((r, i) => (

@@ -6,6 +6,8 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { HintTh, RankCorrTable } from "@/components/ValidateTable";
+import type { Hint } from "@/lib/hints/types";
 import { createSweepPool } from "@/lib/sweepPool";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { usePublishRankSettings } from "@/lib/rankSettings";
@@ -13,6 +15,7 @@ import { COMPONENTS, computeStrength, scoreGroup, validateStrength, type CompKey
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
+const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" | "center" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`str-col-${col}`} />;
 
 async function loadBars(t: string): Promise<StrBars | null> {
   const r = await fetchTickerOHLCV(t);
@@ -125,11 +128,14 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="str-table">
                   <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-                    <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-right" title="Weighted composite of the enabled components, 0–100">Score</th>
-                    <th className="px-1.5 text-right" title="Trend Template C1–C7 met, daily">TT D</th><th className="px-1.5 text-right" title="Trend Template C1–C7 met, weekly">TT W</th>
-                    <th className="px-1.5 text-right" title="Relative strength percentile within this scope">RS</th>
-                    <th className="px-1.5 text-center" title="EMA50 daily slope state">Slope D</th><th className="px-1.5 text-center" title="EMA10 weekly slope state">Slope W</th>
-                    <th className="px-1.5 text-right" title="Of D / W / M, how many close above a rising MA">TF up</th><th />
+                    {th("rank", "Rank", "Position by strength score.")}{th("ticker", "Ticker", "The stock.", "left")}
+                    {th("score", "Strength score (0–100)", "Weighted composite of the enabled components, 0–100. Higher = technically stronger.")}
+                    {th("tt-d", "Trend Template daily (of 7)", "Minervini Trend Template criteria C1–C7 met on daily bars.")}
+                    {th("tt-w", "Trend Template weekly (of 7)", "Minervini Trend Template criteria C1–C7 met on weekly bars.")}
+                    {th("rs", "RS %ile", "Relative-strength percentile within this scope (weighted 3/6/9/12-month return). 100 = strongest.")}
+                    {th("slope-d", "EMA50 slope (D)", "Daily EMA50 slope state: ▲ rising, ▼ falling (Schmitt-trigger, so small wiggles don't flip it).", "center")}
+                    {th("slope-w", "EMA10 slope (W)", "Weekly EMA10 slope state: ▲ rising, ▼ falling (Schmitt-trigger).", "center")}
+                    {th("tf-up", "Timeframes up (of 3)", "Of daily / weekly / monthly, how many close above a rising MA.")}<th />
                   </tr></thead>
                   <tbody>
                     {ranked.map((r, i) => (
@@ -153,20 +159,13 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
                 <div className="border border-border/40 rounded p-2 space-y-1" data-testid="str-validate">
                   <div className="text-[10px] text-muted-foreground"><span className="font-semibold text-foreground text-[11px]">Validate</span> — at each month-end over {years}y, every component was read from bars up to that date (completed weekly/monthly bars only) and RS ranked across the scope that day; the outcome is the next {h}-bar return. {val.decisions.toLocaleString()} stock-months · {val.months} month-ends.</div>
                   <div className="text-[11px]" data-testid="str-val-verdict"><b>{verdict}</b></div>
-                  <table className="text-[11px]" data-testid="str-val-table">
-                    <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Score</th><th className="text-right pr-2">IC</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Top − bottom ⅓</th><th className="text-right pr-2">t</th></tr></thead>
-                    <tbody>
-                      {val.tests.map((x) => (
-                        <tr key={x.k} className={`border-t border-border/40 ${x.k === "score" ? "font-semibold" : ""}`} data-testid={`str-val-${x.k}`}>
-                          <td className="pr-3 py-0.5">{x.k === "score" ? "Composite" : COMPONENTS.find((c) => c.k === x.k)!.label + " alone"}</td>
-                          <td className="pr-2 text-right font-mono">{f2(x.ic, 3)}</td>
-                          <td className={`pr-2 text-right font-mono ${Math.abs(x.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(x.t)}</td>
-                          <td className="pr-2 text-right font-mono">{pct(x.tmb)}</td>
-                          <td className="pr-2 text-right font-mono">{f2(x.tmbT)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <RankCorrTable testId="str-val-table" rowHeader={{ label: "Score", hint: "The composite, then each component alone, scored the same way." }}
+                    horizons={[`${h} bars`]} horizonInHeader stats={["ic", "icT", "spread", "spreadT"]} bucket="third"
+                    rows={val.tests.map((x) => ({
+                      testId: `str-val-${x.k}`, bold: x.k === "score",
+                      label: x.k === "score" ? "Composite" : COMPONENTS.find((c) => c.k === x.k)!.label + " alone",
+                      cells: [{ ic: x.ic, icT: x.t, spread: x.tmb, spreadT: x.tmbT }],
+                    }))} />
                 </div>
               )}
             </>

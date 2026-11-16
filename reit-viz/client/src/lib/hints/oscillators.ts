@@ -276,7 +276,7 @@ export const OSC_HINTS: HintCatalog = {
     read: "A → prefix (→ Exit OS, → K×D Buy, → Cross Up, → Cross +Thr …) means the signal itself fired on the latest bar.",
   },
   "osc-col-config": { does: "The parameter set that scored highest for this name: Stoch(K, smooth K, smooth D) OS/OB, or EWO(fast, slow) threshold." },
-  "osc-col-side": { does: "Whether the best config's buy signals or its sell signals scored higher; the hit / avg / PF columns describe that side." },
+  "osc-col-side": { does: "Long / short: whether the best config's buy signals or its sell signals scored higher; the Hit target / Avg fwd / Profit factor columns describe that side." },
   "osc-col-hit": {
     does: "Share of the best side's signals that reached Target inside this horizon (Threshold mode), or whose return path entered the band (Band mode).",
     read: HIT_DEF + " Green ≥ 75 %, light green ≥ 60 %, yellow ≥ 50 %, orange ≥ 40 %, red below.",
@@ -313,8 +313,8 @@ export const OSC_HINTS: HintCatalog = {
   "osc-cfg-col-win": { does: "Share of signals whose end-of-horizon return had the right sign (up for buys, down for sells) — regardless of size." },
   "osc-cfg-col-avg": { does: "Mean end-of-horizon return across the signals (raw sign, not direction-adjusted)." },
   "osc-cfg-col-med": { does: "Median end-of-horizon return across the signals." },
-  "osc-cfg-col-peak": { does: "Average best running return reached inside the horizon (the typical maximum favourable excursion for buys)." },
-  "osc-cfg-col-trough": { does: "Average worst running return reached inside the horizon (the typical drawdown a buy sat through)." },
+  "osc-cfg-col-peak": { does: "Avg path high: average highest running return reached inside the horizon (raw sign: the typical maximum favourable excursion for buys, the heat taken for sells)." },
+  "osc-cfg-col-trough": { does: "Avg path low: average lowest running return reached inside the horizon (raw sign: the typical drawdown a buy sat through, the favourable run for sells)." },
   "osc-cfg-col-pf": { does: "Profit factor: sum of winning returns ÷ absolute sum of losing returns; ∞ when nothing lost." },
 };
 

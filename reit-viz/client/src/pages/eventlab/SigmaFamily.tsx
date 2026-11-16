@@ -10,6 +10,11 @@ import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { SIGMA_TAB_HINTS } from "@/lib/hints/sigma"; // importing registers the sigma-* hint catalogs
 import { SigmaAnalogPanel } from "@/components/eventlab/SigmaAnalogPanel";
+import {
+  SIGMA_LIVE_COLUMNS, SIGMA_ANALOG_COLUMNS, SIGMA_ANALOG_SECTION, SIGMA_PERIOD_COLUMNS, SIGMA_EARNINGS_COLUMNS, SIGMA_EARNINGS_INDEX_COLUMNS,
+  sigmaFilterLabel, type SigmaColCtx, type SigmaColDef,
+} from "@/lib/sigmaColumns";
+import { headerOf, helpOf } from "@/lib/columns/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
   runSigmaAnalogBatch, analogQueryKey, analogBand, DEFAULT_ANALOG_QUERY, THIN_N,
@@ -512,47 +517,52 @@ type SigmaFilterRow = Pick<
 const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
 const sigmaBucket = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : sigmaLabel(v).label);
 
-function sigmaLiveFilterColumns(prevLabel: string): FilterColumn<SigmaFilterRow>[] {
+/** Live / Period filter columns; labels come from the table's catalog (lib/sigmaColumns). */
+function sigmaLiveFilterColumns(defs: SigmaColDef[], ctx: SigmaColCtx): FilterColumn<SigmaFilterRow>[] {
+  const L = (key: string) => sigmaFilterLabel(defs, key, ctx);
   return [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "last", type: "num", label: "Last", get: (r) => r.last },
-    { key: "previousClose", type: "num", label: prevLabel, get: (r) => r.previousClose },
-    { key: "dollarChange", type: "num", label: "$ Change", get: (r) => r.dollarChange },
-    { key: "pctChange", type: "num", label: "% Change %", get: (r) => pct100(r.pctChange) },
-    { key: "sigmaAnnualized", type: "num", label: "HV (ann.) %", get: (r) => pct100(r.sigmaAnnualized) },
-    { key: "sigmaEwmaAnnualized", type: "num", label: "EWMA HV (ann.) %", get: (r) => pct100(r.sigmaEwmaAnnualized) },
-    { key: "sigmaMove", type: "num", label: "σ Move", get: (r) => r.sigmaMove },
-    { key: "sigmaMoveEwma", type: "num", label: "σ Move (EWMA)", get: (r) => r.sigmaMoveEwma },
-    { key: "absSigmaMove", type: "cat", label: "|σ|", get: (r) => sigmaBucket(r.sigmaMove) },
-    { key: "percentile", type: "num", label: "Pctile %", get: (r) => r.percentile },
-    { key: "analogN", type: "num", label: "Past moves N", get: (r) => (r.analog ? r.analog.n : null) },
-    { key: "analog1", type: "num", label: "Past +1d median %", get: (r) => analogStat(r, 1, "median") },
-    { key: "analogC1", type: "num", label: "Past +1d continues %", get: (r) => analogStat(r, 1, "cont") },
-    { key: "analog5", type: "num", label: "Past +5d median %", get: (r) => analogStat(r, 5, "median") },
-    { key: "analogC5", type: "num", label: "Past +5d continues %", get: (r) => analogStat(r, 5, "cont") },
-    { key: "analog20", type: "num", label: "Past +20d median %", get: (r) => analogStat(r, 20, "median") },
-    { key: "analogC20", type: "num", label: "Past +20d continues %", get: (r) => analogStat(r, 20, "cont") },
+    { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+    { key: "name", type: "text", label: L("name"), get: (r) => r.name },
+    { key: "last", type: "num", label: L("last"), get: (r) => r.last },
+    { key: "previousClose", type: "num", label: L("previousClose"), get: (r) => r.previousClose },
+    { key: "dollarChange", type: "num", label: L("dollarChange"), get: (r) => r.dollarChange },
+    { key: "pctChange", type: "num", label: L("pctChange"), get: (r) => pct100(r.pctChange) },
+    { key: "sigmaAnnualized", type: "num", label: L("sigmaAnnualized"), get: (r) => pct100(r.sigmaAnnualized) },
+    { key: "sigmaEwmaAnnualized", type: "num", label: L("sigmaEwmaAnnualized"), get: (r) => pct100(r.sigmaEwmaAnnualized) },
+    { key: "sigmaMove", type: "num", label: L("sigmaMove"), get: (r) => r.sigmaMove },
+    { key: "sigmaMoveEwma", type: "num", label: L("sigmaMoveEwma"), get: (r) => r.sigmaMoveEwma },
+    { key: "absSigmaMove", type: "cat", label: L("absSigmaMove"), get: (r) => sigmaBucket(r.sigmaMove) },
+    { key: "percentile", type: "num", label: L("percentile"), get: (r) => r.percentile },
+    { key: "analogN", type: "num", label: L("analogN"), get: (r) => (r.analog ? r.analog.n : null) },
+    { key: "analog1", type: "num", label: L("analog1"), get: (r) => analogStat(r, 1, "median") },
+    { key: "analogC1", type: "num", label: L("analogC1"), get: (r) => analogStat(r, 1, "cont") },
+    { key: "analog5", type: "num", label: L("analog5"), get: (r) => analogStat(r, 5, "median") },
+    { key: "analogC5", type: "num", label: L("analogC5"), get: (r) => analogStat(r, 5, "cont") },
+    { key: "analog20", type: "num", label: L("analog20"), get: (r) => analogStat(r, 20, "median") },
+    { key: "analogC20", type: "num", label: L("analogC20"), get: (r) => analogStat(r, 20, "cont") },
   ];
 }
-const SIGMA_LIVE_FILTER_COLUMNS = sigmaLiveFilterColumns("Prev Close");
-const SIGMA_PERIOD_FILTER_COLUMNS = sigmaLiveFilterColumns("Window-start close");
+const SIGMA_LIVE_FILTER_DEFS = [...SIGMA_LIVE_COLUMNS, ...SIGMA_ANALOG_COLUMNS];
+const SIGMA_PERIOD_FILTER_DEFS = [...SIGMA_PERIOD_COLUMNS, ...SIGMA_ANALOG_COLUMNS];
 
-const SIGMA_EARNINGS_BASE_FILTER_COLUMNS: FilterColumn<EarningsRow>[] = [
-  { key: "earningsDate", type: "date", label: "Earnings Date", get: (r) => r.earningsDate },
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "name", type: "text", label: "Name", get: (r) => r.name },
-  { key: "closeOnDate", type: "num", label: "Close", get: (r) => r.closeOnDate },
-  { key: "priorClose", type: "num", label: "Prior Close", get: (r) => r.priorClose },
-  { key: "dollarChange", type: "num", label: "$ Change", get: (r) => r.dollarChange },
-  { key: "pctChange", type: "num", label: "% Change %", get: (r) => pct100(r.pctChange) },
-  { key: "sigmaAnnualized", type: "num", label: "HV (ann.) %", get: (r) => pct100(r.sigmaAnnualized) },
-  { key: "sigmaEwmaAnnualized", type: "num", label: "EWMA HV (ann.) %", get: (r) => pct100(r.sigmaEwmaAnnualized) },
-  { key: "sigmaMove", type: "num", label: "σ Move", get: (r) => r.sigmaMove },
-  { key: "sigmaMoveEwma", type: "num", label: "σ Move (EWMA)", get: (r) => r.sigmaMoveEwma },
-  { key: "absSigmaMove", type: "cat", label: "|σ|", get: (r) => sigmaBucket(r.sigmaMove) },
-  { key: "percentile", type: "num", label: "Pctile %", get: (r) => r.percentile },
-];
+function sigmaEarningsBaseFilterColumns(ctx: SigmaColCtx): FilterColumn<EarningsRow>[] {
+  const L = (key: string) => sigmaFilterLabel(SIGMA_EARNINGS_COLUMNS, key, ctx);
+  return [
+    { key: "earningsDate", type: "date", label: L("earningsDate"), get: (r) => r.earningsDate },
+    { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+    { key: "name", type: "text", label: L("name"), get: (r) => r.name },
+    { key: "closeOnDate", type: "num", label: L("closeOnDate"), get: (r) => r.closeOnDate },
+    { key: "priorClose", type: "num", label: L("priorClose"), get: (r) => r.priorClose },
+    { key: "dollarChange", type: "num", label: L("dollarChange"), get: (r) => r.dollarChange },
+    { key: "pctChange", type: "num", label: L("pctChange"), get: (r) => pct100(r.pctChange) },
+    { key: "sigmaAnnualized", type: "num", label: L("sigmaAnnualized"), get: (r) => pct100(r.sigmaAnnualized) },
+    { key: "sigmaEwmaAnnualized", type: "num", label: L("sigmaEwmaAnnualized"), get: (r) => pct100(r.sigmaEwmaAnnualized) },
+    { key: "sigmaMove", type: "num", label: L("sigmaMove"), get: (r) => r.sigmaMove },
+    { key: "sigmaMoveEwma", type: "num", label: L("sigmaMoveEwma"), get: (r) => r.sigmaMoveEwma },
+    { key: "absSigmaMove", type: "cat", label: L("absSigmaMove"), get: (r) => sigmaBucket(r.sigmaMove) },
+    { key: "percentile", type: "num", label: L("percentile"), get: (r) => r.percentile },
+  ];
+}
 
 // ---------------------------------------------------------------------------
 // Sub-components
@@ -575,69 +585,38 @@ function StatChip({ label, value, total, color }: StatChipProps) {
   );
 }
 
-interface SortableHeaderProps {
-  label: string;
-  k: string;
+/** One Sigma table header cell from the column catalog (lib/sigmaColumns): wrapping
+ *  plain-English label, instant hover definition (Hinted, hint id = the catalog's
+ *  hintId), sort on click of the whole cell, optional filter funnel. Replaces the
+ *  former byte-identical SortableHeaderLive / SortableHeaderEarnings twins. */
+function SigmaTh({ def, ctx, sort, onSort, filter }: {
+  def: SigmaColDef;
+  ctx: SigmaColCtx;
   sort: SortState;
-  onClick: (key: string) => void;
-  align?: "left" | "right";
+  onSort: (key: string) => void;
   /** Optional column-filter funnel (ColumnFilterButton) rendered beside the label. */
   filter?: React.ReactNode;
-  /** Native hover hint (control-hints catalog text via hintTitle). */
-  title?: string;
-  testId?: string;
-}
-
-function SortableHeaderLive({ label, k, sort, onClick, align = "left", filter, title, testId }: SortableHeaderProps) {
-  const isActive = sort.key === k;
+}) {
+  const sortable = def.sortable !== false;
+  const isActive = sortable && sort.key === def.key;
   return (
     <th
-      className={`px-3 py-2 font-bold cursor-pointer select-none hover:text-foreground transition-colors ${
-        align === "right" ? "text-right" : "text-left"
-      } ${isActive ? "text-foreground" : ""}`}
-      onClick={() => onClick(k)}
-      title={title}
-      data-testid={testId}
+      className={`px-3 py-2 font-bold align-bottom ${sortable ? "cursor-pointer select-none hover:text-foreground transition-colors" : ""} ${
+        def.align === "right" ? "text-right" : "text-left"
+      } ${isActive ? "text-foreground" : ""} ${def.tone === "index" ? "text-amber-300/80" : ""}`}
+      onClick={sortable ? () => onSort(def.key) : undefined}
+      data-testid={def.testId}
+      data-col={def.key}
     >
-      <span className="inline-flex items-center gap-1">
-        {label}
-        {isActive ? (
-          sort.dir === "asc" ? (
-            <ChevronUpIcon className="w-3 h-3" />
-          ) : (
-            <ChevronDownIcon className="w-3 h-3" />
-          )
+      <span className={`inline-flex items-end gap-1 ${def.align === "right" ? "justify-end" : ""}`}>
+        <Hinted id={def.hintId} hint={helpOf(def, ctx)} span>
+          <span className="inline-block whitespace-normal leading-tight min-w-[3.5rem] max-w-[8rem]">{headerOf(def, ctx)}</span>
+        </Hinted>
+        {sortable && (isActive ? (
+          sort.dir === "asc" ? <ChevronUpIcon className="w-3 h-3 shrink-0" /> : <ChevronDownIcon className="w-3 h-3 shrink-0" />
         ) : (
-          <ArrowUpDown className="w-3 h-3 opacity-30" />
-        )}
-        {filter}
-      </span>
-    </th>
-  );
-}
-
-function SortableHeaderEarnings({ label, k, sort, onClick, align = "left", filter, title, testId }: SortableHeaderProps) {
-  const isActive = sort.key === k;
-  return (
-    <th
-      className={`px-3 py-2 font-bold cursor-pointer select-none hover:text-foreground transition-colors ${
-        align === "right" ? "text-right" : "text-left"
-      } ${isActive ? "text-foreground" : ""}`}
-      onClick={() => onClick(k)}
-      title={title}
-      data-testid={testId}
-    >
-      <span className="inline-flex items-center gap-1">
-        {label}
-        {isActive ? (
-          sort.dir === "asc" ? (
-            <ChevronUpIcon className="w-3 h-3" />
-          ) : (
-            <ChevronDownIcon className="w-3 h-3" />
-          )
-        ) : (
-          <ArrowUpDown className="w-3 h-3 opacity-30" />
-        )}
+          <ArrowUpDown className="w-3 h-3 opacity-30 shrink-0" />
+        ))}
         {filter}
       </span>
     </th>
@@ -1980,22 +1959,30 @@ export default function SigmaFamily({ onOpenStudy }: {
   // ---------------------------------------------------------------------------
   const spyEarnByDate = React.useMemo(() => indexEarningsData.find((r) => r.ticker === "SPY")?.byDate, [indexEarningsData]);
   const vnqEarnByDate = React.useMemo(() => indexEarningsData.find((r) => r.ticker === "VNQ")?.byDate, [indexEarningsData]);
+  // Header / filter-label context for lib/sigmaColumns. Lookback and window count BARS of
+  // the chosen frequency; Earnings forces daily bars.
+  const colCtx = React.useMemo<SigmaColCtx>(() => ({ lookback: lookbackDays, freq, window: Math.max(1, Math.floor(periodWindow)) }), [lookbackDays, freq, periodWindow]);
+  const earnColCtx = React.useMemo<SigmaColCtx>(() => ({ ...colCtx, freq: "daily" }), [colCtx]);
   const earningsFilterColumns = React.useMemo<FilterColumn<EarningsRow>[]>(() => {
-    if (!showIndices) return SIGMA_EARNINGS_BASE_FILTER_COLUMNS;
+    const base = sigmaEarningsBaseFilterColumns(earnColCtx);
+    if (!showIndices) return base;
     const spyOf = (r: EarningsRow) => spyEarnByDate?.get(r.reactionDate) ?? null;
+    const L = (key: string) => sigmaFilterLabel(SIGMA_EARNINGS_INDEX_COLUMNS, key, earnColCtx);
     return [
-      ...SIGMA_EARNINGS_BASE_FILTER_COLUMNS,
-      { key: "spySigma", type: "num", label: "SPY σ", get: spyOf },
-      { key: "vnqSigma", type: "num", label: "VNQ σ", get: (r) => vnqEarnByDate?.get(r.reactionDate) ?? null },
+      ...base,
+      { key: "spySigma", type: "num", label: L("spySigma"), get: spyOf },
+      { key: "vnqSigma", type: "num", label: L("vnqSigma"), get: (r) => vnqEarnByDate?.get(r.reactionDate) ?? null },
       {
-        key: "deltaSigmaVsSpy", type: "num", label: "Δσ vs SPY",
+        key: "deltaSigmaVsSpy", type: "num", label: L("deltaSigmaVsSpy"),
         get: (r) => { const s = spyOf(r); return r.sigmaMove != null && s != null ? r.sigmaMove - s : null; },
       },
     ];
-  }, [showIndices, spyEarnByDate, vnqEarnByDate]);
+  }, [showIndices, spyEarnByDate, vnqEarnByDate, earnColCtx]);
+  const liveFilterColumns = React.useMemo(() => sigmaLiveFilterColumns(SIGMA_LIVE_FILTER_DEFS, colCtx), [colCtx]);
+  const periodFilterColumns = React.useMemo(() => sigmaLiveFilterColumns(SIGMA_PERIOD_FILTER_DEFS, colCtx), [colCtx]);
   const earningsCf = useColumnFilters<EarningsRow>(earningsFilterColumns, { persistKey: "sigma-earnings" });
-  const liveCf = useColumnFilters<SigmaFilterRow>(SIGMA_LIVE_FILTER_COLUMNS, { persistKey: "sigma-live" });
-  const periodCf = useColumnFilters<SigmaFilterRow>(SIGMA_PERIOD_FILTER_COLUMNS, { persistKey: "sigma-period" });
+  const liveCf = useColumnFilters<SigmaFilterRow>(liveFilterColumns, { persistKey: "sigma-live" });
+  const periodCf = useColumnFilters<SigmaFilterRow>(periodFilterColumns, { persistKey: "sigma-period" });
 
   // ── Workspace save/restore: every setting, incl. the ones mirrored into the
   // sigma-*-v1 localStorage keys (restored through their setters, so those
@@ -3117,26 +3104,12 @@ export default function SigmaFamily({ onOpenStudy }: {
             <table className="w-full text-[11px] font-mono" data-testid="sigma-earnings-table">
               <thead className="sticky top-0 z-10 bg-card border-b border-border">
                 <tr className="text-muted-foreground">
-                  <SortableHeaderEarnings label="Earnings Date" k="earningsDate" sort={earningsSort} onClick={toggleEarningsSort} align="left" filter={ef("earningsDate")} title={hintTitle("sigma-earnings-head-date")} testId="sigma-earnings-head-date" />
-                  <SortableHeaderEarnings label="Ticker" k="ticker" sort={earningsSort} onClick={toggleEarningsSort} align="left" filter={ef("ticker")} title={hintTitle("sigma-earnings-head-ticker")} testId="sigma-earnings-head-ticker" />
-                  <th className="text-left px-3 py-2 font-bold" title={hintTitle("sigma-earnings-head-name")} data-testid="sigma-earnings-head-name"><span className="inline-flex items-center gap-1">Name{ef("name")}</span></th>
-                  <SortableHeaderEarnings label="Close" k="closeOnDate" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("closeOnDate")} title={hintTitle("sigma-earnings-head-close")} testId="sigma-earnings-head-close" />
-                  <th className="text-right px-3 py-2 font-bold" title={hintTitle("sigma-earnings-head-prior")} data-testid="sigma-earnings-head-prior"><span className="inline-flex items-center gap-1">Prior Close{ef("priorClose")}</span></th>
-                  <SortableHeaderEarnings label="$ Change" k="dollarChange" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("dollarChange")} title={hintTitle("sigma-earnings-head-dollar")} testId="sigma-earnings-head-dollar" />
-                  <SortableHeaderEarnings label="% Change" k="pctChange" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("pctChange")} title={hintTitle("sigma-earnings-head-pct")} testId="sigma-earnings-head-pct" />
-                  <SortableHeaderEarnings label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaAnnualized")} title={hintTitle("sigma-earnings-head-hv")} testId="sigma-earnings-head-hv" />
-                  <SortableHeaderEarnings label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaEwmaAnnualized")} title={hintTitle("sigma-earnings-head-ewma-hv")} testId="sigma-earnings-head-ewma-hv" />
-                  <SortableHeaderEarnings label="σ Move" k="sigmaMove" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaMove")} title={hintTitle("sigma-earnings-head-sigma")} testId="sigma-earnings-head-sigma" />
-                  <SortableHeaderEarnings label="σ Move (EWMA)" k="sigmaMoveEwma" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("sigmaMoveEwma")} title={hintTitle("sigma-earnings-head-sigma-ewma")} testId="sigma-earnings-head-sigma-ewma" />
-                  <SortableHeaderEarnings label="|σ|" k="absSigmaMove" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("absSigmaMove")} title={hintTitle("sigma-earnings-head-abs")} testId="sigma-earnings-head-abs" />
-                  <SortableHeaderEarnings label="Pctile" k="percentile" sort={earningsSort} onClick={toggleEarningsSort} align="right" filter={ef("percentile")} title={hintTitle("sigma-earnings-head-pctile")} testId="sigma-earnings-head-pctile" />
-                  {showIndices && (
-                    <>
-                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title={hintTitle("sigma-earnings-head-spy")} data-testid="sigma-earnings-head-spy"><span className="inline-flex items-center gap-1">SPY σ{ef("spySigma")}</span></th>
-                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title={hintTitle("sigma-earnings-head-vnq")} data-testid="sigma-earnings-head-vnq"><span className="inline-flex items-center gap-1">VNQ σ{ef("vnqSigma")}</span></th>
-                      <th className="text-right px-3 py-2 font-bold text-amber-300/80" title={hintTitle("sigma-earnings-head-delta-spy")} data-testid="sigma-earnings-head-delta-spy"><span className="inline-flex items-center gap-1">Δσ vs SPY{ef("deltaSigmaVsSpy")}</span></th>
-                    </>
-                  )}
+                  {SIGMA_EARNINGS_COLUMNS.map((d) => (
+                    <SigmaTh key={d.key} def={d} ctx={earnColCtx} sort={earningsSort} onSort={toggleEarningsSort} filter={ef(d.key)} />
+                  ))}
+                  {showIndices && SIGMA_EARNINGS_INDEX_COLUMNS.map((d) => (
+                    <SigmaTh key={d.key} def={d} ctx={earnColCtx} sort={earningsSort} onSort={toggleEarningsSort} filter={ef(d.key)} />
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -3270,27 +3243,20 @@ export default function SigmaFamily({ onOpenStudy }: {
             <ColumnFilterBar cf={liveCf} shown={filtered.length} total={liveBaseRows.length} className="px-3 py-1" />
             <table className="w-full text-[11px] font-mono" data-testid="sigma-live-table">
               <thead className="sticky top-0 z-10 bg-card border-b border-border">
+                {analogDailyOk && (
+                  <tr className="text-muted-foreground" data-testid="sigma-live-section-row">
+                    <th colSpan={SIGMA_LIVE_COLUMNS.length} />
+                    <th colSpan={SIGMA_ANALOG_COLUMNS.filter((d) => !d.filterOnly).length} className="px-3 pt-1.5 text-center font-semibold border-b border-border/60" data-testid="sigma-analog-section">{SIGMA_ANALOG_SECTION}</th>
+                    {onOpenStudy && <th />}
+                  </tr>
+                )}
                 <tr className="text-muted-foreground">
-                  <SortableHeaderLive label="Ticker" k="ticker" sort={liveSort} onClick={toggleLiveSort} align="left" filter={lf("ticker")} title={hintTitle("sigma-live-head-ticker")} testId="sigma-live-head-ticker" />
-                  <th className="text-left px-3 py-2 font-bold" title={hintTitle("sigma-live-head-name")} data-testid="sigma-live-head-name"><span className="inline-flex items-center gap-1">Name{lf("name")}</span></th>
-                  <SortableHeaderLive label="Last" k="last" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("last")} title={hintTitle("sigma-live-head-last")} testId="sigma-live-head-last" />
-                  <th className="text-right px-3 py-2 font-bold" title={hintTitle("sigma-live-head-prev")} data-testid="sigma-live-head-prev"><span className="inline-flex items-center gap-1">Prev Close{lf("previousClose")}</span></th>
-                  <SortableHeaderLive label="$ Change" k="dollarChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("dollarChange")} title={hintTitle("sigma-live-head-dollar")} testId="sigma-live-head-dollar" />
-                  <SortableHeaderLive label="% Change" k="pctChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("pctChange")} title={hintTitle("sigma-live-head-pct")} testId="sigma-live-head-pct" />
-                  <SortableHeaderLive label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaAnnualized")} title={hintTitle("sigma-live-head-hv")} testId="sigma-live-head-hv" />
-                  <SortableHeaderLive label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaEwmaAnnualized")} title={hintTitle("sigma-live-head-ewma-hv")} testId="sigma-live-head-ewma-hv" />
-                  <SortableHeaderLive label="σ Move" k="sigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaMove")} title={hintTitle("sigma-live-head-sigma")} testId="sigma-live-head-sigma" />
-                  <SortableHeaderLive label="σ Move (EWMA)" k="sigmaMoveEwma" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("sigmaMoveEwma")} title={hintTitle("sigma-live-head-sigma-ewma")} testId="sigma-live-head-sigma-ewma" />
-                  <SortableHeaderLive label="|σ|" k="absSigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("absSigmaMove")} title={hintTitle("sigma-live-head-abs")} testId="sigma-live-head-abs" />
-                  <SortableHeaderLive label="Pctile" k="percentile" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("percentile")} title={hintTitle("sigma-live-head-pctile")} testId="sigma-live-head-pctile" />
-                  {analogDailyOk && (
-                    <>
-                      <SortableHeaderLive label="N" k="analogN" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analogN")} title={hintTitle("sigma-analog-n")} testId="sigma-analog-head-n" />
-                      <SortableHeaderLive label="Next day" k="analog1" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analog1")} title={hintTitle("sigma-analog-1")} testId="sigma-analog-head-1" />
-                      <SortableHeaderLive label="+5d" k="analog5" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analog5")} title={hintTitle("sigma-analog-5")} testId="sigma-analog-head-5" />
-                      <SortableHeaderLive label="+20d" k="analog20" sort={liveSort} onClick={toggleLiveSort} align="right" filter={lf("analog20")} title={hintTitle("sigma-analog-20")} testId="sigma-analog-head-20" />
-                    </>
-                  )}
+                  {SIGMA_LIVE_COLUMNS.map((d) => (
+                    <SigmaTh key={d.key} def={d} ctx={colCtx} sort={liveSort} onSort={toggleLiveSort} filter={lf(d.key)} />
+                  ))}
+                  {analogDailyOk && SIGMA_ANALOG_COLUMNS.filter((d) => !d.filterOnly).map((d) => (
+                    <SigmaTh key={d.key} def={d} ctx={colCtx} sort={liveSort} onSort={toggleLiveSort} filter={lf(d.key)} />
+                  ))}
                   {onOpenStudy && <th className="px-1 py-1.5 w-8" title={hintTitle("sigma-live-head-study")} data-testid="sigma-live-head-study" />}
                 </tr>
               </thead>
@@ -3538,18 +3504,9 @@ export default function SigmaFamily({ onOpenStudy }: {
             <table className="w-full text-[11px] font-mono" data-testid="sigma-period-table">
               <thead className="sticky top-0 z-10 bg-card border-b border-border">
                 <tr className="text-muted-foreground">
-                  <SortableHeaderLive label="Ticker" k="ticker" sort={liveSort} onClick={toggleLiveSort} align="left" filter={pf("ticker")} title={hintTitle("sigma-period-head-ticker")} testId="sigma-period-head-ticker" />
-                  <th className="text-left px-3 py-2 font-bold" title={hintTitle("sigma-period-head-name")} data-testid="sigma-period-head-name"><span className="inline-flex items-center gap-1">Name{pf("name")}</span></th>
-                  <SortableHeaderLive label="Last" k="last" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("last")} title={hintTitle("sigma-period-head-last")} testId="sigma-period-head-last" />
-                  <th className="text-right px-3 py-2 font-bold" title={hintTitle("sigma-period-head-ago")} data-testid="sigma-period-head-ago"><span className="inline-flex items-center gap-1">{periodWindow}d ago{pf("previousClose")}</span></th>
-                  <SortableHeaderLive label="Δ $" k="dollarChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("dollarChange")} title={hintTitle("sigma-period-head-dollar")} testId="sigma-period-head-dollar" />
-                  <SortableHeaderLive label="Δ %" k="pctChange" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("pctChange")} title={hintTitle("sigma-period-head-pct")} testId="sigma-period-head-pct" />
-                  <SortableHeaderLive label={`${lookbackDays}d HV (ann.)`} k="sigmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaAnnualized")} title={hintTitle("sigma-period-head-hv")} testId="sigma-period-head-hv" />
-                  <SortableHeaderLive label="EWMA HV (ann.)" k="sigmaEwmaAnnualized" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaEwmaAnnualized")} title={hintTitle("sigma-period-head-ewma-hv")} testId="sigma-period-head-ewma-hv" />
-                  <SortableHeaderLive label="σ Move" k="sigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaMove")} title={hintTitle("sigma-period-head-sigma")} testId="sigma-period-head-sigma" />
-                  <SortableHeaderLive label="σ Move (EWMA)" k="sigmaMoveEwma" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("sigmaMoveEwma")} title={hintTitle("sigma-period-head-sigma-ewma")} testId="sigma-period-head-sigma-ewma" />
-                  <SortableHeaderLive label="|σ|" k="absSigmaMove" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("absSigmaMove")} title={hintTitle("sigma-period-head-abs")} testId="sigma-period-head-abs" />
-                  <SortableHeaderLive label="Pctile" k="percentile" sort={liveSort} onClick={toggleLiveSort} align="right" filter={pf("percentile")} title={hintTitle("sigma-period-head-pctile")} testId="sigma-period-head-pctile" />
+                  {SIGMA_PERIOD_COLUMNS.map((d) => (
+                    <SigmaTh key={d.key} def={d} ctx={colCtx} sort={liveSort} onSort={toggleLiveSort} filter={pf(d.key)} />
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -3590,7 +3547,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                         {formatSigma(row.sigmaMoveEwma)}
                       </td>
                       <td className={`px-3 py-1.5 text-right text-[10px] uppercase tracking-wider ${lbl.color}`}>{lbl.label}</td>
-                      <td className={`px-3 py-1.5 text-right ${percentileColor(row.percentile)}`} title={row.percentile != null ? `Rank of ${periodWindow}-day log return in trailing ${row.percentileN} obs (${lookbackDays}d window)` : undefined}>
+                      <td className={`px-3 py-1.5 text-right ${percentileColor(row.percentile)}`} title={row.percentile != null ? `Rank of ${periodWindow}-${barUnit} log return in trailing ${row.percentileN} obs (${lookbackDays}-${barUnit} window)` : undefined}>
                         {formatPercentile(row.percentile)}
                       </td>
                     </tr>

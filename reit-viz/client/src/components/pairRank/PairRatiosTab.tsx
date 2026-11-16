@@ -28,6 +28,9 @@ import { useUniverseSignature } from "@/lib/universeSignature";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
+import { PS, PSH } from "@/lib/columns/pairStats";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -42,17 +45,21 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-// Per-column filters for the main table — keys match the header sort keys;
-// 30d/90d Chg are already stored in percent units.
-const RATIO_FILTER_COLUMNS: FilterColumn<RatioPair>[] = [
-  { key: "pair", type: "text", label: "Pair", get: (p) => pairLabel(p) },
-  { key: "ratio", type: "num", label: "Ratio", get: (p) => p.currentRatio },
-  { key: "zscore", type: "num", label: "Z (log)", get: (p) => p.zScore },
-  { key: "mean", type: "num", label: "Mean", get: (p) => p.mean },
-  { key: "std", type: "num", label: "Std", get: (p) => p.std },
-  { key: "chg30", type: "num", label: "30d Chg", get: (p) => p.pctChange30d },
-  { key: "chg90", type: "num", label: "90d Chg", get: (p) => p.pctChange90d },
-];
+// Main-table columns: header, hover and filter label in one place (pair-stat
+// wording from lib/columns/pairStats). Keys match the header sort keys; 30d/90d
+// Chg are already stored in percent units. The CSV keeps its own headers.
+interface RatioColCtx { lb: string; lbLong: string; local: boolean }
+function ratioColumns(ctx: RatioColCtx): Array<FilterColumn<RatioPair> & { hint: Hint }> {
+  return [
+    { key: "pair", type: "text", label: "Pair (A/B)", hint: { does: "Leg A / leg B. Click a row to open the ratio on Charts; the expand button opens the detail charts." }, get: (p) => pairLabel(p) },
+    { key: "ratio", type: "num", label: ctx.local ? `${PS.ratioNow} (local ccy)` : PS.ratioNow, hint: ctx.local ? { ...PSH.ratioNow(), note: "Some legs are Yahoo prices in their own currency, so the ratio is in local units." } : PSH.ratioNow(), get: (p) => p.currentRatio },
+    { key: "zscore", type: "num", label: PS.z("logRatio", ctx.lb), hint: { ...PSH.z("logRatio", ctx.lbLong), note: "The Avg ratio / Ratio std dev columns are the plain ratio's, so they won't reproduce this z exactly." }, get: (p) => p.zScore },
+    { key: "mean", type: "num", label: PS.avgRatio(ctx.lb), hint: PSH.avgRatio(ctx.lbLong), get: (p) => p.mean },
+    { key: "std", type: "num", label: PS.ratioSd(ctx.lb), hint: PSH.ratioSd(ctx.lbLong), get: (p) => p.std },
+    { key: "chg30", type: "num", label: "Ratio chg %, 30 trading days", hint: { does: "% change of the ratio A ÷ B over the last 30 bars (trading days, not calendar days)." }, get: (p) => p.pctChange30d },
+    { key: "chg90", type: "num", label: "Ratio chg %, 90 trading days", hint: { does: "% change of the ratio A ÷ B over the last 90 bars (trading days, not calendar days).", note: "Needs more than 90 bars inside the lookback; shows 0 when the lookback is shorter." }, get: (p) => p.pctChange90d },
+  ];
+}
 
 interface RatioPair {
   /** Leg keys: a ticker or "BASKET:<id>" (what data lookups / hand-offs use). */
@@ -246,7 +253,14 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
   const [zThreshold, setZThreshold] = useState(2);
   const [sortBy, setSortBy] = useState("zscore");
   const headerSort = useTableSort<RatioPair>("", "desc", "desc", "pairratios"); // click-to-sort headers; "" = defer to sortBy dropdown
-  const cf = useColumnFilters(RATIO_FILTER_COLUMNS, { persistKey: "pair-ratios" });
+  const lbLabel = LOOKBACK_OPTIONS.find((o) => o.value === lookback)?.label ?? lookback;
+  const ratioCols = useMemo(() => ratioColumns({
+    lb: lookback === "all" ? "all history" : lbLabel,
+    lbLong: lookback === "all" ? "the full history" : `the last ${lbLabel === "1Y" ? "year" : lbLabel === "2Y" ? "2 years" : lbLabel.replace(/d$/, " trading days")}`,
+    local: priceOnly > 0,
+  }), [lookback, lbLabel, priceOnly]);
+  const rc = useMemo(() => Object.fromEntries(ratioCols.map((c) => [c.key, c])), [ratioCols]);
+  const cf = useColumnFilters(ratioCols, { persistKey: "pair-ratios" });
   const [showZScore, setShowZScore] = useState(true);
   const [selectedPair, setSelectedPair] = useState<RatioPair | null>(null);
   const [filterMode, setFilterMode] = useState("all");
@@ -746,13 +760,14 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
     return { fullRatio: ratioSeries, fullZ: zScoreSeries };
   }, [selectedPair, workbookData, globalDates, metric, lookback]);
 
+  // Legacy min/max filters: same wording as the table headers.
   const valueFilterDefs = [
-    { label: "Z-Score", vf: vfZScore, set: setVfZScore },
-    { label: "Ratio", vf: vfRatio, set: setVfRatio },
-    { label: "30d Chg%", vf: vfChg30, set: setVfChg30 },
-    { label: "90d Chg%", vf: vfChg90, set: setVfChg90 },
-    { label: "Mean", vf: vfMean, set: setVfMean },
-    { label: "Std", vf: vfStd, set: setVfStd },
+    { label: rc.zscore.label, vf: vfZScore, set: setVfZScore },
+    { label: rc.ratio.label, vf: vfRatio, set: setVfRatio },
+    { label: rc.chg30.label, vf: vfChg30, set: setVfChg30 },
+    { label: rc.chg90.label, vf: vfChg90, set: setVfChg90 },
+    { label: rc.mean.label, vf: vfMean, set: setVfMean },
+    { label: rc.std.label, vf: vfStd, set: setVfStd },
   ];
 
   // ---- Detail view ----
@@ -793,7 +808,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
               </div>
               <div className="border border-border/30 rounded px-2 py-1 text-[10px]">
                 <span className="text-muted-foreground">
-                  Z ({LOOKBACK_OPTIONS.find((o) => o.value === lookback)?.label}):{" "}
+                  {rc.zscore.label}:{" "}
                 </span>
                 <span
                   className="font-mono font-bold"
@@ -1148,14 +1163,14 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
               <table className="w-full table-fixed text-[11px] font-mono">
                 <thead className="sticky top-0 z-10 bg-card border-b border-border">
                   <tr>
-                    <th className={`text-left px-3 py-2 font-semibold text-muted-foreground ${legKeys.length ? "w-[260px]" : "w-[140px]"}`}><SortHeader label="Pair (A/B)" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[90px]"><SortHeader label={priceOnly > 0 ? "Ratio (local)" : "Ratio"} columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[70px]" title="Z of ln(ratio) over the lookback: (ln ratio − mean of ln ratio) ÷ σ of ln ratio. Mean / Std columns are the plain ratio's, so they won't reproduce this Z exactly."><SortHeader label="Z (log)" columnKey="zscore" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="zscore" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]" title="Mean of the ratio (A ÷ B) over the lookback"><SortHeader label="Mean" columnKey="mean" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="mean" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]" title="Standard deviation of the ratio (A ÷ B) over the lookback"><SortHeader label="Std" columnKey="std" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="std" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="30d Chg" columnKey="chg30" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg30" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="90d Chg" columnKey="chg90" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg90" rows={searchFilteredPairs} />} /></th>
-                    <th className="px-2 py-2 font-semibold text-muted-foreground w-[180px] min-w-[180px] max-w-[180px]">Ratio Z-Score Chart</th>
+                    <th className={`text-left px-3 py-2 font-semibold text-muted-foreground ${legKeys.length ? "w-[260px]" : "w-[140px]"}`}><SortHeader label={rc.pair.label} hint={rc.pair.hint} columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground align-bottom w-[90px]"><SortHeader label={rc.ratio.label} hint={rc.ratio.hint} columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground align-bottom w-[90px]"><SortHeader label={rc.zscore.label} hint={rc.zscore.hint} columnKey="zscore" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="zscore" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground align-bottom w-[80px]"><SortHeader label={rc.mean.label} hint={rc.mean.hint} columnKey="mean" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="mean" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground align-bottom w-[80px]"><SortHeader label={rc.std.label} hint={rc.std.hint} columnKey="std" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="std" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground align-bottom w-[85px]"><SortHeader label={rc.chg30.label} hint={rc.chg30.hint} columnKey="chg30" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg30" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground align-bottom w-[85px]"><SortHeader label={rc.chg90.label} hint={rc.chg90.hint} columnKey="chg90" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg90" rows={searchFilteredPairs} />} /></th>
+                    <th className="px-2 py-2 font-semibold text-muted-foreground align-bottom w-[180px] min-w-[180px] max-w-[180px]"><ColHead col="zchart" label="z history" hint={{ does: `Sparkline of the rolling log-ratio z over ${lookback === "all" ? "the full history" : lbLabel}.`, read: "Same z as the z column; the last point is today's value." }} /></th>
                   </tr>
                 </thead>
                 <tbody>

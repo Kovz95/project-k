@@ -32,7 +32,7 @@ export function ColHead({ label, hint, col, hintId, align = "left", sort, active
   const isActive = sort ? sort.sortKey === col : !!active;
   const sortDir = sort ? sort.sortDir : dir ?? "desc";
   const click = sort ? () => sort.onSort(col) : onSort;
-  const text = <span className={cn("inline-block", wrap ? "whitespace-normal min-w-[3.5rem] max-w-[8rem]" : "whitespace-nowrap")}>{label}</span>;
+  const text = <span className={cn("inline-block", wrap ? "whitespace-normal min-w-[4.5rem] max-w-[8rem]" : "whitespace-nowrap")}>{label}</span>;
   const labelled = hint ? <Hinted id={hintId ?? `col-${col}`} hint={hint} span>{text}</Hinted> : text;
   const body = click ? (
     <button type="button" onClick={click}

@@ -29,6 +29,8 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceL
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { ColHead } from "@/components/ColHead";
+import { fsHead, type FsCtx } from "@/lib/forwardStatsColumns";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { PagePresets } from "@/components/PagePresets";
@@ -49,6 +51,9 @@ import {
   type SurpriseBasis, type SurpriseConfig,
   type LoadedPrints, type PrintEvent, type MatchFilter, type RunUpBars, type Verdict,
 } from "@/lib/earningsReaction";
+
+// Playbook stats table headers (lib/forwardStatsColumns): rows are horizons in trading days.
+const EARN_FS_CTX: FsCtx = { counted: "matched prints with this horizon available", from: "the reaction close" };
 
 type View = "playbook" | "screen";
 type Pool = "off" | "subsector" | "sector" | "scope";
@@ -650,8 +655,15 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                 <CardContent className="pt-0 overflow-auto">
                   <table className="w-full text-xs border-collapse" data-testid="earnings-stats-table">
                     <thead><tr className="text-left text-muted-foreground border-b border-border">
-                      <th className="py-1 pr-3">Horizon</th><th className="py-1 pr-3">N</th><th className="py-1 pr-3">Mean</th><th className="py-1 pr-3">Median</th><th className="py-1 pr-3">P(up)</th><th className="py-1 pr-3">p25 / p75</th>
-                      <th className="py-1 pr-3 text-muted-foreground">All prints median</th><th className="py-1 pr-3 text-muted-foreground">All days median</th><th className="py-1 pr-3">Edge vs prints</th>
+                      <th className="py-1 pr-3 align-bottom"><ColHead {...fsHead("horizon", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom"><ColHead {...fsHead("prints", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom"><ColHead {...fsHead("mean", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom"><ColHead {...fsHead("median", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom"><ColHead {...fsHead("pUp", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom"><ColHead {...fsHead("p25p75", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom text-muted-foreground"><ColHead {...fsHead("allPrintsMedian", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom text-muted-foreground"><ColHead {...fsHead("anyDayMedian", EARN_FS_CTX)} /></th>
+                      <th className="py-1 pr-3 align-bottom"><ColHead {...fsHead("vsAllPrints", EARN_FS_CTX)} /></th>
                     </tr></thead>
                     <tbody>
                       {analysis.summary.stats.map((s) => {
@@ -670,7 +682,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                       })}
                     </tbody>
                   </table>
-                  <div className="mt-1 text-[10px] text-muted-foreground">Returns are close-to-close from the reaction bar (BMO: the report day; AMC: the next bar; * = timing inferred). Edge = matched median − all-prints median.</div>
+                  <div className="mt-1 text-[10px] text-muted-foreground">Returns are close-to-close from the reaction bar (BMO: the report day; AMC: the next bar; * = timing inferred). vs all prints = matched median − all-prints median. % up counts positive returns whatever the reaction's direction.</div>
                 </CardContent>
               </Card>
 

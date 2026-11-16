@@ -5,6 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import { ValidateTable, type ValTestRow } from "@/components/ValidateTable";
+import { GH } from "@/lib/columns/glossary";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { usePersistedState } from "@/lib/persistedState";
 import { PM_COLUMNS, buildPairMatrix, type PMColKey, type PMColumn, type PMRow } from "@/lib/pairMatrix";
@@ -17,6 +20,8 @@ import { pairKey, legsOf } from "@/lib/pairMatrix";
 type Peers = "subindustry" | "any";
 type SortKey = PMColKey | "consensus" | "split" | "pair";
 type St = { status: "running" | "done" | "error"; done: number; total: number; error?: string };
+/** Plain-English column headers (display only — PM_COLUMNS.short stays as is). */
+const PM_HEAD: Record<PMColKey, string> = { book: "Pair Book", disloc: "Dislocation fade", seasonal: "Seasonal pair", earnings: "Relative earnings" };
 const f1 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(0));
 /** Diverging: leg A side blue, leg B side amber, intensity = distance from 50. */
 const tint = (pos: number) => `hsla(${pos >= 50 ? 205 : 35}, 75%, 45%, ${Math.min(0.75, (Math.abs(pos - 50) / 50) * 0.75 + 0.05)})`;
@@ -80,8 +85,8 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
     return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
   }, [rows, minHave, onlyConflict, sort]);
   const th = (k: SortKey, label: string, title: string, sub?: React.ReactNode) => (
-    <th key={k} className="px-1.5 text-right whitespace-nowrap cursor-pointer select-none hover:text-foreground" title={title} onClick={() => setSort((s) => ({ k, dir: s.k === k ? (-s.dir as 1 | -1) : k === "pair" ? 1 : -1 }))} data-testid={`rmxp-sort-${k}`}>
-      <div>{label}{sort.k === k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</div>{sub}
+    <th key={k} className="px-1.5 text-right align-bottom font-normal whitespace-normal cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k, dir: s.k === k ? (-s.dir as 1 | -1) : k === "pair" ? 1 : -1 }))} data-testid={`rmxp-sort-${k}`} data-col={k}>
+      <div><ColHead col={k} align="right" hintId={`rmxp-col-${k}`} hint={title} label={<>{label}{sort.k === k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</>} /></div>{sub}
     </th>
   );
   const csv = () => {
@@ -148,12 +153,12 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
           <table className="text-[11px] font-mono w-full" data-testid="rmxp-table">
             <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-10"><tr>
               <th className="px-1.5 text-left cursor-pointer" onClick={() => setSort((s) => ({ k: "pair", dir: s.k === "pair" ? (-s.dir as 1 | -1) : 1 }))} data-testid="rmxp-sort-pair">Pair</th>
-              {th("consensus", "Consensus", "The leg the average call favours, and how strongly (0–100)")}
-              {th("split", "Split", "Max − min call position: high = the rankings point at different legs")}
+              {th("consensus", "Consensus long (strength 0–100)", "The leg the average call favours, and how strongly (0–100). The small number = rankings calling.")}
+              {th("split", "Disagreement", "Max − min call position: high = the rankings point at different legs. (Not the same as Split on the Stocks tab.)")}
               {PM_COLUMNS.map((c) => {
                 const col = cols[c.k];
-                return th(c.k, c.short, `${c.label}: ${c.reads}.\nValidate: ${col?.t == null ? col?.tNote ?? "—" : `t ${col.t.toFixed(2)} (${col.tNote})`}`,
-                  <div className={`text-[9px] font-normal ${col?.t != null && Math.abs(col.t) >= 2 ? "text-foreground font-semibold" : "opacity-60"}`} data-testid={`rmxp-t-${c.k}`}>{col ? (col.t == null ? "t —" : `t ${col.t.toFixed(2)}`) : ""}</div>);
+                return th(c.k, PM_HEAD[c.k], `${c.label}: ${c.reads}.\nBacktest t (small line below): ${col?.t == null ? col?.tNote ?? "—" : `t ${col.t.toFixed(2)} (${col.tNote})`} — that ranking's own walk-forward Validate t.`,
+                  <div className={`text-[9px] font-normal ${col?.t != null && Math.abs(col.t) >= 2 ? "text-foreground font-semibold" : "opacity-60"}`} data-testid={`rmxp-t-${c.k}`}>{col ? (col.t == null ? "Backtest t —" : `Backtest t ${col.t.toFixed(2)}`) : ""}</div>);
               })}
               <th />
             </tr></thead>
@@ -208,17 +213,10 @@ function PairValidateBlock({ cols, extra, px, minHave, busy, err, onRun, onCance
     c.t >= 2 ? `Trading the consensus paid: long the favoured leg ${pct(c.mean)} per ${H} days (t ${f2(c.t)}).${best && Math.abs(best.trade.t!) > c.t ? ` But ${short(best.k)} alone did better (t ${best.trade.t!.toFixed(2)}).` : ""}`
     : c.t <= -2 ? `The consensus was WRONG: long the favoured leg ${pct(c.mean)} per ${H} days (t ${f2(c.t)}) — fading it would have paid.`
     : `Trading the consensus didn't reach significance: ${pct(c.mean)} per ${H} days (t ${f2(c.t)}).${best && Math.abs(best.trade.t!) > Math.abs(c.t) ? ` ${short(best.k)} alone: ${pct(best.trade.mean)} (t ${best.trade.t!.toFixed(2)}).` : best && c.t > Math.abs(best.trade.t!) ? ` It did beat every single ranking (best: ${short(best.k)} t ${best.trade.t!.toFixed(2)}) — a lead to watch, not a proven edge.` : " Combining the pair rankings didn't create an edge."}${(val!.ic.t ?? 0) >= 2 ? ` The consensus position's IC reached t ${val!.ic.t!.toFixed(2)} — one of nine tests here, so treat it as a lead too.` : ""}`;
-  const row = (label: string, s: { mean: number | null; t: number | null; hit: number | null; months: number; perMonth: number }, kind: "ic" | "ret", what: string, id: string, bold = false) => (
-    <tr key={id} className={`border-t border-border/40 ${bold ? "font-semibold" : ""}`} data-testid={`rmxp-val-${id}`}>
-      <td className="pr-3 py-0.5">{label}</td>
-      <td className="pr-2 text-right font-mono">{kind === "ic" ? f2(s.mean, 3) : pct(s.mean)}</td>
-      <td className={`pr-2 text-right font-mono ${Math.abs(s.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(s.t)}</td>
-      <td className="pr-2 text-right font-mono">{s.hit == null ? "—" : `${s.hit.toFixed(0)}%`}</td>
-      <td className="pr-2 text-right font-mono">{s.perMonth.toFixed(0)}</td>
-      <td className="pr-2 text-right font-mono">{s.months}</td>
-      <td className="text-[10px] text-muted-foreground">{what}</td>
-    </tr>
-  );
+  const row = (label: string, s: { mean: number | null; t: number | null; hit: number | null; months: number; perMonth: number }, kind: "ic" | "ret", what: string, id: string, bold = false): ValTestRow => ({
+    testId: `rmxp-val-${id}`, test: label.replace(/ \(IC\)$/, ""), unit: kind === "ic" ? "corr" : "%", unitNote: kind === "ic" ? undefined : `per ${H}d`,
+    mean: s.mean, t: s.t, pctPos: s.hit, perPeriod: s.perMonth, n: s.months, what, bold,
+  });
   return (
     <div className="border border-border/40 rounded p-2 space-y-1" data-testid="rmxp-validate">
       <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
@@ -231,18 +229,18 @@ function PairValidateBlock({ cols, extra, px, minHave, busy, err, onRun, onCance
       {val && (
         <>
           <div className="text-[11px]" data-testid="rmxp-val-verdict"><b>{verdict}</b></div>
-          <table className="text-[11px]" data-testid="rmxp-val-table">
-            <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Test</th><th className="text-right pr-2">Mean</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Months +</th><th className="text-right pr-2">Pairs / month</th><th className="text-right pr-2">Months</th><th className="text-left">What it asks</th></tr></thead>
-            <tbody>
-              {row(`Long the consensus leg (≥ ${Math.min(minHave, 3)} calls)`, val.consensus, "ret", `the favoured leg minus the other over ${H} days, pairs with at least ${Math.min(minHave, 3)} rankings calling`, "consensus", true)}
-              {row("… any number of calls", val.consensusAll, "ret", "the same, every pair with at least one call", "consensus-all")}
-              {row("Consensus position (IC)", val.ic, "ic", "how far the average call leans vs the pair's forward move (both orientations)", "ic")}
-              {row("… strongest third of consensus", val.strong, "ret", "only the pairs whose rankings lean hardest", "strong")}
-              {row("… pairs where the rankings agree", val.agreeing, "ret", "no ranking favours the other leg", "agreeing")}
-              {row("… pairs in conflict", val.conflicted, "ret", "at least one ranking favours each leg", "conflicted")}
-              {val.columns.map((x) => row(`${PM_COLUMNS.find((q) => q.k === x.k)!.label} alone`, x.trade, "ret", "long the leg that ranking favours, every pair it calls", `col-${x.k}`))}
-            </tbody>
-          </table>
+          <ValidateTable testId="rmxp-val-table" showPctPos periods="months" tNote="Newey–West on the monthly series"
+            perPeriod={{ label: "Pairs per month", hint: "Average number of pairs behind each month's value." }}
+            n={{ label: "Month-ends", hint: GH.sampleSize("month-ends in the test").does }}
+            rows={[
+              row(`Long the consensus leg (≥ ${Math.min(minHave, 3)} calls)`, val.consensus, "ret", `the favoured leg minus the other over ${H} days, pairs with at least ${Math.min(minHave, 3)} rankings calling`, "consensus", true),
+              row("… any number of calls", val.consensusAll, "ret", "the same, every pair with at least one call", "consensus-all"),
+              row("Consensus position (IC)", val.ic, "ic", "how far the average call leans vs the pair's forward move (both orientations)", "ic"),
+              row("… strongest third of consensus", val.strong, "ret", "only the pairs whose rankings lean hardest", "strong"),
+              row("… pairs where the rankings agree", val.agreeing, "ret", "no ranking favours the other leg", "agreeing"),
+              row("… pairs in conflict", val.conflicted, "ret", "at least one ranking favours each leg", "conflicted"),
+              ...val.columns.map((x) => row(`${PM_COLUMNS.find((q) => q.k === x.k)!.label} alone`, x.trade, "ret", "long the leg that ranking favours, every pair it calls", `col-${x.k}`)),
+            ]} />
           <div className="text-[10px] text-muted-foreground">{val.decisions.toLocaleString()} pair-months over {val.months} month-ends. Pairs share legs, so a month's pairs aren't independent — t is on the monthly series. Nine tests here: one |t| ≥ 2 can be luck.</div>
         </>
       )}

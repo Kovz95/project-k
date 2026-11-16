@@ -6,6 +6,9 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { HintTh, RankCorrTable } from "@/components/ValidateTable";
+import { GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { loadPrintEvents, type SurpriseConfig } from "@/lib/earningsReaction";
 import { fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
 import { usePublishRankSettings } from "@/lib/rankSettings";
@@ -14,6 +17,7 @@ import { EM_COMPONENTS, EM_DEFAULTS, computeEarningsMomentum, scoreEM, validateE
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`em-col-${col}`} />;
 
 export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { tickers: string[]; surprise: SurpriseConfig; surpriseLabel: string }) {
   const [open, setOpen] = useState(false);
@@ -115,9 +119,14 @@ export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { ti
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="em-table">
                   <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
-                    <th className="px-1.5 text-right">#</th><th className="px-1.5 text-left">Ticker</th><th className="px-1.5 text-right" title="Mean percentile of the enabled components, 0–100">Score</th>
-                    <th className="px-1.5 text-right" title="Latest report date">Print</th><th className="px-1.5 text-right" title="Trading days since the reaction bar">Days</th>
-                    <th className="px-1.5 text-right">Reaction</th><th className="px-1.5 text-right">Surprise</th><th className="px-1.5 text-right">Drift since</th><th className="px-1.5 text-right" title="Latest guidance issue vs consensus (past 12 months)">Guidance</th><th />
+                    {th("rank", "Rank", { does: "Position by momentum score.", read: "— = not scored." })}{th("ticker", "Ticker", "The stock.", "left")}
+                    {th("score", "Momentum score (0–100)", { does: "Mean percentile (within this scope) of the enabled parts: reaction, surprise, drift since and guidance.", read: "Higher = a better latest print." })}
+                    {th("print", "Last report", "Report date of the latest print.")}
+                    {th("days", "Trading days since", "Trading days since the reaction bar.")}
+                    {th("reaction", "Reaction day %", "Prior close → reaction-bar close on the latest print (BMO: report day; AMC: the next bar).")}
+                    {th("surprise", `${surpriseLabel} %`, `The surprise on the chosen basis (${surpriseLabel}); blank until its window has closed.`)}
+                    {th("drift", "Since reaction %", "Reaction close → today: the post-earnings drift so far.")}
+                    {th("guidance", "Guide vs consensus %", "Latest guidance issue vs consensus (issued in the past 12 months).")}<th />
                   </tr></thead>
                   <tbody>
                     {ranked.map((r, i) => (
@@ -141,21 +150,14 @@ export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { ti
                 <div className="border border-border/40 rounded p-2 space-y-1" data-testid="em-validate">
                   <div className="text-[10px] text-muted-foreground"><span className="font-semibold text-foreground text-[11px]">Validate</span> — at each month-end over {years}y, each name's latest print (reaction bar ≤ that date, surprise only once its window closed) and guidance issued by then; percentiles within the scope that day; outcome = the next {h}-bar return. {val.decisions.toLocaleString()} scored stock-months · {val.months} month-ends.</div>
                   <div className="text-[11px]" data-testid="em-val-verdict"><b>{verdict}</b></div>
-                  <table className="text-[11px]" data-testid="em-val-table">
-                    <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Score</th><th className="text-right pr-2">IC</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Top − bottom ⅓</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Months</th></tr></thead>
-                    <tbody>
-                      {val.tests.map((x) => (
-                        <tr key={x.k} className={`border-t border-border/40 ${x.k === "score" ? "font-semibold" : ""}`} data-testid={`em-val-${x.k}`}>
-                          <td className="pr-3 py-0.5">{x.k === "score" ? "Composite" : EM_COMPONENTS.find((c) => c.k === x.k)!.label + " alone"}</td>
-                          <td className="pr-2 text-right font-mono">{f2(x.ic, 3)}</td>
-                          <td className={`pr-2 text-right font-mono ${Math.abs(x.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(x.t)}</td>
-                          <td className="pr-2 text-right font-mono">{pct(x.tmb, 2)}</td>
-                          <td className="pr-2 text-right font-mono">{f2(x.tmbT)}</td>
-                          <td className="pr-2 text-right font-mono">{x.months}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <RankCorrTable testId="em-val-table" rowHeader={{ label: "Score", hint: "The composite, then each part alone, scored the same way." }}
+                    horizons={[`${h} bars`]} horizonInHeader stats={["ic", "icT", "spread", "spreadT"]} bucket="third"
+                    extra={[{ col: "months", label: "Month-ends", hint: GH.sampleSize("month-ends with enough scored names") }]}
+                    rows={val.tests.map((x) => ({
+                      testId: `em-val-${x.k}`, bold: x.k === "score",
+                      label: x.k === "score" ? "Composite" : EM_COMPONENTS.find((c) => c.k === x.k)!.label + " alone",
+                      cells: [{ ic: x.ic, icT: x.t, spread: x.tmb, spreadT: x.tmbT }], extra: [x.months],
+                    }))} />
                 </div>
               )}
             </>

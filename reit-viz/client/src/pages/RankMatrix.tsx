@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
-import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, courseHint, restHint } from "@/components/CourseBadge";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -23,6 +23,8 @@ import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, colRegime, histSeasonal, histAnalogs, monthEndDates, resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
 import { validateMatrix, forwardByMonth, type RMHist, type RMValidate } from "@/lib/rankMatrixValidate";
 import { PairMatrixTab } from "@/components/rankMatrix/PairMatrixTab";
+import { ValidateTable, type ValTestRow } from "@/components/ValidateTable";
+import { GH } from "@/lib/columns/glossary";
 import "@/lib/hints/rankMatrix";
 
 const heat = (p: number) => `hsla(${(p / 100) * 130}, 70%, 42%, ${0.18 + Math.abs(p - 50) / 50 * 0.5})`;
@@ -283,8 +285,13 @@ function StockMatrix({ names }: { names: RMName[] }) {
               {th("agreement", "Agreement", "Average percentile across the rankings the name has (equal weight)")}
               {th("split", "Split", "Best ranking's percentile minus worst ranking's")}
               {vs && th("delta", "Δ Agr", `Change in Agreement since ${vs.date}`)}
-              {th("course", "Course", "The name's strongest live Seasonal Patterns window on the side the matrix favours (Agreement ≥ 50 → bullish, < 50 → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail.")}
-              {th("rest", "Rest", "Average return over the rest of that window for those past years")}
+              {/* Course / Rest: text + hover from components/CourseBadge (P1.8). */}
+              <th className="px-1.5 text-right cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "course", dir: s.k === "course" ? (-s.dir as 1 | -1) : -1 }))} data-testid="rmx-sort-course">
+                <Hinted id="rmx-col-course" hint={courseHint("The name's strongest live Seasonal Patterns window on the side the matrix favours (Agreement ≥ 50 → bullish, below 50 → bearish)")} span><span className="whitespace-normal">{COURSE_HEADER}</span></Hinted>{sort.k === "course" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}
+              </th>
+              <th className="px-1.5 text-right cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "rest", dir: s.k === "rest" ? (-s.dir as 1 | -1) : -1 }))} data-testid="rmx-sort-rest">
+                <Hinted id="rmx-col-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted>{sort.k === "rest" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}
+              </th>
               {visible.map((c) => {
                 const col = cols[c.k]; const t = col?.t;
                 return (
@@ -396,16 +403,10 @@ function ValidateBlock({ visible, cols, extra, px, include, minHave, busy, err, 
     a.ic.t >= 2 ? `Agreement predicted the next ${VAL_H} days: IC t ${a.ic.t.toFixed(2)}, top-minus-bottom third ${pct(a.tmb.mean)} a month (t ${f2(a.tmb.t)}).${best && Math.abs(best.ic.t!) > a.ic.t ? ` But ${short(best.k)} alone did better (t ${best.ic.t!.toFixed(2)}).` : " Better than any single ranking on the same months."}`
     : a.ic.t <= -2 ? `Agreement predicted the WRONG way (IC t ${a.ic.t.toFixed(2)}): names most rankings liked went on to lag.`
     : `Agreement didn't reach significance over the next ${VAL_H} days (IC t ${a.ic.t.toFixed(2)}, top-minus-bottom third ${pct(a.tmb.mean)}, t ${f2(a.tmb.t)}).${best && a.ic.t > Math.abs(best.ic.t!) ? ` It did beat every single ranking (best: ${short(best.k)} t ${best.ic.t!.toFixed(2)}) — a lead to watch, not a proven edge.` : " Combining rankings that lack an edge didn't create one."}${(val.consensusIc.t ?? 0) >= 2 ? ` Among names the rankings agree on, Agreement IC t ${val.consensusIc.t!.toFixed(2)} — one of nine tests here, so treat it as a lead too.` : ""}`;
-  const row = (label: string, s: { mean: number | null; t: number | null; hit: number | null; months: number; perMonth: number }, kind: "ic" | "ret", what: string, id: string, bold = false) => (
-    <tr key={id} className={`border-t border-border/40 ${bold ? "font-semibold" : ""}`} data-testid={`rmx-val-${id}`}>
-      <td className="pr-3 py-0.5">{label}</td>
-      <td className="pr-2 text-right font-mono">{kind === "ic" ? f2(s.mean, 3) : pct(s.mean)}</td>
-      <td className={`pr-2 text-right font-mono ${Math.abs(s.t ?? 0) >= 2 ? "font-bold" : ""}`}>{f2(s.t)}</td>
-      <td className="pr-2 text-right font-mono">{s.hit == null ? "—" : `${s.hit.toFixed(0)}%`}</td>
-      <td className="pr-2 text-right font-mono">{s.months}</td>
-      <td className="text-[10px] text-muted-foreground">{what}</td>
-    </tr>
-  );
+  const row = (label: string, s: { mean: number | null; t: number | null; hit: number | null; months: number; perMonth: number }, kind: "ic" | "ret", what: string, id: string, bold = false): ValTestRow => ({
+    testId: `rmx-val-${id}`, test: label.replace(/ \(IC\)$/, ""), unit: kind === "ic" ? "corr" : "%", unitNote: kind === "ic" ? undefined : `per ${VAL_H}d`,
+    mean: s.mean, t: s.t, pctPos: s.hit, n: s.months, what, bold,
+  });
   return (
     <div className="border border-border/40 rounded p-2 space-y-1" data-testid="rmx-validate">
       <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
@@ -418,17 +419,16 @@ function ValidateBlock({ visible, cols, extra, px, include, minHave, busy, err, 
       {val && (
         <>
           <div className="text-[11px]" data-testid="rmx-val-verdict"><b>{verdict}</b></div>
-          <table className="text-[11px]" data-testid="rmx-val-table">
-            <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Test</th><th className="text-right pr-2">Mean</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Months +</th><th className="text-right pr-2">Months</th><th className="text-left">What it asks</th></tr></thead>
-            <tbody>
-              {row("Agreement (IC)", a!.ic, "ic", "do names most rankings like go on to do better?", "agree-ic", true)}
-              {row("Agreement top − bottom ⅓", a!.tmb, "ret", `mean ${VAL_H}-day return, top third by Agreement minus bottom third`, "agree-tmb", true)}
-              {row("… among consensus names", val.consensusIc, "ic", "Agreement IC where the rankings agree with each other (Split below that month's median)", "consensus")}
-              {row("… among contested names", val.contestedIc, "ic", "Agreement IC where the rankings disagree (Split above the median)", "contested")}
-              {row("Most − least contested ⅓", val.splitSpread, "ret", "do names the rankings disagree on behave differently?", "split")}
-              {val.columns.map((c) => row(`${RM_COLUMNS.find((x) => x.k === c.k)!.label} alone (IC)`, c.ic, "ic", `the same test on that ranking alone${include.includes(c.k) ? "" : " (not in Agreement)"}`, `col-${c.k}`))}
-            </tbody>
-          </table>
+          <ValidateTable testId="rmx-val-table" showPctPos periods="months" tNote="Newey–West on the monthly series"
+            n={{ label: "Month-ends", hint: GH.sampleSize("month-ends in the test").does }}
+            rows={[
+              row("Agreement (IC)", a!.ic, "ic", "do names most rankings like go on to do better?", "agree-ic", true),
+              row("Agreement top − bottom third", a!.tmb, "ret", `mean ${VAL_H}-day return, top third by Agreement minus bottom third`, "agree-tmb", true),
+              row("… among consensus names", val.consensusIc, "ic", "Agreement rank corr. where the rankings agree with each other (Split below that month's median)", "consensus"),
+              row("… among contested names", val.contestedIc, "ic", "Agreement rank corr. where the rankings disagree (Split above the median)", "contested"),
+              row("Most − least contested third", val.splitSpread, "ret", "do names the rankings disagree on behave differently?", "split"),
+              ...val.columns.map((c) => row(`${RM_COLUMNS.find((x) => x.k === c.k)!.label} alone (IC)`, c.ic, "ic", `the same test on that ranking alone${include.includes(c.k) ? "" : " (not in Agreement)"}`, `col-${c.k}`)),
+            ]} />
           <div className="text-[10px] text-muted-foreground">{val.decisions.toLocaleString()} scored name-months over {val.months} month-ends. Nine tests here plus the settings above: one |t| ≥ 2 among them can be luck.</div>
         </>
       )}

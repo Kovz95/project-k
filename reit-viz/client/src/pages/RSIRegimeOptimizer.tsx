@@ -1,4 +1,6 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
+import { getHint } from "@/lib/hints/types";
+import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
@@ -163,12 +165,12 @@ function rsiResultColumns(returnMode: string): FilterColumn<RsiTickerResult>[] {
   const sum = (r: RsiTickerResult) => rsiRowBest(r).summary ?? null;
   return [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "rsi", type: "num", label: "RSI", get: (r) => r.currentRSI },
-    { key: "currentSignal", type: "cat", label: "Current Signal", get: (r) => r.currentSignal },
-    { key: "bestConfig", type: "text", label: "Best Config", get: (r) => rsiRowBest(r).bestCfg?.configLabel ?? null },
-    { key: "bestSignal", type: "cat", label: "Best Signal", get: (r) => r.bestCategory },
+    { key: "rsi", type: "num", label: "RSI now", get: (r) => r.currentRSI },
+    { key: "currentSignal", type: "cat", label: optFilterLabel("signalNow"), get: (r) => r.currentSignal },
+    { key: "bestConfig", type: "text", label: optFilterLabel("bestConfig"), get: (r) => rsiRowBest(r).bestCfg?.configLabel ?? null },
+    { key: "bestSignal", type: "cat", label: optFilterLabel("bestSignal"), get: (r) => r.bestCategory },
     ...hz.map((h): FilterColumn<RsiTickerResult> => ({
-      key: `hit_${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+      key: `hit_${h.label}`, type: "num", label: optFilterLabel("hit", { h: h.label, band: returnMode === "band" }),
       get: (r) => {
         const s = sum(r);
         if (!s) return null;
@@ -176,12 +178,12 @@ function rsiResultColumns(returnMode: string): FilterColumn<RsiTickerResult>[] {
       },
     })),
     ...hz.map((h): FilterColumn<RsiTickerResult> => ({
-      key: `avg_${h.label}`, type: "num", label: `Avg ${h.label} %`, get: (r) => pct100((sum(r)?.avgReturn as Record<string, number> | undefined)?.[h.label]),
+      key: `avg_${h.label}`, type: "num", label: optFilterLabel("avg", { h: h.label }), get: (r) => pct100((sum(r)?.avgReturn as Record<string, number> | undefined)?.[h.label]),
     })),
     ...hz.map((h): FilterColumn<RsiTickerResult> => ({
-      key: `pf_${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => (sum(r)?.profitFactor as Record<string, number> | undefined)?.[h.label] ?? null,
+      key: `pf_${h.label}`, type: "num", label: optFilterLabel("pf", { h: h.label }), get: (r) => (sum(r)?.profitFactor as Record<string, number> | undefined)?.[h.label] ?? null,
     })),
-    { key: "score", type: "num", label: "Score", get: (r) => r.bestScore },
+    { key: "score", type: "num", label: optFilterLabel("score"), get: (r) => r.bestScore },
   ];
 }
 
@@ -1895,27 +1897,27 @@ export default function RSIRegimeOptimizer() {
                     <thead>
                       <tr className="bg-card text-muted-foreground">
                         <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="rsi-col-ticker">
-                          <SortHeader label="Ticker" columnKey="ticker" sort={sort} title={hintTitle("rsi-col-ticker")} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={sortedResults} />} />
+                          <SortHeader label="Ticker" columnKey="ticker" sort={sort} hint={getHint("rsi-col-ticker")} hintId="rsi-col-ticker" filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={sortedResults} />} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-rsi">
-                          <SortHeader label="RSI" columnKey="rsi" sort={sort} title={hintTitle("rsi-col-rsi")} filter={<ColumnFilterButton cf={cfResults} columnKey="rsi" rows={sortedResults} />} align="center" />
+                          <SortHeader label="RSI now" columnKey="rsi" sort={sort} hint={getHint("rsi-col-rsi")} hintId="rsi-col-rsi" filter={<ColumnFilterButton cf={cfResults} columnKey="rsi" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-current-signal">
-                          <SortHeader label="Current Signal" columnKey="currentSignal" sort={sort} title={hintTitle("rsi-col-current-signal")} filter={<ColumnFilterButton cf={cfResults} columnKey="currentSignal" rows={sortedResults} />} align="center" />
+                          <SortHeader label={optHeader("signalNow")} columnKey="currentSignal" sort={sort} hint={getHint("rsi-col-current-signal")} hintId="rsi-col-current-signal" filter={<ColumnFilterButton cf={cfResults} columnKey="currentSignal" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-best-config">
-                          <SortHeader label="Best Config" columnKey="bestConfig" sort={sort} title={hintTitle("rsi-col-best-config")} filter={<ColumnFilterButton cf={cfResults} columnKey="bestConfig" rows={sortedResults} />} align="center" />
+                          <SortHeader label={optHeader("bestConfig")} columnKey="bestConfig" sort={sort} hint={getHint("rsi-col-best-config")} hintId="rsi-col-best-config" filter={<ColumnFilterButton cf={cfResults} columnKey="bestConfig" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-best-signal">
-                          <SortHeader label="Best Signal" columnKey="bestSignal" sort={sort} title={hintTitle("rsi-col-best-signal")} filter={<ColumnFilterButton cf={cfResults} columnKey="bestSignal" rows={sortedResults} />} align="center" />
+                          <SortHeader label={optHeader("bestSignal")} columnKey="bestSignal" sort={sort} hint={getHint("rsi-col-best-signal")} hintId="rsi-col-best-signal" filter={<ColumnFilterButton cf={cfResults} columnKey="bestSignal" rows={sortedResults} />} align="center" />
                         </th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                           <th key={h.label} className="text-center px-2 py-1 font-bold" data-testid={`rsi-col-hit-${h.label}`}>
                             <SortHeader
-                              label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`}
+                              label={optHeader("hit", { h: h.label, band: returnMode === "band" })}
                               columnKey={`hit_${h.label}`}
                               sort={sort}
-                              title={hintTitle("rsi-col-hit")}
+                              hint={getHint("rsi-col-hit")} hintId="rsi-col-hit"
                               filter={<ColumnFilterButton cf={cfResults} columnKey={`hit_${h.label}`} rows={sortedResults} />}
                               align="center"
                             />
@@ -1923,16 +1925,16 @@ export default function RSIRegimeOptimizer() {
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                           <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`rsi-col-avg-${h.label}`}>
-                            <SortHeader label={`Avg ${h.label}`} columnKey={`avg_${h.label}`} sort={sort} title={hintTitle("rsi-col-avg")} filter={<ColumnFilterButton cf={cfResults} columnKey={`avg_${h.label}`} rows={sortedResults} />} align="center" />
+                            <SortHeader label={optHeader("avg", { h: h.label })} columnKey={`avg_${h.label}`} sort={sort} hint={getHint("rsi-col-avg")} hintId="rsi-col-avg" filter={<ColumnFilterButton cf={cfResults} columnKey={`avg_${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                           <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`rsi-col-pf-${h.label}`}>
-                            <SortHeader label={`PF ${h.label}`} columnKey={`pf_${h.label}`} sort={sort} title={hintTitle("rsi-col-pf")} filter={<ColumnFilterButton cf={cfResults} columnKey={`pf_${h.label}`} rows={sortedResults} />} align="center" />
+                            <SortHeader label={optHeader("pf", { h: h.label })} columnKey={`pf_${h.label}`} sort={sort} hint={getHint("rsi-col-pf")} hintId="rsi-col-pf" filter={<ColumnFilterButton cf={cfResults} columnKey={`pf_${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-score">
-                          <SortHeader label="Score" columnKey="score" sort={sort} title={hintTitle("rsi-col-score")} filter={<ColumnFilterButton cf={cfResults} columnKey="score" rows={sortedResults} />} align="center" />
+                          <SortHeader label={optHeader("score")} columnKey="score" sort={sort} hint={getHint("rsi-col-score")} hintId="rsi-col-score" filter={<ColumnFilterButton cf={cfResults} columnKey="score" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-left px-2 py-1 font-bold">Actions</th>
                       </tr>
@@ -2193,14 +2195,14 @@ export default function RSIRegimeOptimizer() {
                                         <table className="w-full text-[9px] font-mono">
                                           <thead>
                                             <tr className="text-muted-foreground">
-                                              <th className="text-left px-1 py-0.5">Hz</th>
-                                              <th className="text-center px-1 py-0.5">Hit</th>
-                                              <th className="text-center px-1 py-0.5">Win</th>
-                                              <th className="text-center px-1 py-0.5">Avg</th>
-                                              <th className="text-center px-1 py-0.5">Med</th>
-                                              <th className="text-center px-1 py-0.5">Peak</th>
-                                              <th className="text-center px-1 py-0.5">Trough</th>
-                                              <th className="text-center px-1 py-0.5">PF</th>
+                                              <th className="text-left px-1 py-0.5" title={optTitle("horizon")}>{optHeader("horizon")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("hit")}>{optHeader("hit")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("win")}>{optHeader("win")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("avg")}>{optHeader("avg")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("median")}>{optHeader("median")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("pathHigh")}>{optHeader("pathHigh")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("pathLow")}>{optHeader("pathLow")}</th>
+                                              <th className="text-center px-1 py-0.5" title={optTitle("pf")}>{optHeader("pf")}</th>
                                             </tr>
                                           </thead>
                                           <tbody>

@@ -36,7 +36,7 @@ import {
 import { ShieldAlert, ShieldCheck, Shield, Download, Play, Square, ExternalLink, ArrowUpDown, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { PAIR_SCREENER_COLUMNS, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
+import { pairScreenerColumns, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { runCointScreen } from "@/lib/pairsCointRun";
 import { SAVE_ROWS } from "@/lib/pairsScreenerMath";
@@ -46,6 +46,9 @@ import { SourceToggle } from "@/components/SourceToggle";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import DateInput from "@/components/DateInput";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
+import { PS, PSH } from "@/lib/columns/pairStats";
 
 
 export function PairsCointegrationScreener() {
@@ -87,7 +90,21 @@ export function PairsCointegrationScreener() {
 
   const [sortKey, setSortKey] = useState("pValue");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const cf = useColumnFilters(PAIR_SCREENER_COLUMNS, { persistKey: "pairs-screener" });
+  // Header + hover per column (lib/columns/pairStats); filter labels match the headers.
+  const zBasis = model === "ols" ? "olsResid" as const : "logRatio" as const;
+  const zHeader = PS.z(zBasis, `${olsResidWindow}d`);
+  const colHint = useMemo(() => ({
+    ticker: { does: "Leg A / leg B. View opens the pair on the Pairs page." },
+    pValue: PSH.cointP(model === "ols" ? "the full history (residual of ln A on ln B)" : "the full history (log ratio, 1:1 hedge)"),
+    adfStat: PSH.adf(),
+    halfLife: PSH.halfLife("days", "From the AR(1) fit on the full-history spread. ∞ = no reversion."),
+    hedgeRatio: model === "ols" ? PSH.hedgeRatio() : { ...PSH.hedgeRatio(), note: "Fixed at 1 in Raw log-ratio mode." },
+    absZ: { ...PSH.z(zBasis, `${olsResidWindow} days`), note: "Shown signed; the column sorts by |z|." },
+    backtestWinRate: { does: "Backtest of past |z| entries on this spread with your entry threshold and exits (z back to 0, |z| ≥ 3 stop, or 4× half-life bars, max 60): trades · win % (avg bps per trade).", note: "Gross: no trading costs applied." },
+    pValueRecent: { does: `Cointegration p on the last ${verifyDays} days only.`, read: "Green shield = both the full-history and the recent p are ≤ your p max; amber = only the full history passes." },
+  }) as Record<string, Hint>, [model, zBasis, olsResidWindow, verifyDays]);
+  const cointFilterCols = useMemo(() => pairScreenerColumns(zHeader), [zHeader]);
+  const cf = useColumnFilters(cointFilterCols, { persistKey: "pairs-screener" });
 
   // Results the workspace snapshot carries: frozen while a run is in progress.
   // The live array changed every batch, and each change re-serialised (JSON)
@@ -547,25 +564,16 @@ export function PairsCointegrationScreener() {
           <table className="w-full text-xs font-mono">
             <thead className="sticky top-0 bg-card border-b border-border z-10">
               <tr className="text-left text-muted-foreground">
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("ticker")}><div className="flex items-center gap-1">Pair <SortIcon col="ticker" /><ColumnFilterButton cf={cf} columnKey="ticker" rows={baseResults} /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValue")}><div className="flex items-center gap-1">Coint p <SortIcon col="pValue" /><ColumnFilterButton cf={cf} columnKey="pValue" rows={baseResults} /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("adfStat")}><div className="flex items-center gap-1">ADF <SortIcon col="adfStat" /><ColumnFilterButton cf={cf} columnKey="adfStat" rows={baseResults} /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("halfLife")}><div className="flex items-center gap-1">Half-Life (d) <SortIcon col="halfLife" /><ColumnFilterButton cf={cf} columnKey="halfLife" rows={baseResults} /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("hedgeRatio")}><div className="flex items-center gap-1">Hedge β{model === "ratio" && <span className="text-muted-foreground/60">(=1)</span>} <SortIcon col="hedgeRatio" /><ColumnFilterButton cf={cf} columnKey="hedgeRatio" rows={baseResults} /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("absZ")}><div className="flex items-center gap-1">{model === "ols" ? "Current OLS Z" : "Current Ratio Z"} <SortIcon col="absZ" /><ColumnFilterButton cf={cf} columnKey="absZ" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("ticker")}><div className="flex items-center gap-1"><ColHead col="ticker" label="Pair" hint={colHint.ticker} /> <SortIcon col="ticker" /><ColumnFilterButton cf={cf} columnKey="ticker" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValue")}><div className="flex items-center gap-1"><ColHead col="pValue" label={PS.cointP} hint={colHint.pValue} /> <SortIcon col="pValue" /><ColumnFilterButton cf={cf} columnKey="pValue" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("adfStat")}><div className="flex items-center gap-1"><ColHead col="adfStat" label={PS.adf} hint={colHint.adfStat} /> <SortIcon col="adfStat" /><ColumnFilterButton cf={cf} columnKey="adfStat" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("halfLife")}><div className="flex items-center gap-1"><ColHead col="halfLife" label={PS.halfLife("days")} hint={colHint.halfLife} /> <SortIcon col="halfLife" /><ColumnFilterButton cf={cf} columnKey="halfLife" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("hedgeRatio")}><div className="flex items-center gap-1"><ColHead col="hedgeRatio" label={PS.hedgeRatio} hint={colHint.hedgeRatio} />{model === "ratio" && <span className="text-muted-foreground/60">(=1)</span>} <SortIcon col="hedgeRatio" /><ColumnFilterButton cf={cf} columnKey="hedgeRatio" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("absZ")}><div className="flex items-center gap-1"><ColHead col="absZ" label={zHeader} hint={colHint.absZ} /> <SortIcon col="absZ" /><ColumnFilterButton cf={cf} columnKey="absZ" rows={baseResults} /></div></th>
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("backtestWinRate")}>
-                  <TooltipProvider delayDuration={200}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <div className="flex items-center gap-1">BT Win% <SortIcon col="backtestWinRate" /><ColumnFilterButton cf={cf} columnKey="backtestWinRate" rows={baseResults} /></div>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom" className="max-w-xs text-xs leading-relaxed">
-                        Real-P&L backtest: historical |Z| entries on the cointegrating series, with the same entry threshold, exits, and costs you set above. Format: <span className="font-mono">N · win%</span>.
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                  <div className="flex items-center gap-1"><ColHead col="backtestWinRate" label="Backtest: trades · win %" hint={colHint.backtestWinRate} /> <SortIcon col="backtestWinRate" /><ColumnFilterButton cf={cf} columnKey="backtestWinRate" rows={baseResults} /></div>
                 </th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValueRecent")}><div className="flex items-center gap-1">Stability <SortIcon col="pValueRecent" /><ColumnFilterButton cf={cf} columnKey="pValueRecent" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValueRecent")}><div className="flex items-center gap-1"><ColHead col="pValueRecent" label={PS.recentCointP} hint={colHint.pValueRecent} /> <SortIcon col="pValueRecent" /><ColumnFilterButton cf={cf} columnKey="pValueRecent" rows={baseResults} /></div></th>
                 <th className="px-3 py-2" />
               </tr>
             </thead>

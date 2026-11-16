@@ -31,7 +31,10 @@ import { analyzeConviction, compareRankings, pairKey, type ConvictionState } fro
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
-import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
+
+/** Course column hover (text from components/CourseBadge, P1.8). */
+const WR_COURSE_HINT = courseHint("The name's strongest live Seasonal Patterns window on the side your order implies (top half of the list → long → bullish window, bottom half → short → bearish)");
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { takeWeeklyRanksImport, weeklyRanksImportPending, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -353,8 +356,8 @@ export default function WeeklyRanks() {
     const pos = new Map<string, number>();
     order.forEach((t, i) => pos.set(t, i + 1));
     return [
-      { key: "course", type: "num", label: "Course: % of past years in the same spot that finished the live window's way", get: (t) => courseShare(courseOf(t)?.c) },
-      { key: "rest", type: "num", label: "Rest of that live window, avg %", get: (t) => courseOf(t)?.c.restMean ?? null },
+      { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (t) => courseShare(courseOf(t)?.c) },
+      { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (t) => courseOf(t)?.c.restMean ?? null },
       { key: "ticker", type: "text", label: "Ticker", get: (t) => t },
       { key: "name", type: "text", label: "Name", get: (t) => metaMap.get(t)?.name ?? "" },
       { key: "sector", type: "cat", label: getClassTaxonomy().label("subindustry"), get: (t) => sectorLabel(t) },
@@ -869,8 +872,8 @@ export default function WeeklyRanks() {
                   <th className="text-left py-1" data-testid="wr-col-sector" title={hintTitle("wr-col-sector")}><span className="inline-flex items-center gap-1">{getClassTaxonomy().label("subindustry")}<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-lw" title={hintTitle("wr-col-lw")}><span className="inline-flex items-center gap-1 flex-row-reverse">LW<ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-delta" title={hintTitle("wr-col-delta")}><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2" data-testid="wr-col-course" title="The name's strongest live Seasonal Patterns window on the side your order implies (top half of the list → long → bullish window, bottom half → short → bearish): of the past years on the same side by the same day, how many finished the window's way (↺ = this year is against, ✓ = on track). Hover a cell for the detail."><span className="inline-flex items-center gap-1 flex-row-reverse">Course<ColumnFilterButton cf={cf} columnKey="course" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2" data-testid="wr-col-rest" title="Average return over the rest of that window for those past years"><span className="inline-flex items-center gap-1 flex-row-reverse">Rest<ColumnFilterButton cf={cf} columnKey="rest" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-course"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-course" hint={WR_COURSE_HINT} span><span className="whitespace-normal">{COURSE_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="course" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" data-testid="wr-col-rest"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="rest" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-move" title={hintTitle("wr-col-move")}>Move</th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-calls" title={hintTitle("wr-col-calls")}>Calls</th>
                 </tr>

@@ -163,15 +163,15 @@ export const SLOWSTOCH_HINTS: HintCatalog = {
   // ── Results table headers ─────────────────────────────────────────────────
   "slowstoch-col-ticker": { does: "Sort by ticker (A→Z first). Click a row to expand its top configs." },
   "slowstoch-col-currentSignal": { does: "Sort by the live state of the best config on the latest bar: '→ Buy' / '→ Sell' when it fired on that bar, otherwise the current zone." },
-  "slowstoch-col-slowK": { does: "Sort by the latest Slow %K of the best config (0–100)." },
-  "slowstoch-col-slowD": { does: "Sort by the latest %D of the best config (0–100)." },
+  "slowstoch-col-slowK": { does: "%K now: the latest Slow %K of the best config (0–100)." },
+  "slowstoch-col-slowD": { does: "%D now: the latest %D of the best config (0–100)." },
   "slowstoch-col-score": {
     does: "Sort by the row score of the displayed side: ½ × composite + 0.4 × mean hit rate across the six horizons.",
     read: COMPOSITE_RULE,
   },
   "slowstoch-col-bestConfig": { does: "Sort by the best config's label: kind(K, Smooth K, Smooth D) and, where used, OB/OS levels." },
   "slowstoch-col-side": { does: "Sort by which side (Long or Short) scored higher for the name; the row shows that side's statistics." },
-  "slowstoch-col-sigs": { does: "Sort by the number of signals the best config produced on that side after the min-hold cooldown.", note: "Fewer than 20 signals lowers the composite; fewer than 10 noticeably." },
+  "slowstoch-col-sigs": { does: "Signals (n): the number of signals the best config produced on that side after the min-hold cooldown.", note: "Fewer than 20 signals lowers the composite; fewer than 10 noticeably." },
   "slowstoch-col-hit": { does: "Sort by the share of the best config's signals that were hits within this horizon.", read: HIT_RULE },
   "slowstoch-col-avg": { does: "Sort by the mean point-to-point return of the best config's signals at this horizon (signed, not direction-adjusted)." },
   "plot-on-charts-row": PLOT_ROW_HINT,
