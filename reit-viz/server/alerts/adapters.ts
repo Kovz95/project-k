@@ -10,6 +10,19 @@ export type Adapter = (spec: any) => Promise<AlertHit[]>;
 /** Sweeps are CPU work per name, so more lanes only add memory. */
 const SWEEP_LANES = 3;
 
+/** Reclassifications from Universe › Workbook / Global (docs/global-classification-edit-plan.md
+ *  §2.5): the same override store the pages read, fetched once per alert run. */
+let overridesP: Promise<Record<string, Record<string, string>>> | null = null;
+function classOverrides(): Promise<Record<string, Record<string, string>>> {
+  overridesP ??= fetch("/api/classification-overrides").then((r) => r.json()).then((j: any) => (j?.overrides && typeof j.overrides === "object" ? j.overrides : {})).catch(() => ({}));
+  return overridesP;
+}
+/** Workbook metas with reclassifications applied (raw getTickers() ignores them). */
+async function classifiedMetas(): Promise<any[]> {
+  const [ds, { applyClassOverrides }] = await Promise.all([import("@/lib/dataService"), import("@/lib/classOverrideApply")]);
+  return applyClassOverrides((await ds.getTickers()) as any[], await classOverrides());
+}
+
 /** The spec's frozen name list, or a basket's or group's live membership. */
 async function resolveTargets(targets: string[] | undefined, universe: AlertUniverse | undefined): Promise<string[]> {
   if (universe?.kind === "class") {
@@ -130,7 +143,7 @@ const wallScan: Adapter = async (spec) => {
   if (!wall) throw new Error(`wall "${spec.wallId}" no longer exists`);
   const baskets = (await fetch("/api/baskets").then((r) => r.json()).catch(() => null))?.baskets ?? [];
   const excluded = (await fetch("/api/excluded-tickers/workbook").then((r) => r.json()).catch(() => null))?.tickers ?? [];
-  const metas = await ds.getTickers();
+  const metas = await classifiedMetas();
   const globalRows = wall.source?.kind === "class" && wall.source.scope?.source === "global" ? await globalUniverseMetas() : [];
   const tickers = walls.resolveWallTickers(wall, baskets, metas, new Set(excluded.map((t: string) => t.toUpperCase())), globalRows);
   const pairOpt = walls.wallPairOpt(wall, baskets);
@@ -210,7 +223,7 @@ const attributionScreener: Adapter = async (spec) => {
     import("@/lib/attribution"), import("@/lib/attributionScreen"), import("@/lib/dataService"), import("@/lib/attributionBacktest"),
   ]);
   const tickers = await resolveTargets(spec.targets, spec.universe);
-  const metas = await ds.getTickers();
+  const metas = await classifiedMetas();
   const groupOf = new Map(metas.map((m: any) => [m.ticker, (m?.[spec.groupField] as string) || "—"]));
   const inputs: any[] = [];
   for (const t of tickers) {
@@ -313,7 +326,11 @@ async function globalUniverseMetas(): Promise<any[]> {
   };
   const recs = (await tryFetch(`/data/${mode === "factset" ? "global-universe.factset.json" : "global-universe.json"}`)) ?? (await tryFetch("/api/global-universe")) ?? [];
   const hidden = await hiddenTickers("global");
-  return hidden.size ? recs.filter((r: any) => !hidden.has(String(r?.ticker ?? "").toUpperCase())) : recs;
+  // Reclassified as the Global tab shows them: workbook names take the workbook's effective
+  // classification, global-only names their own override by row id.
+  const [ds, { effectiveGlobalRows }] = await Promise.all([import("@/lib/dataService"), import("@/lib/classOverrideApply")]);
+  const eff = effectiveGlobalRows(recs, (await ds.getTickers().catch(() => [])) as any[], await classOverrides());
+  return hidden.size ? eff.filter((r: any) => !hidden.has(String(r?.ticker ?? "").toUpperCase())) : eff;
 }
 
 type LevelsItem = { ticker: string; name?: string; pairA?: string; pairB?: string };
@@ -323,7 +340,7 @@ type LevelsItem = { ticker: string; name?: string; pairA?: string; pairB?: strin
  *  Global names go out as price symbols; the nightly loaders reach Yahoo through the
  *  server. Saved geography and Top N apply on top, as they do on the page. */
 async function resolveClassRows(u: Extract<AlertUniverse, { kind: "class" }>, baskets: any[]): Promise<{ ticker: string; name?: string }[]> {
-  const metas: any[] = await (await import("@/lib/dataService")).getTickers();
+  const metas: any[] = await classifiedMetas();
   const { applyClassFilters, deserializeClassFilters } = await import("@/lib/classFilterCore");
   const global = u.source === "global";
   const { applyScope, mergeScopePool } = await import("@/lib/groupScope");

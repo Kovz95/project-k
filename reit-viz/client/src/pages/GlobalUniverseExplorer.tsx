@@ -26,6 +26,9 @@ import { Hinted } from "@/components/Hinted";
 import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
 import { handOffScope, SCOPE_TARGETS } from "@/lib/scopeHandoff";
 import "@/lib/hints/sharedPickers";
+import { ClassOverrideCell } from "@/components/ClassOverrideCell";
+import { useReclassificationOverrides, revertClassificationOverride, type ClassificationField } from "@/lib/reclassificationOverrides";
+import { overrideKeyFor, overrideFor, overrideBaseFor, workbookKeyIndex, workbookRowsByKey, orphanOverrideKeys } from "@/lib/classOverrideApply";
 
 // Classification cell colours, broad → narrow (by position among the visible levels).
 const CLASS_CELL_CLASS = ["text-cyan-400 max-w-[140px]", "text-cyan-300 max-w-[160px]", "text-cyan-200 max-w-[180px]",
@@ -95,7 +98,36 @@ function compareValues(a: any, b: any): number {
 }
 
 export default function GlobalUniverseExplorer() {
-  const { records, loading, error } = useGlobalUniverse();
+  const { records, loading, error, rawRecords, rawWorkbook } = useGlobalUniverse();
+  // Reclassification (docs/global-classification-edit-plan.md §2.3): one override store shared
+  // with Universe › Workbook. Workbook names key on their workbook ticker; the rest on row id.
+  const overrides = useReclassificationOverrides();
+  const wbIndex = useMemo(() => workbookKeyIndex(rawWorkbook ?? []), [rawWorkbook]);
+  const wbBy = useMemo(() => workbookRowsByKey(rawWorkbook ?? []), [rawWorkbook]);
+  const rawById = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const r of rawRecords ?? []) m.set(String(r.ticker), r);
+    return m;
+  }, [rawRecords]);
+  // Override keys that match no workbook ticker and no global row (only once both files are in).
+  // Suggestions for the cell editor: every value at each level across the (effective) file.
+  const classValues = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    for (const k of ALL_CLASS_KEYS) {
+      const set = new Set<string>();
+      for (const r of records as any[]) if (r[k]) set.add(String(r[k]));
+      out[k] = [...set].sort((x, y) => x.localeCompare(y));
+    }
+    return out;
+  }, [records]);
+  const orphans = useMemo(
+    () => ((rawWorkbook?.length ?? 0) > 0 && (rawRecords?.length ?? 0) > 0 ? orphanOverrideKeys(overrides, rawWorkbook!, rawRecords!) : []),
+    [overrides, rawWorkbook, rawRecords],
+  );
+  const globalEditCount = useMemo(
+    () => Object.keys(overrides).filter((k) => !wbIndex.has(k.toUpperCase()) && rawById.has(k.toUpperCase())).length,
+    [overrides, wbIndex, rawById],
+  );
   // Levels this dataset actually distinguishes: Bloomberg BICS has four (its
   // Economy = Sector and Sub-Sector = Industry Group columns repeat), FactSet six.
   const classTax = useMemo(() => {
@@ -505,6 +537,38 @@ export default function GlobalUniverseExplorer() {
       </div>
 
       {/* Table */}
+      {classTax.keys.map((k) => (
+        <datalist key={k} id={`gu-class-values-${k}`}>
+          {(classValues[k] ?? []).map((v) => <option key={v} value={v} />)}
+        </datalist>
+      ))}
+      {!loading && !error && (
+        <div className="flex-shrink-0 px-4 py-1 border-b border-border bg-card/40 text-[10px] text-muted-foreground flex items-center gap-3 flex-wrap" data-testid="gu-reclass-bar">
+          <span className="italic">Click any classification cell to reclassify (Enter saves, Esc cancels, clear the text to revert). Edits are shared with Universe › Workbook: a workbook name (<span className="text-primary">WB</span>) changes on both tabs, and groups, scopes and auto baskets follow.</span>
+          {globalEditCount > 0 && <span className="text-amber-600 dark:text-amber-400" data-testid="gu-reclass-count">{globalEditCount} Global-only name{globalEditCount === 1 ? "" : "s"} reclassified</span>}
+          {orphans.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400" data-testid="gu-reclass-orphans" title={orphans.join(", ")}>
+              {orphans.length} reclassification{orphans.length === 1 ? "" : "s"} on names in neither file
+              <button
+                type="button"
+                className="underline hover:text-foreground"
+                data-testid="gu-reclass-orphans-clean"
+                onClick={() => {
+                  if (window.confirm(`Remove ${orphans.length} reclassification(s) on names that are in neither the workbook nor the global file?
+
+${orphans.join(", ")}
+
+(A workbook ticker that comes back later would lose its edit.)`)) {
+                    for (const k of orphans) revertClassificationOverride(k);
+                  }
+                }}
+              >
+                clean up
+              </button>
+            </span>
+          )}
+        </div>
+      )}
       <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="flex-shrink-0 px-4 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
         {!loading && !error && (
@@ -552,11 +616,26 @@ export default function GlobalUniverseExplorer() {
                   </td>
                   <td className="px-2 py-1 text-muted-foreground">{row.nation ?? "—"}</td>
                   <td className="px-2 py-1 text-muted-foreground">{row.exchange ?? "—"}</td>
-                  {classTax.keys.map((k, i) => (
-                    <td key={k} className={`px-2 py-1 truncate ${CLASS_CELL_CLASS[i] ?? CLASS_CELL_CLASS[5]}`} title={row[k] ?? ""}>
-                      {row[k] || "—"}
-                    </td>
-                  ))}
+                  {(() => {
+                    const { key: ovKey, workbookTicker } = overrideKeyFor(row, wbIndex);
+                    const rec = overrideFor(overrides, ovKey);
+                    const raw = rawById.get(String(row.ticker));
+                    return classTax.keys.map((k, i) => (
+                      <ClassOverrideCell
+                        key={k}
+                        overrideKey={ovKey}
+                        field={k as ClassificationField}
+                        value={row[k] || ""}
+                        base={overrideBaseFor(row, k as any, wbIndex, wbBy, raw)}
+                        overridden={!!rec && rec[k as ClassificationField] !== undefined}
+                        listId={`gu-class-values-${k}`}
+                        className={CLASS_CELL_CLASS[i] ?? CLASS_CELL_CLASS[5]}
+                        note={workbookTicker ? `Workbook name (${workbookTicker}): also changes it on the Workbook tab` : undefined}
+                        testId={`gu-class-${row.ticker}-${k}`}
+                        suffix={workbookTicker && i === classTax.keys.length - 1 ? <span className="text-[8px] px-0.5 rounded bg-primary/15 text-primary" title="In the workbook — edits sync with Universe › Workbook">WB</span> : undefined}
+                      />
+                    ));
+                  })()}
                   <td className="px-2 py-1 text-right">
                     {row.price != null && Number.isFinite(row.price)
                       ? row.price.toFixed(2)

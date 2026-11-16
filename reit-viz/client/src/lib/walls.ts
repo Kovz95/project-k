@@ -18,6 +18,8 @@ import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { resolveSavedScope, type SavedScope } from "@/lib/scopeResolve";
 import type { ScopeRow } from "@/lib/groupScope";
+import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
+import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 
 export type WallSource =
@@ -499,17 +501,21 @@ let metasCache: TickerMeta[] | null = null;
 export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pages: number; metas: TickerMeta[] } {
   const { baskets } = useBaskets();
   const excluded = useExcludedTickers("workbook");
-  const [metas, setMetas] = useState<TickerMeta[]>(metasCache ?? []);
+  const [rawMetas, setMetas] = useState<TickerMeta[]>(metasCache ?? []);
   useEffect(() => {
     if (metasCache) return;
     getTickers().then((m) => { metasCache = m; setMetas(m); }).catch(() => {});
   }, []);
+  // Group walls follow reclassifications from Universe › Workbook / Global (one store).
+  const overrides = useReclassificationOverrides();
+  const metas = useMemo(() => applyClassOverrides(rawMetas as any[], overrides) as TickerMeta[], [rawMetas, overrides]);
   const sortMetric = wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
   const [latest, setLatest] = useState<{ metric: string; map: Map<string, number | null> } | null>(null);
   // Only a global group wall pays for the 9,414-name file.
   const needsGlobal = wall?.source.kind === "class" && wall.source.scope.source === "global";
   const excludedGlobal = useExcludedTickers("global");
-  const [globalRows, setGlobalRows] = useState<ScopeRow[]>([]);
+  const [rawGlobalRows, setGlobalRows] = useState<ScopeRow[]>([]);
+  const globalRows = useMemo(() => effectiveGlobalRows(rawGlobalRows as any[], rawMetas as any[], overrides) as ScopeRow[], [rawGlobalRows, rawMetas, overrides]);
   useEffect(() => {
     if (!needsGlobal) return;
     let alive = true;

@@ -4,6 +4,9 @@
 import { useState, useEffect, useMemo } from "react";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
+import { useReclassificationOverrides, loadOverrides } from "@/lib/reclassificationOverrides";
+import { effectiveGlobalRows } from "@/lib/classOverrideApply";
+import { getTickers, getTickersCacheSync } from "@/lib/dataService";
 
 export interface GlobalRecord {
   ticker: string;
@@ -33,6 +36,10 @@ interface GlobalUniverseState {
   error: string | null;
   /** Rows the user excluded, kept so a basket holding one can leave it out. */
   hidden?: GlobalRecord[];
+  /** The file as loaded, WITHOUT reclassification overrides (the "clear to revert" baseline). */
+  rawRecords?: GlobalRecord[];
+  /** The raw workbook rows used to tell workbook names apart (override keys, baselines). */
+  rawWorkbook?: { ticker: string; [k: string]: any }[];
 }
 
 let _cache: GlobalRecord[] | null = null;
@@ -83,6 +90,28 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
   return _inFlight;
 }
 
+/**
+ * The global universe WITH reclassification overrides (docs/global-classification-edit-plan.md
+ * §2.2), for callers outside React (walls, saved scopes). loadGlobalRecords stays raw: geo / ADV
+ * / symbol lookups read the file as is.
+ */
+export async function loadEffectiveGlobalRecords(): Promise<GlobalRecord[]> {
+  const [records, workbook] = await Promise.all([loadGlobalRecords(), getTickers().catch(() => [] as any[])]);
+  return effectiveGlobalRows(records, workbook as any[], loadOverrides());
+}
+
+/** Raw workbook rows for the override layer (cached by dataService; loaded once). */
+function useRawWorkbookRows(): { ticker: string; [k: string]: any }[] {
+  const [rows, setRows] = useState<any[]>(() => (getTickersCacheSync() as any[]) ?? []);
+  useEffect(() => {
+    if (rows.length) return;
+    let cancelled = false;
+    getTickers().then((t) => { if (!cancelled && t?.length) setRows(t as any[]); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [rows.length]);
+  return rows;
+}
+
 export function useGlobalUniverse(): GlobalUniverseState {
   const [state, setState] = useState<GlobalUniverseState>({
     records: [],
@@ -119,12 +148,21 @@ export function useGlobalUniverse(): GlobalUniverseState {
   // out of the records every consumer reads (explorer grid, pair-combo, optimizer
   // "Global" mode, screeners) — fulfilling the trash action's promise.
   const excluded = useExcludedTickers("global");
+  // Reclassifications from EITHER tab (one store): workbook names show the workbook's
+  // effective classification, global-only names their own override by row id.
+  const overrides = useReclassificationOverrides();
+  const rawWorkbook = useRawWorkbookRows();
+  const effective = useMemo(
+    () => effectiveGlobalRows(state.records, rawWorkbook, overrides),
+    [state.records, rawWorkbook, overrides],
+  );
   return useMemo(() => {
-    if (excluded.size === 0) return state;
-    const records = state.records.filter((r) => !excluded.has(String(r.ticker).toUpperCase()));
-    const hidden = state.records.filter((r) => excluded.has(String(r.ticker).toUpperCase()));
-    return { ...state, records, metas: records, hidden };
-  }, [state, excluded]);
+    const base = { ...state, rawRecords: state.records, rawWorkbook };
+    if (excluded.size === 0) return { ...base, records: effective, metas: effective };
+    const records = effective.filter((r) => !excluded.has(String(r.ticker).toUpperCase()));
+    const hidden = effective.filter((r) => excluded.has(String(r.ticker).toUpperCase()));
+    return { ...base, records, metas: records, hidden };
+  }, [state, excluded, effective, rawWorkbook]);
 }
 
 // Per-ticker liquidity info ($ ADV) looked up by symbol. Sourced from the same

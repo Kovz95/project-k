@@ -29,7 +29,7 @@ import { ClassificationFilters } from "@/lib/classificationFilters";
 import { FilterDropdown } from "@/components/ClassificationFilters";
 import DefaultEpsPanel from "@/components/DefaultEpsPanel";
 import { useBaskets } from "@/lib/useBaskets";
-import { commitClassificationOverride } from "@/lib/reclassificationOverrides";
+import { ClassOverrideCell } from "@/components/ClassOverrideCell";
 import {
   importClassificationOverrides,
   resetAllClassificationOverrides,
@@ -221,38 +221,6 @@ export default function Universe() {
 
   const [sortCol, setSortCol] = useState("ticker");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [editingCell, setEditingCell] = useState<{ ticker: string; field: ClassificationField } | null>(null);
-  const [editValue, setEditValue] = useState("");
-  const editInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (editingCell && editInputRef.current) {
-      editInputRef.current.focus();
-      editInputRef.current.select();
-    }
-  }, [editingCell]);
-
-  const startEdit = (ticker: string, field: ClassificationField, currentValue: string) => {
-    setEditingCell({ ticker, field });
-    setEditValue(currentValue || "");
-  };
-
-  const commitEdit = () => {
-    if (!editingCell) return;
-    const value = editValue.trim();
-    const base = baseClassMap.get(editingCell.ticker)?.[editingCell.field] || "";
-    // Clearing the text reverts the field to the workbook value (per the cell
-    // tooltip); typing the workbook value itself also drops the override.
-    commitClassificationOverride(editingCell.ticker, editingCell.field, value, value === "" ? "" : base);
-    setEditingCell(null);
-    setEditValue("");
-  };
-
-  const cancelEdit = () => {
-    setEditingCell(null);
-    setEditValue("");
-  };
-
   const handleSort = (col: string) => {
     if (sortCol === col) {
       setSortDir(sortDir === "asc" ? "desc" : "asc");
@@ -422,7 +390,7 @@ export default function Universe() {
   const handleResetOverrides = () => {
     if (overrideCount !== 0 &&
       window.confirm(
-        `Reset all ${overrideCount} reclassification override(s) back to the workbook defaults?`
+        `Reset all ${overrideCount} reclassification override(s) — Workbook and Global names — back to their source values?`
       )
     ) {
       resetAllClassificationOverrides();
@@ -619,8 +587,8 @@ export default function Universe() {
                 className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400"
                 title={
                   inertOverrideCount > 0
-                    ? `${activeOverrideCount} active override(s) on tickers in this workbook · ${inertOverrideCount} inert (ticker not in workbook — will re-activate if ticker returns)`
-                    : "These tickers have user-edited classifications that override the workbook defaults"
+                    ? `${activeOverrideCount} reclassified name(s) in this workbook · ${inertOverrideCount} on names outside it (Global-only names edited on the Global tab, or tickers no longer in the workbook — those re-activate if the ticker returns)`
+                    : "These tickers have user-edited classifications that override the workbook defaults (the Global tab shows the same edits)"
                 }
               >
                 <Pencil className="w-3 h-3" />
@@ -628,7 +596,7 @@ export default function Universe() {
                 <span className="opacity-80">reclassified</span>
                 {inertOverrideCount > 0 && (
                   <span className="opacity-70 text-[10px] ml-1">
-                    (+{inertOverrideCount} inert)
+                    (+{inertOverrideCount} outside workbook)
                   </span>
                 )}
               </div>
@@ -639,7 +607,7 @@ export default function Universe() {
               className="h-6 px-2 text-[11px] text-muted-foreground"
               onClick={handleExportOverrides}
               disabled={overrideCount === 0}
-              title="Download overrides as JSON"
+              title="Download every reclassification (Workbook + Global names) as JSON"
             >
               <Download className="w-3 h-3 mr-0.5" />
               Export
@@ -649,7 +617,7 @@ export default function Universe() {
               size="sm"
               className="h-6 px-2 text-[11px] text-muted-foreground"
               onClick={handleImportClick}
-              title="Load overrides from a JSON file"
+              title="Load reclassifications (Workbook + Global names) from a JSON file"
             >
               <Upload className="w-3 h-3 mr-0.5" />
               Import
@@ -667,7 +635,7 @@ export default function Universe() {
               className="h-6 px-2 text-[11px] text-muted-foreground"
               onClick={handleResetOverrides}
               disabled={overrideCount === 0}
-              title="Remove all reclassification overrides"
+              title="Remove every reclassification, on Workbook AND Global names"
             >
               <RotateCcw className="w-3 h-3 mr-0.5" />
               Reset overrides
@@ -744,7 +712,8 @@ export default function Universe() {
         </div>
         <div className="text-[10px] text-muted-foreground italic">
           Click any classification cell to reclassify. Enter to save, Esc to
-          cancel. Click the trash icon on a row to hide that ticker from every
+          cancel. Edits are shared with the Global tab (same names, same groups,
+          auto baskets follow). Click the trash icon on a row to hide that ticker from every
           tab (restorable).
         </div>
       </div>
@@ -952,57 +921,19 @@ export default function Universe() {
                       </td>
                     );
                   })()}
-                  {classColumns.map(({ key }) => {
-                    const cellValue = ticker[key] || "";
-                    const isEditing =
-                      editingCell?.ticker === ticker.ticker &&
-                      editingCell?.field === key;
-                    const isOverridden = !!tickerOverrides && tickerOverrides[key] !== undefined;
-                    return (
-                      <td
-                        key={key}
-                        className={`py-1 px-2 cursor-text ${isOverridden ? "text-amber-600 dark:text-amber-400 font-medium bg-amber-500/5" : "text-muted-foreground"}`}
-                        onClick={() =>
-                          !isEditing && startEdit(ticker.ticker, key, cellValue)
-                        }
-                        title={
-                          isOverridden
-                            ? "Reclassified (click to edit; clear text to revert)"
-                            : "Click to reclassify"
-                        }
-                      >
-                        {isEditing ? (
-                          <input
-                            ref={editInputRef}
-                            type="text"
-                            list={`class-values-${key}`}
-                            value={editValue}
-                            onChange={(e) => setEditValue(e.target.value)}
-                            onBlur={commitEdit}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                commitEdit();
-                              } else if (e.key === "Escape") {
-                                e.preventDefault();
-                                cancelEdit();
-                              }
-                            }}
-                            className="w-full bg-background border border-primary/50 rounded px-1 py-0.5 text-[11px] text-foreground outline-none focus:border-primary"
-                          />
-                        ) : (
-                          <span className="inline-flex items-center gap-1">
-                            {cellValue || (
-                              <span className="opacity-50 italic">—</span>
-                            )}
-                            {isOverridden && (
-                              <span className="text-[8px]">●</span>
-                            )}
-                          </span>
-                        )}
-                      </td>
-                    );
-                  })}
+                  {classColumns.map(({ key }) => (
+                    <ClassOverrideCell
+                      key={key}
+                      overrideKey={ticker.ticker}
+                      field={key}
+                      value={ticker[key] || ""}
+                      base={baseClassMap.get(ticker.ticker)?.[key] || ""}
+                      overridden={!!tickerOverrides && tickerOverrides[key] !== undefined}
+                      listId={`class-values-${key}`}
+                      note="Also changes this name on the Global tab"
+                      testId={`universe-class-${ticker.ticker}-${key}`}
+                    />
+                  ))}
                   <td className="py-1 px-2 text-center">
                     <div className="inline-flex items-center gap-1.5">
                       {hasOverrides && (
