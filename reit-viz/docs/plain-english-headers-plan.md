@@ -263,9 +263,9 @@ Hint prose that quotes header names also needs updating in the same change, beca
 Commits: pilot 32985f4 · P0 24fa7a7 · P1 bef99fa · P2 825c9c8 · P3 f23ac70 · P4 faa4799. Each was prod-verified with a header crawl (no crashes, no symbol-only headers, every header hinted). CSV headers and persisted keys are unchanged throughout. Labels that misdescribed their numbers were corrected; the CALCULATIONS below were deliberately left alone and need a decision.
 
 **Direction or sign wrong (highest impact)**
-1. P/D score and verdict are inverted on YIELD metrics (Dividend Yield, FFO/AFFO Yield, Implied Cap Rate): `lib/rvVerdict.ts` `computePairDelta` scores a low premium as cheap.
-2. Setups Screener composite score: a bearish setup (negative median × below-normal % up) scores positive and lands in "Top long setups".
-3. Pairs › Predictive Signals (`lib/pairSignalAnalyzer.ts:302`) counts continuation as a hit, while the code comment says mean reversion. It is labelled "% kept going" for now. Scanner bucket "% reverted" uses the same misnamed `isLong` pattern (`scannerSingle.ts:135`).
+1. **FIXED 33eeb5d.** P/D score and verdict are inverted on YIELD metrics (Dividend Yield, FFO/AFFO Yield, Implied Cap Rate): `lib/rvVerdict.ts` `computePairDelta` scores a low premium as cheap.
+2. **FIXED 33eeb5d.** Setups Screener composite score: a bearish setup (negative median × below-normal % up) scores positive and lands in "Top long setups".
+3. **FIXED 33eeb5d** (pairs only; Scanner single is still open). Pairs › Predictive Signals (`lib/pairSignalAnalyzer.ts:302`) counts continuation as a hit, while the code comment says mean reversion. It is labelled "% kept going" for now. Scanner bucket "% reverted" uses the same misnamed `isLong` pattern (`scannerSingle.ts:135`).
 4. MA Slope "t" is the t of the raw mean return, not of the edge, and is not signed to the trade side.
 5. Auto Trendline "Avg return" is not signed to the trade, so negative is good on S rows. Its horizons are always daily even in weekly or monthly mode.
 6. DistributionViews z colours (green below −1) ignore direction, so they read backwards on yields.
