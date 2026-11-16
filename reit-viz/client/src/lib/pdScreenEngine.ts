@@ -7,7 +7,7 @@ import { fetchPeerRelative } from "@/lib/fetchPeerRelative";
 import { fetchGlobalDatesList } from "@/lib/fetchGlobalDatesList";
 import { computePeerDelta } from "@/lib/computePeerDelta";
 import { metricMultiplier, metricDecimals, fixedNoNegZero } from "@/lib/dataService";
-import { computePairDelta } from "@/lib/rvVerdict";
+import { computePairDelta, valuationHighIsCheap } from "@/lib/rvVerdict";
 import { isFreshTime } from "@/lib/freshness";
 import type { FilterColumn } from "@/lib/columnFilters";
 
@@ -89,7 +89,7 @@ export const PD_COLUMN_HELP: Record<string, { does: string; read?: string; note?
   score: {
     does: "+1 if today's premium is in the bottom quarter of what history paid at similar growth (−1 if in the top quarter), plus +1 if growth is in the top quarter of what history saw at a similar premium (−1 if in the bottom quarter).",
     read: "+2 = cheapest on both reads, −2 = richest.",
-    note: "Built for multiples (high = rich). For a yield metric (dividend / FFO / AFFO yield, implied cap rate) a low premium means a LOWER yield, i.e. richer, so the score's premium leg points the wrong way.",
+    note: "Direction-aware: for a multiple a low premium to peers counts as cheap; for a yield metric (dividend / FFO / AFFO yield, implied cap rate) a HIGH premium (more yield than peers) counts as cheap.",
   },
   lastP: {
     does: "Today's metric vs the peer-group median, as a % premium (+) or discount (−).",
@@ -158,7 +158,7 @@ export async function pdScreenRow(ticker: string, meta: any, st: PdScreenSetting
         rationale: "no current print (stale series)",
       };
     }
-    const result = computePairDelta(valPts, growthPts, sigmaFactor);
+    const result = computePairDelta(valPts, growthPts, sigmaFactor, { highIsCheap: valuationHighIsCheap(valuationMetricSel) });
     const nP = result.premGivenGrowth?.n ?? 0;
     const nG = result.growthGivenPrem?.n ?? 0;
     return {

@@ -64,6 +64,7 @@ const XIcon = X;
 import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
+import { valuationHighIsCheap, premiumScore, growthScore, pdVerdict } from "@/lib/rvVerdict";
 
 // Peer / group fetcher: one series per name — slim, not the full record.
 const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
@@ -1161,28 +1162,19 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     const impliedGrowth = gGivenP ? gGivenP.median : NaN;
     const growthGap = Number.isFinite(impliedGrowth) ? lastG - impliedGrowth : NaN;
 
-    let scoreP = 0, scoreG = 0;
-    if (pGivenG) scoreP = pGivenG.todayPctile <= 25 ? 1 : pGivenG.todayPctile >= 75 ? -1 : 0;
-    if (gGivenP) scoreG = gGivenP.todayPctile >= 75 ? 1 : gGivenP.todayPctile <= 25 ? -1 : 0;
+    const hic = valuationHighIsCheap(valMetric);
+    const scoreP = pGivenG ? premiumScore(pGivenG.todayPctile, hic) : 0;
+    const scoreG = gGivenP ? growthScore(gGivenP.todayPctile) : 0;
     const score = scoreP + scoreG;
-    let label = "Neutral";
-    let rationale = "";
-    if (scoreP === 1 && scoreG === 1) { label = "Attractive"; rationale = "premium below fair-for-growth & growth above fair-for-premium"; }
-    else if (scoreP === -1 && scoreG === -1) { label = "Expensive"; rationale = "premium above fair-for-growth & growth below fair-for-premium"; }
-    else if (scoreP === 1 && scoreG >= 0) { label = "Attractive"; rationale = "premium below what history pays for this growth"; }
-    else if (scoreP === -1 && scoreG <= 0) { label = "Expensive"; rationale = "premium above what history pays for this growth"; }
-    else if (scoreG === 1 && scoreP >= 0) { label = "Attractive"; rationale = "growth above what history accompanies this premium"; }
-    else if (scoreG === -1 && scoreP <= 0) { label = "Expensive"; rationale = "growth below what history accompanies this premium"; }
-    else if (scoreP === 1 && scoreG === -1) { label = "Neutral"; rationale = "cheap-for-growth but growth lagging — mixed"; }
-    else if (scoreP === -1 && scoreG === 1) { label = "Neutral"; rationale = "rich-for-growth but growth ripping — mixed"; }
-    else { label = "Neutral"; rationale = "within historical range"; }
+    const { label, rationale } = pdVerdict(scoreP, scoreG, hic);
     return { premGivenGrowth: pGivenG, growthGivenPrem: gGivenP, impliedPrem, premGap, impliedGrowth, growthGap, label, score, rationale };
-  }, [premiumSeries, growthSeries, summaryStats, rvBand]);
+  }, [premiumSeries, growthSeries, summaryStats, rvBand, valMetric]);
 
   // Walk-forward backtest of the RV verdict: at each sampled historical date the
   // verdict is recomputed from data available up to that date only, then paired
   // with the realized forward 252-bar relative return (target vs comparison).
   const rvBacktest = useMemo(() => {
+    const hicBt = valuationHighIsCheap(valMetric);
     if (premiumSeries.length < 120 || growthSeries.length < 120) return null;
     if (closesA.length < 60 || closesB.length < 60) return null;
     const gMap = new Map<string, number>();
@@ -1240,9 +1232,8 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
       };
       const pGivenG = pctile(true, growthArr[i], stdG, premArr[i]);
       const gGivenP = pctile(false, premArr[i], stdP, growthArr[i]);
-      let scoreP = 0, scoreG = 0;
-      if (pGivenG != null) scoreP = pGivenG <= 25 ? 1 : pGivenG >= 75 ? -1 : 0;
-      if (gGivenP != null) scoreG = gGivenP >= 75 ? 1 : gGivenP <= 25 ? -1 : 0;
+      const scoreP = pGivenG != null ? premiumScore(pGivenG, hicBt) : 0;
+      const scoreG = gGivenP != null ? growthScore(gGivenP) : 0;
       if ((scoreP === 1 && scoreG >= 0) || (scoreG === 1 && scoreP >= 0)) return "Attractive";
       if ((scoreP === -1 && scoreG <= 0) || (scoreG === -1 && scoreP <= 0)) return "Expensive";
       return "Neutral";
@@ -1277,7 +1268,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     const expensive = summarize(samples.Expensive, false);
     if (!attractive && !neutral && !expensive) return null;
     return { attractive, neutral, expensive, horizonDays: HORIZON, stepDays: STEP };
-  }, [premiumSeries, growthSeries, closesA, closesB, deferredRvBand]);
+  }, [premiumSeries, growthSeries, closesA, closesB, deferredRvBand, valMetric]);
 
   // Similar setups analysis
   const similarAnalysis = useMemo(() => {

@@ -12,6 +12,43 @@ import { fetchGlobalDatesList } from "@/lib/fetchGlobalDatesList";
 import { computePeerDelta } from "@/lib/computePeerDelta";
 import { metricMultiplier } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
+import { getRerateMetric } from "@/lib/valuationRerate";
+
+/** True when a HIGHER value of the valuation metric means CHEAPER (yields, cap
+ *  rates, FCF/EV…). Same orientation rule as Re-rate + Residence. */
+export function valuationHighIsCheap(metric: string): boolean {
+  return !getRerateMetric(metric).lowIsCheap;
+}
+
+/** Premium leg of the verdict: +1 cheap-for-growth, −1 rich-for-growth.
+ *  The premium is today's peer premium vs the premiums history paid at this
+ *  growth gap (percentile in that conditional sample). For a multiple a LOW
+ *  premium is cheap; for a yield a HIGH premium (more yield than peers) is. */
+export function premiumScore(pctile: number, highIsCheap = false): -1 | 0 | 1 {
+  const lowCheap: -1 | 0 | 1 = pctile <= 25 ? 1 : pctile >= 75 ? -1 : 0;
+  return highIsCheap ? ((-lowCheap) as -1 | 0 | 1) : lowCheap;
+}
+
+/** Growth leg: +1 growth above what history pairs with this premium. */
+export function growthScore(pctile: number): -1 | 0 | 1 {
+  return pctile >= 75 ? 1 : pctile <= 25 ? -1 : 0;
+}
+
+/** Label + plain-words rationale from the two legs. */
+export function pdVerdict(hP: number, hG: number, highIsCheap = false): { label: string; rationale: string } {
+  const prem = highIsCheap ? "yield premium" : "premium";
+  const cheapSide = highIsCheap ? "above" : "below";
+  const richSide = highIsCheap ? "below" : "above";
+  if (hP === 1 && hG === 1) return { label: "Attractive", rationale: `${prem} ${cheapSide} fair-for-growth & growth above fair-for-premium` };
+  if (hP === -1 && hG === -1) return { label: "Expensive", rationale: `${prem} ${richSide} fair-for-growth & growth below fair-for-premium` };
+  if (hP === 1 && hG >= 0) return { label: "Attractive", rationale: `${prem} ${cheapSide} what history pays for this growth` };
+  if (hP === -1 && hG <= 0) return { label: "Expensive", rationale: `${prem} ${richSide} what history pays for this growth` };
+  if (hG === 1 && hP >= 0) return { label: "Attractive", rationale: "growth above what history accompanies this premium" };
+  if (hG === -1 && hP <= 0) return { label: "Expensive", rationale: "growth below what history accompanies this premium" };
+  if (hP === 1 && hG === -1) return { label: "Neutral", rationale: "cheap-for-growth but growth lagging — mixed" };
+  if (hP === -1 && hG === 1) return { label: "Neutral", rationale: "rich-for-growth but growth ripping — mixed" };
+  return { label: "Neutral", rationale: "within historical range" };
+}
 
 export interface RvBandResult {
   n: number;
@@ -55,7 +92,7 @@ export interface PairPoint { p: number; g: number; }
 
 type BandResult = RvBandResult;
 
-export function computePairDelta(premiumSeries: any[], growthSeries: any[], sigmaFactor = 0.2): RvPairDeltaResult {
+export function computePairDelta(premiumSeries: any[], growthSeries: any[], sigmaFactor = 0.2, opts: { highIsCheap?: boolean } = {}): RvPairDeltaResult {
   if (premiumSeries.length < 60 || growthSeries.length < 60) return NULL_RESULT;
   const lastP = premiumSeries[premiumSeries.length - 1]?.value;
   const lastG = growthSeries[growthSeries.length - 1]?.value;
@@ -119,20 +156,11 @@ export function computePairDelta(premiumSeries: any[], growthSeries: any[], sigm
   const impliedGrowth = growthGivenPrem ? growthGivenPrem.median : NaN;
   const growthGap = Number.isFinite(impliedGrowth) ? lastG - impliedGrowth : NaN;
 
-  let hP = 0, hG = 0;
-  if (premGivenGrowth) { const r = premGivenGrowth.todayPctile; hP = r <= 25 ? 1 : r >= 75 ? -1 : 0; }
-  if (growthGivenPrem) { const r = growthGivenPrem.todayPctile; hG = r >= 75 ? 1 : r <= 25 ? -1 : 0; }
+  const hic = !!opts.highIsCheap;
+  const hP = premGivenGrowth ? premiumScore(premGivenGrowth.todayPctile, hic) : 0;
+  const hG = growthGivenPrem ? growthScore(growthGivenPrem.todayPctile) : 0;
   const score = hP + hG;
-  let label = "Neutral", rationale = "";
-  if (hP === 1 && hG === 1) { label = "Attractive"; rationale = "premium below fair-for-growth & growth above fair-for-premium"; }
-  else if (hP === -1 && hG === -1) { label = "Expensive"; rationale = "premium above fair-for-growth & growth below fair-for-premium"; }
-  else if (hP === 1 && hG >= 0) { label = "Attractive"; rationale = "premium below what history pays for this growth"; }
-  else if (hP === -1 && hG <= 0) { label = "Expensive"; rationale = "premium above what history pays for this growth"; }
-  else if (hG === 1 && hP >= 0) { label = "Attractive"; rationale = "growth above what history accompanies this premium"; }
-  else if (hG === -1 && hP <= 0) { label = "Expensive"; rationale = "growth below what history accompanies this premium"; }
-  else if (hP === 1 && hG === -1) { label = "Neutral"; rationale = "cheap-for-growth but growth lagging — mixed"; }
-  else if (hP === -1 && hG === 1) { label = "Neutral"; rationale = "rich-for-growth but growth ripping — mixed"; }
-  else { label = "Neutral"; rationale = "within historical range"; }
+  const { label, rationale } = pdVerdict(hP, hG, hic);
 
   return { premGivenGrowth, growthGivenPrem, impliedPrem, premGap, impliedGrowth, growthGap, label, score, rationale, lastP, lastG };
 }
@@ -194,7 +222,7 @@ export async function computeRvVerdict(
   // is stale (shared freshness rule) has no current reading.
   const stale = (pts: { time: string }[], m: string) => pts.length > 0 && !isFreshTime(m, pts[pts.length - 1].time, dates);
   if (stale(premPts, valuationMetric) || stale(growthPts, growthMetric)) return nullRow("no current print (stale series)");
-  const r = computePairDelta(premPts, growthPts, sigmaFactor);
+  const r = computePairDelta(premPts, growthPts, sigmaFactor, { highIsCheap: valuationHighIsCheap(valuationMetric) });
   const fin = (v: number) => (Number.isFinite(v) ? v : null);
   return {
     ticker,

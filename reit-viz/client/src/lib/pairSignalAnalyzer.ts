@@ -298,8 +298,11 @@ function computeBuckets(
       if (v != null && v >= low && v < high) idxs.push(i);
     }
     const midVal = low === -Infinity ? high - 5 : high === Infinity ? low + 5 : (low + high) / 2;
-    // For RSI and percentile: midpoint > 50 is "overbought" / mean-reversion expects down
-    const isLong = (signal === "rsi14" || signal === "pct") ? midVal > 50 : midVal > 0;
+    // Mean reversion: a band BELOW the centre (oversold / ratio cheap) expects the
+    // ratio to rise (long); a band ABOVE it expects a fall (short). The centre is
+    // 50 for RSI and percentile, 0 for z-style signals. (This was inverted, so
+    // hit counted continuation away from the centre.)
+    const isLong = (signal === "rsi14" || signal === "pct") ? midVal < 50 : midVal < 0;
     const row: BucketRow = {
       signal, label, low, high, n: idxs.length,
       avg_5d: null, hit_5d: null,

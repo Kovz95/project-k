@@ -366,8 +366,8 @@ function SignalAnalyzerChart({
                 <th className="text-right px-2 py-1.5"><ColHead col="n" align="right" label="Days in band" hint={{ does: "Historical trading days on which the signal sat in this band.", read: "Grey when under 20: too few days to trust the averages." }} /></th>
                 {SIGNAL_HORIZONS.map((hz) => (
                   <th key={hz.key} className="text-right px-2 py-1.5" colSpan={2}>
-                    <ColHead col={`fwd-${hz.key}`} align="right" label={`Fwd ${hz.label}: avg % / % kept going`}
-                      hint={{ does: `Left: mean % change of the ${tickerA}/${tickerB} ratio ${hz.label} after days in this band. Right: share of those days on which the ratio kept moving AWAY from the centre (up from above-centre bands, down from below-centre ones).`, read: "A high right-hand number means the stretch tended to continue, not revert." }} />
+                    <ColHead col={`fwd-${hz.key}`} align="right" label={`Fwd ${hz.label}: avg % / % reverted`}
+                      hint={{ does: `Left: mean % change of the ${tickerA}/${tickerB} ratio ${hz.label} after days in this band. Right: share of those days on which the ratio moved back TOWARD the centre (down from above-centre bands, up from below-centre ones).`, read: "Above 50% = the stretch tended to revert; below 50% = it tended to keep going." }} />
                   </th>
                 ))}
                 <th className="text-right px-2 py-1.5"><ColHead col="ratio-range" align="right" label="Ratio range in band" hint={{ does: "The A ÷ B ratio levels that match this band's edges today." }} /></th>
@@ -378,7 +378,7 @@ function SignalAnalyzerChart({
                   <ColHead col="tgt-b" align="right" label={`${tickerB} ${metricB === "close" ? "price" : "level"} if ${tickerA} flat`} hint={{ does: `${tickerB}'s level at the middle of this band if ${tickerA} stays where it is now.` }} />
                 </th>
                 <th className="text-right px-2 py-1.5">
-                  <ColHead col="quality" align="right" label="Setup quality" hint={{ does: "|20d avg| × (20d % kept going − 50) × log10(days in band + 1) ÷ 100.", read: "Higher = a stronger, better-sampled continuation edge; negative = the ratio tended to revert from this band." }} />
+                  <ColHead col="quality" align="right" label="Setup quality" hint={{ does: "|20d avg| × (20d % reverted − 50) × log10(days in band + 1) ÷ 100.", read: "Higher = a stronger, better-sampled reversion edge; negative = the ratio tended to keep going from this band." }} />
                 </th>
               </tr>
             </thead>
@@ -435,8 +435,8 @@ function SignalAnalyzerChart({
         </div>
         <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1">
           <span className="font-semibold">avg</span> = mean forward % change in {tickerA}/{tickerB} ratio.{" "}
-          <span className="font-semibold">hit</span> = % of observations where the ratio kept moving away from center, not
-          back toward it. <span className="font-semibold">Q</span> = quality score on the 20-day
+          <span className="font-semibold">% reverted</span> = % of observations where the ratio moved back toward the
+          centre (the mean-reversion direction). <span className="font-semibold">Q</span> = quality score on the 20-day
           horizon (size × edge × sample reliability). All of this is history: replayed from 2013 on today's names, these
           buckets showed no edge over the next 20 days.  Highlighted row = bucket the pair is currently sitting in.  Sample:{" "}
           {analysis.firstDate} → {analysis.lastDate} ({analysis.n.toLocaleString()} days).

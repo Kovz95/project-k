@@ -378,8 +378,16 @@ export function compositeScore(row: TickerResult, horizon: Horizon, consensus: b
     return (h.med ?? 0) * Math.sqrt(n) * agreement * snrFactor;
   }
   if (!Number.isFinite(h.med ?? NaN) || !Number.isFinite(h.hL ?? NaN) || !row.matchN) return NaN;
-  const edge = (h.hL ?? 0) - (h.bL ?? 50);
-  return (h.med ?? 0) * Math.sqrt(row.matchN) * (edge / 50);
+  // Edge on the MEDIAN's side: an up-setup must also go up more often than
+  // usual, a down-setup must go down more often than usual. Multiplying the
+  // median by the long-side edge alone made a bearish setup (negative median ×
+  // below-normal % up) score positive and land in "Top long setups". Mixed
+  // evidence (median one way, frequency the other) scores 0.
+  const med = h.med ?? 0;
+  const sideEdge = med >= 0
+    ? (h.hL ?? 0) - (h.bL ?? 50)
+    : Number.isFinite(h.hS ?? NaN) ? (h.hS ?? 0) - (h.bS ?? 50) : (h.bL ?? 50) - (h.hL ?? 0);
+  return med * Math.sqrt(row.matchN) * (Math.max(0, sideEdge) / 50);
 }
 
 // Result rows hold NaN in their stat slots when a horizon had no data; JSON
@@ -425,7 +433,7 @@ export function setupsColHead(key: string, horizon: Horizon, consensus: boolean)
     case "ticker": return { label: "Ticker", hint: { does: "The name screened. Click an ok row to open it in Similar Setups." } };
     case "composite": return consensus
       ? { label: `Setup score ${H}`, hint: { does: `Consensus score: median fwd ${H} × √matches × preset agreement (3M) × signal ÷ noise (3M, capped at 2).`, read: "Positive = past setups like today's went up; negative = down. Bigger = stronger and better agreed." } }
-      : { label: `Setup score ${H}`, hint: { does: `Median fwd ${H} × √matches × (% up − normal % up) ÷ 50.`, read: "Positive = past setups like today's went up more often than usual.", note: "A setup that tends to fall (negative median AND below-normal % up) also scores positive here, so check the median's sign." } };
+      : { label: `Setup score ${H}`, hint: { does: `Median fwd ${H} × √matches × (how much more often than normal the setup moved the median's way) ÷ 50.`, read: "Positive = past setups like today's went up, and up more often than usual; negative = down, and down more often than usual.", note: "0 when the median and the frequency disagree (e.g. median up but up less often than normal)." } };
     case "median": return { label: `Median fwd ${H} %`, hint: { does: `Weighted median return ${H} after the matched past setups.${consensus ? " Consensus: √matches-weighted average of each preset's median." : ""}` } };
     case "mean": return { label: `Avg fwd ${H} %`, hint: { does: `Weighted average return ${H} after the matched past setups.` } };
     case "p25": return { label: `Bad case ${H} %`, hint: { does: `25th percentile of the ${H} forward returns of the matches: a quarter did worse.` } };
