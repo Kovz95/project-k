@@ -104,6 +104,8 @@ M2, M3 and M6 are independent of each other after M0 and can run in parallel.
 - **Tests:** a synthetic metric with a planted March rise shows up as a rising window. A yield in level mode reports bp. Price output is unchanged before vs after (snapshot of one ticker's rows).
 
 ### 3.2 Performance › Periods / Quarterly / Monthly / Events, Path sparklines (M2)
+
+> **M2 SHIPPED 2abc130 (2026-11-16)** with §3.4: one "Run on" control across all Performance views; cells/headers/heat in the metric unit, Monthly touch threshold in the change unit, monthly-view density gate; basket rows on the weighted basket metric series, pair rows price only; path sparklines/panels work in level mode (summed). Regimes outcome on any metric incl. level mode (summed, not compounded) across stats, after-start, course, luck, rank, Validate, sensitivity; regime-flip alerts can carry a metric. Fixed an M1 bug: client-side changes on decimal-stored percent metrics (yields) were 100× too large — metricView().spec now uses clientSeriesChangeSpec. Prod: price responses byte-identical; Periods/Monthly/Events/Regimes on Dividend Yield verified in the browser. Data note: MPT Dividend Yield shows a ~+1,230bp 1M move on both server and client — a data issue, not scaling.
 - **Now:** routes.ts ~6561 (periods/quarterly), ~6609 (monthly `perfMonthStats`; "touched ±X%" uses the intra-month high of closes), ~6723 (events). Group route ~6272 uses Yahoo closes. Baskets and pairs: `getBasketOhlc` (PerfFamily.tsx:1142), `loadLegCloses` (:1164). Sparklines: `lib/perfPathsData.ts:45`.
 - **Change:**
   - Same metric and change parameters on all four routes and the group route.
