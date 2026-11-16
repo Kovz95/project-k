@@ -13,6 +13,7 @@ import {
   dispatchAlgo,
 } from "@/lib/similarSetupsAlgorithms";
 import type { FilterColumn } from "@/lib/columnFilters";
+import type { Hint } from "@/lib/hints/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -411,28 +412,60 @@ export function setupsColumns(horizon: Horizon, consensus: boolean): FilterColum
   // Only columns currently rendered — filters on hidden columns are kept but ignored.
   const hidden = new Set(consensus ? ["mean", "p25", "p75", "n"] : ["agreement", "dispersion", "snr", "validPresets", "verdict"]);
   if (horizon === "6M" || horizon === "1Y") { hidden.add("p25"); hidden.add("p75"); }
-  return allSetupsColumns(horizon).filter((c) => !hidden.has(c.key));
+  return allSetupsColumns(horizon, consensus).filter((c) => !hidden.has(c.key));
 }
-export function allSetupsColumns(horizon: Horizon): FilterColumn<TickerResult>[] {
+// Plain-English headers + hover definitions (docs/plain-english-headers-plan.md §E9).
+// ONE catalog for the main-table <th>, the Top long/short lists and the filter
+// labels. Keys are the persisted sort/filter keys and never change.
+// NOTE: Agreement and SNR are always computed from the 3M medians (analyzeConsensus),
+// whatever horizon is selected — the headers say so.
+export function setupsColHead(key: string, horizon: Horizon, consensus: boolean): { label: string; hint: Hint } {
+  const H = horizon;
+  switch (key) {
+    case "ticker": return { label: "Ticker", hint: { does: "The name screened. Click an ok row to open it in Similar Setups." } };
+    case "composite": return consensus
+      ? { label: `Setup score ${H}`, hint: { does: `Consensus score: median fwd ${H} × √matches × preset agreement (3M) × signal ÷ noise (3M, capped at 2).`, read: "Positive = past setups like today's went up; negative = down. Bigger = stronger and better agreed." } }
+      : { label: `Setup score ${H}`, hint: { does: `Median fwd ${H} × √matches × (% up − normal % up) ÷ 50.`, read: "Positive = past setups like today's went up more often than usual.", note: "A setup that tends to fall (negative median AND below-normal % up) also scores positive here, so check the median's sign." } };
+    case "median": return { label: `Median fwd ${H} %`, hint: { does: `Weighted median return ${H} after the matched past setups.${consensus ? " Consensus: √matches-weighted average of each preset's median." : ""}` } };
+    case "mean": return { label: `Avg fwd ${H} %`, hint: { does: `Weighted average return ${H} after the matched past setups.` } };
+    case "p25": return { label: `Bad case ${H} %`, hint: { does: `25th percentile of the ${H} forward returns of the matches: a quarter did worse.` } };
+    case "p75": return { label: `Good case ${H} %`, hint: { does: `75th percentile of the ${H} forward returns of the matches: a quarter did better.` } };
+    case "hitLong": return { label: `% up ${H}`, hint: { does: `Weighted share of matched setups followed by a positive ${H} return.` } };
+    case "hitLongEdge": return { label: `% up vs normal ${H} (pp)`, hint: { does: `% up ${H} minus the share of ALL past days (this name) followed by a positive ${H} return.`, read: "Positive = the setup went up more often than an ordinary day." } };
+    case "hitShort": return { label: `% down ${H}`, hint: { does: `Weighted share of matched setups followed by a negative ${H} return.` } };
+    case "hitShortEdge": return { label: `% down vs normal ${H} (pp)`, hint: { does: `% down ${H} minus the share of ALL past days (this name) followed by a negative ${H} return.`, read: "Positive = the setup fell more often than an ordinary day (green = good for a short)." } };
+    case "agreement": return { label: "Preset agreement (3M) %", hint: { does: "Share of the valid presets whose 3M median points the majority's way.", read: "Always 3M, whatever horizon is selected. 100% = every preset agrees." } };
+    case "dispersion": return { label: `Spread across presets ${H} (pp)`, hint: { does: `Standard deviation of the presets' median fwd ${H} returns, in percentage points.`, read: "Small = the presets tell the same story." } };
+    case "snr": return { label: "Signal ÷ noise (3M)", hint: { does: "|3M median| ÷ the spread of the presets' 3M medians.", read: "Always 3M, whatever horizon is selected. Above 1 = the call is bigger than the disagreement." } };
+    case "validPresets": return { label: "Valid presets", hint: { does: "Presets that found enough matches, of those selected." } };
+    case "n": return { label: "Matches", hint: { does: "Past setups matched to today's (after the exclusion window)." } };
+    case "verdict": return { label: "Verdict", hint: { does: "Consensus call from preset agreement (3M) and signal ÷ noise: Strong ≥ 80% agree with SNR ≥ 1; Moderate ≥ 66%; Weak ≥ 55%; else Mixed." } };
+    case "status": return { label: "Status", hint: { does: "Run status for the name: queued, running, ok, skipped (hover for the reason) or error." } };
+    default: return { label: key, hint: { does: key } };
+  }
+}
+
+export function allSetupsColumns(horizon: Horizon, consensus = false): FilterColumn<TickerResult>[] {
+  const L = (k: string) => setupsColHead(k, horizon, consensus).label;
   const h = (r: TickerResult) => getHorizonStats(r, horizon);
   const sd = (r: TickerResult) => (horizon === "1M" ? r.consensus_sd1M : horizon === "3M" ? r.consensus_sd3M : horizon === "6M" ? r.consensus_sd6M : r.consensus_sd1Y);
   return [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "composite", type: "num", label: `Composite ${horizon}`, get: (r) => fin(r.composite) },
-    { key: "median", type: "num", label: `Median ${horizon} %`, get: (r) => fin(h(r).med) },
-    { key: "mean", type: "num", label: `Mean ${horizon} %`, get: (r) => fin(h(r).mean) },
-    { key: "p25", type: "num", label: `p25 ${horizon} %`, get: (r) => fin(h(r).p25) },
-    { key: "p75", type: "num", label: `p75 ${horizon} %`, get: (r) => fin(h(r).p75) },
-    { key: "hitLong", type: "num", label: `L hit ${horizon} %`, get: (r) => fin(h(r).hL) },
-    { key: "hitLongEdge", type: "num", label: "L edge (pp)", get: (r) => fin((h(r).hL ?? NaN) - (h(r).bL ?? NaN)) },
-    { key: "hitShort", type: "num", label: `S hit ${horizon} %`, get: (r) => fin(h(r).hS) },
-    { key: "hitShortEdge", type: "num", label: "S edge (pp)", get: (r) => fin((h(r).hS ?? NaN) - (h(r).bS ?? NaN)) },
-    { key: "agreement", type: "num", label: "Agreement %", get: (r) => (Number.isFinite(r.consensus_agreement ?? NaN) ? Math.round(r.consensus_agreement! * 100) : null) },
-    { key: "dispersion", type: "num", label: `±sd ${horizon} (pp)`, get: (r) => fin(sd(r)) },
-    { key: "snr", type: "num", label: "SNR", get: (r) => fin(r.consensus_snr) },
-    { key: "validPresets", type: "num", label: "Presets", get: (r) => fin(r.consensus_validPresets) },
-    { key: "n", type: "num", label: "matches", get: (r) => fin(r.matchN) },
-    { key: "verdict", type: "cat", label: "Verdict", get: (r) => r.consensus_verdict || null },
-    { key: "status", type: "cat", label: "status", get: (r) => STATUS_LABEL[r.status] ?? r.status },
+    { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+    { key: "composite", type: "num", label: L("composite"), get: (r) => fin(r.composite) },
+    { key: "median", type: "num", label: L("median"), get: (r) => fin(h(r).med) },
+    { key: "mean", type: "num", label: L("mean"), get: (r) => fin(h(r).mean) },
+    { key: "p25", type: "num", label: L("p25"), get: (r) => fin(h(r).p25) },
+    { key: "p75", type: "num", label: L("p75"), get: (r) => fin(h(r).p75) },
+    { key: "hitLong", type: "num", label: L("hitLong"), get: (r) => fin(h(r).hL) },
+    { key: "hitLongEdge", type: "num", label: L("hitLongEdge"), get: (r) => fin((h(r).hL ?? NaN) - (h(r).bL ?? NaN)) },
+    { key: "hitShort", type: "num", label: L("hitShort"), get: (r) => fin(h(r).hS) },
+    { key: "hitShortEdge", type: "num", label: L("hitShortEdge"), get: (r) => fin((h(r).hS ?? NaN) - (h(r).bS ?? NaN)) },
+    { key: "agreement", type: "num", label: L("agreement"), get: (r) => (Number.isFinite(r.consensus_agreement ?? NaN) ? Math.round(r.consensus_agreement! * 100) : null) },
+    { key: "dispersion", type: "num", label: L("dispersion"), get: (r) => fin(sd(r)) },
+    { key: "snr", type: "num", label: L("snr"), get: (r) => fin(r.consensus_snr) },
+    { key: "validPresets", type: "num", label: L("validPresets"), get: (r) => fin(r.consensus_validPresets) },
+    { key: "n", type: "num", label: L("n"), get: (r) => fin(r.matchN) },
+    { key: "verdict", type: "cat", label: L("verdict"), get: (r) => r.consensus_verdict || null },
+    { key: "status", type: "cat", label: L("status"), get: (r) => STATUS_LABEL[r.status] ?? r.status },
   ];
 }

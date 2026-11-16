@@ -8,7 +8,7 @@
 // levels/trendlines detail tables) on top, and the Crossing Screener table below,
 // both filled by the same Run.
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from "react";
 import { useAppContext } from "@/lib/appContext";
 import { useUniverse } from "@/lib/universeContext";
 import { serializeClassFilters } from "@/lib/classFilterCore";
@@ -77,7 +77,8 @@ import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
 import { LEVELS_SIGNALS } from "@/lib/universalHandoff";
 import { pairKeyOf } from "@/lib/seedPane";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { getHint } from "@/lib/hints/types";
 import "@/lib/hints/levelsTrendlines"; // registers the page's control hints
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -101,35 +102,41 @@ const MAX_RUN_WITH_BARS = 400;
 const NO_BARS: DetectorBars = { dates: [], closes: [], highs: [], lows: [] };
 interface LineRow { line: any; originalIdx: number }
 
+/** Plain-English column header label with an instant hover definition from the page hint
+ *  catalog (lib/hints/levelsTrendlines.ts; docs/plain-english-headers-plan.md §E7). */
+function HL({ id, children }: { id: string; children: ReactNode }) {
+  return <Hinted id={id} span><span className="whitespace-normal leading-tight">{children}</span></Hinted>;
+}
+
 const DET_COLUMNS: FilterColumn<DetectorResult>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "currentPrice", type: "num", label: "Current Price", get: (r) => r.currentPrice },
-  { key: "totalLevels", type: "num", label: "Levels", get: (r) => r.totalLevels },
-  { key: "levelScore", type: "num", label: "Best Level", get: (r) => (r.topLevels[0] ? r.topLevels[0].compositeScore * 100 : null) },
-  { key: "totalLines", type: "num", label: "Trendlines", get: (r) => r.totalLines },
-  { key: "lineScore", type: "num", label: "Best Line", get: (r) => (r.topLines[0] ? r.topLines[0].compositeScore * 100 : null) },
+  { key: "currentPrice", type: "num", label: "Last price", get: (r) => r.currentPrice },
+  { key: "totalLevels", type: "num", label: "Levels found", get: (r) => r.totalLevels },
+  { key: "levelScore", type: "num", label: "Best level score", get: (r) => (r.topLevels[0] ? r.topLevels[0].compositeScore * 100 : null) },
+  { key: "totalLines", type: "num", label: "Trendlines kept", get: (r) => r.totalLines },
+  { key: "lineScore", type: "num", label: "Best trendline score", get: (r) => (r.topLines[0] ? r.topLines[0].compositeScore * 100 : null) },
 ];
 const SR_COLUMNS: FilterColumn<LevelRow>[] = [
   { key: "type", type: "cat", label: "Type", get: (r) => levelLabel(r.level) },
-  { key: "sr", type: "cat", label: "S/R", get: (r) => (r.isResistance ? "R" : "S") },
-  { key: "price", type: "num", label: "Level $", get: (r) => r.level.price },
-  { key: "dist", type: "num", label: "Dist %", get: (r) => r.dist * 100 },
+  { key: "sr", type: "cat", label: "Side", get: (r) => (r.isResistance ? "R" : "S") },
+  { key: "price", type: "num", label: "Level price", get: (r) => r.level.price },
+  { key: "dist", type: "num", label: "Level vs price %", get: (r) => r.dist * 100 },
   { key: "touches", type: "num", label: "Touches", get: (r) => r.level.touchCount },
-  { key: "bounce", type: "num", label: "Bounce %", get: (r) => r.level.bounceReverseRate * 100 },
-  { key: "avgBounce", type: "num", label: "Avg Bounce %", get: (r) => r.level.avgBounceMagnitudePct },
-  { key: "hold", type: "num", label: "Hold %", get: (r) => r.level.holdRate * 100 },
-  { key: "days", type: "num", label: "Days Since", get: (r) => r.level.daysSinceLastTouch },
-  { key: "score", type: "num", label: "Score", get: (r) => r.level.compositeScore * 100 },
+  { key: "bounce", type: "num", label: "% touches reversed", get: (r) => r.level.bounceReverseRate * 100 },
+  { key: "avgBounce", type: "num", label: "Avg bounce %", get: (r) => r.level.avgBounceMagnitudePct },
+  { key: "hold", type: "num", label: "% touches held", get: (r) => r.level.holdRate * 100 },
+  { key: "days", type: "num", label: "Days since touch", get: (r) => r.level.daysSinceLastTouch },
+  { key: "score", type: "num", label: "Level strength", get: (r) => r.level.compositeScore * 100 },
 ];
 const TL_COLUMNS: FilterColumn<LineRow>[] = [
-  { key: "kind", type: "cat", label: "Kind", get: (r) => (r.line.kind === "resistance" ? "R" : "S") },
-  { key: "slope", type: "num", label: "Slope %/yr", get: (r) => r.line.slopePctPerYear * 100 },
+  { key: "kind", type: "cat", label: "Side", get: (r) => (r.line.kind === "resistance" ? "R" : "S") },
+  { key: "slope", type: "num", label: "Slope % / yr", get: (r) => r.line.slopePctPerYear * 100 },
   { key: "touches", type: "num", label: "Touches", get: (r) => r.line.touchCount },
-  { key: "rSquared", type: "num", label: "R² %", get: (r) => r.line.rSquared * 100 },
-  { key: "span", type: "num", label: "Span (b)", get: (r) => r.line.spanBars },
-  { key: "days", type: "num", label: "Days", get: (r) => r.line.daysSinceLastTouch },
+  { key: "rSquared", type: "num", label: "Fit (R²) %", get: (r) => r.line.rSquared * 100 },
+  { key: "span", type: "num", label: "Span (bars)", get: (r) => r.line.spanBars },
+  { key: "days", type: "num", label: "Days since touch", get: (r) => r.line.daysSinceLastTouch },
   { key: "broken", type: "bool", label: "Broken", get: (r) => !!r.line.broken },
-  { key: "score", type: "num", label: "Score", get: (r) => r.line.compositeScore * 100 },
+  { key: "score", type: "num", label: "Line strength", get: (r) => r.line.compositeScore * 100 },
 ];
 const STATUS_LABEL: Record<CrossResult["status"], string> = { broke: "Broke", intact: "Intact", forming: "Forming", failed: "Failed" };
 const CROSS_COLUMNS: FilterColumn<CrossResult>[] = [
@@ -137,14 +144,14 @@ const CROSS_COLUMNS: FilterColumn<CrossResult>[] = [
   { key: "kind", type: "text", label: "Kind", get: (r) => r.subtype },
   { key: "status", type: "cat", label: "Status", get: (r) => STATUS_LABEL[r.status] },
   { key: "direction", type: "cat", label: "Direction", get: (r) => r.direction },
-  { key: "candlesAgo", type: "num", label: "Candles ago", get: (r) => r.candlesAgo },
-  { key: "crossDate", type: "date", label: "Cross date", get: (r) => r.crossDate },
-  { key: "closeAtCross", type: "num", label: "Close @ cross", get: (r) => r.closeAtCross },
-  { key: "levelValueAtCross", type: "num", label: "Level @ cross", get: (r) => r.levelValueAtCross },
-  { key: "currentPrice", type: "num", label: "Current", get: (r) => r.currentPrice },
-  { key: "distancePct", type: "num", label: "Dist from level %", get: (r) => r.distancePct * 100 },
-  { key: "volRatio", type: "num", label: "Vol×", get: (r) => r.volRatio ?? null },
-  { key: "score", type: "num", label: "Score", get: (r) => r.score },
+  { key: "candlesAgo", type: "num", label: "Bars since break", get: (r) => r.candlesAgo },
+  { key: "crossDate", type: "date", label: "Break date", get: (r) => r.crossDate },
+  { key: "closeAtCross", type: "num", label: "Close on break bar", get: (r) => r.closeAtCross },
+  { key: "levelValueAtCross", type: "num", label: "Level at break", get: (r) => r.levelValueAtCross },
+  { key: "currentPrice", type: "num", label: "Last price", get: (r) => r.currentPrice },
+  { key: "distancePct", type: "num", label: "Price vs level now %", get: (r) => r.distancePct * 100 },
+  { key: "volRatio", type: "num", label: "Break vol. vs 20-bar avg (×)", get: (r) => r.volRatio ?? null },
+  { key: "score", type: "num", label: "Break score (0–1)", get: (r) => r.score },
 ];
 
 // ─── Helpers (crossing detection — shared by the run pipeline) ────────────────
@@ -1559,12 +1566,12 @@ export default function LevelsAndTrendlines() {
             <>
               <ColumnFilterBar cf={cfDet} shown={sortedDetResults.length} total={detResults.length} className="px-3 py-1 border-b border-border" />
               <div className="grid grid-cols-[1fr_1fr_1fr_1fr_1fr_1fr_auto] gap-2 px-3 py-1.5 bg-muted/30 text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("ticker")} data-testid="lt-outer-sort-ticker" title={hintTitle("lt-outer-sort-ticker")}><span className="inline-flex items-center gap-0.5">Ticker{outerSI("ticker")}<ColumnFilterButton cf={cfDet} columnKey="ticker" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("currentPrice")} data-testid="lt-outer-sort-price" title={hintTitle("lt-outer-sort-price")}><span className="inline-flex items-center gap-0.5">Current Price{outerSI("currentPrice")}<ColumnFilterButton cf={cfDet} columnKey="currentPrice" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLevels")} data-testid="lt-outer-sort-levels" title={hintTitle("lt-outer-sort-levels")}><span className="inline-flex items-center gap-0.5">Levels{outerSI("totalLevels")}<ColumnFilterButton cf={cfDet} columnKey="totalLevels" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("levelScore")} data-testid="lt-outer-sort-best-level" title={hintTitle("lt-outer-sort-best-level")}><span className="inline-flex items-center gap-0.5">Best Level{outerSI("levelScore")}<ColumnFilterButton cf={cfDet} columnKey="levelScore" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLines")} data-testid="lt-outer-sort-lines" title={hintTitle("lt-outer-sort-lines")}><span className="inline-flex items-center gap-0.5">Trendlines{outerSI("totalLines")}<ColumnFilterButton cf={cfDet} columnKey="totalLines" rows={detResults} /></span></div>
-                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("lineScore")} data-testid="lt-outer-sort-best-line" title={hintTitle("lt-outer-sort-best-line")}><span className="inline-flex items-center gap-0.5">Best Line{outerSI("lineScore")}<ColumnFilterButton cf={cfDet} columnKey="lineScore" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("ticker")} data-testid="lt-outer-sort-ticker" data-col="ticker"><span className="inline-flex items-center gap-0.5"><HL id="lt-outer-sort-ticker">Ticker</HL>{outerSI("ticker")}<ColumnFilterButton cf={cfDet} columnKey="ticker" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("currentPrice")} data-testid="lt-outer-sort-price" data-col="currentPrice"><span className="inline-flex items-center gap-0.5"><HL id="lt-outer-sort-price">Last price</HL>{outerSI("currentPrice")}<ColumnFilterButton cf={cfDet} columnKey="currentPrice" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLevels")} data-testid="lt-outer-sort-levels" data-col="totalLevels"><span className="inline-flex items-center gap-0.5"><HL id="lt-outer-sort-levels">Levels found</HL>{outerSI("totalLevels")}<ColumnFilterButton cf={cfDet} columnKey="totalLevels" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("levelScore")} data-testid="lt-outer-sort-best-level" data-col="levelScore"><span className="inline-flex items-center gap-0.5"><HL id="lt-outer-sort-best-level">Best level score</HL>{outerSI("levelScore")}<ColumnFilterButton cf={cfDet} columnKey="levelScore" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("totalLines")} data-testid="lt-outer-sort-lines" data-col="totalLines"><span className="inline-flex items-center gap-0.5"><HL id="lt-outer-sort-lines">Trendlines kept</HL>{outerSI("totalLines")}<ColumnFilterButton cf={cfDet} columnKey="totalLines" rows={detResults} /></span></div>
+                <div className="cursor-pointer hover:text-foreground select-none" onClick={() => toggleOuterSort("lineScore")} data-testid="lt-outer-sort-best-line" data-col="lineScore"><span className="inline-flex items-center gap-0.5"><HL id="lt-outer-sort-best-line">Best trendline score</HL>{outerSI("lineScore")}<ColumnFilterButton cf={cfDet} columnKey="lineScore" rows={detResults} /></span></div>
                 <div />
               </div>
               {sortedDetResults.length === 0 && detResults.length > 0 && (
@@ -1644,17 +1651,17 @@ export default function LevelsAndTrendlines() {
                                     <thead>
                                       <tr className="border-b border-border text-muted-foreground text-[9px] uppercase tracking-wider">
                                         <th className="py-1 px-1 w-6" />
-                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("rank")} data-testid={`sr-sort-rank-${g.key}`} title={hintTitle("sr-sort-rank")}>#{levelSI("rank")}</th>
-                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("type")} data-testid={`sr-sort-type-${g.key}`} title={hintTitle("sr-sort-type")}><span className="inline-flex items-center gap-0.5">Type{levelSI("type")}<ColumnFilterButton cf={cfSr} columnKey="type" rows={allRows} /></span></th>
-                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("sr")} data-testid={`sr-sort-sr-${g.key}`} title={hintTitle("sr-sort-sr")}><span className="inline-flex items-center gap-0.5">S/R{levelSI("sr")}<ColumnFilterButton cf={cfSr} columnKey="sr" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("price")} data-testid={`sr-sort-price-${g.key}`} title={hintTitle("sr-sort-price")}><span className="inline-flex items-center gap-0.5">Level ${levelSI("price")}<ColumnFilterButton cf={cfSr} columnKey="price" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("dist")} data-testid={`sr-sort-dist-${g.key}`} title={hintTitle("sr-sort-dist")}><span className="inline-flex items-center gap-0.5">Dist %{levelSI("dist")}<ColumnFilterButton cf={cfSr} columnKey="dist" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("touches")} data-testid={`sr-sort-touches-${g.key}`} title={hintTitle("sr-sort-touches")}><span className="inline-flex items-center gap-0.5">Touches{levelSI("touches")}<ColumnFilterButton cf={cfSr} columnKey="touches" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("bounce")} data-testid={`sr-sort-bounce-${g.key}`} title={hintTitle("sr-sort-bounce")}><span className="inline-flex items-center gap-0.5">Bounce %{levelSI("bounce")}<ColumnFilterButton cf={cfSr} columnKey="bounce" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("avgBounce")} data-testid={`sr-sort-avgBounce-${g.key}`} title="Sort by the average size of those bounces, in %." /* camel-case testid is invisible to test-hints, so the title is literal */><span className="inline-flex items-center gap-0.5">Avg Bounce{levelSI("avgBounce")}<ColumnFilterButton cf={cfSr} columnKey="avgBounce" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("hold")} data-testid={`sr-sort-hold-${g.key}`} title={hintTitle("sr-sort-hold")}><span className="inline-flex items-center gap-0.5">Hold %{levelSI("hold")}<ColumnFilterButton cf={cfSr} columnKey="hold" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("days")} data-testid={`sr-sort-days-${g.key}`} title={hintTitle("sr-sort-days")}><span className="inline-flex items-center gap-0.5">Days Since{levelSI("days")}<ColumnFilterButton cf={cfSr} columnKey="days" rows={allRows} /></span></th>
-                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("score")} data-testid={`sr-sort-score-${g.key}`} title={hintTitle("sr-sort-score")}><span className="inline-flex items-center gap-0.5">Score{levelSI("score")}<ColumnFilterButton cf={cfSr} columnKey="score" rows={allRows} /></span></th>
+                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("rank")} data-testid={`sr-sort-rank-${g.key}`} data-col="rank"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-rank">Rank</HL>{levelSI("rank")}</span></th>
+                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("type")} data-testid={`sr-sort-type-${g.key}`} data-col="type"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-type">Type</HL>{levelSI("type")}<ColumnFilterButton cf={cfSr} columnKey="type" rows={allRows} /></span></th>
+                                        <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("sr")} data-testid={`sr-sort-sr-${g.key}`} data-col="sr"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-sr">Side</HL>{levelSI("sr")}<ColumnFilterButton cf={cfSr} columnKey="sr" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("price")} data-testid={`sr-sort-price-${g.key}`} data-col="price"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-price">Level price</HL>{levelSI("price")}<ColumnFilterButton cf={cfSr} columnKey="price" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("dist")} data-testid={`sr-sort-dist-${g.key}`} data-col="dist"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-dist">Level vs price %</HL>{levelSI("dist")}<ColumnFilterButton cf={cfSr} columnKey="dist" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("touches")} data-testid={`sr-sort-touches-${g.key}`} data-col="touches"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-touches">Touches</HL>{levelSI("touches")}<ColumnFilterButton cf={cfSr} columnKey="touches" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("bounce")} data-testid={`sr-sort-bounce-${g.key}`} data-col="bounce"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-bounce">% touches reversed</HL>{levelSI("bounce")}<ColumnFilterButton cf={cfSr} columnKey="bounce" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("avgBounce")} data-testid={`sr-sort-avgBounce-${g.key}`} data-col="avgBounce"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-avgBounce">Avg bounce %</HL>{levelSI("avgBounce")}<ColumnFilterButton cf={cfSr} columnKey="avgBounce" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("hold")} data-testid={`sr-sort-hold-${g.key}`} data-col="hold"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-hold">% touches held</HL>{levelSI("hold")}<ColumnFilterButton cf={cfSr} columnKey="hold" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("days")} data-testid={`sr-sort-days-${g.key}`} data-col="days"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-days">Days since touch</HL>{levelSI("days")}<ColumnFilterButton cf={cfSr} columnKey="days" rows={allRows} /></span></th>
+                                        <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLevelSort("score")} data-testid={`sr-sort-score-${g.key}`} data-col="score"><span className="inline-flex items-center gap-0.5"><HL id="sr-sort-score">Level strength</HL>{levelSI("score")}<ColumnFilterButton cf={cfSr} columnKey="score" rows={allRows} /></span></th>
                                         <th className="py-1 px-1 text-right">Action</th>
                                       </tr>
                                     </thead>
@@ -1708,15 +1715,15 @@ export default function LevelsAndTrendlines() {
                               <thead>
                                 <tr className="border-b border-border text-muted-foreground text-[9px] uppercase tracking-wider">
                                   <th className="py-1 px-1 w-6" />
-                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rank")} data-testid="tl-sort-rank" title={hintTitle("tl-sort-rank")}>#{lineSI("rank")}</th>
-                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("kind")} data-testid="tl-sort-kind" title={hintTitle("tl-sort-kind")}><span className="inline-flex items-center gap-0.5">Kind{lineSI("kind")}<ColumnFilterButton cf={cfTl} columnKey="kind" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("slope")} data-testid="tl-sort-slope" title={hintTitle("tl-sort-slope")}><span className="inline-flex items-center gap-0.5">Slope %/yr{lineSI("slope")}<ColumnFilterButton cf={cfTl} columnKey="slope" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("touches")} data-testid="tl-sort-touches" title={hintTitle("tl-sort-touches")}><span className="inline-flex items-center gap-0.5">Touches{lineSI("touches")}<ColumnFilterButton cf={cfTl} columnKey="touches" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rSquared")} data-testid="tl-sort-r2" title={hintTitle("tl-sort-r2")}><span className="inline-flex items-center gap-0.5">R²{lineSI("rSquared")}<ColumnFilterButton cf={cfTl} columnKey="rSquared" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("span")} data-testid="tl-sort-span" title={hintTitle("tl-sort-span")}><span className="inline-flex items-center gap-0.5">Span (b){lineSI("span")}<ColumnFilterButton cf={cfTl} columnKey="span" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("days")} data-testid="tl-sort-days" title={hintTitle("tl-sort-days")}><span className="inline-flex items-center gap-0.5">Days{lineSI("days")}<ColumnFilterButton cf={cfTl} columnKey="days" rows={lineRowsAll} /></span></th>
-                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("broken")} data-testid="tl-sort-broken" title={hintTitle("tl-sort-broken")}><span className="inline-flex items-center gap-0.5">B?{lineSI("broken")}<ColumnFilterButton cf={cfTl} columnKey="broken" rows={lineRowsAll} /></span></th>
-                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("score")} data-testid="tl-sort-score" title={hintTitle("tl-sort-score")}><span className="inline-flex items-center gap-0.5">Score{lineSI("score")}<ColumnFilterButton cf={cfTl} columnKey="score" rows={lineRowsAll} /></span></th>
+                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rank")} data-testid="tl-sort-rank" data-col="rank"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-rank">Rank</HL>{lineSI("rank")}</span></th>
+                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("kind")} data-testid="tl-sort-kind" data-col="kind"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-kind">Side</HL>{lineSI("kind")}<ColumnFilterButton cf={cfTl} columnKey="kind" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("slope")} data-testid="tl-sort-slope" data-col="slope"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-slope">Slope % / yr</HL>{lineSI("slope")}<ColumnFilterButton cf={cfTl} columnKey="slope" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("touches")} data-testid="tl-sort-touches" data-col="touches"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-touches">Touches</HL>{lineSI("touches")}<ColumnFilterButton cf={cfTl} columnKey="touches" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("rSquared")} data-testid="tl-sort-r2" data-col="rSquared"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-r2">Fit (R²)</HL>{lineSI("rSquared")}<ColumnFilterButton cf={cfTl} columnKey="rSquared" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("span")} data-testid="tl-sort-span" data-col="span"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-span">Span (bars)</HL>{lineSI("span")}<ColumnFilterButton cf={cfTl} columnKey="span" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("days")} data-testid="tl-sort-days" data-col="days"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-days">Days since touch</HL>{lineSI("days")}<ColumnFilterButton cf={cfTl} columnKey="days" rows={lineRowsAll} /></span></th>
+                                  <th className="text-left py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("broken")} data-testid="tl-sort-broken" data-col="broken"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-broken">Broken</HL>{lineSI("broken")}<ColumnFilterButton cf={cfTl} columnKey="broken" rows={lineRowsAll} /></span></th>
+                                  <th className="text-right py-1 px-1 cursor-pointer hover:text-foreground select-none" onClick={() => toggleLineSort("score")} data-testid="tl-sort-score" data-col="score"><span className="inline-flex items-center gap-0.5"><HL id="tl-sort-score">Line strength</HL>{lineSI("score")}<ColumnFilterButton cf={cfTl} columnKey="score" rows={lineRowsAll} /></span></th>
                                   <th className="py-1 px-1 text-right">Action</th>
                                 </tr>
                               </thead>
@@ -1843,18 +1850,18 @@ export default function LevelsAndTrendlines() {
                       <table className="w-full text-[11px]">
                         <thead className="bg-card/40">
                           <tr>
-                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={sort} title={hintTitle("cs-col-ticker")} filter={<ColumnFilterButton cf={cfCross} columnKey="ticker" rows={volFilteredResults} />} /></th>
-                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-kind"><SortHeader label="Kind" columnKey="kind" sort={sort} title={hintTitle("cs-col-kind")} filter={<ColumnFilterButton cf={cfCross} columnKey="kind" rows={volFilteredResults} />} /></th>
-                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-status"><SortHeader label="Status" columnKey="status" sort={sort} title={hintTitle("cs-col-status")} filter={<ColumnFilterButton cf={cfCross} columnKey="status" rows={volFilteredResults} />} /></th>
-                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-direction"><SortHeader label="Direction" columnKey="direction" sort={sort} title={hintTitle("cs-col-direction")} filter={<ColumnFilterButton cf={cfCross} columnKey="direction" rows={volFilteredResults} />} /></th>
-                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-candles-ago"><SortHeader label="Candles ago" columnKey="candlesAgo" sort={sort} title={hintTitle("cs-col-candles-ago")} filter={<ColumnFilterButton cf={cfCross} columnKey="candlesAgo" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-cross-date"><SortHeader label="Cross date" columnKey="crossDate" sort={sort} title={hintTitle("cs-col-cross-date")} filter={<ColumnFilterButton cf={cfCross} columnKey="crossDate" rows={volFilteredResults} />} /></th>
-                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-close-at-cross"><SortHeader label="Close @ cross" columnKey="closeAtCross" sort={sort} title={hintTitle("cs-col-close-at-cross")} filter={<ColumnFilterButton cf={cfCross} columnKey="closeAtCross" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-level"><SortHeader label="Level" columnKey="levelValueAtCross" sort={sort} title={hintTitle("cs-col-level")} filter={<ColumnFilterButton cf={cfCross} columnKey="levelValueAtCross" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-current"><SortHeader label="Current" columnKey="currentPrice" sort={sort} title={hintTitle("cs-col-current")} filter={<ColumnFilterButton cf={cfCross} columnKey="currentPrice" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-dist"><SortHeader label="Dist from level" columnKey="distancePct" sort={sort} title={hintTitle("cs-col-dist")} filter={<ColumnFilterButton cf={cfCross} columnKey="distancePct" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-volx"><SortHeader label="Vol×" columnKey="volRatio" sort={sort} title={hintTitle("cs-col-volx")} filter={<ColumnFilterButton cf={cfCross} columnKey="volRatio" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-score"><SortHeader label="Score" columnKey="score" sort={sort} title={hintTitle("cs-col-score")} filter={<ColumnFilterButton cf={cfCross} columnKey="score" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={sort} hint={getHint("cs-col-ticker")} hintId="cs-col-ticker" filter={<ColumnFilterButton cf={cfCross} columnKey="ticker" rows={volFilteredResults} />} /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-kind"><SortHeader label="Kind" columnKey="kind" sort={sort} hint={getHint("cs-col-kind")} hintId="cs-col-kind" filter={<ColumnFilterButton cf={cfCross} columnKey="kind" rows={volFilteredResults} />} /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-status"><SortHeader label="Status" columnKey="status" sort={sort} hint={getHint("cs-col-status")} hintId="cs-col-status" filter={<ColumnFilterButton cf={cfCross} columnKey="status" rows={volFilteredResults} />} /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-direction"><SortHeader label="Direction" columnKey="direction" sort={sort} hint={getHint("cs-col-direction")} hintId="cs-col-direction" filter={<ColumnFilterButton cf={cfCross} columnKey="direction" rows={volFilteredResults} />} /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-candles-ago"><SortHeader label="Bars since break" columnKey="candlesAgo" sort={sort} hint={getHint("cs-col-candles-ago")} hintId="cs-col-candles-ago" filter={<ColumnFilterButton cf={cfCross} columnKey="candlesAgo" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-cross-date"><SortHeader label="Break date" columnKey="crossDate" sort={sort} hint={getHint("cs-col-cross-date")} hintId="cs-col-cross-date" filter={<ColumnFilterButton cf={cfCross} columnKey="crossDate" rows={volFilteredResults} />} /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-close-at-cross"><SortHeader label="Close on break bar" columnKey="closeAtCross" sort={sort} hint={getHint("cs-col-close-at-cross")} hintId="cs-col-close-at-cross" filter={<ColumnFilterButton cf={cfCross} columnKey="closeAtCross" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-level"><SortHeader label="Level at break" columnKey="levelValueAtCross" sort={sort} hint={getHint("cs-col-level")} hintId="cs-col-level" filter={<ColumnFilterButton cf={cfCross} columnKey="levelValueAtCross" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-current"><SortHeader label="Last price" columnKey="currentPrice" sort={sort} hint={getHint("cs-col-current")} hintId="cs-col-current" filter={<ColumnFilterButton cf={cfCross} columnKey="currentPrice" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-dist"><SortHeader label="Price vs level now %" columnKey="distancePct" sort={sort} hint={getHint("cs-col-dist")} hintId="cs-col-dist" filter={<ColumnFilterButton cf={cfCross} columnKey="distancePct" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-volx"><SortHeader label="Break vol. vs 20-bar avg (×)" columnKey="volRatio" sort={sort} hint={getHint("cs-col-volx")} hintId="cs-col-volx" filter={<ColumnFilterButton cf={cfCross} columnKey="volRatio" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono" data-testid="cs-col-score"><SortHeader label="Break score (0–1)" columnKey="score" sort={sort} hint={getHint("cs-col-score")} hintId="cs-col-score" filter={<ColumnFilterButton cf={cfCross} columnKey="score" rows={volFilteredResults} />} align="right" /></th>
                             <th className="px-2 py-1" />
                           </tr>
                         </thead>

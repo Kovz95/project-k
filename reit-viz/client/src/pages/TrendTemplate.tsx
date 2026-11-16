@@ -18,7 +18,8 @@ import { useBasketOutsiders } from "@/lib/basketMembers";
 import { forEachBounded, scopeTargets, sessionRows } from "@/lib/boundedRun";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useTableSort } from "@/lib/useTableSort";
+import { ColHead } from "@/components/ColHead";
 import { SkippedNames } from "@/components/SkippedNames";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
@@ -26,9 +27,10 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { smaSeries } from "@/lib/maEngine";
 import {
-  TREND_FRAMES, TREND_TEMPLATE_DEFAULTS, toFrameBars,
+  TREND_FRAMES, TREND_TEMPLATE_DEFAULTS, toFrameBars, criterionHeader, criterionLabel,
   type CriterionId, type TrendFrame, type TrendTemplateParams,
 } from "@/lib/trendTemplate";
+import type { Hint } from "@/lib/hints/types";
 import { fetchGlobalRs, gradeName, loadTrendBars, rankScopeRs, type TrendRow } from "@/lib/trendTemplateScan";
 
 const CIDS: CriterionId[] = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
@@ -40,19 +42,48 @@ type Quick = "any" | "all" | "near" | "six";
 const crit = (r: TrendRow, id: CriterionId) => r.grade.criteria.find((c) => c.id === id);
 const passTxt = (p: boolean | null | undefined) => (p === true ? "pass" : p === false ? "fail" : "n/a");
 
-const COLUMNS: FilterColumn<TrendRow>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "name", type: "text", label: "Name", get: (r) => r.name },
-  { key: "pass", type: "num", label: "Pass (of 8)", get: (r) => r.grade.passCount },
-  ...CIDS.map((id): FilterColumn<TrendRow> => ({ key: id, type: "cat", label: SHORT[id], get: (r) => passTxt(crit(r, id)?.pass) })),
-  { key: "rs", type: "num", label: "RS (used for C8)", get: (r) => r.grade.values.rs },
-  { key: "rsScope", type: "num", label: "RS vs scope", get: (r) => r.rsScope ?? null },
-  { key: "aboveLow", type: "num", label: "% above 52w low", get: (r) => r.grade.values.pctAboveLow },
-  { key: "belowHigh", type: "num", label: "% from 52w high", get: (r) => r.grade.values.pctBelowHigh },
-  { key: "slope", type: "num", label: "Slow MA slope %", get: (r) => r.grade.values.slowSlopePct },
-  { key: "months", type: "num", label: "Months rising", get: (r) => r.grade.values.monthsRising },
-  { key: "since", type: "date", label: "Passing since", get: (r) => r.grade.since },
-];
+// Column catalog (docs/plain-english-headers-plan.md §E6): ONE header + hover
+// definition per column, frame/threshold-aware; feeds the <th> and the filter
+// labels. Keys are the persisted sort/filter keys and never change. CSV headers
+// stay as they are (§1.5).
+interface TTCtx { frame: TrendFrame; params: TrendTemplateParams }
+const TT_HEAD: Record<string, (c: TTCtx) => { label: string; hint: Hint }> = {
+  ticker: () => ({ label: "Ticker", hint: { does: "The name graded. Click the row for its checklist and chart." } }),
+  name: () => ({ label: "Name", hint: { does: "Company name." } }),
+  pass: () => ({ label: "Criteria met (of 8)", hint: { does: "How many of the 8 criteria pass on the latest bar.", read: "Sorts 8/8 first, then by RS. n/7 = only 7 could be graded (e.g. no RS or too little history)." } }),
+  c1: (c) => ({ label: criterionHeader("c1", c.frame, c.params), hint: { does: `C1: ${criterionLabel("c1", c.frame)} (simple MAs).` } }),
+  c2: (c) => ({ label: criterionHeader("c2", c.frame, c.params), hint: { does: `C2: ${criterionLabel("c2", c.frame)}.` } }),
+  c3: (c) => ({ label: criterionHeader("c3", c.frame, c.params), hint: { does: `C3: the slow MA is higher than it was ${c.params.slopeMonths} month${c.params.slopeMonths === 1 ? "" : "s"} ago.`, read: "Minervini prefers at least 4–5 months of rise; see Months MA rising." } }),
+  c4: (c) => ({ label: criterionHeader("c4", c.frame, c.params), hint: { does: `C4: ${criterionLabel("c4", c.frame)}.` } }),
+  c5: (c) => ({ label: criterionHeader("c5", c.frame, c.params), hint: { does: `C5: ${criterionLabel("c5", c.frame)}.` } }),
+  c6: (c) => ({ label: criterionHeader("c6", c.frame, c.params), hint: { does: `C6: price at least ${c.params.aboveLowPct}% above its 52-week low.` } }),
+  c7: (c) => ({ label: criterionHeader("c7", c.frame, c.params), hint: { does: `C7: price no more than ${c.params.withinHighPct}% below its 52-week high.` } }),
+  c8: (c) => ({ label: criterionHeader("c8", c.frame, c.params), hint: { does: `C8: RS rating (1–99) of at least ${c.params.rsMin}.`, read: "Graded only as of today, so it is left out of Passing since." } }),
+  rs: () => ({ label: "RS rating (1–99)", hint: { does: "RS rating used for C8: weighted 12-month return (40% on the last 3 months) ranked across the global universe nightly.", read: "ˢ = not in the global table, so ranked within this scope instead." } }),
+  rsScope: () => ({ label: "RS within scope", hint: { does: "RS rating (1–99) ranked within this run's names only.", read: "Needs a wide scope (30+ names) to mean much." } }),
+  aboveLow: () => ({ label: "% above 52w low", hint: { does: "How far price is above its 52-week low (intraday lows when available, else closes)." } }),
+  belowHigh: () => ({ label: "% from 52w high", hint: { does: "Price vs its 52-week high: 0% = at the high, −10% = 10% below it.", read: "Always 0 or negative." } }),
+  slope: (c) => ({ label: `${TREND_FRAMES[c.frame].slow}${c.frame === "daily" ? "d" : c.frame === "weekly" ? "w" : "mo"} MA change %`, hint: { does: `Change in the slow MA over the C3 window (${c.params.slopeMonths} month${c.params.slopeMonths === 1 ? "" : "s"}).` } }),
+  months: () => ({ label: "Months MA rising", hint: { does: "Months in a row the slow MA has risen (month over month).", read: "Minervini's ideal is 4–5 or more." } }),
+  since: () => ({ label: "Passing since", hint: { does: "First bar of the current unbroken run in which C1–C7 all pass.", read: "≤ = the run reaches back to the first gradeable bar, so it began at or before this date. Blank when C1–C7 don't all pass today." } }),
+};
+
+function ttColumns(ctx: TTCtx): FilterColumn<TrendRow>[] {
+  const L = (k: string) => TT_HEAD[k](ctx).label;
+  return [
+    { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+    { key: "name", type: "text", label: L("name"), get: (r) => r.name },
+    { key: "pass", type: "num", label: L("pass"), get: (r) => r.grade.passCount },
+    ...CIDS.map((id): FilterColumn<TrendRow> => ({ key: id, type: "cat", label: L(id), get: (r) => passTxt(crit(r, id)?.pass) })),
+    { key: "rs", type: "num", label: L("rs"), get: (r) => r.grade.values.rs },
+    { key: "rsScope", type: "num", label: L("rsScope"), get: (r) => r.rsScope ?? null },
+    { key: "aboveLow", type: "num", label: L("aboveLow"), get: (r) => r.grade.values.pctAboveLow },
+    { key: "belowHigh", type: "num", label: L("belowHigh"), get: (r) => r.grade.values.pctBelowHigh },
+    { key: "slope", type: "num", label: L("slope"), get: (r) => r.grade.values.slowSlopePct },
+    { key: "months", type: "num", label: L("months"), get: (r) => r.grade.values.monthsRising },
+    { key: "since", type: "date", label: L("since"), get: (r) => r.grade.since },
+  ];
+}
 
 const fmtPct = (v: number | null | undefined, dp = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(dp)}%`);
 
@@ -108,7 +139,9 @@ export default function TrendTemplate() {
   const [quick, setQuick] = useState<Quick>("any");
   const [openKey, setOpenKey] = useState<string | null>(null);
 
-  const cf = useColumnFilters(COLUMNS, { persistKey: "trend-template" });
+  const ttCtx = useMemo<TTCtx>(() => ({ frame: ranFrame, params }), [ranFrame, params]);
+  const ttCols = useMemo(() => ttColumns(ttCtx), [ttCtx]);
+  const cf = useColumnFilters(ttCols, { persistKey: "trend-template" });
   const sort = useTableSort<TrendRow>("pass", "desc", "desc", "trend-template");
 
   // ── Persistence
@@ -208,11 +241,14 @@ export default function TrendTemplate() {
 
   const spec = TREND_FRAMES[frame];
   const stale = rows.length > 0 && ranFrame !== frame;
-  const th = (key: string, label: string, align: "left" | "right" | "center" = "left", title?: string) => (
-    <th className={`px-1.5 py-1 font-medium text-${align} whitespace-nowrap`} key={key}>
-      <SortHeader label={label} columnKey={key} sort={sort} align={align} title={title} filter={<ColumnFilterButton cf={cf} columnKey={key} rows={quickRows} />} />
-    </th>
-  );
+  const th = (key: string, align: "left" | "right" | "center" = "left") => {
+    const h = TT_HEAD[key](ttCtx);
+    return (
+      <th className={`px-1.5 py-1 font-medium text-${align} align-bottom`} key={key}>
+        <ColHead label={h.label} hint={h.hint} hintId={`col-tt-${key}`} col={key} sort={sort} align={align} filter={<ColumnFilterButton cf={cf} columnKey={key} rows={quickRows} />} />
+      </th>
+    );
+  };
   const numIn = (k: keyof TrendTemplateParams, label: string, min: number, max: number, suffix: string, title: string) => (
     <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title={title}>
       {label}
@@ -290,10 +326,10 @@ export default function TrendTemplate() {
         <div className="px-3 py-2 space-y-2">
           <div className="flex items-center gap-2 flex-wrap text-[11px]" data-testid="tt-run-summary">
             <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300" data-testid="tt-count-all">{summary.all} pass all 8</span>
-            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300" data-testid="tt-count-near" title={Object.entries(summary.nearMiss).map(([k, v]) => `${SHORT[k as CriterionId]} misses ${v}`).join(" · ")}>
-              {summary.near} at 7 of 8{summary.near ? ` (${Object.entries(summary.nearMiss).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${SHORT[k as CriterionId]}×${v}`).join(", ")})` : ""}
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300" data-testid="tt-count-near" title={Object.entries(summary.nearMiss).map(([k, v]) => `${criterionHeader(k as CriterionId, ranFrame, params)} misses ${v}`).join(" · ")}>
+              {summary.near} at 7 of 8{summary.near ? ` (${Object.entries(summary.nearMiss).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${criterionHeader(k as CriterionId, ranFrame, params)} ×${v}`).join(", ")})` : ""}
             </span>
-            {summary.top && <span className="px-2 py-0.5 rounded-full bg-muted text-muted-foreground" data-testid="tt-top-fail">most failed: {SHORT[summary.top[0] as CriterionId]} ({summary.top[1]} of {rows.length})</span>}
+            {summary.top && <span className="px-2 py-0.5 rounded-full bg-muted text-muted-foreground" data-testid="tt-top-fail">most failed: {criterionHeader(summary.top[0] as CriterionId, ranFrame, params)} ({summary.top[1]} of {rows.length})</span>}
             {rsInfo?.global ? (
               <span className="text-muted-foreground" data-testid="tt-rs-global">
                 · {TREND_FRAMES[ranFrame].label} · RS ranked across the global universe ({rsInfo.count.toLocaleString()} names{rsInfo.asOf ? `, prices to ${rsInfo.asOf}` : ""})
@@ -319,17 +355,17 @@ export default function TrendTemplate() {
             <table className="w-full text-xs" data-testid="tt-table">
               <thead className="bg-card border-b border-border sticky top-0">
                 <tr className="text-muted-foreground">
-                  {th("ticker", "Ticker")}
-                  {th("name", "Name")}
-                  {th("pass", "Pass", "center", "Criteria passing (of 8). Sort ranks 8/8 first, then RS")}
-                  {CIDS.map((id) => th(id, SHORT[id], "center", rows[0]?.grade.criteria.find((c) => c.id === id)?.label))}
-                  {th("rs", "RS", "right", "RS rating 1–99 used for C8: weighted 12-month return (40% last 3 months) ranked across the global universe nightly; ˢ = not in that table, ranked within this scope")}
-                  {th("rsScope", "RS scope", "right", "RS ranked within this run's scope only")}
-                  {th("aboveLow", "▲ low", "right", "% above the 52-week low")}
-                  {th("belowHigh", "▼ high", "right", "% from the 52-week high")}
-                  {th("slope", "MA slope", "right", "Slow MA change over the C3 window")}
-                  {th("months", "Mo ↑", "right", "Months in a row the slow MA has risen")}
-                  {th("since", "Since", "right", "First bar of the current run where C1–C7 all pass")}
+                  {th("ticker")}
+                  {th("name")}
+                  {th("pass", "center")}
+                  {CIDS.map((id) => th(id, "center"))}
+                  {th("rs", "right")}
+                  {th("rsScope", "right")}
+                  {th("aboveLow", "right")}
+                  {th("belowHigh", "right")}
+                  {th("slope", "right")}
+                  {th("months", "right")}
+                  {th("since", "right")}
                 </tr>
               </thead>
               <tbody>

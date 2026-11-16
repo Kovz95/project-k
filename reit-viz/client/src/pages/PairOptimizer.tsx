@@ -48,9 +48,12 @@ import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
-import "@/lib/hints/pairOptimizer"; // registers the control-hint catalog
+import { PAIROPT_HINTS } from "@/lib/hints/pairOptimizer"; // registers the control-hint catalog
+import { PS } from "@/lib/columns/pairStats";
+import { G } from "@/lib/columns/glossary";
 import { hasClassFilters as hasClfFilters } from "@/lib/classFilterCore";
 import type { ScopeStart } from "@/lib/groupScope";
 
@@ -168,24 +171,46 @@ export default function PairOptimizer() {
   // Display label for pair legs: basket legs show the basket's name.
   const dispTicker = useCallback((tk: string) => basketDisplayName(tk, baskets as any[]), [baskets]);
 
+  // Frequency the shown results were computed at (the selector can change after a
+  // run). Half-life and z windows count bars of the spread series: trading days on
+  // Daily and the "on daily" modes (lib/pairSweep forward-fills back to daily),
+  // weeks / months on Weekly / Monthly — docs/plain-english-headers-plan.md §B9.
+  const [resultsFreq, setResultsFreq] = useState<string>(frequency);
+  const barUnit: "days" | "bars" = resultsFreq === "weekly" || resultsFreq === "monthly" ? "bars" : "days";
+  const barNote = resultsFreq === "weekly" ? " (1 bar = 1 week)" : resultsFreq === "monthly" ? " (1 bar = 1 month)" : "";
+  const colLabel = useMemo(() => ({
+    pair: "Pair",
+    halfLife: PS.halfLife(barUnit),
+    hurst: "Hurst (< 0.5 = reverting)",
+    adf: "Stationarity p (ADF)",
+    window: `Best z window (${barUnit})`,
+    buySigs: "Long-A signals",
+    sellSigs: "Short-A signals",
+    hit: (h: string) => (returnMode === "band" ? G.inBand(h) : `Hit target at end ${h} %`),
+    pf: (h: string) => `Profit factor ${h}`,
+    score: "Score (0–100)",
+  }), [barUnit, returnMode]);
+  const halfLifeHint = useMemo(() => ({ ...PAIROPT_HINTS["pairopt-col-half-life"], note: `This run: ${barUnit}${barNote}.` }), [barUnit, barNote]);
+  const windowHint = useMemo(() => ({ ...PAIROPT_HINTS["pairopt-col-window"], note: `This run: ${barUnit}${barNote}.` }), [barUnit, barNote]);
+
   // ── Column filters (results table) — displayed units: hit rates in %. ──
   const resultColumns = useMemo<FilterColumn<PairResult>[]>(() => [
-    { key: "pair", type: "text", label: "Pair", get: (r) => `${dispTicker(r.tickerA)} / ${dispTicker(r.tickerB)}` },
-    { key: "halfLife", type: "num", label: "Half-Life (d)", get: (r) => r.halfLife },
-    { key: "hurst", type: "num", label: "Hurst", get: (r) => r.hurstExponent },
-    { key: "adf", type: "num", label: "ADF p", get: (r) => r.adfPValue },
-    { key: "window", type: "num", label: "Window (d)", get: (r) => r.bestWindow },
-    { key: "buySigs", type: "num", label: "Buy Sigs", get: (r) => (r.buySummary as any)?.count ?? null },
-    { key: "sellSigs", type: "num", label: "Sell Sigs", get: (r) => (r.sellSummary as any)?.count ?? null },
+    { key: "pair", type: "text", label: colLabel.pair, get: (r) => `${dispTicker(r.tickerA)} / ${dispTicker(r.tickerB)}` },
+    { key: "halfLife", type: "num", label: colLabel.halfLife, get: (r) => r.halfLife },
+    { key: "hurst", type: "num", label: colLabel.hurst, get: (r) => r.hurstExponent },
+    { key: "adf", type: "num", label: colLabel.adf, get: (r) => r.adfPValue },
+    { key: "window", type: "num", label: colLabel.window, get: (r) => r.bestWindow },
+    { key: "buySigs", type: "num", label: colLabel.buySigs, get: (r) => (r.buySummary as any)?.count ?? null },
+    { key: "sellSigs", type: "num", label: colLabel.sellSigs, get: (r) => (r.sellSummary as any)?.count ?? null },
     ...FWD_HORIZONS.map((h): FilterColumn<PairResult> => ({
-      key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+      key: `hit-${h.label}`, type: "num", label: colLabel.hit(h.label),
       get: (r) => { const v = combinedHitRate(r, h.label, returnMode); return v == null ? null : v * 100; },
     })),
     ...FWD_HORIZONS.filter((_: HorizonDef, i: number) => i >= 2).map((h): FilterColumn<PairResult> => ({
-      key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => pairProfitFactor(r, h.label),
+      key: `pf-${h.label}`, type: "num", label: colLabel.pf(h.label), get: (r) => pairProfitFactor(r, h.label),
     })),
-    { key: "score", type: "num", label: "Score", get: (r) => r.compositeScore },
-  ], [dispTicker, returnMode]);
+    { key: "score", type: "num", label: colLabel.score, get: (r) => r.compositeScore },
+  ], [dispTicker, returnMode, colLabel]);
   const cf = useColumnFilters(resultColumns, { persistKey: "pair-opt-results" });
 
   const effectiveTickers = mode === "scan" ? pinnedUniverse : filteredTickers;
@@ -259,7 +284,7 @@ export default function PairOptimizer() {
       if (Array.isArray(state.results)) setResults(state.results);
       if (state.expandedPair !== undefined) setExpandedPair(state.expandedPair);
       if (state.sortBy) setSortBy(state.sortBy);
-      if (isValidFrequency(state.frequency)) setFrequency(state.frequency);
+      if (isValidFrequency(state.frequency)) { setFrequency(state.frequency); setResultsFreq(state.frequency); }
       if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     },
     [setFrequency, setResults, cf.setAll]
@@ -374,6 +399,7 @@ export default function PairOptimizer() {
   const handleRun = useCallback(async () => {
     setShowLoading(true);
     setResults([]);
+    setResultsFreq(frequency);
     cancelRef.current = false;
 
     const dates = await fetchGlobalDates();
@@ -865,7 +891,7 @@ export default function PairOptimizer() {
                     className={`text-[9px] font-mono px-2 py-0.5 rounded ${sortBy === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground border border-border"}`}
                     onClick={() => setSortBy(s)}
                   >
-                    {s === "score" ? "Score" : s === "halfLife" ? "Half-Life" : "Hurst"}
+                    {s === "score" ? "Score" : s === "halfLife" ? "Half-life" : "Hurst"}
                   </button></Hinted>
                 ))}
                 <HintExplainer id="pairopt-score" />
@@ -880,22 +906,22 @@ export default function PairOptimizer() {
               <table className="w-full text-[10px] font-mono">
                 <thead>
                   <tr className="bg-card text-muted-foreground">
-                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="pairopt-col-pair"><SortHeader label="Pair" columnKey="pair" sort={headerSort} title={hintTitle("pairopt-col-pair")} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={sortedResults} />} /></th>
-                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-half-life"><SortHeader label="Half-Life" columnKey="halfLife" sort={headerSort} title={hintTitle("pairopt-col-half-life")} filter={<ColumnFilterButton cf={cf} columnKey="halfLife" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-hurst"><SortHeader label="Hurst" columnKey="hurst" sort={headerSort} title={hintTitle("pairopt-col-hurst")} filter={<ColumnFilterButton cf={cf} columnKey="hurst" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-adf"><SortHeader label="ADF p" columnKey="adf" sort={headerSort} title={hintTitle("pairopt-col-adf")} filter={<ColumnFilterButton cf={cf} columnKey="adf" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-window"><SortHeader label="Window" columnKey="window" sort={headerSort} title={hintTitle("pairopt-col-window")} filter={<ColumnFilterButton cf={cf} columnKey="window" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-buy-sigs"><SortHeader label="Buy Sigs" columnKey="buySigs" sort={headerSort} title={hintTitle("pairopt-col-buy-sigs")} filter={<ColumnFilterButton cf={cf} columnKey="buySigs" rows={sortedResults} />} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-sell-sigs"><SortHeader label="Sell Sigs" columnKey="sellSigs" sort={headerSort} title={hintTitle("pairopt-col-sell-sigs")} filter={<ColumnFilterButton cf={cf} columnKey="sellSigs" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="pairopt-col-pair"><SortHeader label={colLabel.pair} columnKey="pair" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-pair"]} hintId="pairopt-col-pair" filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={sortedResults} />} /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-half-life"><SortHeader label={colLabel.halfLife} columnKey="halfLife" sort={headerSort} hint={halfLifeHint} hintId="pairopt-col-half-life" filter={<ColumnFilterButton cf={cf} columnKey="halfLife" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-hurst"><SortHeader label={colLabel.hurst} columnKey="hurst" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-hurst"]} hintId="pairopt-col-hurst" filter={<ColumnFilterButton cf={cf} columnKey="hurst" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-adf"><SortHeader label={colLabel.adf} columnKey="adf" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-adf"]} hintId="pairopt-col-adf" filter={<ColumnFilterButton cf={cf} columnKey="adf" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-window"><SortHeader label={colLabel.window} columnKey="window" sort={headerSort} hint={windowHint} hintId="pairopt-col-window" filter={<ColumnFilterButton cf={cf} columnKey="window" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-buy-sigs"><SortHeader label={colLabel.buySigs} columnKey="buySigs" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-buy-sigs"]} hintId="pairopt-col-buy-sigs" filter={<ColumnFilterButton cf={cf} columnKey="buySigs" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-sell-sigs"><SortHeader label={colLabel.sellSigs} columnKey="sellSigs" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-sell-sigs"]} hintId="pairopt-col-sell-sigs" filter={<ColumnFilterButton cf={cf} columnKey="sellSigs" rows={sortedResults} />} align="center" /></th>
                     {FWD_HORIZONS.map((h: HorizonDef) => (
                       <th key={h.label} className="text-center px-2 py-1 font-bold" data-testid={`pairopt-col-hit-${h.label}`}>
-                        <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} title={hintTitle("pairopt-col-hit")} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
+                        <SortHeader label={colLabel.hit(h.label)} columnKey={`hit-${h.label}`} sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-hit"]} hintId="pairopt-col-hit" filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
                       </th>
                     ))}
                     {FWD_HORIZONS.filter((_: HorizonDef, i: number) => i >= 2).map((h: HorizonDef) => (
-                      <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`pairopt-col-pf-${h.label}`}><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} title={hintTitle("pairopt-col-pf")} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
+                      <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`pairopt-col-pf-${h.label}`}><SortHeader label={colLabel.pf(h.label)} columnKey={`pf-${h.label}`} sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-pf"]} hintId="pairopt-col-pf" filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
                     ))}
-                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-score"><SortHeader label="Score" columnKey="score" sort={headerSort} title={hintTitle("pairopt-col-score")} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-score"><SortHeader label={colLabel.score} columnKey="score" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-score"]} hintId="pairopt-col-score" filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -913,7 +939,7 @@ export default function PairOptimizer() {
                       sendConfigToCharts({
                         ticker: pairKey,
                         series: { kind: "ratio", a: row.tickerA, b: row.tickerB, metric },
-                        label: `Pair ${dispTicker(row.tickerA)}/${dispTicker(row.tickerB)} ${metric} z ${row.bestWindow}d ±${Math.abs(sellThreshold)}σ${spreadMethod === "ratio" ? "" : " (optimized on A−B; Charts shows A/B)"}`,
+                        label: `Pair ${dispTicker(row.tickerA)}/${dispTicker(row.tickerB)} ${metric} z ${row.bestWindow}${barUnit === "days" ? "d" : " bars"} ±${Math.abs(sellThreshold)}σ${spreadMethod === "ratio" ? "" : " (optimized on A−B; Charts shows A/B)"}`,
                         source: "research:pairopt",
                         indicators: [{ kind: "registry", id: "zscore", params: { window: row.bestWindow }, ...(freq ? { freq } : {}) }],
                       });
@@ -948,7 +974,7 @@ export default function PairOptimizer() {
                           </span>
                         </td>
                         <td className={`text-center px-2 py-1 ${row.halfLife < 30 ? "text-emerald-400 font-bold" : row.halfLife < 63 ? "text-green-400" : row.halfLife < 126 ? "text-yellow-300" : "text-muted-foreground"}`}>
-                          {row.halfLife === Infinity ? "∞" : `${row.halfLife}d`}
+                          {row.halfLife === Infinity ? "∞" : `${row.halfLife}${barUnit === "days" ? "d" : ""}`}
                         </td>
                         <td className={`text-center px-2 py-1 ${row.hurstExponent < 0.4 ? "text-emerald-400 font-bold" : row.hurstExponent < 0.5 ? "text-green-400" : "text-orange-400"}`}>
                           {row.hurstExponent.toFixed(3)}
@@ -956,7 +982,7 @@ export default function PairOptimizer() {
                         <td className={`text-center px-2 py-1 ${row.adfPValue <= 0.05 ? "text-emerald-400 font-bold" : row.adfPValue <= 0.1 ? "text-green-400" : "text-muted-foreground"}`}>
                           {row.adfPValue <= 0.01 ? "<.01" : row.adfPValue.toFixed(2)}
                         </td>
-                        <td className="text-center px-2 py-1 text-foreground">{row.bestWindow}d</td>
+                        <td className="text-center px-2 py-1 text-foreground">{row.bestWindow}{barUnit === "days" ? "d" : ""}</td>
                         <td className="text-center px-2 py-1 text-foreground">{buy?.count}</td>
                         <td className="text-center px-2 py-1 text-foreground">{sell?.count}</td>
                         {FWD_HORIZONS.map((h: HorizonDef) => {
@@ -1006,14 +1032,14 @@ export default function PairOptimizer() {
                 <table className="w-full text-[10px] font-mono">
                   <thead>
                     <tr className="text-muted-foreground">
-                      <th className="text-left px-1 py-0.5">Horizon</th>
-                      <th className="text-center px-1 py-0.5">Hit Rate</th>
-                      <th className="text-center px-1 py-0.5">Win Rate</th>
-                      <th className="text-center px-1 py-0.5">Avg Ret</th>
-                      <th className="text-center px-1 py-0.5">Median</th>
-                      <th className="text-center px-1 py-0.5">Avg Peak</th>
-                      <th className="text-center px-1 py-0.5">Avg Trough</th>
-                      <th className="text-center px-1 py-0.5">PF</th>
+                      <th className="text-left px-1 py-0.5"><ColHead col="horizon" hintId="pairopt-dcol-horizon" label="Horizon" hint={PAIROPT_HINTS["pairopt-dcol-horizon"]} /></th>
+                      <th className="text-center px-1 py-0.5"><ColHead col="hitRate" align="center" hintId="pairopt-dcol-hit" label="% hit target at end" hint={PAIROPT_HINTS["pairopt-dcol-hit"]} /></th>
+                      <th className="text-center px-1 py-0.5"><ColHead col="winRate" align="center" hintId="pairopt-dcol-win" label="% positive at end" hint={PAIROPT_HINTS["pairopt-dcol-win"]} /></th>
+                      <th className="text-center px-1 py-0.5"><ColHead col="avgReturn" align="center" hintId="pairopt-dcol-avg" label="Avg return %" hint={PAIROPT_HINTS["pairopt-dcol-avg"]} /></th>
+                      <th className="text-center px-1 py-0.5"><ColHead col="medianReturn" align="center" hintId="pairopt-dcol-median" label="Median return %" hint={PAIROPT_HINTS["pairopt-dcol-median"]} /></th>
+                      <th className="text-center px-1 py-0.5"><ColHead col="avgPeak" align="center" hintId="pairopt-dcol-peak" label="Avg best point %" hint={PAIROPT_HINTS["pairopt-dcol-peak"]} /></th>
+                      <th className="text-center px-1 py-0.5"><ColHead col="avgTrough" align="center" hintId="pairopt-dcol-trough" label="Avg worst point %" hint={PAIROPT_HINTS["pairopt-dcol-trough"]} /></th>
+                      <th className="text-center px-1 py-0.5"><ColHead col="profitFactor" align="center" hintId="pairopt-dcol-pf" label="Profit factor" hint={PAIROPT_HINTS["pairopt-dcol-pf"]} /></th>
                     </tr>
                   </thead>
                   <tbody>

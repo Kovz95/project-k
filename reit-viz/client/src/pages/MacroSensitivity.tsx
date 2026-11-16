@@ -19,6 +19,8 @@ import { SourceToggle } from "@/components/SourceToggle";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { Hinted } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { PagePresets } from "@/components/PagePresets";
@@ -114,23 +116,55 @@ function Spark({ values, now }: { values: number[]; now: number | null }) {
   );
 }
 
+// Column catalog (docs/plain-english-headers-plan.md §G6): header, filter label and hover
+// definition per column. Keys are the persisted `macro-sens` sort/filter keys; the CSV
+// keeps its machine headers. `unit` = "% per +100bp" (rate factors) or "% per +1%".
+interface MsCtx { unit: string; market: string | null; roll: number | null; regime: number | null }
+interface MsCol { label: string; header?: (c: MsCtx) => string; hint?: (c: MsCtx) => Hint }
+const withUnit = (label: string) => (c: MsCtx) => (c.unit ? `${label} (${c.unit})` : label);
+const MS_COLS: Record<string, MsCol> = {
+  ticker: { label: "Ticker", hint: () => ({ does: "Stock symbol; hover a cell for the name. An amber \"to <date>\" tag = price data ends early, so every value on the row is as of that date." }) },
+  group: { label: "Group", hint: () => ({ does: "The name's classification group at the level picked in Group by." }) },
+  beta: { label: "Beta to factor", header: withUnit("Beta to factor"), hint: (c) => ({ does: `Stock return per factor move${c.unit ? ` (${c.unit})` : ""}, from a factor-only regression over the lookback.`, read: "Negative = the stock falls when the factor rises. Green = positive, red = negative; bold when |t| ≥ 2." }) },
+  t: { label: "t-stat", hint: () => ({ does: "OLS t-statistic of Beta to factor.", read: "|t| ≥ 2 is the usual bar for 'probably not luck'." }) },
+  r2: { label: "R² factor only (%)", hint: () => ({ does: "Share of the stock's return variance the factor alone explains, in %." }) },
+  corr: { label: "Corr to factor", hint: () => ({ does: "Correlation of the stock's returns with the factor's changes over the lookback.", read: "−1 to +1; same sign as Beta to factor." }) },
+  betaCtrl: { label: "Beta ex-market", header: withUnit("Beta ex-market"), hint: (c) => ({ does: `Factor beta with the ${c.market ?? "market"} return held constant (two-factor regression)${c.unit ? `, ${c.unit}` : ""}.`, read: "What the factor does to the stock beyond moving the whole market." }) },
+  tCtrl: { label: "t-stat ex-market", hint: () => ({ does: "OLS t-statistic of Beta ex-market.", read: "|t| ≥ 2 ≈ probably not luck." }) },
+  betaMkt: { label: "Market beta", hint: (c) => ({ does: `Beta to the ${c.market ?? "market"} return in the same two-factor regression (return per return).` }) },
+  r2Ctrl: { label: "R² factor + market (%)", hint: () => ({ does: "Share of return variance explained by the factor and the market together, in %." }) },
+  rollNow: {
+    label: "Beta now (rolling)",
+    header: (c) => `Beta now (${c.roll ?? "rolling"}-period)${c.unit ? ` (${c.unit})` : ""}`,
+    hint: (c) => ({ does: `Latest rolling beta over the last ${c.roll ?? "N"} periods${c.market ? `, ex-market (${c.market} held constant)` : " (factor only)"}.`, read: "Compare with the lookback beta to see whether the sensitivity has shifted lately." }),
+  },
+  rollPctile: { label: "Beta now %ile", hint: () => ({ does: "Where today's rolling beta sits in its own full history, 0–100.", read: "0 = the most negative it has been, 100 = the most positive." }) },
+  spark: { label: "Rolling beta history", hint: () => ({ does: "The rolling beta over the full history (sparkline); hover a cell for its min / median / max." }) },
+  betaRising: {
+    label: "Beta when factor rising",
+    hint: (c) => ({ does: `Beta over the periods when the factor had risen over the trailing ${c.regime ?? "N"} periods${c.market ? " (ex-market)" : ""}.`, read: "Hover a cell for how many periods it uses." }),
+  },
+  betaFalling: { label: "Beta when factor falling", hint: (c) => ({ does: `The same, over periods when the factor had fallen over the trailing ${c.regime ?? "N"} periods${c.market ? " (ex-market)" : ""}.` }) },
+  n: { label: "Periods", hint: () => ({ does: "Observations (periods at the run frequency) in the lookback regression.", read: "Hover a cell for the date range." }) },
+};
+
 // Column filters — values in displayed units.
 const COLUMNS: FilterColumn<Row>[] = [
-  { key: "ticker", type: "text", label: "Sym", get: (r) => r.ticker },
-  { key: "group", type: "cat", label: "Group", get: (r) => r.group },
-  { key: "beta", type: "num", label: "β raw", get: (r) => r.beta },
-  { key: "t", type: "num", label: "t raw", get: (r) => r.t },
-  { key: "r2", type: "num", label: "R² raw %", get: (r) => r.r2 * 100 },
-  { key: "corr", type: "num", label: "Corr", get: (r) => r.corr },
-  { key: "betaCtrl", type: "num", label: "β ctrl", get: (r) => r.betaCtrl },
-  { key: "tCtrl", type: "num", label: "t ctrl", get: (r) => r.tCtrl },
-  { key: "betaMkt", type: "num", label: "β mkt", get: (r) => r.betaMkt },
-  { key: "r2Ctrl", type: "num", label: "R² ctrl %", get: (r) => (r.r2Ctrl == null ? null : r.r2Ctrl * 100) },
-  { key: "rollNow", type: "num", label: "Rolling β now", get: (r) => r.rollNow },
-  { key: "rollPctile", type: "num", label: "Pctile", get: (r) => r.rollPctile },
-  { key: "betaRising", type: "num", label: "β rising", get: (r) => r.betaRising },
-  { key: "betaFalling", type: "num", label: "β falling", get: (r) => r.betaFalling },
-  { key: "n", type: "num", label: "N", get: (r) => r.n },
+  { key: "ticker", type: "text", label: MS_COLS.ticker.label, get: (r) => r.ticker },
+  { key: "group", type: "cat", label: MS_COLS.group.label, get: (r) => r.group },
+  { key: "beta", type: "num", label: MS_COLS.beta.label, get: (r) => r.beta },
+  { key: "t", type: "num", label: MS_COLS.t.label, get: (r) => r.t },
+  { key: "r2", type: "num", label: MS_COLS.r2.label, get: (r) => r.r2 * 100 },
+  { key: "corr", type: "num", label: MS_COLS.corr.label, get: (r) => r.corr },
+  { key: "betaCtrl", type: "num", label: MS_COLS.betaCtrl.label, get: (r) => r.betaCtrl },
+  { key: "tCtrl", type: "num", label: MS_COLS.tCtrl.label, get: (r) => r.tCtrl },
+  { key: "betaMkt", type: "num", label: MS_COLS.betaMkt.label, get: (r) => r.betaMkt },
+  { key: "r2Ctrl", type: "num", label: MS_COLS.r2Ctrl.label, get: (r) => (r.r2Ctrl == null ? null : r.r2Ctrl * 100) },
+  { key: "rollNow", type: "num", label: MS_COLS.rollNow.label, get: (r) => r.rollNow },
+  { key: "rollPctile", type: "num", label: MS_COLS.rollPctile.label, get: (r) => r.rollPctile },
+  { key: "betaRising", type: "num", label: MS_COLS.betaRising.label, get: (r) => r.betaRising },
+  { key: "betaFalling", type: "num", label: MS_COLS.betaFalling.label, get: (r) => r.betaFalling },
+  { key: "n", type: "num", label: MS_COLS.n.label, get: (r) => r.n },
 ];
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -462,6 +496,7 @@ export default function MacroSensitivity() {
   const segBtn = (on: boolean) => `px-2.5 py-1 text-[11px] ${on ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:bg-muted/40"}`;
   const unitLabel = runMeta ? (runMeta.factorKind === "diff" ? "% per +100bp" : "% per +1%") : "";
   const hasCtrl = !!runMeta?.market;
+  const msCtx: MsCtx = { unit: unitLabel, market: runMeta?.market ?? null, roll: runMeta?.rollWindow ?? null, regime: runMeta?.regimeWindow ?? null };
 
   return (
     <div className="h-full overflow-y-auto" data-testid="macro-sens-page">
@@ -721,33 +756,25 @@ export default function MacroSensitivity() {
               <table className="w-full text-[11px]" data-testid="msens-table">
                 <thead className="bg-card/40 sticky top-0">
                   <tr>
-                    {([
-                      ["ticker", "Sym", "left", ""],
-                      ["group", "Group", "left", ""],
-                      ["beta", "β raw", "right", `Factor-only slope (${unitLabel})`],
-                      ["t", "t", "right", "OLS t-stat of β raw; |t| ≥ 2 shown bold"],
-                      ["r2", "R²", "right", "Share of return variance explained by the factor alone"],
-                      ["corr", "Corr", "right", "Correlation of returns with factor changes"],
-                      ...(hasCtrl ? [
-                        ["betaCtrl", "β ctrl", "right", `Factor slope with ${runMeta?.market} return held constant (${unitLabel})`],
-                        ["tCtrl", "t ctrl", "right", "OLS t-stat of β ctrl"],
-                        ["betaMkt", "β mkt", "right", `Market beta to ${runMeta?.market} in the same regression`],
-                        ["r2Ctrl", "R² ctrl", "right", "R² of the factor + market regression"],
-                      ] : []),
-                      ["rollNow", "Roll β now", "right", `Latest ${runMeta?.rollWindow ?? ""}-period rolling β (${hasCtrl ? "controlled" : "raw"})`],
-                      ["rollPctile", "Pctile", "right", "Where today's rolling β sits in its own full history (0 = most negative ever)"],
-                      ["spark", "Rolling β history", "left", ""],
-                      ["betaRising", "β rising", "right", `β over periods when the factor rose over the trailing ${runMeta?.regimeWindow ?? ""} periods`],
-                      ["betaFalling", "β falling", "right", "β over periods when the factor fell"],
-                      ["n", "N", "right", "Periods in the lookback regression"],
-                    ] as Array<[string, string, "left" | "right", string]>).map(([key, label, align, title]) => (
-                      <th key={key} className={`px-2 py-1 font-mono text-${align}`} title={title}>
-                        {key === "spark" ? label : (
-                          <SortHeader label={label} columnKey={key} sort={sort} align={align}
-                            filter={<ColumnFilterButton cf={cf} columnKey={key} rows={results} />} />
-                        )}
-                      </th>
-                    ))}
+                    {(["ticker", "group", "beta", "t", "r2", "corr",
+                      ...(hasCtrl ? ["betaCtrl", "tCtrl", "betaMkt", "r2Ctrl"] : []),
+                      "rollNow", "rollPctile", "spark", "betaRising", "betaFalling", "n",
+                    ]).map((key) => {
+                      const def = MS_COLS[key];
+                      const align = key === "ticker" || key === "group" || key === "spark" ? "left" : "right";
+                      const label = def.header ? def.header(msCtx) : def.label;
+                      const hint = def.hint?.(msCtx);
+                      return (
+                        <th key={key} className={`px-2 py-1 font-mono align-bottom text-${align}`} data-col={key}>
+                          {key === "spark" ? (
+                            <Hinted id={`msens-col-${key}`} hint={hint} span><span>{label}</span></Hinted>
+                          ) : (
+                            <SortHeader label={label} hint={hint} hintId={`msens-col-${key}`} columnKey={key} sort={sort} align={align}
+                              filter={<ColumnFilterButton cf={cf} columnKey={key} rows={results} />} />
+                          )}
+                        </th>
+                      );
+                    })}
                     <th className="px-2 py-1" />
                   </tr>
                 </thead>

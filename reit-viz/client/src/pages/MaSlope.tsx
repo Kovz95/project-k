@@ -42,6 +42,8 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColHead } from "@/components/ColHead";
+import { msHeader, msFilterLabel, msHelp, type MsCtx } from "@/lib/maSlopeColumns";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { DEFAULT_PERIODS } from "@/lib/findBestMA";
@@ -276,17 +278,17 @@ function DirBadge({ direction, kind }: { direction: "up" | "down"; kind: "slope"
 // ─── Column filters (values in DISPLAYED units: pUp shown as % → ×100;
 //     edges/means are already % / pp) ─────────────────────────────────────────
 const sideLabel = (side: "up" | "down") => (side === "up" ? "LONG↑" : "SHORT↓");
-const DD_CONFIG_COLUMNS: FilterColumn<ConfigEval>[] = [
-  { key: "config", type: "text", label: "Config", get: (r) => configLabel(r.params) },
-  { key: "nUp", type: "num", label: "N↑", get: (r) => r.nUp },
-  { key: "nDown", type: "num", label: "N↓", get: (r) => r.nDown },
-  { key: "perYear", type: "num", label: "Ev/yr", get: (r) => r.eventsPerYear },
-  { key: "side", type: "cat", label: "Side", get: (r) => sideLabel(r.side) },
-  { key: "edge", type: "num", label: "Edge (pp)", get: (r) => r.edge },
-  { key: "t", type: "num", label: "t", get: (r) => r.tStat },
-  { key: "score", type: "num", label: "Score", get: (r) => r.score },
-  { key: "oos", type: "num", label: "OOS edge (pp)", get: (r) => r.holdout?.hoEdge ?? null },
-  { key: "last", type: "date", label: "Last", get: (r) => r.lastEvent?.dailyDate ?? null },
+const ddConfigColumns = (c: MsCtx): FilterColumn<ConfigEval>[] => [
+  { key: "config", type: "text", label: msFilterLabel("config", c), get: (r) => configLabel(r.params) },
+  { key: "nUp", type: "num", label: msFilterLabel("nUp", c), get: (r) => r.nUp },
+  { key: "nDown", type: "num", label: msFilterLabel("nDown", c), get: (r) => r.nDown },
+  { key: "perYear", type: "num", label: msFilterLabel("perYear", c), get: (r) => r.eventsPerYear },
+  { key: "side", type: "cat", label: msFilterLabel("side", c), get: (r) => sideLabel(r.side) },
+  { key: "edge", type: "num", label: msFilterLabel("edge", c), get: (r) => r.edge },
+  { key: "t", type: "num", label: msFilterLabel("t", c), get: (r) => r.tStat },
+  { key: "score", type: "num", label: msFilterLabel("score", c), get: (r) => r.score },
+  { key: "oos", type: "num", label: msFilterLabel("oos", c), get: (r) => r.holdout?.hoEdge ?? null },
+  { key: "last", type: "date", label: msFilterLabel("last", c), get: (r) => r.lastEvent?.dailyDate ?? null },
 ];
 type StudyEvent = StudyResult["events"][number];
 
@@ -396,21 +398,19 @@ function TypeChecklist({ selected, onChange }: { selected: MaType[]; onChange: (
   );
 }
 
+const HZ_CTX: MsCtx = { h: "" };
+
 /** Study-side per-horizon stats table (event vs unconditional baseline). */
 function HorizonTable({ study, freq }: { study: StudyResult; freq: SlopeFreq }) {
   return (
     <table className="text-[10px] font-mono border-collapse">
       <thead>
         <tr className="text-muted-foreground">
-          <th className="text-left pr-3 py-0.5">Horizon</th>
-          <th className="text-right pr-3">N</th>
-          <th className="text-right pr-3">Mean</th>
-          <th className="text-right pr-3">Median</th>
-          <th className="text-right pr-3">pUp</th>
-          <th className="text-right pr-3">p25/p75</th>
-          <th className="text-right pr-3">Base</th>
-          <th className="text-right pr-3">Edge</th>
-          <th className="text-right pr-3">t</th>
+          {(["horizon", "events", "mean", "median", "pUp", "iqr", "base", "edge", "t"] as const).map((k, i) => (
+            <th key={k} className={`${i === 0 ? "text-left py-0.5" : "text-right"} pr-3 align-bottom font-normal`}>
+              <ColHead col={`hz-${k}`} label={msHeader(`hz.${k}`, HZ_CTX)} hint={msHelp(`hz.${k}`, HZ_CTX)} align={i === 0 ? "left" : "right"} />
+            </th>
+          ))}
         </tr>
       </thead>
       <tbody>
@@ -512,7 +512,9 @@ export default function MaSlope() {
   const sort = useTableSort<ScanRow>("score", "desc", "desc", "ma-slope-scan");
   // Hit%/Mean read the primary horizon, so the getters follow primaryH; the OOS
   // column only exists while the holdout split is on.
+  const msCtx = useMemo<MsCtx>(() => ({ h: horizonLabel(freq, primaryH), holdout: settings.holdoutPct > 0 }), [freq, primaryH, settings.holdoutPct]);
   const scanColumns = useMemo<FilterColumn<ScanRow>[]>(() => {
+    const c = msCtx;
     const sideStats = (r: ScanRow) => {
       const b = r.best;
       return b ? statsAt(b.side === "up" ? b.upStudy : b.downStudy, primaryH) : undefined;
@@ -521,18 +523,18 @@ export default function MaSlope() {
     const cols: FilterColumn<ScanRow>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "config", type: "text", label: "Config", get: (r) => { const b = ok(r); return b ? `${configLabel(b.params)} ${sideLabel(b.side)}` : null; } },
-      { key: "last", type: "date", label: "Last inflection", get: (r) => ok(r)?.lastEvent?.dailyDate ?? null },
-      { key: "perYear", type: "num", label: "Ev/yr", get: (r) => ok(r)?.eventsPerYear ?? null },
-      { key: "n", type: "num", label: "N", get: (r) => { const b = ok(r); return b ? (b.side === "up" ? b.nUp : b.nDown) : null; } },
-      { key: "hit", type: "num", label: "Hit%", get: (r) => { if (!ok(r)) return null; const st = sideStats(r); return st && Number.isFinite(st.pUp) ? st.pUp * 100 : null; } },
-      { key: "mean", type: "num", label: "Mean %", get: (r) => { if (!ok(r)) return null; const st = sideStats(r); return st && Number.isFinite(st.mean) ? st.mean : null; } },
-      { key: "edge", type: "num", label: "Edge (pp)", get: (r) => ok(r)?.edge ?? null },
-      { key: "t", type: "num", label: "t", get: (r) => ok(r)?.tStat ?? null },
-      { key: "score", type: "num", label: "Score", get: (r) => ok(r)?.score ?? null },
+      { key: "last", type: "date", label: msFilterLabel("last", c), get: (r) => ok(r)?.lastEvent?.dailyDate ?? null },
+      { key: "perYear", type: "num", label: msFilterLabel("perYear", c), get: (r) => ok(r)?.eventsPerYear ?? null },
+      { key: "n", type: "num", label: msFilterLabel("n", c), get: (r) => { const b = ok(r); return b ? (b.side === "up" ? b.nUp : b.nDown) : null; } },
+      { key: "hit", type: "num", label: msFilterLabel("hit", c), get: (r) => { if (!ok(r)) return null; const st = sideStats(r); return st && Number.isFinite(st.pUp) ? st.pUp * 100 : null; } },
+      { key: "mean", type: "num", label: msFilterLabel("mean", c), get: (r) => { if (!ok(r)) return null; const st = sideStats(r); return st && Number.isFinite(st.mean) ? st.mean : null; } },
+      { key: "edge", type: "num", label: msFilterLabel("edge", c), get: (r) => ok(r)?.edge ?? null },
+      { key: "t", type: "num", label: msFilterLabel("t", c), get: (r) => ok(r)?.tStat ?? null },
+      { key: "score", type: "num", label: msFilterLabel("score", c), get: (r) => ok(r)?.score ?? null },
     ];
-    if (settings.holdoutPct > 0) cols.push({ key: "oos", type: "num", label: "OOS edge (pp)", get: (r) => ok(r)?.holdout?.hoEdge ?? null });
+    if (settings.holdoutPct > 0) cols.push({ key: "oos", type: "num", label: msFilterLabel("oos", c), get: (r) => ok(r)?.holdout?.hoEdge ?? null });
     return cols;
-  }, [primaryH, settings.holdoutPct]);
+  }, [primaryH, settings.holdoutPct, msCtx]);
   const cfScan = useColumnFilters(scanColumns, { persistKey: "ma-slope-scan" });
 
   // Template snapshot (PagePresets) — also what an alert reopens the page with.
@@ -920,12 +922,13 @@ export default function MaSlope() {
   );
 
   // Event-conditioning study for the selected config (slope sides only).
-  const cfConfigs = useColumnFilters(DD_CONFIG_COLUMNS, { persistKey: "ma-slope-configs" });
+  const ddConfigCols = useMemo(() => ddConfigColumns(msCtx), [msCtx]);
+  const cfConfigs = useColumnFilters(ddConfigCols, { persistKey: "ma-slope-configs" });
   const shownDdResults = useMemo(() => cfConfigs.apply(ddResults), [cfConfigs.apply, ddResults]);
   const eventColumns = useMemo<FilterColumn<StudyEvent>[]>(() => [
     { key: "date", type: "date", label: "Date", get: (e) => e.date },
     { key: "slope", type: "num", label: "Slope (bps/bar)", get: (e) => e.triggerValue },
-    ...SLOPE_HORIZONS[freq].map((h): FilterColumn<StudyEvent> => ({ key: `fwd${h.bars}`, type: "num", label: `${h.label} %`, get: (e) => e.fwd[h.bars] ?? null })),
+    ...SLOPE_HORIZONS[freq].map((h): FilterColumn<StudyEvent> => ({ key: `fwd${h.bars}`, type: "num", label: msFilterLabel("fwd", { h: h.label }), get: (e) => e.fwd[h.bars] ?? null })),
   ], [freq]);
   const cfEvents = useColumnFilters(eventColumns, { persistKey: "ma-slope-events" });
   // ── Workspace save/restore (same shape as a Template + view state) ──
@@ -1311,17 +1314,17 @@ export default function MaSlope() {
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
                   <th className="text-left py-1 px-2"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="ticker" rows={baseScanRows} />} /></th>
-                  <th className="text-left py-1 px-2"><SortHeader label="Config" columnKey="config" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="config" rows={baseScanRows} />} /></th>
-                  <th className="text-left py-1 px-2"><SortHeader label="Last inflection" columnKey="last" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="last" rows={baseScanRows} />} /></th>
-                  <th className="text-right py-1 px-2"><SortHeader label="Ev/yr" columnKey="perYear" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="perYear" rows={baseScanRows} />} align="right" /></th>
-                  <th className="text-right py-1 px-2"><SortHeader label="N" columnKey="n" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="n" rows={baseScanRows} />} align="right" title="Events on the ranked side" /></th>
-                  <th className="text-right py-1 px-2"><SortHeader label={`Hit%`} columnKey="hit" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="hit" rows={baseScanRows} />} align="right" title="pUp at the primary horizon (ranked side)" /></th>
-                  <th className="text-right py-1 px-2"><SortHeader label="Mean" columnKey="mean" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="mean" rows={baseScanRows} />} align="right" /></th>
-                  <th className="text-right py-1 px-2"><SortHeader label="Edge" columnKey="edge" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="edge" rows={baseScanRows} />} align="right" title="Event mean − baseline mean at primary horizon (train window when holdout is on)" /></th>
-                  <th className="text-right py-1 px-2"><SortHeader label="t" columnKey="t" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="t" rows={baseScanRows} />} align="right" title="t-stat of the ranked side (train window when holdout is on)" /></th>
-                  <th className="text-right py-1 px-2"><SortHeader label="Score" columnKey="score" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="score" rows={baseScanRows} />} align="right" title="Edge shrunk by sample size (train window when holdout is on)" /></th>
+                  <th className="text-left py-1 px-2"><SortHeader label="Config" hint={msHelp("config", msCtx)} columnKey="config" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="config" rows={baseScanRows} />} /></th>
+                  <th className="text-left py-1 px-2"><SortHeader label={msHeader("last", msCtx)} hint={msHelp("last", msCtx)} columnKey="last" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="last" rows={baseScanRows} />} /></th>
+                  <th className="text-right py-1 px-2"><SortHeader label={msHeader("perYear", msCtx)} hint={msHelp("perYear", msCtx)} columnKey="perYear" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="perYear" rows={baseScanRows} />} align="right" /></th>
+                  <th className="text-right py-1 px-2"><SortHeader label={msHeader("n", msCtx)} hint={msHelp("n", msCtx)} columnKey="n" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="n" rows={baseScanRows} />} align="right" /></th>
+                  <th className="text-right py-1 px-2"><SortHeader label={msHeader("hit", msCtx)} hint={msHelp("hit", msCtx)} columnKey="hit" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="hit" rows={baseScanRows} />} align="right" /></th>
+                  <th className="text-right py-1 px-2"><SortHeader label={msHeader("mean", msCtx)} hint={msHelp("mean", msCtx)} columnKey="mean" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="mean" rows={baseScanRows} />} align="right" /></th>
+                  <th className="text-right py-1 px-2"><SortHeader label={msHeader("edge", msCtx)} hint={msHelp("edge", msCtx)} columnKey="edge" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="edge" rows={baseScanRows} />} align="right" /></th>
+                  <th className="text-right py-1 px-2"><SortHeader label={msHeader("t", msCtx)} hint={msHelp("t", msCtx)} columnKey="t" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="t" rows={baseScanRows} />} align="right" /></th>
+                  <th className="text-right py-1 px-2"><SortHeader label={msHeader("score", msCtx)} hint={msHelp("score", msCtx)} columnKey="score" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="score" rows={baseScanRows} />} align="right" /></th>
                   {settings.holdoutPct > 0 && (
-                    <th className="text-right py-1 px-2"><SortHeader label="OOS" columnKey="oos" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="oos" rows={baseScanRows} />} align="right" title="Holdout edge on unseen data — ✓ persists, ✗ flips" /></th>
+                    <th className="text-right py-1 px-2"><SortHeader label={msHeader("oos", msCtx)} hint={msHelp("oos", msCtx)} columnKey="oos" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="oos" rows={baseScanRows} />} align="right" /></th>
                   )}
                   <th className="text-right py-1 px-2">Actions</th>
                 </tr>
@@ -1454,12 +1457,11 @@ export default function MaSlope() {
                 <thead>
                   <tr className="text-muted-foreground text-[10px] border-b border-border">
                     <th className="text-left py-1 px-2">Methodology</th>
-                    <th className="text-right py-1 px-2" title="Configs meeting the min-event bar">Ranked</th>
-                    <th className="text-right py-1 px-2" title="Holdout verdicts across ranked configs — the robustness metric">OOS ✓ / ✗</th>
-                    <th className="text-right py-1 px-2" title="Share of called verdicts that confirmed">Confirm%</th>
-                    <th className="text-right py-1 px-2" title="Median holdout edge across ranked configs">Med OOS edge</th>
-                    <th className="text-left py-1 px-2">Best config (train)</th>
-                    <th className="text-right py-1 px-2">Best OOS</th>
+                    {(["ranked", "verdicts", "rate", "medEdge", "best", "bestOos"] as const).map((k) => (
+                      <th key={k} className={`${k === "best" ? "text-left" : "text-right"} py-1 px-2 align-bottom font-normal`}>
+                        <ColHead col={`so-${k}`} label={msHeader(`so.${k}`, msCtx)} hint={msHelp(`so.${k}`, msCtx)} align={k === "best" ? "left" : "right"} />
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -1495,7 +1497,7 @@ export default function MaSlope() {
                 </tbody>
               </table>
               <div className="px-3 py-1.5 text-[10px] text-muted-foreground border-t border-border/40">
-                Confirm% ≈ how often a methodology's in-sample edges survive unseen data — prefer the methodology, not the single
+                % held on holdout ≈ how often a methodology's in-sample edges survive unseen data — prefer the methodology, not the single
                 best cell (7 × {ddResults.length || "n"} configs is a lot of chances to be lucky). Selecting a row also sets the
                 Detection parameters to that methodology.
               </div>
@@ -1518,18 +1520,18 @@ export default function MaSlope() {
                   <table className="w-full text-[11px] font-mono border-collapse" data-testid="dd-config-table">
                     <thead className="sticky top-0 bg-card z-10">
                       <tr className="text-muted-foreground text-[10px] border-b border-border">
-                        <th className="text-left py-1 px-2"><span className="inline-flex items-center gap-0.5">Config<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={ddResults} /></span></th>
-                        <th className="text-right py-1 px-2"><span className="inline-flex items-center gap-0.5">N↑<ColumnFilterButton cf={cfConfigs} columnKey="nUp" rows={ddResults} /></span></th>
-                        <th className="text-right py-1 px-2"><span className="inline-flex items-center gap-0.5">N↓<ColumnFilterButton cf={cfConfigs} columnKey="nDown" rows={ddResults} /></span></th>
-                        <th className="text-right py-1 px-2"><span className="inline-flex items-center gap-0.5">Ev/yr<ColumnFilterButton cf={cfConfigs} columnKey="perYear" rows={ddResults} /></span></th>
-                        <th className="text-left py-1 px-2"><span className="inline-flex items-center gap-0.5">Side<ColumnFilterButton cf={cfConfigs} columnKey="side" rows={ddResults} /></span></th>
-                        <th className="text-right py-1 px-2" title="Train window when holdout is on"><span className="inline-flex items-center gap-0.5">Edge<ColumnFilterButton cf={cfConfigs} columnKey="edge" rows={ddResults} /></span></th>
-                        <th className="text-right py-1 px-2"><span className="inline-flex items-center gap-0.5">t<ColumnFilterButton cf={cfConfigs} columnKey="t" rows={ddResults} /></span></th>
-                        <th className="text-right py-1 px-2"><span className="inline-flex items-center gap-0.5">Score<ColumnFilterButton cf={cfConfigs} columnKey="score" rows={ddResults} /></span></th>
+                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="config" label={msHeader("config", msCtx)} hint={msHelp("config", msCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="nUp" label={msHeader("nUp", msCtx)} hint={msHelp("nUp", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nUp" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="nDown" label={msHeader("nDown", msCtx)} hint={msHelp("nDown", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nDown" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="perYear" label={msHeader("perYear", msCtx)} hint={msHelp("perYear", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="perYear" rows={ddResults} />} /></th>
+                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="side" label={msHeader("side", msCtx)} hint={msHelp("side", msCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="side" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="edge" label={msHeader("edge", msCtx)} hint={msHelp("edge", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="edge" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="t" label={msHeader("t", msCtx)} hint={msHelp("t", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="t" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="score" label={msHeader("score", msCtx)} hint={msHelp("score", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="score" rows={ddResults} />} /></th>
                         {settings.holdoutPct > 0 && (
-                          <th className="text-right py-1 px-2" title="Holdout edge on unseen data — ✓ persists, ✗ flips"><span className="inline-flex items-center gap-0.5">OOS<ColumnFilterButton cf={cfConfigs} columnKey="oos" rows={ddResults} /></span></th>
+                          <th className="text-right py-1 px-2 align-bottom"><ColHead col="oos" label={msHeader("oos", msCtx)} hint={msHelp("oos", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="oos" rows={ddResults} />} /></th>
                         )}
-                        <th className="text-left py-1 px-2"><span className="inline-flex items-center gap-0.5">Last<ColumnFilterButton cf={cfConfigs} columnKey="last" rows={ddResults} /></span></th>
+                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="last" label={msHeader("last", msCtx)} hint={msHelp("last", msCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="last" rows={ddResults} />} /></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1677,13 +1679,11 @@ export default function MaSlope() {
                         <table className="w-full text-[10px] font-mono border-collapse">
                           <thead>
                             <tr className="text-muted-foreground border-b border-border">
-                              <th className="text-left py-1 px-3">Condition</th>
-                              <th className="text-right py-1 px-3" title="Events where the condition held: n · favorable hit% · favorable mean">With</th>
-                              <th className="text-right py-1 px-3" title="Events where it didn't">Without</th>
-                              <th className="text-right py-1 px-3" title="Train: favorable-mean(with) − favorable-mean(without)">Δ mean</th>
-                              <th className="text-right py-1 px-3" title="Train hit-rate difference">Δ hit</th>
-                              <th className="text-right py-1 px-3" title="Same split on holdout events — does the uplift persist?">OOS Δ</th>
-                              <th className="text-center py-1 px-3">✓</th>
+                              {(["cond", "with", "without", "upliftMean", "upliftHit", "oos", "holds"] as const).map((k) => (
+                                <th key={k} className={`${k === "cond" ? "text-left" : k === "holds" ? "text-center" : "text-right"} py-1 px-3 align-bottom font-normal`}>
+                                  <ColHead col={`cd-${k}`} label={msHeader(`cd.${k}`, msCtx)} hint={msHelp(`cd.${k}`, msCtx)} align={k === "cond" ? "left" : k === "holds" ? "center" : "right"} />
+                                </th>
+                              ))}
                             </tr>
                           </thead>
                           <tbody>
@@ -1714,7 +1714,7 @@ export default function MaSlope() {
                         </table>
                       </div>
                       <div className="px-3 py-1.5 text-[9px] text-muted-foreground border-t border-border/40">
-                        Hit/mean are favorable-signed for the side (down events "hit" when the stock falls). ✓ = the Δ-mean uplift
+                        Right sign / avg are signed for the side (down events count as right when the stock falls). ✓ = the avg uplift
                         kept its sign on holdout events; splits thinner than 5 train / 3 holdout events aren't called. A positive
                         Δ with ✓ means taking only condition-true events historically raised the edge.
                       </div>
@@ -1733,7 +1733,7 @@ export default function MaSlope() {
                             <th className="text-left py-1 px-3"><span className="inline-flex items-center gap-0.5">Date<ColumnFilterButton cf={cfEvents} columnKey="date" rows={eventRowsAll} /></span></th>
                             <th className="text-right py-1 px-3"><span className="inline-flex items-center gap-0.5">Slope (bps/bar)<ColumnFilterButton cf={cfEvents} columnKey="slope" rows={eventRowsAll} /></span></th>
                             {SLOPE_HORIZONS[freq].map((h) => (
-                              <th key={h.bars} className="text-right py-1 px-3"><span className="inline-flex items-center gap-0.5">{h.label}<ColumnFilterButton cf={cfEvents} columnKey={`fwd${h.bars}`} rows={eventRowsAll} /></span></th>
+                              <th key={h.bars} className="text-right py-1 px-3 align-bottom"><ColHead col={`fwd${h.bars}`} label={msHeader("fwd", { h: h.label })} hint={msHelp("fwd", { h: h.label })} align="right" filter={<ColumnFilterButton cf={cfEvents} columnKey={`fwd${h.bars}`} rows={eventRowsAll} />} /></th>
                             ))}
                           </tr>
                         </thead>

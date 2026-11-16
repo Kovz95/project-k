@@ -115,7 +115,7 @@ const indexGroupHints = (): HintCatalog => Object.fromEntries(Object.keys(INDEX_
   `btn-index-group-${g}`,
   {
     does: `Show or hide the ${INDEX_GROUP_NAMES[g]} benchmarks: ${INDEX_GROUP_MEMBERS[g]}.`,
-    read: "Active groups get a chip row here, highlighted rows at the top of the Live table, and (Earnings) feed the SPY / VNQ / Δσ columns when Broad / REITs are on.",
+    read: "Active groups get a chip row here, highlighted rows at the top of the Live table, and (Earnings) feed the SPY / VNQ / Stock − SPY columns when Broad / REITs are on.",
     note: "Benchmark σ is always computed on daily Yahoo closes, whatever the FREQ setting.",
   },
 ]));
@@ -250,16 +250,16 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
 
   // ── Stat chips ────────────────────────────────────────────────────────────
   "sigma-stat-ge1": {
-    does: "Rows whose |σ-move| is at least 1, out of every row that has a σ-move.",
+    does: "Rows whose move is at least 1 std dev (σ) in either direction, out of every row that has a σ-move.",
     read: "Live and Earnings count ALL loaded rows / prints, ignoring the page filters; Period counts filtered rows only. Under a normal curve ~32 % of days clear 1σ — a far higher share means a broad move.",
   },
   "sigma-stat-ge2": {
-    does: "Rows whose |σ-move| is at least 2, out of every row that has a σ-move.",
-    read: "~4.6 % of days under a normal curve. Same counting scope as the ≥ 1 chip.",
+    does: "Rows whose move is at least 2 std dev (σ) in either direction, out of every row that has a σ-move.",
+    read: "~4.6 % of days under a normal curve. Same counting scope as the 1 std dev chip.",
   },
   "sigma-stat-ge3": {
-    does: "Rows whose |σ-move| is at least 3, out of every row that has a σ-move.",
-    read: "~0.3 % of days under a normal curve; several in one session is a tail event for the universe. Same counting scope as the ≥ 1 chip.",
+    does: "Rows whose move is at least 3 std dev (σ) in either direction, out of every row that has a σ-move.",
+    read: "~0.3 % of days under a normal curve; several in one session is a tail event for the universe. Same counting scope as the 1 std dev chip.",
   },
   "sigma-stat-up": { does: "Rows with a positive σ-move. Up + down can fall short of the total: exactly-flat rows count for neither." },
   "sigma-stat-down": { does: "Rows with a negative σ-move. Up + down can fall short of the total: exactly-flat rows count for neither." },
@@ -274,8 +274,8 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
     note: "Benchmark σ is always computed on daily Yahoo closes with the σ lookback and horizon above, whatever the FREQ setting.",
   },
   ...indexGroupHints(),
-  "btn-hide-indices": { does: "Hide the benchmark banner, the benchmark rows at the top of the Live table and the SPY / VNQ / Δσ columns in Earnings mode." },
-  "btn-show-indices": { does: "Bring back the benchmark banner, the Live-table benchmark rows and the Earnings SPY / VNQ / Δσ columns." },
+  "btn-hide-indices": { does: "Hide the benchmark banner, the benchmark rows at the top of the Live table and the SPY / VNQ / Stock − SPY columns in Earnings mode." },
+  "btn-show-indices": { does: "Bring back the benchmark banner, the Live-table benchmark rows and the Earnings SPY / VNQ / Stock − SPY columns." },
 
   // ── Distributions ─────────────────────────────────────────────────────────
   "sigma-dist-toggle": {
@@ -367,7 +367,7 @@ export const SIGMA_TAB_EXPLAINERS: ExplainerCatalog = {
       { label: "EWMA σ", does: "√ of a λ 0.94 variance recursion over the same returns, seeded with the plain variance of the first 5–20 of them. No mean subtraction.", reads: "Recent bars weigh more: tighter after calm stretches, bigger right after a shock." },
       { label: "σ lookback", does: "30d…2Y = 30…504 bars of the chosen frequency. Also the sample the percentile ranks against. Default 90.", reads: "Shorter = reactive σ, thin percentile; longer = steadier σ." },
       { label: "Horizon √N", does: "Move over N bars; denominator σ × √N (independent-bar scaling). The percentile then ranks N-bar rolling sums, so the sample shrinks by N−1.", reads: "A 5-bar 2σ move is rarer than five 1σ bars." },
-      { label: "HV (ann.)", does: "σ per bar × √252 (daily), √52 (weekly) or √12 (monthly). Benchmark rows always √252 on daily closes.", reads: "The familiar annualized-vol number." },
+      { label: "Realised vol (ann.)", does: "σ per bar × √252 (daily), √52 (weekly) or √12 (monthly). Benchmark rows always √252 on daily closes.", reads: "The familiar annualized-vol number." },
       { label: "Percentile", does: PCTILE_DEF, reads: "Where this move sits in the name's own recent history." },
     ],
     finding: "Sigma-tab σ-move = log return ÷ σ with no mean subtraction; the Past-moves detector uses (r − μ) ÷ σ. On daily REIT returns μ ≈ 0, so the two agree to the first decimal.",
@@ -376,7 +376,7 @@ export const SIGMA_TAB_EXPLAINERS: ExplainerCatalog = {
   "sigma-index": {
     title: "Index σ groups — benchmark context on the same σ definition",
     intro: "Each chip is a benchmark on the same math as the universe: daily Yahoo closes, the σ lookback and horizon above. Live: today's σ-move. Earnings: average |σ| across the universe's reaction dates and the share of those dates at or above 1σ.",
-    rows: Object.keys(INDEX_GROUP_MEMBERS).map((g) => ({ label: INDEX_GROUP_NAMES[g], does: INDEX_GROUP_MEMBERS[g], reads: g === "broad" ? "SPY also feeds the Earnings SPY σ / Δσ columns." : g === "reit" ? "VNQ also feeds the Earnings VNQ σ column." : g === "rates_bonds" ? "^TNX is a yield level, so its σ-move is a move in yield, not price." : undefined })),
+    rows: Object.keys(INDEX_GROUP_MEMBERS).map((g) => ({ label: INDEX_GROUP_NAMES[g], does: INDEX_GROUP_MEMBERS[g], reads: g === "broad" ? "SPY also feeds the Earnings \"SPY move in σ\" and \"Stock − SPY (σ)\" columns." : g === "reit" ? "VNQ also feeds the Earnings \"VNQ move in σ\" column." : g === "rates_bonds" ? "^TNX is a yield level, so its σ-move is a move in yield, not price." : undefined })),
     finding: "Benchmark rows ignore the FREQ setting (always daily bars, √252), so under W / M they are not on the same bar basis as the universe rows. Default groups: Broad, REITs, Rates.",
   },
 };

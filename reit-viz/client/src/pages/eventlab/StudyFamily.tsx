@@ -75,6 +75,7 @@ import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/c
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { ColHead } from "@/components/ColHead";
 import { fsHead, type FsCtx } from "@/lib/forwardStatsColumns";
+import { studyHead, studyFilterLabel, type StudyColCtx } from "@/lib/studyColumns";
 
 // Inline icon creation (from bundle)
 const UserIcon = createLucideIcon("User", [
@@ -239,20 +240,10 @@ function numFmt(v: number | null | undefined, decimals = 2): string {
  *  Values are already in the displayed % units. */
 function eventFilterColumns(horizons: number[], unit: string): FilterColumn<EventEntry>[] {
   return [
-    { key: "date", type: "date", label: "Date", get: (ev) => ev.date },
-    { key: "trigger", type: "num", label: "Trigger", get: (ev) => ev.triggerValue },
-    ...horizons.map((h): FilterColumn<EventEntry> => ({ key: `h${h}`, type: "num", label: `+${h}${unit} %`, get: (ev) => ev.fwd[h] })),
+    { key: "date", type: "date", label: studyFilterLabel("date"), get: (ev) => ev.date },
+    { key: "trigger", type: "num", label: studyFilterLabel("trigger"), get: (ev) => ev.triggerValue },
+    ...horizons.map((h): FilterColumn<EventEntry> => ({ key: `h${h}`, type: "num", label: studyFilterLabel("fwd", { h, unit }), get: (ev) => ev.fwd[h] })),
   ];
-}
-
-/** Header cell content: label + funnel. */
-function FilterHead<T>({ label, cf, k, rows }: { label: React.ReactNode; cf: ColumnFilters<T>; k: string; rows: T[] }) {
-  return (
-    <span className="inline-flex items-center gap-1">
-      {label}
-      <ColumnFilterButton cf={cf} columnKey={k} rows={rows} />
-    </span>
-  );
 }
 
 function sigmaZClass(t: number): string {
@@ -658,9 +649,9 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
               <table className="w-full text-xs border-collapse" data-testid={isPairs ? "study-pairs-event-log" : "study-event-log"}>
                 <thead className="sticky top-0 bg-card z-10">
                   <tr className="text-left text-muted-foreground border-b border-border">
-                    <th className="py-1.5 pr-3 font-medium"><FilterHead label="Date" cf={cf} k="date" rows={result.events} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><FilterHead label="Trigger value" cf={cf} k="trigger" rows={result.events} /></th>
-                    {horizons.map(h => <th key={h} className="py-1.5 pr-3 font-medium"><FilterHead label={`+${h}${unit}`} cf={cf} k={`h${h}`} rows={result.events} /></th>)}
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("date")} filter={<ColumnFilterButton cf={cf} columnKey="date" rows={result.events} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("trigger")} filter={<ColumnFilterButton cf={cf} columnKey="trigger" rows={result.events} />} /></th>
+                    {horizons.map(h => <th key={h} className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("fwd", { h, unit })} col={`h${h}`} filter={<ColumnFilterButton cf={cf} columnKey={`h${h}`} rows={result.events} />} /></th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -1111,20 +1102,25 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   // Shared by whichever cross-mode ticker row is expanded (only one at a time).
   const cfCrossEvents = useColumnFilters(eventCols, { persistKey: "study-cross-events" });
   // Per-ticker ranked results — stats at the rank horizon, as displayed.
+  // Header / filter-label context for the cross tables (lib/studyColumns).
+  const crossColCtx = useMemo<StudyColCtx>(() => ({
+    h: effRankHorizon, unit: barUnit, crossUnit: runConfig?.mode === "pairset" ? "pair" : "ticker",
+  }), [effRankHorizon, barUnit, runConfig?.mode]);
   const crossCols = useMemo<FilterColumn<CrossTickerResult>[]>(() => {
     const st = (r: CrossTickerResult) => r.stats.find(x => x.horizon === effRankHorizon);
     const bs = (r: CrossTickerResult) => r.baseline.find(x => x.horizon === effRankHorizon);
+    const L = (key: string) => studyFilterLabel(key, crossColCtx);
     return [
-      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-      { key: "name", type: "text", label: "Name", get: (r) => r.name },
-      { key: "events", type: "num", label: "N", get: (r) => r.events },
-      { key: "mean", type: "num", label: `Mean@${effRankHorizon}${barUnit} %`, get: (r) => st(r)?.mean },
-      { key: "median", type: "num", label: "Median %", get: (r) => st(r)?.median },
-      { key: "pUp", type: "num", label: "P(up) %", get: (r) => { const p = st(r)?.pUp; return p == null || !Number.isFinite(p) ? null : p * 100; } },
-      { key: "baseMean", type: "num", label: "Baseline Mean %", get: (r) => bs(r)?.mean },
-      { key: "edge", type: "num", label: "Edge vs. base (pp)", get: (r) => { const s = st(r), b = bs(r); return s && b && Number.isFinite(s.mean) && Number.isFinite(b.mean) ? s.mean - b.mean : null; } },
+      { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+      { key: "name", type: "text", label: L("name"), get: (r) => r.name },
+      { key: "events", type: "num", label: L("events"), get: (r) => r.events },
+      { key: "mean", type: "num", label: L("mean"), get: (r) => st(r)?.mean },
+      { key: "median", type: "num", label: L("median"), get: (r) => st(r)?.median },
+      { key: "pUp", type: "num", label: L("pUp"), get: (r) => { const p = st(r)?.pUp; return p == null || !Number.isFinite(p) ? null : p * 100; } },
+      { key: "baseMean", type: "num", label: L("baseMean"), get: (r) => bs(r)?.mean },
+      { key: "edge", type: "num", label: L("edge"), get: (r) => { const s = st(r), b = bs(r); return s && b && Number.isFinite(s.mean) && Number.isFinite(b.mean) ? s.mean - b.mean : null; } },
     ];
-  }, [effRankHorizon, barUnit]);
+  }, [effRankHorizon, crossColCtx]);
   const cfCross = useColumnFilters(crossCols, { persistKey: "study-cross" });
 
   // ── Workspace save/restore: builder + table settings. Run output (runConfig,
@@ -1269,11 +1265,6 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   }, [crossResults]);
 
   const totalCrossEvents = useMemo(() => crossResults?.reduce((s, t) => s + t.events, 0) ?? 0, [crossResults]);
-
-  const SortIcon = ({ col }: { col: string }) =>
-    col !== sortKey ? <ChevronRight className="w-3 h-3 inline ml-0.5 opacity-40" />
-      : sortDir === "asc" ? <ChevronDown className="w-3 h-3 inline ml-0.5" />
-      : <ChevronDown className="w-3 h-3 inline ml-0.5 rotate-180" />;
 
   const handleColSort = (col: string) => {
     if (col === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -1649,13 +1640,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                   <table className="w-full text-xs border-collapse">
                     <thead>
                       <tr className="text-left text-muted-foreground border-b border-border">
-                        <th className="py-1.5 pr-3 font-medium">Horizon</th>
-                        <th className="py-1.5 pr-3 font-medium">Tickers w/ events</th>
-                        <th className="py-1.5 pr-3 font-medium">Avg Mean</th>
-                        <th className="py-1.5 pr-3 font-medium">Median of Means</th>
-                        <th className="py-1.5 pr-3 font-medium">Avg P(up)</th>
-                        <th className="py-1.5 pr-3 font-medium">Avg Edge vs. base</th>
-                        <th className="py-1.5 pr-3 font-medium">% tickers w/ +edge</th>
+                        {["agg-horizon", "agg-names", "agg-avgMean", "agg-medMean", "agg-avgPUp", "agg-avgVsAnyDay", "agg-pctBeating"].map(k => (
+                          <th key={k} className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead(k, crossColCtx)} /></th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
@@ -1697,14 +1684,12 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                   <thead className="sticky top-0 bg-card">
                     <tr className="text-left text-muted-foreground border-b border-border">
                       <th className="py-1.5 pr-1 font-medium w-6"></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("ticker")}><FilterHead label={<>Ticker <SortIcon col="ticker" /></>} cf={cfCross} k="ticker" rows={crossResults ?? []} /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("name")}><FilterHead label={<>Name <SortIcon col="name" /></>} cf={cfCross} k="name" rows={crossResults ?? []} /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("events")}><FilterHead label={<>N <SortIcon col="events" /></>} cf={cfCross} k="events" rows={crossResults ?? []} /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("mean")}><FilterHead label={<>Mean@{effRankHorizon}{barUnit} <SortIcon col="mean" /></>} cf={cfCross} k="mean" rows={crossResults ?? []} /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("median")}><FilterHead label={<>Median <SortIcon col="median" /></>} cf={cfCross} k="median" rows={crossResults ?? []} /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("pUp")}><FilterHead label={<>P(up) <SortIcon col="pUp" /></>} cf={cfCross} k="pUp" rows={crossResults ?? []} /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("baseMean")}><FilterHead label={<>Baseline Mean <SortIcon col="baseMean" /></>} cf={cfCross} k="baseMean" rows={crossResults ?? []} /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("edge")}><FilterHead label={<>Edge vs. base <SortIcon col="edge" /></>} cf={cfCross} k="edge" rows={crossResults ?? []} /></th>
+                      {(["ticker", "name", "events", "mean", "median", "pUp", "baseMean", "edge"] as const).map(k => (
+                        <th key={k} className="py-1.5 pr-3 font-medium align-bottom">
+                          <ColHead {...studyHead(k, crossColCtx)} active={sortKey === k} dir={sortDir} onSort={() => handleColSort(k)}
+                            filter={<ColumnFilterButton cf={cfCross} columnKey={k} rows={crossResults ?? []} />} />
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -1776,9 +1761,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                                     <table className="w-full text-[11px] border-collapse" data-testid={`study-cross-events-${row.ticker}`}>
                                       <thead className="sticky top-0 bg-card z-10">
                                         <tr className="text-left text-muted-foreground border-b border-border">
-                                          <th className="py-1 px-2 font-medium"><FilterHead label="Date" cf={cfCrossEvents} k="date" rows={row.eventRows} /></th>
-                                          <th className="py-1 px-2 font-medium"><FilterHead label="Trigger" cf={cfCrossEvents} k="trigger" rows={row.eventRows} /></th>
-                                          {horizons.map(h => <th key={h} className="py-1 px-2 font-medium"><FilterHead label={`+${h}${barUnit}`} cf={cfCrossEvents} k={`h${h}`} rows={row.eventRows} /></th>)}
+                                          <th className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("date")} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey="date" rows={row.eventRows} />} /></th>
+                                          <th className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("trigger")} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey="trigger" rows={row.eventRows} />} /></th>
+                                          {horizons.map(h => <th key={h} className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("fwd", { h, unit: barUnit })} col={`h${h}`} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey={`h${h}`} rows={row.eventRows} />} /></th>)}
                                         </tr>
                                       </thead>
                                       <tbody>
@@ -1930,10 +1915,11 @@ function SigmaTable({ mu, sigma, basis, window, totalDays, customSigma, setCusto
   const up = hasCustom ? mu + cs * sigma : NaN;
   const down = hasCustom ? mu - cs * sigma : NaN;
   const fmt = (v: number) => Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(2)}%` : "—";
+  const basisTxt = basis === "full" ? `full history, ${totalDays} days` : `rolling ${window} days`;
   return (
     <div className="mt-3 rounded-md border border-border p-2 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">σ → % move</div>
+        <div className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">Std dev → % move</div>
         <span className="text-[10px] text-muted-foreground">
           {basis === "full"
             ? `full-history μ=${mu.toFixed(2)}%, σ=${sigma.toFixed(2)}% over ${totalDays} days`
@@ -1944,24 +1930,24 @@ function SigmaTable({ mu, sigma, basis, window, totalDays, customSigma, setCusto
         <table className="w-full text-[11px] border-collapse">
           <thead>
             <tr className="text-left text-muted-foreground border-b border-border">
-              <th className="py-1 pr-3 font-medium">Threshold</th>
-              {ks.map(k => <th key={k} className="py-1 pr-3 font-medium tabular-nums">{k}σ</th>)}
+              <th className="py-1 pr-3 font-medium align-bottom"><ColHead {...studyHead("sig-dir", { basis: basisTxt })} /></th>
+              {ks.map(k => <th key={k} className="py-1 pr-3 font-medium align-bottom tabular-nums"><ColHead {...studyHead("sig-k", { basis: basisTxt, k })} col={`sig-k${k}`} /></th>)}
             </tr>
           </thead>
           <tbody>
             <tr className="border-b border-border/50">
-              <td className="py-1 pr-3 text-chart-2 font-medium">Up (μ + k·σ)</td>
+              <td className="py-1 pr-3 text-chart-2 font-medium">Up (avg + k std dev)</td>
               {ks.map(k => <td key={k} className="py-1 pr-3 tabular-nums text-chart-2 font-semibold" data-testid={`sigma-up-${k}`}>{fmt(mu + k * sigma)}</td>)}
             </tr>
             <tr>
-              <td className="py-1 pr-3 text-destructive font-medium">Down (μ − k·σ)</td>
+              <td className="py-1 pr-3 text-destructive font-medium">Down (avg − k std dev)</td>
               {ks.map(k => <td key={k} className="py-1 pr-3 tabular-nums text-destructive font-semibold" data-testid={`sigma-down-${k}`}>{fmt(mu - k * sigma)}</td>)}
             </tr>
           </tbody>
         </table>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">Custom σ → %</div>
+        <div className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">Custom std dev → %</div>
         <Input value={customSigma} onChange={e => setCustomSigma(e.target.value)} placeholder="e.g. 2.5 or -1.8" className="h-7 text-xs w-32" data-testid="input-custom-sigma" />
         {hasCustom ? (
           <div className="flex items-center gap-3 text-[11px] tabular-nums">
@@ -2089,16 +2075,17 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
   // is active (initial key ""), the Select order is preserved.
   const moveSort = useTableSort<any>("", "desc", "desc", "studyfamily-moves");
   const moveFilterCols = useMemo<FilterColumn<any>[]>(() => [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "date", type: "date", label: "Date", get: (r) => r.date },
-    { key: "pct", type: "num", label: "Move %", get: (r) => r.pct },
-    { key: "sigma", type: "num", label: "Sigma (z)", get: (r) => r.sigma?.z },
-    { key: "pctile", type: "num", label: "|Move| pctile %", get: (r) => (r.sigma ? r.sigma.percentileAbs * 100 : null) },
-    { key: "freq", type: "num", label: "Freq (1-in-N days)", get: (r) => r.sigma?.oneInNDays },
-    { key: "gap", type: "num", label: "Gap %", get: (r) => r.gap },
-    { key: "gapSigma", type: "num", label: "Gap σ (z)", get: (r) => r.gapSigma?.z },
+    { key: "ticker", type: "text", label: studyFilterLabel("mv-ticker"), get: (r) => r.ticker },
+    { key: "name", type: "text", label: studyFilterLabel("mv-name"), get: (r) => r.name },
+    { key: "date", type: "date", label: studyFilterLabel("mv-date"), get: (r) => r.date },
+    { key: "pct", type: "num", label: studyFilterLabel("pct"), get: (r) => r.pct },
+    { key: "sigma", type: "num", label: studyFilterLabel("sigma"), get: (r) => r.sigma?.z },
+    { key: "pctile", type: "num", label: studyFilterLabel("pctile"), get: (r) => (r.sigma ? r.sigma.percentileAbs * 100 : null) },
+    { key: "freq", type: "num", label: studyFilterLabel("freq"), get: (r) => r.sigma?.oneInNDays },
+    { key: "gap", type: "num", label: studyFilterLabel("gap"), get: (r) => r.gap },
+    { key: "gapSigma", type: "num", label: studyFilterLabel("gapSigma"), get: (r) => r.gapSigma?.z },
   ], []);
+  const moveColCtx = { basis: sigmaBasis === "full" ? "full history" : `rolling ${Math.max(20, Math.floor(sigmaWindow || 60))} days` };
   const cfMoves = useColumnFilters(moveFilterCols, { persistKey: "study-moves" });
 
   // Workspace save/restore for this panel's own sort/filter controls.
@@ -2139,7 +2126,7 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
         <CardTitle className="text-sm font-semibold flex items-center gap-2">
           <Activity className="w-4 h-4 text-primary" /> Biggest moves today
           <span className="text-[11px] font-normal text-muted-foreground">
-            Ranks {tickers.length} tickers by the sigma of their latest move (μ/σ basis: {sigmaBasis === "full" ? "full history" : `rolling ${sigmaWindow}d`})
+            Ranks {tickers.length} tickers by the sigma of their latest move (μ/σ basis: {moveColCtx.basis})
           </span>
         </CardTitle>
         <div className="flex items-center gap-2">
@@ -2169,15 +2156,15 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
               <table className="w-full text-xs border-collapse" data-testid="study-moves-table">
                 <thead className="sticky top-0 bg-card z-10">
                   <tr className="text-left text-muted-foreground border-b border-border">
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Ticker" columnKey="ticker" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="ticker" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Name" columnKey="name" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="name" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Date" columnKey="date" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="date" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Move %" columnKey="pct" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="pct" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Sigma" columnKey="sigma" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="sigma" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="|Move| pctile" columnKey="pctile" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="pctile" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Freq" columnKey="freq" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="freq" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Gap %" columnKey="gap" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="gap" rows={baseMoves} />} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Gap σ" columnKey="gapSigma" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="gapSigma" rows={baseMoves} />} /></th>
+                    {([["ticker", "mv-ticker"], ["name", "mv-name"], ["date", "mv-date"], ["pct", "pct"], ["sigma", "sigma"], ["pctile", "pctile"], ["freq", "freq"], ["gap", "gap"], ["gapSigma", "gapSigma"]] as const).map(([key, cat]) => {
+                      const h = studyHead(cat, moveColCtx);
+                      return (
+                        <th key={key} className="py-1.5 pr-3 font-medium align-bottom">
+                          <SortHeader label={h.label} hint={h.hint} hintId={`col-study-moves-${key}`} columnKey={key} sort={moveSort}
+                            filter={<ColumnFilterButton cf={cfMoves} columnKey={key} rows={baseMoves} />} />
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>

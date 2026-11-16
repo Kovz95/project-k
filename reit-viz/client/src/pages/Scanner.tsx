@@ -21,7 +21,10 @@ import { PagePresets } from "@/components/PagePresets";
 import { Input } from "@/components/ui/input";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { X, Loader2, Database, ArrowDown, ArrowUp, BarChart3, Zap } from "lucide-react";
+import { ColHead } from "@/components/ColHead";
+import { G, GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
+import { X, Loader2, Database, BarChart3, Zap } from "lucide-react";
 import { Play } from "@/lib/icons";
 import { navigateToTicker, navigateToPairs } from "@/lib/navigateToPairs";
 import {
@@ -199,11 +202,12 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
         <table className="w-full text-[10px] font-mono">
           <thead className="bg-card/40 text-muted-foreground">
             <tr>
-              <th className="text-left px-2 py-1.5">Bucket</th>
-              <th className="text-right px-2 py-1.5">n</th>
-              {HORIZON_LABELS.map(h => <th key={h.key} className="text-right px-2 py-1.5" colSpan={2}>{h.label} avg / hit</th>)}
-              <th className="text-right px-2 py-1.5">Price range</th>
-              <th className="text-right px-2 py-1.5" title="Quality = |20d avg| × (20d hit% − 50) × log10(n+1)/100">Q</th>
+              <th className="text-left px-2 py-1.5 align-bottom"><ColHead col="bucket" hintId="col-scan-bucket-label" label="Bucket" hint={{ does: "A range of the signal; ▶ = the range today's reading is in." }} /></th>
+              <th className="text-right px-2 py-1.5 align-bottom"><ColHead col="n" hintId="col-scan-bucket-n" align="right" label="Days in bucket" hint={{ does: "Past days whose signal reading fell in this range.", read: "Greyed under 20 (too few to use)." }} /></th>
+              {HORIZON_LABELS.map(h => <th key={h.key} className="text-right px-2 py-1.5 align-bottom" colSpan={2}><ColHead col={`fwd_${h.key}`} hintId={`col-scan-bucket-${h.key}`} align="right" label={`Fwd ${h.label}: avg % · % reverted`}
+                hint={{ does: `Average return over the next ${h.label} after days in this bucket, then the share of those days whose return moved back${reversionDir(activeSignal)} (down from high buckets, up from low ones).` }} /></th>)}
+              <th className="text-right px-2 py-1.5 align-bottom"><ColHead col="priceRange" hintId="col-scan-bucket-price" align="right" label="Price range" hint={{ does: "The $ prices this bucket maps to given today's mean and spread.", read: "RSI buckets show — (RSI has no single price)." }} /></th>
+              <th className="text-right px-2 py-1.5 align-bottom"><ColHead col="quality" hintId="col-scan-bucket-quality" align="right" label="Quality" hint={QUALITY_HINT} /></th>
             </tr>
           </thead>
           <tbody>
@@ -224,8 +228,8 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
       </div>
       <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1">
         <span className="font-semibold">avg</span> = mean forward % change in {result.ticker}.{" "}
-        <span className="font-semibold">hit</span> = % of observations that reverted in the expected direction ({reversionDir(activeSignal).trim()}).{" "}
-        <span className="font-semibold">Q</span> = quality score on the 20-day horizon.{" "}
+        <span className="font-semibold">% reverted</span> = % of observations that moved back {reversionDir(activeSignal).trim()}.{" "}
+        <span className="font-semibold">Quality</span> = quality score on the 20-day horizon.{" "}
         <span className="font-semibold">Price range</span>{` = $ levels for this bucket given today's μ/σ (RSI buckets show "—" since RSI doesn't translate to a single price).`}{" "}
         Sample: {result.firstDate} → {result.lastDate}.
       </div>
@@ -306,15 +310,48 @@ function PairSignalAnalyzer({ tickerA, tickerB, onClose, asOf, priceOnlyA = fals
 
 type SortState = { key: string; dir: -1 | 1 };
 
-function SortableHeader({ k, label, align = "left", sort, setSort, filter }: { k: string; label: string; align?: string; sort: SortState; setSort: (s: SortState) => void; filter?: React.ReactNode }) {
+// Column catalog (docs/plain-english-headers-plan.md §E11): ONE header + hover
+// definition per column, shared by the <th> and the filter labels. Keys are the
+// persisted sort/filter keys and never change; only text does.
+type ColText = { label: string; hint: Hint };
+const QUALITY_HINT: Hint = { does: "Bucket quality on the 20-day horizon: |avg 20d move| × (% reverted 20d − 50) × log10(n + 1) ÷ 100.", read: "Bigger = a larger, more reliable move. Negative = the bucket tended to keep going rather than revert. Needs n ≥ 20." };
+const SINGLE_COLS: Record<string, ColText> = {
+  ticker: { label: "Ticker", hint: { does: "The name scanned. Click the ticker to open it in Charts; click the row for its signal breakdown." } },
+  classification: { label: "Classification", hint: { does: "The name's workbook classification." } },
+  currentPrice: { label: "Price", hint: { does: "Last close." } },
+  bestSignal: { label: "Best signal", hint: { does: "The signal (price z, % from 200d MA, RSI(14) or percentile) whose current bucket has the highest |quality|; today's reading in brackets." } },
+  bestBucketLabel: { label: "Bucket", hint: { does: "The range of that signal today's reading falls in." } },
+  direction: { label: "Trade", hint: { does: "Long or short, from the sign of the bucket's average 20-day return (needs more than ±0.3%; otherwise —)." } },
+  quality: { label: "Quality", hint: QUALITY_HINT },
+  expectedMove20dPct: { label: "Expected 20d move %", hint: { does: "The bucket's average 20-day return: what happened on past days in this bucket." } },
+  expectedPrice20d: { label: "20d target price", hint: { does: "Last close × (1 + expected 20d move)." } },
+  hit20d: { label: "% worked (20d)", hint: { does: "Share of past days in the bucket whose 20-day return went the trade's way (up for long, down for short)." } },
+  n: { label: "Sample days", hint: { does: "Past days in the best bucket.", read: "Under 20 the bucket is not used." } },
+  halfLifeDays: { label: G.halfLifeDays, hint: { ...GH.halfLife("days"), does: "Estimated trading days for half of a gap from the mean to close, from an AR(1) fit on the 60-day z-score of log price." } },
+};
+const PAIR_COLS: Record<string, ColText> = {
+  tickerA: { label: "Leg A", hint: { does: "First leg (numerator). Click it to open the pair in Pairs; click the row for the signal breakdown." } },
+  tickerB: { label: "Leg B", hint: { does: "Second leg (denominator)." } },
+  ratio: { label: "Ratio A ÷ B", hint: { does: "Latest price ratio of leg A to leg B." } },
+  bestSignal: { label: "Best signal", hint: { does: "The ratio signal whose current bucket has the highest |quality|; today's reading in brackets." } },
+  bestBucketLabel: { label: "Bucket", hint: { does: "The range of that signal today's ratio reading falls in." } },
+  direction: { label: "Trade", hint: { does: "Long A / short B (buy the ratio) or short A / long B (sell the ratio), from the sign of the bucket's average 20-day ratio move." } },
+  quality: { label: "Quality", hint: QUALITY_HINT },
+  expectedMove20dPct: { label: "Expected ratio move 20d %", hint: { does: "The bucket's average 20-day change in the A ÷ B ratio." } },
+  expectedRatio20d: { label: "20d target ratio", hint: { does: "Latest ratio × (1 + expected ratio move)." } },
+  expectedAIfBFlat: { label: "A target if B flat", hint: { does: "Leg A's price that delivers the target ratio if leg B stays put." } },
+  expectedBIfAFlat: { label: "B target if A flat", hint: { does: "Leg B's price that delivers the target ratio if leg A stays put." } },
+  hit20d: { label: "% worked (20d)", hint: { does: "Share of past days in the bucket whose 20-day ratio move went the trade's way." } },
+  n: { label: "Sample days", hint: { does: "Past days in the best bucket.", read: "Under 20 the bucket is not used." } },
+};
+
+function SortableHeader({ k, text, align = "left", sort, setSort, filter }: { k: string; text: ColText; align?: "left" | "right"; sort: SortState; setSort: (s: SortState) => void; filter?: React.ReactNode }) {
   const active = sort.key === k;
   return (
-    <th className={`px-2 py-1.5 cursor-pointer hover:bg-card/60 select-none ${align === "right" ? "text-right" : "text-left"}`}
-      onClick={() => setSort({ key: k, dir: active && sort.dir === -1 ? 1 : -1 })}>
-      <span className="inline-flex items-center gap-1">
-        {label}{active && (sort.dir === -1 ? <ArrowDown className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />)}
-        {filter}
-      </span>
+    <th className={`px-2 py-1.5 align-bottom ${align === "right" ? "text-right" : "text-left"}`}>
+      <ColHead label={text.label} hint={text.hint} hintId={`col-scan-${k}`} col={k} align={align}
+        active={active} dir={active && sort.dir === 1 ? "asc" : "desc"}
+        onSort={() => setSort({ key: k, dir: active && sort.dir === -1 ? 1 : -1 })} filter={filter} />
     </th>
   );
 }
@@ -323,33 +360,33 @@ function SortableHeader({ k, label, align = "left", sort, setSort, filter }: { k
 
 const dirLabel = (d: SingleResult["direction"]) => (d === "long" ? "LONG" : d === "short" ? "SHORT" : null);
 const SINGLES_COLUMNS: FilterColumn<SingleResult>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "classification", type: "cat", label: "Class", get: (r) => r.classification },
-  { key: "currentPrice", type: "num", label: "Price", get: (r) => r.currentPrice },
-  { key: "bestSignal", type: "cat", label: "Best signal", get: (r) => (r.bestSignal ? signalLabel(r.bestSignal as SignalType) : null) },
-  { key: "bestBucketLabel", type: "text", label: "Bucket", get: (r) => r.bestBucketLabel },
-  { key: "direction", type: "cat", label: "Dir", get: (r) => dirLabel(r.direction) },
-  { key: "quality", type: "num", label: "Q", get: (r) => (r.quality ? r.quality : null) },
-  { key: "expectedMove20dPct", type: "num", label: "Exp 20d %", get: (r) => r.expectedMove20dPct },
-  { key: "expectedPrice20d", type: "num", label: "Target $", get: (r) => r.expectedPrice20d },
-  { key: "hit20d", type: "num", label: "Worked %", get: (r) => r.tradeHit20d ?? null },
-  { key: "n", type: "num", label: "n", get: (r) => (r.n ? r.n : null) },
-  { key: "halfLifeDays", type: "num", label: "HL (d)", get: (r) => (r.halfLifeDays ? r.halfLifeDays : null) },
+  { key: "ticker", type: "text", label: SINGLE_COLS.ticker.label, get: (r) => r.ticker },
+  { key: "classification", type: "cat", label: SINGLE_COLS.classification.label, get: (r) => r.classification },
+  { key: "currentPrice", type: "num", label: SINGLE_COLS.currentPrice.label, get: (r) => r.currentPrice },
+  { key: "bestSignal", type: "cat", label: SINGLE_COLS.bestSignal.label, get: (r) => (r.bestSignal ? signalLabel(r.bestSignal as SignalType) : null) },
+  { key: "bestBucketLabel", type: "text", label: SINGLE_COLS.bestBucketLabel.label, get: (r) => r.bestBucketLabel },
+  { key: "direction", type: "cat", label: SINGLE_COLS.direction.label, get: (r) => dirLabel(r.direction) },
+  { key: "quality", type: "num", label: SINGLE_COLS.quality.label, get: (r) => (r.quality ? r.quality : null) },
+  { key: "expectedMove20dPct", type: "num", label: SINGLE_COLS.expectedMove20dPct.label, get: (r) => r.expectedMove20dPct },
+  { key: "expectedPrice20d", type: "num", label: SINGLE_COLS.expectedPrice20d.label, get: (r) => r.expectedPrice20d },
+  { key: "hit20d", type: "num", label: SINGLE_COLS.hit20d.label, get: (r) => r.tradeHit20d ?? null },
+  { key: "n", type: "num", label: SINGLE_COLS.n.label, get: (r) => (r.n ? r.n : null) },
+  { key: "halfLifeDays", type: "num", label: SINGLE_COLS.halfLifeDays.label, get: (r) => (r.halfLifeDays ? r.halfLifeDays : null) },
 ];
 const PAIRS_COLUMNS: FilterColumn<PairResult>[] = [
-  { key: "tickerA", type: "text", label: "A", get: (r) => r.tickerA },
-  { key: "tickerB", type: "text", label: "B", get: (r) => r.tickerB },
-  { key: "ratio", type: "num", label: "A/B", get: (r) => r.ratio },
-  { key: "bestSignal", type: "cat", label: "Best signal", get: (r) => (r.bestSignal ? pairSignalLabel(r.bestSignal) : null) },
-  { key: "bestBucketLabel", type: "text", label: "Bucket", get: (r) => r.bestBucketLabel },
-  { key: "direction", type: "cat", label: "Setup", get: (r) => (r.direction === "long_ratio" ? "Long A / Short B" : r.direction === "short_ratio" ? "Short A / Long B" : null) },
-  { key: "quality", type: "num", label: "Q", get: (r) => (r.quality ? r.quality : null) },
-  { key: "expectedMove20dPct", type: "num", label: "Ratio 20d %", get: (r) => r.expectedMove20dPct },
-  { key: "expectedRatio20d", type: "num", label: "Tgt ratio", get: (r) => r.expectedRatio20d },
-  { key: "expectedAIfBFlat", type: "num", label: "A tgt (B flat)", get: (r) => r.expectedAIfBFlat },
-  { key: "expectedBIfAFlat", type: "num", label: "B tgt (A flat)", get: (r) => r.expectedBIfAFlat },
-  { key: "hit20d", type: "num", label: "Worked %", get: (r) => r.tradeHit20d ?? null },
-  { key: "n", type: "num", label: "n", get: (r) => r.n },
+  { key: "tickerA", type: "text", label: PAIR_COLS.tickerA.label, get: (r) => r.tickerA },
+  { key: "tickerB", type: "text", label: PAIR_COLS.tickerB.label, get: (r) => r.tickerB },
+  { key: "ratio", type: "num", label: PAIR_COLS.ratio.label, get: (r) => r.ratio },
+  { key: "bestSignal", type: "cat", label: PAIR_COLS.bestSignal.label, get: (r) => (r.bestSignal ? pairSignalLabel(r.bestSignal) : null) },
+  { key: "bestBucketLabel", type: "text", label: PAIR_COLS.bestBucketLabel.label, get: (r) => r.bestBucketLabel },
+  { key: "direction", type: "cat", label: PAIR_COLS.direction.label, get: (r) => (r.direction === "long_ratio" ? "Long A / Short B" : r.direction === "short_ratio" ? "Short A / Long B" : null) },
+  { key: "quality", type: "num", label: PAIR_COLS.quality.label, get: (r) => (r.quality ? r.quality : null) },
+  { key: "expectedMove20dPct", type: "num", label: PAIR_COLS.expectedMove20dPct.label, get: (r) => r.expectedMove20dPct },
+  { key: "expectedRatio20d", type: "num", label: PAIR_COLS.expectedRatio20d.label, get: (r) => r.expectedRatio20d },
+  { key: "expectedAIfBFlat", type: "num", label: PAIR_COLS.expectedAIfBFlat.label, get: (r) => r.expectedAIfBFlat },
+  { key: "expectedBIfAFlat", type: "num", label: PAIR_COLS.expectedBIfAFlat.label, get: (r) => r.expectedBIfAFlat },
+  { key: "hit20d", type: "num", label: PAIR_COLS.hit20d.label, get: (r) => r.tradeHit20d ?? null },
+  { key: "n", type: "num", label: PAIR_COLS.n.label, get: (r) => r.n },
 ];
 
 /** The Worked column keeps the key `hit20d`, so saved sorts and filters still
@@ -364,18 +401,18 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w }: { rows:
     <table className="w-full text-[10px] font-mono">
       <thead className="bg-card/40 text-muted-foreground sticky top-0">
         <tr>
-          <SortableHeader k="ticker" label="Ticker" sort={sort} setSort={setSort} filter={fb("ticker")} />
-          <SortableHeader k="classification" label="Class" sort={sort} setSort={setSort} filter={fb("classification")} />
-          <SortableHeader k="currentPrice" label="Price" align="right" sort={sort} setSort={setSort} filter={fb("currentPrice")} />
-          <SortableHeader k="bestSignal" label="Best signal" sort={sort} setSort={setSort} filter={fb("bestSignal")} />
-          <SortableHeader k="bestBucketLabel" label="Bucket" sort={sort} setSort={setSort} filter={fb("bestBucketLabel")} />
-          <SortableHeader k="direction" label="Dir" sort={sort} setSort={setSort} filter={fb("direction")} />
-          <SortableHeader k="quality" label="Q" align="right" sort={sort} setSort={setSort} filter={fb("quality")} />
-          <SortableHeader k="expectedMove20dPct" label="Exp 20d" align="right" sort={sort} setSort={setSort} filter={fb("expectedMove20dPct")} />
-          <SortableHeader k="expectedPrice20d" label="Target $" align="right" sort={sort} setSort={setSort} filter={fb("expectedPrice20d")} />
-          <SortableHeader k="hit20d" label="Worked" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
-          <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} filter={fb("n")} />
-          <SortableHeader k="halfLifeDays" label="HL" align="right" sort={sort} setSort={setSort} filter={fb("halfLifeDays")} />
+          <SortableHeader k="ticker" text={SINGLE_COLS.ticker} sort={sort} setSort={setSort} filter={fb("ticker")} />
+          <SortableHeader k="classification" text={SINGLE_COLS.classification} sort={sort} setSort={setSort} filter={fb("classification")} />
+          <SortableHeader k="currentPrice" text={SINGLE_COLS.currentPrice} align="right" sort={sort} setSort={setSort} filter={fb("currentPrice")} />
+          <SortableHeader k="bestSignal" text={SINGLE_COLS.bestSignal} sort={sort} setSort={setSort} filter={fb("bestSignal")} />
+          <SortableHeader k="bestBucketLabel" text={SINGLE_COLS.bestBucketLabel} sort={sort} setSort={setSort} filter={fb("bestBucketLabel")} />
+          <SortableHeader k="direction" text={SINGLE_COLS.direction} sort={sort} setSort={setSort} filter={fb("direction")} />
+          <SortableHeader k="quality" text={SINGLE_COLS.quality} align="right" sort={sort} setSort={setSort} filter={fb("quality")} />
+          <SortableHeader k="expectedMove20dPct" text={SINGLE_COLS.expectedMove20dPct} align="right" sort={sort} setSort={setSort} filter={fb("expectedMove20dPct")} />
+          <SortableHeader k="expectedPrice20d" text={SINGLE_COLS.expectedPrice20d} align="right" sort={sort} setSort={setSort} filter={fb("expectedPrice20d")} />
+          <SortableHeader k="hit20d" text={SINGLE_COLS.hit20d} align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
+          <SortableHeader k="n" text={SINGLE_COLS.n} align="right" sort={sort} setSort={setSort} filter={fb("n")} />
+          <SortableHeader k="halfLifeDays" text={SINGLE_COLS.halfLifeDays} align="right" sort={sort} setSort={setSort} filter={fb("halfLifeDays")} />
         </tr>
       </thead>
       <tbody>
@@ -423,19 +460,19 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { r
     <table className="w-full text-[10px] font-mono">
       <thead className="bg-card/40 text-muted-foreground sticky top-0">
         <tr>
-          <SortableHeader k="tickerA" label="A" sort={sort} setSort={setSort} filter={fb("tickerA")} />
-          <SortableHeader k="tickerB" label="B" sort={sort} setSort={setSort} filter={fb("tickerB")} />
-          <SortableHeader k="ratio" label="A/B" align="right" sort={sort} setSort={setSort} filter={fb("ratio")} />
-          <SortableHeader k="bestSignal" label="Best signal" sort={sort} setSort={setSort} filter={fb("bestSignal")} />
-          <SortableHeader k="bestBucketLabel" label="Bucket" sort={sort} setSort={setSort} filter={fb("bestBucketLabel")} />
-          <SortableHeader k="direction" label="Setup" sort={sort} setSort={setSort} filter={fb("direction")} />
-          <SortableHeader k="quality" label="Q" align="right" sort={sort} setSort={setSort} filter={fb("quality")} />
-          <SortableHeader k="expectedMove20dPct" label="Ratio 20d" align="right" sort={sort} setSort={setSort} filter={fb("expectedMove20dPct")} />
-          <SortableHeader k="expectedRatio20d" label="Tgt ratio" align="right" sort={sort} setSort={setSort} filter={fb("expectedRatio20d")} />
-          <SortableHeader k="expectedAIfBFlat" label="A tgt (B flat)" align="right" sort={sort} setSort={setSort} filter={fb("expectedAIfBFlat")} />
-          <SortableHeader k="expectedBIfAFlat" label="B tgt (A flat)" align="right" sort={sort} setSort={setSort} filter={fb("expectedBIfAFlat")} />
-          <SortableHeader k="hit20d" label="Worked" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
-          <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} filter={fb("n")} />
+          <SortableHeader k="tickerA" text={PAIR_COLS.tickerA} sort={sort} setSort={setSort} filter={fb("tickerA")} />
+          <SortableHeader k="tickerB" text={PAIR_COLS.tickerB} sort={sort} setSort={setSort} filter={fb("tickerB")} />
+          <SortableHeader k="ratio" text={PAIR_COLS.ratio} align="right" sort={sort} setSort={setSort} filter={fb("ratio")} />
+          <SortableHeader k="bestSignal" text={PAIR_COLS.bestSignal} sort={sort} setSort={setSort} filter={fb("bestSignal")} />
+          <SortableHeader k="bestBucketLabel" text={PAIR_COLS.bestBucketLabel} sort={sort} setSort={setSort} filter={fb("bestBucketLabel")} />
+          <SortableHeader k="direction" text={PAIR_COLS.direction} sort={sort} setSort={setSort} filter={fb("direction")} />
+          <SortableHeader k="quality" text={PAIR_COLS.quality} align="right" sort={sort} setSort={setSort} filter={fb("quality")} />
+          <SortableHeader k="expectedMove20dPct" text={PAIR_COLS.expectedMove20dPct} align="right" sort={sort} setSort={setSort} filter={fb("expectedMove20dPct")} />
+          <SortableHeader k="expectedRatio20d" text={PAIR_COLS.expectedRatio20d} align="right" sort={sort} setSort={setSort} filter={fb("expectedRatio20d")} />
+          <SortableHeader k="expectedAIfBFlat" text={PAIR_COLS.expectedAIfBFlat} align="right" sort={sort} setSort={setSort} filter={fb("expectedAIfBFlat")} />
+          <SortableHeader k="expectedBIfAFlat" text={PAIR_COLS.expectedBIfAFlat} align="right" sort={sort} setSort={setSort} filter={fb("expectedBIfAFlat")} />
+          <SortableHeader k="hit20d" text={PAIR_COLS.hit20d} align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
+          <SortableHeader k="n" text={PAIR_COLS.n} align="right" sort={sort} setSort={setSort} filter={fb("n")} />
         </tr>
       </thead>
       <tbody>

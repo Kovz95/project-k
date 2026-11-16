@@ -135,6 +135,23 @@ export function criterionLabel(id: CriterionId, frame: TrendFrame): string {
   }
 }
 
+/** Short, frame- and threshold-aware column header for a criterion
+ *  (docs/plain-english-headers-plan.md §E6): "Above 150/200d MA", "30%+ above 52w low". */
+export function criterionHeader(id: CriterionId, frame: TrendFrame, p: TrendTemplateParams = TREND_TEMPLATE_DEFAULTS): string {
+  const f = TREND_FRAMES[frame];
+  const u = frame === "daily" ? "d" : frame === "weekly" ? "w" : "mo";
+  switch (id) {
+    case "c1": return `Above ${f.mid}/${f.slow}${u} MA`;
+    case "c2": return `${f.mid}${u} MA above ${f.slow}${u}`;
+    case "c3": return `${f.slow}${u} MA rising`;
+    case "c4": return `${f.fast}${u} MA above ${f.mid}/${f.slow}${u}`;
+    case "c5": return `Above ${f.fast}${u} MA`;
+    case "c6": return `${p.aboveLowPct}%+ above 52w low`;
+    case "c7": return `Within ${p.withinHighPct}% of 52w high`;
+    case "c8": return `RS ${p.rsMin}+`;
+  }
+}
+
 /** Frame from bar spacing (median gap of the last ~40 bars): ≤ 3.5 days daily,
  *  ≤ 10 weekly, else monthly; intraday (< 0.9 day) → null (not offered). */
 export function frameOfDates(dates: string[]): TrendFrame | null {

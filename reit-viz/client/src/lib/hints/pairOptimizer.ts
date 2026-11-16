@@ -90,28 +90,40 @@ export const PAIROPT_HINTS: HintCatalog = {
   },
 
   // ── Table headers ─────────────────────────────────────────────────────────
-  "pairopt-col-pair": { does: "Sort by pair label (A / B). Click a row to open the full buy and sell forward-return tables." },
+  // Column definitions (docs/plain-english-headers-plan.md §B9). The page passes the
+  // half-life / window entries with a frequency-aware unit ("days" on daily runs,
+  // "bars" = weeks / months on weekly / monthly runs).
+  "pairopt-col-pair": { does: "The two legs, A / B. Click a row to open the full buy and sell forward-return tables." },
   "pairopt-col-half-life": {
-    does: "Sort by half-life: bars for a deviation of the spread to decay by half, from an AR(1) fit of Δspread on spread. ∞ = no mean reversion detected.",
-    read: "Green under 30, yellow under 126; shorter is a faster-reverting pair. Units are bars at the run frequency although the cell says 'd'.",
+    does: "Time for a deviation of the spread from its mean to decay by half, from an AR(1) fit of Δspread on spread, in bars of the spread series: trading days on Daily and the 'on daily' runs, weeks / months on Weekly / Monthly. ∞ = no mean reversion detected.",
+    read: "Green under 30, yellow under 126; shorter is a faster-reverting pair.",
   },
   "pairopt-col-hurst": {
-    does: "Sort by Hurst exponent of the spread changes (rescaled-range estimate, 0–1).",
+    does: "Hurst exponent of the spread changes (rescaled-range estimate, 0–1).",
     read: "Below 0.5 = mean-reverting (green), above = trending. Under 0.45 adds 15 % to the score.",
   },
   "pairopt-col-adf": {
-    does: "Sort by the ADF stationarity p-value of the spread (bucketed: <.01, .05, .10, .20, .50).",
-    read: "≤ 0.05 (green) rejects a random walk and adds 10 % to the score.",
+    does: "Augmented Dickey–Fuller stationarity p-value of the spread, bucketed (<.01, .05, .10, .20, .50).",
+    read: "≤ 0.05 (green) rejects a random walk: the spread looks tradeable. Adds 10 % to the score.",
   },
-  "pairopt-col-window": { does: "Sort by the z-score window that scored best for the pair (" + WINDOWS + " bars; trailing, excluding the current bar)." },
-  "pairopt-col-buy-sigs": { does: "Sort by the number of buy-spread signals (long A / short B) in the best window." },
-  "pairopt-col-sell-sigs": { does: "Sort by the number of sell-spread signals (short A / long B) in the best window." },
+  "pairopt-col-window": { does: "The trailing z-score window that scored best for the pair (" + WINDOWS + " bars of the spread series: trading days on Daily and the 'on daily' runs, weeks / months on Weekly / Monthly; excluding the current bar)." },
+  "pairopt-col-buy-sigs": { does: "Number of buy-spread signals (long A / short B) in the best window." },
+  "pairopt-col-sell-sigs": { does: "Number of sell-spread signals (short A / long B) in the best window." },
   "pairopt-col-hit": {
-    does: "Sort by the signal-count-weighted average of the buy and sell hit rates at this horizon (band hit rate in band mode).",
+    does: "Share of signals whose hedge return at the END of this horizon reached the target (in band mode: landed inside the band), averaged over the buy and sell sides weighted by signal count.",
     read: HIT_RULE,
   },
-  "pairopt-col-pf": { does: "Sort by profit factor at this horizon: sum of winning hedge returns ÷ sum of losing ones, for the buy side when it has signals, otherwise the sell side. ∞ = no losers." },
-  "pairopt-col-score": { does: "Sort by composite score (0–100).", read: SCORE_RULE },
+  "pairopt-col-pf": { does: "Profit factor at this horizon: sum of winning hedge returns ÷ sum of losing ones, for the buy side when it has signals, otherwise the sell side.", read: "Above 1.5 = healthy; ∞ = no losers (small samples)." },
+  "pairopt-col-score": { does: "Composite score (0–100) of the pair's best z window; the default sort.", read: SCORE_RULE },
+  // Expanded detail table (per side, per horizon).
+  "pairopt-dcol-horizon": { does: "Bars after the signal at the run frequency: 1W = 5, 2W = 10, 1M = 21, 2M = 42, 3M = 63, 6M = 126 daily bars." },
+  "pairopt-dcol-hit": { does: "Share of this side's signals whose hedge return at the end of the horizon reached the target (favourable direction for the side).", read: "Endpoint only: the path in between is not checked." },
+  "pairopt-dcol-win": { does: "Share of this side's signals with any favourable hedge return at the end of the horizon." },
+  "pairopt-dcol-avg": { does: "Mean hedge return at the end of the horizon. Green = favourable for this side (up for buys, down for sells)." },
+  "pairopt-dcol-median": { does: "Median hedge return at the end of the horizon." },
+  "pairopt-dcol-peak": { does: "Mean of each signal's best interim hedge return within the horizon." },
+  "pairopt-dcol-trough": { does: "Mean of each signal's worst interim hedge return within the horizon." },
+  "pairopt-dcol-pf": { does: "Sum of winning ÷ losing hedge returns at the end of the horizon for this side.", read: "∞ = no losers." },
   "plot-on-charts-row": {
     does: "Open this pair's A/B ratio of the optimized metric on Charts as a temporary research view, with a z-score pane at the best window.",
     note: "A − B spreads have no chart series, so Charts shows the A/B ratio instead. Charts shows a 'Back to Research' link.",
@@ -133,12 +145,12 @@ export const PAIROPT_EXPLAINERS: ExplainerCatalog = {
   "pairopt-score": {
     title: "Reading the pair table",
     rows: [
-      { label: "Half-Life", does: "AR(1) fit of Δspread on lagged spread; −ln 2 / ln(1 + β) bars. ∞ when β ≥ 0.", reads: "Fast reversion < 30 bars." },
-      { label: "Hurst", does: "Rescaled-range slope over block sizes 8–128 on spread changes.", reads: "< 0.5 mean-reverting, > 0.5 trending." },
-      { label: "ADF p", does: "Dickey–Fuller t-stat on the spread, mapped to 0.01 / 0.05 / 0.1 / 0.2 / 0.5.", reads: "≤ 0.05 = stationary enough to trade." },
-      { label: "Hit / Band", does: "Signal-weighted average of buy and sell hit rates at the horizon's END on the hedge series.", reads: "Compare against ~50 % for a coin flip." },
-      { label: "PF", does: "Winning ÷ losing hedge returns at the horizon (buy side if it has signals).", reads: "> 1.5 is healthy; ∞ = no losers (small samples)." },
-      { label: "Score", does: SCORE_RULE, reads: "Ranks pairs; the Hurst / ADF bonuses favour statistically reverting spreads." },
+      { label: "Half-life (days / bars)", does: "AR(1) fit of Δspread on lagged spread; −ln 2 / ln(1 + β) bars of the spread series (days on Daily and 'on daily' runs, weeks / months on Weekly / Monthly). ∞ when β ≥ 0.", reads: "Fast reversion < 30 bars." },
+      { label: "Hurst (< 0.5 = reverting)", does: "Rescaled-range slope over block sizes 8–128 on spread changes.", reads: "< 0.5 mean-reverting, > 0.5 trending." },
+      { label: "Stationarity p (ADF)", does: "Dickey–Fuller t-stat on the spread, mapped to 0.01 / 0.05 / 0.1 / 0.2 / 0.5.", reads: "≤ 0.05 = stationary enough to trade." },
+      { label: "Hit target at end / In band", does: "Signal-weighted average of buy and sell hit rates at the horizon's END on the hedge series.", reads: "Compare against ~50 % for a coin flip." },
+      { label: "Profit factor", does: "Winning ÷ losing hedge returns at the horizon (buy side if it has signals).", reads: "> 1.5 is healthy; ∞ = no losers (small samples)." },
+      { label: "Score (0–100)", does: SCORE_RULE, reads: "Ranks pairs; the Hurst / ADF bonuses favour statistically reverting spreads." },
     ],
   },
 };

@@ -291,6 +291,50 @@ function pairsExtrasRequest(rel: PairsRelCfg, ma: PairsMaCfg) {
   };
 }
 
+// ── Single-mode result headers (docs/plain-english-headers-plan.md §B6) ──
+// One header per condition: the screened value plus the test it had to pass,
+// e.g. "RSI(14) < 30". Keys (cond.id / "<id>-date" / rv_*) are unchanged.
+function singleCondHeader(cond: ScreenerCondition): string {
+  const left = cond.leftIndicator ? `${cond.leftIndicator.type}(${cond.leftIndicator.period})` : cond.leftMetric;
+  const op = OPERATOR_LABELS[cond.operator] ?? cond.operator;
+  let right = "";
+  if (cond.rightType === "value") right = String(cond.rightValue ?? "");
+  else if (cond.rightType === "metric") {
+    const rm = cond.rightMetric ?? DEFAULT_METRIC;
+    right = cond.rightIndicator ? `${cond.rightIndicator.type}(${cond.rightIndicator.period})` : rm;
+  } else {
+    const lb = LOOKBACK_OPTIONS.find((o) => o.value === (cond.lookbackDays ?? 252))?.label ?? "1Y";
+    right = `${cond.rightPercentile ?? 50}th %ile (${lb})`;
+  }
+  return `${left} ${op} ${right}`.trim();
+}
+function singleCondHint(cond: ScreenerCondition): Hint {
+  const lookback = (cond.lookbackMode ?? "now") !== "now";
+  return {
+    does: lookback
+      ? `Value of the left side on the most recent day the condition was true (see "Last true on"); the latest value when it never was. Condition: ${conditionLabel(cond)}.`
+      : `Value of the left side on the run date. Condition: ${conditionLabel(cond)}.`,
+  };
+}
+const SINGLE_RV_COLS: Record<"rv_label" | "rv_prem_pct" | "rv_growth_pct" | "rv_prem_gap", { label: string; hint: Hint }> = {
+  rv_label: {
+    label: "RV verdict (premium vs growth)",
+    hint: { does: "Relative-value verdict: is the valuation premium to the peer median cheap or rich for the growth gap vs peers, judged against this name's own history?", read: "Attractive / Neutral / Expensive. Hover a verdict for the reason." },
+  },
+  rv_prem_pct: {
+    label: "Premium %ile at this growth (0–100)",
+    hint: { does: "Today's valuation premium to the peer median, ranked among this name's own past days when its growth gap vs peers was similar.", read: "Lower = cheaper than history usually paid for this growth. ≤ 25 counts as cheap, ≥ 75 as rich." },
+  },
+  rv_growth_pct: {
+    label: "Growth %ile at this premium (0–100)",
+    hint: { does: "Today's growth gap vs the peer median, ranked among this name's own past days when its premium was similar.", read: "Higher = stronger growth than history usually came with at this premium. ≥ 75 counts as strong." },
+  },
+  rv_prem_gap: {
+    label: "Premium vs fair (pp)",
+    hint: { does: "Today's premium to the peer median minus the median premium on past days with a similar growth gap, in percentage points.", read: "Below 0 = trading below its fair-for-growth premium." },
+  },
+};
+
 // ─────────────────────────────────────────────
 // Sub-component: MetricSelect
 // ─────────────────────────────────────────────
@@ -938,18 +982,18 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
       { key: "sector", type: "cat", label: "Sector", get: (r) => r.sector || r.subsector || null },
     ];
     for (const cond of conditions) {
-      const label = cond.leftIndicator ? `${cond.leftIndicator.type}(${cond.leftIndicator.period})` : cond.leftMetric;
+      const label = singleCondHeader(cond);
       cols.push({ key: cond.id, type: "num", label, get: (r) => r.values?.[cond.id] ?? null });
       if ((cond.lookbackMode ?? "now") !== "now") {
-        cols.push({ key: `${cond.id}-date`, type: "date", label: `${label} Match Date`, get: (r) => r.matchDates?.[cond.id] ?? null });
+        cols.push({ key: `${cond.id}-date`, type: "date", label: `${label}: last true on`, get: (r) => r.matchDates?.[cond.id] ?? null });
       }
     }
     if (rvFilter !== "all") {
       cols.push(
-        { key: "rv_label", type: "cat", label: "Verdict", get: (r) => r.rv?.label ?? null },
-        { key: "rv_prem_pct", type: "num", label: "Prem %ile", get: (r) => r.rv?.premPctile ?? null },
-        { key: "rv_growth_pct", type: "num", label: "Growth %ile", get: (r) => r.rv?.growthPctile ?? null },
-        { key: "rv_prem_gap", type: "num", label: "Prem Gap", get: (r) => r.rv?.premGap ?? null },
+        { key: "rv_label", type: "cat", label: SINGLE_RV_COLS.rv_label.label, get: (r) => r.rv?.label ?? null },
+        { key: "rv_prem_pct", type: "num", label: SINGLE_RV_COLS.rv_prem_pct.label, get: (r) => r.rv?.premPctile ?? null },
+        { key: "rv_growth_pct", type: "num", label: SINGLE_RV_COLS.rv_growth_pct.label, get: (r) => r.rv?.growthPctile ?? null },
+        { key: "rv_prem_gap", type: "num", label: SINGLE_RV_COLS.rv_prem_gap.label, get: (r) => r.rv?.premGap ?? null },
       );
     }
     return cols;
@@ -2097,29 +2141,22 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                             return [
                               <th
                                 key={cond.id}
-                                className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
-                                onClick={() => toggleSort(cond.id)}
+                                className="px-2 py-1.5 text-right text-[10px] font-semibold tracking-wider text-muted-foreground align-bottom"
                                 data-testid={`th-cond-${cond.id}`}
-                                title={conditionLabel(cond)}
                               >
-                                <span className="truncate block max-w-[120px] text-right ml-auto">
-                                  {cond.leftIndicator
-                                    ? `${cond.leftIndicator.type}(${cond.leftIndicator.period})`
-                                    : cond.leftMetric}
-                                </span>
-                                <SortIcon colKey={cond.id} />
-                                <ColumnFilterButton cf={cf} columnKey={cond.id} rows={results} className="ml-0.5" />
+                                <ColHead col={cond.id} align="right" hintId="screener-col-cond" label={singleCondHeader(cond)} hint={singleCondHint(cond)}
+                                  active={sort.key === cond.id} dir={sort.dir} onSort={() => toggleSort(cond.id)}
+                                  filter={<ColumnFilterButton cf={cf} columnKey={cond.id} rows={results} className="ml-0.5" />} />
                               </th>,
                               hasLookback && (
                                 <th
                                   key={`${cond.id}-date`}
-                                  className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
-                                  onClick={() => toggleSort(`${cond.id}-date`)}
-                                  title="Most recent date when condition was true"
+                                  className="px-2 py-1.5 text-right text-[10px] font-semibold tracking-wider text-muted-foreground align-bottom"
                                 >
-                                  Match Date
-                                  <SortIcon colKey={`${cond.id}-date`} />
-                                  <ColumnFilterButton cf={cf} columnKey={`${cond.id}-date`} rows={results} className="ml-0.5" />
+                                  <ColHead col={`${cond.id}-date`} align="right" hintId="screener-col-cond-date" label="Last true on"
+                                    hint={{ does: `Most recent date in the lookback window on which the condition was true: ${conditionLabel(cond)}.` }}
+                                    active={sort.key === `${cond.id}-date`} dir={sort.dir} onSort={() => toggleSort(`${cond.id}-date`)}
+                                    filter={<ColumnFilterButton cf={cf} columnKey={`${cond.id}-date`} rows={results} className="ml-0.5" />} />
                                 </th>
                               ),
                             ];
@@ -2127,36 +2164,36 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                           {rvFilter !== "all" && (
                             <>
                               <th
-                                className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
-                                onClick={() => toggleSort("rv_label")}
-                                title="Relative Value verdict (cross-sectional vs peers)"
+                                className="px-2 py-1.5 text-right text-[10px] font-semibold tracking-wider text-muted-foreground align-bottom"
                                 data-testid="th-rv-label"
                               >
-                                Verdict <SortIcon colKey="rv_label" /><ColumnFilterButton cf={cf} columnKey="rv_label" rows={results} className="ml-0.5" />
+                                <ColHead col="rv_label" align="right" hintId="screener-col-rv_label" label={SINGLE_RV_COLS.rv_label.label} hint={SINGLE_RV_COLS.rv_label.hint}
+                                  active={sort.key === "rv_label"} dir={sort.dir} onSort={() => toggleSort("rv_label")}
+                                  filter={<ColumnFilterButton cf={cf} columnKey="rv_label" rows={results} className="ml-0.5" />} />
                               </th>
                               <th
-                                className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
-                                onClick={() => toggleSort("rv_prem_pct")}
-                                title="Premium percentile within peers at similar growth (lower = cheaper)"
+                                className="px-2 py-1.5 text-right text-[10px] font-semibold tracking-wider text-muted-foreground align-bottom"
                                 data-testid="th-rv-prem-pct"
                               >
-                                Prem %ile <SortIcon colKey="rv_prem_pct" /><ColumnFilterButton cf={cf} columnKey="rv_prem_pct" rows={results} className="ml-0.5" />
+                                <ColHead col="rv_prem_pct" align="right" hintId="screener-col-rv_prem_pct" label={SINGLE_RV_COLS.rv_prem_pct.label} hint={SINGLE_RV_COLS.rv_prem_pct.hint}
+                                  active={sort.key === "rv_prem_pct"} dir={sort.dir} onSort={() => toggleSort("rv_prem_pct")}
+                                  filter={<ColumnFilterButton cf={cf} columnKey="rv_prem_pct" rows={results} className="ml-0.5" />} />
                               </th>
                               <th
-                                className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
-                                onClick={() => toggleSort("rv_growth_pct")}
-                                title="Growth percentile within peers at similar premium (higher = stronger)"
+                                className="px-2 py-1.5 text-right text-[10px] font-semibold tracking-wider text-muted-foreground align-bottom"
                                 data-testid="th-rv-growth-pct"
                               >
-                                Growth %ile <SortIcon colKey="rv_growth_pct" /><ColumnFilterButton cf={cf} columnKey="rv_growth_pct" rows={results} className="ml-0.5" />
+                                <ColHead col="rv_growth_pct" align="right" hintId="screener-col-rv_growth_pct" label={SINGLE_RV_COLS.rv_growth_pct.label} hint={SINGLE_RV_COLS.rv_growth_pct.hint}
+                                  active={sort.key === "rv_growth_pct"} dir={sort.dir} onSort={() => toggleSort("rv_growth_pct")}
+                                  filter={<ColumnFilterButton cf={cf} columnKey="rv_growth_pct" rows={results} className="ml-0.5" />} />
                               </th>
                               <th
-                                className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
-                                onClick={() => toggleSort("rv_prem_gap")}
-                                title="Today's premium minus the median premium of peers at similar growth (negative = below fair)"
+                                className="px-2 py-1.5 text-right text-[10px] font-semibold tracking-wider text-muted-foreground align-bottom"
                                 data-testid="th-rv-prem-gap"
                               >
-                                Prem Gap <SortIcon colKey="rv_prem_gap" /><ColumnFilterButton cf={cf} columnKey="rv_prem_gap" rows={results} className="ml-0.5" />
+                                <ColHead col="rv_prem_gap" align="right" hintId="screener-col-rv_prem_gap" label={SINGLE_RV_COLS.rv_prem_gap.label} hint={SINGLE_RV_COLS.rv_prem_gap.hint}
+                                  active={sort.key === "rv_prem_gap"} dir={sort.dir} onSort={() => toggleSort("rv_prem_gap")}
+                                  filter={<ColumnFilterButton cf={cf} columnKey="rv_prem_gap" rows={results} className="ml-0.5" />} />
                               </th>
                             </>
                           )}
@@ -2288,7 +2325,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                                   data-testid={`rv-prem-gap-${row.ticker}`}
                                 >
                                   {row.rv?.premGap != null
-                                    ? `${row.rv.premGap > 0 ? "+" : ""}${row.rv.premGap.toFixed(1)}%`
+                                    ? `${row.rv.premGap > 0 ? "+" : ""}${row.rv.premGap.toFixed(1)}pp`
                                     : "—"}
                                 </td>
                               </>

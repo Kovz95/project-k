@@ -39,6 +39,10 @@ import { getBasketOhlc } from "@/lib/basketOhlc";
 import type { Basket } from "@/lib/baskets";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ColHead } from "@/components/ColHead";
+import { Hinted } from "@/components/Hinted";
+import { G, GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
@@ -159,28 +163,53 @@ interface ConsensusResult {
 const finOrNull = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v);
 const dirArrow3M = (v: number) => (Number.isFinite(v) ? (v > 0.25 ? "↑" : v < -0.25 ? "↓" : "·") : null);
 
+// Plain-English headers + hover definitions (docs/plain-english-headers-plan.md §E13).
+// ONE catalog for the per-ticker, consensus and matched-dates tables (and their
+// filter labels). Keys are the persisted sort/filter keys and never change.
+type SSCol = { label: string; hint: Hint };
+const SS_FWD = (h: string): SSCol => ({ label: `Fwd ${h} %`, hint: { does: `Return over the ${h} after the matched date.`, read: "Blank when the match is too recent." } });
+const SS_MED = (h: string, consensus = false): SSCol => ({ label: `Median fwd ${h} %`, hint: { does: consensus ? `This preset's weighted median ${h} return after its matched past setups.` : `Weighted median ${h} return after the matched past setups.` } });
+const SS_COLS: Record<string, SSCol> = {
+  ticker: { label: "Ticker", hint: { does: "The name (or pair) searched. Click to load it." } },
+  nMatches: { label: "Matches", hint: GH.sampleSize("past setups matched to today's") },
+  med1M: SS_MED("1M"), med3M: SS_MED("3M"), med6M: SS_MED("6M"), med1Y: SS_MED("1Y"),
+  hLong3M: { label: G.pctUp("3M"), hint: { does: "Weighted share of matched setups followed by a positive 3M return." } },
+  hShort3M: { label: "% down 3M", hint: { does: "Weighted share of matched setups followed by a negative 3M return." } },
+  note: { label: "Note", hint: { does: "Why a name has no result (too little history, no matches, load failure)." } },
+  preset: { label: "Preset", hint: { does: "The feature set used for this search." } },
+  n: { label: "Matches", hint: GH.sampleSize("past setups this preset matched") },
+  cHLong3M: { label: "% up 3M (vs normal)", hint: { does: "Weighted share of matches followed by a positive 3M return; in brackets the gap to the share of ALL past days that rose over 3M, in pp." } },
+  cHShort3M: { label: "% down 3M (vs normal)", hint: { does: "Weighted share of matches followed by a negative 3M return; in brackets the gap to the share of ALL past days that fell over 3M, in pp.", read: "A positive gap is good for a short." } },
+  dir3M: { label: "3M call", hint: { does: "Arrow from the sign of this preset's 3M median: ↑ above +0.25%, ↓ below −0.25%, · in between." } },
+  date: { label: "Date", hint: { does: "The past date whose setup matched today's." } },
+  distance: { label: "Similarity distance", hint: { does: "Distance between that date's feature z-scores and today's.", read: "Lower = more similar." } },
+  weight: { label: "Kernel weight %", hint: { does: "This match's weight in the kernel-weighted stats." } },
+  fwd1M: SS_FWD("1M"), fwd3M: SS_FWD("3M"), fwd6M: SS_FWD("6M"), fwd1Y: SS_FWD("1Y"),
+};
+const ssZCol = (lbl: string): SSCol => ({ label: `${lbl} z`, hint: { does: `z-score of ${lbl} on the matched date (today's value is what it was matched against).` } });
+
 const PER_TICKER_FILTER_COLUMNS: FilterColumn<PerTickerRow>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "nMatches", type: "num", label: "# matches", get: (r) => r.nMatches || null },
-  { key: "med1M", type: "num", label: "Med 1M %", get: (r) => finOrNull(r.med1M) },
-  { key: "med3M", type: "num", label: "Med 3M %", get: (r) => finOrNull(r.med3M) },
-  { key: "med6M", type: "num", label: "Med 6M %", get: (r) => finOrNull(r.med6M) },
-  { key: "med1Y", type: "num", label: "Med 1Y %", get: (r) => finOrNull(r.med1Y) },
-  { key: "hLong3M", type: "num", label: "Hit L 3M %", get: (r) => finOrNull(r.hLong3M) },
-  { key: "hShort3M", type: "num", label: "Hit S 3M %", get: (r) => finOrNull(r.hShort3M) },
-  { key: "note", type: "text", label: "Note", get: (r) => r.note || null },
+  { key: "ticker", type: "text", label: SS_COLS.ticker.label, get: (r) => r.ticker },
+  { key: "nMatches", type: "num", label: SS_COLS.nMatches.label, get: (r) => r.nMatches || null },
+  { key: "med1M", type: "num", label: SS_COLS.med1M.label, get: (r) => finOrNull(r.med1M) },
+  { key: "med3M", type: "num", label: SS_COLS.med3M.label, get: (r) => finOrNull(r.med3M) },
+  { key: "med6M", type: "num", label: SS_COLS.med6M.label, get: (r) => finOrNull(r.med6M) },
+  { key: "med1Y", type: "num", label: SS_COLS.med1Y.label, get: (r) => finOrNull(r.med1Y) },
+  { key: "hLong3M", type: "num", label: SS_COLS.hLong3M.label, get: (r) => finOrNull(r.hLong3M) },
+  { key: "hShort3M", type: "num", label: SS_COLS.hShort3M.label, get: (r) => finOrNull(r.hShort3M) },
+  { key: "note", type: "text", label: SS_COLS.note.label, get: (r) => r.note || null },
 ];
 
 const CONSENSUS_FILTER_COLUMNS: FilterColumn<ConsensusPresetRow>[] = [
-  { key: "preset", type: "cat", label: "Preset", get: (r) => r.preset },
-  { key: "n", type: "num", label: "N", get: (r) => (r.valid ? r.n : null) },
-  { key: "med1M", type: "num", label: "med 1M %", get: (r) => finOrNull(r.med1M) },
-  { key: "med3M", type: "num", label: "med 3M %", get: (r) => finOrNull(r.med3M) },
-  { key: "med6M", type: "num", label: "med 6M %", get: (r) => finOrNull(r.med6M) },
-  { key: "med1Y", type: "num", label: "med 1Y %", get: (r) => finOrNull(r.med1Y) },
-  { key: "hLong3M", type: "num", label: "L hit %", get: (r) => (r.valid ? finOrNull(r.hLong3M) : null) },
-  { key: "hShort3M", type: "num", label: "S hit %", get: (r) => (r.valid ? finOrNull(r.hShort3M) : null) },
-  { key: "dir3M", type: "cat", label: "dir 3M", get: (r) => dirArrow3M(r.med3M) },
+  { key: "preset", type: "cat", label: SS_COLS.preset.label, get: (r) => r.preset },
+  { key: "n", type: "num", label: SS_COLS.n.label, get: (r) => (r.valid ? r.n : null) },
+  { key: "med1M", type: "num", label: SS_COLS.med1M.label, get: (r) => finOrNull(r.med1M) },
+  { key: "med3M", type: "num", label: SS_COLS.med3M.label, get: (r) => finOrNull(r.med3M) },
+  { key: "med6M", type: "num", label: SS_COLS.med6M.label, get: (r) => finOrNull(r.med6M) },
+  { key: "med1Y", type: "num", label: SS_COLS.med1Y.label, get: (r) => finOrNull(r.med1Y) },
+  { key: "hLong3M", type: "num", label: SS_COLS.cHLong3M.label, get: (r) => (r.valid ? finOrNull(r.hLong3M) : null) },
+  { key: "hShort3M", type: "num", label: SS_COLS.cHShort3M.label, get: (r) => (r.valid ? finOrNull(r.hShort3M) : null) },
+  { key: "dir3M", type: "cat", label: SS_COLS.dir3M.label, get: (r) => dirArrow3M(r.med3M) },
 ];
 
 // ---------------------------------------------------------------------------
@@ -963,21 +992,13 @@ function PerTickerTable({
     medOfMed1Y: calcMedian("med1Y"),
   };
 
-  // Called as a plain function ({SortHeader({...})}), NOT mounted as <SortHeader/>:
+  // Called as a plain function ({sortTh(...)}), NOT mounted as a component:
   // it is declared inside this component, so mounting it would remount the
   // header (and close the filter popover) on every render.
-  type SortableHeader = { k: string; label: string; align?: "left" | "right" };
-  const SortHeader = ({ k, label, align = "right" }: SortableHeader) => (
-    <th
-      key={k}
-      className={`${align === "left" ? "text-left" : "text-right"} font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground`}
-      onClick={() => onSort(k)}
-      title="Sort by this column"
-    >
-      <span className="inline-flex items-center gap-1">
-        {label}{sortSuffix(k)}
-        {ptf(k)}
-      </span>
+  const sortTh = (k: string, align: "left" | "right" = "right") => (
+    <th key={k} className={`${align === "left" ? "text-left" : "text-right"} font-normal pr-3 py-1 align-bottom`}>
+      <ColHead label={SS_COLS[k].label} hint={SS_COLS[k].hint} hintId={`col-sim-${k}`} col={k} align={align}
+        active={sort.key === k} dir={sort.dir === "asc" ? "asc" : "desc"} onSort={() => onSort(k)} filter={ptf(k)} />
     </th>
   );
 
@@ -1016,17 +1037,17 @@ function PerTickerTable({
       <ColumnFilterBar cf={cf} shown={rows.length} total={allRows.length} className="px-3 py-1" />
       <div className="px-3 pb-2 overflow-x-auto max-h-[72vh]">
         <table className="w-full text-[11px] font-mono" data-testid="ss-per-ticker-table">
-          <thead className="sticky top-0 bg-card text-muted-foreground/70 uppercase tracking-wider">
+          <thead className="sticky top-0 bg-card text-muted-foreground/70">
             <tr>
-              {SortHeader({ k: "ticker", label: "Ticker", align: "left" })}
-              {SortHeader({ k: "nMatches", label: "# matches" })}
-              {SortHeader({ k: "med1M", label: "Med 1M" })}
-              {SortHeader({ k: "med3M", label: "Med 3M" })}
-              {SortHeader({ k: "med6M", label: "Med 6M" })}
-              {SortHeader({ k: "med1Y", label: "Med 1Y" })}
-              {SortHeader({ k: "hLong3M", label: "Hit L 3M" })}
-              {SortHeader({ k: "hShort3M", label: "Hit S 3M" })}
-              {SortHeader({ k: "note", label: "Note", align: "left" })}
+              {sortTh("ticker", "left")}
+              {sortTh("nMatches")}
+              {sortTh("med1M")}
+              {sortTh("med3M")}
+              {sortTh("med6M")}
+              {sortTh("med1Y")}
+              {sortTh("hLong3M")}
+              {sortTh("hShort3M")}
+              {sortTh("note", "left")}
             </tr>
           </thead>
           <tbody>
@@ -1218,16 +1239,16 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
         <ColumnFilterBar cf={cf} shown={shownRows.length} total={consensus.rows.length} className="py-1" />
         <table className="w-full text-[10px] font-mono" data-testid="ss-consensus-table">
           <thead className="bg-card">
-            <tr className="text-muted-foreground/70 uppercase tracking-wider">
-              <th className="text-left font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">Preset{csf("preset")}</span></th>
-              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">N{csf("n")}</span></th>
-              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 1M{csf("med1M")}</span></th>
-              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 3M{csf("med3M")}</span></th>
-              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 6M{csf("med6M")}</span></th>
-              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 1Y{csf("med1Y")}</span></th>
-              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">L hit% (Δ){csf("hLong3M")}</span></th>
-              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">S hit% (Δ){csf("hShort3M")}</span></th>
-              <th className="text-center font-normal py-1"><span className="inline-flex items-center gap-1">dir 3M{csf("dir3M")}</span></th>
+            <tr className="text-muted-foreground/70">
+              {([["preset", "preset", "left"], ["n", "n", "right"], ["med1M", "med1M", "right"], ["med3M", "med3M", "right"], ["med6M", "med6M", "right"], ["med1Y", "med1Y", "right"],
+                ["hLong3M", "cHLong3M", "right"], ["hShort3M", "cHShort3M", "right"], ["dir3M", "dir3M", "center"]] as [string, string, "left" | "right" | "center"][]).map(([k, ck, al]) => {
+                const c = ck.startsWith("med") ? SS_MED(ck.slice(3), true) : SS_COLS[ck];
+                return (
+                  <th key={k} className={`${al === "left" ? "text-left" : al === "center" ? "text-center" : "text-right"} font-normal ${al === "center" ? "" : "pr-3"} py-1 align-bottom`}>
+                    <ColHead label={c.label} hint={c.hint} hintId={`col-sim-cons-${k}`} col={k} align={al} filter={csf(k)} />
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
@@ -1912,15 +1933,15 @@ export default function SimilarSetups() {
       const lbl =
         ((featureMeta as Record<string, { label: string }>)[fk] ??
           (featureKeys as unknown as Record<string, { label: string }>)[fk])?.label ?? fk;
-      cols.push({ key: `z:${fk}`, type: "num", label: `${lbl} z`, get: (m) => finOrNull(m.zVec[idx]) });
+      cols.push({ key: `z:${fk}`, type: "num", label: ssZCol(lbl).label, get: (m) => finOrNull(m.zVec[idx]) });
     });
-    cols.push({ key: "distance", type: "num", label: "dist", get: (m) => finOrNull(m.distance) });
-    if (algo === "kernel") cols.push({ key: "weight", type: "num", label: "wt %", get: (m) => (Number.isFinite(m.weight) ? m.weight * 100 : null) });
+    cols.push({ key: "distance", type: "num", label: SS_COLS.distance.label, get: (m) => finOrNull(m.distance) });
+    if (algo === "kernel") cols.push({ key: "weight", type: "num", label: SS_COLS.weight.label, get: (m) => (Number.isFinite(m.weight) ? m.weight * 100 : null) });
     cols.push(
-      { key: "fwd1M", type: "num", label: "fwd 1M %", get: (m) => finOrNull(m.fwd1M) },
-      { key: "fwd3M", type: "num", label: "fwd 3M %", get: (m) => finOrNull(m.fwd3M) },
-      { key: "fwd6M", type: "num", label: "fwd 6M %", get: (m) => finOrNull(m.fwd6M) },
-      { key: "fwd1Y", type: "num", label: "fwd 1Y %", get: (m) => finOrNull(m.fwd1Y) },
+      { key: "fwd1M", type: "num", label: SS_COLS.fwd1M.label, get: (m) => finOrNull(m.fwd1M) },
+      { key: "fwd3M", type: "num", label: SS_COLS.fwd3M.label, get: (m) => finOrNull(m.fwd3M) },
+      { key: "fwd6M", type: "num", label: SS_COLS.fwd6M.label, get: (m) => finOrNull(m.fwd6M) },
+      { key: "fwd1Y", type: "num", label: SS_COLS.fwd1Y.label, get: (m) => finOrNull(m.fwd1Y) },
     );
     return cols;
   }, [matchEnabledList, algo]);
@@ -2845,14 +2866,14 @@ export default function SimilarSetups() {
                 <div className="px-3 pb-2 overflow-x-auto max-h-[60vh]">
                   <table className="w-full text-[10px] font-mono" data-testid="ss-matches-table">
                     <thead className="sticky top-0 bg-card">
-                      <tr className="text-muted-foreground/70 uppercase tracking-wider">
+                      <tr className="text-muted-foreground/70">
                         <th
-                          className="text-left font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
+                          data-col="date"
+                          className="align-bottom text-left font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("date", "asc")}
-                          title="Sort by date"
                         >
                           <span className="inline-flex items-center gap-1">
-                            Date{matchSortSuffix("date")}
+                            <Hinted id="col-sim-date" hint={SS_COLS.date.hint} span><span>{SS_COLS.date.label}</span></Hinted>{matchSortSuffix("date")}
                             {mf("date")}
                           </span>
                         </th>
@@ -2861,73 +2882,72 @@ export default function SimilarSetups() {
                             key={key}
                             className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                             onClick={() => handleMatchSort(`z:${key}`, "desc")}
-                            title={`Sort by ${featureLabelOf(key)} z-score`}
                           >
                             <span className="inline-flex items-center gap-1">
-                              {featureLabelOf(key)} z{matchSortSuffix(`z:${key}`)}
+                              <Hinted id={`col-sim-z-${key}`} hint={ssZCol(featureLabelOf(key)).hint} span><span>{ssZCol(featureLabelOf(key)).label}</span></Hinted>{matchSortSuffix(`z:${key}`)}
                               {mf(`z:${key}`)}
                             </span>
                           </th>
                         ))}
                         <th
-                          className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
+                          data-col="distance"
+                          className="align-bottom text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("distance", "asc")}
-                          title="Sort by distance (closer = more similar)"
                         >
                           <span className="inline-flex items-center gap-1">
-                            dist{matchSortSuffix("distance")}
+                            <Hinted id="col-sim-distance" hint={SS_COLS.distance.hint} span><span>{SS_COLS.distance.label}</span></Hinted>{matchSortSuffix("distance")}
                             {mf("distance")}
                           </span>
                         </th>
                         {algo === "kernel" && (
                           <th
-                            className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
+                            data-col="weight"
+                            className="align-bottom text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                             onClick={() => handleMatchSort("weight", "desc")}
-                            title="Sort by kernel weight"
                           >
                             <span className="inline-flex items-center gap-1">
-                              wt{matchSortSuffix("weight")}
+                              <Hinted id="col-sim-weight" hint={SS_COLS.weight.hint} span><span>{SS_COLS.weight.label}</span></Hinted>{matchSortSuffix("weight")}
                               {mf("weight")}
                             </span>
                           </th>
                         )}
                         <th
-                          className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
+                          data-col="fwd1M"
+                          className="align-bottom text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("fwd1M", "desc")}
-                          title="Sort by forward 1M return"
                         >
                           <span className="inline-flex items-center gap-1">
-                            fwd 1M{matchSortSuffix("fwd1M")}
+                            <Hinted id="col-sim-fwd1M" hint={SS_COLS.fwd1M.hint} span><span>{SS_COLS.fwd1M.label}</span></Hinted>{matchSortSuffix("fwd1M")}
                             {mf("fwd1M")}
                           </span>
                         </th>
                         <th
-                          className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
+                          data-col="fwd3M"
+                          className="align-bottom text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("fwd3M", "desc")}
-                          title="Sort by forward 3M return"
                         >
                           <span className="inline-flex items-center gap-1">
-                            fwd 3M{matchSortSuffix("fwd3M")}
+                            <Hinted id="col-sim-fwd3M" hint={SS_COLS.fwd3M.hint} span><span>{SS_COLS.fwd3M.label}</span></Hinted>{matchSortSuffix("fwd3M")}
                             {mf("fwd3M")}
                           </span>
                         </th>
                         <th
-                          className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
+                          data-col="fwd6M"
+                          className="align-bottom text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("fwd6M", "desc")}
-                          title="Sort by forward 6M return"
                         >
                           <span className="inline-flex items-center gap-1">
-                            fwd 6M{matchSortSuffix("fwd6M")}
+                            <Hinted id="col-sim-fwd6M" hint={SS_COLS.fwd6M.hint} span><span>{SS_COLS.fwd6M.label}</span></Hinted>{matchSortSuffix("fwd6M")}
                             {mf("fwd6M")}
                           </span>
                         </th>
                         <th
-                          className="text-right font-normal py-1 cursor-pointer select-none hover:text-foreground"
+                          data-col="fwd1Y"
+                          className="align-bottom text-right font-normal py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("fwd1Y", "desc")}
-                          title="Sort by forward 1Y return"
                         >
                           <span className="inline-flex items-center gap-1">
-                            fwd 1Y{matchSortSuffix("fwd1Y")}
+                            <Hinted id="col-sim-fwd1Y" hint={SS_COLS.fwd1Y.hint} span><span>{SS_COLS.fwd1Y.label}</span></Hinted>{matchSortSuffix("fwd1Y")}
                             {mf("fwd1Y")}
                           </span>
                         </th>

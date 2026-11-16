@@ -8,17 +8,30 @@ import { runPairBacktest, runPairAnalogs, DEFAULT_BT_PARAMS, type PairBtParams, 
 import type { SignalAnalogResult } from "@/lib/pairSignalAnalyzer";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
 
 type BtTrade = PairBtResult["trades"][number];
 // Trade log columns; Return / MAE are already in % units (cells show "+1.23%").
+// Trade-table headers + hover definitions (docs/plain-english-headers-plan.md §B10).
+// Keys are the persisted filter keys — unchanged; the CSV keeps its machine headers.
+const TRADE_COL: Record<"entry" | "exit" | "days" | "entryZ" | "ret" | "mae" | "exitVia", { label: string; hint: Hint; align: "left" | "right" }> = {
+  entry: { label: "Entry date", align: "left", hint: { does: "Bar on which |z| of the spread first reached the entry threshold." } },
+  exit: { label: "Exit date", align: "left", hint: { does: "Bar on which the trade closed (see Exit reason)." } },
+  days: { label: "Days held", align: "right", hint: { does: "Trading days (bars) between entry and exit." } },
+  entryZ: { label: "z at entry", align: "right", hint: { does: "z of the hedged log spread on the entry bar, over the backtest's z window.", read: "Above 0 = A rich vs B, so the trade shorts the spread; below 0 = long the spread." } },
+  ret: { label: "Trade return (log %)", align: "right", hint: { does: "Change in the hedged log spread from entry to exit × 100, signed so a fade that reconverges is positive.", note: "Log %, before costs." } },
+  mae: { label: "Worst drawdown in trade (log %)", align: "right", hint: { does: "Maximum adverse excursion: the worst open loss on any bar while the trade was on, in log % of the spread." } },
+  exitVia: { label: "Exit reason", align: "left", hint: { does: "converged = |z| fell to the exit threshold; timeout = hit the max hold; end = data ran out with the trade still open." } },
+};
 const TRADE_COLUMNS: FilterColumn<BtTrade>[] = [
-  { key: "entry", type: "date", label: "Entry", get: (t) => t.entryDate },
-  { key: "exit", type: "date", label: "Exit", get: (t) => t.exitDate },
-  { key: "days", type: "num", label: "Days", get: (t) => t.days },
-  { key: "entryZ", type: "num", label: "Entry z", get: (t) => t.entryZ },
-  { key: "ret", type: "num", label: "Return %", get: (t) => t.retPct },
-  { key: "mae", type: "num", label: "MAE %", get: (t) => t.maePct },
-  { key: "exitVia", type: "cat", label: "Exit via", get: (t) => t.exitReason },
+  { key: "entry", type: "date", label: TRADE_COL.entry.label, get: (t) => t.entryDate },
+  { key: "exit", type: "date", label: TRADE_COL.exit.label, get: (t) => t.exitDate },
+  { key: "days", type: "num", label: TRADE_COL.days.label, get: (t) => t.days },
+  { key: "entryZ", type: "num", label: TRADE_COL.entryZ.label, get: (t) => t.entryZ },
+  { key: "ret", type: "num", label: TRADE_COL.ret.label, get: (t) => t.retPct },
+  { key: "mae", type: "num", label: TRADE_COL.mae.label, get: (t) => t.maePct },
+  { key: "exitVia", type: "cat", label: TRADE_COL.exitVia.label, get: (t) => t.exitReason },
 ];
 
 export default function PairBacktestModal({ a, b, onClose }: { a: string; b: string; onClose: () => void }) {
@@ -130,10 +143,10 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
               {[
                 ["Trades", String(result.n)],
                 ["Win rate", `${result.winRate.toFixed(0)}%`],
-                ["Avg ret", `${result.avgRetPct >= 0 ? "+" : ""}${result.avgRetPct.toFixed(2)}%`],
-                ["Median ret", `${result.medianRetPct >= 0 ? "+" : ""}${result.medianRetPct.toFixed(2)}%`],
-                ["Median days", String(result.medianDays)],
-                ["Worst MAE", `${result.worstMaePct.toFixed(2)}%`],
+                ["Avg trade return", `${result.avgRetPct >= 0 ? "+" : ""}${result.avgRetPct.toFixed(2)}%`],
+                ["Median trade return", `${result.medianRetPct >= 0 ? "+" : ""}${result.medianRetPct.toFixed(2)}%`],
+                ["Median days held", String(result.medianDays)],
+                ["Worst drawdown in a trade", `${result.worstMaePct.toFixed(2)}%`],
                 ["Total", `${result.totalRetPct >= 0 ? "+" : ""}${result.totalRetPct.toFixed(1)}%`],
                 ["History", `${result.bars} bars`],
               ].map(([k, v]) => (
@@ -205,13 +218,12 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
               <table className="w-full text-[11px]" data-testid="pair-bt-trades">
                 <thead className="text-[9px] uppercase tracking-wider text-muted-foreground border-b border-border">
                   <tr>
-                    <th className="px-2 py-1 text-left"><span className="inline-flex items-center gap-0.5">Entry<ColumnFilterButton cf={cf} columnKey="entry" rows={allTrades} /></span></th>
-                    <th className="px-2 py-1 text-left"><span className="inline-flex items-center gap-0.5">Exit<ColumnFilterButton cf={cf} columnKey="exit" rows={allTrades} /></span></th>
-                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">Days<ColumnFilterButton cf={cf} columnKey="days" rows={allTrades} /></span></th>
-                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">Entry z<ColumnFilterButton cf={cf} columnKey="entryZ" rows={allTrades} /></span></th>
-                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">Return<ColumnFilterButton cf={cf} columnKey="ret" rows={allTrades} /></span></th>
-                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">MAE<ColumnFilterButton cf={cf} columnKey="mae" rows={allTrades} /></span></th>
-                    <th className="px-2 py-1 text-left"><span className="inline-flex items-center gap-0.5">Exit via<ColumnFilterButton cf={cf} columnKey="exitVia" rows={allTrades} /></span></th>
+                    {(Object.keys(TRADE_COL) as (keyof typeof TRADE_COL)[]).map((k) => (
+                      <th key={k} className={`px-2 py-1 align-bottom ${TRADE_COL[k].align === "right" ? "text-right" : "text-left"}`}>
+                        <ColHead col={k} align={TRADE_COL[k].align} hintId={`pair-bt-col-${k}`} label={TRADE_COL[k].label} hint={TRADE_COL[k].hint}
+                          filter={<ColumnFilterButton cf={cf} columnKey={k} rows={allTrades} />} />
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>

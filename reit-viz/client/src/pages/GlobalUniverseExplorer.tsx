@@ -25,6 +25,8 @@ import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers } from "@/lib/dataService";
 import { Hinted } from "@/components/Hinted";
+import { GLOBAL_COLS } from "@/lib/universeColumns";
+import type { Hint } from "@/lib/hints/types";
 import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
 import { handOffScope, SCOPE_TARGETS } from "@/lib/scopeHandoff";
 import "@/lib/hints/sharedPickers";
@@ -61,11 +63,12 @@ interface GlobalRecord {
 // Per-column filters (header funnel popovers; lib/columnFilters.ts).
 const CAT = ["nation", "exchange", "economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
 const NUM = ["price", "marketCapMM", "salesMM", "adv", "dollarVolMM", "peFy2", "earnDays"];
+// Header + filter labels: fixed columns from GLOBAL_COLS (lib/universeColumns, §C16),
+// classification columns by their FactSet spelling (BICS mode relabels the headers).
 const LABELS: Record<string, string> = {
-  ticker: "Ticker", name: "Name", nation: "Nation", exchange: "Exch", economy: "Economy", sector: "Sector",
+  economy: "Economy", sector: "Sector",
   subsector: "Sub-Sector", industryGroup: "Industry Group", industry: "Industry", subindustry: "Sub-Industry",
-  price: "Px", marketCapMM: "Mkt Cap", salesMM: "Sales", adv: "ADV (M sh)", dollarVolMM: "$ ADV", peFy2: "P/E Fy2",
-  nextEarnings: "Next Earn", earnDays: "Days", reported: "Reported",
+  ...Object.fromEntries(Object.entries(GLOBAL_COLS).map(([k, c]) => [k, c.label])),
 };
 // Mkt Cap / Sales / $ ADV are stored in $ millions (shown as …M / …B) → scale 1e6
 // so "> 2B" / "500M-2B" filter in the units on screen.
@@ -77,7 +80,7 @@ const GU_COLUMNS: FilterColumn<GlobalRecord>[] = [
   ...CAT.map((k) => guCol(k, "cat")), ...NUM.map((k) => guCol(k, "num")),
   guCol("nextEarnings", "date"),
   // Last report date (FMP calendar actuals, refreshed server-side every 6h) — same as Universe › Workbook.
-  { key: "reported", type: "date", label: "Reported", get: (r) => r.reportedDate ?? null },
+  { key: "reported", type: "date", label: GLOBAL_COLS.reported.label, get: (r) => r.reportedDate ?? null },
 ];
 
 function fmtNum(val: number | null | undefined, decimals = 2): string {
@@ -384,14 +387,17 @@ export default function GlobalUniverseExplorer() {
     cf.clearAll();
   };
 
-  const ColHeader = (key: string, label: string, align: "left" | "right" = "left") => (
+  const ColHeader = (key: string, label: string, align: "left" | "right" = "left", hint?: Hint) => (
     <th
       onClick={() => handleSort(key)}
-      className={`px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 cursor-pointer select-none hover:text-foreground ${align === "right" ? "text-right" : "text-left"}`}
+      className={`px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 cursor-pointer select-none hover:text-foreground align-bottom ${align === "right" ? "text-right" : "text-left"}`}
       data-testid={`global-universe-col-${key}`}
+      data-col={key}
     >
-      <span className="inline-flex items-center gap-1">
-        <span>{label}{sortSuffix(key)}</span>
+      <span className={`inline-flex items-end gap-1 ${align === "right" ? "justify-end" : ""}`}>
+        {hint
+          ? <Hinted id={`gu-col-${key}`} hint={hint} span><span className="max-w-[7rem] leading-tight">{label}{sortSuffix(key)}</span></Hinted>
+          : <span>{label}{sortSuffix(key)}</span>}
         <ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />
       </span>
     </th>
@@ -637,20 +643,20 @@ ${orphans.join(", ")}
           <table className="w-full border-collapse text-[11px] font-mono">
             <thead>
               <tr>
-                {ColHeader("ticker", "Ticker")}
-                {ColHeader("name", "Name")}
-                {ColHeader("nation", "Nation")}
-                {ColHeader("exchange", "Exch")}
+                {ColHeader("ticker", GLOBAL_COLS.ticker.label, "left", GLOBAL_COLS.ticker.hint)}
+                {ColHeader("name", GLOBAL_COLS.name.label, "left", GLOBAL_COLS.name.hint)}
+                {ColHeader("nation", GLOBAL_COLS.nation.label, "left", GLOBAL_COLS.nation.hint)}
+                {ColHeader("exchange", GLOBAL_COLS.exchange.label, "left", GLOBAL_COLS.exchange.hint)}
                 {classTax.keys.map((k) => <Fragment key={k}>{ColHeader(k, classTax.isBics ? classTax.label(k) : LABELS[k])}</Fragment>)}
-                {ColHeader("price", "Px", "right")}
-                {ColHeader("marketCapMM", "Mkt Cap", "right")}
-                {ColHeader("salesMM", "Sales", "right")}
-                {ColHeader("adv", "ADV (M sh)", "right")}
-                {ColHeader("dollarVolMM", "$ ADV", "right")}
-                {ColHeader("peFy2", "P/E Fy2", "right")}
-                {ColHeader("nextEarnings", "Next Earn")}
-                {ColHeader("earnDays", "Days", "right")}
-                {ColHeader("reported", "Reported")}
+                {ColHeader("price", GLOBAL_COLS.price.label, "right", GLOBAL_COLS.price.hint)}
+                {ColHeader("marketCapMM", GLOBAL_COLS.marketCapMM.label, "right", GLOBAL_COLS.marketCapMM.hint)}
+                {ColHeader("salesMM", GLOBAL_COLS.salesMM.label, "right", GLOBAL_COLS.salesMM.hint)}
+                {ColHeader("adv", GLOBAL_COLS.adv.label, "right", GLOBAL_COLS.adv.hint)}
+                {ColHeader("dollarVolMM", GLOBAL_COLS.dollarVolMM.label, "right", GLOBAL_COLS.dollarVolMM.hint)}
+                {ColHeader("peFy2", GLOBAL_COLS.peFy2.label, "right", GLOBAL_COLS.peFy2.hint)}
+                {ColHeader("nextEarnings", GLOBAL_COLS.nextEarnings.label, "left", GLOBAL_COLS.nextEarnings.hint)}
+                {ColHeader("earnDays", GLOBAL_COLS.earnDays.label, "right", GLOBAL_COLS.earnDays.hint)}
+                {ColHeader("reported", GLOBAL_COLS.reported.label, "left", GLOBAL_COLS.reported.hint)}
                 <th className="px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 w-10">
                   {" "}
                 </th>

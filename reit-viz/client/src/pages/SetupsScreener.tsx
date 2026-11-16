@@ -38,14 +38,16 @@ import {
   dispatchAlgo,
 } from "@/lib/similarSetupsAlgorithms";
 import { Play as PlayIcon } from "@/lib/icons";
-import { Sparkles, Zap, Loader2, X, AlertCircle, SortAsc, SortDesc } from "lucide-react";
+import { Sparkles, Zap, Loader2, X, AlertCircle } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ColHead } from "@/components/ColHead";
+import { Hinted } from "@/components/Hinted";
 
-import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, analyzeOneTicker, analyzeConsensus, getHorizonStats, compositeScore, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
+import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, analyzeOneTicker, analyzeConsensus, getHorizonStats, compositeScore, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, setupsColHead, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
@@ -53,7 +55,7 @@ import DateInput from "@/components/DateInput";
 
 // ─── TopSetupsList mini-component ─────────────────────────────────────────────
 
-function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; tone: "long" | "short"; rows: TickerResult[]; horizon: Horizon; onOpen: (ticker: string) => void }) {
+function TopSetupsList({ title, tone, rows, horizon, consensus, onOpen }: { title: string; tone: "long" | "short"; rows: TickerResult[]; horizon: Horizon; consensus: boolean; onOpen: (ticker: string) => void }) {
   const colorClass = tone === "long" ? "text-green-400" : "text-red-400";
   const retColor = (v: number | undefined) => Number.isFinite(v ?? NaN) ? ((v ?? 0) >= 0 ? "text-green-400" : "text-red-400") : "text-muted-foreground/50";
   return (
@@ -63,13 +65,16 @@ function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; 
         <div className="text-[10px] font-mono text-muted-foreground py-1">(none)</div>
       ) : (
         <table className="w-full text-[10px] font-mono">
-          <thead><tr className="text-muted-foreground/70 uppercase tracking-wider">
-            <th className="text-left font-normal py-0.5 pr-2">#</th>
-            <th className="text-left font-normal py-0.5 pr-2">Ticker</th>
-            <th className="text-right font-normal py-0.5 pr-2">Composite</th>
-            <th className="text-right font-normal py-0.5 pr-2">Median</th>
-            <th className="text-right font-normal py-0.5 pr-2">L%</th>
-            <th className="text-right font-normal py-0.5">S%</th>
+          <thead><tr className="text-muted-foreground/70">
+            <th className="text-left font-normal py-0.5 pr-2 align-bottom"><Hinted id="col-ss-top-rank" hint={{ does: "Rank by setup score (highest first for longs, lowest first for shorts)." }} span><span>Rank</span></Hinted></th>
+            {(["ticker", "composite", "median", "hitLong", "hitShort"] as const).map((k, i, arr) => {
+              const h = setupsColHead(k, horizon, consensus);
+              return (
+                <th key={k} data-col={k} className={`${k === "ticker" ? "text-left" : "text-right"} font-normal py-0.5 ${i === arr.length - 1 ? "" : "pr-2"} align-bottom`}>
+                  <Hinted id={`col-ss-top-${k}`} hint={h.hint} span><span className="inline-block whitespace-normal">{h.label}</span></Hinted>
+                </th>
+              );
+            })}
           </tr></thead>
           <tbody>
             {rows.map((row, idx) => {
@@ -432,16 +437,17 @@ export default function SetupsScreener() {
     : universeMode === "basket" ? (() => { const b = baskets.find(b => b.id === basketId); return b ? `${b.name} (${b.tickers.length})` : "(pick basket)"; })()
     : `All (${workbookTickers.length})`;
 
-  const sortHeader = (col: string, label: string, align: "left" | "right" = "right") => (
-    <th onClick={() => { if (sortCol === col) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortCol(col); setSortDir(col === "ticker" ? "asc" : "desc"); } }}
-      className={`font-normal py-1 px-2 cursor-pointer hover:text-foreground select-none ${align === "right" ? "text-right" : "text-left"}`}>
-      <span className="inline-flex items-center gap-0.5">
-        {label}
-        {sortCol === col ? (sortDir === "asc" ? <SortAsc className="inline w-3 h-3 ml-0.5" /> : <SortDesc className="inline w-3 h-3 ml-0.5" />) : null}
-        <ColumnFilterButton cf={cf} columnKey={col} rows={resultsWithComposite} />
-      </span>
-    </th>
-  );
+  const sortHeader = (col: string, align: "left" | "right" = "right") => {
+    const h = setupsColHead(col, selectedHorizon, consensusMode);
+    return (
+      <th className={`font-normal py-1 px-2 align-bottom ${align === "right" ? "text-right" : "text-left"}`}>
+        <ColHead label={h.label} hint={h.hint} hintId={`col-ss-${col}`} col={col} align={align}
+          active={sortCol === col} dir={sortDir === "asc" ? "asc" : "desc"}
+          onSort={() => { if (sortCol === col) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortCol(col); setSortDir(col === "ticker" ? "asc" : "desc"); } }}
+          filter={<ColumnFilterButton cf={cf} columnKey={col} rows={resultsWithComposite} />} />
+      </th>
+    );
+  };
 
   const fmtRet = (v: number | undefined) => Number.isFinite(v ?? NaN) ? `${v! >= 0 ? "+" : ""}${v!.toFixed(1)}%` : "—";
   const fmtEdge = (v: number | undefined) => Number.isFinite(v ?? NaN) ? `${v! >= 0 ? "+" : ""}${v!.toFixed(0)}pp` : "—";
@@ -710,8 +716,8 @@ export default function SetupsScreener() {
       {/* Top setups panels */}
       {results.length > 0 && (topLong.length + topShort.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-border border-b border-border">
-          <TopSetupsList title="Top long setups" tone="long" rows={topLong} horizon={selectedHorizon} onOpen={handleOpenTicker} />
-          <TopSetupsList title="Top short setups" tone="short" rows={topShort} horizon={selectedHorizon} onOpen={handleOpenTicker} />
+          <TopSetupsList title="Top long setups" tone="long" rows={topLong} horizon={selectedHorizon} consensus={consensusMode} onOpen={handleOpenTicker} />
+          <TopSetupsList title="Top short setups" tone="short" rows={topShort} horizon={selectedHorizon} consensus={consensusMode} onOpen={handleOpenTicker} />
         </div>
       )}
 
@@ -728,24 +734,24 @@ export default function SetupsScreener() {
           <ColumnFilterBar cf={cf} shown={sortedResults.length} total={resultsWithComposite.length} className="px-3 py-1 border-b border-border" />
           <table className="w-full text-[10px] font-mono">
             <thead className="sticky top-0 bg-card border-b border-border z-10">
-              <tr className="text-muted-foreground/80 uppercase tracking-wider">
-                {sortHeader("ticker", "Ticker", "left")}
-                {sortHeader("composite", `Composite ${selectedHorizon}`)}
-                {sortHeader("median", `Median ${selectedHorizon}`)}
-                {!consensusMode && sortHeader("mean", `Mean ${selectedHorizon}`)}
-                {!consensusMode && (selectedHorizon === "1M" || selectedHorizon === "3M") && sortHeader("p25", `p25 ${selectedHorizon}`)}
-                {!consensusMode && (selectedHorizon === "1M" || selectedHorizon === "3M") && sortHeader("p75", `p75 ${selectedHorizon}`)}
-                {sortHeader("hitLong", `L hit ${selectedHorizon}`)}
-                {sortHeader("hitLongEdge", "L edge")}
-                {sortHeader("hitShort", `S hit ${selectedHorizon}`)}
-                {sortHeader("hitShortEdge", "S edge")}
-                {consensusMode && sortHeader("agreement", "Agreement")}
-                {consensusMode && sortHeader("dispersion", `±sd ${selectedHorizon}`)}
-                {consensusMode && sortHeader("snr", "SNR")}
-                {consensusMode && sortHeader("validPresets", "Presets")}
-                {!consensusMode && sortHeader("n", "matches")}
-                {consensusMode && sortHeader("verdict", "Verdict", "left")}
-                {sortHeader("status", "status", "left")}
+              <tr className="text-muted-foreground/80">
+                {sortHeader("ticker", "left")}
+                {sortHeader("composite")}
+                {sortHeader("median")}
+                {!consensusMode && sortHeader("mean")}
+                {!consensusMode && (selectedHorizon === "1M" || selectedHorizon === "3M") && sortHeader("p25")}
+                {!consensusMode && (selectedHorizon === "1M" || selectedHorizon === "3M") && sortHeader("p75")}
+                {sortHeader("hitLong")}
+                {sortHeader("hitLongEdge")}
+                {sortHeader("hitShort")}
+                {sortHeader("hitShortEdge")}
+                {consensusMode && sortHeader("agreement")}
+                {consensusMode && sortHeader("dispersion")}
+                {consensusMode && sortHeader("snr")}
+                {consensusMode && sortHeader("validPresets")}
+                {!consensusMode && sortHeader("n")}
+                {consensusMode && sortHeader("verdict", "left")}
+                {sortHeader("status", "left")}
               </tr>
             </thead>
             <tbody ref={win.bodyRef}>

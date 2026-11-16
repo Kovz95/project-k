@@ -27,7 +27,7 @@ export const WR_HINTS: HintCatalog = {
   // ── Views ─────────────────────────────────────────────────────────────────
   "wr-view-rank": { does: "The ranked table: drag or arrow rows into order, pin and tie from the row, with the quick duel and your calls on the right." },
   "wr-view-duel": { does: "Full-screen pairwise duels: the engine serves the least-determined pair each time; answer with ← → T S U on the keyboard." },
-  "wr-view-changes": { does: "Week-over-week diff of the current order against the comparison snapshot: churn, Spearman ρ, new and dropped names, and the movers table." },
+  "wr-view-changes": { does: "Week-over-week diff of the current order against the comparison snapshot: total places moved, rank corr. vs snapshot, new and dropped names, and the movers table." },
 
   // ── Book ──────────────────────────────────────────────────────────────────
   "wr-add-input": { does: "Type a ticker and press Enter (or Add) to put it in the book beyond the basket; it lands at the bottom, to be placed." },
@@ -54,7 +54,7 @@ export const WR_HINTS: HintCatalog = {
 
   // ── Snapshots ─────────────────────────────────────────────────────────────
   "wr-snapshot-select": {
-    does: "Which saved snapshot the LW and Δ columns and the Changes view compare against.",
+    does: "Which saved snapshot the Prior rank and Places moved columns and the Changes view compare against.",
     read: "Default = the most recent snapshot.",
   },
   "wr-snapshot-delete": { does: "Delete the snapshot currently being compared against (no undo)." },
@@ -76,8 +76,8 @@ export const WR_HINTS: HintCatalog = {
   "wr-col-ticker": { does: "Ticker, with badges: ≈n = indifference tier n (amber 'gap' when its members are not contiguous), ⟳ = in a contradiction cycle, ⚠ = placed against one of your pins." },
   "wr-col-name": { does: "Company name." },
   "wr-col-sector": { does: "Narrowest classification the data carries for the name." },
-  "wr-col-lw": { does: "Rank in the comparison snapshot (LW = last week); blank for names not ranked then." },
-  "wr-col-delta": { does: "Places moved since the comparison snapshot: + = moved up." },
+  "wr-col-lw": { does: "Rank in the comparison snapshot (by default the latest, e.g. last week); blank for names not ranked then." },
+  "wr-col-delta": { does: "Places moved since the comparison snapshot: prior rank − rank now, so + = moved up. Blank for names new since the snapshot." },
   "wr-col-move": { does: "Nudge the row one place up or down (drag-and-drop also works)." },
   "wr-col-calls": { does: "Row actions: flag = pin this name over another, ≈ = tie it with another (same tier), × = remove it from the book." },
   "wr-up": { does: "Move this name one rank up." },
@@ -108,14 +108,24 @@ export const WR_HINTS: HintCatalog = {
   "wr-duel-apply": { does: "Snap the order to your calls (closest arrangement honoring every pin and tie) and return to the Rank view.", note: "Disabled when the order already honors every call or the pins contradict." },
 
   // ── Changes view ──────────────────────────────────────────────────────────
-  "wr-mv-ticker": { does: "Sort the movers by ticker." },
-  "wr-mv-name": { does: "Sort by company name." },
-  "wr-mv-last": { does: "Sort by rank in the comparison snapshot (blank for new entries)." },
-  "wr-mv-now": { does: "Sort by current rank." },
+  "wr-mv-ticker": { does: "Ticker of a name in the current order." },
+  "wr-mv-name": { does: "Company name." },
+  "wr-mv-last": { does: "Rank in the comparison snapshot; blank (—) for names new since then." },
+  "wr-mv-now": { does: "Rank in the current order." },
   "wr-mv-delta": {
-    does: "Sort by places moved among names ranked both times (adds and drops do not count as moves).",
-    read: "Default order: biggest |Δ| first; NEW entries sort last on Δ.",
+    does: "Places moved since the snapshot (+ = moved up), counted among names ranked both times: both orders are re-ranked over just those names, so an add or drop does not shift everyone below it. NEW = not in the snapshot.",
+    read: "Can therefore differ from Prior rank − Rank now when names were added or dropped. Default order: biggest move either way first; NEW entries sort last.",
   },
+  "wr-churn": {
+    does: "Total places moved: the sum of |rank change| across names ranked both now and in the snapshot (re-ranked over just those names, as in the movers table).",
+    read: "0 = the same order. Adds and drops do not count.",
+  },
+  "wr-spearman": {
+    does: "Rank correlation (Spearman) between the current order and the snapshot, over names in both.",
+    read: "1 = same order, 0 = unrelated, negative = largely reversed.",
+  },
+  "wr-entered-count": { does: "Names in the current order that were not in the snapshot." },
+  "wr-dropped-count": { does: "Names in the snapshot that are no longer in the current order (listed below the table)." },
 };
 
 export const WR_EXPLAINERS: ExplainerCatalog = {
@@ -125,7 +135,7 @@ export const WR_EXPLAINERS: ExplainerCatalog = {
     rows: [
       { label: "Rank", does: "Drag rows into order; flag to pin, ≈ to tie, × to remove; quick duel and your calls on the right.", reads: "Amber row = placed against a pin; red = in a contradiction cycle." },
       { label: "Duel", does: "Answer the least-determined pair repeatedly; implied pairs are never asked.", reads: "Progress = determined pairs ÷ all pairs." },
-      { label: "Changes", does: "Diff against a snapshot: churn Σ|Δ|, Spearman ρ, new / dropped, movers.", reads: "Save a snapshot first." },
+      { label: "Changes", does: "Diff against a snapshot: total places moved, rank corr. vs snapshot, new / dropped names, movers.", reads: "Save a snapshot first." },
     ],
     more: "lib/convictionGraph.ts · docs/conviction-ranking-plan.md",
   },

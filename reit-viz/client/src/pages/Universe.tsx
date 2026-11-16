@@ -43,6 +43,9 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useLastReported, lastReportedFor, reportedCell, shortDay } from "@/lib/lastReported";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { Hinted } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
+import { UNIVERSE_COLS } from "@/lib/universeColumns";
 
 export default function Universe() {
   const {
@@ -256,9 +259,9 @@ export default function Universe() {
       { key: "name", type: "text", label: "Name", get: (r: any) => r.name },
       { key: "nation", type: "cat", label: "Nation", get: (r: any) => nationOf(r.ticker) || null },
       { key: "exchange", type: "cat", label: "Exchange", get: (r: any) => exchangeOf(r.ticker) || null },
-      { key: "advUsd", type: "num", label: "$ ADV 90d", scale: 1e6, get: (r: any) => advMap.get(String(r.ticker).toUpperCase())?.dollarVolMM ?? null },
-      { key: "advUsd30", type: "num", label: "$ ADV 30d", scale: 1e6, get: (r: any) => adv30Map.get(String(r.ticker).toUpperCase())?.advUsdMM ?? null },
-      { key: "reported", type: "date", label: "Reported", get: (r: any) => reportedOf(r.ticker).date },
+      { key: "advUsd", type: "num", label: UNIVERSE_COLS.advUsd.label, scale: 1e6, get: (r: any) => advMap.get(String(r.ticker).toUpperCase())?.dollarVolMM ?? null },
+      { key: "advUsd30", type: "num", label: UNIVERSE_COLS.advUsd30.label, scale: 1e6, get: (r: any) => adv30Map.get(String(r.ticker).toUpperCase())?.advUsdMM ?? null },
+      { key: "reported", type: "date", label: UNIVERSE_COLS.reported.label, get: (r: any) => reportedOf(r.ticker).date },
       ...ALL_CLASS_KEYS.filter((k) => tax.isVisible(k)).map((k) => cls(k, k)),
     ];
   }, [nationOf, exchangeOf, advMap, adv30Map, tax, reportedOf]);
@@ -332,30 +335,42 @@ export default function Universe() {
     col,
     label,
     className = "",
+    hint,
+    align = "left",
   }: {
     col: string;
     label: string;
     className?: string;
-  }) => (
-    <th
-      key={col}
-      className={`text-left py-1.5 px-2 font-medium cursor-pointer hover:text-foreground select-none ${className}`}
-      onClick={() => handleSort(col)}
-    >
-      <span className="inline-flex items-center gap-1">
-        <span className="inline-flex items-center gap-0.5">
-          {label}
-          {sortCol === col &&
-            (sortDir === "asc" ? (
-              <ChevronUp className="w-2.5 h-2.5" />
-            ) : (
-              <ChevronDown className="w-2.5 h-2.5" />
-            ))}
-        </span>
-        <ColumnFilterButton cf={cf} columnKey={col} rows={baseRows} />
+    /** Plain-English hover definition (lib/universeColumns). */
+    hint?: Hint;
+    align?: "left" | "right";
+  }) => {
+    const text = (
+      <span className="inline-flex items-center gap-0.5">
+        {label}
+        {sortCol === col &&
+          (sortDir === "asc" ? (
+            <ChevronUp className="w-2.5 h-2.5" />
+          ) : (
+            <ChevronDown className="w-2.5 h-2.5" />
+          ))}
       </span>
-    </th>
-  );
+    );
+    const filter = <ColumnFilterButton cf={cf} columnKey={col} rows={baseRows} />;
+    const labelled = hint ? <Hinted id={`universe-col-${col}`} hint={hint} span>{text}</Hinted> : text;
+    return (
+      <th
+        key={col}
+        data-col={col}
+        className={`${align === "right" ? "text-right" : "text-left"} py-1.5 px-2 font-medium cursor-pointer hover:text-foreground select-none ${className}`}
+        onClick={() => handleSort(col)}
+      >
+        <span className="inline-flex items-center gap-1">
+          {align === "right" ? <>{filter}{labelled}</> : <>{labelled}{filter}</>}
+        </span>
+      </th>
+    );
+  };
 
   const handleExportOverrides = () => {
     const blob = new Blob([JSON.stringify(overrides, null, 2)], {
@@ -756,43 +771,9 @@ export default function Universe() {
               {SortableHeader({ col: "name", label: "Name" })}
               {SortableHeader({ col: "nation", label: "Nation", className: "w-24" })}
               {SortableHeader({ col: "exchange", label: "Exchange", className: "w-24" })}
-              <th
-                className="text-right py-1.5 px-2 font-medium cursor-pointer hover:text-foreground select-none w-24"
-                onClick={() => handleSort("advUsd")}
-                title="$ ADV — trailing 90-day average daily dollar volume (close × volume) from the Yahoo feed. Italic '~' values are the static global-dataset estimate (live figure still loading or unavailable). The liquidity filter targets this column when the 90d toggle is selected."
-              >
-                <span className="inline-flex items-center gap-1">
-                  <ColumnFilterButton cf={cf} columnKey="advUsd" rows={baseRows} />
-                  <span className="inline-flex items-center gap-0.5">
-                    $ ADV (90d)
-                    {sortCol === "advUsd" &&
-                      (sortDir === "asc" ? (
-                        <ChevronUp className="w-2.5 h-2.5" />
-                      ) : (
-                        <ChevronDown className="w-2.5 h-2.5" />
-                      ))}
-                  </span>
-                </span>
-              </th>
-              <th
-                className="text-right py-1.5 px-2 font-medium cursor-pointer hover:text-foreground select-none w-24"
-                onClick={() => handleSort("advUsd30")}
-                title="$ ADV — trailing 30-day average daily dollar volume (close × volume) from the Yahoo feed. Real values only (no global-dataset fallback); '—' means no live data."
-              >
-                <span className="inline-flex items-center gap-1">
-                  <ColumnFilterButton cf={cf} columnKey="advUsd30" rows={baseRows} />
-                  <span className="inline-flex items-center gap-0.5">
-                    $ ADV (30d)
-                    {sortCol === "advUsd30" &&
-                      (sortDir === "asc" ? (
-                        <ChevronUp className="w-2.5 h-2.5" />
-                      ) : (
-                        <ChevronDown className="w-2.5 h-2.5" />
-                      ))}
-                  </span>
-                </span>
-              </th>
-              {SortableHeader({ col: "reported", label: "Reported", className: "w-28" })}
+              {SortableHeader({ col: "advUsd", label: UNIVERSE_COLS.advUsd.label, hint: UNIVERSE_COLS.advUsd.hint, align: "right", className: "w-24" })}
+              {SortableHeader({ col: "advUsd30", label: UNIVERSE_COLS.advUsd30.label, hint: UNIVERSE_COLS.advUsd30.hint, align: "right", className: "w-24" })}
+              {SortableHeader({ col: "reported", label: UNIVERSE_COLS.reported.label, hint: UNIVERSE_COLS.reported.hint, className: "w-28" })}
               {classColumns.map(({ key, label }) => (
                 SortableHeader({ col: key, label })
               ))}

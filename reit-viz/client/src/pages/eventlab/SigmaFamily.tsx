@@ -7,7 +7,7 @@ import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useAppContext } from "@/lib/appContext";
 import { getTickerEvents } from "@/lib/dataService";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
 import { SIGMA_TAB_HINTS } from "@/lib/hints/sigma"; // importing registers the sigma-* hint catalogs
 import { SigmaAnalogPanel } from "@/components/eventlab/SigmaAnalogPanel";
 import {
@@ -2786,9 +2786,9 @@ export default function SigmaFamily({ onOpenStudy }: {
         {/* Live summary stats */}
         {mode === "live" && liveRows.length > 0 && (
           <div className="flex items-center gap-3 mt-2 text-[10px] font-mono">
-            <Hinted id="sigma-stat-ge1" span><StatChip label="|σ| ≥ 1" value={liveSummaryStats.oneSig} total={liveSummaryStats.total} color="text-amber-400" /></Hinted>
-            <Hinted id="sigma-stat-ge2" span><StatChip label="|σ| ≥ 2" value={liveSummaryStats.twoSig} total={liveSummaryStats.total} color="text-orange-400" /></Hinted>
-            <Hinted id="sigma-stat-ge3" span><StatChip label="|σ| ≥ 3" value={liveSummaryStats.threeSig} total={liveSummaryStats.total} color="text-red-400" /></Hinted>
+            <Hinted id="sigma-stat-ge1" span><StatChip label="Moves ≥ 1 std dev" value={liveSummaryStats.oneSig} total={liveSummaryStats.total} color="text-amber-400" /></Hinted>
+            <Hinted id="sigma-stat-ge2" span><StatChip label="Moves ≥ 2 std dev" value={liveSummaryStats.twoSig} total={liveSummaryStats.total} color="text-orange-400" /></Hinted>
+            <Hinted id="sigma-stat-ge3" span><StatChip label="Moves ≥ 3 std dev" value={liveSummaryStats.threeSig} total={liveSummaryStats.total} color="text-red-400" /></Hinted>
             <span className="text-muted-foreground">|</span>
             <Hinted id="sigma-stat-up" span><StatChip label="up" value={liveSummaryStats.winners} total={liveSummaryStats.total} color="text-emerald-400" /></Hinted>
             <Hinted id="sigma-stat-down" span><StatChip label="down" value={liveSummaryStats.losers} total={liveSummaryStats.total} color="text-red-400" /></Hinted>
@@ -2806,9 +2806,9 @@ export default function SigmaFamily({ onOpenStudy }: {
           const losers = rows.filter((r) => (r.sigmaMove ?? 0) < 0).length;
           return (
             <div className="flex items-center gap-3 mt-2 text-[10px] font-mono">
-              <Hinted id="sigma-stat-ge1" span><StatChip label="|σ| ≥ 1" value={oneSig} total={total} color="text-amber-400" /></Hinted>
-              <Hinted id="sigma-stat-ge2" span><StatChip label="|σ| ≥ 2" value={twoSig} total={total} color="text-orange-400" /></Hinted>
-              <Hinted id="sigma-stat-ge3" span><StatChip label="|σ| ≥ 3" value={threeSig} total={total} color="text-red-400" /></Hinted>
+              <Hinted id="sigma-stat-ge1" span><StatChip label="Moves ≥ 1 std dev" value={oneSig} total={total} color="text-amber-400" /></Hinted>
+              <Hinted id="sigma-stat-ge2" span><StatChip label="Moves ≥ 2 std dev" value={twoSig} total={total} color="text-orange-400" /></Hinted>
+              <Hinted id="sigma-stat-ge3" span><StatChip label="Moves ≥ 3 std dev" value={threeSig} total={total} color="text-red-400" /></Hinted>
               <span className="text-muted-foreground">|</span>
               <Hinted id="sigma-stat-up" span><StatChip label="up" value={winners} total={total} color="text-emerald-400" /></Hinted>
               <Hinted id="sigma-stat-down" span><StatChip label="down" value={losers} total={total} color="text-red-400" /></Hinted>
@@ -2819,9 +2819,9 @@ export default function SigmaFamily({ onOpenStudy }: {
         {/* Earnings summary stats */}
         {isEarningsMode && earningsRows.length > 0 && (
           <div className="flex items-center gap-3 mt-2 text-[10px] font-mono">
-            <Hinted id="sigma-stat-ge1" span><StatChip label="|σ| ≥ 1" value={earningsSummaryStats.oneSig} total={earningsSummaryStats.total} color="text-amber-400" /></Hinted>
-            <Hinted id="sigma-stat-ge2" span><StatChip label="|σ| ≥ 2" value={earningsSummaryStats.twoSig} total={earningsSummaryStats.total} color="text-orange-400" /></Hinted>
-            <Hinted id="sigma-stat-ge3" span><StatChip label="|σ| ≥ 3" value={earningsSummaryStats.threeSig} total={earningsSummaryStats.total} color="text-red-400" /></Hinted>
+            <Hinted id="sigma-stat-ge1" span><StatChip label="Moves ≥ 1 std dev" value={earningsSummaryStats.oneSig} total={earningsSummaryStats.total} color="text-amber-400" /></Hinted>
+            <Hinted id="sigma-stat-ge2" span><StatChip label="Moves ≥ 2 std dev" value={earningsSummaryStats.twoSig} total={earningsSummaryStats.total} color="text-orange-400" /></Hinted>
+            <Hinted id="sigma-stat-ge3" span><StatChip label="Moves ≥ 3 std dev" value={earningsSummaryStats.threeSig} total={earningsSummaryStats.total} color="text-red-400" /></Hinted>
             <span className="text-muted-foreground">|</span>
             <Hinted id="sigma-stat-up" span><StatChip label="up" value={earningsSummaryStats.winners} total={earningsSummaryStats.total} color="text-emerald-400" /></Hinted>
             <Hinted id="sigma-stat-down" span><StatChip label="down" value={earningsSummaryStats.losers} total={earningsSummaryStats.total} color="text-red-400" /></Hinted>
@@ -2829,7 +2829,7 @@ export default function SigmaFamily({ onOpenStudy }: {
               <>
                 <span className="text-muted-foreground">|</span>
                 <Hinted id="sigma-stat-avg-abs"><span className="flex items-center gap-1" data-testid="sigma-stat-avg-abs">
-                  <span className="text-muted-foreground uppercase tracking-wider">avg |σ|:</span>
+                  <span className="text-muted-foreground uppercase tracking-wider">Avg move size (σ):</span>
                   <span className="text-foreground">{earningsSummaryStats.avgAbs.toFixed(2)}σ</span>
                 </span></Hinted>
               </>
@@ -3257,7 +3257,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                   {analogDailyOk && SIGMA_ANALOG_COLUMNS.filter((d) => !d.filterOnly).map((d) => (
                     <SigmaTh key={d.key} def={d} ctx={colCtx} sort={liveSort} onSort={toggleLiveSort} filter={lf(d.key)} />
                   ))}
-                  {onOpenStudy && <th className="px-1 py-1.5 w-8" title={hintTitle("sigma-live-head-study")} data-testid="sigma-live-head-study" />}
+                  {onOpenStudy && <th className="px-1 py-2 w-8 align-bottom font-bold" data-testid="sigma-live-head-study" data-col="study"><Hinted id="sigma-live-head-study" span><span>Study</span></Hinted></th>}
                 </tr>
               </thead>
               <tbody>

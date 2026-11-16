@@ -13,6 +13,15 @@ import { getOhlcData, type OhlcPoint } from "@/lib/dataService";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+
+// Plain-English headers + hover definitions (docs/plain-english-headers-plan.md §E13),
+// worded as on the Similar Setups page. Keys are the persisted sort/filter keys.
+const CSS_FWD = (h: string) => ({ label: `Fwd ${h} %`, hint: { does: `Return over the ${h} after the matched date.`, read: "Blank when the match is too recent." } });
+const CSS_COLS = {
+  date: { label: "Date", hint: { does: "The past date whose setup matched today's." } },
+  distance: { label: "Similarity distance", hint: { does: "Distance between that date's signal z-scores and today's.", read: "Lower = more similar." } },
+  fwd1M: CSS_FWD("1M"), fwd3M: CSS_FWD("3M"), fwd6M: CSS_FWD("6M"), fwd1Y: CSS_FWD("1Y"),
+};
 import { wilderRSI } from "@/lib/rsi";
 
 // ── Signal keys + labels (bundle M2 / PT) ───────────────────────────────────
@@ -438,11 +447,11 @@ export function ChartsSimilarSetupsPanel({
     return [
       { key: "date", type: "date", label: "Date", get: (m) => m.date },
       ...enabled.map((k, i): FilterColumn<MatchedSetup> => ({ key: `z:${k}`, type: "num", label: `${SIGNAL_LABELS[k]} z`, get: (m) => m.zVec[i] })),
-      { key: "distance", type: "num", label: "dist", get: (m) => m.distance },
-      { key: "fwd1M", type: "num", label: "fwd 1M %", get: (m) => m.fwd1M },
-      { key: "fwd3M", type: "num", label: "fwd 3M %", get: (m) => m.fwd3M },
-      { key: "fwd6M", type: "num", label: "fwd 6M %", get: (m) => m.fwd6M },
-      { key: "fwd1Y", type: "num", label: "fwd 1Y %", get: (m) => m.fwd1Y },
+      { key: "distance", type: "num", label: CSS_COLS.distance.label, get: (m) => m.distance },
+      { key: "fwd1M", type: "num", label: CSS_COLS.fwd1M.label, get: (m) => m.fwd1M },
+      { key: "fwd3M", type: "num", label: CSS_COLS.fwd3M.label, get: (m) => m.fwd3M },
+      { key: "fwd6M", type: "num", label: CSS_COLS.fwd6M.label, get: (m) => m.fwd6M },
+      { key: "fwd1Y", type: "num", label: CSS_COLS.fwd1Y.label, get: (m) => m.fwd1Y },
     ];
   }, [enabledSig]);
   const cf = useColumnFilters(filterColumns, { persistKey: "charts-similar-setups" });
@@ -609,18 +618,18 @@ export function ChartsSimilarSetupsPanel({
                 <ColumnFilterBar cf={cf} shown={filteredMatches.length} total={baseMatches.length} className="py-1" />
                 <table className="w-full text-[10px] font-mono">
                   <thead className="sticky top-0 bg-card">
-                    <tr className="text-muted-foreground/70 uppercase tracking-wider">
-                      <th className="text-left font-normal pr-3 py-1"><SortHeader label="Date" columnKey="date" sort={sort} filter={fb("date")} /></th>
+                    <tr className="text-muted-foreground/70">
+                      <th className="text-left font-normal pr-3 py-1"><SortHeader label={CSS_COLS.date.label} hint={CSS_COLS.date.hint} hintId="col-css-date" columnKey="date" sort={sort} filter={fb("date")} /></th>
                       {result.enabledList.map((key) => (
                         <th className="text-right font-normal pr-3 py-1" key={key}>
-                          <SortHeader label={`${SIGNAL_LABELS[key]} z`} columnKey={`z:${key}`} sort={sort} align="right" filter={fb(`z:${key}`)} />
+                          <SortHeader label={`${SIGNAL_LABELS[key]} z`} hint={{ does: `z-score of ${SIGNAL_LABELS[key]} on the matched date (today's value is what it was matched against).` }} hintId={`col-css-z-${key}`} columnKey={`z:${key}`} sort={sort} align="right" filter={fb(`z:${key}`)} />
                         </th>
                       ))}
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="dist" columnKey="distance" sort={sort} align="right" filter={fb("distance")} /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 1M" columnKey="fwd1M" sort={sort} align="right" filter={fb("fwd1M")} /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 3M" columnKey="fwd3M" sort={sort} align="right" filter={fb("fwd3M")} /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 6M" columnKey="fwd6M" sort={sort} align="right" filter={fb("fwd6M")} /></th>
-                      <th className="text-right font-normal py-1"><SortHeader label="fwd 1Y" columnKey="fwd1Y" sort={sort} align="right" filter={fb("fwd1Y")} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label={CSS_COLS.distance.label} hint={CSS_COLS.distance.hint} hintId="col-css-distance" columnKey="distance" sort={sort} align="right" filter={fb("distance")} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label={CSS_COLS.fwd1M.label} hint={CSS_COLS.fwd1M.hint} hintId="col-css-fwd1M" columnKey="fwd1M" sort={sort} align="right" filter={fb("fwd1M")} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label={CSS_COLS.fwd3M.label} hint={CSS_COLS.fwd3M.hint} hintId="col-css-fwd3M" columnKey="fwd3M" sort={sort} align="right" filter={fb("fwd3M")} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label={CSS_COLS.fwd6M.label} hint={CSS_COLS.fwd6M.hint} hintId="col-css-fwd6M" columnKey="fwd6M" sort={sort} align="right" filter={fb("fwd6M")} /></th>
+                      <th className="text-right font-normal py-1"><SortHeader label={CSS_COLS.fwd1Y.label} hint={CSS_COLS.fwd1Y.hint} hintId="col-css-fwd1Y" columnKey="fwd1Y" sort={sort} align="right" filter={fb("fwd1Y")} /></th>
                     </tr>
                   </thead>
                   <tbody>

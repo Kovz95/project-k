@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { REPLAY_MIN_DATES, REPLAY_STEPS, summarizeReplay, type ReplayDay, type ReplayMode, type ReplayStat, type ReplaySummary } from "@/lib/scannerReplay";
 import type { ScannerPairAlertRule } from "@/lib/scannerPairRow";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
 
 export interface ReplayRun {
   key: string;
@@ -153,13 +155,19 @@ export function ScannerReplay({ mode, rule, setRule, run, runKey, step, setStep,
               <thead>
                 <tr className="text-muted-foreground">
                   <th className="px-2 py-0.5 text-left font-medium"></th>
-                  <th className="px-2 py-0.5 text-right font-medium">Dates</th>
-                  <th className="px-2 py-0.5 text-right font-medium">Trades</th>
-                  <th className="px-2 py-0.5 text-right font-medium" title={mode === "singles" ? "Average next-20-day move against the equal-weight group, in the trade's direction, by date." : "Average next-20-day ratio move in the trade's direction, by date."}>Next 20d</th>
-                  <th className="px-2 py-0.5 text-right font-medium" title="Mean over its standard error across dates. Around 2 or more starts to be evidence.">t</th>
-                  <th className="px-2 py-0.5 text-right font-medium" title="Share of trades that made money, averaged by date.">Won</th>
-                  <th className="px-2 py-0.5 text-right font-medium" title="Next 20d on the earlier half of the dates.">Early</th>
-                  <th className="px-2 py-0.5 text-right font-medium" title="Next 20d on the later half of the dates.">Late</th>
+                  {([
+                    ["dates", "Dates tested", { does: "Past dates on which the rule was tested (spaced more than 20 bars apart, so each is a separate test)." }],
+                    ["trades", "Trades", { does: "Signals the rule picked across all tested dates." }],
+                    ["mean", "Avg next 20d %", { does: mode === "singles" ? "Average next-20-day move against the equal-weight group, in the trade's direction, averaged by date." : "Average next-20-day ratio move in the trade's direction, averaged by date." }],
+                    ["t", "t‑stat", { does: "Mean ÷ its standard error across dates.", read: "Around 2 or more starts to be evidence." }],
+                    ["won", "% worked", { does: "Share of trades that made money, averaged by date." }],
+                    ["early", "Next 20d, 1st half %", { does: "Avg next 20d on the earlier half of the dates." }],
+                    ["late", "Next 20d, 2nd half %", { does: "Avg next 20d on the later half of the dates.", read: "Similar halves = the result held up over time." }],
+                  ] as [string, string, Hint][]).map(([k, label, hint]) => (
+                    <th key={k} className="px-2 py-0.5 text-right font-medium align-bottom">
+                      <ColHead col={k} hintId={`col-scan-replay-${k}`} align="right" label={label} hint={hint} />
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>

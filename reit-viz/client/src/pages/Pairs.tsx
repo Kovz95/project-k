@@ -710,9 +710,14 @@ function PairResidenceChart({
             <table className="w-full text-[10px] font-mono">
               <thead className="bg-card/40 text-muted-foreground">
                 <tr>
-                  <th className="text-left px-2 py-1.5">Band</th>
-                  <th className="text-right px-2 py-1.5">Days</th>
-                  <th className="text-right px-2 py-1.5">% of history</th>
+                  <th className="text-left px-2 py-1.5">
+                    <ColHead col="res-band" label={basis === "zscore" ? `z band (${zWindow}d)` : "Percentile band"}
+                      hint={basis === "zscore"
+                        ? { does: `Range of the ratio's ${zWindow}-day z-score that defines this row.`, read: "▶ marks the band the ratio is in today." }
+                        : { does: "Range of the ratio's rolling percentile (0–100) that defines this row.", read: "▶ marks the band the ratio is in today." }} />
+                  </th>
+                  <th className="text-right px-2 py-1.5"><ColHead col="res-days" align="right" label="Days in band" hint={{ does: "Trading days on which the ratio sat in this band." }} /></th>
+                  <th className="text-right px-2 py-1.5"><ColHead col="res-pct" align="right" label="% of history" hint={{ does: "Days in band ÷ all trading days with a value.", read: "A mean-reverting pair spends little time in the outer bands." }} /></th>
                 </tr>
               </thead>
               <tbody>

@@ -27,6 +27,7 @@ import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { SkippedNames } from "@/components/SkippedNames";
 import { forEachBounded, scopeTargets, sessionRows } from "@/lib/boundedRun";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import type { Hint } from "@/lib/hints/types";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { PagePresets } from "@/components/PagePresets";
@@ -58,17 +59,28 @@ interface SkippedEntry { ticker: string; reason: string; }
 /** Gap rows kept in the session copy; a group run can make far more. */
 const MAX_SESSION_ROWS = 5000;
 
-// Column filters — % columns are already stored in % units.
+// Column filters — % columns are already stored in % units. Labels match the
+// headers below; GAP_HINTS are their hover definitions (docs/plain-english-headers-plan.md §E4).
+const GAP_HINTS: Record<string, Hint> = {
+  direction: { does: "Up gap = an unfilled zone below the price; down gap = an unfilled zone above it.", read: "(filled) = the gap has since been filled." },
+  gapDate: { does: "Date of the gap bar." },
+  gapSizePct: { does: "Size of the gap itself, as % of the fill level." },
+  fillLevel: { does: "Price that fills the gap: the prior bar's close (open gaps) or high / low (full gaps)." },
+  currentPrice: { does: "Latest close in the scanned range." },
+  pctToFill: { does: "Signed % move from the last price to the fill level: (fill level ÷ price − 1) × 100.", read: "Negative = price must fall to fill (up gaps); positive = it must rise." },
+  daysOpen: { does: "Trading bars since the gap bar.", read: "For a filled gap, the bars it took to fill." },
+  odds: { does: "This name's own history: share of its past gaps in the same direction and size bucket that filled within 20 trading days.", read: "Only gaps before this row's date count; n = how many such gaps." },
+};
 const GAP_COLUMNS: FilterColumn<GapRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "direction", type: "cat", label: "Dir", get: (r) => (r.filled ? `${r.direction} (filled)` : r.direction) },
+  { key: "direction", type: "cat", label: "Gap direction", get: (r) => (r.filled ? `${r.direction} (filled)` : r.direction) },
   { key: "gapDate", type: "date", label: "Gap date", get: (r) => r.gapDate },
   { key: "gapSizePct", type: "num", label: "Gap size %", get: (r) => r.gapSizePct },
   { key: "fillLevel", type: "num", label: "Fill level", get: (r) => r.fillLevel },
-  { key: "currentPrice", type: "num", label: "Current", get: (r) => r.currentPrice },
-  { key: "pctToFill", type: "num", label: "% to fill", get: (r) => r.pctToFill },
-  { key: "daysOpen", type: "num", label: "Days open", get: (r) => r.daysOpen },
-  { key: "odds", type: "num", label: "Hist fill ≤20d %", get: (r) => r.odds?.rate ?? null },
+  { key: "currentPrice", type: "num", label: "Last price", get: (r) => r.currentPrice },
+  { key: "pctToFill", type: "num", label: "Move to fill %", get: (r) => r.pctToFill },
+  { key: "daysOpen", type: "num", label: "Bars open", get: (r) => r.daysOpen },
+  { key: "odds", type: "num", label: "Own fill odds 20d %", get: (r) => r.odds?.rate ?? null },
 ];
 
 
@@ -464,14 +476,14 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
                       />
                     </th>
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={results} />} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Dir" columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={results} />} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Gap date" columnKey="gapDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="gapDate" rows={results} />} /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Gap size %" columnKey="gapSizePct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="gapSizePct" rows={results} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Fill level" columnKey="fillLevel" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="fillLevel" rows={results} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Current" columnKey="currentPrice" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="currentPrice" rows={results} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="(fill level ÷ current price − 1) × 100 — the % move needed to fill the gap"><SortHeader label="% to fill" columnKey="pctToFill" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="pctToFill" rows={results} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Days open" columnKey="daysOpen" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="daysOpen" rows={results} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="This name's own history: share of its past gaps in the same direction and size bucket that filled within 20 trading days (n = how many such gaps)"><SortHeader label="Hist fill ≤20d" columnKey="odds" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="odds" rows={results} />} align="right" /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Gap direction</span>} hint={GAP_HINTS.direction} columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={results} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Gap date</span>} hint={GAP_HINTS.gapDate} columnKey="gapDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="gapDate" rows={results} />} /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Gap size %</span>} hint={GAP_HINTS.gapSizePct} columnKey="gapSizePct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="gapSizePct" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Fill level</span>} hint={GAP_HINTS.fillLevel} columnKey="fillLevel" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="fillLevel" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Last price</span>} hint={GAP_HINTS.currentPrice} columnKey="currentPrice" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="currentPrice" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Move to fill %</span>} hint={GAP_HINTS.pctToFill} columnKey="pctToFill" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="pctToFill" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Bars open</span>} hint={GAP_HINTS.daysOpen} columnKey="daysOpen" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="daysOpen" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Own fill odds 20d %</span>} hint={GAP_HINTS.odds} columnKey="odds" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="odds" rows={results} />} align="right" /></th>
                     <th className="px-2 py-1" />
                   </tr>
                 </thead>

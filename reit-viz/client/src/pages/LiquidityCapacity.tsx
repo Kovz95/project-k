@@ -87,6 +87,18 @@ const LIQ_PAIR_COLS: Record<string, { label: string; hint: Hint }> = {
   pairMaxPosMM: { label: "Max size per leg ($M)", hint: { does: "The same max position per leg, in $ millions." } },
   pairExitDays: { label: "Days to exit (slower leg)", hint: { does: "Trading days to unwind the pair at your exit participation: the slower leg's days to exit." } },
 };
+// Names table: header + hover + filter label per column (§C14). Keys are the persisted
+// `liqcap` sort / `liquidity-names` filter keys; the CSV keeps its snake_case headers.
+// "Size tier" / "Days to exit" here are per name — the pairs table's versions are per pair.
+const LIQ_NAME_COLS: Record<string, { label: string; hint: Hint }> = {
+  bucket: { label: "Size tier", hint: { does: "Largest sizing tier this name's $ ADV (your ADV basis, after the stress haircut) clears at your build/exit settings.", read: "\"Below floor\" = clears no tier." } },
+  medianMM: { label: "Median $ ADV 3M ($M)", hint: { does: `Median daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, read: "Resists one-off volume spikes.", note: "Blank = the name is still on the snapshot fallback." } },
+  meanMM: { label: "Mean $ ADV 3M ($M)", hint: { does: `Mean daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, note: "Global mode: names Yahoo can't resolve show the FactSet snapshot mean instead." } },
+  p25MM: { label: "Quiet-day $ ADV 3M ($M)", hint: { does: `25th-percentile daily $ volume over the last ${ADV_WINDOW} sessions.`, read: "What a quiet tape offers: 3 days in 4 trade more than this." } },
+  maxPosPct: { label: "Max position (% AUM)", hint: { does: "Largest position this name's $ ADV supports at your build days, participation and exit settings, as % of AUM." } },
+  maxPosMM: { label: "Max position ($M)", hint: { does: "The same max position, in dollars (max position % × AUM)." } },
+  exitDays: { label: "Days to exit", hint: { does: "Trading days to fully exit a position of this name's size-tier size at your exit participation rate." } },
+};
 const AUM_CHIPS_MM = [500, 1000, 2000, 3000, 5000];
 
 interface Row {
@@ -298,14 +310,14 @@ export default function LiquidityCapacity() {
     ...(isGlobal ? [{ key: "nation", type: "cat", label: "Country", get: (r: Row) => r.nation || null } as FilterColumn<Row>] : []),
     { key: "sector", type: "cat", label: "Sector", get: (r) => r.sector },
     { key: "subsector", type: "cat", label: getClassTaxonomy().isVisible("subsector") ? "Subsector" : getClassTaxonomy().label("subindustry"), get: (r) => r.subsector },
-    ...(groupBy !== "bucket" ? [{ key: "bucket", type: "cat", label: "Bucket", get: (r: Row) => filterBucketLabel(r.bucket) } as FilterColumn<Row>] : []),
+    ...(groupBy !== "bucket" ? [{ key: "bucket", type: "cat", label: LIQ_NAME_COLS.bucket.label, get: (r: Row) => filterBucketLabel(r.bucket) } as FilterColumn<Row>] : []),
     // $ columns are in $ millions → scale 1e6 so "500M" / "2B" work as shown.
-    { key: "medianMM", type: "num", label: "Median ADV", scale: 1e6, get: (r) => r.medianMM },
-    { key: "meanMM", type: "num", label: "Mean ADV", scale: 1e6, get: (r) => r.meanMM },
-    { key: "p25MM", type: "num", label: "P25 ADV", scale: 1e6, get: (r) => r.p25MM },
-    { key: "maxPosPct", type: "num", label: "Max pos %", get: (r) => r.maxPosPct },
-    { key: "maxPosMM", type: "num", label: "Max pos $", scale: 1e6, get: (r) => r.maxPosMM },
-    { key: "exitDays", type: "num", label: "Exit days", get: (r) => r.exitDays },
+    { key: "medianMM", type: "num", label: LIQ_NAME_COLS.medianMM.label, scale: 1e6, get: (r) => r.medianMM },
+    { key: "meanMM", type: "num", label: LIQ_NAME_COLS.meanMM.label, scale: 1e6, get: (r) => r.meanMM },
+    { key: "p25MM", type: "num", label: LIQ_NAME_COLS.p25MM.label, scale: 1e6, get: (r) => r.p25MM },
+    { key: "maxPosPct", type: "num", label: LIQ_NAME_COLS.maxPosPct.label, get: (r) => r.maxPosPct },
+    { key: "maxPosMM", type: "num", label: LIQ_NAME_COLS.maxPosMM.label, scale: 1e6, get: (r) => r.maxPosMM },
+    { key: "exitDays", type: "num", label: LIQ_NAME_COLS.exitDays.label, get: (r) => r.exitDays },
   ], [isGlobal, groupBy, filterBucketLabel]);
   const cf = useColumnFilters(nameFilterColumns, { persistKey: "liquidity-names" });
   // Corr / spread z live in pairStats (computed further down) — read via ref.
@@ -438,6 +450,7 @@ export default function LiquidityCapacity() {
       case "p25MM": return row.p25MM;
       case "effAdvMM": return row.effAdvMM;
       case "maxPosPct": return row.maxPosPct;
+      case "maxPosMM": return row.maxPosMM;
       case "exitDays": return row.exitDays;
       case "bucket": return row.bucket === -1 ? null : row.bucket;
       default: return null;
@@ -1038,14 +1051,14 @@ export default function LiquidityCapacity() {
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label="Sector" columnKey="sector" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="sector" rows={rows} />} /></th>
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label={getClassTaxonomy().isVisible("subsector") ? "Subsector" : getClassTaxonomy().label("subindustry")} columnKey="subsector" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="subsector" rows={rows} />} /></th>
                     {groupBy !== "bucket" && (
-                      <th className="text-left px-2 py-1 font-mono"><SortHeader label="Bucket" columnKey="bucket" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bucket" rows={rows} />} /></th>
+                      <th className="text-left px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.bucket.label} hint={LIQ_NAME_COLS.bucket.hint} columnKey="bucket" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bucket" rows={rows} />} /></th>
                     )}
-                    <th className="text-right px-2 py-1 font-mono" title="3-month median daily $ volume (spike-resistant). Blank = name still on snapshot fallback."><SortHeader label="Median ADV" columnKey="medianMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianMM" rows={rows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title={isGlobal ? "Mean daily $ volume — live nightly where available, else the snapshot figure" : "Mean daily $ volume"}><SortHeader label="Mean ADV" columnKey="meanMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="meanMM" rows={rows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="25th-percentile daily $ volume — quiet-tape liquidity"><SortHeader label="P25 ADV" columnKey="p25MM" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Largest position (% of AUM) this name's ADV supports at your build/exit settings"><SortHeader label="Max pos %" columnKey="maxPosPct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="maxPosPct" rows={rows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Max position in dollars"><span className="inline-flex items-center gap-0.5 flex-row-reverse">Max pos $<ColumnFilterButton cf={cf} columnKey="maxPosMM" rows={rows} /></span></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Trading days to fully exit a position at this name's bucketed tier size, at the exit participation rate"><SortHeader label="Exit days" columnKey="exitDays" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="exitDays" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.medianMM.label} hint={LIQ_NAME_COLS.medianMM.hint} columnKey="medianMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianMM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.meanMM.label} hint={LIQ_NAME_COLS.meanMM.hint} columnKey="meanMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="meanMM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.p25MM.label} hint={LIQ_NAME_COLS.p25MM.hint} columnKey="p25MM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="p25MM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.maxPosPct.label} hint={LIQ_NAME_COLS.maxPosPct.hint} columnKey="maxPosPct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="maxPosPct" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.maxPosMM.label} hint={LIQ_NAME_COLS.maxPosMM.hint} columnKey="maxPosMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="maxPosMM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.exitDays.label} hint={LIQ_NAME_COLS.exitDays.hint} columnKey="exitDays" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="exitDays" rows={rows} />} align="right" /></th>
                   </tr>
                 </thead>
                 <tbody>

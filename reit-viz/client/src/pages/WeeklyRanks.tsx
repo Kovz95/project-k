@@ -38,9 +38,9 @@ const WR_COURSE_HINT = courseHint("The name's strongest live Seasonal Patterns w
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { takeWeeklyRanksImport, weeklyRanksImportPending, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
-import "@/lib/hints/weeklyRanks"; // registers the page's control hints
+import { WR_HINTS } from "@/lib/hints/weeklyRanks"; // also registers the page's control hints
 
 interface Snapshot { id: string; name: string; date: string; order: string[]; pins: Array<[string, string]>; ties?: Array<[string, string]>; }
 const SNAP_KEY = "reit-viz:weekly-ranks:snapshots"; // legacy single-list snapshots (migrated into a default list)
@@ -361,8 +361,8 @@ export default function WeeklyRanks() {
       { key: "ticker", type: "text", label: "Ticker", get: (t) => t },
       { key: "name", type: "text", label: "Name", get: (t) => metaMap.get(t)?.name ?? "" },
       { key: "sector", type: "cat", label: getClassTaxonomy().label("subindustry"), get: (t) => sectorLabel(t) },
-      { key: "lw", type: "num", label: "LW", get: (t) => lastWeekRank.get(t) ?? null },
-      { key: "delta", type: "num", label: "Δ", get: (t) => { const lw = lastWeekRank.get(t); return lw != null ? lw - (pos.get(t) ?? 0) : null; } },
+      { key: "lw", type: "num", label: "Prior rank", get: (t) => lastWeekRank.get(t) ?? null },
+      { key: "delta", type: "num", label: "Places moved", get: (t) => { const lw = lastWeekRank.get(t); return lw != null ? lw - (pos.get(t) ?? 0) : null; } },
     ];
   }, [order, metaMap, lastWeekRank, courseOf]);
   const cf = useColumnFilters(rankFilterCols, { persistKey: "weekly-ranks" });
@@ -371,9 +371,9 @@ export default function WeeklyRanks() {
   const moverFilterCols = useMemo<FilterColumn<any>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
     { key: "name", type: "text", label: "Name", get: (m) => metaMap.get(m.ticker)?.name ?? "" },
-    { key: "from", type: "num", label: "Last", get: (m) => m.from ?? null },
-    { key: "to", type: "num", label: "Now", get: (m) => m.to },
-    { key: "delta", type: "num", label: "Δ", get: (m) => m.delta ?? null },
+    { key: "from", type: "num", label: "Prior rank", get: (m) => m.from ?? null },
+    { key: "to", type: "num", label: "Rank now", get: (m) => m.to },
+    { key: "delta", type: "num", label: "Places moved", get: (m) => m.delta ?? null },
   ], [metaMap]);
   const cfMovers = useColumnFilters(moverFilterCols, { persistKey: "weekly-ranks-changes" });
   const moverBase = useMemo(() => cmp?.movers ?? [], [cmp]);
@@ -865,17 +865,17 @@ export default function WeeklyRanks() {
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
                 <tr className="border-b border-border">
-                  <th className="w-8 py-1 text-right pr-1" data-testid="wr-col-rank" title={hintTitle("wr-col-rank")}>#</th>
+                  <th className="w-8 py-1 text-right pr-1 align-bottom" data-testid="wr-col-rank" data-col="rank"><Hinted id="wr-col-rank" span><span>Rank</span></Hinted></th>
                   <th className="w-6"></th>
-                  <th className="text-left py-1" data-testid="wr-col-ticker" title={hintTitle("wr-col-ticker")}><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={order} /></span></th>
-                  <th className="text-left py-1" data-testid="wr-col-name" title={hintTitle("wr-col-name")}><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={order} /></span></th>
-                  <th className="text-left py-1" data-testid="wr-col-sector" title={hintTitle("wr-col-sector")}><span className="inline-flex items-center gap-1">{getClassTaxonomy().label("subindustry")}<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2" data-testid="wr-col-lw" title={hintTitle("wr-col-lw")}><span className="inline-flex items-center gap-1 flex-row-reverse">LW<ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2" data-testid="wr-col-delta" title={hintTitle("wr-col-delta")}><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
+                  <th className="text-left py-1 align-bottom" data-testid="wr-col-ticker" data-col="ticker"><span className="inline-flex items-center gap-1"><Hinted id="wr-col-ticker" span><span>Ticker</span></Hinted><ColumnFilterButton cf={cf} columnKey="ticker" rows={order} /></span></th>
+                  <th className="text-left py-1 align-bottom" data-testid="wr-col-name" data-col="name"><span className="inline-flex items-center gap-1"><Hinted id="wr-col-name" span><span>Name</span></Hinted><ColumnFilterButton cf={cf} columnKey="name" rows={order} /></span></th>
+                  <th className="text-left py-1 align-bottom" data-testid="wr-col-sector" data-col="sector"><span className="inline-flex items-center gap-1"><Hinted id="wr-col-sector" span><span>{getClassTaxonomy().label("subindustry")}</span></Hinted><ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-lw" data-col="lw"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-col-lw" span><span className="whitespace-normal">Prior rank</span></Hinted><ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-delta" data-col="delta"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-col-delta" span><span className="whitespace-normal">Places moved</span></Hinted><ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-course"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-course" hint={WR_COURSE_HINT} span><span className="whitespace-normal">{COURSE_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="course" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-rest"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="rest" rows={order} /></span></th>
-                  <th className="text-right py-1 pr-2" data-testid="wr-col-move" title={hintTitle("wr-col-move")}>Move</th>
-                  <th className="text-right py-1 pr-2" data-testid="wr-col-calls" title={hintTitle("wr-col-calls")}>Calls</th>
+                  <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-move" data-col="move"><Hinted id="wr-col-move" span><span>Move</span></Hinted></th>
+                  <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-calls" data-col="calls"><Hinted id="wr-col-calls" span><span>Actions</span></Hinted></th>
                 </tr>
               </thead>
               <tbody>
@@ -1037,21 +1037,21 @@ export default function WeeklyRanks() {
             <div className="w-full max-w-3xl mx-auto space-y-4">
               <div className="text-xs text-muted-foreground">Current order vs <b className="text-foreground">{compareSnap.name}</b> · {cmp.commonCount} names in common</div>
               <div className="grid grid-cols-4 gap-2 text-center">
-                <StatCard label="Churn Σ|Δ|" value={String(cmp.churn)} testid="wr-churn" />
-                <StatCard label="Spearman ρ" value={cmp.spearman == null ? "—" : cmp.spearman.toFixed(2)} testid="wr-spearman" />
-                <StatCard label="New" value={String(cmp.entered.length)} testid="wr-entered-count" />
-                <StatCard label="Dropped" value={String(cmp.dropped.length)} testid="wr-dropped-count" />
+                <StatCard label="Total places moved" value={String(cmp.churn)} testId="wr-churn" />
+                <StatCard label="Rank corr. vs snapshot" value={cmp.spearman == null ? "—" : cmp.spearman.toFixed(2)} testId="wr-spearman" />
+                <StatCard label="New names" value={String(cmp.entered.length)} testId="wr-entered-count" />
+                <StatCard label="Dropped names" value={String(cmp.dropped.length)} testId="wr-dropped-count" />
               </div>
               <div className="border border-border rounded overflow-hidden">
                 <ColumnFilterBar cf={cfMovers} shown={filteredMovers.length} total={moverBase.length} className="px-2 py-1 border-b border-border bg-card/30" />
                 <table className="w-full text-xs" data-testid="wr-movers">
                   <thead className="bg-card text-[10px] text-muted-foreground">
                     <tr>
-                      <th className="text-left p-1.5" data-testid="wr-mv-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={moversSort} title={hintTitle("wr-mv-ticker")} filter={<ColumnFilterButton cf={cfMovers} columnKey="ticker" rows={moverBase} />} /></th>
-                      <th className="text-left p-1.5" data-testid="wr-mv-name"><SortHeader label="Name" columnKey="name" sort={moversSort} title={hintTitle("wr-mv-name")} filter={<ColumnFilterButton cf={cfMovers} columnKey="name" rows={moverBase} />} /></th>
-                      <th className="text-right p-1.5" data-testid="wr-mv-last"><SortHeader label="Last" columnKey="from" sort={moversSort} align="right" title={hintTitle("wr-mv-last")} filter={<ColumnFilterButton cf={cfMovers} columnKey="from" rows={moverBase} />} /></th>
-                      <th className="text-right p-1.5" data-testid="wr-mv-now"><SortHeader label="Now" columnKey="to" sort={moversSort} align="right" title={hintTitle("wr-mv-now")} filter={<ColumnFilterButton cf={cfMovers} columnKey="to" rows={moverBase} />} /></th>
-                      <th className="text-right p-1.5 pr-3" data-testid="wr-mv-delta"><SortHeader label="Δ" columnKey="delta" sort={moversSort} align="right" title={hintTitle("wr-mv-delta")} filter={<ColumnFilterButton cf={cfMovers} columnKey="delta" rows={moverBase} />} /></th>
+                      <th className="text-left p-1.5 align-bottom" data-testid="wr-mv-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={moversSort} hint={WR_HINTS["wr-mv-ticker"]} hintId="wr-mv-ticker" filter={<ColumnFilterButton cf={cfMovers} columnKey="ticker" rows={moverBase} />} /></th>
+                      <th className="text-left p-1.5 align-bottom" data-testid="wr-mv-name"><SortHeader label="Name" columnKey="name" sort={moversSort} hint={WR_HINTS["wr-mv-name"]} hintId="wr-mv-name" filter={<ColumnFilterButton cf={cfMovers} columnKey="name" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5 align-bottom" data-testid="wr-mv-last"><SortHeader label="Prior rank" columnKey="from" sort={moversSort} align="right" hint={WR_HINTS["wr-mv-last"]} hintId="wr-mv-last" filter={<ColumnFilterButton cf={cfMovers} columnKey="from" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5 align-bottom" data-testid="wr-mv-now"><SortHeader label="Rank now" columnKey="to" sort={moversSort} align="right" hint={WR_HINTS["wr-mv-now"]} hintId="wr-mv-now" filter={<ColumnFilterButton cf={cfMovers} columnKey="to" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5 pr-3 align-bottom" data-testid="wr-mv-delta"><SortHeader label="Places moved" columnKey="delta" sort={moversSort} align="right" hint={WR_HINTS["wr-mv-delta"]} hintId="wr-mv-delta" filter={<ColumnFilterButton cf={cfMovers} columnKey="delta" rows={moverBase} />} /></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1083,12 +1083,15 @@ export default function WeeklyRanks() {
   );
 }
 
-function StatCard({ label, value, testid }: { label: string; value: string; testid: string }) {
+function StatCard({ label, value, testId }: { label: string; value: string; testId: string }) {
+  const testid = testId;
   return (
-    <div className="rounded border border-border bg-card/40 p-2">
-      <div className="text-[9px] uppercase tracking-wider text-muted-foreground">{label}</div>
-      <div className="text-lg font-mono font-bold" data-testid={testid}>{value}</div>
-    </div>
+    <Hinted id={testid}>
+      <div className="rounded border border-border bg-card/40 p-2">
+        <div className="text-[9px] uppercase tracking-wider text-muted-foreground">{label}</div>
+        <div className="text-lg font-mono font-bold" data-testid={testid}>{value}</div>
+      </div>
+    </Hinted>
   );
 }
 

@@ -55,7 +55,9 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { getHint } from "@/lib/hints/types";
+import { G } from "@/lib/columns/glossary";
 import "@/lib/hints/mtfSetups"; // registers the page's control hints
 
 const TF_LABEL: Record<Timeframe, string> = { H: "Hourly", D: "Daily", W: "Weekly", M: "Monthly" };
@@ -126,20 +128,33 @@ function loadBookmarks(): MtfBookmark[] {
 
 // Column filters for the discovered-setups table. Hit%/Win% are 0–1 fractions
 // shown as % → filter in the shown %; Avg is already in %.
-const MTF_COLUMNS: FilterColumn<MtfSetupRow>[] = [
-  { key: "symbol", type: "text", label: "Symbol", get: (r) => r.symbol },
-  { key: "legs", type: "text", label: "Setup", get: (r) => r.legs.map((l) => l.label).join(" + ") },
-  { key: "direction", type: "cat", label: "Dir", get: (r) => r.direction },
-  { key: "hitRate", type: "num", label: "Hit%", get: (r) => (Number.isFinite(r.hitRate) ? r.hitRate * 100 : null) },
-  { key: "winRate", type: "num", label: "Win%", get: (r) => (Number.isFinite(r.winRate) ? r.winRate * 100 : null) },
-  { key: "avgReturn", type: "num", label: "Avg %", get: (r) => r.avgReturn },
-  { key: "tStat", type: "num", label: "t", get: (r) => r.tStat },
-  { key: "occurrences", type: "num", label: "N", get: (r) => r.occurrences },
-  { key: "freqPerYear", type: "num", label: "Freq/yr", get: (r) => r.freqPerYear },
-  // Monthly bases label entries "YYYY-MM" — pad so date comparisons work.
-  { key: "lastFiredLabel", type: "date", label: "Last fired", get: (r) => (/^\d{4}-\d{2}$/.test(r.lastFiredLabel ?? "") ? `${r.lastFiredLabel}-01` : r.lastFiredLabel) },
-  { key: "activeNow", type: "bool", label: "Now", get: (r) => r.activeNow },
-];
+// Plain-English headers (docs/plain-english-headers-plan.md §E12): ONE label per
+// column for the <th>, the filter chips and popovers. Hover definitions live in
+// lib/hints/mtfSetups.ts (`mtf-col-*`). Keys never change.
+function mtfLabels(h: string): Record<string, string> {
+  return {
+    symbol: "Symbol", legs: "Setup", direction: "Trade",
+    hitRate: G.hitTarget(h), winRate: G.rightSign(h), avgReturn: `Avg return ${h} %`, tStat: G.tStat,
+    occurrences: "Entries", freqPerYear: "Entries / yr", lastFiredLabel: "Last fired", activeNow: G.liveNow,
+  };
+}
+function mtfColumns(h: string): FilterColumn<MtfSetupRow>[] {
+  const L = mtfLabels(h);
+  return [
+    { key: "symbol", type: "text", label: L.symbol, get: (r) => r.symbol },
+    { key: "legs", type: "text", label: L.legs, get: (r) => r.legs.map((l) => l.label).join(" + ") },
+    { key: "direction", type: "cat", label: L.direction, get: (r) => r.direction },
+    { key: "hitRate", type: "num", label: L.hitRate, get: (r) => (Number.isFinite(r.hitRate) ? r.hitRate * 100 : null) },
+    { key: "winRate", type: "num", label: L.winRate, get: (r) => (Number.isFinite(r.winRate) ? r.winRate * 100 : null) },
+    { key: "avgReturn", type: "num", label: L.avgReturn, get: (r) => r.avgReturn },
+    { key: "tStat", type: "num", label: L.tStat, get: (r) => r.tStat },
+    { key: "occurrences", type: "num", label: L.occurrences, get: (r) => r.occurrences },
+    { key: "freqPerYear", type: "num", label: L.freqPerYear, get: (r) => r.freqPerYear },
+    // Monthly bases label entries "YYYY-MM" — pad so date comparisons work.
+    { key: "lastFiredLabel", type: "date", label: L.lastFiredLabel, get: (r) => (/^\d{4}-\d{2}$/.test(r.lastFiredLabel ?? "") ? `${r.lastFiredLabel}-01` : r.lastFiredLabel) },
+    { key: "activeNow", type: "bool", label: L.activeNow, get: (r) => r.activeNow },
+  ];
+}
 
 function fmtPct(v: number | null | undefined, d = 1): string {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -335,6 +350,7 @@ export default function MTFSetups() {
         );
       }
       setScan({ qualified, combosEvaluated, baseBars, spanYears });
+      setScanHorizon(settings.horizonLabel);
       setSkipped(failed);
       const notes: string[] = [];
       if (failed.length) notes.push(`${failed.length} symbol${failed.length > 1 ? "s" : ""} skipped (no data)`);
@@ -477,7 +493,12 @@ export default function MTFSetups() {
   const sortApply = sort.apply;
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [onlyActive, setOnlyActive] = useState(false);
-  const cf = useColumnFilters(MTF_COLUMNS, { persistKey: "mtf-setups" });
+  // Horizon the shown stats were computed at (set when a scan runs; falls back to the setting).
+  const [scanHorizon, setScanHorizon] = useState<string | null>(null);
+  const colH = scanHorizon ?? settings.horizonLabel;
+  const mtfCols = useMemo(() => mtfColumns(colH), [colH]);
+  const mtfL = useMemo(() => mtfLabels(colH), [colH]);
+  const cf = useColumnFilters(mtfCols, { persistKey: "mtf-setups" });
 
   const baseRows = useMemo(() => {
     const rows = scan?.qualified ?? [];
@@ -909,17 +930,17 @@ export default function MTFSetups() {
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="mtf-results-table">
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
-                  <th className="text-left py-1 px-2" data-testid="mtf-col-symbol"><SortHeader label="Symbol" columnKey="symbol" sort={sort} title={hintTitle("mtf-col-symbol")} filter={<ColumnFilterButton cf={cf} columnKey="symbol" rows={baseRows} />} /></th>
-                  <th className="text-left py-1 px-2" data-testid="mtf-col-setup"><SortHeader label="Setup" columnKey="legs" sort={sort} title={hintTitle("mtf-col-setup")} filter={<ColumnFilterButton cf={cf} columnKey="legs" rows={baseRows} />} /></th>
-                  <th className="text-left py-1 pr-2" data-testid="mtf-col-dir"><SortHeader label="Dir" columnKey="direction" sort={sort} title={hintTitle("mtf-col-dir")} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} />} /></th>
-                  <th className="text-right py-1 pr-2" data-testid="mtf-col-hit"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} />} align="right" title={hintTitle("mtf-col-hit")} /></th>
-                  <th className="text-right py-1 pr-2" data-testid="mtf-col-win"><SortHeader label="Win%" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" title={hintTitle("mtf-col-win")} /></th>
-                  <th className="text-right py-1 pr-2" data-testid="mtf-col-avg"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} title={hintTitle("mtf-col-avg")} filter={<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} />} align="right" /></th>
-                  <th className="text-right py-1 pr-2" data-testid="mtf-col-t"><SortHeader label="t" columnKey="tStat" sort={sort} title={hintTitle("mtf-col-t")} filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
-                  <th className="text-right py-1 pr-2" data-testid="mtf-col-n"><SortHeader label="N" columnKey="occurrences" sort={sort} title={hintTitle("mtf-col-n")} filter={<ColumnFilterButton cf={cf} columnKey="occurrences" rows={baseRows} />} align="right" /></th>
-                  <th className="text-right py-1 pr-2" data-testid="mtf-col-freq"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} title={hintTitle("mtf-col-freq")} filter={<ColumnFilterButton cf={cf} columnKey="freqPerYear" rows={baseRows} />} align="right" /></th>
-                  <th className="text-right py-1 pr-2" data-testid="mtf-col-last"><SortHeader label="Last fired" columnKey="lastFiredLabel" sort={sort} title={hintTitle("mtf-col-last")} filter={<ColumnFilterButton cf={cf} columnKey="lastFiredLabel" rows={baseRows} />} align="right" /></th>
-                  <th className="text-center py-1 pr-2" data-testid="mtf-col-now"><SortHeader label="Now" columnKey="activeNow" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="activeNow" rows={baseRows} />} align="center" title={hintTitle("mtf-col-now")} /></th>
+                  <th className="text-left py-1 px-2" data-testid="mtf-col-symbol"><SortHeader label={mtfL.symbol} columnKey="symbol" sort={sort} hint={getHint("mtf-col-symbol")} hintId="mtf-col-symbol" filter={<ColumnFilterButton cf={cf} columnKey="symbol" rows={baseRows} />} /></th>
+                  <th className="text-left py-1 px-2" data-testid="mtf-col-setup"><SortHeader label={mtfL.legs} columnKey="legs" sort={sort} hint={getHint("mtf-col-setup")} hintId="mtf-col-setup" filter={<ColumnFilterButton cf={cf} columnKey="legs" rows={baseRows} />} /></th>
+                  <th className="text-left py-1 pr-2" data-testid="mtf-col-dir"><SortHeader label={mtfL.direction} columnKey="direction" sort={sort} hint={getHint("mtf-col-dir")} hintId="mtf-col-dir" filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} />} /></th>
+                  <th className="text-right py-1 pr-2" data-testid="mtf-col-hit"><SortHeader label={mtfL.hitRate} columnKey="hitRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} />} align="right" hint={getHint("mtf-col-hit")} hintId="mtf-col-hit" /></th>
+                  <th className="text-right py-1 pr-2" data-testid="mtf-col-win"><SortHeader label={mtfL.winRate} columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" hint={getHint("mtf-col-win")} hintId="mtf-col-win" /></th>
+                  <th className="text-right py-1 pr-2" data-testid="mtf-col-avg"><SortHeader label={mtfL.avgReturn} columnKey="avgReturn" sort={sort} hint={getHint("mtf-col-avg")} hintId="mtf-col-avg" filter={<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2" data-testid="mtf-col-t"><SortHeader label={mtfL.tStat} columnKey="tStat" sort={sort} hint={getHint("mtf-col-t")} hintId="mtf-col-t" filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2" data-testid="mtf-col-n"><SortHeader label={mtfL.occurrences} columnKey="occurrences" sort={sort} hint={getHint("mtf-col-n")} hintId="mtf-col-n" filter={<ColumnFilterButton cf={cf} columnKey="occurrences" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2" data-testid="mtf-col-freq"><SortHeader label={mtfL.freqPerYear} columnKey="freqPerYear" sort={sort} hint={getHint("mtf-col-freq")} hintId="mtf-col-freq" filter={<ColumnFilterButton cf={cf} columnKey="freqPerYear" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2" data-testid="mtf-col-last"><SortHeader label={mtfL.lastFiredLabel} columnKey="lastFiredLabel" sort={sort} hint={getHint("mtf-col-last")} hintId="mtf-col-last" filter={<ColumnFilterButton cf={cf} columnKey="lastFiredLabel" rows={baseRows} />} align="right" /></th>
+                  <th className="text-center py-1 pr-2" data-testid="mtf-col-now"><SortHeader label={mtfL.activeNow} columnKey="activeNow" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="activeNow" rows={baseRows} />} align="center" hint={getHint("mtf-col-now")} hintId="mtf-col-now" /></th>
                   <th className="text-right py-1 pr-2" />
                 </tr>
               </thead>
@@ -984,19 +1005,19 @@ export default function MTFSetups() {
                               </thead>
                               <tbody>
                                 <tr>
-                                  <td className="text-muted-foreground pr-4">Hit%</td>
+                                  <td className="text-muted-foreground pr-4">{G.hitTarget()}</td>
                                   {r.rows.map((h) => <td key={h.horizon} className={`text-right pr-4 ${hitRateColorClass(h.hitRate)}`}>{formatHitRate(h.hitRate)}</td>)}
                                 </tr>
                                 <tr>
-                                  <td className="text-muted-foreground pr-4">Win%</td>
+                                  <td className="text-muted-foreground pr-4">{G.rightSign()}</td>
                                   {r.rows.map((h) => <td key={h.horizon} className={`text-right pr-4 ${hitRateColorClass(h.winRate)}`}>{formatHitRate(h.winRate)}</td>)}
                                 </tr>
                                 <tr>
-                                  <td className="text-muted-foreground pr-4">Avg</td>
+                                  <td className="text-muted-foreground pr-4">Avg return %</td>
                                   {r.rows.map((h) => <td key={h.horizon} className={`text-right pr-4 ${retColor(h.avgReturn)}`}>{fmtPct(h.avgReturn)}</td>)}
                                 </tr>
                                 <tr>
-                                  <td className="text-muted-foreground pr-4">N</td>
+                                  <td className="text-muted-foreground pr-4">Entries</td>
                                   {r.rows.map((h) => <td key={h.horizon} className="text-right pr-4">{h.count}</td>)}
                                 </tr>
                               </tbody>

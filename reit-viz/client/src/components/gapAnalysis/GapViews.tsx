@@ -9,17 +9,31 @@ import {
   summarize, survivalCurve, makeBuckets, bucketTable, thresholdCurve, timeline, analyzeConditions, byName,
   BAR_UNIT, type GapEvent, type GapFreq, type GapSizeUnit, type NameMeta, type NameRow, type RateCell,
 } from "@/lib/gapAnalysis";
-import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useTableSort } from "@/lib/useTableSort";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
+import { ColHead } from "@/components/ColHead";
+import { GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 
 const UP = "#34d399", DOWN = "#fb7185", ALL = "#60a5fa", GRID = "rgba(148,163,184,0.15)", TICK = { fill: "#94a3b8", fontSize: 10 };
 const pctFmt = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v.toFixed(d)}%`);
 const numFmt = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const signFmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
-const hLabel = (h: number, freq: GapFreq) => `≤${h}${BAR_UNIT[freq]}`;
+// Plain-English headers (docs/plain-english-headers-plan.md §E3). One catalog per
+// table: the same entry feeds the <th>, its hover definition and the filter label;
+// `csv` pins the Gap log export header to its pre-rename text (CSV policy §1.5).
+const hz = (h: number, freq: GapFreq) => `${h}${BAR_UNIT[freq]}`;
+const filledIn = (h: number, freq: GapFreq) => `Filled in ${hz(h, freq)} %`;
+const filledInHint = (h: number, freq: GapFreq): Hint => ({
+  does: `Share of decided gaps that filled within ${h} bars of the gap bar.`,
+  read: "Only gaps with at least that many bars after them count, so recent gaps don't drag the rate down.",
+});
+const EVER_HINT: Hint = { does: "Share of gaps filled at any point before the data ends.", read: "Recent gaps haven't had time, so this understates the true fill rate; the Filled in … columns don't." };
+const MED_BARS_HINT: Hint = { does: "Median number of bars from the gap bar to the fill, filled gaps only." };
+type GapCol<T> = FilterColumn<T> & { hint: Hint; csv?: string };
 const SMALL_N = 20;
 
 function RateTd({ c }: { c: RateCell | undefined }) {
@@ -51,7 +65,7 @@ export function SummaryView({ events, freq, horizons, hIdx, hourlySession }: Vie
   const sameSession = (evs: GapEvent[]) => (evs.length ? (evs.filter((e) => e.sameSession).length / evs.length) * 100 : null);
   const rows: Array<{ label: string; title?: string; get: (c: (typeof cols)[number]) => React.ReactNode }> = [
     { label: "Gaps", get: (c) => c.s.n.toLocaleString() },
-    { label: "Filled (ever, in the data)", title: "Share filled at any point before the data ends. Recent gaps haven't had time, so this understates; the ≤ columns below don't.", get: (c) => `${pctFmt(c.s.everRate)} (${c.s.filledEver})` },
+    { label: "Filled (ever, in the data)", title: "Share filled at any point before the data ends. Recent gaps haven't had time, so this understates; the Filled within … rows below don't.", get: (c) => `${pctFmt(c.s.everRate)} (${c.s.filledEver})` },
     { label: "Filled on the gap bar", title: "Open gaps that traded back to the prior close on the gap bar itself (always 0 for full gaps)", get: (c) => pctFmt(c.s.sameBarRate) },
     ...horizons.map((hh, k) => ({ label: `Filled within ${hh} ${BAR_UNIT[freq]}`, title: "Only gaps with at least this many bars after them count (censoring)", get: (c: (typeof cols)[number]) => <span title={`${c.s.rates[k].n} decided`}>{pctFmt(c.s.rates[k].rate)}</span> })),
     ...(freq === "hourly" && hourlySession ? [{ label: "Filled the same session", get: (c: (typeof cols)[number]) => pctFmt(sameSession(c.evs)) }] : []),
@@ -116,16 +130,16 @@ export function ThresholdsView({ events, freq, horizons, hIdx, unit, edges, spli
         <table className="w-full text-[11px]">
           <thead className="bg-card/40">
             <tr>
-              <th className="text-left px-2 py-1">Gap size</th>
-              {splitDir && <th className="text-left px-2 py-1">Dir</th>}
-              <th className="text-right px-2 py-1">N</th>
-              {horizons.map((hh) => <th key={hh} className="text-right px-2 py-1" title="Fill rate within this many bars (decided gaps only)">{hLabel(hh, freq)}</th>)}
-              <th className="text-right px-2 py-1" title="Filled at any point in the data">Ever</th>
-              <th className="text-right px-2 py-1" title="Median bars to fill, filled gaps">Med bars</th>
-              <th className="text-right px-2 py-1" title="Average deepest retracement into the gap (100 = filled)">Avg max fill</th>
-              <th className="text-right px-2 py-1" title="Average move AWAY from the fill (vs the gap-bar open) before it filled — the heat a fade trade takes">Avg adverse</th>
-              <th className="text-right px-2 py-1" title={`Average return from the gap-bar close over ${h} bars, signed with the gap: + = the gap kept going, − = it faded`}>Fwd {h}{BAR_UNIT[freq]}</th>
-              <th className="text-right px-2 py-1" title="Share of gaps that retraced at least 25 / 50 / 75 / 100% of the gap">Reached 25/50/75/100%</th>
+              <th className="text-left px-2 py-1 align-bottom"><ColHead col="bucket" label="Gap size" hint={{ does: `Gap size bucket (${u === "%" ? "% of the prior close" : "multiples of ATR(14) on the bar before"}).` }} /></th>
+              {splitDir && <th className="text-left px-2 py-1 align-bottom"><ColHead col="dir" label="Direction" hint={{ does: "Up gap (opened above the prior bar) or down gap (opened below)." }} /></th>}
+              <th className="text-right px-2 py-1 align-bottom"><ColHead col="n" label="Gaps" align="right" hint={{ ...GH.sampleSize("gaps in this bucket"), read: "Amber below 20: small sample." }} /></th>
+              {horizons.map((hh) => <th key={hh} className="text-right px-2 py-1 align-bottom"><ColHead col={`fill${hh}`} label={filledIn(hh, freq)} align="right" hint={filledInHint(hh, freq)} /></th>)}
+              <th className="text-right px-2 py-1 align-bottom"><ColHead col="ever" label="Filled ever %" align="right" hint={EVER_HINT} /></th>
+              <th className="text-right px-2 py-1 align-bottom"><ColHead col="medBars" label="Median bars to fill" align="right" hint={MED_BARS_HINT} /></th>
+              <th className="text-right px-2 py-1 align-bottom"><ColHead col="avgMaxFill" label="Avg deepest retrace %" align="right" hint={{ does: "Average deepest retracement into the gap, as % of the gap (100 = filled)." }} /></th>
+              <th className="text-right px-2 py-1 align-bottom"><ColHead col="avgMae" label="Avg heat before fill %" align="right" hint={{ does: "Average furthest move AWAY from the fill, as % of the gap-bar open, before it filled (or to the end of the data).", read: "The heat a fade trade takes." }} /></th>
+              <th className="text-right px-2 py-1 align-bottom"><ColHead col="avgFwd" label={`Follow-through ${hz(h, freq)} %`} align="right" hint={{ does: `Average return from the gap-bar close over ${h} bars, signed with the gap.`, read: "+ = the gap kept going, − = it faded." }} /></th>
+              <th className="text-right px-2 py-1 align-bottom"><ColHead col="ladder" label="% retraced 25 / 50 / 75 / 100% of gap" align="right" hint={{ does: "Share of gaps whose deepest retracement reached at least 25%, 50%, 75% and 100% (filled) of the gap." }} /></th>
             </tr>
           </thead>
           <tbody>
@@ -228,7 +242,7 @@ export function TimeToFillView({ events, freq, horizons, unit, edges, bySize, ho
       </div>
       <table className="text-[11px] border border-border rounded">
         <thead className="bg-card/40">
-          <tr><th className="text-left px-2 py-1">Group</th>{horizons.map((h) => <th key={h} className="text-right px-2 py-1">{hLabel(h, freq)}</th>)}<th className="text-right px-2 py-1">{hLabel(maxBars, freq)}</th></tr>
+          <tr><th className="text-left px-2 py-1 align-bottom">Group</th>{horizons.map((h) => <th key={h} className="text-right px-2 py-1 align-bottom"><ColHead col={`ttf${h}`} label={`Filled by ${hz(h, freq)} %`} align="right" hint={{ does: `Kaplan–Meier share of gaps filled by an age of ${h} bars.`, read: "Open gaps count until their age, so recent gaps don't bias it." }} /></th>)}<th className="text-right px-2 py-1 align-bottom"><ColHead col="ttfMax" label={`Filled by ${hz(maxBars, freq)} %`} align="right" hint={{ does: `Kaplan–Meier share of gaps filled by an age of ${maxBars} bars (the chart's right edge).` }} /></th></tr>
         </thead>
         <tbody>
           {series.map((s) => (
@@ -280,7 +294,7 @@ export function ConditionsView({ events, freq, horizons, hIdx, active, onPick }:
               {def.gapBar && <span className="px-1 rounded bg-muted text-[9px] font-normal">gap bar</span>}
             </div>
             <table className="w-full text-[11px]">
-              <thead><tr className="text-muted-foreground"><th className="text-left px-2">Bucket</th><th className="text-right px-2">N</th><th className="text-right px-2">Fill</th><th className="text-right px-2">Lift</th><th className="text-right px-2" title="Median bars to fill, filled gaps">Med</th></tr></thead>
+              <thead><tr className="text-muted-foreground"><th className="text-left px-2 align-bottom font-normal">Bucket</th><th className="text-right px-2 align-bottom font-normal"><ColHead col="n" label="Gaps" align="right" hint={GH.sampleSize("decided gaps in this bucket")} /></th><th className="text-right px-2 align-bottom font-normal"><ColHead col="fill" label={filledIn(h, freq)} align="right" hint={filledInHint(h, freq)} /></th><th className="text-right px-2 align-bottom font-normal"><ColHead col="lift" label="vs all gaps (pp)" align="right" hint={{ does: `This bucket's fill rate within ${h} bars minus the all-gaps baseline.`, read: "Positive = gaps in this state filled more often than gaps overall." }} /></th><th className="text-right px-2 align-bottom font-normal"><ColHead col="med" label="Median bars to fill" align="right" hint={MED_BARS_HINT} /></th></tr></thead>
               <tbody>
                 {rows.map((r) => {
                   const on = active?.key === def.key && active.bucket === r.bucket;
@@ -309,25 +323,26 @@ export function ConditionsView({ events, freq, horizons, hIdx, active, onPick }:
 // ─── Gap log ────────────────────────────────────────────────────────────────
 
 export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { onChart: (rows: GapEvent[]) => void }) {
-  const columns = useMemo<FilterColumn<GapEvent>[]>(() => [
-    { key: "sym", type: "text", label: "Symbol", get: (e) => e.sym },
-    { key: "key", type: "text", label: "Gap bar", get: (e) => e.key },
-    { key: "dir", type: "cat", label: "Dir", get: (e) => e.dir },
-    { key: "sizePct", type: "num", label: "Size %", get: (e) => e.sizePct },
-    { key: "sizeAtr", type: "num", label: "Size ×ATR", get: (e) => e.sizeAtr },
-    { key: "filled", type: "cat", label: "Filled", get: (e) => (e.filled ? "Yes" : "No") },
-    { key: "barsToFill", type: "num", label: "Bars to fill", get: (e) => e.barsToFill },
-    { key: "maxFillPct", type: "num", label: "Max fill %", get: (e) => e.maxFillPct },
-    { key: "maePct", type: "num", label: "Adverse %", get: (e) => e.maePct },
-    ...horizons.map((h, k) => ({ key: `fwd${k}`, type: "num" as const, label: `Fwd ${h}${BAR_UNIT[freq]} %`, get: (e: GapEvent) => e.fwd[k] })),
-    { key: "rsi", type: "num", label: "RSI", get: (e) => e.snap.rsi },
-    { key: "d50", type: "num", label: "vs SMA50 %", get: (e) => e.snap.d50 },
-    { key: "d200", type: "num", label: "vs SMA200 %", get: (e) => e.snap.d200 },
-    { key: "atrRank", type: "num", label: "ATR rank", get: (e) => e.snap.atrRank },
-    { key: "pctB", type: "num", label: "%B", get: (e) => e.snap.pctB },
-    { key: "ret20", type: "num", label: "Ret 20 %", get: (e) => e.snap.ret20 },
-    { key: "relVol", type: "num", label: "Rel vol", get: (e) => e.snap.relVol },
-    { key: "earnings", type: "cat", label: "Earnings", get: (e) => (e.earnings ? "Yes" : "No") },
+  const columns = useMemo<GapCol<GapEvent>[]>(() => [
+    { key: "sym", type: "text", label: "Symbol", hint: { does: "Ticker (or A/B ratio) that gapped." }, get: (e) => e.sym },
+    { key: "key", type: "text", label: "Gap date", csv: "Gap bar", hint: { does: "Date (or hour) of the gap bar." }, get: (e) => e.key },
+    { key: "dir", type: "cat", label: "Direction", csv: "Dir", hint: { does: "Up gap (opened above the prior bar) or down gap (opened below)." }, get: (e) => e.dir },
+    { key: "sizePct", type: "num", label: "Size %", hint: { does: "Gap size as % of the fill level (the prior close, or the prior high/low for full gaps)." }, get: (e) => e.sizePct },
+    { key: "sizeAtr", type: "num", label: "Size (ATRs)", csv: "Size ×ATR", hint: { does: "Gap size ÷ ATR(14) on the bar before the gap." }, get: (e) => e.sizeAtr },
+    { key: "filled", type: "cat", label: "Filled", hint: { does: "Yes = price traded back to the fill level; open = not yet." }, get: (e) => (e.filled ? "Yes" : "No") },
+    { key: "barsToFill", type: "num", label: "Bars to fill", hint: { does: "Bars from the gap bar to the fill (0 = filled on the gap bar itself)." }, get: (e) => e.barsToFill },
+    { key: "maxFillPct", type: "num", label: "Deepest retrace %", csv: "Max fill %", hint: { does: "Deepest retracement into the gap, as % of the gap.", read: "100 = filled." }, get: (e) => e.maxFillPct },
+    { key: "maePct", type: "num", label: "Heat before fill %", csv: "Adverse %", hint: { does: "Furthest move away from the fill, as % of the gap-bar open, before it filled (or to the end of the data)." }, get: (e) => e.maePct },
+    ...horizons.map((h, k) => ({ key: `fwd${k}`, type: "num" as const, label: `Follow-through ${hz(h, freq)} %`, csv: `Fwd ${h}${BAR_UNIT[freq]} %`,
+      hint: { does: `Return from the gap-bar close over ${h} bars, signed with the gap.`, read: "+ = the gap kept going, − = it faded." }, get: (e: GapEvent) => e.fwd[k] })),
+    { key: "rsi", type: "num", label: "RSI", hint: { does: "RSI(14) on the bar before the gap." }, get: (e) => e.snap.rsi },
+    { key: "d50", type: "num", label: "vs SMA50 %", hint: { does: "Close vs its 50-bar SMA on the bar before the gap, %." }, get: (e) => e.snap.d50 },
+    { key: "d200", type: "num", label: "vs SMA200 %", hint: { does: "Close vs its 200-bar SMA on the bar before the gap, %." }, get: (e) => e.snap.d200 },
+    { key: "atrRank", type: "num", label: "Volatility %ile (0–100)", csv: "ATR rank", hint: { does: "Percentile of ATR% (ATR(14) ÷ close) over the trailing year, on the bar before the gap.", read: "100 = the most volatile of the year." }, get: (e) => e.snap.atrRank },
+    { key: "pctB", type: "num", label: "Bollinger %B", csv: "%B", hint: { does: "Bollinger(20, 2) %B on the bar before the gap.", read: "0 = lower band, 1 = upper band; outside 0–1 = beyond the bands." }, get: (e) => e.snap.pctB },
+    { key: "ret20", type: "num", label: "Prior 20-bar return %", csv: "Ret 20 %", hint: { does: "Return over the 20 bars up to the bar before the gap." }, get: (e) => e.snap.ret20 },
+    { key: "relVol", type: "num", label: "Gap-bar volume vs 20-bar avg (×)", csv: "Rel vol", hint: { does: "Volume on the gap bar ÷ the average of the prior 20 bars.", read: "Blank for pair ratios (no volume)." }, get: (e) => e.snap.relVol },
+    { key: "earnings", type: "cat", label: "Earnings", hint: { does: "Yes = an earnings report date fell between the prior bar and the gap bar." }, get: (e) => (e.earnings ? "Yes" : "No") },
   ], [horizons, freq]);
   const cf = useColumnFilters(columns, { persistKey: "gap-analysis-log" });
   const sort = useTableSort<GapEvent>("key", "desc", "desc", "gap-analysis-log");
@@ -340,7 +355,7 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
     });
   }, [events, cf.apply, sort, columns]);
   const exportCsv = () => {
-    const heads = columns.map((c) => c.label);
+    const heads = columns.map((c) => c.csv ?? c.label);
     const lines = rows.map((e) => columns.map((c) => { const v = c.get(e); return v == null ? "" : typeof v === "number" ? v.toFixed(4) : `"${String(v).replace(/"/g, '""')}"`; }).join(","));
     const blob = new Blob([[heads.join(","), ...lines].join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -348,9 +363,9 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
     a.href = url; a.download = `gap-log-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
-  const th = (c: FilterColumn<GapEvent>, right = true) => (
-    <th key={c.key} className={`${right ? "text-right" : "text-left"} px-2 py-1 whitespace-nowrap`}>
-      <SortHeader label={c.label} columnKey={c.key} sort={sort} align={right ? "right" : "left"} filter={<ColumnFilterButton cf={cf} columnKey={c.key} rows={events} />} />
+  const th = (c: GapCol<GapEvent>, right = true) => (
+    <th key={c.key} className={`${right ? "text-right" : "text-left"} px-2 py-1 align-bottom`}>
+      <ColHead label={c.label} col={c.key} hint={c.hint} sort={sort} align={right ? "right" : "left"} filter={<ColumnFilterButton cf={cf} columnKey={c.key} rows={events} />} />
     </th>
   );
   const COLS = columns.length + 1;
@@ -408,18 +423,18 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
 
 export function ByNameView({ events, freq, horizons, metas, onPick }: ViewProps & { metas: NameMeta[]; onPick: (sym: string) => void }) {
   const rows0 = useMemo(() => byName(events, metas, horizons), [events, metas, horizons]);
-  const columns = useMemo<FilterColumn<NameRow>[]>(() => [
-    { key: "sym", type: "text", label: "Symbol", get: (r) => r.sym },
-    { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "n", type: "num", label: "Gaps", get: (r) => r.n },
-    { key: "up", type: "num", label: "Up", get: (r) => r.up },
-    { key: "down", type: "num", label: "Down", get: (r) => r.down },
-    ...horizons.map((h, k) => ({ key: `r${k}`, type: "num" as const, label: `Fill ${hLabel(h, freq)} %`, get: (r: NameRow) => r.rates[k]?.rate ?? null })),
-    { key: "everRate", type: "num", label: "Ever %", get: (r) => r.everRate },
-    { key: "medianBars", type: "num", label: "Med bars", get: (r) => r.medianBars },
-    { key: "openNow", type: "num", label: "Open now", get: (r) => r.openNow },
-    { key: "nearestPct", type: "num", label: "Nearest open %", get: (r) => r.nearestPct },
-    { key: "avgSize", type: "num", label: "Avg size %", get: (r) => r.avgSize },
+  const columns = useMemo<GapCol<NameRow>[]>(() => [
+    { key: "sym", type: "text", label: "Symbol", hint: { does: "Ticker (or A/B ratio). Click to focus every tab on it." }, get: (r) => r.sym },
+    { key: "name", type: "text", label: "Name", hint: { does: "Company or ratio name." }, get: (r) => r.name },
+    { key: "n", type: "num", label: "Gaps", hint: GH.sampleSize("gaps found for this name"), get: (r) => r.n },
+    { key: "up", type: "num", label: "Up gaps", hint: { does: "Number of up gaps." }, get: (r) => r.up },
+    { key: "down", type: "num", label: "Down gaps", hint: { does: "Number of down gaps." }, get: (r) => r.down },
+    ...horizons.map((h, k) => ({ key: `r${k}`, type: "num" as const, label: filledIn(h, freq), hint: filledInHint(h, freq), get: (r: NameRow) => r.rates[k]?.rate ?? null })),
+    { key: "everRate", type: "num", label: "Filled ever %", hint: EVER_HINT, get: (r) => r.everRate },
+    { key: "medianBars", type: "num", label: "Median bars to fill", hint: MED_BARS_HINT, get: (r) => r.medianBars },
+    { key: "openNow", type: "num", label: "Open gaps now", hint: { does: "Gaps not yet filled as of the last bar." }, get: (r) => r.openNow },
+    { key: "nearestPct", type: "num", label: "To nearest open gap %", hint: { does: "Nearest still-open gap's fill level, as % from the last close.", read: "+ = the fill level is above the price." }, get: (r) => r.nearestPct },
+    { key: "avgSize", type: "num", label: "Avg gap size %", hint: { does: "Average gap size, % of the fill level." }, get: (r) => r.avgSize },
   ], [horizons, freq]);
   const cf = useColumnFilters(columns, { persistKey: "gap-analysis-names" });
   const sort = useTableSort<NameRow>("n", "desc", "desc", "gap-analysis-names");
@@ -433,9 +448,8 @@ export function ByNameView({ events, freq, horizons, metas, onPick }: ViewProps 
         <table className="w-full text-[11px]">
           <thead className="bg-card/40 sticky top-0">
             <tr>{columns.map((c, k) => (
-              <th key={c.key} className={`${k < 2 ? "text-left" : "text-right"} px-2 py-1 whitespace-nowrap`}>
-                <SortHeader label={c.label} columnKey={c.key} sort={sort} align={k < 2 ? "left" : "right"} filter={<ColumnFilterButton cf={cf} columnKey={c.key} rows={rows0} />}
-                  title={c.key === "nearestPct" ? "Nearest still-open gap's fill level, % from the last close (+ = above price)" : undefined} />
+              <th key={c.key} className={`${k < 2 ? "text-left" : "text-right"} px-2 py-1 align-bottom`}>
+                <ColHead label={c.label} col={c.key} hint={c.hint} sort={sort} align={k < 2 ? "left" : "right"} filter={<ColumnFilterButton cf={cf} columnKey={c.key} rows={rows0} />} />
               </th>
             ))}</tr>
           </thead>
