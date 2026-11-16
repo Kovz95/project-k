@@ -17,6 +17,8 @@ import { ANCHOR_KEYS, ANCHOR_LABELS, buildContext, bullBearAt, type AnchorKey, t
 import { type TickerOption, TickerSearchSelect } from "@/components/TickerSearchSelect";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { Hinted, HintExplainer } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import { G } from "@/lib/columns/glossary";
 import "@/lib/hints/bullBear"; // registers the bb-* hint catalog
 import { TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, BEAR_WIDENS, DEFAULT_UI, Seg, fin, fx, fpct, fusd, move, quantileOf, settingsFrom, readUiSettings, peerPool, type BBUiSettings } from "@/components/valuation/bullBearControls";
 
@@ -295,7 +297,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
             <div className="text-[10px] text-muted-foreground">to mid {fpct(row.toMid)}</div>
           </div>
           <div className="border border-border rounded px-2 py-1">
-            <div className="text-[10px] text-muted-foreground" title="Downside floored at 2%; all ↑ = the bear case is above today">Skew (up ÷ |down|)</div>
+            <div className="text-[10px] text-muted-foreground" title="Upside to bull ÷ |downside to bear|, downside floored at 2%; all ↑ = the bear case is above today">{G.upOverDown}</div>
             <div className={`text-sm font-bold ${fin(row.skew) ? (row.skew >= 1.5 ? "text-emerald-400" : row.skew <= 0.67 ? "text-rose-400" : "") : ""}`} data-testid="bb-skew">{fin(row.down) && row.down >= 0 ? "all ↑" : fx(row.skew, 2)}</div>
             <div className="text-[10px]" data-testid="bb-agree">{row.disagree ? <span className="text-amber-400">anchors disagree (mids {fx(row.spread * 100, 0)}% apart)</span> : <span className="text-muted-foreground">anchors agree ({fx(row.spread * 100, 0)}% apart)</span>}</div>
           </div>
@@ -318,9 +320,23 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
         {/* Anchor table */}
         <table className="text-[10px] w-full max-w-[1100px]" data-testid="bb-anchors">
           <thead><tr className="text-muted-foreground text-left">
-            <th className="py-0.5 pr-2">Anchor</th><th className="pr-2">Used</th><th className="pr-2 text-right">Bear</th><th className="pr-2 text-right">Mid</th><th className="pr-2 text-right">Bull</th>
-            <th className="pr-2 text-right">Bear $</th><th className="pr-2 text-right">Bull $</th><th className="pr-2 text-right">↓ / ↑</th>
-            {fin(target) && <th className="pr-2 text-right">Yours at</th>}<th className="pr-2 text-right">n</th><th>What it says</th>
+            {([
+              ["anchor", "Anchor", "left", { does: "One of the four ways to a bear and a bull P/FFO (see the ? next to the toolbar)." }],
+              ["used", "In blend?", "left", { does: "✓ = this anchor is part of the blended range (the median of the ✓ anchors).", read: "✗ = computed but left out (growth that doesn't explain multiples, or a multiple that rose with rates)." }],
+              ["bear", `Bear P/FFO ${period}`, "right", { does: `This anchor's bear case: the ${band}th percentile of its outcomes for the multiple.`, read: "The anchor's own bear, before any blend-level bear widening." }],
+              ["mid", `Mid P/FFO ${period}`, "right", { does: "This anchor's median outcome for the multiple." }],
+              ["bull", `Bull P/FFO ${period}`, "right", { does: `This anchor's bull case: the ${100 - band}th percentile of its outcomes.` }],
+              ["bearPrice", "Bear price", "right", { does: "Bear P/FFO × today's consensus estimate (estimate held flat), in $." }],
+              ["bullPrice", "Bull price", "right", { does: "Bull P/FFO × today's consensus estimate (estimate held flat), in $." }],
+              ["move", "Down to bear / up to bull", "right", { does: "% price move from today's multiple to this anchor's bear (red) and bull (green)." }],
+              ...(fin(target) ? [["yours", "Your P/FFO percentile", "right", { does: "Share of this anchor's outcomes below your target multiple (0–100).", read: "Low = your multiple is near this anchor's bear end; high = near its bull end." }]] : []),
+              ["n", "Sample size", "right", { does: "Observations behind the anchor: past windows / days / peers / weeks, depending on the anchor.", read: "Small samples are noisy." }],
+              ["note", "What it says", "left", { does: "The anchor's own read, including which peer level or fit it used." }],
+            ] as Array<[string, string, "left" | "right", { does: string; read?: string }]>).map(([k, label, align, hint]) => (
+              <th key={k} className={`${k === "anchor" ? "py-0.5 " : ""}${k === "note" ? "" : "pr-2 "}align-bottom ${align === "right" ? "text-right" : ""}`}>
+                <ColHead label={label} col={k} hint={hint} hintId={`bb-anchors-col-${k}`} align={align} />
+              </th>
+            ))}
           </tr></thead>
           <tbody>
             {ANCHOR_KEYS.map((k) => {
@@ -348,7 +364,7 @@ export function BullBearLens({ subject = "", onSubjectChange, tickerOptions, set
         <HistoryChart input={me} row={row} lookback={lookback} target={target} />
         <div className="text-[10px] text-muted-foreground max-w-[1100px]" data-testid="bb-footnote">
           Multiple only: the consensus estimate is held at today's value, so a price = multiple × today's estimate. Own-history and rates ranges use the constant-maturity (NTM) P/FFO, which has no February roll step.
-          Validated 2026-11-13 on prod (72 names, monthly 2013–2025): a 20/80 blend held 52.6% of 12-month outcomes (target 60%; 26.9% fell below the bear case), so the bear case is widened ×1.5 by default (fit ×1.49); with it the range held 59.7% (19.8% below / 20.5% above, on target). "Widen bear: Off" shows the raw blend. Skew did not predict 12-month returns (IC −0.04, t −1.3): use it for framing, not timing.
+          Validated 2026-11-13 on prod (72 names, monthly 2013–2025): a 20/80 blend held 52.6% of 12-month outcomes (target 60%; 26.9% fell below the bear case), so the bear case is widened ×1.5 by default (fit ×1.49); with it the range held 59.7% (19.8% below / 20.5% above, on target). "Widen bear: Off" shows the raw blend. Up ÷ down (upside ÷ |downside|, formerly "Skew") did not predict 12-month returns (IC −0.04, t −1.3): use it for framing, not timing.
         </div>
       </>}
     </div>

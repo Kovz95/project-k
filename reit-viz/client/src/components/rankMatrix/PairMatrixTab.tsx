@@ -8,6 +8,7 @@ import { Hinted } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
 import { ValidateTable, type ValTestRow } from "@/components/ValidateTable";
 import { GH } from "@/lib/columns/glossary";
+import { RMX_HINTS } from "@/lib/hints/rankMatrix";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { usePersistedState } from "@/lib/persistedState";
 import { PM_COLUMNS, buildPairMatrix, type PMColKey, type PMColumn, type PMRow } from "@/lib/pairMatrix";
@@ -20,8 +21,6 @@ import { pairKey, legsOf } from "@/lib/pairMatrix";
 type Peers = "subindustry" | "any";
 type SortKey = PMColKey | "consensus" | "split" | "pair";
 type St = { status: "running" | "done" | "error"; done: number; total: number; error?: string };
-/** Plain-English column headers (display only — PM_COLUMNS.short stays as is). */
-const PM_HEAD: Record<PMColKey, string> = { book: "Pair Book", disloc: "Dislocation fade", seasonal: "Seasonal pair", earnings: "Relative earnings" };
 const f1 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(0));
 /** Diverging: leg A side blue, leg B side amber, intensity = distance from 50. */
 const tint = (pos: number) => `hsla(${pos >= 50 ? 205 : 35}, 75%, 45%, ${Math.min(0.75, (Math.abs(pos - 50) / 50) * 0.75 + 0.05)})`;
@@ -123,7 +122,7 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
         <div className="flex items-center gap-1.5 flex-wrap text-[10px]" data-testid="rmxp-status">
           {["prices", "book", "disloc", "seasonal", "earnings"].map((k) => {
             const s = k === "book" ? (cols.book ? { status: "done" as const, done: 0, total: 0 } : null) : state[k]; if (!s) return null;
-            const label = k === "prices" ? "Prices" : PM_COLUMNS.find((c) => c.k === k)!.short;
+            const label = k === "prices" ? "Prices" : PM_COLUMNS.find((c) => c.k === k)!.head;
             return <span key={k} className={`px-1.5 py-0.5 rounded border ${s.status === "done" ? "border-emerald-500/40 text-emerald-300" : s.status === "error" ? "border-rose-500/40 text-rose-300" : "border-border text-muted-foreground"}`} title={(s as St).error ?? ""} data-testid={`rmxp-status-${k}`}>{s.status === "running" && <Loader2 className="inline w-3 h-3 animate-spin mr-0.5" />}{label}{s.status === "running" && s.total ? ` ${s.done}/${s.total}` : ""}{s.status === "done" && k !== "prices" ? ` ${cols[k as PMColKey]?.calls.size ?? 0}` : ""}{s.status === "done" && k === "prices" ? ` ${s.done}/${s.total}` : ""}{s.status === "error" ? " failed" : ""}</span>;
           })}
           {cols.book?.note && <span className="text-muted-foreground">· Pair Book: {cols.book.note}</span>}
@@ -146,18 +145,18 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
           }} />
       )}
       <div className="text-[10px] text-muted-foreground leading-snug">
-        Each ranking makes a call on which leg to own. A cell shows the leg it favours and how strong that call is <b>within that ranking</b> (percentile of its strength) — <span style={{ color: "hsl(205,75%,60%)" }}>blue</span> = favours the first leg, <span style={{ color: "hsl(35,75%,60%)" }}>amber</span> = the second. <b>Consensus</b> = the average call (equal weight; 0 = the rankings cancel out). <b>Split</b> = how far apart the calls are; <b>conflict</b> = at least one ranking favours each leg. Header t = that ranking's own walk-forward test where it comes free; none is a proven edge.
+        Each ranking makes a call on which leg to own. A cell shows the leg it favours and how strong that call is <b>within that ranking</b> (percentile of its strength) — <span style={{ color: "hsl(205,75%,60%)" }}>blue</span> = favours the first leg, <span style={{ color: "hsl(35,75%,60%)" }}>amber</span> = the second. <b>Consensus long</b> = the average call (equal weight; strength 0 = the rankings cancel out). <b>Disagreement</b> = how far apart the calls are; <b>conflict</b> = at least one ranking favours each leg. <b>Backtest t</b> under a header = that ranking's own walk-forward test where it comes free; none is a proven edge.
       </div>
       {rows.length > 0 && (
         <div className="overflow-auto max-h-[70vh] border border-border/40 rounded">
           <table className="text-[11px] font-mono w-full" data-testid="rmxp-table">
             <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-10"><tr>
-              <th className="px-1.5 text-left cursor-pointer" onClick={() => setSort((s) => ({ k: "pair", dir: s.k === "pair" ? (-s.dir as 1 | -1) : 1 }))} data-testid="rmxp-sort-pair">Pair</th>
+              <th className="px-1.5 text-left align-bottom font-normal cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "pair", dir: s.k === "pair" ? (-s.dir as 1 | -1) : 1 }))} data-testid="rmxp-sort-pair" data-col="pair"><ColHead col="pair" hintId="rmxp-col-pair" hint={RMX_HINTS["rmxp-col-pair"]} label={<>Pair{sort.k === "pair" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</>} /></th>
               {th("consensus", "Consensus long (strength 0–100)", "The leg the average call favours, and how strongly (0–100). The small number = rankings calling.")}
               {th("split", "Disagreement", "Max − min call position: high = the rankings point at different legs. (Not the same as Split on the Stocks tab.)")}
               {PM_COLUMNS.map((c) => {
                 const col = cols[c.k];
-                return th(c.k, PM_HEAD[c.k], `${c.label}: ${c.reads}.\nBacktest t (small line below): ${col?.t == null ? col?.tNote ?? "—" : `t ${col.t.toFixed(2)} (${col.tNote})`} — that ranking's own walk-forward Validate t.`,
+                return th(c.k, c.head, `${c.label}: ${c.reads}.\nBacktest t (small line below): ${col?.t == null ? col?.tNote ?? "—" : `t ${col.t.toFixed(2)} (${col.tNote})`} — that ranking's own walk-forward Validate t.`,
                   <div className={`text-[9px] font-normal ${col?.t != null && Math.abs(col.t) >= 2 ? "text-foreground font-semibold" : "opacity-60"}`} data-testid={`rmxp-t-${c.k}`}>{col ? (col.t == null ? "Backtest t —" : `Backtest t ${col.t.toFixed(2)}`) : ""}</div>);
               })}
               <th />
@@ -208,7 +207,7 @@ function PairValidateBlock({ cols, extra, px, minHave, busy, err, onRun, onCance
   const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
   const c = val?.consensus;
   const best = val ? [...val.columns].filter((x) => x.trade.t != null).sort((a, b) => Math.abs(b.trade.t!) - Math.abs(a.trade.t!))[0] : null;
-  const short = (k: PMColKey) => PM_COLUMNS.find((x) => x.k === k)!.short;
+  const short = (k: PMColKey) => PM_COLUMNS.find((x) => x.k === k)!.head;
   const verdict = !c || c.t == null ? "Too few pairs with calls to judge." :
     c.t >= 2 ? `Trading the consensus paid: long the favoured leg ${pct(c.mean)} per ${H} days (t ${f2(c.t)}).${best && Math.abs(best.trade.t!) > c.t ? ` But ${short(best.k)} alone did better (t ${best.trade.t!.toFixed(2)}).` : ""}`
     : c.t <= -2 ? `The consensus was WRONG: long the favoured leg ${pct(c.mean)} per ${H} days (t ${f2(c.t)}) — fading it would have paid.`

@@ -87,7 +87,10 @@ import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
 import { REPORTED_RANKING_TEMPLATE, REPORTED_ACCEL_RANKING_TEMPLATE } from "@/lib/reportedTemplates";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { HintTh } from "@/components/ValidateTable";
+import { filterLabelOf, headerOf, helpOf } from "@/lib/columns/types";
+import { COHORT_COLUMNS, RANK_COL, RANK_GROUP_HELP, RANK_SECTIONS, type RankColCtx } from "@/lib/rankingColumns";
 import "@/lib/hints/ranking"; // registers the page's control hints (Table + Validate)
 
 // ── Ranking Templates ──
@@ -730,42 +733,48 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   // kept but ignored). Revision/attribution data is fetched further down, so their
   // getters read it through a ref refreshed every render (filteredRows depends on both).
   const cfLateDataRef = useRef<{ rev: Map<string, RevisionData>; attr: Record<string, AttributionRow> }>({ rev: new Map(), attr: {} });
+  // Header / filter-label context for lib/rankingColumns.ts (computed here, not from
+  // effectiveAvgDays below, because this memo runs first).
+  const colAvgDays = avgDays === "custom" ? (parseInt(customDays) || 0) : (parseInt(avgDays) || 0);
+  const attrWindowLabel = attrWindow === 0 ? "YTD" : WINDOW_OPTIONS.find((o) => o.days === attrWindow)?.label ?? `${attrWindow}d`;
+  const rcx = useCallback((metric = "", level = ""): RankColCtx => ({ metric, level, avgDays: colAvgDays, revMetric, attrWindow: attrWindowLabel }), [colAvgDays, revMetric, attrWindowLabel]);
   const rankFilterColumns = useMemo((): FilterColumn<CompositeRow>[] => {
     const ms = metrics;
+    const fl = (key: string, m = "", lv = "") => filterLabelOf(RANK_COL[key], rcx(m, lv));
     const cols: FilterColumn<CompositeRow>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "name", type: "text", label: "Name", get: (r) => r.name },
       { key: "subindustry", type: "cat", label: "Subindustry", get: (r) => r.subindustry },
     ];
     for (const m of ms) {
-      if (colVis.value) cols.push({ key: `sub:val::${m}`, type: "num", label: `${m} Value`, get: (r) => r.values[m] });
-      if (colVis.zScore) cols.push({ key: `sub:z::${m}`, type: "num", label: `${m} Z vs all names`, get: (r) => r.zScores[m] });
+      if (colVis.value) cols.push({ key: `sub:val::${m}`, type: "num", label: fl("val", m), get: (r) => r.values[m] });
+      if (colVis.zScore) cols.push({ key: `sub:z::${m}`, type: "num", label: fl("z", m), get: (r) => r.zScores[m] });
       for (const lv of CLASS_LEVELS) {
-        if (colVis.groupPctile[lv.key]) cols.push({ key: `sub:gp:${lv.key}:${m}`, type: "num", label: `${m} %ile in ${lv.fullLabel}`, get: (r) => r.groupPctile[m]?.[lv.key] });
-        if (colVis.groupZScore[lv.key]) cols.push({ key: `sub:gz:${lv.key}:${m}`, type: "num", label: `${m} Z in ${lv.fullLabel}`, get: (r) => r.groupZScore[m]?.[lv.key] });
+        if (colVis.groupPctile[lv.key]) cols.push({ key: `sub:gp:${lv.key}:${m}`, type: "num", label: fl("gp", m, lv.fullLabel), get: (r) => r.groupPctile[m]?.[lv.key] });
+        if (colVis.groupZScore[lv.key]) cols.push({ key: `sub:gz:${lv.key}:${m}`, type: "num", label: fl("gz", m, lv.fullLabel), get: (r) => r.groupZScore[m]?.[lv.key] });
       }
-      if (colVis.histPctile) cols.push({ key: `sub:hp::${m}`, type: "num", label: `${m} %ile vs own history`, get: (r) => r.histPctile[m] });
-      if (colVis.histZScore) cols.push({ key: `sub:hz::${m}`, type: "num", label: `${m} Z vs own history`, get: (r) => r.histZScore[m] });
+      if (colVis.histPctile) cols.push({ key: `sub:hp::${m}`, type: "num", label: fl("hp", m), get: (r) => r.histPctile[m] });
+      if (colVis.histZScore) cols.push({ key: `sub:hz::${m}`, type: "num", label: fl("hz", m), get: (r) => r.histZScore[m] });
     }
-    if (ms.length > 1) cols.push({ key: "compositeZ", type: "num", label: "Composite Z", get: (r) => r.compositeZ });
+    if (ms.length > 1) cols.push({ key: "compositeZ", type: "num", label: fl("compositeZ"), get: (r) => r.compositeZ });
     if (showRevisions) {
       cols.push(
-        { key: "rev30d", type: "num", label: "Est. 30d chg %", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev30d },
-        { key: "rev60d", type: "num", label: "Est. 60d chg %", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev60d },
-        { key: "rev90d", type: "num", label: "Est. 90d chg %", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev90d },
-        { key: "revEst", type: "num", label: "Current estimate", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.currentEstimate },
+        { key: "rev30d", type: "num", label: fl("rev30d"), get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev30d },
+        { key: "rev60d", type: "num", label: fl("rev60d"), get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev60d },
+        { key: "rev90d", type: "num", label: fl("rev90d"), get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev90d },
+        { key: "revEst", type: "num", label: fl("revEst"), get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.currentEstimate },
       );
     }
     if (showAttribution) {
       cols.push(
-        { key: "attrTotal", type: "num", label: "Attr. total return %", get: (r) => cfLateDataRef.current.attr[r.ticker]?.totalPct },
-        { key: "attrMult", type: "num", label: "Attr. from multiple %", get: (r) => cfLateDataRef.current.attr[r.ticker]?.multiplePct },
-        { key: "attrEst", type: "num", label: "Attr. from estimate %", get: (r) => cfLateDataRef.current.attr[r.ticker]?.estimatePct },
-        { key: "attrShare", type: "num", label: "Attr. multiple share %", get: (r) => { const s = cfLateDataRef.current.attr[r.ticker]?.multipleShare; return s == null ? null : s * 100; } }, // shown as %
+        { key: "attrTotal", type: "num", label: fl("attrTotal"), get: (r) => cfLateDataRef.current.attr[r.ticker]?.totalPct },
+        { key: "attrMult", type: "num", label: fl("attrMult"), get: (r) => cfLateDataRef.current.attr[r.ticker]?.multiplePct },
+        { key: "attrEst", type: "num", label: fl("attrEst"), get: (r) => cfLateDataRef.current.attr[r.ticker]?.estimatePct },
+        { key: "attrShare", type: "num", label: fl("attrShare"), get: (r) => { const s = cfLateDataRef.current.attr[r.ticker]?.multipleShare; return s == null ? null : s * 100; } }, // shown as %
       );
     }
     return cols;
-  }, [metrics, colVis, showRevisions, showAttribution]);
+  }, [metrics, colVis, showRevisions, showAttribution, rcx]);
   const cf = useColumnFilters(rankFilterColumns, { persistKey: "ranking", metricOf: rankFilterMetricOf });
 
   const serializeRanking = useCallback(() => ({
@@ -1720,8 +1729,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             <DropdownMenuLabel className="text-[10px]">Per-Metric Columns</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {[
-              { path: "value", label: "Value" },
-              { path: "zScore", label: "Cross-Sectional Z-Score" },
+              { path: "value", label: "Now (value, or N-day avg)" },
+              { path: "zScore", label: "Z vs all names" },
             ].map(({ path, label }) => (
               <DropdownMenuItem key={path} className="text-[11px] cursor-pointer gap-2" onClick={(e) => { e.preventDefault(); toggleColVis(path); }}>
                 <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${(colVis as any)[path] ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
@@ -1753,8 +1762,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-[10px]">Historical (Own History)</DropdownMenuLabel>
             {[
-              { path: "histPctile", label: "History Percentile" },
-              { path: "histZScore", label: "History Z-Score" },
+              { path: "histPctile", label: "%ile vs own history" },
+              { path: "histZScore", label: "Z vs own history" },
             ].map(({ path, label }) => (
               <DropdownMenuItem key={path} className="text-[11px] cursor-pointer gap-2" onClick={(e) => { e.preventDefault(); toggleColVis(path); }}>
                 <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${(colVis as any)[path] ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
@@ -1765,7 +1774,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             ))}
             <DropdownMenuSeparator />
             {[
-              { path: "sparkline", label: "Sparkline" },
+              { path: "sparkline", label: "History (sparkline)" },
             ].map(({ path, label }) => (
               <DropdownMenuItem key={path} className="text-[11px] cursor-pointer gap-2" onClick={(e) => { e.preventDefault(); toggleColVis(path); }}>
                 <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${(colVis as any)[path] ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
@@ -1894,8 +1903,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         ) : (
           <table className="w-full text-[11px]" data-testid="rank-table">
             <thead className="sticky top-0 bg-card z-10">
+              {(showRevisions || showAttribution) && (
+                <tr className="border-b border-border/30 text-[9px] uppercase tracking-wider text-muted-foreground/70" data-testid="rank-section-row">
+                  <th colSpan={4} />
+                  <th colSpan={activeMetrics.length * countVisibleCols(colVis) + (activeMetrics.length > 1 ? 1 : 0)} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.metric}</th>
+                  {showRevisions && <th colSpan={5} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.revisions}</th>}
+                  {showAttribution && <th colSpan={5} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.split}</th>}
+                </tr>
+              )}
               <tr className="border-b border-border">
-                <th className="text-left px-2 py-1.5 w-8 text-muted-foreground font-medium" data-testid="rank-col-rank" title={hintTitle("rank-col-rank")}>#</th>
+                <th className="text-left px-2 py-1.5 w-8 text-muted-foreground font-medium" data-testid="rank-col-rank"><Hinted id="rank-col-rank" span><span>{headerOf(RANK_COL.rank, rcx())}</span></Hinted></th>
                 <th className="text-left px-2 py-1.5 w-14 text-muted-foreground font-medium"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} /></span></th>
                 <th className="text-left px-2 py-1.5 text-muted-foreground font-medium max-w-[140px]"><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} /></span></th>
                 <th className="text-left px-2 py-1.5 w-32 text-muted-foreground font-medium"><span className="inline-flex items-center gap-1">Subindustry<ColumnFilterButton cf={cf} columnKey="subindustry" rows={baseRows} /></span></th>
@@ -1918,102 +1935,102 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       onClick={() => handleSort("compositeZ")}
                       data-testid="rank-sort-composite"
                     >
-                      Composite Z
+                      {headerOf(RANK_COL.compositeZ, rcx())}
                       <ArrowUpDown className="w-2.5 h-2.5" />
                     </button></Hinted>
                     <ColumnFilterButton cf={cf} columnKey="compositeZ" rows={baseRows} className="ml-0.5" />
                   </th>
                 )}
                 {showRevisions && (
-                  <th colSpan={5} className="text-center px-1 py-1 border-l border-border/30">
-                    <span className="text-muted-foreground font-medium text-[10px]">
-                      Est. Rev ({revMetric})
-                    </span>
+                  <th colSpan={5} className="text-center px-1 py-1 border-l border-border/30" data-testid="rank-col-rev-group">
+                    <Hinted id="rank-col-rev-group" hint={RANK_GROUP_HELP.revisions(rcx())} span><span className="text-muted-foreground font-medium text-[10px]">
+                      {revMetric} estimate
+                    </span></Hinted>
                   </th>
                 )}
                 {showAttribution && (
-                  <th colSpan={5} className="text-center px-1 py-1 border-l border-border/30">
-                    <span className="text-muted-foreground font-medium text-[10px]">
-                      Attribution ({attrWindow === 0 ? "YTD" : WINDOW_OPTIONS.find((o) => o.days === attrWindow)?.label ?? `${attrWindow}d`}, {attrBasis === "auto" ? "Auto" : attrBasis} {attrPeriod})
-                    </span>
+                  <th colSpan={5} className="text-center px-1 py-1 border-l border-border/30" data-testid="rank-col-attr-group">
+                    <Hinted id="rank-col-attr-group" hint={RANK_GROUP_HELP.split(rcx())} span><span className="text-muted-foreground font-medium text-[10px]">
+                      {attrWindowLabel} · {attrBasis === "auto" ? "Auto" : attrBasis} {attrPeriod} basis
+                    </span></Hinted>
                   </th>
                 )}
               </tr>
               {/* Dynamic sub-headers based on colVis */}
-              <tr className="border-b border-border/30 text-[9px] text-muted-foreground/60 whitespace-nowrap">
+              <tr className="border-b border-border/30 text-[9px] text-muted-foreground/60 [&>th]:align-bottom">
                 <th /><th /><th /><th />
                 {activeMetrics.map((m) => (
                   <React.Fragment key={m + "-sub"}>
                     {colVis.value && (
                       <th className="px-1 py-0.5 text-right border-l border-border/20">
-                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-val"><button className="hover:text-foreground" onClick={() => handleSort(`sub:val::${m}`)} data-testid={`rank-sort-val-${m}`}>Value <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:val::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-val" hint={helpOf(RANK_COL.val, rcx(m))}><button className="hover:text-foreground" onClick={() => handleSort(`sub:val::${m}`)} data-testid={`rank-sort-val-${m}`}>{headerOf(RANK_COL.val, rcx(m))} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:val::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {colVis.zScore && (
                       <th className="px-1 py-0.5 text-right">
-                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-z"><button className="hover:text-foreground" onClick={() => handleSort(`sub:z::${m}`)} data-testid={`rank-sort-z-${m}`}>Z vs all names <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:z::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-z"><button className="hover:text-foreground" onClick={() => handleSort(`sub:z::${m}`)} data-testid={`rank-sort-z-${m}`}>{headerOf(RANK_COL.z, rcx(m))} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:z::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
                       <React.Fragment key={lv.key}>
                         {colVis.groupPctile[lv.key] && (
                           <th className="px-1 py-0.5 text-right">
-                            <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-gp"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gp:${lv.key}:${m}`)} data-testid={`rank-sort-gp-${lv.key}-${m}`}>%ile in {lv.fullLabel} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:gp:${lv.key}:${m}`} rows={baseRows} /></span>
+                            <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-gp"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gp:${lv.key}:${m}`)} data-testid={`rank-sort-gp-${lv.key}-${m}`}>{headerOf(RANK_COL.gp, rcx(m, lv.fullLabel))} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:gp:${lv.key}:${m}`} rows={baseRows} /></span>
                           </th>
                         )}
                         {colVis.groupZScore[lv.key] && (
                           <th className="px-1 py-0.5 text-right">
-                            <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-gz"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gz:${lv.key}:${m}`)} data-testid={`rank-sort-gz-${lv.key}-${m}`}>Z in {lv.fullLabel} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:gz:${lv.key}:${m}`} rows={baseRows} /></span>
+                            <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-gz"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gz:${lv.key}:${m}`)} data-testid={`rank-sort-gz-${lv.key}-${m}`}>{headerOf(RANK_COL.gz, rcx(m, lv.fullLabel))} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:gz:${lv.key}:${m}`} rows={baseRows} /></span>
                           </th>
                         )}
                       </React.Fragment>
                     ))}
                     {colVis.histPctile && (
                       <th className="px-1 py-0.5 text-right">
-                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-hp"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hp::${m}`)} data-testid={`rank-sort-hp-${m}`}>%ile vs own history <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:hp::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-hp"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hp::${m}`)} data-testid={`rank-sort-hp-${m}`}>{headerOf(RANK_COL.hp, rcx(m))} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:hp::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {colVis.histZScore && (
                       <th className="px-1 py-0.5 text-right">
-                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-hz"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hz::${m}`)} data-testid={`rank-sort-hz-${m}`}>Z vs own history <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:hz::${m}`} rows={baseRows} /></span>
+                        <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-hz"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hz::${m}`)} data-testid={`rank-sort-hz-${m}`}>{headerOf(RANK_COL.hz, rcx(m))} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey={`sub:hz::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
-                    {colVis.sparkline && <th className="px-1 py-0.5 text-center" data-testid="rank-col-trail" title={hintTitle("rank-col-trail")}>Trend</th>}
+                    {colVis.sparkline && <th className="px-1 py-0.5 text-center" data-testid="rank-col-trail"><Hinted id="rank-col-trail" span><span>{headerOf(RANK_COL.trail, rcx(m))}</span></Hinted></th>}
                   </React.Fragment>
                 ))}
                 {activeMetrics.length > 1 && <th />}
                 {showRevisions && (
                   <React.Fragment>
                     <th className="px-1 py-0.5 text-right border-l border-border/20">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev30d"><button className="hover:text-foreground" onClick={() => handleSort("rev30d")} data-testid="rank-sort-rev30d">30d chg <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev30d" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev30d" hint={helpOf(RANK_COL.rev30d, rcx())}><button className="hover:text-foreground" onClick={() => handleSort("rev30d")} data-testid="rank-sort-rev30d">{headerOf(RANK_COL.rev30d, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev30d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev60d"><button className="hover:text-foreground" onClick={() => handleSort("rev60d")} data-testid="rank-sort-rev60d">60d chg <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev60d" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev60d" hint={helpOf(RANK_COL.rev60d, rcx())}><button className="hover:text-foreground" onClick={() => handleSort("rev60d")} data-testid="rank-sort-rev60d">{headerOf(RANK_COL.rev60d, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev60d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev90d"><button className="hover:text-foreground" onClick={() => handleSort("rev90d")} data-testid="rank-sort-rev90d">90d chg <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev90d" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev90d" hint={helpOf(RANK_COL.rev90d, rcx())}><button className="hover:text-foreground" onClick={() => handleSort("rev90d")} data-testid="rank-sort-rev90d">{headerOf(RANK_COL.rev90d, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="rev90d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev-est"><button className="hover:text-foreground" onClick={() => handleSort("revEst")} data-testid="rank-sort-rev-est">Current est. <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="revEst" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-rev-est" hint={helpOf(RANK_COL.revEst, rcx())}><button className="hover:text-foreground" onClick={() => handleSort("revEst")} data-testid="rank-sort-rev-est">{headerOf(RANK_COL.revEst, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="revEst" rows={baseRows} /></span>
                     </th>
-                    <th className="px-1 py-0.5 text-center" title={hintTitle("rank-col-trail")}>Trend</th>
+                    <th className="px-1 py-0.5 text-center" data-testid="rank-col-rev-trail"><Hinted id="rank-col-rev-trail" hint={helpOf(RANK_COL.revTrail, rcx())} span><span>{headerOf(RANK_COL.revTrail, rcx())}</span></Hinted></th>
                   </React.Fragment>
                 )}
                 {showAttribution && (
                   <React.Fragment>
                     <th className="px-1 py-0.5 text-right border-l border-border/20">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-total"><button className="hover:text-foreground" onClick={() => handleSort("attrTotal")} data-testid="rank-sort-attr-total">Total return <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrTotal" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-total" hint={helpOf(RANK_COL.attrTotal, rcx())}><button className="hover:text-foreground" onClick={() => handleSort("attrTotal")} data-testid="rank-sort-attr-total">{headerOf(RANK_COL.attrTotal, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrTotal" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-mult"><button className="hover:text-foreground" onClick={() => handleSort("attrMult")} data-testid="rank-sort-attr-mult">From multiple <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrMult" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-mult"><button className="hover:text-foreground" onClick={() => handleSort("attrMult")} data-testid="rank-sort-attr-mult">{headerOf(RANK_COL.attrMult, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrMult" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-est"><button className="hover:text-foreground" onClick={() => handleSort("attrEst")} data-testid="rank-sort-attr-est">From estimate <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrEst" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-est"><button className="hover:text-foreground" onClick={() => handleSort("attrEst")} data-testid="rank-sort-attr-est">{headerOf(RANK_COL.attrEst, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrEst" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-share"><button className="hover:text-foreground" onClick={() => handleSort("attrShare")} data-testid="rank-sort-attr-share">Multiple share <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrShare" rows={baseRows} /></span>
+                      <span className="inline-flex items-center gap-0.5"><Hinted id="rank-sort-attr-share"><button className="hover:text-foreground" onClick={() => handleSort("attrShare")} data-testid="rank-sort-attr-share">{headerOf(RANK_COL.attrShare, rcx())} <ArrowUpDown className="w-2 h-2 inline" /></button></Hinted><ColumnFilterButton cf={cf} columnKey="attrShare" rows={baseRows} /></span>
                     </th>
-                    <th className="px-1 py-0.5 text-center">Multiple / estimate split</th>
+                    <th className="px-1 py-0.5 text-center" data-testid="rank-col-attr-split"><Hinted id="rank-col-attr-split" span><span>{headerOf(RANK_COL.attrSplit, rcx())}</span></Hinted></th>
                   </React.Fragment>
                 )}
               </tr>
@@ -2211,7 +2228,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       <Dialog open={showBacktest} onOpenChange={setShowBacktest}>
         <DialogContent className="max-w-3xl">
           <DialogHeader>
-            <DialogTitle>Cohort Backtest — Top {backtestTopN}</DialogTitle>
+            <DialogTitle>Cohort Backtest — Top {backtestResult?.cohortRequested ?? backtestTopN}</DialogTitle>
             <DialogDescription className="text-[11px]">
               Forward log returns (3M/6M/12M) of the current top-{backtestTopN} cohort vs the full universe at the most recent date with enough forward data. Positive edge = this screen historically beat the broad universe.
             </DialogDescription>
@@ -2232,15 +2249,15 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
               <table className="w-full text-[11px]">
                 <thead>
                   <tr className="border-b border-border">
-                    <th className="text-left py-1.5 px-2 font-medium text-muted-foreground">Horizon</th>
-                    <th className="text-right py-1.5 px-2 font-medium text-muted-foreground">Cohort N</th>
-                    <th className="text-right py-1.5 px-2 font-medium text-muted-foreground">Cohort Mean</th>
-                    <th className="text-right py-1.5 px-2 font-medium text-muted-foreground">Cohort Median</th>
-                    <th className="text-right py-1.5 px-2 font-medium text-muted-foreground">Cohort Win%</th>
-                    <th className="text-right py-1.5 px-2 font-medium text-muted-foreground">Univ Mean</th>
-                    <th className="text-right py-1.5 px-2 font-medium text-muted-foreground">Univ Win%</th>
-                    <th className="text-right py-1.5 px-2 font-semibold">Mean Edge</th>
-                    <th className="text-right py-1.5 px-2 font-semibold">Win% Edge</th>
+                    {COHORT_COLUMNS.map((d, i) => {
+                      // N the shown result was run with (the input may have changed since).
+                      const ctx = { topN: backtestResult.cohortRequested ?? backtestTopN };
+                      const edge = d.key === "meanEdge" || d.key === "winEdge";
+                      return (
+                        <HintTh key={d.key} col={d.key} label={headerOf(d, ctx)} hint={helpOf(d, ctx)} align={i === 0 ? "left" : "right"}
+                          hintId={`rank-bt-col-${d.key}`} className={`py-1.5 px-2 ${edge ? "font-semibold" : "font-medium text-muted-foreground"}`} />
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
@@ -2267,7 +2284,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                 </tbody>
               </table>
               <div className="text-[10px] text-muted-foreground pt-2">
-                Returns are log returns. Win% = share of names with positive log return at horizon. Win% Edge in percentage points (pp). This is a single-period point estimate; cohort changes day-to-day. For a rolling out-of-sample backtest of the composite, use the Validate tab.
+                Returns are log returns. % up = share of names with a positive log return at the horizon. Top {backtestTopN} − all (% up) is in percentage points (pp). This is a single-period point estimate; cohort changes day-to-day. For a rolling out-of-sample backtest of the composite, use the Validate tab.
               </div>
             </div>
           )}

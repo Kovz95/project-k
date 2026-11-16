@@ -18,9 +18,9 @@ const CATALOG_N = UNIVERSAL_SIGNAL_CATALOG.length;
 const DEFAULT_N = defaultEnabledSignalIds().length;
 const D = BAR_MODE_DEFAULTS.daily, W = BAR_MODE_DEFAULTS.weekly, M = BAR_MODE_DEFAULTS.monthly;
 
-const HIT_DEF = "Hit% = share of accepted signals whose favourable close-to-close move reached Target% at some bar inside the horizon (long: up, short: down).";
-const WIN_DEF = "Win% = share of accepted signals whose end-of-horizon return had the right sign, whatever its size.";
-const QUALIFY = "Singles qualify on Hit%, pairs on Win% (ratios are low-vol, so a fixed excursion target either saturates or filters everything).";
+const HIT_DEF = "Hit target % = share of accepted signals whose favourable close-to-close move reached Target% at some bar inside the horizon (long: up, short: down).";
+const WIN_DEF = "Right sign % = share of accepted signals whose end-of-horizon return had the right sign, whatever its size.";
+const QUALIFY = "Singles qualify on Hit target %, pairs on Right sign % (ratios are low-vol, so a fixed excursion target either saturates or filters everything).";
 const CROSS_VS_EVENT =
   "Zone signals (z-score / RSI / stochastic / valuation extremes, new high-low, drawdown, channel) fire ONCE when the series enters the zone — previous bar outside, this bar inside — and not again while it stays there. Event signals (gap, capitulation day, down-streak, volume spike, trendline / S-R / pattern / MACD-level breaks, TD 9 and 13 completions, fundamental prints) fire on every bar the event completes.";
 const COOLDOWN_NOTE = `Before scoring, a signal within ${D.cooldown} bars (daily; ${W.cooldown} weekly, ${M.cooldown} monthly) of the previous accepted one is dropped, so one episode is one trade.`;
@@ -76,7 +76,7 @@ export const UHS_HINTS: HintCatalog = {
   "uhs-mode-both": { does: "Sweep the tickers AND the A÷B ratio pairs formed from them in one run; the table mixes both subject kinds." },
   "uhs-mode-pair": {
     does: "Sweep only A÷B price ratios; a long is long A / short B.",
-    read: "Pairs qualify on Win% rather than Hit%, and the +5 % default target is hard for a ratio — lower Target% when screening pairs.",
+    read: "Pairs qualify on Right sign % rather than Hit target %, and the +5 % default target is hard for a ratio — lower Target% when screening pairs.",
   },
   "uhs-family-technical": {
     does: `Include the ${countBy("technical")} technical signals (oscillator and transform extremes, MA / MACD crosses, Donchian, Supertrend, breaks, TD Sequential).`,
@@ -104,19 +104,19 @@ export const UHS_HINTS: HintCatalog = {
     note: `Switching swaps the bar-denominated knobs (cooldown, Lookback, Freq/yr, Val freq, Min occ) to the new mode's defaults when they still sit at the old mode's defaults — daily ${D.cooldown}/${D.firingLookbackBars}/${D.freqFloorPerYear}/${D.valuationFreqFloorPerYear}/${D.minOccurrences}, weekly ${W.cooldown}/${W.firingLookbackBars}/${W.freqFloorPerYear}/${W.valuationFreqFloorPerYear}/${W.minOccurrences}, monthly ${M.cooldown}/${M.firingLookbackBars}/${M.freqFloorPerYear}/${M.valuationFreqFloorPerYear}/${M.minOccurrences}. A value you changed yourself is kept.`,
   },
   "uhs-horizon": {
-    does: "Forward window the qualification reads and the Hit% / Win% / Avg / Med columns show: 1W, 2W, 1M, 3M, 6M or 1Y ahead of each signal.",
+    does: "Forward window the qualification reads and the Hit target / Right sign / Avg return / Median return columns show: 1W, 2W, 1M, 3M, 6M or 1Y ahead of each signal.",
     read: "Every horizon is still computed — expand a row for the full table. Default 3M; 1M proved too sparse to qualify much.",
     note: "Monthly bars have no 1W / 2W; the sweep falls back to the shortest horizon available.",
   },
   "uhs-hit-threshold": {
-    does: `Qualification bar: a setup is kept only when its Hit% (singles) or Win% (pairs) at the horizon is strictly above this.`,
+    does: `Qualification bar: a setup is kept only when its Hit target % (singles) or Right sign % (pairs) at the horizon is strictly above this.`,
     read: HIT_DEF + " " + WIN_DEF + " " + QUALIFY,
     note: `Default ${Math.round(DEFAULT_SWEEP_SETTINGS.hitRateThreshold * 100)} %. Raising it to 70 %+ with Min occ 8 leaves few survivors on a 2-year history.`,
   },
   "uhs-target-pct": {
     does: "Favourable move, in percent, that turns a signal into a hit: the trade must see at least this much close-to-close in its direction before the horizon ends.",
-    read: `Default ${DEFAULT_SWEEP_SETTINGS.targetPct} %. Only affects Hit% (and so single-name qualification); Win% and the return columns ignore it.`,
-    note: "Pairs rarely move 5 %: lower it to 1–2 % when screening ratios, or read Win% instead.",
+    read: `Default ${DEFAULT_SWEEP_SETTINGS.targetPct} %. Only affects Hit target % (and so single-name qualification); Right sign % and the return columns ignore it.`,
+    note: "Pairs rarely move 5 %: lower it to 1–2 % when screening ratios, or read Right sign % instead.",
   },
   "uhs-min-occ": {
     does: "Minimum number of signals a setup needs — both raw detections and signals that survived the cooldown with a full horizon of data.",
@@ -125,7 +125,7 @@ export const UHS_HINTS: HintCatalog = {
   "uhs-freq-floor": {
     does: "Minimum firing frequency: accepted signals per year of history must be at least this for technical, event and pair signals.",
     read: `Default ${D.freqFloorPerYear} / yr daily, ${W.freqFloorPerYear} weekly, ${M.freqFloorPerYear} monthly. Years = span of the price series (min 0.25).`,
-    note: "Keeps out setups that look great on three lucky firings; the Occ and Freq/yr columns show what passed.",
+    note: "Keeps out setups that look great on three lucky firings; the Signals tested and Signals / yr columns show what passed.",
   },
   "uhs-val-freq": {
     does: "Separate, lower firing floor for valuation signals — a multiple only crosses ±2σ a couple of times a year.",
@@ -133,11 +133,11 @@ export const UHS_HINTS: HintCatalog = {
   },
   "uhs-lookback": {
     does: "A setup is 'firing now' when its most recent raw signal is fewer than this many bars old (5 = one of the last five bars).",
-    read: `Default ${D.firingLookbackBars} bars daily, ${W.firingLookbackBars} weekly / monthly. Drives the Firing column, the 'Firing now' view and what a nightly alert reports.`,
+    read: `Default ${D.firingLookbackBars} bars daily, ${W.firingLookbackBars} weekly / monthly. Drives the Live now column, the 'Firing now' view and what a nightly alert reports.`,
     note: "Uses the raw detector date, before cooldown — 'is the condition on today' does not care that a backtest entry was suppressed.",
   },
   "uhs-asof": {
-    does: "Replay the screen as of a past date: every subject's series is cut after it before detection, so hit rates, Last fired, Firing and the Charts hand-off are what they were that day.",
+    does: "Replay the screen as of a past date: every subject's series is cut after it before detection, so hit rates, Last fired, Live now and the Charts hand-off are what they were that day.",
     read: "Empty = today. Trendlines v2 on Charts replays the same day when a row is opened from an as-of run.",
     note: "Nightly alerts refuse an as-of library — clear it first.",
   },
@@ -182,12 +182,12 @@ export const UHS_HINTS: HintCatalog = {
   },
   "uhs-screen-delete": { does: "Delete this saved screen on every computer." },
   "uhs-run": {
-    does: "Build the library: for every subject (ticker and / or pair) and every enabled signal × preset × direction, detect signals, score them at the horizon, and keep the setups that pass Min occ, the Hit% / Win% bar and the frequency floor.",
+    does: "Build the library: for every subject (ticker and / or pair) and every enabled signal × preset × direction, detect signals, score them at the horizon, and keep the setups that pass Min occ, the Hit target / Right sign bar and the frequency floor.",
     read: "Rows stream in as subjects finish (detection runs on a worker pool). The finished library is cached per scope + settings and restored next time you open the page with that scope.",
     note: "While running the button reads Cancel: it stops after the subjects in flight and keeps the partial rows on screen without caching them.",
   },
   "uhs-refresh-firing": {
-    does: "Re-detect only the latest firing state (Last fired, Firing, bars ago) for the rows already in the library, without recomputing hit rates.",
+    does: "Re-detect only the latest firing state (Last fired, Live now, bars ago) for the rows already in the library, without recomputing hit rates.",
     read: "Cheap: one new bar cannot change a hit rate built on years of history. The refreshed time appears next to 'Library built'.",
   },
 
@@ -199,7 +199,7 @@ export const UHS_HINTS: HintCatalog = {
 
   // ── Results table ─────────────────────────────────────────────────────────
   "uhs-col-subject": {
-    does: "The ticker, or the A÷B ratio, the setup was detected on. Click a row for every horizon's Hit%, Avg and t-stat; chips flag seasonal window, valuation, crowding and earnings timing.",
+    does: "The ticker, or the A÷B ratio, the setup was detected on. Click a row for every horizon's Hit target %, Avg return % and t‑stat; chips flag seasonal window, valuation, crowding and earnings timing.",
   },
   "uhs-col-family": { does: "Signal family: Technical, Events, Valuation, Fundamentals or Pairs." },
   "uhs-col-signal": { does: "The catalog signal and the parameter preset that qualified; one row per subject × signal × preset × direction." },
@@ -211,9 +211,9 @@ export const UHS_HINTS: HintCatalog = {
   },
   "uhs-col-win": {
     does: WIN_DEF,
-    read: "Pairs qualify on this column. A high Win% with a low Hit% means small but consistent moves; the reverse means a few large swings.",
+    read: "Pairs qualify on this column. A high Right sign % with a low Hit target % means small but consistent moves; the reverse means a few large swings.",
   },
-  "uhs-col-avg": { does: "Mean end-of-horizon return across the accepted signals, in percent, raw sign — a working short shows a negative Avg." },
+  "uhs-col-avg": { does: "Mean end-of-horizon return across the accepted signals, in percent, raw sign — a working short shows a negative average." },
   "uhs-col-med": { does: "Median end-of-horizon return across the accepted signals, in percent (raw sign)." },
   "uhs-col-occ": { does: "Signals that survived the cooldown and had a full horizon of data; the sample the statistics are built on." },
   "uhs-col-freq": {
@@ -238,11 +238,11 @@ export const UHS_EXPLAINERS: ExplainerCatalog = {
     title: "Singles, Pairs, Both",
     intro: "What a 'subject' is. Every subject is detected and scored the same way; only the series and the qualifying statistic differ.",
     rows: [
-      { label: "Singles", does: "Each ticker's own price series (plus workbook valuation series for the valuation / fundamental families). Qualifies on Hit%: favourable excursion ≥ Target% inside the horizon.", reads: "Did the stock offer the target move?" },
-      { label: "Pairs", does: "The A÷B close ratio for every pair from the cohort or the cointegration screen; long = long A / short B. Only the Pairs family runs. Qualifies on Win%: sign of the horizon return.", reads: "Did the spread go the right way?" },
+      { label: "Singles", does: "Each ticker's own price series (plus workbook valuation series for the valuation / fundamental families). Qualifies on Hit target %: favourable excursion ≥ Target% inside the horizon.", reads: "Did the stock offer the target move?" },
+      { label: "Pairs", does: "The A÷B close ratio for every pair from the cohort or the cointegration screen; long = long A / short B. Only the Pairs family runs. Qualifies on Right sign %: sign of the horizon return.", reads: "Did the spread go the right way?" },
       { label: "Both", does: "Singles and pairs in one run; one library, one table, both statistics shown.", reads: "One sweep for the whole book." },
     ],
-    finding: "Ratios are low-vol, so a +5 % excursion target saturates or empties Hit% for pairs — that is why pairs qualify on Win%. Lower Target% to 1–2 % if you want a meaningful pair Hit%.",
+    finding: "Ratios are low-vol, so a +5 % excursion target saturates or empties Hit target % for pairs — that is why pairs qualify on Right sign %. Lower Target% to 1–2 % if you want a meaningful pair Hit target %.",
   },
   "uhs-bar-mode": {
     title: "Daily, weekly or monthly bars",
@@ -256,12 +256,12 @@ export const UHS_EXPLAINERS: ExplainerCatalog = {
   },
   "uhs-signals-toggle": {
     title: "How signals fire and how they are scored",
-    intro: "Every signal is a pure detector returning bar indices; all of them feed one backtest kernel, so Hit% means the same thing in every family.",
+    intro: "Every signal is a pure detector returning bar indices; all of them feed one backtest kernel, so Hit target % means the same thing in every family.",
     rows: [
       { label: "Zone crossing", does: "Fires on the bar the series ENTERS the zone (previous bar outside, this bar inside): z-score / RSI / stochastic / Williams / DeMarker / REI extremes, valuation and ratio extremes, % from 200-MA, new high-low, drawdown, regression channel, HARSI weekly × daily decile cell (each preset trades one side only). Never fires while the series stays inside, and a series that starts inside must leave and re-enter.", reads: "One signal per episode by construction." },
       { label: "Line crossing", does: "Fires on the bar one line crosses another: MA crossover, MACD vs signal, Supertrend flip, Donchian break, momentum zero-cross.", reads: "One signal per cross." },
       { label: "Event", does: "Fires on every bar the event completes: gap ≥ X %, capitulation day, Nth down close, volume spike, trendline / S-R / pattern / MACD-level break (walk-forward, no lookahead), TD setup 9 and countdown 13, reported fundamental prints and guidance.", reads: "Can fire on consecutive bars; the cooldown merges them." },
-      { label: "Scoring", does: `Entry at the signal bar's close. Signals within the cooldown (${D.cooldown} daily bars) of the previous accepted one are dropped. Hit% = favourable close-to-close excursion ≥ Target% inside the horizon; Win% = sign of the horizon-end return; Avg / Med = horizon-end returns; t-stat = mean ÷ standard error.`, reads: "Hit% asks 'was the target available'; Win% asks 'did it end right'." },
+      { label: "Scoring", does: `Entry at the signal bar's close. Signals within the cooldown (${D.cooldown} daily bars) of the previous accepted one are dropped. Hit target % = favourable close-to-close excursion ≥ Target% inside the horizon; Right sign % = sign of the horizon-end return; Avg / Median return = horizon-end returns; t-stat = mean ÷ standard error.`, reads: "Hit target % asks 'was the target available'; Right sign % asks 'did it end right'." },
     ],
     finding: "Signals marked (slow) re-detect their lines every 20 bars on the trailing two years so history has no lookahead; they are off by default because a subject can take seconds.",
     more: "lib/universalSignalCatalog.ts · lib/universalSweep.ts evaluateBundle",
@@ -272,7 +272,7 @@ export const UHS_EXPLAINERS: ExplainerCatalog = {
       { label: "Cohort", does: "All combinations of names sharing the pair-cohort classification level (first 12 names per cohort → 66 pairs; 'all' = first 30 names → 435 pairs), then the 400-pair cap. A basket is its own cohort. Known before Run and part of the cache key.", reads: "Peer pairs: same business, relative value." },
       { label: "Cointegrated", does: "The server pairs screen (/api/pairs-screen) over the universe: Engle–Granger pairs with ADF p < 0.05, ranked by p-value, first 400. Resolved when Run is pressed, so the count shows afterwards and the list is not in the cache key.", reads: "Statistical pairs: mean-reverting spread, any sector." },
     ],
-    finding: "The source only decides WHICH ratios are swept; the pair signals' Win% on each ratio is the actual test. Cointegration is a candidate filter, not a verdict.",
+    finding: "The source only decides WHICH ratios are swept; the pair signals' Right sign % on each ratio is the actual test. Cointegration is a candidate filter, not a verdict.",
   },
 };
 

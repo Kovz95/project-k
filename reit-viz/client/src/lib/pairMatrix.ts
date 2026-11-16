@@ -7,12 +7,13 @@
 import { percentiles } from "@/lib/rankMatrix";
 
 export type PMColKey = "book" | "disloc" | "seasonal" | "earnings";
-export interface PMColDef { k: PMColKey; label: string; short: string; reads: string; page: string }
+/** `head` = plain-English column header (display only, docs/plain-english-headers-plan.md §A4). */
+export interface PMColDef { k: PMColKey; label: string; short: string; head: string; reads: string; page: string }
 export const PM_COLUMNS: PMColDef[] = [
-  { k: "book", label: "Pair Book", short: "Book", reads: "your latest saved Pair Book (Pair Rank run): top-50 pairs by Direct, long > short", page: "/pair-rank" },
-  { k: "disloc", label: "Disloc reversion", short: "Disloc", reads: "stretched pairs (|z| ≥ 2): fade the stretch, strength = expected past fade return", page: "/correlation" },
-  { k: "seasonal", label: "Seasonal pairs", short: "Seasonal", reads: "A ÷ B seasonal score for the month ahead (calendar only)", page: "/seasonality" },
-  { k: "earnings", label: "Relative earnings", short: "Earnings", reads: "both legs printed this season: long the better reactor, strength = reaction gap", page: "/earnings-reaction" },
+  { k: "book", label: "Pair Book", short: "Book", head: "Pair Book", reads: "your latest saved Pair Book (Pair Rank run): top-50 pairs by Direct, long > short", page: "/pair-rank" },
+  { k: "disloc", label: "Disloc reversion", short: "Disloc", head: "Dislocation fade", reads: "stretched pairs (|z| ≥ 2): fade the stretch, strength = expected past fade return", page: "/correlation" },
+  { k: "seasonal", label: "Seasonal pairs", short: "Seasonal", head: "Seasonal pair", reads: "A ÷ B seasonal score for the month ahead (calendar only)", page: "/seasonality" },
+  { k: "earnings", label: "Relative earnings", short: "Earnings", head: "Relative earnings", reads: "both legs printed this season: long the better reactor, strength = reaction gap", page: "/earnings-reaction" },
 ];
 
 export const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);

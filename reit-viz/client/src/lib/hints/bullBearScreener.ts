@@ -30,13 +30,13 @@ export const BULL_BEAR_SCREENER_HINTS: HintCatalog = {
     does: "Show each anchor's bear–bull range as its own column (✗ = computed but not in the blend).",
   },
   "bbs-run": {
-    does: "Load P/FFO for the scope plus its peers, then compute every name's bear / mid / bull, Skew and implied prices.",
+    does: "Load P/FFO for the scope plus its peers, then compute every name's bear / mid / bull, Up ÷ down and implied prices.",
     read: "Loads are cached for the session: changing band, horizon, lookback or the 10Y move and running again only recomputes. Changing the multiple (FY1 / FY2 / LTM) reloads.",
   },
   "bbs-cancel": { does: "Stop the run; rows from the last finished run stay." },
   "bbs-validate-run": {
-    does: "Walk forward through history: on each month-end, recompute every name's bear / bull from data available that day, then check (1) whether the realised re-rate landed inside the band and (2) whether high-Skew names went on to outperform.",
-    read: "Calibration: inside should be ~60% for a 20/80 band. Rank test: IC and top-minus-bottom-quintile returns with Newey-West t; |t| >= 2 is the bar. Plain cheapness runs as a control. Takes a minute or two on a full universe.",
+    does: "Walk forward through history: on each month-end, recompute every name's bear / bull from data available that day, then check (1) whether the realised re-rate landed inside the band and (2) whether names with a high Up ÷ down went on to outperform.",
+    read: "Calibration: inside should be ~60% for a 20/80 band. Rank test: rank corr. (IC) and top − bottom fifth returns with Newey-West t; |t| >= 2 is the bar. Plain cheapness runs as a control. Takes a minute or two on a full universe.",
   },
   "bbs-validate-cancel": { does: "Stop the validation run." },
   "bbs-validate-toggle": { does: "Show or hide the validation tables." },

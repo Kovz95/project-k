@@ -74,7 +74,8 @@ import { Play, Loader2, Flame, LineChart, ExternalLink, ChevronDown, ChevronRigh
 import { useAlertApply } from "@/lib/alerts";
 import { UNIVERSAL_SIGNALS_HANDOFF, type UniversalSignalsHandoff } from "@/lib/universalHandoff";
 import { UHS_HINTS } from "@/lib/hints/universalScreener";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { uhsHead, UHS_EXPANDED_ROWS } from "@/lib/universalScreenerColumns";
+import { Hinted, HintExplainer } from "@/components/Hinted";
 import { useUniversePin, isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type PinMode } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 
@@ -118,21 +119,25 @@ interface SavedScreen {
 }
 
 // Results-table column filters — keys match the SortHeader/sort accessor keys.
-const UHS_COLUMNS: FilterColumn<QualifiedSetup>[] = [
-  { key: "subject", type: "text", label: "Subject", get: (r) => r.subject },
-  { key: "family", type: "cat", label: "Family", get: (r) => r.family },
-  { key: "signal", type: "cat", label: "Signal", get: (r) => `${r.signalLabel} ${r.paramsLabel}` },
-  { key: "direction", type: "cat", label: "Dir", get: (r) => r.direction },
-  // Stored 0–1, shown as % → filter in the % shown.
-  { key: "hitRate", type: "num", label: "Hit%", get: (r) => (r.hitRate == null ? null : r.hitRate * 100) },
-  { key: "winRate", type: "num", label: "Win%", get: (r) => (r.winRate == null ? null : r.winRate * 100) },
-  { key: "avgReturn", type: "num", label: "Avg", get: (r) => r.avgReturn },
-  { key: "medianReturn", type: "num", label: "Med", get: (r) => r.medianReturn },
-  { key: "occurrences", type: "num", label: "Occ", get: (r) => r.occurrences },
-  { key: "freqPerYear", type: "num", label: "Freq/yr", get: (r) => r.freqPerYear },
-  { key: "lastSignalDate", type: "date", label: "Last fired", get: (r) => r.lastSignalDate },
-  { key: "firing", type: "bool", label: "Firing", get: (r) => r.firingNow },
-];
+// Labels = the headers (lib/universalScreenerColumns), with the library's horizon.
+const uhsColumns = (h: string): FilterColumn<QualifiedSetup>[] => {
+  const L = (k: string) => uhsHead(k, { h }).filterLabel;
+  return [
+    { key: "subject", type: "text", label: L("subject"), get: (r) => r.subject },
+    { key: "family", type: "cat", label: L("family"), get: (r) => r.family },
+    { key: "signal", type: "cat", label: L("signal"), get: (r) => `${r.signalLabel} ${r.paramsLabel}` },
+    { key: "direction", type: "cat", label: L("direction"), get: (r) => r.direction },
+    // Stored 0–1, shown as % → filter in the % shown.
+    { key: "hitRate", type: "num", label: L("hitRate"), get: (r) => (r.hitRate == null ? null : r.hitRate * 100) },
+    { key: "winRate", type: "num", label: L("winRate"), get: (r) => (r.winRate == null ? null : r.winRate * 100) },
+    { key: "avgReturn", type: "num", label: L("avgReturn"), get: (r) => r.avgReturn },
+    { key: "medianReturn", type: "num", label: L("medianReturn"), get: (r) => r.medianReturn },
+    { key: "occurrences", type: "num", label: L("occurrences"), get: (r) => r.occurrences },
+    { key: "freqPerYear", type: "num", label: L("freqPerYear"), get: (r) => r.freqPerYear },
+    { key: "lastSignalDate", type: "date", label: L("lastSignalDate"), get: (r) => r.lastSignalDate },
+    { key: "firing", type: "bool", label: L("firing"), get: (r) => r.firingNow },
+  ];
+};
 
 function loadSavedScreens(): SavedScreen[] {
   try {
@@ -428,7 +433,11 @@ export default function UniversalScreener() {
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
 
-  const cf = useColumnFilters(UHS_COLUMNS, { persistKey: "universal-screener" });
+  // Header horizon = the horizon the loaded library was scored at (set from rows
+  // below), so a changed-but-not-rerun Horizon control doesn't relabel old numbers.
+  const [colH, setColH] = useState<string>(settings.horizon);
+  const uhsFilterCols = useMemo(() => uhsColumns(colH), [colH]);
+  const cf = useColumnFilters(uhsFilterCols, { persistKey: "universal-screener" });
 
   const saveScreen = useCallback(() => {
     const name = screenName.trim() || `Screen ${savedScreens.length + 1}`;
@@ -505,6 +514,7 @@ export default function UniversalScreener() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [progress, setProgress] = useState<SweepProgress>({ done: 0, total: 0 });
   const [rows, setRows] = useState<QualifiedSetup[]>([]);
+  useEffect(() => { setColH(rows[0]?.horizon || settings.horizon); }, [rows, settings.horizon]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
@@ -823,6 +833,15 @@ export default function UniversalScreener() {
       }
     });
   }, [filteredRows, sortApply]);
+  // Results-table header cell: plain-English label + hover definition (lib/universalScreenerColumns).
+  const uhsTh = (k: string, align: "left" | "right" | "center") => {
+    const c = uhsHead(k, { h: colH });
+    return (
+      <SortHeader label={<span className={`inline-block whitespace-normal max-w-[6.5rem] ${align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"}`}>{c.label}</span>}
+        columnKey={k} sort={sort} hint={c.hint} hintId={c.hintId} align={align}
+        filter={<ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />} />
+    );
+  };
 
   const firingCount = useMemo(() => rows.filter((r) => r.firingNow).length, [rows]);
 
@@ -1375,18 +1394,18 @@ export default function UniversalScreener() {
           <table className="w-full text-[11px] font-mono border-collapse" data-testid="uhs-results-table">
             <thead className="sticky top-0 bg-card z-10">
               <tr className="text-muted-foreground text-[10px] border-b border-border">
-                <th className="text-left py-1 px-2" data-testid="uhs-col-subject"><SortHeader label="Subject" columnKey="subject" sort={sort} title={hintTitle("uhs-col-subject")} filter={<ColumnFilterButton cf={cf} columnKey="subject" rows={baseRows} />} /></th>
-                <th className="text-left py-1 pr-2" data-testid="uhs-col-family"><SortHeader label="Family" columnKey="family" sort={sort} title={hintTitle("uhs-col-family")} filter={<ColumnFilterButton cf={cf} columnKey="family" rows={baseRows} />} /></th>
-                <th className="text-left py-1 pr-2" data-testid="uhs-col-signal"><SortHeader label="Signal" columnKey="signal" sort={sort} title={hintTitle("uhs-col-signal")} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={baseRows} />} /></th>
-                <th className="text-left py-1 pr-2" data-testid="uhs-col-direction"><SortHeader label="Dir" columnKey="direction" sort={sort} title={hintTitle("uhs-col-direction")} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} />} /></th>
-                <th className="text-right py-1 pr-2" data-testid="uhs-col-hit"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} />} align="right" title={hintTitle("uhs-col-hit")} /></th>
-                <th className="text-right py-1 pr-2" data-testid="uhs-col-win"><SortHeader label="Win%" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" title={hintTitle("uhs-col-win")} /></th>
-                <th className="text-right py-1 pr-2" data-testid="uhs-col-avg"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} title={hintTitle("uhs-col-avg")} filter={<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2" data-testid="uhs-col-med"><SortHeader label="Med" columnKey="medianReturn" sort={sort} title={hintTitle("uhs-col-med")} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2" data-testid="uhs-col-occ"><SortHeader label="Occ" columnKey="occurrences" sort={sort} title={hintTitle("uhs-col-occ")} filter={<ColumnFilterButton cf={cf} columnKey="occurrences" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2" data-testid="uhs-col-freq"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} title={hintTitle("uhs-col-freq")} filter={<ColumnFilterButton cf={cf} columnKey="freqPerYear" rows={baseRows} />} align="right" /></th>
-                <th className="text-right py-1 pr-2" data-testid="uhs-col-last"><SortHeader label="Last fired" columnKey="lastSignalDate" sort={sort} title={hintTitle("uhs-col-last")} filter={<ColumnFilterButton cf={cf} columnKey="lastSignalDate" rows={baseRows} />} align="right" /></th>
-                <th className="text-center py-1 pr-2" data-testid="uhs-col-firing"><SortHeader label="Firing" columnKey="firing" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="firing" rows={baseRows} />} align="center" title={hintTitle("uhs-col-firing")} /></th>
+                <th className="text-left py-1 px-2 align-bottom" data-testid="uhs-col-subject">{uhsTh("subject", "left")}</th>
+                <th className="text-left py-1 pr-2 align-bottom" data-testid="uhs-col-family">{uhsTh("family", "left")}</th>
+                <th className="text-left py-1 pr-2 align-bottom" data-testid="uhs-col-signal">{uhsTh("signal", "left")}</th>
+                <th className="text-left py-1 pr-2 align-bottom" data-testid="uhs-col-direction">{uhsTh("direction", "left")}</th>
+                <th className="text-right py-1 pr-2 align-bottom" data-testid="uhs-col-hit">{uhsTh("hitRate", "right")}</th>
+                <th className="text-right py-1 pr-2 align-bottom" data-testid="uhs-col-win">{uhsTh("winRate", "right")}</th>
+                <th className="text-right py-1 pr-2 align-bottom" data-testid="uhs-col-avg">{uhsTh("avgReturn", "right")}</th>
+                <th className="text-right py-1 pr-2 align-bottom" data-testid="uhs-col-med">{uhsTh("medianReturn", "right")}</th>
+                <th className="text-right py-1 pr-2 align-bottom" data-testid="uhs-col-occ">{uhsTh("occurrences", "right")}</th>
+                <th className="text-right py-1 pr-2 align-bottom" data-testid="uhs-col-freq">{uhsTh("freqPerYear", "right")}</th>
+                <th className="text-right py-1 pr-2 align-bottom" data-testid="uhs-col-last">{uhsTh("lastSignalDate", "right")}</th>
+                <th className="text-center py-1 pr-2 align-bottom" data-testid="uhs-col-firing">{uhsTh("firing", "center")}</th>
                 <th className="text-right py-1 pr-2">Actions</th>
               </tr>
             </thead>
@@ -1469,19 +1488,19 @@ export default function UniversalScreener() {
                             </thead>
                             <tbody>
                               <tr>
-                                <td className="text-muted-foreground pr-4">Hit%</td>
+                                <td className="text-muted-foreground pr-4"><Hinted id={UHS_EXPANDED_ROWS.hit.hintId} span><span>{UHS_EXPANDED_ROWS.hit.label}</span></Hinted></td>
                                 {r.allHorizons.map((h) => (
                                   <td key={h.horizon} className={`text-right pr-4 ${hitRateColorClass(h.hitRate)}`}>{formatHitRate(h.hitRate)}</td>
                                 ))}
                               </tr>
                               <tr>
-                                <td className="text-muted-foreground pr-4">Avg ret</td>
+                                <td className="text-muted-foreground pr-4"><Hinted id={UHS_EXPANDED_ROWS.avg.hintId} span><span>{UHS_EXPANDED_ROWS.avg.label}</span></Hinted></td>
                                 {r.allHorizons.map((h) => (
                                   <td key={h.horizon} className={`text-right pr-4 ${retColor(h.avgReturn)}`}>{fmtPct(h.avgReturn)}</td>
                                 ))}
                               </tr>
                               <tr>
-                                <td className="text-muted-foreground pr-4">t-stat</td>
+                                <td className="text-muted-foreground pr-4"><Hinted id="uhs-expanded-t" hint={UHS_EXPANDED_ROWS.t.hint} span><span>{UHS_EXPANDED_ROWS.t.label}</span></Hinted></td>
                                 {r.allHorizons.map((h) => (
                                   <td key={h.horizon} className="text-right pr-4">{Number.isFinite(h.tStat) ? h.tStat.toFixed(2) : "—"}</td>
                                 ))}

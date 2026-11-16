@@ -11,6 +11,7 @@ import {
   ClassFilterRow, classFilterChoices, deserializeClassFilters, emptyClassFilters, hasClassFilters, matchesClassFilters, serializeClassFilters, type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { Hinted } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
@@ -18,7 +19,7 @@ import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries, HistogramSeries, BarSeries } from "lightweight-charts";
 import { usePersistedState } from "@/lib/persistedState";
-import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useTableSort } from "@/lib/useTableSort";
 import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -139,14 +140,24 @@ const CHART_LABELS: Record<string, string> = {
 };
 
 // Analog matched-dates table: fwd returns are already in % units (shown as "+5.3").
+// Headers + hover text (docs/plain-english-headers-plan.md C5); the filter labels are the headers.
+const ANALOG_HEAD: Record<string, { header: string; hint: { does: string; read?: string } }> = {
+  date: { header: "Date", hint: { does: "Past date whose (premium, growth gap) setup was closest to today's." } },
+  zPrem: { header: "Premium z then", hint: { does: "Peer premium on that date in standard deviations from its average, using only data up to that date." } },
+  zGrowth: { header: "Growth gap z then", hint: { does: "Growth differential vs the comparison on that date in standard deviations, using only data up to that date." } },
+  distance: { header: "Match distance", hint: { does: "Distance from today's (premium z, growth gap z) point.", read: "Lower = closer match." } },
+  fwd3M: { header: "Fwd 3M vs comp (pp)", hint: { does: "Subject's simple % return minus the comparison's over the next 63 trading days." } },
+  fwd6M: { header: "Fwd 6M vs comp (pp)", hint: { does: "Subject's simple % return minus the comparison's over the next 126 trading days." } },
+  fwd1Y: { header: "Fwd 1Y vs comp (pp)", hint: { does: "Subject's simple % return minus the comparison's over the next 252 trading days." } },
+};
 const ANALOG_COLUMNS: FilterColumn<any>[] = [
-  { key: "date", type: "date", label: "Date", get: (m) => m.date },
-  { key: "zPrem", type: "num", label: "z-prem", get: (m) => m.zPrem },
-  { key: "zGrowth", type: "num", label: "z-growth", get: (m) => m.zGrowth },
-  { key: "distance", type: "num", label: "dist", get: (m) => m.distance },
-  { key: "fwd3M", type: "num", label: "fwd 3M %", get: (m) => m.fwd3M },
-  { key: "fwd6M", type: "num", label: "fwd 6M %", get: (m) => m.fwd6M },
-  { key: "fwd1Y", type: "num", label: "fwd 1Y %", get: (m) => m.fwd1Y },
+  { key: "date", type: "date", label: ANALOG_HEAD.date.header, get: (m) => m.date },
+  { key: "zPrem", type: "num", label: ANALOG_HEAD.zPrem.header, get: (m) => m.zPrem },
+  { key: "zGrowth", type: "num", label: ANALOG_HEAD.zGrowth.header, get: (m) => m.zGrowth },
+  { key: "distance", type: "num", label: ANALOG_HEAD.distance.header, get: (m) => m.distance },
+  { key: "fwd3M", type: "num", label: ANALOG_HEAD.fwd3M.header, get: (m) => m.fwd3M },
+  { key: "fwd6M", type: "num", label: ANALOG_HEAD.fwd6M.header, get: (m) => m.fwd6M },
+  { key: "fwd1Y", type: "num", label: ANALOG_HEAD.fwd1Y.header, get: (m) => m.fwd1Y },
 ];
 
 const TRANSPARENT_COLOR = "transparent";
@@ -2730,13 +2741,12 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                 <table className="w-full text-[10px] font-mono">
                   <thead>
                     <tr className="text-muted-foreground/70 uppercase tracking-wider">
-                      <th className="text-left font-normal pr-3 py-1"><SortHeader label="Date" columnKey="date" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="date" rows={similarAnalysis.matches} />} /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="z‑prem" columnKey="zPrem" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="zPrem" rows={similarAnalysis.matches} />} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="z‑growth" columnKey="zGrowth" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="zGrowth" rows={similarAnalysis.matches} />} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="dist" columnKey="distance" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="distance" rows={similarAnalysis.matches} />} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 3M" columnKey="fwd3M" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="fwd3M" rows={similarAnalysis.matches} />} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 6M" columnKey="fwd6M" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="fwd6M" rows={similarAnalysis.matches} />} align="right" /></th>
-                      <th className="text-right font-normal py-1"><SortHeader label="fwd 1Y" columnKey="fwd1Y" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="fwd1Y" rows={similarAnalysis.matches} />} align="right" /></th>
+                      {(["date", "zPrem", "zGrowth", "distance", "fwd3M", "fwd6M", "fwd1Y"] as const).map((k) => (
+                        <th key={k} className={`${k === "date" ? "text-left" : "text-right"} font-normal ${k === "fwd1Y" ? "" : "pr-3"} py-1 align-bottom`}>
+                          <ColHead label={ANALOG_HEAD[k].header} col={k} hint={ANALOG_HEAD[k].hint} hintId={`pd-analog-col-${k}`} sort={analogSort}
+                            align={k === "date" ? "left" : "right"} filter={<ColumnFilterButton cf={cfAnalog} columnKey={k} rows={similarAnalysis.matches} />} />
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -3335,10 +3345,13 @@ export function PdTrackRecordPanel({ track, onOpenLens }: { track: PdTrackRecord
         <table className="w-full text-[10px]" data-testid="pd-bt-table">
           <thead>
             <tr className="text-muted-foreground border-b border-border">
-              <th className="text-left px-2 py-1">Verdict</th>
-              <th className="text-right px-1 py-1">n</th>
-              <th className="text-right px-2 py-1">median fwd 1Y rel return</th>
-              <th className="text-right px-2 py-1">hit rate</th>
+              <th className="text-left px-2 py-1 align-bottom">Verdict</th>
+              <th className="text-right px-1 py-1 align-bottom"><ColHead label="# samples" col="n" align="right"
+                hint={{ does: "Verdict dates (every 5 trading days, recomputed from prior data only) with a full 1Y forward window." }} /></th>
+              <th className="text-right px-2 py-1 align-bottom"><ColHead label="Median fwd 1Y vs comp (pp)" col="median" align="right"
+                hint={{ does: "Median of the subject's 252-trading-day return minus the comparison's, after each verdict date." }} /></th>
+              <th className="text-right px-2 py-1 align-bottom"><ColHead label="% called right" col="hit" align="right"
+                hint={{ does: "Attractive: share with a forward relative return above 0. Expensive: share below 0. Neutral: share above 0.", read: "Verdicts lean long with drift, so compare Attractive with the Neutral row, not with 50%." }} /></th>
             </tr>
           </thead>
           <tbody>

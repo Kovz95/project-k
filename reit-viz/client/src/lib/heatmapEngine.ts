@@ -19,45 +19,64 @@ import { fixedNoNegZero } from "@/lib/dataService";
 
 export interface ColDef {
   key: string;
+  /** Long name: CSV header (kept stable) and fallback hover text. */
   label: string;
+  /** Short header. User-added columns are saved WHOLE (localStorage
+   *  reit-viz:heatmap:extra-cols-v1, workspaces / presets, the Reported KPIs
+   *  template), so `short` / `label` stay the fallback for every display field. */
   short: string;
   metric: string;
   /** If true, lower values = cheaper = green. Default true for valuation. */
   lowerIsGreen?: boolean;
+  /** Plain-English header (built-ins only; docs/plain-english-headers-plan.md §C13). Falls back to `short`. */
+  header?: string;
+  /** Hover definition (built-ins only). Falls back to `label`. */
+  help?: { does: string; read?: string };
+  /** Metric-family section row title (built-ins only). User columns show under "Added columns". */
+  section?: string;
 }
 
+/** Display helpers: never read header/help/section directly — saved user columns lack them. */
+export const colHeader = (c: ColDef): string => c.header ?? c.short;
+export const colHelp = (c: ColDef): { does: string; read?: string } => c.help ?? { does: c.label };
+export const colSection = (c: ColDef): string => c.section ?? "Added columns";
+
+const S_VAL = "Valuation", S_GROWTH = "FFO growth", S_GROWTH2 = "AFFO & EPS growth", S_RE = "Real estate", S_PRICE = "Price", S_POS = "Short interest & ratings", S_LTM = "Valuation (LTM)", S_YLD = "Yields";
+const MULT_READ = "Lower = cheaper (green).";
+const YLD_READ = "Higher = cheaper (green).";
+
 export const ALL_COLUMNS: ColDef[] = [
-  { key: "pffo_fy2", label: "P/FFO FY2", short: "P/FFO", metric: "P/FFO FY2", lowerIsGreen: true },
-  { key: "paffo_fy2", label: "P/AFFO FY2", short: "P/AFFO", metric: "P/AFFO FY2", lowerIsGreen: true },
-  { key: "pe_fy2", label: "P/E FY2", short: "P/E", metric: "P/E FY2", lowerIsGreen: true },
-  { key: "eveb_fy2", label: "EV/EBITDA FY2", short: "EV/EB", metric: "EV/EBITDA FY2", lowerIsGreen: true },
-  { key: "ffo_yield", label: "FFO Yield FY2", short: "FFO Yld", metric: "FFO Yield FY2", lowerIsGreen: false },
-  { key: "div_yield", label: "Dividend Yield", short: "Div Yld", metric: "Dividend Yield", lowerIsGreen: false },
-  { key: "ffo_gr_fy1", label: "FY1 FFO Growth", short: "FFO Gr1", metric: "FY1 FFO Growth", lowerIsGreen: false },
-  { key: "ffo_gr_fy2", label: "FY2 FFO Growth", short: "FFO Gr2", metric: "FY2 FFO Growth", lowerIsGreen: false },
-  { key: "off_52h", label: "% off 52wk High", short: "vs 52H", metric: "% off 52wk High", lowerIsGreen: false },
-  { key: "chg_1m", label: "1M Price Chg%", short: "1M Chg", metric: "1M Price Chg%", lowerIsGreen: false },
-  { key: "short_int", label: "Short Interest%", short: "SI%", metric: "Short Interest%", lowerIsGreen: true },
-  { key: "si_d1w", label: "SI Δ Last Report", short: "SIΔRpt", metric: "SI Δ Last Report", lowerIsGreen: true },
-  { key: "si_d1m", label: "SI Δ 1M", short: "SIΔ1M", metric: "SI Δ 1M", lowerIsGreen: true },
-  { key: "si_d3m", label: "SI Δ 3M", short: "SIΔ3M", metric: "SI Δ 3M", lowerIsGreen: true },
-  { key: "buy_pct", label: "Buy%", short: "Buy%", metric: "Bull%", lowerIsGreen: false },
+  { key: "pffo_fy2", label: "P/FFO FY2", short: "P/FFO", metric: "P/FFO FY2", lowerIsGreen: true, header: "P/FFO FY2", help: { does: "Price ÷ consensus FY2 FFO per share.", read: MULT_READ }, section: S_VAL },
+  { key: "paffo_fy2", label: "P/AFFO FY2", short: "P/AFFO", metric: "P/AFFO FY2", lowerIsGreen: true, header: "P/AFFO FY2", help: { does: "Price ÷ consensus FY2 AFFO per share.", read: MULT_READ }, section: S_VAL },
+  { key: "pe_fy2", label: "P/E FY2", short: "P/E", metric: "P/E FY2", lowerIsGreen: true, header: "P/E FY2", help: { does: "Price ÷ consensus FY2 EPS.", read: MULT_READ }, section: S_VAL },
+  { key: "eveb_fy2", label: "EV/EBITDA FY2", short: "EV/EB", metric: "EV/EBITDA FY2", lowerIsGreen: true, header: "EV/EBITDA FY2", help: { does: "Enterprise value ÷ consensus FY2 EBITDA.", read: MULT_READ }, section: S_VAL },
+  { key: "ffo_yield", label: "FFO Yield FY2", short: "FFO Yld", metric: "FFO Yield FY2", lowerIsGreen: false, header: "FFO yield FY2 %", help: { does: "Consensus FY2 FFO per share ÷ price.", read: YLD_READ }, section: S_VAL },
+  { key: "div_yield", label: "Dividend Yield", short: "Div Yld", metric: "Dividend Yield", lowerIsGreen: false, header: "Div yield %", help: { does: "Annual dividend ÷ price.", read: YLD_READ }, section: S_VAL },
+  { key: "ffo_gr_fy1", label: "FY1 FFO Growth", short: "FFO Gr1", metric: "FY1 FFO Growth", lowerIsGreen: false, header: "FFO growth FY1 %", help: { does: "Consensus FFO per share growth for the current fiscal year (FY1).", read: "Higher = green." }, section: S_GROWTH },
+  { key: "ffo_gr_fy2", label: "FY2 FFO Growth", short: "FFO Gr2", metric: "FY2 FFO Growth", lowerIsGreen: false, header: "FFO growth FY2 %", help: { does: "Consensus FFO per share growth for next fiscal year (FY2).", read: "Higher = green." }, section: S_GROWTH },
+  { key: "off_52h", label: "% off 52wk High", short: "vs 52H", metric: "% off 52wk High", lowerIsGreen: false, header: "vs 52w high %", help: { does: "Price vs its 52-week high, in % (workbook field): 0 = at the high, more negative = further below it.", read: "Higher (closer to the high) = green." }, section: S_PRICE },
+  { key: "chg_1m", label: "1M Price Chg%", short: "1M Chg", metric: "1M Price Chg%", lowerIsGreen: false, header: "1M price %", help: { does: "Price change over the last month.", read: "Higher = green." }, section: S_PRICE },
+  { key: "short_int", label: "Short Interest%", short: "SI%", metric: "Short Interest%", lowerIsGreen: true, header: "Short int. % float", help: { does: "Shares sold short as a % of the float (latest exchange report).", read: "Lower = green." }, section: S_POS },
+  { key: "si_d1w", label: "SI Δ Last Report", short: "SIΔRpt", metric: "SI Δ Last Report", lowerIsGreen: true, header: "SI chg, last report (pp)", help: { does: "Change in short interest % vs the prior exchange report, in percentage points.", read: "Falling short interest (negative) = green." }, section: S_POS },
+  { key: "si_d1m", label: "SI Δ 1M", short: "SIΔ1M", metric: "SI Δ 1M", lowerIsGreen: true, header: "SI chg ~1M (pp)", help: { does: "Change in short interest % over the last 2 exchange reports (about a month), in percentage points.", read: "Negative = green." }, section: S_POS },
+  { key: "si_d3m", label: "SI Δ 3M", short: "SIΔ3M", metric: "SI Δ 3M", lowerIsGreen: true, header: "SI chg ~3M (pp)", help: { does: "Change in short interest % over the last 6 exchange reports (about 3 months), in percentage points.", read: "Negative = green." }, section: S_POS },
+  { key: "buy_pct", label: "Buy%", short: "Buy%", metric: "Bull%", lowerIsGreen: false, header: "% Buy ratings", help: { does: "Share of covering analysts rating the stock Buy.", read: "Higher = green." }, section: S_POS },
   // LTM variants
-  { key: "pffo_ltm", label: "P/FFO LTM", short: "P/FFO L", metric: "P/FFO LTM", lowerIsGreen: true },
-  { key: "paffo_ltm", label: "P/AFFO LTM", short: "P/AFFO L", metric: "P/AFFO LTM", lowerIsGreen: true },
-  { key: "pe_ltm", label: "P/E LTM", short: "P/E L", metric: "P/E LTM", lowerIsGreen: true },
-  { key: "eveb_ltm", label: "EV/EBITDA LTM", short: "EV/EB L", metric: "EV/EBITDA LTM", lowerIsGreen: true },
+  { key: "pffo_ltm", label: "P/FFO LTM", short: "P/FFO L", metric: "P/FFO LTM", lowerIsGreen: true, header: "P/FFO LTM", help: { does: "Price ÷ trailing-12-month FFO per share.", read: MULT_READ }, section: S_LTM },
+  { key: "paffo_ltm", label: "P/AFFO LTM", short: "P/AFFO L", metric: "P/AFFO LTM", lowerIsGreen: true, header: "P/AFFO LTM", help: { does: "Price ÷ trailing-12-month AFFO per share.", read: MULT_READ }, section: S_LTM },
+  { key: "pe_ltm", label: "P/E LTM", short: "P/E L", metric: "P/E LTM", lowerIsGreen: true, header: "P/E LTM", help: { does: "Price ÷ trailing-12-month EPS.", read: MULT_READ }, section: S_LTM },
+  { key: "eveb_ltm", label: "EV/EBITDA LTM", short: "EV/EB L", metric: "EV/EBITDA LTM", lowerIsGreen: true, header: "EV/EBITDA LTM", help: { does: "Enterprise value ÷ trailing-12-month EBITDA.", read: MULT_READ }, section: S_LTM },
   // Additional Yields
-  { key: "affo_yield_fy2", label: "AFFO Yield FY2", short: "AFFO Yld", metric: "AFFO Yield FY2", lowerIsGreen: false },
-  { key: "ffo_yield_ltm", label: "FFO Yield LTM", short: "FFO Y L", metric: "FFO Yield LTM", lowerIsGreen: false },
-  { key: "affo_yield_ltm", label: "AFFO Yield LTM", short: "AFFO Y L", metric: "AFFO Yield LTM", lowerIsGreen: false },
+  { key: "affo_yield_fy2", label: "AFFO Yield FY2", short: "AFFO Yld", metric: "AFFO Yield FY2", lowerIsGreen: false, header: "AFFO yield FY2 %", help: { does: "Consensus FY2 AFFO per share ÷ price.", read: YLD_READ }, section: S_YLD },
+  { key: "ffo_yield_ltm", label: "FFO Yield LTM", short: "FFO Y L", metric: "FFO Yield LTM", lowerIsGreen: false, header: "FFO yield LTM %", help: { does: "Trailing-12-month FFO per share ÷ price.", read: YLD_READ }, section: S_YLD },
+  { key: "affo_yield_ltm", label: "AFFO Yield LTM", short: "AFFO Y L", metric: "AFFO Yield LTM", lowerIsGreen: false, header: "AFFO yield LTM %", help: { does: "Trailing-12-month AFFO per share ÷ price.", read: YLD_READ }, section: S_YLD },
   // Growth
-  { key: "affo_gr_fy1", label: "FY1 AFFO Growth", short: "AFFO Gr1", metric: "FY1 AFFO Growth", lowerIsGreen: false },
-  { key: "affo_gr_fy2", label: "FY2 AFFO Growth", short: "AFFO Gr2", metric: "FY2 AFFO Growth", lowerIsGreen: false },
-  { key: "eps_gr_fy1", label: "FY1 EPS Growth", short: "EPS Gr1", metric: "FY1 EPS Growth", lowerIsGreen: false },
-  { key: "eps_gr_fy2", label: "FY2 EPS Growth", short: "EPS Gr2", metric: "FY2 EPS Growth", lowerIsGreen: false },
+  { key: "affo_gr_fy1", label: "FY1 AFFO Growth", short: "AFFO Gr1", metric: "FY1 AFFO Growth", lowerIsGreen: false, header: "AFFO growth FY1 %", help: { does: "Consensus AFFO per share growth for the current fiscal year.", read: "Higher = green." }, section: S_GROWTH2 },
+  { key: "affo_gr_fy2", label: "FY2 AFFO Growth", short: "AFFO Gr2", metric: "FY2 AFFO Growth", lowerIsGreen: false, header: "AFFO growth FY2 %", help: { does: "Consensus AFFO per share growth for next fiscal year.", read: "Higher = green." }, section: S_GROWTH2 },
+  { key: "eps_gr_fy1", label: "FY1 EPS Growth", short: "EPS Gr1", metric: "FY1 EPS Growth", lowerIsGreen: false, header: "EPS growth FY1 %", help: { does: "Consensus EPS growth for the current fiscal year.", read: "Higher = green." }, section: S_GROWTH2 },
+  { key: "eps_gr_fy2", label: "FY2 EPS Growth", short: "EPS Gr2", metric: "FY2 EPS Growth", lowerIsGreen: false, header: "EPS growth FY2 %", help: { does: "Consensus EPS growth for next fiscal year.", read: "Higher = green." }, section: S_GROWTH2 },
   // Implied Cap Rate
-  { key: "imp_cap_rate", label: "Implied Cap Rate", short: "Cap Rate", metric: "Implied Cap Rate", lowerIsGreen: false },
+  { key: "imp_cap_rate", label: "Implied Cap Rate", short: "Cap Rate", metric: "Implied Cap Rate", lowerIsGreen: false, header: "Implied cap rate %", help: { does: "NOI ÷ the real-estate value implied by the share price.", read: YLD_READ }, section: S_RE },
 ];
 
 export const ALL_METRICS = ALL_COLUMNS.map(c => c.metric);

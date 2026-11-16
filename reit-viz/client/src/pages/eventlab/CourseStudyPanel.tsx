@@ -7,6 +7,8 @@ import { Loader2, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SeasonalScanOpts } from "@shared/seasonalScan";
 import type { CourseCell, CourseStat } from "@shared/seasonalCourse";
+import { Hinted } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
 
 type Result = { cells: CourseCell[]; names: number; windows: number; testYears: number[]; ms?: number };
 
@@ -68,6 +70,12 @@ export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts }: {
     } catch (e: any) { setErr(String(e?.message ?? e)); }
     finally { setBusy(false); setProg(null); }
   };
+  // Plain-English header with an instant hover (docs/plain-english-headers-plan.md §D6).
+  const hth = (col: string, label: string, cls: string, hint: Hint) => (
+    <th className={`font-normal ${cls}`} data-col={col}>
+      <Hinted id={`course-study-col-${col}`} hint={hint} span><span className="whitespace-normal leading-tight inline-block max-w-[7rem]">{label}</span></Hinted>
+    </th>
+  );
   const cellRow = (c: CourseCell) => {
     const stat = (s: CourseStat, pl: CourseStat, rest = false) => (
       <>
@@ -124,11 +132,16 @@ export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts }: {
                     <th colSpan={3} className="text-center font-medium border-b border-border/50">On track so far</th>
                     <th className="text-center font-medium border-b border-border/50">All</th>
                   </tr>
-                  <tr>
-                    <th className="text-left pr-3 font-normal">Window · check-in</th>
-                    <th className="pr-2 text-right font-normal">N</th><th className="pr-2 text-right font-normal" title="Share that still finished the pattern's way">Finished</th><th className="pr-2 text-right font-normal">Placebo</th><th className="pr-3 text-right font-normal" title="Rest of window, pattern direction (+ = went the pattern's way) / placebo">Rest / placebo</th>
-                    <th className="pr-2 text-right font-normal">N</th><th className="pr-2 text-right font-normal">Finished</th><th className="pr-2 text-right font-normal">Placebo</th>
-                    <th className="pr-2 text-right font-normal">Finished / placebo</th>
+                  <tr className="align-bottom">
+                    {hth("window", "Window · checked at", "text-left pr-3", { does: "The window's side and the check-in point (25 / 50 / 75 % of the way through) at which we look whether it is on track." })}
+                    {hth("againstN", "Windows (against)", "pr-2 text-right", { does: "Picked windows that stood AGAINST the pattern at the check-in point, across the test years." })}
+                    {hth("againstFin", "% finished right way", "pr-2 text-right", { does: "Of those windows against the pattern at check-in, the share that still finished the pattern's way.", read: "Compare with the random windows next to it: that is chance level." })}
+                    {hth("againstPl", "Random windows %", "pr-2 text-right", { does: "The same share for random (placebo) windows of the same length and side that were equally against at check-in.", read: "Chance level for the column to its left." })}
+                    {hth("againstRest", "Rest of window vs random (avg %)", "pr-3 text-right", { does: "Average return over the rest of the window, in the pattern's direction (+ = went the pattern's way), then the same for the random windows.", read: "Hover a cell for its t-stat." })}
+                    {hth("onTrackN", "Windows (on track)", "pr-2 text-right", { does: "Picked windows that were ON TRACK (on the pattern's side) at the check-in point." })}
+                    {hth("onTrackFin", "% finished (on track)", "pr-2 text-right", { does: "Of the windows on track at check-in, the share that finished the pattern's way." })}
+                    {hth("onTrackPl", "Random % (on track)", "pr-2 text-right", { does: "The same share for random (placebo) windows that were equally on track at check-in: chance level." })}
+                    {hth("allFin", "% finished vs random (all)", "pr-2 text-right", { does: "All picked windows: share that finished the pattern's way, then the same share for the random windows." })}
                   </tr>
                 </thead>
                 <tbody>{res.cells.map(cellRow)}</tbody>

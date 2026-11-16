@@ -17,6 +17,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { Hinted, HintExplainer } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import { G, GH } from "@/lib/columns/glossary";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import { loadServerPref } from "@/lib/serverPrefs";
 import type { ScreenerScope } from "@/components/valuation/screenerScope";
@@ -59,26 +61,54 @@ const revive = (r: any): BBSlimRow => ({
   a: Object.fromEntries(ANCHOR_KEYS.map((k) => [k, { bear: num(r.a?.[k]?.bear), bull: num(r.a?.[k]?.bull), ok: !!r.a?.[k]?.ok }])) as BBSlimRow["a"],
 });
 
+// `label` is also the table header (docs/plain-english-headers-plan.md C11; "P/FFO now"
+// gets the live FY1 / FY2 / LTM in the header). Hover text: BBS_HELP. Sort and filters
+// persist by key.
 export const BBS_COLUMNS: FilterColumn<BBSlimRow & { yours?: number; yoursMove?: number }>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "name", type: "text", label: "Name", get: (r) => r.name },
   { key: "subindustry", type: "cat", label: "Sub-industry", get: (r) => r.subindustry || null },
-  { key: "m0", type: "num", label: "P/FFO", get: (r) => r.m0 },
-  { key: "pct", type: "num", label: "Pctile", get: (r) => r.pct },
-  { key: "bear", type: "num", label: "Bear", get: (r) => r.bear },
-  { key: "mid", type: "num", label: "Mid", get: (r) => r.mid },
-  { key: "bull", type: "num", label: "Bull", get: (r) => r.bull },
-  { key: "down", type: "num", label: "↓ Bear %", get: (r) => r.down },
-  { key: "up", type: "num", label: "↑ Bull %", get: (r) => r.up },
-  { key: "skew", type: "num", label: "Skew", get: (r) => r.skew },
-  { key: "bearPrice", type: "num", label: "Bear $", get: (r) => r.bearPrice },
-  { key: "bullPrice", type: "num", label: "Bull $", get: (r) => r.bullPrice },
-  { key: "spread", type: "num", label: "Spread %", get: (r) => r.spread },
-  { key: "disagree", type: "bool", label: "Disagree", get: (r) => r.disagree },
-  { key: "nOk", type: "num", label: "Used", get: (r) => r.nOk },
+  { key: "m0", type: "num", label: "P/FFO now", get: (r) => r.m0 },
+  { key: "pct", type: "num", label: "Richness vs own hist. (0–100)", get: (r) => r.pct },
+  { key: "bear", type: "num", label: "Bear P/FFO", get: (r) => r.bear },
+  { key: "mid", type: "num", label: "Mid P/FFO", get: (r) => r.mid },
+  { key: "bull", type: "num", label: "Bull P/FFO", get: (r) => r.bull },
+  { key: "down", type: "num", label: "Downside to bear (%)", get: (r) => r.down },
+  { key: "up", type: "num", label: "Upside to bull (%)", get: (r) => r.up },
+  { key: "skew", type: "num", label: G.upOverDown, get: (r) => r.skew },
+  { key: "bearPrice", type: "num", label: "Bear price", get: (r) => r.bearPrice },
+  { key: "bullPrice", type: "num", label: "Bull price", get: (r) => r.bullPrice },
+  { key: "spread", type: "num", label: "Anchor spread (%)", get: (r) => r.spread },
+  { key: "disagree", type: "bool", label: "Anchors disagree (spread > 25%)", get: (r) => r.disagree },
+  { key: "nOk", type: "num", label: "Anchors used (of 4)", get: (r) => r.nOk },
   { key: "yours", type: "num", label: "Your P/FFO", get: (r) => r.yours },
-  { key: "yoursMove", type: "num", label: "Yours %", get: (r) => r.yoursMove },
+  { key: "yoursMove", type: "num", label: "Move to your P/FFO (%)", get: (r) => r.yoursMove },
 ];
+
+const BBS_HELP: Record<string, { does: string; read?: string; note?: string }> = {
+  ticker: { does: "Ticker." },
+  name: { does: "Company name." },
+  subindustry: { does: "Sub-industry. Hover a cell for the peer count and the peer level actually used." },
+  m0: { does: "Today's P/FFO on the period picked in the toolbar (FY1 / FY2 / LTM)." },
+  pct: { ...GH.richness("own history (constant-maturity NTM P/FFO, over the lookback window)"), read: "100 = the most expensive it has been in that history, 0 = the cheapest." },
+  bear: { does: "Blended bear case: the median of the used anchors' bear multiples.", read: "Widened by the Widen bear setting (×1.5 by default)." },
+  mid: { does: "Blended mid: the median of the used anchors' mid multiples." },
+  bull: { does: "Blended bull case: the median of the used anchors' bull multiples." },
+  down: { does: "% price move from today's multiple to the blended bear (usually negative)." },
+  up: { does: "% price move from today's multiple to the blended bull." },
+  skew: {
+    does: "Upside to bull ÷ |downside to bear|, with the downside floored at 2%.",
+    read: "1.5 or more = green, 0.67 or less = red. \"all ↑\" = the bear case is above today's multiple.",
+    note: "Did not predict 12-month returns (rank corr. −0.04, t −1.3, validated 2026-11-13): use it for framing, not timing.",
+  },
+  bearPrice: { does: "Blended bear P/FFO × today's consensus estimate (estimate held flat), in $." },
+  bullPrice: { does: "Blended bull P/FFO × today's consensus estimate (estimate held flat), in $." },
+  spread: { does: "How far apart the used anchors' mid multiples are, as % of today's multiple.", read: "Above 25% (amber) = the anchors disagree." },
+  nOk: { does: "Anchors in the blend, out of 4 (own history, peer-relative, growth-justified, rates)." },
+  yours: { does: "Your target P/FFO for this name and period (set in the Workbench Bull / Bear lens)." },
+  yoursMove: { does: "% price move from today's multiple to your target P/FFO." },
+};
+const ANCHOR_RANGE_HEAD: Record<AnchorKey, string> = { own: "Own-history range", peer: "Peer range", growth: "Growth range", rates: "Rates range" };
 
 type SortKey = string;
 
@@ -97,6 +127,20 @@ function CalibCells({ st, lo }: { st: CalibStat; lo: number }) {
   </>;
 }
 
+/** Calibration table headers (Observations / Below bear / Inside range / Above bull). */
+function calibHeads(lo: number, idBase: string) {
+  const inT = 100 - 2 * lo;
+  const cols: Array<[string, string, { does: string; read?: string }]> = [
+    ["n", "Observations", { does: "(name, rebalance date) samples with a realised outcome at the horizon." }],
+    ["below", `Below bear (target ${lo}%)`, { does: "Share of realised re-rates that ended below the bear case.", read: `Should be about ${lo}%; green within 5 points of target, amber within 10.` }],
+    ["inside", `Inside range (target ${inT}%)`, { does: "Share of realised re-rates that ended between the bear and bull cases.", read: `Should be about ${inT}%.` }],
+    ["above", `Above bull (target ${lo}%)`, { does: "Share of realised re-rates that ended above the bull case.", read: `Should be about ${lo}%.` }],
+  ];
+  return cols.map(([k, label, hint]) => (
+    <th key={k} className="px-2 text-right align-bottom"><ColHead label={label} col={k} hint={hint} hintId={`${idBase}-col-${k}`} align="right" /></th>
+  ));
+}
+
 function RvTable({ name, rv, testId }: { name: string; rv: BBRvSummary | null; testId: string }) {
   if (!rv) return <div className="text-[10px] text-muted-foreground" data-testid={testId}>{name}: not enough history for the rank test.</div>;
   const hLast = rv.horizons[rv.horizons.length - 1];
@@ -106,8 +150,8 @@ function RvTable({ name, rv, testId }: { name: string; rv: BBRvSummary | null; t
     <table className="text-[10px]" data-testid={testId}>
       <thead><tr className="text-muted-foreground"><th className="px-2 text-left">{name}</th>{rv.labels.map((l) => <th key={l} className="px-2 text-right">{l}</th>)}</tr></thead>
       <tbody>
-        <tr><td className="px-2 text-muted-foreground">IC (mean, t)</td>{rv.summaries.map((s) => <td key={s.h} className={`px-2 text-right ${sig(s.icT, s.icMean)}`}>{s.icMean == null ? "—" : `${s.icMean.toFixed(3)} (${s.icT == null ? "—" : s.icT.toFixed(1)})`}</td>)}</tr>
-        <tr><td className="px-2 text-muted-foreground">Top − bottom quintile</td>{rv.summaries.map((s) => <td key={s.h} className={`px-2 text-right ${sig(s.lsT, s.lsMean)}`}>{s.lsMean == null ? "—" : `${fpct(s.lsMean * 100, 1)} (t ${s.lsT == null ? "—" : s.lsT.toFixed(1)})`}</td>)}</tr>
+        <tr><td className="px-2 text-muted-foreground"><Hinted id={`${testId}-row-ic`} hint={{ ...GH.rankCorr(), read: "Cell = mean (Newey–West t). |t| ≥ 2 is the bar." }} span><span>{G.rankCorr()} (mean, t)</span></Hinted></td>{rv.summaries.map((s) => <td key={s.h} className={`px-2 text-right ${sig(s.icT, s.icMean)}`}>{s.icMean == null ? "—" : `${s.icMean.toFixed(3)} (${s.icT == null ? "—" : s.icT.toFixed(1)})`}</td>)}</tr>
+        <tr><td className="px-2 text-muted-foreground">{G.topMinusBottom()}</td>{rv.summaries.map((s) => <td key={s.h} className={`px-2 text-right ${sig(s.lsT, s.lsMean)}`}>{s.lsMean == null ? "—" : `${fpct(s.lsMean * 100, 1)} (t ${s.lsT == null ? "—" : s.lsT.toFixed(1)})`}</td>)}</tr>
         <tr><td className="px-2 text-muted-foreground">Rebalances won</td>{rv.summaries.map((s) => <td key={s.h} className="px-2 text-right">{s.lsHit == null ? "—" : `${(s.lsHit * 100).toFixed(0)}%`}</td>)}</tr>
         <tr><td className="px-2 text-muted-foreground">{rv.labels[rv.labels.length - 1]} by quintile (Q1 = best)</td><td className="px-2 text-right" colSpan={rv.labels.length}>{q.map((b) => `Q${b.bucket + 1} ${fpct(b.mean * 100, 1)}`).join(" · ")}</td></tr>
       </tbody>
@@ -128,10 +172,10 @@ function ValidatePanel({ val, withSettings, open, onToggle }: { val: BBValidateR
     if (!s12 || s12.icMean == null) return "";
     const sk = sig(s12.icT) && s12.icMean > 0;
     const ch = !!c12 && c12.icMean != null && sig(c12.icT) && c12.icMean > 0;
-    if (sk && (!ch || s12.icMean > (c12?.icMean ?? 0) + 0.02)) return "Skew ranked 12-month returns better than plain cheapness on this sample.";
-    if (sk && ch) return "Skew ranked 12-month returns, but no better than plain cheapness: it is mostly a cheapness signal.";
-    if (ch) return "Plain cheapness ranked 12-month returns; Skew did not add to it.";
-    return "Neither Skew nor plain cheapness ranked 12-month returns reliably (|t| < 2): use the ranges for framing, not timing.";
+    if (sk && (!ch || s12.icMean > (c12?.icMean ?? 0) + 0.02)) return "Up ÷ down ranked 12-month returns better than plain cheapness on this sample.";
+    if (sk && ch) return "Up ÷ down ranked 12-month returns, but no better than plain cheapness: it is mostly a cheapness signal.";
+    if (ch) return "Plain cheapness ranked 12-month returns; Up ÷ down did not add to it.";
+    return "Neither Up ÷ down nor plain cheapness ranked 12-month returns reliably (|t| < 2): use the ranges for framing, not timing.";
   })();
   return (
     <div className="px-3 py-2 border-b border-border bg-card/30 text-[10px]" data-testid="bbs-validate">
@@ -148,20 +192,20 @@ function ValidatePanel({ val, withSettings, open, onToggle }: { val: BBValidateR
         <div>
           <div className="font-semibold mb-1">Calibration: where the realised {hLabel} re-rate landed</div>
           <table data-testid="bbs-validate-calib">
-            <thead><tr className="text-muted-foreground"><th className="px-2 text-left">Anchor</th><th className="px-2 text-right">n</th><th className="px-2 text-right">Below ({lo}%)</th><th className="px-2 text-right">Inside ({100 - 2 * lo}%)</th><th className="px-2 text-right">Above ({lo}%)</th></tr></thead>
+            <thead><tr className="text-muted-foreground"><th className="px-2 text-left">Anchor</th>{calibHeads(lo, "bbs-validate-calib")}</tr></thead>
             <tbody>{(["own", "peer", "growth", "rates", "blend"] as CalibKey[]).map((k) => <tr key={k} className={k === "blend" ? "border-t border-border font-semibold" : ""}><td className="px-2">{CALIB_LABELS[k]}</td><CalibCells st={val.byKey[k]} lo={lo} /></tr>)}</tbody>
           </table>
         </div>
         <div>
           <div className="font-semibold mb-1">Blend by sub-industry</div>
           <table data-testid="bbs-validate-groups">
-            <thead><tr className="text-muted-foreground"><th className="px-2 text-left">Sub-industry</th><th className="px-2 text-right">n</th><th className="px-2 text-right">Below</th><th className="px-2 text-right">Inside</th><th className="px-2 text-right">Above</th></tr></thead>
+            <thead><tr className="text-muted-foreground"><th className="px-2 text-left">Sub-industry</th>{calibHeads(lo, "bbs-validate-groups")}</tr></thead>
             <tbody>{groups.map(([g, st]) => <tr key={g}><td className="px-2 truncate max-w-[200px]" title={g}>{g}</td><CalibCells st={st} lo={lo} /></tr>)}</tbody>
           </table>
         </div>
         <div className="flex flex-col gap-2">
-          <div className="font-semibold">Does Skew rank forward price returns?</div>
-          <RvTable name="Skew (high = better)" rv={val.skew} testId="bbs-validate-skew" />
+          <div className="font-semibold">Does Up ÷ down rank forward price returns?</div>
+          <RvTable name="Up ÷ down (high = better)" rv={val.skew} testId="bbs-validate-skew" />
           <RvTable name="Control: cheap vs own history" rv={val.cheap} testId="bbs-validate-cheap" />
           <div className="text-muted-foreground max-w-[520px]" data-testid="bbs-validate-verdict">{verdict} Month-end rebalances, point-in-time (each date sees only data up to it); t-stats Newey-West. Price returns, no dividends.</div>
         </div>
@@ -311,10 +355,13 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
   }, [filtered, sort]);
   const onSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: (s.dir * -1) as 1 | -1 } : { key: k, dir: k === "ticker" || k === "name" || k === "subindustry" ? 1 : -1 }));
 
-  const Th = ({ k, label, right, title }: { k: string; label: string; right?: boolean; title?: string }) => (
-    <th className={`px-2 py-1.5 whitespace-nowrap cursor-pointer select-none hover:text-foreground ${right ? "text-right" : "text-left"}`} title={title}>
-      <span className={`inline-flex items-center gap-0.5 ${right ? "justify-end" : ""}`}>
-        <span onClick={() => onSort(k)} data-testid={`bbs-sort-${k}`}>{label}</span>
+  // Header text = the BBS_COLUMNS label (same words as the filter chips) unless overridden.
+  const Th = ({ k, label, right }: { k: string; label?: string; right?: boolean }) => (
+    <th className={`px-2 py-1.5 cursor-pointer select-none hover:text-foreground align-bottom ${right ? "text-right" : "text-left"}`} data-col={k}>
+      <span className={`inline-flex items-end gap-0.5 ${right ? "justify-end" : ""}`}>
+        <Hinted id={`bbs-col-${k}`} hint={BBS_HELP[k]} span>
+          <span onClick={() => onSort(k)} data-testid={`bbs-sort-${k}`} className="whitespace-normal max-w-[8rem] leading-tight">{label ?? BBS_COLUMNS.find((c) => c.key === k)?.label ?? k}</span>
+        </Hinted>
         {sort.key === k && (sort.dir === 1 ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}
         {BBS_COLUMNS.some((c) => c.key === k) && <ColumnFilterButton cf={cf} columnKey={k} rows={withYours} />}
       </span>
@@ -372,13 +419,13 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
       <div className="px-3 py-1 flex items-center gap-3 text-[10px] text-muted-foreground border-b border-border/50 flex-wrap">
         {running && <span className="inline-flex items-center gap-1" data-testid="bbs-progress"><Loader2 className="w-3 h-3 animate-spin text-amber-400" />{progress || "Working…"}</span>}
         {!running && rows.length > 0 && <span data-testid="bbs-summary">
-          {rows.length} names · <span className="text-emerald-400">{counts.up}</span> with Skew ≥ 1.5 · <span className="text-rose-400">{counts.down}</span> ≤ 0.67 · <span className="text-amber-400">{counts.dis}</span> where the anchors disagree
+          {rows.length} names · <span className="text-emerald-400">{counts.up}</span> with Up ÷ down ≥ 1.5 · <span className="text-rose-400">{counts.down}</span> ≤ 0.67 · <span className="text-amber-400">{counts.dis}</span> where the anchors disagree
           {ranWith && <> · P/FFO {ranWith.period}, {ranWith.band}/{100 - ranWith.band}, {HORIZONS.find((h) => h.k === ranWith.horizon)?.label}</>}
           {skipped.length > 0 && <span title={skipped.join(", ")}> · {skipped.length} skipped (no positive P/FFO)</span>}
         </span>}
         {stale && !running && <span className="text-amber-400" data-testid="bbs-stale">settings changed since the last run — Run again to apply</span>}
         {err && <span className="text-rose-400" data-testid="bbs-error">{err}</span>}
-        <span className="ml-auto">Multiple only: prices = multiple × today's consensus. Validated 2026-11-13 on prod: a raw 20/80 blend held 52.6% of 12-month outcomes (target 60%), so the bear is widened ×1.5 by default (fit ×1.49 → 59.7% inside, on target); Skew did not rank returns (IC −0.04, t −1.3).</span>
+        <span className="ml-auto">Multiple only: prices = multiple × today's consensus. Validated 2026-11-13 on prod: a raw 20/80 blend held 52.6% of 12-month outcomes (target 60%), so the bear is widened ×1.5 by default (fit ×1.49 → 59.7% inside, on target); Up ÷ down did not rank returns (rank corr. −0.04, t −1.3).</span>
       </div>
       {(valBusy || valMsg) && <div className="px-3 py-1 text-[10px] text-muted-foreground border-b border-border/50 inline-flex items-center gap-1" data-testid="bbs-validate-progress">{valBusy && <Loader2 className="w-3 h-3 animate-spin text-amber-400" />}{valMsg}</div>}
       {val && <ValidatePanel val={val} withSettings={valWith} open={showVal} onToggle={() => setShowVal((v) => !v)} />}
@@ -394,24 +441,29 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
           <table className="w-full text-[11px]" data-testid="bbs-table">
             <thead className="sticky top-0 bg-card/95 backdrop-blur text-muted-foreground border-b border-border z-10">
               <tr>
-                <Th k="ticker" label="Ticker" />
-                <Th k="name" label="Name" />
-                <Th k="subindustry" label="Sub-industry" />
-                <Th k="m0" label="P/FFO" right />
-                <Th k="pct" label="Pctile" right title="Where today's P/FFO sits in its own history (NTM basis, lookback window)" />
-                <Th k="bear" label="Bear" right />
-                <Th k="mid" label="Mid" right />
-                <Th k="bull" label="Bull" right />
-                <Th k="down" label="↓ Bear" right />
-                <Th k="up" label="↑ Bull" right />
-                <Th k="skew" label="Skew" right title="Upside to the bull case ÷ |downside to the bear case| (downside floored at 2%; all ↑ = the bear case is above today)" />
-                <Th k="bearPrice" label="Bear $" right />
-                <Th k="bullPrice" label="Bull $" right />
-                <Th k="spread" label="Agree" right title="Spread of the anchors' mid multiples as % of today's — wide (> 25%) = the anchors disagree" />
-                <Th k="nOk" label="Used" right title="Anchors in the blend (of 4)" />
-                {showAnchors && ANCHOR_KEYS.map((k) => <th key={k} className="px-2 py-1.5 text-right whitespace-nowrap">{ANCHOR_LABELS[k]}</th>)}
-                <Th k="yours" label="Yours" right title="Your P/FFO for this name (set in the Workbench lens)" />
-                <Th k="yoursMove" label="Yours %" right />
+                <Th k="ticker" />
+                <Th k="name" />
+                <Th k="subindustry" />
+                <Th k="m0" label={`P/FFO ${period}`} right />
+                <Th k="pct" right />
+                <Th k="bear" right />
+                <Th k="mid" right />
+                <Th k="bull" right />
+                <Th k="down" right />
+                <Th k="up" right />
+                <Th k="skew" right />
+                <Th k="bearPrice" right />
+                <Th k="bullPrice" right />
+                <Th k="spread" right />
+                <Th k="nOk" right />
+                {showAnchors && ANCHOR_KEYS.map((k) => (
+                  <th key={k} className="px-2 py-1.5 text-right align-bottom">
+                    <ColHead label={ANCHOR_RANGE_HEAD[k]} col={`anchor-${k}`} align="right" hintId={`bbs-col-anchor-${k}`}
+                      hint={{ does: `The ${ANCHOR_LABELS[k]} anchor's bear – bull P/FFO.`, read: "✗ = computed but not in the blend." }} />
+                  </th>
+                ))}
+                <Th k="yours" right />
+                <Th k="yoursMove" right />
                 <th className="px-2 py-1.5" />
               </tr>
             </thead>

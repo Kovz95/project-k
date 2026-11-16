@@ -301,7 +301,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
         <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span></div>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground border-b border-border"><tr>
-            {wth("rank", swHeader("rank"), "text-right", undefined, "rank")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "Sorts by calendar start date; filter on the label")}{showPaths && <th className="px-1 text-left" title="Average path through the window across finished years (ends on Avg)">Path</th>}{wth("when", swHeader("starts"), "text-left", undefined, "starts")}
+            {wth("rank", swHeader("rank"), "text-right", undefined, "rank")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "The name's strongest qualifying window on this side (picked by the rank-by stat), start → end. Sorts by calendar start date; the filter matches the label text.")}{showPaths && <th className="px-1 text-left"><Hinted id="srk-w-col-path" span hint={{ does: "Average path through the window across finished years.", read: "Ends on the Avg window % value." }}><span>Path</span></Hinted></th>}{wth("when", swHeader("starts"), "text-left", undefined, "starts")}
             {wth("avg", swHeader("avg"), "text-right", undefined, "avg")}{wth("med", swHeader("med"), "text-right", undefined, "med")}{wth("win", swHeader("win"), "text-right", undefined, "win")}{wth("t", swHeader("t"), "text-right", undefined, "t")}{wth("n", swHeader("n"), "text-right", undefined, "n")}
             {wth("now", swHeader("now"), "text-right", undefined, "now")}{wth("course", swHeader("course"), "text-right", undefined, "course")}{wth("rest", swHeader("rest"), "text-right", undefined, "rest")}{wth("count", swHeader("count"), "text-right", undefined, "count")}<th />
           </tr></thead>
@@ -372,7 +372,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
         </div>
       </div>
       <CourseStudyPanel subject={pairsMode ? "pairs" : "stocks"} tickers={studyTickers} pairBars={pairBars} scanOpts={scanOpts} />
-      <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at IC t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
+      <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at rank corr. t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
       <ColumnFilterBar cf={cf} shown={shownBy.bull.length + shownBy.bear.length} total={picks.bull.length + picks.bear.length} className="px-3 py-1 border-b border-border bg-card/30" />
       <div className="grid grid-cols-1 min-[1680px]:grid-cols-2 gap-x-3">
         {table("bull")}
@@ -669,7 +669,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
             {th("rank", swHeader("rank"), "text-right", undefined, FORECAST_RANK_HINT)}
             {th("ticker", "Ticker", "text-left")}
             {th("name", "Name", "text-left")}
-            {th("group", "Peer group", "text-left")}
+            {th("group", "Peer group", "text-left", undefined, { does: "The classification group the name is compared with when 'vs peers' is on (level set by the peer-level picker)." })}
             {th("score", swHeader("score"), "text-right", undefined, swHint("score"))}
             {th("exp", expHeader, "text-right", undefined, swHint("exp"))}
             {th("raw", swHeader("raw"), "text-right", undefined, swHint("raw"))}
@@ -735,7 +735,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
       <div className="border-t border-border px-3 py-2 space-y-1.5" data-testid="srk-validate">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-semibold">Validate</span>
-          <span className="text-muted-foreground text-[11px]">walk the score forward: month-end rebalances, forward 1M / 3M returns, IC (Spearman) with Newey-West t, top-minus-bottom fifth</span>
+          <span className="text-muted-foreground text-[11px]">walk the score forward: month-end rebalances, forward 1M / 3M returns, rank corr. (Spearman) with Newey-West t, top-minus-bottom fifth</span>
           <Hinted id="srk-val-years"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">years
             <Input type="number" min={2} max={20} value={cfg.valYears} onChange={(e) => setCfg({ valYears: Math.max(2, Math.min(20, Math.round(+e.target.value || 8))) })} className="h-6 w-12 text-[11px]" data-testid="srk-val-years" /></label></Hinted>
           <Hinted id="srk-val-within"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={cfg.valWithin} disabled={cfg.peerLevel === "scope"} onChange={(e) => setCfg({ valWithin: e.target.checked })} data-testid="srk-val-within" /> within peer groups</label></Hinted>
@@ -792,9 +792,9 @@ function ValidateCard({ val }: { val: SRValidateResult }) {
   const hs = val.real.summaries;
   const realT = hs[0]?.icT ?? null, placT = val.placebo?.summaries[0]?.icT ?? null;
   const verdict = realT === null ? "Not enough rebalance dates to judge." :
-    Math.abs(realT) >= 2 && (placT === null || Math.abs(placT) < 2) ? `The seasonal score ranks this scope at ${hs[0].label} (IC t ${realT.toFixed(2)}) and the placebo doesn't — an edge worth using.`
-      : Math.abs(realT) >= 2 ? `IC t ${realT.toFixed(2)}, but the placebo also clears 2 (t ${placT!.toFixed(2)}): the 'edge' is not specific to the calendar.`
-      : `No usable edge: ${hs[0].label} IC t ${realT.toFixed(2)} (|t| < 2). Seasonality doesn't rank this scope on this test.`;
+    Math.abs(realT) >= 2 && (placT === null || Math.abs(placT) < 2) ? `The seasonal score ranks this scope at ${hs[0].label} (rank corr. t ${realT.toFixed(2)}) and the placebo doesn't — an edge worth using.`
+      : Math.abs(realT) >= 2 ? `Rank corr. t ${realT.toFixed(2)}, but the placebo also clears 2 (t ${placT!.toFixed(2)}): the 'edge' is not specific to the calendar.`
+      : `No usable edge: ${hs[0].label} rank corr. t ${realT.toFixed(2)} (|t| < 2). Seasonality doesn't rank this scope on this test.`;
   return (
     <div className="space-y-1" data-testid="srk-val-result">
       <div className="text-[11px]" data-testid="srk-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{val.names} names · {val.real.rows.length} rebalances · {(val.ms / 1000).toFixed(1)}s</span></div>

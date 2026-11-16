@@ -20,6 +20,10 @@ import { useGridColor, labelsOnFor, type LabelsMode } from "@/lib/gridPref";
 import { type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { Hinted } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import { ATTR_HEAD, ATTR_HELP } from "@/lib/attributionColumns";
+import type { ColHelp } from "@/lib/columns/types";
 import { multipleContext, multipleName, richCheap, ordinal, fmtX, lookbackLabel, ValuationStrip, type MultipleContext } from "@/components/AttributionValuation";
 import { WINDOW_OPTIONS, BASIS_FAMILIES, BASIS_PERIODS, getBasisDef, getStartIndex, loadBasisAlignedAny, resampleAlignedWeekly, buildRollingPath, type RollingPoint, type BasisMode, type BasisFamily, type BasisPeriod, type AlignedData, type AttributionRow } from "@/lib/attribution";
 
@@ -1105,6 +1109,7 @@ interface RunTableRow {
   multNow: number | null; pct5Y: number | null; ctx: MultipleContext | null;
 }
 // multShare is stored 0–1 but shown as a % → filter in the % shown.
+const RUN_RICHNESS_HEAD = "Richness vs 5Y (0–⁠100)";
 const runNum = (key: "total" | "mult" | "est" | "multShare" | "multNow" | "pct5Y", label: string): FilterColumn<RunTableRow> =>
   ({ key, type: "num", label, get: (r) => (key === "multShare" && r[key] != null ? (r[key] as number) * 100 : r[key]) });
 export const RUN_TABLE_COLUMNS: FilterColumn<RunTableRow>[] = [
@@ -1113,8 +1118,10 @@ export const RUN_TABLE_COLUMNS: FilterColumn<RunTableRow>[] = [
   { key: "basis", type: "cat", label: "Basis", get: (r) => r.basis },
   { key: "window", type: "cat", label: "Window", get: (r) => r.window },
   { key: "period", type: "text", label: "Period", get: (r) => r.period },
-  runNum("total", "Total %"), runNum("mult", "Multiple %"), runNum("est", "Estimates %"),
-  runNum("multShare", "Mult. share (0–1)"), runNum("multNow", "Multiple now"), runNum("pct5Y", "vs 5Y pctile"),
+  // Labels match the column headers (docs/plain-english-headers-plan.md C2). "% from
+  // re-rating" filters on the 0–100 scale shown (it was mislabelled "(0–1)").
+  runNum("total", ATTR_HEAD.priceMoveSimple()), runNum("mult", ATTR_HEAD.rerating), runNum("est", ATTR_HEAD.revisions),
+  runNum("multShare", `${ATTR_HEAD.shareFromRerating} (0–100)`), runNum("multNow", "Multiple now"), runNum("pct5Y", RUN_RICHNESS_HEAD),
 ];
 
 function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResult {
@@ -1272,9 +1279,14 @@ export function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolve
   }), [runs, results, displaySymbol]);
   const shownRunRows = useMemo(() => cf.apply(runRows), [cf.apply, runRows]);
   const shownRunById = useMemo(() => new Map(shownRunRows.map(x => [x.id, x])), [shownRunRows]);
-  const runHead = (label: string, key: string, right = false, title?: string) => (
-    <th className={`${right ? "text-right" : "text-left"} ${key === "pct5Y" ? "" : "pr-3"} font-normal`} title={title}>
-      <span className="inline-flex items-center gap-1">{label}<ColumnFilterButton cf={cf} columnKey={key} rows={runRows} /></span>
+  const runHead = (label: string, key: string, right = false, hint?: ColHelp) => (
+    <th className={`${right ? "text-right" : "text-left"} ${key === "pct5Y" ? "" : "pr-3"} font-normal align-bottom`}>
+      {hint ? (
+        <ColHead label={label} col={key} hint={hint} hintId={`attr-runs-col-${key}`} align={right ? "right" : "left"}
+          filter={<ColumnFilterButton cf={cf} columnKey={key} rows={runRows} />} />
+      ) : (
+        <span className="inline-flex items-center gap-1">{label}<ColumnFilterButton cf={cf} columnKey={key} rows={runRows} /></span>
+      )}
     </th>
   );
   // Adding/removing a column resizes the others; their view preservers keep
@@ -1297,12 +1309,12 @@ export function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolve
               {runHead("Basis", "basis")}
               {runHead("Window", "window")}
               {runHead("Period", "period")}
-              {runHead("Total", "total", true)}
-              {runHead("Multiple", "mult", true)}
-              {runHead("Estimates", "est", true)}
-              {runHead("Mult. share", "multShare", true)}
-              {runHead("Multiple now", "multNow", true, "Current multiple")}
-              {runHead("vs 5Y", "pct5Y", true, "Percentile of the current multiple within its trailing 5Y (or available) history")}
+              {runHead(ATTR_HEAD.priceMoveSimple(), "total", true, ATTR_HELP.priceMoveSimple("run's"))}
+              {runHead(ATTR_HEAD.rerating, "mult", true, ATTR_HELP.rerating("run's"))}
+              {runHead(ATTR_HEAD.revisions, "est", true, ATTR_HELP.revisions("run's"))}
+              {runHead(ATTR_HEAD.shareFromRerating, "multShare", true, ATTR_HELP.shareFromRerating())}
+              {runHead("Multiple now", "multNow", true, { does: "The run's valuation multiple today, on the run's basis." })}
+              {runHead(RUN_RICHNESS_HEAD, "pct5Y", true, { ...ATTR_HELP.richness(), note: "Hover a cell for the average, z and the rich / cheap read." })}
             </tr>
           </thead>
           <tbody>
@@ -1394,22 +1406,25 @@ interface TablePanelProps {
 export const ATTR_TABLE_COLUMNS: FilterColumn<AttributionRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "basis", type: "cat", label: "Basis", get: (r) => r.basis },
-  { key: "totalPct", type: "num", label: "Total %", get: (r) => r.totalPct },
-  { key: "multiplePct", type: "num", label: "Multiple %", get: (r) => r.multiplePct },
-  { key: "estimatePct", type: "num", label: "Estimate %", get: (r) => r.estimatePct },
-  // Stored 0–1, shown as a % → filter in the % shown.
-  { key: "multipleShare", type: "num", label: "Multiple Share %", get: (r) => (r.multipleShare == null ? null : r.multipleShare * 100) },
-  { key: "direction", type: "cat", label: "Direction", get: (r) => (r.sameDirection ? "aligned" : "offsetting") },
+  // Labels match the headers (docs/plain-english-headers-plan.md C1): the price move is a
+  // SIMPLE % change, re-rating / revisions are LOG % changes (so they don't add up).
+  { key: "totalPct", type: "num", label: ATTR_HEAD.priceMoveSimple(), get: (r) => r.totalPct },
+  { key: "multiplePct", type: "num", label: ATTR_HEAD.rerating, get: (r) => r.multiplePct },
+  { key: "estimatePct", type: "num", label: ATTR_HEAD.revisions, get: (r) => r.estimatePct },
+  // Stored 0–1, shown as a % → filter in the % shown (0–100).
+  { key: "multipleShare", type: "num", label: `${ATTR_HEAD.shareFromRerating} (0–100)`, get: (r) => (r.multipleShare == null ? null : r.multipleShare * 100) },
+  { key: "direction", type: "cat", label: ATTR_HEAD.driversAgree, get: (r) => (r.sameDirection ? "aligned" : "offsetting") },
 ];
 
 export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, tableProgress, windowDays, cf, baseRows }: TablePanelProps) {
   const windowLabel = windowDays === 0 ? "YTD" : (WINDOW_OPTIONS.find(o => o.days === windowDays)?.label ?? `${windowDays}d`);
 
-  function SortableHeader({ k, label, align = "right" }: { k: string; label: string; align?: "left" | "right" }) {
+  function SortableHeader({ k, label, align = "right", hint }: { k: string; label: string; align?: "left" | "right"; hint?: ColHelp }) {
+    const text = <span className="whitespace-normal max-w-[8rem] leading-tight">{label}</span>;
     return (
-      <th onClick={() => handleSort(k)} className={`px-2 py-1.5 cursor-pointer hover:bg-muted/40 select-none ${align === "right" ? "text-right" : "text-left"}`}>
+      <th onClick={() => handleSort(k)} data-col={k} className={`px-2 py-1.5 cursor-pointer hover:bg-muted/40 select-none align-bottom ${align === "right" ? "text-right" : "text-left"}`}>
         <div className={`flex items-center gap-1 ${align === "right" ? "justify-end" : ""}`}>
-          <span>{label}</span>
+          {hint ? <Hinted id={`attr-table-col-${k}`} hint={hint} span>{text}</Hinted> : text}
           {sortKey === k ? (sortDir === "asc" ? <SortAsc className="w-2.5 h-2.5" /> : <SortDesc className="w-2.5 h-2.5" />) : <ArrowUpDown className="w-2.5 h-2.5 opacity-30" />}
           <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />
         </div>
@@ -1425,7 +1440,7 @@ export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, t
         </div>
       ) : baseRows.length === 0 ? (
         <div className="text-[11px] text-muted-foreground">
-          Click "Run on N" above to compute the attribution table for the active universe over the {windowLabel} window. Each row decomposes the ticker's total log-return into multiple-expansion vs estimate-revision contributions.
+          Click "Run on N" above to compute the attribution table for the active universe over the {windowLabel} window. Each row splits the ticker's move into re-rating (multiple change) and revisions (estimate change), both in log %; the price move column is a simple % change.
         </div>
       ) : (
         <>
@@ -1435,12 +1450,12 @@ export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, t
             <tr>
               {SortableHeader({ k: "ticker", label: "Ticker", align: "left" })}
               {SortableHeader({ k: "basis", label: "Basis", align: "left" })}
-              {SortableHeader({ k: "totalPct", label: `Total % (${windowLabel})` })}
-              {SortableHeader({ k: "multiplePct", label: "Multiple %" })}
-              {SortableHeader({ k: "estimatePct", label: "Estimate %" })}
-              {SortableHeader({ k: "multipleShare", label: "Multiple Share" })}
-              {SortableHeader({ k: "direction", label: "Direction", align: "left" })}
-              <th className="px-2 py-1.5 text-left w-[200px]">Composition</th>
+              {SortableHeader({ k: "totalPct", label: ATTR_HEAD.priceMoveSimple(windowLabel), hint: ATTR_HELP.priceMoveSimple(windowLabel) })}
+              {SortableHeader({ k: "multiplePct", label: ATTR_HEAD.rerating, hint: ATTR_HELP.rerating(windowLabel) })}
+              {SortableHeader({ k: "estimatePct", label: ATTR_HEAD.revisions, hint: ATTR_HELP.revisions(windowLabel) })}
+              {SortableHeader({ k: "multipleShare", label: ATTR_HEAD.shareFromRerating, hint: ATTR_HELP.shareFromRerating() })}
+              {SortableHeader({ k: "direction", label: ATTR_HEAD.driversAgree, align: "left", hint: ATTR_HELP.driversAgree() })}
+              <th className="px-2 py-1.5 text-left w-[200px] align-bottom"><ColHead label={ATTR_HEAD.moveSplit} col="composition" hint={ATTR_HELP.moveSplit()} hintId="attr-table-col-composition" /></th>
             </tr>
           </thead>
           <tbody>

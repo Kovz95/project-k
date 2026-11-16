@@ -74,7 +74,7 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-mode-ladder": {
     does: "Score every pair once per timeframe rung (default W ▸ D ▸ H) and combine top-down: the highest timeframe sets direction, lower rungs confirm, abstain or (Confluence) add strength — never overrule.",
-    read: "Adds a rank column per rung and an Aligned column; the Calls tab gains rung badges and a Pullbacks view.",
+    read: "Adds a rank column per rung (Weekly rank, Daily rank…) and a Rungs agreeing column; the Calls tab gains rung badges and a Pullbacks view.",
     note: LADDER_FINDING,
   },
   "prk-freq-hourly": {
@@ -162,7 +162,7 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-cancel": { does: "Stop the run; the previous result stays on screen." },
   "prk-export": {
-    does: "Download the current ranking as CSV: rank, Δ, score, W/L/N, margin, agree %, per-rung ranks and Aligned (ladder), judge ranks when shown, best / worst pair.",
+    does: "Download the current ranking as CSV: rank, rank change, score, pairs won / lost / undecided, margin, % agreeing, per-rung ranks and rungs agreeing (ladder), judge ranks when shown, strongest win / worst loss.",
   },
 
   // ── Judge editor ──────────────────────────────────────────────────────────
@@ -269,7 +269,7 @@ export const PRK_HINTS: HintCatalog = {
     read: "Green ≥ 90 %, amber ≥ 75 %. Ladder verdicts are non-linear, so a few cycles are expected there.",
   },
   "prk-stale": { does: "Scope, judges or config changed after this result was computed — Run again to refresh." },
-  "prk-tab-rank": { does: "The ranking: one row per name with score, W/L/N, margin, agreement, best / worst pair, rung ranks and Aligned (ladder)." },
+  "prk-tab-rank": { does: "The ranking: one row per name with score, pairs won / lost / undecided, verdict margin, % pairs agreeing, strongest win / worst loss, rung ranks and Rungs agreeing (ladder)." },
   "prk-tab-ratios": { does: "Ratio charts for the legs in scope, independent of the run." },
   "prk-tab-matrix": {
     does: "The N×N verdict matrix: cell (A, B) = how strongly A beats B. Click a cell for the pair detail.",
@@ -279,7 +279,7 @@ export const PRK_HINTS: HintCatalog = {
     does: "Transitivity check: cyclic triangles (A ▸ B ▸ C ▸ A), pairs the final order overrules, and your manual overrides.",
   },
   "prk-tab-calls": {
-    does: "The strongest pair calls as a trade list, with rung badges and Aligned in ladder mode, plus hand-offs to Weekly Ranks and chart walls.",
+    does: "The strongest pair calls as a trade list, with rung badges and rungs agreeing in ladder mode, plus hand-offs to Weekly Ranks and chart walls.",
   },
   "prk-tab-validate": {
     does: "Walk-forward test of this composite (and the ladder rules / rungs) against forward returns, with alignment buckets and a fitted-weights proposal.",
@@ -292,7 +292,7 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-rankcols": {
     does: "Also rank each name inside its classification group and pool those ranks — from this same run (every group's tournament is a sub-matrix of the full verdict matrix).",
-    read: "Adds Group / Group # / Pooled # columns.",
+    read: "Adds Group / Rank in group / Pooled rank columns.",
   },
   "prk-rank-view-group": { does: "By group: one block per group, ranked inside it." },
   "prk-rank-view-pooled": {
@@ -304,7 +304,7 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-collapse-all": { does: "Collapse or expand every group block." },
   "prk-compare-snap": {
-    does: "Which earlier run the Δ column compares against: the previous day's snapshot or a specific saved date.",
+    does: "Which earlier run the Rank chg vs snapshot column compares against: the previous day's snapshot or a specific saved date.",
     read: "+ = moved up since that snapshot.",
   },
   "prk-align-head": {
@@ -340,16 +340,16 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-val-run": {
     does: "Walk-forward: at each rebalance date in the window, re-score every pair using only bars before that date, aggregate to a ranking, and check it against the next 1M / 3M (or 1W / 1M for hourly) realised returns.",
-    read: "IC = Spearman(score, forward return). Q1−Q5 = top-fifth minus bottom-fifth forward return, annualised. t is across rebalance dates. Hit = share of periods with IC > 0.",
+    read: "Rank corr. (IC) = Spearman(score, forward return). Top − bottom fifth = top-fifth minus bottom-fifth forward return, annualised. t is across rebalance dates. % periods rank corr. > 0 = share of rebalances with a positive IC.",
     note: "Ladder mode scores every rung as-of each month-end (closed bars only), combines under all three rules and each rung alone, and buckets forward pair returns by alignment.",
   },
   "prk-val-cancel": { does: "Stop the validation; nothing is recorded." },
   "prk-val-ladder-label": { does: "Ladder validation: all three rules plus each rung alone, month-end rebalances on the daily axis." },
   "prk-val-within-note": {
-    does: "Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill.",
+    does: "Each group is validated as its own tournament; rank corr. and top − bottom fifth are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill.",
   },
   "prk-val-compare": {
-    does: "One row per judge / rule / rung: name-level IC, t and Q1−Q5 at both horizons, pair-level IC, excess (pair-only) IC and the top-10 pair book.",
+    does: "One row per judge / rule / rung: name-level rank corr., its t and top − bottom fifth at both horizons, pair-verdict rank corr., pair-only rank corr. and the top-10 pair book.",
     read: "Read t first: |t| ≥ 2 is the bar; most rows on this universe sit well under it.",
   },
   "prk-val-align": {
@@ -421,7 +421,7 @@ export const PRK_EXPLAINERS: ExplainerCatalog = {
     more: "docs/pair-rank-mtf-plan.md §1, §8, §9",
   },
   "prk-align-head": {
-    title: "What Aligned measures",
+    title: "What Rungs agreeing measures",
     intro: "Per pair: how many of the R rungs (top included) are decided and share the top rung's sign; 0 when the top rung is itself neutral. Per name (this column): the mean over the name's top-decided pairs.",
     rows: [
       { label: "R/R", does: "Weekly, daily and hourly all favour the same leg.", reads: "Every timeframe already in gear — entry may be chasing an extended move." },
@@ -429,7 +429,7 @@ export const PRK_EXPLAINERS: ExplainerCatalog = {
       { label: "R−1, middle dissents", does: "One dissenter that is not the lowest rung (3+ rungs only).", reads: "Mixed." },
       { label: "≤ R−2", does: "Two or more lower rungs neutral or opposed.", reads: "Counter-trend below the top rung." },
     ],
-    finding: "Under the Ladder rule Aligned does not touch the score at all — it is pure context. Under Confluence and Stack it is what scales the score. " + LADDER_FINDING,
+    finding: "Under the Ladder rule Rungs agreeing does not touch the score at all — it is pure context. Under Confluence and Stack it is what scales the score. " + LADDER_FINDING,
     more: "docs/pair-rank-mtf-plan.md §1, §8",
   },
   "prk-ladder-classic": {
@@ -470,13 +470,14 @@ export const PRK_EXPLAINERS: ExplainerCatalog = {
   "prk-val-run": {
     title: "Reading the Validate table",
     rows: [
-      { label: "IC", does: "Spearman rank correlation between the as-of score and the next period's realised return, averaged over rebalance dates.", reads: "Sign = direction right; |IC| 0.05 is decent for a cross-section this small." },
-      { label: "t", does: "Mean IC divided by its standard error across rebalance dates.", reads: "|t| ≥ 2 is the bar." },
-      { label: "Hit", does: "Share of rebalance dates with IC > 0.", reads: "Consistency, not size." },
-      { label: "Q1−Q5 ann.", does: "Top-fifth minus bottom-fifth forward log return, annualised.", reads: "What a long/short book of the ranking would have made." },
-      { label: "Pair IC", does: "IC of the pair verdicts against the ratio's own forward move.", reads: "Pair-level skill before aggregation." },
-      { label: "Excess IC", does: "IC of the pair-only part of the verdict, with each name's drift removed.", reads: "≈ 0 means the composite is just ranking names, not pairs." },
-      { label: "Top-10 ann.", does: "A name-capped book of the ten strongest direct pair verdicts, annualised.", reads: "The Calls tab as a strategy." },
+      { label: "Rank corr. fwd {h}", does: "Spearman rank correlation (IC) between the as-of score and the next period's realised return, averaged over rebalance dates.", reads: "Sign = direction right; |IC| 0.05 is decent for a cross-section this small." },
+      { label: "Rank corr. t {h}", does: "Mean IC divided by its standard error across rebalance dates.", reads: "|t| ≥ 2 is the bar." },
+      { label: "% periods rank corr. > 0", does: "Share of rebalance dates with IC > 0.", reads: "Consistency, not size." },
+      { label: "Top − bottom fifth {h}, ann. %", does: "Top-fifth minus bottom-fifth forward log return, annualised.", reads: "What a long/short book of the ranking would have made." },
+      { label: "Pair-verdict rank corr.", does: "IC of the pair verdicts against the ratio's own forward move.", reads: "Pair-level skill before aggregation." },
+      { label: "Pair-only rank corr.", does: "IC of the pair-only part of the verdict, with each name's drift removed.", reads: "≈ 0 means the composite is just ranking names, not pairs." },
+      { label: "Top-10 pair book, ann. %", does: "A name-capped book of the ten strongest direct pair verdicts, annualised.", reads: "The Calls tab as a strategy." },
+      { label: "% not explained by name rank", does: "Share of verdict variance one score per name can't reproduce.", reads: "≈ 0 = the pair list just restates the name ranking." },
     ],
     finding: "Within-level runs measure IC on pooled within-group percentile ranks (returns demeaned by group) so sector drift cannot pass as pair skill.",
     more: "docs/pair-rank-plan.md · docs/pair-rank-mtf-plan.md §8",

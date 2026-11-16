@@ -2,6 +2,14 @@
 // Answers: do the pair verdicts themselves predict the ratio's forward move, and
 // does the part the name ranking can't express ("excess") carry anything?
 import { horizonLabel, freqCal, type PairWFResult, type PairSignal, type PairStat, type Frequency } from "@/lib/pairRank";
+import { ColHead } from "@/components/ColHead";
+import { PRK_VAL, colOf, type PrkValCtx } from "@/lib/pairRankColumns";
+
+/** Validate-tab column header from lib/pairRankColumns (label + hover definition). */
+export function VH({ k, ctx, align = "right" }: { k: string; ctx: PrkValCtx; align?: "left" | "right" }) {
+  const c = colOf(PRK_VAL, k, ctx);
+  return <ColHead col={[k, ctx.h, ctx.k].filter(Boolean).join("-")} hintId={`prk-vcol-${k}`} label={c.label} hint={c.hint} align={align} />;
+}
 
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const pct2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
@@ -33,10 +41,10 @@ export function PairLevelValidation({ pw, freq }: { pw: PairWFResult; freq?: Fre
       <div className="px-3 py-2 text-[11px] flex items-center gap-3 flex-wrap">
         <b>Pair level</b>
         <span className="text-muted-foreground">
-          each decided pair traded as a ratio; forward return = Δlog(A/B) · ~{Math.round(pw.meanDecided)} decided pairs per {freqCal(freq).rebalance}-end · top-K books cap each name at {pw.nameCap} · t across {freqCal(freq).rebalanceLabel} (t<sub>NW</sub> adjusts overlapping {horizonLabel(pw.summaries[pw.summaries.length - 1]?.horizon ?? 0, freq)} windows)
+          each decided pair traded as a ratio; forward return = Δlog(A/B) · ~{Math.round(pw.meanDecided)} decided pairs per {freqCal(freq).rebalance}-end · top-K books cap each name at {pw.nameCap} · t across {freqCal(freq).rebalanceLabel} (the autocorr-adj. t adjusts overlapping {horizonLabel(pw.summaries[pw.summaries.length - 1]?.horizon ?? 0, freq)} windows)
         </span>
         <span className="ml-auto" data-testid="prk-val-excess-share" title="Share of verdict variance (conf-weighted, atanh space) that one score per name cannot reproduce. ≈0 → the pair list is just the name ranking restated.">
-          excess share <b className={share !== null && share < 0.05 ? "text-muted-foreground" : "text-amber-300"}>{pct1(share)}</b>
+          % not explained by name rank <b className={share !== null && share < 0.05 ? "text-muted-foreground" : "text-amber-300"}>{pct1(share)}</b>
         </span>
       </div>
       {share !== null && share < 0.05 && (
@@ -49,11 +57,13 @@ export function PairLevelValidation({ pw, freq }: { pw: PairWFResult; freq?: Fre
           <div key={sm.horizon} className="border border-border/60 rounded text-[11px]" data-testid={`prk-val-pairs-${sm.horizon}`}>
             <div className="px-2 py-1 font-semibold border-b border-border/40">{horizonLabel(sm.horizon, freq, true)} forward · {sm.ic.direct.periods} periods{sm.nwLag ? ` · NW lag ${sm.nwLag}` : ""}</div>
             <table className="w-full">
-              <thead className="text-[10px] text-muted-foreground"><tr>
-                <th className="text-left px-2 py-0.5">Signal</th>
-                <th className="text-right px-1">IC</th><th className="text-right px-1">t</th><th className="text-right px-1">t<sub>NW</sub></th><th className="text-right px-1">IC&gt;0</th>
-                {pw.topKs.map((k) => <th key={k} className="text-right px-1" title={`Mean forward return of the top-${k} pair book per period, annualised`}>Top-{k} ann.</th>)}
-                {pw.topKs.map((k) => <th key={`t${k}`} className="text-right px-1" title={`Newey–West t of the top-${k} book's per-period return`}>Top-{k} t<sub>NW</sub></th>)}
+              <thead className="text-[10px] text-muted-foreground"><tr className="align-bottom">
+                {(() => { const c: PrkValCtx = { h: "", rebal: freqCal(freq).rebalanceLabel }; return (<>
+                <th className="text-left px-2 py-0.5"><VH k="signal" ctx={c} align="left" /></th>
+                <th className="text-right px-1"><VH k="ic" ctx={c} /></th><th className="text-right px-1"><VH k="icT" ctx={c} /></th><th className="text-right px-1"><VH k="icTNW" ctx={c} /></th><th className="text-right px-1"><VH k="icPos" ctx={c} /></th>
+                {pw.topKs.map((k) => <th key={k} className="text-right px-1"><VH k="topAnn" ctx={{ ...c, k }} /></th>)}
+                {pw.topKs.map((k) => <th key={`t${k}`} className="text-right px-1"><VH k="topT" ctx={{ ...c, k }} /></th>)}
+                </>); })()}
               </tr></thead>
               <tbody>
                 {SIGNALS.map((sg) => {

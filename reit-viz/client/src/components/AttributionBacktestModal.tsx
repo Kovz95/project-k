@@ -6,6 +6,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { X, FlaskConical, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ColHead } from "@/components/ColHead";
 import type { AlignedData } from "@/lib/attribution";
 import {
   runAttributionVerdictBacktest, DEFAULT_ATTR_BT, ATTR_STATES, ATTR_STATE_LABELS,
@@ -163,10 +164,20 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
             <table className="w-full text-[10px]" data-testid="attr-bt-table">
               <thead className="text-[9px] uppercase tracking-wider text-muted-foreground border-b border-border">
                 <tr>
-                  <th className="px-2 py-1 text-left">State</th>
-                  <th className="px-1 py-1 text-right">Samples</th>
+                  <th className="px-2 py-1 text-left align-bottom">State</th>
+                  <th className="px-1 py-1 text-right align-bottom">
+                    <ColHead label="# samples" col="samples" align="right" hintId="attr-bt-col-samples"
+                      hint={{ does: `Sampled dates (every ${params.stepDays}${unit}) classified into this state.`, read: "Small samples are noisy." }} />
+                  </th>
                   {params.horizons.map(h => (
-                    <th key={h} className="px-2 py-1 text-right">fwd {h}{unit} — med · hit · t</th>
+                    <th key={h} className="px-2 py-1 text-right align-bottom">
+                      <ColHead label={`Fwd ${h}${unit}: median (vs all) · % up · t`} col={`fwd${h}`} align="right" hintId={`attr-bt-col-fwd${h}`}
+                        hint={{
+                          does: `Forward ${h}${unit} return (log % of close) after dates in this state: the median, then in brackets the median minus the all-samples median, then the share above 0, then a plain t‑stat.`,
+                          read: "Green / red = the median's sign.",
+                          note: "The t‑stat is NOT clustered (unlike the Valuation Screener's t‑stat by month) and adjacent samples' windows overlap, so it is optimistic.",
+                        }} />
+                    </th>
                   ))}
                 </tr>
               </thead>

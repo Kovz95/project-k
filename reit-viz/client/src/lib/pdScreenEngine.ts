@@ -63,21 +63,46 @@ export function revivePdRow(r: any): any {
 }
 
 // Raw row values (NaN = n/a; the filter treats non-finite numbers as blank).
+// `label` is also the table header (docs/plain-english-headers-plan.md C7); hover
+// definitions live in PD_COLUMN_HELP. Filters / sorts persist by `key` (the nightly
+// alert in server/alerts/adapters.ts filters by key too), so labels are display-only.
 export const PD_COLUMNS: FilterColumn<any>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "name", type: "text", label: "Name", get: (r) => r.name },
-  { key: "peerClass", type: "cat", label: "Peer", get: (r) => r.peerClass || null },
+  { key: "peerClass", type: "cat", label: "Peer group", get: (r) => r.peerClass || null },
   { key: "verdict", type: "cat", label: "Verdict", get: (r) => r.verdict || null },
-  { key: "score", type: "num", label: "Score", get: (r) => r.score },
-  { key: "lastP", type: "num", label: "Prem %", get: (r) => r.lastP },
-  { key: "premGap", type: "num", label: "Prem gap", get: (r) => r.premGap },
-  { key: "premPctile", type: "num", label: "Prem pct", get: (r) => r.premPctile },
-  { key: "lastG", type: "num", label: "Growth Δ (pp)", get: (r) => r.lastG },
-  { key: "growthGap", type: "num", label: "Growth gap", get: (r) => r.growthGap },
-  { key: "growthPctile", type: "num", label: "Growth pct", get: (r) => r.growthPctile },
-  { key: "n", type: "num", label: "n", get: (r) => r.n },
+  { key: "score", type: "num", label: "Verdict score (−2 to +2)", get: (r) => r.score },
+  { key: "lastP", type: "num", label: "Premium to peers (%)", get: (r) => r.lastP },
+  { key: "premGap", type: "num", label: "Premium vs fair (pp)", get: (r) => r.premGap },
+  { key: "premPctile", type: "num", label: "Premium rank at this growth (0–100)", get: (r) => r.premPctile },
+  { key: "lastG", type: "num", label: "Growth vs peers (pp)", get: (r) => r.lastG },
+  { key: "growthGap", type: "num", label: "Growth vs fair (pp)", get: (r) => r.growthGap },
+  { key: "growthPctile", type: "num", label: "Growth rank at this premium (0–100)", get: (r) => r.growthPctile },
+  { key: "n", type: "num", label: "# history points", get: (r) => r.n },
   { key: "rationale", type: "text", label: "Rationale", get: (r) => r.rationale },
 ];
+
+/** Hover definitions for the P/D screener headers, keyed like PD_COLUMNS. */
+export const PD_COLUMN_HELP: Record<string, { does: string; read?: string; note?: string }> = {
+  peerClass: { does: "The peer group (at the classification level picked in the toolbar) whose median the premium and growth gap are measured against." },
+  verdict: { does: "Attractive / Neutral / Expensive from the two rank columns: is the premium low for this growth, and is growth high for this premium?" },
+  score: {
+    does: "+1 if today's premium is in the bottom quarter of what history paid at similar growth (−1 if in the top quarter), plus +1 if growth is in the top quarter of what history saw at a similar premium (−1 if in the bottom quarter).",
+    read: "+2 = cheapest on both reads, −2 = richest.",
+    note: "Built for multiples (high = rich). For a yield metric (dividend / FFO / AFFO yield, implied cap rate) a low premium means a LOWER yield, i.e. richer, so the score's premium leg points the wrong way.",
+  },
+  lastP: {
+    does: "Today's metric vs the peer-group median, as a % premium (+) or discount (−).",
+    read: "For multiples + = rich; for yield metrics + = a higher yield than peers (cheaper).",
+  },
+  premGap: { does: "Today's premium minus the median premium history paid at a similar growth gap, in percentage points.", read: "Negative = cheaper than history pays for this growth." },
+  premPctile: { does: "Where today's premium ranks among past premiums seen at a similar growth gap (0–100).", read: "25 or below = cheap for this growth (green); 75 or above = rich (red)." },
+  lastG: { does: "The name's growth minus the peer-median growth, in percentage points." },
+  growthGap: { does: "Today's growth gap minus the median growth gap history saw at a similar premium, in percentage points.", read: "Positive = more growth than this premium usually comes with." },
+  growthPctile: { does: "Where today's growth gap ranks among past growth gaps seen at a similar premium (0–100).", read: "75 or above = good (green); 25 or below = weak (red)." },
+  n: { does: "History points behind the two rank columns: the smaller of the two samples.", read: "Needs 20+; the band widens until it has them." },
+  rationale: { does: "The verdict in words." },
+};
 
 export interface PdScreenSettings { peerDimension: string; valuationMetricSel: string; growthMetricSel: string; sigmaFactor: number }
 

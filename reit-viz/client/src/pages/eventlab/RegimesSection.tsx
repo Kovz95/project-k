@@ -30,6 +30,11 @@ import { loadLegCloses, mapPool } from "@/lib/pairLegSeries";
 import { buildTimeline } from "@/lib/macroRegimesClient";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
 import { regimeScores, stateAt, regimeGroupRange } from "@/lib/perfGroupScores";
+import type { Hint } from "@/lib/hints/types";
+import {
+  regimeStatHeader, regimeStatHint, regimeStatFilterLabel, gapHeader, gapHint, gapFilterLabel, LUCK_HEADER, LUCK_HINT, LUCK_FILTER_LABEL,
+  RANK_POS, RANK_SCORE, RANK_AVG, RANK_BLOCKS, MATRIX_CORNER, sensCorner, type RegimeColCtx,
+} from "@/lib/regimeColumns";
 
 /** Default range widening for the Regimes group calls: nearest option to the prod walk-forward fit
  *  (10Y 91d preset, 2026-11-13: ×1.30 / ×1.26). Validate re-fits for other regimes. */
@@ -97,17 +102,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 // While-in stats (R1) and after-start stats (R3).
 const DUR = ["Ann", "Avg", "Med", "Win", "Ep"] as const;
 const AFT = ["Avg", "Med", "Win", "N", "Edge"] as const;
-const LABEL: Record<string, string> = { Ann: "Ann %", Avg: "Avg 1M", Med: "Med 1M", Win: "Win %", Ep: "Ep", N: "N", Edge: "Edge" };
-const TITLE: Record<string, string> = {
-  Ann: "Annualised return on days that started in this state (vs Subind: mean daily excess over the subindustry × 252)",
-  Avg: "Mean return of 21-trading-day blocks inside this state's spells",
-  Med: "Median return of 21-trading-day blocks inside this state's spells — the typical month, not dragged around by one big one",
-  Win: "Share of those 21-day blocks that were positive",
-  Ep: "Separate spells of this state inside the name's history — the independent evidence; days within one spell are not independent",
-  N: "Starts of this state with the full horizon inside the data (later starts are still running)",
-  Edge: "Average forward return after a start minus the average forward return from ANY day (same horizon, same basis)",
-};
-const afterLabel = (s: string, h: number) => (s === "Avg" ? `Avg +${AFTER_LABEL[h]}` : s === "Med" ? `Med +${AFTER_LABEL[h]}` : LABEL[s]);
+// Header text + hover per stat: lib/regimeColumns (docs/plain-english-headers-plan.md §D7).
+// The after-mode stats get their own hover (they used to reuse the 21-day-block text).
 /** Count-type stats show plain numbers and never take the Rel suffix. */
 const isCount = (s: string) => s === "Ep" || s === "N";
 
@@ -271,7 +267,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const spreadField = after ? `asp${H}${rel ? "Rel" : ""}` : rel ? "spreadRel" : "spread";
   const luckField = rel ? "luckRel" : "luck";
   const basisLbl = rel ? " vs Subind" : "";
-  const statLbl = (s: string) => (after ? afterLabel(s, H) : LABEL[s]);
+  const colCtx: RegimeColCtx = { after, h: AFTER_LABEL[H], rel };
+  const statLbl = (s: string) => regimeStatHeader(s, colCtx);
   const thinField = (k: number) => (after ? `a${k}h${H}N` : `s${k}Ep`);
 
   const filterCols = useMemo<FilterColumn<any>[]>(() => {
@@ -283,19 +280,20 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     ];
     if (rank) {
       const sf = rel ? "Rel" : "";
-      cols.push({ key: "rankScore", type: "num", label: `Regime score${basisLbl}`, get: (r) => r[`rankScore${sf}`] ?? null });
-      cols.push({ key: "rankAvg", type: "num", label: `Avg 21-day block in today's state${basisLbl} (%)`, get: (r) => r[`rankAvg${sf}`] ?? null });
-      cols.push({ key: "rankBlocks", type: "num", label: "Blocks in today's state", get: (r) => r[`rankBlocks${sf}`] ?? null });
+      const bl = rel ? " (vs subind)" : "";
+      cols.push({ key: "rankScore", type: "num", label: `${RANK_SCORE.header}${bl}`, get: (r) => r[`rankScore${sf}`] ?? null });
+      cols.push({ key: "rankAvg", type: "num", label: `${RANK_AVG.header}${bl}`, get: (r) => r[`rankAvg${sf}`] ?? null });
+      cols.push({ key: "rankBlocks", type: "num", label: RANK_BLOCKS.header, get: (r) => r[`rankBlocks${sf}`] ?? null });
       return cols;
     }
     for (const k of visible) for (const s of statsList) {
       if (cross && s !== crossStat) continue;
       const f = field(k, s);
-      cols.push({ key: `c${k}${s}`, type: "num", label: `${names[k]} · ${statLbl(s)}${isCount(s) ? "" : basisLbl}`, get: (r) => r[f] ?? null });
+      cols.push({ key: `c${k}${s}`, type: "num", label: regimeStatFilterLabel(names[k], s, colCtx), get: (r) => r[f] ?? null });
     }
     if (!cross) {
-      cols.push({ key: "spread", type: "num", label: `${names[0]} − ${names[1]}${basisLbl}${after ? ` (+${AFTER_LABEL[H]} avg, %)` : " (%/yr)"}`, get: (r) => r[spreadField] ?? null });
-      if (!after) cols.push({ key: "luck", type: "num", label: "Luck (share of time-shifted regimes with a gap this wide)", get: (r) => r[luckField] ?? null });
+      cols.push({ key: "spread", type: "num", label: gapFilterLabel(names[0], names[1], colCtx), get: (r) => r[spreadField] ?? null });
+      if (!after) cols.push({ key: "luck", type: "num", label: LUCK_FILTER_LABEL, get: (r) => r[luckField] ?? null });
     }
     return cols;
   }, [visible, statsList, cross, crossStat, names, rel, after, rank, H, basisLbl, spreadField, luckField]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -323,11 +321,12 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     });
   }, [allRows, cf, effSortKey, sortAsc, rel, after, rank, H, crossStat]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const th = (k: string, text: React.ReactNode, cls = "text-right", title?: string) => (
-    <th className={`px-1.5 py-1 font-medium whitespace-nowrap ${cls}`} title={title}>
+  // `hint` = hover definition from lib/regimeColumns (rendered through Hinted; no native title).
+  const th = (k: string, text: React.ReactNode, cls = "text-right", hint?: Hint) => (
+    <th className={`px-1.5 py-1 font-medium align-bottom ${hint ? "" : "whitespace-nowrap"} ${cls}`} data-col={k}>
       <span className="inline-flex items-center gap-0.5">
         <button className="hover:text-foreground text-left" onClick={() => { if (effSortKey === k) setSortAsc(!sortAsc); else { setSortKey(k); setSortAsc(k === "ticker" || k === "name" || k === "luck"); } }} data-testid={`rg-sort-${k}`}>
-          {text}{effSortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+          {hint ? <Hinted id={`rg-col-${k.replace(/^c\d/, "c")}`} hint={hint} span><span className="whitespace-normal leading-tight inline-block max-w-[7rem]">{text}</span></Hinted> : text}{effSortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
         </button>
         <ColumnFilterButton cf={cf} columnKey={k} rows={allRows} />
       </span>
@@ -514,8 +513,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
         {rank
           ? `Rank for today: each name scored on its own past 21-day blocks in today's state (${summary && summary.today >= 0 ? names[summary.today] : "—"}) — t-stat of the block returns, shrunk when there are few blocks. Run Validate to see whether this has ranked names well before; compare it with the placebo.`
           : after
-          ? "After it starts: forward returns from the first close of each new spell. Starts close together overlap; N counts starts whose horizon has finished. Edge = minus the average forward return from any day. Few starts — read N before the average."
-          : "Regimes are long and few: count spells (Ep), not days. One cycle (e.g. 2022's hikes) can carry a whole column. Luck = share of time-shifted copies of this regime series that produce a gap at least this wide; under 0.05 is unusual, but with ~100 names on screen some will be by chance."}
+          ? "After it starts: forward returns from the first close of each new spell. Starts close together overlap; Starts counts those whose horizon has finished. \"vs any day\" = minus the average forward return from any day. Few starts — read Starts before the average."
+          : "Regimes are long and few: count Spells, not days. One cycle (e.g. 2022's hikes) can carry a whole column. Chance of gap = share of time-shifted copies of this regime series that produce a gap at least this wide; under 0.05 is unusual, but with ~100 names on screen some will be by chance."}
         {cross && <span> Crossing splits history into up to 9 cells, so each has fewer spells — faded cells have fewer than {MIN_EPISODES}.</span>}
         {noRelRows && <span className="text-muted-foreground"> Baskets, pairs and names outside the workbook have no subindustry peers — switch to Absolute for their numbers.</span>}
       </div>
@@ -544,12 +543,12 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
               <table className="w-full text-xs" data-testid="rg-rank-table">
                 <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground">
                   <tr>
-                    <th className="px-1.5 py-1 text-right font-medium">#</th>
+                    <th className="px-1.5 py-1 text-right font-medium align-bottom" data-col="rank"><Hinted id="rg-col-rank" hint={RANK_POS.hint} span><span>{RANK_POS.header}</span></Hinted></th>
                     {th("ticker", "Ticker", "text-left")}
                     {th("name", "Name", "text-left")}
-                    {th("rankScore", "Score", "text-right", "t-stat of this name's 21-day block returns in today's state, shrunk by √(n / (n + 5)); higher = did better in this state before")}
-                    {th("rankAvg", "Avg block", "text-right", "Average 21-day block return in today's state")}
-                    {th("rankBlocks", "Blocks", "text-right", "Full 21-day blocks in today's state (needs 3 for a score)")}
+                    {th("rankScore", RANK_SCORE.header, "text-right", { ...RANK_SCORE.hint, note: regimeStatHint("Avg", { after: false, h: "", rel }).note })}
+                    {th("rankAvg", RANK_AVG.header, "text-right", { ...RANK_AVG.hint, note: regimeStatHint("Avg", { after: false, h: "", rel }).note })}
+                    {th("rankBlocks", RANK_BLOCKS.header, "text-right", RANK_BLOCKS.hint)}
                     {th("course", courseHead(AFTER_LABEL[H]), "text-right border-l border-border")}
                     {th("rest", restHead(AFTER_LABEL[H]), "text-right")}
                   </tr>
@@ -582,23 +581,32 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                     {visible.map((k) => (
                       <th key={k} colSpan={statsList.length} className={`px-1.5 py-0.5 text-center text-[11px] font-semibold border-l border-border ${STATE_TEXT[k]}`} data-testid={`rg-state-head-${k}`}>
                         {names[k]}{summary?.today === k ? " · now" : ""}
+                        <span className="font-normal text-muted-foreground"> · {after ? `after it starts${rel ? ", vs subind" : ""}` : `while in it${rel ? ", vs subind" : ""}`}</span>
                       </th>
                     ))}
                     <th colSpan={after ? 1 : 2} className="px-1.5 py-0.5 text-center text-[11px] font-semibold border-l border-border">{names[0]} − {names[1]}</th>
+                  </tr>
+                )}
+                {cross && (
+                  <tr>
+                    <th colSpan={2} className="px-1.5 py-0.5 text-left text-[10px] font-normal">{busy && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" />updating…</span>}</th>
+                    <th colSpan={visible.length} className="px-1.5 py-0.5 text-center text-[11px] font-semibold border-l border-border" data-testid="rg-cross-stat-head">
+                      {statLbl(crossStat)}{rel && !isCount(crossStat) ? " · vs subind" : ""} <span className="font-normal text-muted-foreground">· each column = regime A state / regime B state</span>
+                    </th>
                   </tr>
                 )}
                 <tr>
                   {th("ticker", "Ticker", "text-left")}
                   {th("name", "Name", "text-left")}
                   {cross
-                    ? visible.map((k) => th(`c${k}${crossStat}`, <span className="inline-block leading-tight text-[10px]" data-testid={`rg-cell-head-${k}`}><span className={STATE_TEXT[(k / 3) | 0]}>{tl?.cross?.names1[(k / 3) | 0]}</span><br /><span className={STATE_TEXT[k % 3]}>{tl?.cross?.names2[k % 3]}</span>{summary?.today === k ? <span className="text-foreground"> · now</span> : null}</span>, "text-right border-l border-border", `${names[k]} · ${statLbl(crossStat)}${isCount(crossStat) ? "" : basisLbl}`))
+                    ? visible.map((k) => th(`c${k}${crossStat}`, <span className="inline-block leading-tight text-[10px]" data-testid={`rg-cell-head-${k}`}><span className={STATE_TEXT[(k / 3) | 0]}>{tl?.cross?.names1[(k / 3) | 0]}</span><br /><span className={STATE_TEXT[k % 3]}>{tl?.cross?.names2[k % 3]}</span>{summary?.today === k ? <span className="text-foreground"> · now</span> : null}</span>, "text-right border-l border-border", { ...regimeStatHint(crossStat, colCtx), does: `${names[k]}: ${regimeStatHint(crossStat, colCtx).does}` }))
                     : visible.map((k) => (
                       <Fragment key={k}>
-                        {statsList.map((s, si) => <Fragment key={s}>{th(`c${k}${s}`, statLbl(s), `text-right ${si === 0 ? "border-l border-border" : ""}`, TITLE[s])}</Fragment>)}
+                        {statsList.map((s, si) => <Fragment key={s}>{th(`c${k}${s}`, statLbl(s), `text-right ${si === 0 ? "border-l border-border" : ""}`, regimeStatHint(s, colCtx))}</Fragment>)}
                       </Fragment>
                     ))}
-                  {!cross && th("spread", "Spread", "text-right border-l border-border", after ? `Average +${AFTER_LABEL[H]} after a start of ${names[0]} minus after a start of ${names[1]}${basisLbl}` : `Annualised ${names[0]} minus ${names[1]}${basisLbl}`)}
-                  {!cross && !after && th("luck", "Luck", "text-right", "Share of time-shifted copies of the regime series with a gap at least this wide (two-sided). Shifting keeps the regimes' run lengths and the returns' own clustering.")}
+                  {!cross && th("spread", gapHeader(colCtx), "text-right border-l border-border", gapHint(names[0], names[1], colCtx))}
+                  {!cross && !after && th("luck", LUCK_HEADER, "text-right", LUCK_HINT)}
                   {th("course", courseHead(AFTER_LABEL[H]), "text-right border-l border-border")}
                   {th("rest", restHead(AFTER_LABEL[H]), "text-right")}
                 </tr>
@@ -899,7 +907,7 @@ function CrossMatrix({ tl, summary, rows, sel, field, stat, statLbl, basisLbl, h
       <div className="text-[11px] mb-1"><b>{sel ? sel.ticker : "Median of the names shown"}</b> <span className="text-muted-foreground">· {statLbl}{basisLbl} in each combination{sel ? " (click the row again in the table to change)" : " — click a row to see that name"}</span></div>
       <table className="text-[11px]">
         <thead>
-          <tr className="text-muted-foreground"><th className="pr-3 text-left font-normal">A ↓ · B →</th>{r2.map((j) => <th key={j} className={`px-3 text-right font-medium ${STATE_TEXT[j]}`}>{c.names2[j]}</th>)}</tr>
+          <tr className="text-muted-foreground"><th className="pr-3 text-left font-normal"><Hinted id="rg-col-matrix-corner" span hint={{ does: "Rows = the first regime's states (A), columns = the second regime's states (B). Each cell is one combination.", read: "Outlined = today's combination." }}><span>{MATRIX_CORNER}</span></Hinted></th>{r2.map((j) => <th key={j} className={`px-3 text-right font-medium ${STATE_TEXT[j]}`}>{c.names2[j]}</th>)}</tr>
         </thead>
         <tbody>
           {r1.map((i) => (
@@ -959,7 +967,7 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
         <table className="text-[11px]" data-testid="rg-sens-grid">
           <thead>
             <tr className="text-muted-foreground">
-              <th className="text-left pr-3 font-normal">{g.axes.rowLabel} ↓ · {g.axes.colLabel} →</th>
+              <th className="text-left pr-3 font-normal"><Hinted id="rg-col-sens-corner" span hint={{ does: "Rows and columns are the regime's two main parameters; each cell shows the gap between the first two states with those settings.", read: "Click a cell to use its settings." }}><span>{sensCorner(g.axes.rowLabel, g.axes.colLabel)}</span></Hinted></th>
               {g.axes.cols.map((c) => <th key={c.label} className="px-2 text-right font-medium">{c.label}</th>)}
             </tr>
           </thead>

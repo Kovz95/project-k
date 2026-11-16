@@ -71,6 +71,8 @@ import { getBasketOhlc } from "@/lib/basketOhlc";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { swHeader, swHint, swFilterLabel, type SwConcept } from "@/lib/seasonalWindowColumns";
+import { periodCol, quarterCol, monthCol, eventCol, YEARS_COL, LAST_CLOSE_COL, EVENTS_COL, PATH_COL_HEADER, pathColHint } from "@/lib/perfGridColumns";
+import type { Hint } from "@/lib/hints/types";
 import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
@@ -124,7 +126,6 @@ const MONTHLY_STAT_SUFFIX = { avg: "", med: "Med", win: "Win", rel: "Rel", relMe
 /** Quarterly view statistic -> row field suffix (Q1, Q1Med, Q1Rel, Q1RelMed). */
 const QUARTER_STAT_SUFFIX = { avg: "", med: "Med", rel: "Rel", relMed: "RelMed" } as const;
 const QUARTER_STAT_LABEL = { avg: "Avg", med: "Median", rel: "vs Subind", relMed: "Median vs Subind" } as const;
-const QUARTER_STAT_SHORT = { avg: "Avg", med: "Med", rel: "Rel", relMed: "Med Rel" } as const;
 
 // ─── Basket composite rows ────────────────────────────────────────────────────
 // Baskets appear as synthetic rows in the periods / seasonality / monthly
@@ -593,7 +594,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                     {sortableTh("name", "Name", "text-left")}
                     {sortableTh("dir", swHeader("dir"), "text-left w-10", "dir")}
                     {sortableTh("window", swHeader("window"), "text-left", "window")}
-                    {showPaths && <th className="px-1 py-1.5 text-[10px] font-medium text-muted-foreground text-left" title="Average path through the window across finished years (ends on Avg)" data-testid="upcoming-path-col">Path</th>}
+                    {showPaths && <th className="px-1 py-1.5 text-[10px] font-medium text-muted-foreground text-left" data-testid="upcoming-path-col"><Hinted id="upcoming-col-path" span hint={{ does: "Average path through the window across finished years.", read: "Ends on the Avg window % value. Click a row for every year's path." }}><span>Path</span></Hinted></th>}
                     {sortableTh("starts", swHeader("starts"), "text-right w-20", "starts")}
                     {sortableTh("now", swHeader("now"), "text-right w-16", "now")}
                     {sortableTh("course", swHeader("course"), "text-right w-16", "course")}
@@ -913,28 +914,27 @@ export default function PerfFamily() {
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "name", type: "text", label: "Name", get: (r) => r.name },
     ];
+    // Labels come from lib/perfGridColumns (same text as the headers); keys unchanged.
     if (viewMode === "periods") {
       const suf = periodStat === "max" ? "Max" : periodStat === "min" ? "Min" : "";
-      const statLbl = periodStat === "end" ? "" : ` ${suf}`;
-      cols.push({ key: "lastClose", type: "num", label: "Last Close", get: (r) => r.lastClose });
-      for (const c of PERIOD_COLUMNS) cols.push({ key: c, type: "num", label: `${c}${statLbl} %`, get: (r) => r[`${c}${suf}`] });
-      if (customStart && customEnd) cols.push({ key: "custom", type: "num", label: `Custom${statLbl} %`, get: (r) => r[`custom${suf}`] });
+      cols.push({ key: "lastClose", type: "num", label: LAST_CLOSE_COL.header, get: (r) => r.lastClose });
+      for (const c of PERIOD_COLUMNS) cols.push({ key: c, type: "num", label: periodCol(c, periodStat).header, get: (r) => r[`${c}${suf}`] });
+      if (customStart && customEnd) cols.push({ key: "custom", type: "num", label: periodCol(null, periodStat).header, get: (r) => r[`custom${suf}`] });
     } else if (viewMode === "seasonality") {
-      cols.push({ key: "lastClose", type: "num", label: "Last Close", get: (r) => r.lastClose });
-      for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: `${c} ${QUARTER_STAT_LABEL[quarterStat]} %`, get: (r) => r[`${c}${QUARTER_STAT_SUFFIX[quarterStat]}`] });
+      cols.push({ key: "lastClose", type: "num", label: LAST_CLOSE_COL.header, get: (r) => r.lastClose });
+      for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: quarterCol(c, quarterStat).header, get: (r) => r[`${c}${QUARTER_STAT_SUFFIX[quarterStat]}`] });
     } else if (viewMode === "monthly") {
       const suf = MONTHLY_STAT_SUFFIX[monthlyStat];
-      const statLbl = monthlyStat === "avg" ? "" : monthlyStat === "rel" ? " vs Subind" : monthlyStat === "relMed" ? " Median vs Subind" : monthlyStat === "med" ? " Median" : ` ${suf}`;
-      for (const m of MONTHLY_LABELS as string[]) cols.push({ key: m, type: "num", label: `${m}${statLbl} %`, get: (r) => r[`${m}${suf}`] });
-      cols.push({ key: "yearsOfData", type: "num", label: "Years", get: (r) => r.yearsOfData });
+      const tp = Math.max(0.5, parseFloat(touchPct) || 3);
+      for (const m of MONTHLY_LABELS as string[]) cols.push({ key: m, type: "num", label: monthCol(m, monthlyStat, tp).header, get: (r) => r[`${m}${suf}`] });
+      cols.push({ key: "yearsOfData", type: "num", label: YEARS_COL.header, get: (r) => r.yearsOfData });
     } else if (viewMode === "events") {
-      const statLbl = eventStat === "avg" ? "Avg" : eventStat === "median" ? "Median" : "Win Rate";
-      cols.push({ key: "eventCount", type: "num", label: "Events", get: (r) => r.eventCount });
+      cols.push({ key: "eventCount", type: "num", label: EVENTS_COL.header, get: (r) => r.eventCount });
       const wins = eventHasPreWindows(eventType as EventType) ? [...EVENT_WINDOWS_PRE, ...EVENT_WINDOWS_POST] : [...EVENT_WINDOWS_POST];
-      for (const w of wins) cols.push({ key: `w_${w}`, type: "num", label: `${EVENT_WINDOW_LABELS[w]} ${statLbl} %`, get: (r) => r[eventStat]?.[w] });
+      for (const w of wins) cols.push({ key: `w_${w}`, type: "num", label: eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate").header, get: (r) => r[eventStat]?.[w] });
     }
     return cols;
-  }, [viewMode, periodStat, monthlyStat, quarterStat, eventStat, eventType, customStart, customEnd]);
+  }, [viewMode, periodStat, monthlyStat, quarterStat, eventStat, eventType, customStart, customEnd, touchPct]);
   const cfMain = useColumnFilters(mainFilterCols, { persistKey: "perf-main" });
 
   // Seasonal Patterns: ticker-level columns here; window stats filter per side
@@ -1724,14 +1724,17 @@ export default function PerfFamily() {
   // Call-style ({colHeader(...)}), not <ColHeader/>: a component declared in
   // the render body remounts every render and would close the filter popover.
   // The funnel binds to the active view's column-filter set.
-  const colHeader = (col: string, label: string, className?: string) => (
+  // `col` is the persisted sort/filter key (== the period label for 1W / Jan / Q1:
+  // never change it); `label` + `hint` are display only (lib/perfGridColumns).
+  const colHeader = (col: string, label: string, className?: string, hint?: Hint) => (
     <th
       key={col}
-      className={`px-2 py-1.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap ${className || ""}`}
+      data-col={col}
+      className={`px-2 py-1.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none ${hint ? "align-bottom" : "whitespace-nowrap"} ${className || ""}`}
       onClick={() => handleSort(col)}
     >
       <div className="flex items-center gap-1">
-        {label}
+        {hint ? <Hinted id={`perf-col-${col}`} hint={hint} span><span className="whitespace-normal leading-tight max-w-[7rem]">{label}</span></Hinted> : label}
         <SortIcon col={col} />
         <ColumnFilterButton cf={activeCf} columnKey={col} rows={baseRows} />
       </div>
@@ -2259,44 +2262,43 @@ export default function PerfFamily() {
               <tr>
                 {colHeader("ticker", "Ticker", "text-left sticky left-0 bg-card z-20")}
                 {showPaths && pathView && (
-                  <th className="px-1 py-1.5 text-left text-[10px] font-medium text-muted-foreground whitespace-nowrap" data-testid="perf-path-col"
-                    title={viewMode === "periods" ? "Price path over the last 12 months (or the custom range); ticks = where 1W / 1M / 3M / 6M start. Click for a period's path."
-                      : viewMode === "seasonality" ? "The average year, quarter by quarter (each quarter's average path, chained). Click a quarter cell for every year's path."
-                      : viewMode === "monthly" ? "The average year, month by month (each month's average path, chained). Click a month cell for every year's path."
-                      : "Average path around the event (−1M … +3M, day 0 marked). Click for every event's path."}>Path</th>
+                  <th className="px-1 py-1.5 text-left text-[10px] font-medium text-muted-foreground whitespace-nowrap" data-testid="perf-path-col">
+                    <Hinted id="perf-col-path" hint={pathColHint(viewMode as "periods" | "seasonality" | "monthly" | "events")} span><span>{PATH_COL_HEADER}</span></Hinted>
+                  </th>
                 )}
                 {colHeader("name", "Name", "text-left")}
                 {viewMode === "periods" && (
                   <>
-                    {colHeader("lastClose", "Last Close", "text-right")}
-                    {PERIOD_COLUMNS.map((col) => colHeader(col, col, "text-right"))}
-                    {customStart && customEnd && colHeader("custom", "Custom", "text-right")}
+                    {colHeader("lastClose", LAST_CLOSE_COL.header, "text-right", LAST_CLOSE_COL.hint)}
+                    {PERIOD_COLUMNS.map((col) => { const d = periodCol(col, periodStat); return colHeader(col, d.header, "text-right", d.hint); })}
+                    {customStart && customEnd && (() => { const d = periodCol(null, periodStat); return colHeader("custom", d.header, "text-right", d.hint); })()}
                   </>
                 )}
                 {viewMode === "seasonality" && (
                   <>
-                    {colHeader("lastClose", "Last Close", "text-right")}
-                    {QUARTER_COLUMNS.map((col) => colHeader(col, `${QUARTER_STAT_SHORT[quarterStat]} ${col}`, "text-right"))}
+                    {colHeader("lastClose", LAST_CLOSE_COL.header, "text-right", LAST_CLOSE_COL.hint)}
+                    {QUARTER_COLUMNS.map((col) => { const d = quarterCol(col, quarterStat); return colHeader(col, d.header, "text-right", d.hint); })}
                   </>
                 )}
                 {viewMode === "monthly" && (
                   <>
-                    {MONTHLY_LABELS.map((col: string, mi: number) =>
-                      colHeader(col, col, `text-right ${mi === new Date().getMonth() ? "!text-primary" : ""}`)
-                    )}
-                    {colHeader("yearsOfData", "Years", "text-right")}
+                    {MONTHLY_LABELS.map((col: string, mi: number) => {
+                      const d = monthCol(col, monthlyStat, touchNum);
+                      return colHeader(col, d.header, `text-right ${mi === new Date().getMonth() ? "!text-primary" : ""}`, d.hint);
+                    })}
+                    {colHeader("yearsOfData", YEARS_COL.header, "text-right", YEARS_COL.hint)}
                   </>
                 )}
                 {viewMode === "events" && (
                   <>
-                    {colHeader("eventCount", "Events", "text-right")}
+                    {colHeader("eventCount", EVENTS_COL.header, "text-right", EVENTS_COL.hint)}
                     {eventHasPreWindows(eventType as EventType) && (
                       <>
-                        {EVENT_WINDOWS_PRE.map((w: number) => colHeader(`w_${w}`, EVENT_WINDOW_LABELS[w], "text-right"))}
+                        {EVENT_WINDOWS_PRE.map((w: number) => { const d = eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate"); return colHeader(`w_${w}`, d.header, "text-right", d.hint); })}
                         <th className="px-0.5 py-1.5 w-[1px] bg-border/50" />
                       </>
                     )}
-                    {EVENT_WINDOWS_POST.map((w: number) => colHeader(`w_${w}`, EVENT_WINDOW_LABELS[w], "text-right"))}
+                    {EVENT_WINDOWS_POST.map((w: number) => { const d = eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate"); return colHeader(`w_${w}`, d.header, "text-right", d.hint); })}
                   </>
                 )}
               </tr>

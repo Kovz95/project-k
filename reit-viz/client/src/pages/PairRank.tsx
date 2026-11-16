@@ -31,6 +31,8 @@ import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { ColHead } from "@/components/ColHead";
+import { PRK_RANK, PRK_RANK_SECTIONS, PRK_CALLS, PRK_VAL, prkRungCol, prkJudgeCol, colOf, type PrkRankCtx, type PrkValCtx } from "@/lib/pairRankColumns";
 import { useLiveCourses, liveCourseFor } from "@/lib/liveCourse";
 import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
 
@@ -67,7 +69,7 @@ import {
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
 import { useClassTaxonomy, visibleClassKey, type ClassKey } from "@/lib/classLevels";
-import { PairLevelValidation } from "@/components/pairRank/PairLevelValidation";
+import { PairLevelValidation, VH } from "@/components/pairRank/PairLevelValidation";
 import { loadPairSeries, sessionCloses, fmtAxisKey, hourlyBasisOk, HOURLY_BASIS_NOTE } from "@/lib/pairRankSeries";
 import { startBulkLoad, legSeries, RunCancelled, type BulkLoad } from "@/lib/pairRankBulk";
 import { loadBars } from "@/lib/yahooBars";
@@ -78,7 +80,7 @@ import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import MetricPicker from "@/components/MetricPicker";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { PairBookPanel } from "@/components/pairRank/PairBookPanel";
 import { bookSnapshot, type BookSnap } from "@/lib/pairBook";
@@ -272,35 +274,41 @@ function RungBars({ reads, tau }: { reads: Array<{ freq: Frequency; s: number; d
   );
 }
 
-// Per-column filters — keys match the sort keys; values in displayed units (Agree% ×100).
-const RANK_COLUMNS: FilterColumn<any>[] = [
-  { key: "delta", type: "num", label: "Δ", get: (r) => r.delta },
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "name", type: "text", label: "Name", get: (r) => r.name },
-  // Within-group runs (pooled view): the name's group, its rank inside it and the percentile that pools the groups.
-  { key: "group", type: "text", label: "Group", get: (r) => r.group },
-  { key: "inGroup", type: "num", label: "In group", get: (r) => r.groupRank },
-  { key: "pct", type: "num", label: "Pct", get: (r) => (r.pct == null ? null : r.pct * 100) },
-  // All-pairs runs with "rank columns by <level>": the name's group at that level and its pooled rank.
-  { key: "altGroup", type: "text", label: "Group", get: (r) => r.altGroup },
-  { key: "pooled", type: "num", label: "Pooled #", get: (r) => r.pooled },
-  { key: "score", type: "num", label: "Score", get: (r) => r.score },
-  { key: "wins", type: "num", label: "W", get: (r) => r.wins },
-  { key: "losses", type: "num", label: "L", get: (r) => r.losses },
-  { key: "neutral", type: "num", label: "N", get: (r) => r.neutral },
-  { key: "margin", type: "num", label: "Avg margin", get: (r) => r.margin },
-  { key: "agree", type: "num", label: "Agree%", get: (r) => (r.agree == null ? null : r.agree * 100) },
-  // Live seasonal window on the side the ranking favours (top half → bullish, bottom half → bearish).
-  { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (r) => r.courseShare },
-  { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (r) => r.courseRest },
-  { key: "best", type: "text", label: "Best pair", get: (r) => (r.bestT ? `${r.ticker}/${r.bestT}` : null) },
-  { key: "worst", type: "text", label: "Worst pair", get: (r) => (r.worstT ? `${r.ticker}/${r.worstT}` : null) },
-];
+// Per-column filters — keys match the sort keys; values in displayed units (% pairs agreeing ×100).
+// Labels come from lib/pairRankColumns so the filter chip says what the header says.
+function rankFilterColumns(ctx: PrkRankCtx, alt: boolean): FilterColumn<any>[] {
+  const L = (k: string) => colOf(PRK_RANK, k, ctx).filterLabel;
+  return [
+    { key: "delta", type: "num", label: L("delta"), get: (r) => r.delta },
+    { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+    { key: "name", type: "text", label: L("name"), get: (r) => r.name },
+    // Within-group runs (pooled view): the name's group, its rank inside it and the percentile that pools the groups.
+    { key: "group", type: "text", label: L("group"), get: (r) => r.group },
+    { key: "inGroup", type: "num", label: alt ? L("altInGroup") : L("inGroup"), get: (r) => r.groupRank },
+    { key: "pct", type: "num", label: L("pct"), get: (r) => (r.pct == null ? null : r.pct * 100) },
+    // All-pairs runs with "rank columns by <level>": the name's group at that level and its pooled rank.
+    { key: "altGroup", type: "text", label: L("altGroup"), get: (r) => r.altGroup },
+    { key: "pooled", type: "num", label: L("pooled"), get: (r) => r.pooled },
+    { key: "score", type: "num", label: L("score"), get: (r) => r.score },
+    { key: "wins", type: "num", label: L("wins"), get: (r) => r.wins },
+    { key: "losses", type: "num", label: L("losses"), get: (r) => r.losses },
+    { key: "neutral", type: "num", label: L("neutral"), get: (r) => r.neutral },
+    { key: "margin", type: "num", label: L("margin"), get: (r) => r.margin },
+    { key: "agree", type: "num", label: L("agree"), get: (r) => (r.agree == null ? null : r.agree * 100) },
+    // Live seasonal window on the side the ranking favours (top half → bullish, bottom half → bearish).
+    { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (r) => r.courseShare },
+    { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (r) => r.courseRest },
+    // Ladder runs: the header always had a filter button but no column behind it.
+    { key: "align", type: "num", label: L("align"), get: (r) => r.align ?? null },
+    { key: "best", type: "text", label: L("best"), get: (r) => (r.bestT ? `${r.ticker}/${r.bestT}` : null) },
+    { key: "worst", type: "text", label: L("worst"), get: (r) => (r.worstT ? `${r.ticker}/${r.worstT}` : null) },
+  ];
+}
 const CALLS_COLUMNS: FilterColumn<any>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
-  { key: "to", type: "num", label: "Pair Rank", get: (m) => m.to },
-  { key: "from", type: "num", label: "Your rank", get: (m) => m.from },
-  { key: "delta", type: "num", label: "Δ", get: (m) => m.delta },
+  { key: "ticker", type: "text", label: colOf(PRK_CALLS, "ticker", undefined).filterLabel, get: (m) => m.ticker },
+  { key: "to", type: "num", label: colOf(PRK_CALLS, "to", undefined).filterLabel, get: (m) => m.to },
+  { key: "from", type: "num", label: colOf(PRK_CALLS, "from", undefined).filterLabel, get: (m) => m.from },
+  { key: "delta", type: "num", label: colOf(PRK_CALLS, "delta", undefined).filterLabel, get: (m) => m.delta },
 ];
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const uniq = <T,>(a: T[]) => [...new Set(a)];
@@ -1336,7 +1344,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       };
     });
   }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled, altRanks, judgeRanks, rungRanks, courseIdx]);
-  const cf = useColumnFilters(RANK_COLUMNS, { persistKey: "pair-rank" });
+  const rankCtx = useMemo<PrkRankCtx>(() => ({ aggregation: cfg.aggregation, grouped: !!result?.groups, pooledView: pooled, level: pooledLevelLabel }), [cfg.aggregation, result?.groups, pooled, pooledLevelLabel]);
+  const rankFilterCols = useMemo(() => rankFilterColumns(rankCtx, !!altRanks), [rankCtx, altRanks]);
+  const cf = useColumnFilters(rankFilterCols, { persistKey: "pair-rank" });
   const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
   const sortedRows = useMemo(() => sort.sortKey ? sort.apply(filteredRows, (row, key) => {
     switch (key) {
@@ -1924,7 +1934,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             </select></Hinted>
           </div>
           <table className="text-[11px]">
-            <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Judge</th><th className="text-left pr-3">Reads</th><th className="text-left pr-3" title="The pair series this judge scores: the run's basis, or its own metric (ratio A/B or spread A−B) — so one composite can mix price momentum with a valuation ratio and a growth spread">Series</th><th className="pr-3">Weight</th><th className="pr-3">Sign</th><th className="text-left pr-3">Params</th><th /></tr></thead>
+            <thead className="text-muted-foreground"><tr>
+              <th className="text-left pr-3">Judge</th>
+              <th className="text-left pr-3"><Hinted id="prk-jcol-reads" hint={{ does: "What the judge reads and the rule that turns it into a vote (input → rule)." }} span><span>What it measures</span></Hinted></th>
+              <th className="text-left pr-3"><Hinted id="prk-jcol-series" hint={{ does: "The pair series this judge scores: the run's basis, or its own metric (ratio A/B or spread A−B).", read: "So one composite can mix price momentum with a valuation ratio and a growth spread." }} span><span>Series</span></Hinted></th>
+              <th className="pr-3"><Hinted id="prk-jcol-weight" hint={{ does: "The judge's weight in the composite (0 = off). Gates have no weight: they pick which voters they scale." }} span><span>Weight</span></Hinted></th>
+              <th className="pr-3"><Hinted id="prk-jcol-sign" hint={{ does: "+ ride = a high reading prefers leg A; − fade = flipped, a high reading prefers leg B.", read: "Veto: if this voter opposes the verdict's sign by at least vote τ, the pair goes neutral." }} span><span>Ride / fade</span></Hinted></th>
+              <th className="text-left pr-3">Params</th><th />
+            </tr></thead>
             <tbody>
               {activeSpecs.map((sp, k) => {
                 const def = getJudge(sp.id, allJudgeDefs.reduce((acc, d) => { acc[d.id] = d; return acc; }, {} as Record<string, any>));
@@ -2127,47 +2144,81 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <TableWindow count={rankLines.count} threshold={400} testId="prk-rank-window">{(w) => (
           <table className="w-full text-xs border-collapse" data-testid="prk-rank-table">
             <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
-              <tr className="border-b border-border">
-                <th className="w-8 py-1 pr-1"><SortHeader label="#" columnKey="rank" sort={sort} align="right" title={result.groups ? "Rank within the name's group" : undefined} /></th>
-                <th className="w-10 py-1 pr-1"><SortHeader label="Δ" columnKey="delta" sort={sort} align="right" title="Rank change vs the comparison snapshot (+ = moved up)" filter={<ColumnFilterButton cf={cf} columnKey="delta" rows={rows} />} /></th>
+              {/* Section row (plan §1.4): names the context so the leaf headers can stay short. */}
+              {(() => {
+                const nGroup = pooled ? 3 : altRanks ? 3 : result.groups ? 1 : 0;
+                const sec = (span: number, label: string, id: string, border = false) => span > 0 && (
+                  <th key={id} colSpan={span} className={`pt-1 text-center font-semibold uppercase tracking-wide text-[9px] ${label ? "border-b border-border/60" : ""} ${border ? "border-l border-border/40" : ""}`} data-testid={`prk-rank-section-${id}`}>{label}</th>
+                );
+                if (!nGroup && !rungRanks && !showJR) return null;
+                return (
+                  <tr data-testid="prk-rank-sections">
+                    {sec(5, PRK_RANK_SECTIONS.name, "name")}
+                    {sec(nGroup, PRK_RANK_SECTIONS.group, "group")}
+                    {sec(6, PRK_RANK_SECTIONS.tournament, "tournament")}
+                    {sec(2, PRK_RANK_SECTIONS.seasonal, "seasonal")}
+                    {sec(rungRanks ? rungRanks.R + 1 : 0, PRK_RANK_SECTIONS.rungs, "rungs", true)}
+                    {sec(showJR ? judgeRanks!.labels.length : 0, PRK_RANK_SECTIONS.judges, "judges", true)}
+                    {sec(3, PRK_RANK_SECTIONS.pairs, "pairs")}
+                  </tr>
+                );
+              })()}
+              <tr className="border-b border-border align-bottom">
+                {(() => {
+                  // Catalog-driven header (lib/pairRankColumns): label + hover definition + filter.
+                  const H = (k: string, opts: { col?: string; align?: "left" | "right"; filter?: boolean } = {}) => {
+                    const c = colOf(PRK_RANK, k, rankCtx); const col = opts.col ?? k;
+                    return <SortHeader label={<span className="inline-block whitespace-normal leading-tight max-w-[7.5rem]">{c.label}</span>} columnKey={col} sort={sort} align={opts.align ?? "right"} hint={c.hint} hintId={`prk-col-${k}`}
+                      filter={opts.filter === false ? undefined : <ColumnFilterButton cf={cf} columnKey={col} rows={rows} />} />;
+                  };
+                  return (<>
+                <th className="w-8 py-1 pr-1">{H("rank", { filter: false })}</th>
+                <th className="w-10 py-1 pr-1">{H("delta")}</th>
                 <th className="w-6" />
-                <th className="text-left py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
-                <th className="text-left py-1"><SortHeader label="Name" columnKey="name" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="name" rows={rows} />} /></th>
-                {pooled && <th className="text-left py-1 pl-2"><SortHeader label="Group" columnKey="group" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="group" rows={rows} />} /></th>}
-                {pooled && <th className="text-right py-1 pr-2"><SortHeader label="In group" columnKey="inGroup" sort={sort} align="right" title="Rank inside the name's own group" filter={<ColumnFilterButton cf={cf} columnKey="inGroup" rows={rows} />} /></th>}
-                {pooled && <th className="text-right py-1 pr-2"><SortHeader label="Pct" columnKey="pct" sort={sort} align="right" title="Within-group percentile: 0% = top of its group, 100% = bottom — the key that pools the groups" filter={<ColumnFilterButton cf={cf} columnKey="pct" rows={rows} />} /></th>}
-                {altRanks && <th className="text-left py-1 pl-2"><SortHeader label={`Group (${pooledLevelLabel})`} columnKey="altGroup" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="altGroup" rows={rows} />} /></th>}
-                {altRanks && <th className="text-right py-1 pr-2"><SortHeader label="Group #" columnKey="inGroup" sort={sort} align="right" title="Rank inside the name's group — that group's own tournament (its pairs only), from this same run" filter={<ColumnFilterButton cf={cf} columnKey="inGroup" rows={rows} />} /></th>}
-                {(altRanks || (result.groups && !pooled)) && <th className="text-right py-1 pr-2"><SortHeader label="Pooled #" columnKey="pooled" sort={sort} align="right" title="Pooled individual rank: every name by its percentile within its own group, ties by score" filter={<ColumnFilterButton cf={cf} columnKey="pooled" rows={rows} />} /></th>}
-                <th className="text-right py-1 pr-2"><SortHeader label="Score" columnKey="score" sort={sort} align="right" title={cfg.aggregation === "mean" ? "Confidence-weighted mean margin over decided pairs" : cfg.aggregation === "copeland" ? "(wins − losses) / (n − 1)" : "Bradley–Terry log-strength"} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="W" columnKey="wins" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="wins" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="L" columnKey="losses" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="losses" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" filter={<ColumnFilterButton cf={cf} columnKey="neutral" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="margin" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" filter={<ColumnFilterButton cf={cf} columnKey="agree" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2" data-testid="prk-course-head"><SortHeader label={COURSE_HEADER} columnKey="course" sort={sort} align="right" hint={PRK_COURSE_HINT} filter={<ColumnFilterButton cf={cf} columnKey="course" rows={rows} />} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label={REST_HEADER} columnKey="rest" sort={sort} align="right" hint={restHint()} filter={<ColumnFilterButton cf={cf} columnKey="rest" rows={rows} />} /></th>
-                {rungRanks && rungRanks.freqs.map((f, k) => (
-                  <th key={`rung${k}`} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-rung-head-${f}`}>
-                    <SortHeader label={`${FREQ_LABEL[f]} #`} columnKey={`rung${k}`} sort={sort} align="right" title={`${k === 0 ? "Top rung" : "Rung"} ${FREQ_LABEL[f]}: this timeframe's own rank from its verdicts alone (same aggregation); amber = far from the ladder rank`} />
-                  </th>
-                ))}
+                <th className="text-left py-1">{H("ticker", { align: "left" })}</th>
+                <th className="text-left py-1">{H("name", { align: "left" })}</th>
+                {pooled && <th className="text-left py-1 pl-2">{H("group", { align: "left" })}</th>}
+                {pooled && <th className="text-right py-1 pr-2">{H("inGroup")}</th>}
+                {pooled && <th className="text-right py-1 pr-2">{H("pct")}</th>}
+                {altRanks && <th className="text-left py-1 pl-2">{H("altGroup", { align: "left" })}</th>}
+                {altRanks && <th className="text-right py-1 pr-2">{H("altInGroup", { col: "inGroup" })}</th>}
+                {(altRanks || (result.groups && !pooled)) && <th className="text-right py-1 pr-2">{H("pooled")}</th>}
+                <th className="text-right py-1 pr-2">{H("score")}</th>
+                <th className="text-right py-1 pr-2">{H("wins")}</th>
+                <th className="text-right py-1 pr-2">{H("losses")}</th>
+                <th className="text-right py-1 pr-2">{H("neutral")}</th>
+                <th className="text-right py-1 pr-2">{H("margin")}</th>
+                <th className="text-right py-1 pr-2">{H("agree")}</th>
+                <th className="text-right py-1 pr-2" data-testid="prk-course-head"><SortHeader label={<span className="inline-block whitespace-normal leading-tight max-w-[7.5rem]">{COURSE_HEADER}</span>} columnKey="course" sort={sort} align="right" hint={PRK_COURSE_HINT} filter={<ColumnFilterButton cf={cf} columnKey="course" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label={<span className="inline-block whitespace-normal leading-tight max-w-[7.5rem]">{REST_HEADER}</span>} columnKey="rest" sort={sort} align="right" hint={restHint()} filter={<ColumnFilterButton cf={cf} columnKey="rest" rows={rows} />} /></th>
+                {rungRanks && rungRanks.freqs.map((f, k) => {
+                  const c = prkRungCol(f, k === 0);
+                  return (
+                    <th key={`rung${k}`} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-rung-head-${f}`}>
+                      <SortHeader label={<span className="inline-block whitespace-normal leading-tight max-w-[5rem]">{c.label}</span>} columnKey={`rung${k}`} sort={sort} align="right" hint={c.hint} hintId={`prk-col-rung-${f}`} />
+                    </th>
+                  );
+                })}
                 {rungRanks && (
                   <th className="text-right py-1 pr-2 border-l border-border/40" data-testid="prk-align-head">
                     <span className="inline-flex items-center gap-1 justify-end">
-                      <SortHeader label="Aligned" columnKey="align" sort={sort} align="right" title={hintTitle("prk-align-head")} filter={<ColumnFilterButton cf={cf} columnKey="align" rows={rows} />} />
+                      {H("align")}
                       <HintExplainer id="prk-align-head" side="left" />
                     </span>
                   </th>
                 )}
-                {showJR && judgeRanks!.labels.map((l, k) => (
-                  <th key={k} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-jr-head-${k}`}>
-                    <SortHeader label={l.label.length > 14 ? `${l.label.slice(0, 13)}…` : l.label} columnKey={`j${k}`} sort={sort} align="right"
-                      title={`${l.label}${l.series ? ` @ ${l.series}` : ""} · weight ${l.weight}${l.sign < 0 ? " · flipped" : ""} — this judge's own ${pooled ? "pooled" : result.groups ? "within-group" : ""} rank from its votes alone; amber = far from the composite rank`} />
-                  </th>
-                ))}
-                <th className="text-left py-1 pl-2"><SortHeader label="Best pair" columnKey="best" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="best" rows={rows} />} /></th>
-                <th className="text-left py-1 pl-2"><SortHeader label="Worst pair" columnKey="worst" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="worst" rows={rows} />} /></th>
+                {showJR && judgeRanks!.labels.map((l, k) => {
+                  const c = prkJudgeCol(l, pooled ? "pooled" : result.groups ? "within-group" : "");
+                  return (
+                    <th key={k} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-jr-head-${k}`}>
+                      <SortHeader label={<span className="inline-block whitespace-normal leading-tight max-w-[7.5rem]">{c.label}</span>} columnKey={`j${k}`} sort={sort} align="right" hint={c.hint} hintId={`prk-col-judge-${k}`} />
+                    </th>
+                  );
+                })}
+                <th className="text-left py-1 pl-2">{H("best", { align: "left" })}</th>
+                <th className="text-left py-1 pl-2">{H("worst", { align: "left" })}</th>
+                  </>);
+                })()}
                 <th className="w-6" />
               </tr>
             </thead>
@@ -2394,7 +2445,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               <span className="text-muted-foreground max-w-[720px]">
                 {effLadder
                   ? <>Ladder walk-forward: at each month-end over the trailing window, every rung ({ladderLabel(effLadder)}) is re-scored as-of that date (closed W / M bars only; the H rung cut at the session boundary), combined top-down under <b>every</b> rule and also scored alone, and each ranking is checked against the next 1M / 3M realised returns. The chosen rule's row also buckets forward pair returns by how the lower rungs lined up — the direct test of trading the highest timeframe's trend. Nothing here peeks.</>
-                  : <>Walk-forward: at each {freqCal(cfg.freq).rebalance}-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next {freqCal(cfg.freq).horizons.map((h) => horizonLabel(h, cfg.freq)).join(" / ")} realised returns{cfg.freq === "hourly" ? " (60-minute bars: 35 ≈ 1 week, 147 ≈ 1 month)" : ""}. IC = Spearman(score, forward return). Q1−Q5 = mean forward log return of the top fifth minus the bottom fifth. Nothing here peeks.</>}
+                  : <>Walk-forward: at each {freqCal(cfg.freq).rebalance}-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next {freqCal(cfg.freq).horizons.map((h) => horizonLabel(h, cfg.freq)).join(" / ")} realised returns{cfg.freq === "hourly" ? " (60-minute bars: 35 ≈ 1 week, 147 ≈ 1 month)" : ""}. Rank corr. (IC) = Spearman(score, forward return). Top − bottom fifth = mean forward log return of the top-ranked fifth minus the bottom fifth. Nothing here peeks.</>}
               </span>
               <Hinted id="prk-val-years"><label className="flex items-center gap-1 text-muted-foreground">years
                 <Input type="number" step="1" min={1} max={15} value={valYears} onChange={(e) => setValYears(Math.max(1, Math.min(15, +e.target.value || 5)))} className="h-7 w-14 text-xs" data-testid="prk-val-years" />
@@ -2409,21 +2460,24 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               )}
               <HintExplainer id="prk-val-run" />
               <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll && !effLadder ? "all presets" : presetLabel}</b> · {effLadder ? <span data-testid="prk-val-ladder-label" title="Ladder validation: all three rules + each rung alone, month-end rebalances on the daily axis">{ladderLabel(effLadder)} ladder{ladderPresetLabel(effLadder) ? ` (${ladderPresetLabel(effLadder)})` : ""}</span> : FREQ_LABEL[cfg.freq] ?? "D"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
-              {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
+              {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; rank corr. and top − bottom fifth are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
             </div>
             {valEntries.length > 1 && (
               <table className="text-[11px] border border-border rounded" data-testid="prk-val-compare">
-                <thead className="text-[10px] text-muted-foreground bg-card/60"><tr>
-                  <th className="text-left px-2 py-1">Judge</th>
-                  <th className="text-right px-2">Periods</th>
-                  <th className="text-right px-2">IC {valH1}</th><th className="text-right px-2">t</th><th className="text-right px-2">Hit</th><th className="text-right px-2">Q1−Q5 {valH1} ann.</th>
-                  <th className="text-right px-2">IC {valH2}</th><th className="text-right px-2">t</th><th className="text-right px-2">Q1−Q5 {valH2} ann.</th>
-                  <th className="text-right px-2 border-l border-border" title={`Pair level: IC of the pair verdicts vs the ratio's forward ${valH1} move`}>Pair IC {valH1}</th>
-                  <th className="text-right px-2" title={`IC of the excess (pair-only) part of the verdict, ${valH1}; t across ${freqCal(valEntries[0]?.freq).rebalanceLabel}`}>Excess IC {valH1}</th><th className="text-right px-2">t</th>
-                  <th className="text-right px-2" title={`Top-10 pair book (direct verdict, name-capped), ${valH1}, annualised`}>Top-10 ann.</th>
-                  <th className="text-right px-2" title="Share of verdict variance the name ranking can't reproduce">Excess share</th>
-                </tr></thead>
+                <thead className="text-[10px] text-muted-foreground bg-card/60">{(() => {
+                  const c1: PrkValCtx = { h: valH1, rebal: freqCal(valEntries[0]?.freq).rebalanceLabel, k: 10 }, c2: PrkValCtx = { ...c1, h: valH2 };
+                  return (<tr className="align-bottom">
+                    <th className="text-left px-2 py-1"><VH k="judge" ctx={c1} align="left" /></th>
+                    <th className="text-right px-2"><VH k="periods" ctx={c1} /></th>
+                    <th className="text-right px-2"><VH k="ic" ctx={c1} /></th><th className="text-right px-2"><VH k="icT" ctx={c1} /></th><th className="text-right px-2"><VH k="icPos" ctx={c1} /></th><th className="text-right px-2"><VH k="spreadAnn" ctx={c1} /></th>
+                    <th className="text-right px-2"><VH k="ic" ctx={c2} /></th><th className="text-right px-2"><VH k="icT" ctx={c2} /></th><th className="text-right px-2"><VH k="spreadAnn" ctx={c2} /></th>
+                    <th className="text-right px-2 border-l border-border"><VH k="pairIc" ctx={c1} /></th>
+                    <th className="text-right px-2"><VH k="excessIc" ctx={c1} /></th><th className="text-right px-2"><VH k="excessIcT" ctx={c1} /></th>
+                    <th className="text-right px-2"><VH k="topAnn" ctx={c1} /></th>
+                    <th className="text-right px-2"><VH k="excessShare" ctx={c1} /></th>
+                  </tr>);
+                })()}</thead>
                 <tbody>
                   {valEntries.slice().sort((a, b) => (b.wf.summaries[0].icT ?? -99) - (a.wf.summaries[0].icT ?? -99)).map((en) => {
                     const [s1, s3] = en.wf.summaries; const idx = valEntries.indexOf(en);
@@ -2470,12 +2524,12 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       <div key={sm.horizon} className="border border-border/60 rounded p-2 text-[11px]" data-testid={`prk-val-summary-${sm.horizon}`}>
                         <div className="font-semibold mb-1">{horizonLabel(sm.horizon, en.freq, true)} forward · {sm.periods} periods</div>
                         <div className="grid grid-cols-3 gap-x-3 gap-y-1">
-                          <div><div className="text-muted-foreground">mean IC</div><div className={`font-mono text-sm ${(sm.meanIc ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(sm.meanIc)}</div></div>
-                          <div><div className="text-muted-foreground">IC t-stat</div><div className={`font-mono text-sm ${Math.abs(sm.icT ?? 0) >= 2 ? "text-foreground" : "text-muted-foreground"}`}>{num2(sm.icT)}</div></div>
-                          <div><div className="text-muted-foreground">IC &gt; 0</div><div className="font-mono text-sm">{pct1(sm.hitRate)}</div></div>
-                          <div><div className="text-muted-foreground">Q1−Q5 / period</div><div className={`font-mono text-sm ${(sm.meanSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(sm.meanSpread)}</div></div>
-                          <div><div className="text-muted-foreground">Q1−Q5 annualised</div><div className={`font-mono text-sm ${(sm.annSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(sm.annSpread)}</div></div>
-                          <div><div className="text-muted-foreground">spread &gt; 0</div><div className="font-mono text-sm">{pct1(sm.spreadHit)}</div></div>
+                          <div><div className="text-muted-foreground">Avg rank corr.</div><div className={`font-mono text-sm ${(sm.meanIc ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(sm.meanIc)}</div></div>
+                          <div><div className="text-muted-foreground">Rank corr. t</div><div className={`font-mono text-sm ${Math.abs(sm.icT ?? 0) >= 2 ? "text-foreground" : "text-muted-foreground"}`}>{num2(sm.icT)}</div></div>
+                          <div><div className="text-muted-foreground">% periods rank corr. &gt; 0</div><div className="font-mono text-sm">{pct1(sm.hitRate)}</div></div>
+                          <div><div className="text-muted-foreground">Top − bottom fifth, per period</div><div className={`font-mono text-sm ${(sm.meanSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(sm.meanSpread)}</div></div>
+                          <div><div className="text-muted-foreground">Top − bottom fifth, ann.</div><div className={`font-mono text-sm ${(sm.annSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(sm.annSpread)}</div></div>
+                          <div><div className="text-muted-foreground">% periods top &gt; bottom</div><div className="font-mono text-sm">{pct1(sm.spreadHit)}</div></div>
                         </div>
                       </div>
                     ))}
@@ -2485,8 +2539,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       <div className="text-[11px] mb-1"><b>By alignment</b> <span className="text-muted-foreground">— forward return of each top-decided pair, taken in the top rung's direction, grouped by how the lower rungs lined up at the rebalance date (≈{en.buckets.topDecidedPairs.toLocaleString()} pairs per date). Pooled over pairs; t across {freqCal(en.freq).rebalanceLabel}. Bold t = |t| ≥ 2.</span></div>
                       <table className="text-[11px] w-full max-w-[900px]">
                         <thead className="text-[10px] text-muted-foreground"><tr>
-                          <th className="text-left pr-2 py-0.5">Bucket</th>
-                          {en.buckets.horizons.map((h) => <Fragment key={h}><th className="text-right pr-2">{horizonLabel(h, en.freq)} mean</th><th className="text-right pr-2">hit</th><th className="text-right pr-2">t</th><th className="text-right pr-2">pairs</th></Fragment>)}
+                          <th className="text-left pr-2 py-0.5"><VH k="bucket" ctx={{ h: "" }} align="left" /></th>
+                          {en.buckets.horizons.map((h) => { const c: PrkValCtx = { h: horizonLabel(h, en.freq), rebal: freqCal(en.freq).rebalanceLabel }; return <Fragment key={h}><th className="text-right pr-2"><VH k="bucketMean" ctx={c} /></th><th className="text-right pr-2"><VH k="bucketHit" ctx={c} /></th><th className="text-right pr-2"><VH k="bucketT" ctx={c} /></th><th className="text-right pr-2"><VH k="bucketPairs" ctx={c} /></th></Fragment>; })}
                         </tr></thead>
                         <tbody>
                           {en.buckets.buckets.map((b) => (
@@ -2537,9 +2591,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       <div className="text-[11px] mb-1"><b>By member</b> <span className="text-muted-foreground">— each judge's votes alone, aggregated the same way; the composite row is the blend. Bold t = |t| ≥ 2.</span></div>
                       <table className="text-[11px] w-full">
                         <thead className="text-[10px] text-muted-foreground"><tr>
-                          <th className="text-left pr-2 py-0.5">Judge</th><th className="text-left pr-2">Series</th><th className="text-right pr-2">w</th>
-                          <th className="text-right pr-2">IC {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right pr-2">t</th><th className="text-right pr-2">IC &gt; 0</th><th className="text-right pr-2">Q1−Q5 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th>
-                          <th className="text-right pr-2">IC {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Q1−Q5 {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th>
+                          {(() => { const m1: PrkValCtx = { h: horizonLabel(wf.summaries[0].horizon, en.freq), rebal: freqCal(en.freq).rebalanceLabel }, m2: PrkValCtx = { ...m1, h: horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq) }; return (<>
+                          <th className="text-left pr-2 py-0.5"><VH k="judge" ctx={m1} align="left" /></th><th className="text-left pr-2"><VH k="series" ctx={m1} align="left" /></th><th className="text-right pr-2"><VH k="weight" ctx={m1} /></th>
+                          <th className="text-right pr-2"><VH k="ic" ctx={m1} /></th><th className="text-right pr-2"><VH k="icT" ctx={m1} /></th><th className="text-right pr-2"><VH k="icPos" ctx={m1} /></th><th className="text-right pr-2"><VH k="spreadPer" ctx={m1} /></th>
+                          <th className="text-right pr-2"><VH k="ic" ctx={m2} /></th><th className="text-right pr-2"><VH k="icT" ctx={m2} /></th><th className="text-right pr-2"><VH k="spreadPer" ctx={m2} /></th>
+                          </>); })()}
                         </tr></thead>
                         <tbody>
                           {[{ label: `Composite (${en.label})`, series: null as string | null, weight: null as number | null, sign: 1 as 1 | -1, wf: en.wf, composite: true }, ...en.byJudge.map((j) => ({ ...j, composite: false }))].map((j, k) => {
@@ -2569,9 +2625,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   <div className="max-h-[360px] overflow-auto border-t border-border">
                     <table className="w-full text-[11px]">
                       <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground"><tr>
-                        <th className="text-left px-2 py-1">Rebalance</th><th className="text-right px-2">n</th>
-                        <th className="text-right px-2">IC {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right px-2">Q1 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right px-2">Q5 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th><th className="text-right px-2">Q1−Q5 {horizonLabel(wf.summaries[0].horizon, en.freq)}</th>
-                        <th className="text-right px-2">IC {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th><th className="text-right px-2">Q1−Q5 {horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq)}</th>
+                        {(() => { const r1: PrkValCtx = { h: horizonLabel(wf.summaries[0].horizon, en.freq) }, r2: PrkValCtx = { h: horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq) }; return (<>
+                        <th className="text-left px-2 py-1"><VH k="rebalance" ctx={r1} align="left" /></th><th className="text-right px-2"><VH k="nScored" ctx={r1} /></th>
+                        <th className="text-right px-2"><VH k="ic" ctx={r1} /></th><th className="text-right px-2"><VH k="topFifth" ctx={r1} /></th><th className="text-right px-2"><VH k="bottomFifth" ctx={r1} /></th><th className="text-right px-2"><VH k="spreadDate" ctx={r1} /></th>
+                        <th className="text-right px-2"><VH k="ic" ctx={r2} /></th><th className="text-right px-2"><VH k="spreadDate" ctx={r2} /></th>
+                        </>); })()}
                       </tr></thead>
                       <tbody>
                         {wf.rows.slice().reverse().map((row) => (
@@ -2716,10 +2774,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   <div className="max-h-[520px] overflow-auto">
                     <table className="w-full">
                       <thead className="text-[10px] text-muted-foreground"><tr>
-                        <th className="text-left px-2"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cfCalls} columnKey="ticker" rows={moverBase} /></span></th>
-                        <th className="text-right px-2"><span className="inline-flex items-center gap-1 flex-row-reverse">Pair Rank<ColumnFilterButton cf={cfCalls} columnKey="to" rows={moverBase} /></span></th>
-                        <th className="text-right px-2"><span className="inline-flex items-center gap-1 flex-row-reverse">Your rank<ColumnFilterButton cf={cfCalls} columnKey="from" rows={moverBase} /></span></th>
-                        <th className="text-right px-2"><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cfCalls} columnKey="delta" rows={moverBase} /></span></th>
+                        {(["ticker", "to", "from", "delta"] as const).map((k) => { const c = colOf(PRK_CALLS, k, undefined); return (
+                          <th key={k} className={`${k === "ticker" ? "text-left" : "text-right"} px-2 align-bottom`}><ColHead col={k} hintId={`prk-calls-col-${k}`} label={c.label} hint={c.hint} align={k === "ticker" ? "left" : "right"} filter={<ColumnFilterButton cf={cfCalls} columnKey={k} rows={moverBase} />} /></th>
+                        ); })}
                       </tr></thead>
                       <tbody>
                         {moverRows.map((m) => (
@@ -2731,7 +2788,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                       </tbody>
                     </table>
                   </div>
-                  <div className="px-2 py-1 text-[10px] text-muted-foreground">Δ = your rank − Pair Rank: ▲ means the charts like it more than you do.</div>
+                  <div className="px-2 py-1 text-[10px] text-muted-foreground">Places moved = your rank − Pair Rank's rank: ▲ means the charts like it more than you do.</div>
                 </div>
               ) : (
                 <div className="p-3 text-[11px] text-muted-foreground">Pick one of your Weekly Ranks lists to see where your book disagrees with the charts. “Send to Weekly Ranks” creates a new list there (never overwrites yours) seeded with this order and the calls on the left as pins; its engine then flags whatever the charts left unresolved.</div>

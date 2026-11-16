@@ -98,10 +98,17 @@ import {
   Zap,
 } from "lucide-react";
 import ExportMenu from "@/components/ExportMenu";
-import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
+import { filterLabelOf, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
+import { HintTh } from "@/components/ValidateTable";
+import {
+  DRIVER_COLUMNS, DRIVER_COL, IDIO_COLUMNS, IDIO_COL, DISLOC_PAIR_COLUMNS, DISLOC_PAIR_COL, TFDIV_COL, HRP_COLUMNS,
+  DEFAULT_CORR_COL_CTX, type CorrColCtx,
+} from "@/lib/correlationColumns";
 import { useColumnFilters, type FilterColumn, type ColumnFilters, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import { cn } from "@/lib/utils";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { fetchGroupMatrix, type GroupMatrixData } from "@/lib/correlationEngine";
 import type { DataPoint } from "@/lib/macroStatic";
@@ -436,16 +443,29 @@ function ScanProgress({ done, total, phase }: { done: number; total: number; pha
 }
 
 // Per-column header filters for the driver-scan table (keys = sort keys).
+// Labels come from lib/correlationColumns.ts so filter chips match the headers.
+const dl = (k: string) => filterLabelOf(DRIVER_COL[k], undefined);
 const DRIVER_FILTER_COLUMNS: FilterColumn<any>[] = [
-  { key: "label", type: "text", label: "Factor", get: (r) => r.label },
-  { key: "category", type: "cat", label: "Category", get: (r) => r.category },
-  { key: "bestAbsCorr", type: "num", label: "Best |ρ|", get: (r) => r.bestAbsCorr },
-  { key: "spearman", type: "num", label: "Spearman", get: (r) => r.spearman },
-  { key: "bestWindow", type: "num", label: "Window (d)", get: (r) => r.bestWindow },
-  { key: "bestLag", type: "num", label: "Lag (d)", get: (r) => r.bestLag },
-  { key: "stability", type: "num", label: "Stability", get: (r) => r.stability },
-  { key: "pVal", type: "num", label: "p-val", get: (r) => r.pVal },
+  { key: "label", type: "text", label: dl("label"), get: (r) => r.label },
+  { key: "category", type: "cat", label: dl("category"), get: (r) => r.category },
+  { key: "bestAbsCorr", type: "num", label: dl("bestAbsCorr"), get: (r) => r.bestAbsCorr },
+  { key: "spearman", type: "num", label: dl("spearman"), get: (r) => r.spearman },
+  { key: "bestWindow", type: "num", label: dl("bestWindow"), get: (r) => r.bestWindow },
+  { key: "bestLag", type: "num", label: dl("bestLag"), get: (r) => r.bestLag },
+  { key: "stability", type: "num", label: dl("stability"), get: (r) => r.stability },
+  { key: "pVal", type: "num", label: dl("pVal"), get: (r) => r.pVal },
 ];
+/** camelCase catalog key → the kebab suffix of the existing header testids. */
+const kebabKey = (k: string) => k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+/** Driver-scan <th>: header text + hover from the catalog; testid `driver-col-<kebab key>`. */
+const driverTh = (key: string, sort: TableSort<any>, cf: ColumnFilters<any>, rows: any[], thCls: string) => {
+  const def = DRIVER_COL[key];
+  return (
+    <th key={key} className={thCls} data-testid={`driver-col-${kebabKey(key)}`}>
+      <SortHeader label={headerOf(def, undefined)} columnKey={key} sort={sort} hint={helpOf(def, undefined)} hintId={`driver-col-${kebabKey(key)}`} filter={<ColumnFilterButton cf={cf} columnKey={key} rows={rows} />} />
+    </th>
+  );
+};
 
 // ── Driver scan results table ──
 function DriverScanResults({
@@ -482,7 +502,7 @@ function DriverScanResults({
     }
   });
   const display = showAll ? sortedRows : sortedRows.slice(0, 30);
-  const thCls = "px-2 py-1.5 text-left text-[9px] uppercase tracking-wider text-muted-foreground font-semibold whitespace-nowrap bg-card/50";
+  const thCls = "px-2 py-1.5 text-left align-bottom text-[9px] uppercase tracking-wider text-muted-foreground font-semibold bg-card/50";
   return (
     <div data-testid="driver-scan-results" className="overflow-auto">
       <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="px-2 py-1" />
@@ -490,14 +510,7 @@ function DriverScanResults({
         <thead>
           <tr className="border-b border-border/40">
             <th className={thCls}>#</th>
-            <th className={thCls} data-testid="driver-col-label"><SortHeader label="Factor" columnKey="label" sort={sort} title={hintTitle("driver-col-label")} filter={<ColumnFilterButton cf={cf} columnKey="label" rows={rows} />} /></th>
-            <th className={thCls} data-testid="driver-col-category"><SortHeader label="Category" columnKey="category" sort={sort} title={hintTitle("driver-col-category")} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={rows} />} /></th>
-            <th className={thCls} data-testid="driver-col-best-abs-corr"><SortHeader label="Best |ρ|" columnKey="bestAbsCorr" sort={sort} title={hintTitle("driver-col-best-abs-corr")} filter={<ColumnFilterButton cf={cf} columnKey="bestAbsCorr" rows={rows} />} /></th>
-            <th className={thCls} data-testid="driver-col-spearman"><SortHeader label="Spearman" columnKey="spearman" sort={sort} title={hintTitle("driver-col-spearman")} filter={<ColumnFilterButton cf={cf} columnKey="spearman" rows={rows} />} /></th>
-            <th className={thCls} data-testid="driver-col-best-window"><SortHeader label="Window" columnKey="bestWindow" sort={sort} title={hintTitle("driver-col-best-window")} filter={<ColumnFilterButton cf={cf} columnKey="bestWindow" rows={rows} />} /></th>
-            <th className={thCls} data-testid="driver-col-best-lag"><SortHeader label="Lag" columnKey="bestLag" sort={sort} title={hintTitle("driver-col-best-lag")} filter={<ColumnFilterButton cf={cf} columnKey="bestLag" rows={rows} />} /></th>
-            <th className={thCls} data-testid="driver-col-stability"><SortHeader label="Stability" columnKey="stability" sort={sort} title={hintTitle("driver-col-stability")} filter={<ColumnFilterButton cf={cf} columnKey="stability" rows={rows} />} /></th>
-            <th className={thCls} data-testid="driver-col-p-val"><SortHeader label="p-val" columnKey="pVal" sort={sort} title={hintTitle("driver-col-p-val")} filter={<ColumnFilterButton cf={cf} columnKey="pVal" rows={rows} />} /></th>
+            {DRIVER_COLUMNS.map((d) => driverTh(d.key, sort, cf, rows, thCls))}
             <th className={thCls}>Sparkline</th>
             <th className={thCls}>Action</th>
           </tr>
@@ -900,31 +913,51 @@ const SCAN_MODES: { value: ScanMode; label: string; title: string }[] = [
 const DISLOC_KIND_LABEL: Record<string, string> = {
   decorrelated: "DECOR", hypercorrelated: "HYPER", stretched: "STRETCH", recoupling: "RECOUPLE",
 };
-const DISLOC_IDIO_FILTER_COLUMNS: FilterColumn<IdioRow>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "group", type: "cat", label: "Subindustry", get: (r) => r.group },
-  { key: "peers", type: "num", label: "Peers", get: (r) => r.peers },
-  { key: "histAvgCorr", type: "num", label: "Hist ρ̄", get: (r) => r.histAvgCorr },
-  { key: "curAvgCorr", type: "num", label: "Now ρ̄", get: (r) => r.curAvgCorr },
-  { key: "z", type: "num", label: "z", get: (r) => r.z },
-  { key: "relRet", type: "num", label: "Rel ret %", get: (r) => (Number.isFinite(r.relRet) ? r.relRet * 100 : null) },
-  { key: "side", type: "cat", label: "Side", get: (r) => r.side },
-];
-const DISLOC_PAIR_FILTER_COLUMNS: FilterColumn<DislocationRow>[] = [
-  { key: "pair", type: "text", label: "Pair", get: (r) => `${r.a}/${r.b}` },
-  { key: "histCorr", type: "num", label: "Hist ρ (D)", get: (r) => r.histCorr },
-  { key: "hZ", type: "num", label: "1H z (of ρ · z)", get: (r) => r.tf.hourly?.z ?? null },
-  { key: "dZ", type: "num", label: "D z (of ρ · z)", get: (r) => r.tf.daily?.z ?? null },
-  { key: "wZ", type: "num", label: "W z (of ρ · z)", get: (r) => r.tf.weekly?.z ?? null },
-  { key: "zGap", type: "num", label: "Gap", get: (r) => r.zGap },
-  { key: "corrDelta", type: "num", label: "Δρ 20d", get: (r) => r.corrDelta ?? null },
-  { key: "spreadZ", type: "num", label: "Spread z (signed)", get: (r) => r.spreadZ ?? null },
-  { key: "mrHl", type: "num", label: "MR half-life (d; blank = not MR)", get: (r) => (r.spreadMR ? (r.spreadHalfLife ?? null) : null) },
-  { key: "legZ", type: "num", label: "Leg z (max |A|,|B|)", get: (r) => (r.legZA == null && r.legZB == null ? null : Math.max(Math.abs(r.legZA ?? 0), Math.abs(r.legZB ?? 0))) },
-  { key: "kind", type: "cat", label: "Type", get: (r) => DISLOC_KIND_LABEL[r.kind] ?? r.kind },
-  { key: "spreadRet", type: "num", label: "Spread % (signed)", get: (r) => (Number.isFinite(r.spreadRet) ? r.spreadRet * 100 : null) },
-  { key: "suggestion", type: "text", label: "Trade idea", get: (r) => r.suggestion },
-];
+// Labels come from lib/correlationColumns.ts (live scan window) so chips match the headers.
+const dislocIdioFilterColumns = (c: CorrColCtx): FilterColumn<IdioRow>[] => {
+  const l = (k: string) => filterLabelOf(IDIO_COL[k], c);
+  return [
+    { key: "ticker", type: "text", label: l("ticker"), get: (r) => r.ticker },
+    { key: "group", type: "cat", label: l("group"), get: (r) => r.group },
+    { key: "peers", type: "num", label: l("peers"), get: (r) => r.peers },
+    { key: "histAvgCorr", type: "num", label: l("histAvgCorr"), get: (r) => r.histAvgCorr },
+    { key: "curAvgCorr", type: "num", label: l("curAvgCorr"), get: (r) => r.curAvgCorr },
+    { key: "z", type: "num", label: l("z"), get: (r) => r.z },
+    { key: "relRet", type: "num", label: l("relRet"), get: (r) => (Number.isFinite(r.relRet) ? r.relRet * 100 : null) },
+    { key: "side", type: "cat", label: l("side"), get: (r) => r.side },
+  ];
+};
+const dislocPairFilterColumns = (c: CorrColCtx): FilterColumn<DislocationRow>[] => {
+  const l = (k: string) => filterLabelOf(DISLOC_PAIR_COL[k], c);
+  return [
+    { key: "pair", type: "text", label: l("pair"), get: (r) => `${r.a}/${r.b}` },
+    { key: "histCorr", type: "num", label: l("histCorr"), get: (r) => r.histCorr },
+    { key: "hZ", type: "num", label: l("hZ"), get: (r) => r.tf.hourly?.z ?? null },
+    { key: "dZ", type: "num", label: l("dZ"), get: (r) => r.tf.daily?.z ?? null },
+    { key: "wZ", type: "num", label: l("wZ"), get: (r) => r.tf.weekly?.z ?? null },
+    { key: "zGap", type: "num", label: l("zGap"), get: (r) => r.zGap },
+    { key: "corrDelta", type: "num", label: l("corrDelta"), get: (r) => r.corrDelta ?? null },
+    { key: "spreadZ", type: "num", label: l("spreadZ"), get: (r) => r.spreadZ ?? null },
+    { key: "mrHl", type: "num", label: l("mrHl"), get: (r) => (r.spreadMR ? (r.spreadHalfLife ?? null) : null) },
+    { key: "legZ", type: "num", label: l("legZ"), get: (r) => (r.legZA == null && r.legZB == null ? null : Math.max(Math.abs(r.legZA ?? 0), Math.abs(r.legZB ?? 0))) },
+    { key: "kind", type: "cat", label: l("kind"), get: (r) => DISLOC_KIND_LABEL[r.kind] ?? r.kind },
+    { key: "spreadRet", type: "num", label: l("spreadRet"), get: (r) => (Number.isFinite(r.spreadRet) ? r.spreadRet * 100 : null) },
+    { key: "suggestion", type: "text", label: l("suggestion"), get: (r) => r.suggestion },
+  ];
+};
+/** Dislocation <th> (sortable, filterable) from a catalog entry; testid `${prefix}-<kebab key>`. */
+function dislocTh<R>(prefix: "disloc-idio-col" | "disloc-col", def: ColumnDef<CorrColCtx>, ctx: CorrColCtx, sort: TableSort<any>, cf: ColumnFilters<R>, rows: R[], thCls: string, extra?: React.ReactNode) {
+  const sh = (
+    <SortHeader label={headerOf(def, ctx)} columnKey={def.key} sort={sort} hint={helpOf(def, ctx)}
+      hintId={prefix === "disloc-col" ? `disloc-col-${kebabKey(def.key)}` : `disloc-idio-col-${kebabKey(def.key)}`}
+      filter={<ColumnFilterButton cf={cf} columnKey={def.key} rows={rows} />} />
+  );
+  const body = extra ? <span className="inline-flex items-center gap-1">{sh}{extra}</span> : sh;
+  // Testids written as plain template literals so scripts/test-hints.ts sees their bases.
+  return prefix === "disloc-col"
+    ? <th key={def.key} className={thCls} data-testid={`disloc-col-${kebabKey(def.key)}`}>{body}</th>
+    : <th key={def.key} className={thCls} data-testid={`disloc-idio-col-${kebabKey(def.key)}`}>{body}</th>;
+}
 
 // DislocationScanPanel ↔ page sync of the in-page pair-detail indicator picks
 // (localStorage "reit-viz:disloc-indicators") for workspace save/restore.
@@ -968,8 +1001,12 @@ function DislocationScanPanel({
   const [result, setResult] = useState<(DislocationScanResult & { report?: GroupScanReport }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const idioCf = useColumnFilters(DISLOC_IDIO_FILTER_COLUMNS, { persistKey: "corr-disloc-names" });
-  const pairCf = useColumnFilters(DISLOC_PAIR_FILTER_COLUMNS, { persistKey: "corr-disloc-pairs" });
+  // Header / filter labels name the window the shown result was scanned with.
+  const colCtx = useMemo<CorrColCtx>(() => ({ window: result?.window ?? (parseInt(window_) || DEFAULT_CORR_COL_CTX.window) }), [result?.window, window_]);
+  const idioFilterCols = useMemo(() => dislocIdioFilterColumns(colCtx), [colCtx]);
+  const pairFilterCols = useMemo(() => dislocPairFilterColumns(colCtx), [colCtx]);
+  const idioCf = useColumnFilters(idioFilterCols, { persistKey: "corr-disloc-names" });
+  const pairCf = useColumnFilters(pairFilterCols, { persistKey: "corr-disloc-pairs" });
   const abortRef = useRef<AbortController | null>(null);
 
   // In-page pair detail (chart button on a row): ratio + expanding log-spread z
@@ -1329,7 +1366,7 @@ function DislocationScanPanel({
     stretched: { label: "STRETCH", color: "#a855f7" },
     recoupling: { label: "RECOUPLE", color: "#22c55e" },
   };
-  const thCls = "px-2 py-1.5 text-left text-[9px] uppercase tracking-wider text-muted-foreground font-semibold whitespace-nowrap bg-card/50";
+  const thCls = "px-2 py-1.5 text-left align-bottom text-[9px] uppercase tracking-wider text-muted-foreground font-semibold bg-card/50";
   const tfCell = (st?: { last: number; z: number; pct: number }) => st ? (
     <div className="whitespace-nowrap">
       <span style={{ color: corrColor(st.last) }} className="font-bold">{st.last.toFixed(2)}</span>
@@ -1594,7 +1631,7 @@ function DislocationScanPanel({
         {result && !scanning && result.mode === "idio" && result.idioRows.length > 0 && (
           <div className="space-y-2">
             <div className="text-[9px] text-muted-foreground font-mono">
-              z = current avg peer-correlation vs its own history · Rel ret = window return vs subindustry average ·
+              Peer corr z = current avg peer correlation vs its own history · Return vs peers = window return vs subindustry average ·
               collapsed corr + underperformance ⇒ SHORT candidate, + outperformance ⇒ LONG candidate
             </div>
             <ColumnFilterBar cf={idioCf} shown={filteredIdio.length} total={baseIdio.length} />
@@ -1603,14 +1640,7 @@ function DislocationScanPanel({
                 <thead>
                   <tr className="border-b border-border/40">
                     <th className={thCls}>#</th>
-                    <th className={thCls} data-testid="disloc-idio-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={idioSort} title={hintTitle("disloc-idio-col-ticker")} filter={<ColumnFilterButton cf={idioCf} columnKey="ticker" rows={baseIdio} />} /></th>
-                    <th className={thCls} data-testid="disloc-idio-col-group"><SortHeader label="Subindustry" columnKey="group" sort={idioSort} title={hintTitle("disloc-idio-col-group")} filter={<ColumnFilterButton cf={idioCf} columnKey="group" rows={baseIdio} />} /></th>
-                    <th className={thCls} data-testid="disloc-idio-col-peers"><SortHeader label="Peers" columnKey="peers" sort={idioSort} title={hintTitle("disloc-idio-col-peers")} filter={<ColumnFilterButton cf={idioCf} columnKey="peers" rows={baseIdio} />} /></th>
-                    <th className={thCls} data-testid="disloc-idio-col-hist-avg-corr"><SortHeader label="Hist ρ̄" columnKey="histAvgCorr" sort={idioSort} title={hintTitle("disloc-idio-col-hist-avg-corr")} filter={<ColumnFilterButton cf={idioCf} columnKey="histAvgCorr" rows={baseIdio} />} /></th>
-                    <th className={thCls} data-testid="disloc-idio-col-cur-avg-corr"><SortHeader label="Now ρ̄" columnKey="curAvgCorr" sort={idioSort} title={hintTitle("disloc-idio-col-cur-avg-corr")} filter={<ColumnFilterButton cf={idioCf} columnKey="curAvgCorr" rows={baseIdio} />} /></th>
-                    <th className={thCls} data-testid="disloc-idio-col-z"><SortHeader label="z" columnKey="z" sort={idioSort} title={hintTitle("disloc-idio-col-z")} filter={<ColumnFilterButton cf={idioCf} columnKey="z" rows={baseIdio} />} /></th>
-                    <th className={thCls} data-testid="disloc-idio-col-rel-ret"><SortHeader label="Rel ret" columnKey="relRet" sort={idioSort} title={hintTitle("disloc-idio-col-rel-ret")} filter={<ColumnFilterButton cf={idioCf} columnKey="relRet" rows={baseIdio} />} /></th>
-                    <th className={thCls} data-testid="disloc-idio-col-side"><SortHeader label="Side" columnKey="side" sort={idioSort} title={hintTitle("disloc-idio-col-side")} filter={<ColumnFilterButton cf={idioCf} columnKey="side" rows={baseIdio} />} /></th>
+                    {IDIO_COLUMNS.map((d) => dislocTh("disloc-idio-col", d, colCtx, idioSort, idioCf, baseIdio, thCls))}
                   </tr>
                 </thead>
                 <tbody>
@@ -1656,8 +1686,8 @@ function DislocationScanPanel({
         {result && !scanning && result.mode !== "idio" && result.rows.length > 0 && (
           <div className="space-y-2">
             <div className="text-[9px] text-muted-foreground font-mono">
-              z = current rolling ρ vs that timeframe's own history · Gap = |z(dislocated) − z(anchor)| ·
-              Spread = A−B cumulative return over the window on the dislocated timeframe
+              corr · z = current rolling correlation and its z vs that timeframe's own history · Timeframe z gap = |z(dislocated) − z(anchor)| ·
+              A − B return = cumulative return over the window on the dislocated timeframe
             </div>
             <ColumnFilterBar cf={pairCf} shown={filteredRows.length} total={baseRows.length} />
             <div className="overflow-auto" data-testid="disloc-results">
@@ -1665,19 +1695,9 @@ function DislocationScanPanel({
                 <thead>
                   <tr className="border-b border-border/40">
                     <th className={thCls}>#</th>
-                    <th className={thCls} data-testid="disloc-col-pair"><SortHeader label="Pair" columnKey="pair" sort={sort} title={hintTitle("disloc-col-pair")} filter={<ColumnFilterButton cf={pairCf} columnKey="pair" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-hist-corr"><SortHeader label="Hist ρ (D)" columnKey="histCorr" sort={sort} title={hintTitle("disloc-col-hist-corr")} filter={<ColumnFilterButton cf={pairCf} columnKey="histCorr" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-h-z"><SortHeader label="1H ρ · z" columnKey="hZ" sort={sort} title={hintTitle("disloc-col-h-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="hZ" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-d-z"><SortHeader label="D ρ · z" columnKey="dZ" sort={sort} title={hintTitle("disloc-col-d-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="dZ" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-w-z"><SortHeader label="W ρ · z" columnKey="wZ" sort={sort} title={hintTitle("disloc-col-w-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="wZ" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-z-gap"><SortHeader label="Gap" columnKey="zGap" sort={sort} title={hintTitle("disloc-col-z-gap")} filter={<ColumnFilterButton cf={pairCf} columnKey="zGap" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-corr-delta"><SortHeader label="Δρ 20d" columnKey="corrDelta" sort={sort} title={hintTitle("disloc-col-corr-delta")} filter={<ColumnFilterButton cf={pairCf} columnKey="corrDelta" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-spread-z"><SortHeader label="Spread z" columnKey="spreadZ" sort={sort} title={hintTitle("disloc-col-spread-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="spreadZ" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-mr-hl"><SortHeader label="MR·HL" columnKey="mrHl" sort={sort} title={hintTitle("disloc-col-mr-hl")} filter={<ColumnFilterButton cf={pairCf} columnKey="mrHl" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-leg-z"><SortHeader label="Leg z A·B" columnKey="legZ" sort={sort} title={hintTitle("disloc-col-leg-z")} filter={<ColumnFilterButton cf={pairCf} columnKey="legZ" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-kind"><span className="inline-flex items-center gap-1"><SortHeader label="Type" columnKey="kind" sort={sort} title={hintTitle("disloc-col-kind")} filter={<ColumnFilterButton cf={pairCf} columnKey="kind" rows={baseRows} />} /><HintExplainer id="disloc-col-kind" side="left" /></span></th>
-                    <th className={thCls} data-testid="disloc-col-spread-ret"><SortHeader label="Spread" columnKey="spreadRet" sort={sort} title={hintTitle("disloc-col-spread-ret")} filter={<ColumnFilterButton cf={pairCf} columnKey="spreadRet" rows={baseRows} />} /></th>
-                    <th className={thCls} data-testid="disloc-col-suggestion" title={hintTitle("disloc-col-suggestion")}><span className="inline-flex items-center gap-1">Trade idea<ColumnFilterButton cf={pairCf} columnKey="suggestion" rows={baseRows} /></span></th>
+                    {DISLOC_PAIR_COLUMNS.filter((d) => d.key !== "suggestion").map((d) =>
+                      dislocTh("disloc-col", d, colCtx, sort, pairCf, baseRows, thCls, d.key === "kind" ? <HintExplainer id="disloc-col-kind" side="left" /> : undefined))}
+                    <th className={thCls} data-testid="disloc-col-suggestion"><span className="inline-flex items-center gap-1"><Hinted id="disloc-col-suggestion" hint={helpOf(DISLOC_PAIR_COL.suggestion, colCtx)} span><span>{headerOf(DISLOC_PAIR_COL.suggestion, colCtx)}</span></Hinted><ColumnFilterButton cf={pairCf} columnKey="suggestion" rows={baseRows} /></span></th>
                     <th className={thCls}>Action</th>
                   </tr>
                 </thead>
@@ -2076,12 +2096,15 @@ function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: 
       <table className="w-full border-collapse">
         <thead>
           <tr className="border-b border-border/40 text-[9px] uppercase text-muted-foreground">
-            <th className="text-left py-1 pr-2" data-testid="corr-tfdiv-col-tf" title={hintTitle("corr-tfdiv-col-tf")}>TF</th>
-            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-current" title={hintTitle("corr-tfdiv-col-current")}>Current ρ</th>
-            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-hist" title={hintTitle("corr-tfdiv-col-hist")}>Hist μ ± σ</th>
-            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-z" title={hintTitle("corr-tfdiv-col-z")}>Z</th>
-            <th className="text-right py-1 px-2" data-testid="corr-tfdiv-col-pctile" title={hintTitle("corr-tfdiv-col-pctile")}>Pctile</th>
-            <th className="text-right py-1 pl-2" data-testid="corr-tfdiv-col-status" title={hintTitle("corr-tfdiv-col-status")}>Status</th>
+            {(["tf", "current", "hist", "z", "pctile", "status"] as const).map((k, i) => {
+              const def = TFDIV_COL[k];
+              const ctx = { window };
+              return (
+                <th key={k} className={cn("py-1 align-bottom", i === 0 ? "text-left pr-2" : i === 5 ? "text-right pl-2" : "text-right px-2")} data-testid={`corr-tfdiv-col-${k}`}>
+                  <Hinted id={`corr-tfdiv-col-${k}`} hint={helpOf(def, ctx)} span><span>{headerOf(def, ctx)}</span></Hinted>
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
@@ -5675,7 +5698,9 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
           <div className="max-h-64 overflow-auto">
             <table className="w-full text-[10px] font-mono">
               <thead className="text-muted-foreground">
-                <tr><th className="text-left px-1">name</th><th className="text-right px-1">HRP wt</th><th className="text-right px-1">vol/d</th></tr>
+                <tr>{HRP_COLUMNS.map((d, i) => (
+                  <HintTh key={d.key} col={d.key} label={headerOf(d, undefined)} hint={helpOf(d, undefined)} align={i === 0 ? "left" : "right"} className="px-1 font-normal" hintId={`hrp-col-${d.key}`} />
+                ))}</tr>
               </thead>
               <tbody data-testid="hrp-weights">
                 {res.order.map((idx) => (

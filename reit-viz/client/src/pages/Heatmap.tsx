@@ -28,8 +28,14 @@ import { Hinted } from "@/components/Hinted";
 
 /** Course column hover (text from components/CourseBadge, P1.8). Built-in column only:
  *  user-added heatmap columns keep their own saved label/short. */
-const HEATMAP_COURSE_HINT = courseHint("The name's strongest live Seasonal Patterns window on the side conviction favours (Conv ≥ 0 cheap → long → bullish window, Conv below 0 rich → bearish)");
+const HEATMAP_COURSE_HINT = courseHint("The name's strongest live Seasonal Patterns window on the side the cheapness score favours (score ≥ 0 cheap → long → bullish window, below 0 rich → bearish)");
 const HEATMAP_COURSE_HINT_ASOF = { ...HEATMAP_COURSE_HINT, note: "Blank on an as-of date: it reads today's live window." };
+/** Conviction column (plain-English plan §C13). Key `conviction` unchanged. */
+const CONV_HEADER = "Cheapness score (z)";
+const CONV_HINT = {
+  does: "Average cheap-side z across P/FFO FY2, P/AFFO FY2, P/E FY2, EV/EBITDA FY2, FFO yield, dividend yield and implied cap rate (yields flipped so + = cheap), each measured vs peers or vs the name's own history per the Reference setting.",
+  read: "Above 0 = cheap on average across those lenses; high = cheap on everything. Needs at least 2 of the metrics.",
+};
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -74,6 +80,7 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { fixedNoNegZero } from "@/lib/dataService";
 
+import { colHeader, colHelp, colSection } from "@/lib/heatmapEngine";
 import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_TABLE_NAMES, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows } from "@/lib/heatmapEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -117,6 +124,17 @@ export default function Heatmap() {
     [universeTickers, extraCols],
   );
   const extraMetrics = useMemo(() => extraCols.map((c) => c.metric), [extraCols]);
+  // Consecutive runs of one metric family → section-row spans (user columns: "Added columns").
+  const sectionSpans = useMemo(() => {
+    const out: { title: string; span: number }[] = [];
+    for (const c of COLUMNS) {
+      const t = colSection(c);
+      const last = out[out.length - 1];
+      if (last && last.title === t) last.span++;
+      else out.push({ title: t, span: 1 });
+    }
+    return out;
+  }, [COLUMNS]);
   const addExtraCol = useCallback((metric: string) => {
     if (!metric || ALL_METRICS.includes(metric)) return;
     setExtraCols((prev) => prev.some((c) => c.metric === metric) ? prev : [...prev, {
@@ -178,6 +196,12 @@ export default function Heatmap() {
   const { index: courseIdx } = useLiveCourses(true);
   const courseOf = useCallback((r: HeatmapRow): LiveCourse | null =>
     (asOfOffset > 0 || r.conviction == null ? null : liveCourseFor(courseIdx, r.ticker, r.conviction >= 0)), [courseIdx, asOfOffset]);
+  // Metric headers + filters say what the cells show in z / percentile mode (§4a:
+  // they used to read "P/FFO" whatever the mode; only the CSV said so).
+  const modeRef = reference === "peers" ? "peers" : `${trailingDays}d history`;
+  const modeSuffix = displayMode === "zscore" ? ` (z vs ${modeRef})` : displayMode === "percentile" ? ` (%ile vs ${modeRef})` : "";
+  const modeNote = displayMode === "zscore" ? `Cells show the z-score vs ${modeRef}, not the raw value (Display setting).`
+    : displayMode === "percentile" ? `Cells show the percentile (0–100) vs ${modeRef}, not the raw value (Display setting).` : "";
   const filterColumns = useMemo((): FilterColumn<HeatmapRow>[] => [
     { key: "ticker", type: "text", label: "Ticker", get: r => r.ticker },
     { key: "name", type: "text", label: "Name", get: r => r.name ?? "" },
@@ -186,16 +210,16 @@ export default function Heatmap() {
       label: groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label || "Group" : "Subindustry",
       get: r => (groupBy === "none" ? r.subindustry : (r as any)[groupBy]) ?? "",
     },
-    { key: "conviction", type: "num", label: "Conv", get: r => r.conviction },
+    { key: "conviction", type: "num", label: CONV_HEADER, get: r => r.conviction },
     { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: r => courseShare(courseOf(r)?.c) },
     { key: "rest", type: "num", label: REST_FILTER_LABEL, get: r => courseOf(r)?.c.restMean ?? null },
     ...COLUMNS.map((col): FilterColumn<HeatmapRow> => ({
-      key: col.key, type: "num", label: col.short,
+      key: col.key, type: "num", label: colHeader(col) + modeSuffix,
       get: r => displayMode === "zscore" ? r.zScores[col.key]
         : displayMode === "percentile" ? r.percentiles[col.key]
         : (asOfOffset > 0 ? r.effValues[col.key] : r.values[col.metric]),
     })),
-  ], [COLUMNS, groupBy, displayMode, asOfOffset, courseOf]);
+  ], [COLUMNS, groupBy, displayMode, asOfOffset, courseOf, modeSuffix]);
   const cf = useColumnFilters(filterColumns, { persistKey: "heatmap" });
 
   const serializeHeatmap = useCallback(() => ({
@@ -1224,7 +1248,7 @@ export default function Heatmap() {
               <thead className="sticky top-0 z-20 bg-card">
                 <tr>
                   <th className="px-1.5 py-1 text-[10px] font-semibold text-muted-foreground sticky left-0 top-0 z-30 bg-card">
-                    A \ B
+                    <Hinted id="heatmap-matrix-corner" hint={{ does: "Each cell = row ticker ÷ column ticker (the price ratio), shown as the ratio's z-score, percentile or raw value per the Display setting.", read: "Click a cell to open that pair's detail." }} span><span>Row ÷ column</span></Hinted>
                   </th>
                   {matrixData.tickers.map(b => (
                     <th key={b} className="px-1 py-1 font-mono font-bold text-primary text-[10px] bg-card text-center">
@@ -1325,7 +1349,7 @@ export default function Heatmap() {
                 </span>
               </div>
             ))}
-            <div className="px-1 pt-1 text-[9px] text-muted-foreground">† cross-calendar — HL unreliable</div>
+            <div className="px-1 pt-1 text-[9px] text-muted-foreground">† cross-calendar — half-life unreliable</div>
           </div>
         )}
         </div>
@@ -1427,6 +1451,14 @@ export default function Heatmap() {
         ) : (
           <table className="w-full border-collapse text-xs">
             <thead className="sticky top-0 z-20 bg-card">
+              {/* Metric-family section row (plain-English plan §1.4 / §C13). */}
+              <tr className="border-b border-border/40" data-testid="heatmap-section-row">
+                <th colSpan={4} className="sticky left-0 bg-card z-30 border-r border-border/40" />
+                <th colSpan={2} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground/70 border-r border-border/40">Seasonal</th>
+                {sectionSpans.map((s, i) => (
+                  <th key={`${s.title}-${i}`} colSpan={s.span} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground/70 border-l border-border/40 whitespace-nowrap" data-testid={`heatmap-section-${i}`}>{s.title}</th>
+                ))}
+              </tr>
               <tr>
                 <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sticky left-0 bg-card z-30 w-[60px] cursor-pointer hover:text-foreground select-none"
                   onClick={() => toggleSort("ticker")} data-testid="heatmap-sort-ticker">
@@ -1443,10 +1475,9 @@ export default function Heatmap() {
                 <th
                   className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap sticky left-[300px] bg-card z-30 border-r border-border/40"
                   onClick={() => toggleSort("conviction")}
-                  title="Conviction — mean cheap-z across valuation metrics (cheap on everything)"
                   data-testid="heatmap-sort-conviction"
                 >
-                  <div className="flex items-center justify-end gap-1">Conv<SortIcon colKey="conviction" /><ColumnFilterButton cf={cf} columnKey="conviction" rows={baseRows} /></div>
+                  <div className="flex items-center justify-end gap-1"><Hinted id="heatmap-col-conviction" hint={CONV_HINT} span><span className="whitespace-normal">{CONV_HEADER}</span></Hinted><SortIcon colKey="conviction" /><ColumnFilterButton cf={cf} columnKey="conviction" rows={baseRows} /></div>
                 </th>
                 <th
                   className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap"
@@ -1465,13 +1496,15 @@ export default function Heatmap() {
                 {COLUMNS.map(col => (
                   <th
                     key={col.key}
-                    className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap"
+                    className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none"
                     onClick={() => toggleSort(col.key)}
-                    title={col.label}
                     data-testid={`heatmap-sort-${col.key}`}
                   >
                     <div className="flex items-center justify-end gap-1">
-                      {col.short}
+                      {/* header/help fall back to short/label: saved user columns carry only those (§4 item 1). */}
+                      <Hinted id={`heatmap-col-${col.key}`} hint={modeNote ? { ...colHelp(col), note: modeNote } : colHelp(col)} span>
+                        <span className="whitespace-normal inline-block max-w-[7rem] text-right">{colHeader(col)}{modeSuffix && <span className="block normal-case font-normal tracking-normal text-muted-foreground/80">{modeSuffix.trim()}</span>}</span>
+                      </Hinted>
                       <SortIcon colKey={col.key} />
                       <ColumnFilterButton cf={cf} columnKey={col.key} rows={baseRows} />
                       {col.key.startsWith("x:") && (
@@ -1482,7 +1515,7 @@ export default function Heatmap() {
                             onClick={(e) => { e.stopPropagation(); flipExtraCol(col.key); }}
                             title={col.lowerIsGreen ? "Lower = green (cheap). Click: higher = green" : "Higher = green. Click: lower = green (cheap)"}
                             data-testid={`heatmap-flip-${col.key}`}
-                          >{col.lowerIsGreen ? "↓g" : "↑g"}</button>
+                          >{col.lowerIsGreen ? "low = green" : "high = green"}</button>
                           <button
                             type="button"
                             className="text-muted-foreground/70 hover:text-destructive"

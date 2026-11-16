@@ -34,9 +34,13 @@ import {
 } from "@/lib/attribution";
 import { TickerSearchSelect, type TickerOption } from "@/components/TickerSearchSelect";
 import {
-  multipleContext, multipleName, richCheap, ordinal, lookbackLabel, MultipleRangeBar,
+  multipleContext, multipleName, richCheap, ordinal, lookbackLabel, MultipleRangeBar, CONTEXT_YEARS,
   type MultipleContext,
 } from "@/components/AttributionValuation";
+import { Hinted } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import { ATTR_HEAD, ATTR_HELP } from "@/lib/attributionColumns";
+import type { ColHelp } from "@/lib/columns/types";
 import { formatMetricValue } from "@/lib/dataService";
 import { fixedNoNegZero } from "@/lib/dataService";
 
@@ -719,17 +723,19 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
 type ValSortKey = "name" | "now" | "mean" | "z" | "pct" | "mult" | "start";
 
 // Column filters (raw values, same lookups as the sort; only rows with a multiple context are shown).
+// Labels match the headers (docs/plain-english-headers-plan.md C8); the window /
+// lookback the headers fill in live is left out of the filter chips.
 const VAL_COLUMNS: FilterColumn<CompareEntry>[] = [
   { key: "name", type: "text", label: "Symbol", get: (e) => e.name },
   { key: "multiple", type: "cat", label: "Multiple", get: (e) => e.val?.name ?? null },
-  { key: "now", type: "num", label: "Now", get: (e) => e.val?.now ?? null },
-  { key: "mean", type: "num", label: "5Y avg", get: (e) => e.val?.mean ?? null },
-  { key: "z", type: "num", label: "z", get: (e) => e.val?.z ?? null },
-  { key: "pct", type: "num", label: "Pctile", get: (e) => e.val?.pct ?? null },
+  { key: "now", type: "num", label: "Multiple now", get: (e) => e.val?.now ?? null },
+  { key: "mean", type: "num", label: "Hist. avg", get: (e) => e.val?.mean ?? null },
+  { key: "z", type: "num", label: "z vs hist. avg", get: (e) => e.val?.z ?? null },
+  { key: "pct", type: "num", label: ATTR_HEAD.richness, get: (e) => e.val?.pct ?? null },
   // % change in the multiple since the window start (cell shows "12.3x → 14.0x").
-  { key: "start", type: "num", label: "Since start Δ %", get: (e) => (e.val ? (e.val.now / e.val.atStart - 1) * 100 : null) },
-  { key: "mult", type: "num", label: "Mult Δ %", get: (e) => e.row?.multiplePct ?? null },
-  { key: "read", type: "cat", label: "Read", get: (e) => (e.val ? richCheap(e.val.z).label : null) },
+  { key: "start", type: "num", label: "Multiple then / now (% change)", get: (e) => (e.val ? (e.val.now / e.val.atStart - 1) * 100 : null) },
+  { key: "mult", type: "num", label: ATTR_HEAD.rerating, get: (e) => e.row?.multiplePct ?? null },
+  { key: "read", type: "cat", label: "Rich / cheap", get: (e) => (e.val ? richCheap(e.val.z).label : null) },
 ];
 
 function ValuationView({ entries, windowDays, onOpenSingle }: {
@@ -760,11 +766,18 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
   }, [baseRows, cf.apply, sort]);
   const missing = entries.length - baseRows.length;
   const winLabel = windowDays === 0 ? "YTD" : `${windowDays}d`;
-  const th = (key: ValSortKey, label: string, cls = "text-right", title?: string) => (
-    <th className={`${cls} pr-3 font-normal cursor-pointer select-none hover:text-foreground`} title={title} onClick={() => setSort((s) => ({ key, dir: s.key === key ? (-s.dir as 1 | -1) : key === "name" ? 1 : -1 }))} data-testid={`compare-val-sort-${key}`}>
-      <span className="inline-flex items-center gap-1">{label}{sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}<ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} /></span>
-    </th>
-  );
+  // Lookback the history columns describe: 5Y unless some row has a shorter history
+  // (then that row's Rich / cheap cell says "since YYYY").
+  const lb = baseRows.every((e) => e.val!.years >= CONTEXT_YEARS - 0.05) ? `${CONTEXT_YEARS}Y` : `${CONTEXT_YEARS}Y or less`;
+  const lbTxt = `trailing ${CONTEXT_YEARS}Y (or the available history when shorter)`;
+  const th = (key: ValSortKey, label: string, cls = "text-right", hint?: ColHelp) => {
+    const text = <span className="whitespace-normal max-w-[8rem] leading-tight">{label}</span>;
+    return (
+      <th className={`${cls} pr-3 font-normal cursor-pointer select-none hover:text-foreground align-bottom`} data-col={key} onClick={() => setSort((s) => ({ key, dir: s.key === key ? (-s.dir as 1 | -1) : key === "name" ? 1 : -1 }))} data-testid={`compare-val-sort-${key}`}>
+        <span className="inline-flex items-end gap-1">{hint ? <Hinted id={`compare-val-col-${key}`} hint={hint} span>{text}</Hinted> : text}{sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}<ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} /></span>
+      </th>
+    );
+  };
   // scatter geometry
   const pts = rows.map((e) => ({ e, x: e.row?.multiplePct ?? 0, y: e.val!.z }));
   const W = 720, H = 420, M = 46;
@@ -781,14 +794,17 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
             <tr className="text-[9px] uppercase text-muted-foreground">
               {th("name", "Symbol", "text-left")}
               <th className="text-left pr-3 font-normal"><span className="inline-flex items-center gap-1">Multiple<ColumnFilterButton cf={cf} columnKey="multiple" rows={baseRows} /></span></th>
-              {th("now", "Now")}
-              {th("mean", "5Y avg")}
-              {th("z", "z", "text-right", "Standard deviations from its own 5Y average")}
-              {th("pct", "Pctile", "text-right", "Percentile of today's multiple within its 5Y history")}
-              <th className="text-left pr-3 font-normal">5Y range</th>
-              {th("start", `Since ${winLabel}`, "text-right", "Multiple at the window start → now")}
-              {th("mult", `Mult Δ ${winLabel}`, "text-right", "Multiple contribution to the price move over the window (ln %)")}
-              <th className="text-left font-normal"><span className="inline-flex items-center gap-1">Read<ColumnFilterButton cf={cf} columnKey="read" rows={baseRows} /></span></th>
+              {th("now", "Multiple now", "text-right", { does: "Today's valuation multiple on the symbol's basis." })}
+              {th("mean", `Hist. avg (${lb})`, "text-right", { does: `Average multiple over the ${lbTxt}.` })}
+              {th("z", "z vs hist. avg", "text-right", { does: `Standard deviations today's multiple sits from its ${lbTxt} average.`, read: "Above 0 = richer than usual; beyond ±2 is unusual." })}
+              {th("pct", ATTR_HEAD.richness, "text-right", ATTR_HELP.richness(lbTxt))}
+              <th className="text-left pr-3 font-normal align-bottom"><ColHead label={`${lb} range`} col="range" hintId="compare-val-col-range"
+                hint={{ does: `The multiple's ${lbTxt} range.`, read: "Bar = min to max; tick = average; shaded = ±1 standard deviation; dot = today." }} /></th>
+              {th("start", "Multiple then / now", "text-right", { does: `The multiple at the start of the ${winLabel} window, then today.`, read: "Sorts and filters on the % change between the two." })}
+              {th("mult", `Re-rating ${winLabel} (log %)`, "text-right", ATTR_HELP.rerating(winLabel))}
+              <th className="text-left font-normal align-bottom"><ColHead label="Rich / cheap" col="read" hintId="compare-val-col-read"
+                hint={{ does: `Read of the z vs the ${lbTxt} average: z ≥ 2 very rich, ≥ 1 rich, ≤ −1 cheap, ≤ −2 very cheap, otherwise near average.`, read: "\"since YYYY\" = that symbol has less than 5Y of history." }}
+                filter={<ColumnFilterButton cf={cf} columnKey="read" rows={baseRows} />} /></th>
             </tr>
           </thead>
           <tbody>

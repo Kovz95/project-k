@@ -29,16 +29,19 @@ export type AttrField =
   | "multPct" | "estPct" | "levelPct"
   | "multVsPeers" | "estVsPeers";
 
-export const ATTR_FIELDS: { key: AttrField; label: string; unit: "%" | "pctile" | "share"; help: string }[] = [
-  { key: "tot", label: "Total", unit: "%", help: "Price move over the window (log %). Total = Mult + Est." },
-  { key: "mult", label: "Mult", unit: "%", help: "Change in the valuation multiple over the window (re-rating), log %" },
-  { key: "est", label: "Est", unit: "%", help: "Change in the estimate over the window (revisions), log %" },
-  { key: "multShare", label: "Mult share", unit: "share", help: "Share of the move that came from the multiple: |Mult| / (|Mult| + |Est|), 0–100" },
-  { key: "multPct", label: "Mult %ile", unit: "pctile", help: "This window's re-rating vs the name's own trailing 5 years (0 = its biggest de-rating, 100 = its biggest re-rating)" },
-  { key: "estPct", label: "Est %ile", unit: "pctile", help: "This window's estimate revision vs the name's own trailing 5 years (0 = its biggest cut, 100 = its biggest raise)" },
-  { key: "levelPct", label: "Multiple %ile", unit: "pctile", help: "Where the multiple itself sits vs its own trailing 5 years (0 = cheapest, 100 = most expensive)" },
-  { key: "multVsPeers", label: "Mult vs peers", unit: "%", help: "Re-rating minus the median re-rating of the other names in its group on the same date" },
-  { key: "estVsPeers", label: "Est vs peers", unit: "%", help: "Estimate revision minus the median revision of the other names in its group on the same date" },
+// `label` = the short name in the condition builder / rule text; `header` = the
+// Screen table header (docs/plain-english-headers-plan.md C3), which also feeds the
+// column-filter label; `help` = the hover definition. Conditions persist by `key`.
+export const ATTR_FIELDS: { key: AttrField; label: string; header: string; unit: "%" | "pctile" | "share"; help: string }[] = [
+  { key: "tot", label: "Price move", header: "Price move (log %)", unit: "%", help: "Price change over the window, in log % (ln of last ÷ start close × 100). Equals Re-rating + Revisions exactly." },
+  { key: "mult", label: "Re-rating", header: "Re-rating (log %)", unit: "%", help: "Change in the valuation multiple over the window, in log %. Positive = the multiple expanded." },
+  { key: "est", label: "Revisions", header: "Revisions (log %)", unit: "%", help: "Change in the consensus estimate over the window, in log %. Positive = estimates raised." },
+  { key: "multShare", label: "% from re-rating", header: "% from re-rating", unit: "share", help: "Share of the move that came from the multiple: |Re-rating| ÷ (|Re-rating| + |Revisions|), 0–100. 100 = all from the multiple." },
+  { key: "multPct", label: "Re-rating vs own 5Y", header: "Re-rating vs own 5Y (0–100)", unit: "pctile", help: "This window's re-rating ranked against the name's own trailing 5 years (0 = its biggest de-rating, 100 = its biggest re-rating)." },
+  { key: "estPct", label: "Revisions vs own 5Y", header: "Revisions vs own 5Y (0–100)", unit: "pctile", help: "This window's estimate revision ranked against the name's own trailing 5 years (0 = its biggest cut, 100 = its biggest raise)." },
+  { key: "levelPct", label: "Multiple richness", header: "Multiple richness (0–100)", unit: "pctile", help: "Where the multiple itself sits in its own trailing 5 years (0 = cheapest, 100 = most expensive)." },
+  { key: "multVsPeers", label: "Re-rating vs peers", header: "Re-rating vs peers (pp)", unit: "%", help: "Re-rating minus the median re-rating of the other names in its group on the same date, in log-% points." },
+  { key: "estVsPeers", label: "Revisions vs peers", header: "Revisions vs peers (pp)", unit: "%", help: "Estimate revision minus the median revision of the other names in its group on the same date, in log-% points." },
 ];
 const FIELD_KEYS = ATTR_FIELDS.map((f) => f.key);
 

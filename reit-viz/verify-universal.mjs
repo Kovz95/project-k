@@ -88,7 +88,7 @@ if (rowsInfo.count === 0) throw new Error('library is empty after run — expect
 await page.click('[data-testid^="uhs-row-"]');
 await new Promise((r) => setTimeout(r, 300));
 const expanded = await page.evaluate(() => {
-  const t = [...document.querySelectorAll('tbody tr')].find((tr) => tr.innerText.includes('t-stat'));
+  const t = [...document.querySelectorAll('tbody tr')].find((tr) => /t[-‑]stat/.test(tr.innerText));
   return t ? t.innerText.replace(/\s+/g, ' ').slice(0, 200) : null;
 });
 log('expanded horizons:', expanded);

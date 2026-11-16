@@ -4,16 +4,18 @@
 // Split = its best minus its worst column.
 
 export type RMColKey = "strength" | "earnings" | "pca" | "seasonal" | "analogs" | "signal" | "level" | "regime";
-export interface RMColDef { k: RMColKey; label: string; short: string; orient: string; directional: boolean; page: string }
+/** `head` = plain-English column header (display only, docs/plain-english-headers-plan.md §A3).
+ *  ⚠ `short` is written as CELL VALUES in the CSV (split_best / split_worst): never rename it. */
+export interface RMColDef { k: RMColKey; label: string; short: string; head: string; orient: string; directional: boolean; page: string }
 export const RM_COLUMNS: RMColDef[] = [
-  { k: "strength", label: "Technical strength", short: "Strength", orient: "stronger trend (Trend Template, RS, MA slope, timeframes up)", directional: true, page: "/trend-template" },
-  { k: "earnings", label: "Earnings momentum", short: "Earnings", orient: "better latest print (reaction, surprise, drift, guidance)", directional: true, page: "/earnings-reaction" },
-  { k: "pca", label: "Residual s-score", short: "Resid s", orient: "cheaper vs its PCA factors (−s)", directional: true, page: "/pca" },
-  { k: "seasonal", label: "Seasonal", short: "Seasonal", orient: "better seasonal month ahead (vs peers, calendar only)", directional: true, page: "/seasonality" },
-  { k: "analogs", label: "Analogs", short: "Analogs", orient: "better returns after its own past analogs (vs normal)", directional: true, page: "/analogs" },
-  { k: "signal", label: "Live signal", short: "Signal", orient: "a live LONG signal with a strong walk-forward record (short signals rank low)", directional: true, page: "/universal-screener" },
-  { k: "regime", label: "Macro regime", short: "Regime", orient: "did better (vs subindustry) in today's macro regime before — Regimes › Rank for today", directional: true, page: "/performance" },
-  { k: "level", label: "Level proximity", short: "Level", orient: "closer to nearest support (in ATR) — not a bullish/bearish call", directional: false, page: "/levels" },
+  { k: "strength", label: "Technical strength", short: "Strength", head: "Tech strength", orient: "stronger trend (Trend Template, RS, MA slope, timeframes up)", directional: true, page: "/trend-template" },
+  { k: "earnings", label: "Earnings momentum", short: "Earnings", head: "Earnings momentum", orient: "better latest print (reaction, surprise, drift, guidance)", directional: true, page: "/earnings-reaction" },
+  { k: "pca", label: "Residual s-score", short: "Resid s", head: "PCA cheapness", orient: "cheaper vs its PCA factors (−s)", directional: true, page: "/pca" },
+  { k: "seasonal", label: "Seasonal", short: "Seasonal", head: "Seasonal", orient: "better seasonal month ahead (vs peers, calendar only)", directional: true, page: "/seasonality" },
+  { k: "analogs", label: "Analogs", short: "Analogs", head: "Analogs", orient: "better returns after its own past analogs (vs normal)", directional: true, page: "/analogs" },
+  { k: "signal", label: "Live signal", short: "Signal", head: "Live signal", orient: "a live LONG signal with a strong walk-forward record (short signals rank low)", directional: true, page: "/universal-screener" },
+  { k: "regime", label: "Macro regime", short: "Regime", head: "Macro regime", orient: "did better (vs subindustry) in today's macro regime before — Regimes › Rank for today", directional: true, page: "/performance" },
+  { k: "level", label: "Level proximity", short: "Level", head: "Near support", orient: "closer to nearest support (in ATR) — not a bullish/bearish call", directional: false, page: "/levels" },
 ];
 
 /** A column's raw reading for one name: the oriented value (higher = bullish) and a short text. */

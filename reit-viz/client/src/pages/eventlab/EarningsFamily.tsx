@@ -31,6 +31,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { ColHead } from "@/components/ColHead";
 import { fsHead, type FsCtx } from "@/lib/forwardStatsColumns";
+import { earnHead, fwdHead, type EarnColCtx } from "@/lib/earningsColumns";
+import type { Hint } from "@/lib/hints/types";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { PagePresets } from "@/components/PagePresets";
@@ -351,15 +353,17 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   }, [analysis, current]);
 
   // Matched prints table.
+  // Headers + hover text: lib/earningsColumns (plain-English plan §D10). Filter labels = headers.
+  const mh = (k: string) => earnHead(k, { h: settings.primaryH, sLabel, upcoming: false });
   const matchedCols = useMemo<FilterColumn<PrintEvent>[]>(() => [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "reportDate", type: "date", label: "Report", get: (r) => r.reportDate },
-    { key: "timing", type: "cat", label: "Timing", get: (r) => r.timing + (r.timingInferred ? "*" : "") },
-    { key: "reactionRet", type: "num", label: "Reaction %", get: (r) => r.reactionRet },
-    { key: "gapRet", type: "num", label: "Gap %", get: (r) => r.gapRet },
-    { key: "runUp10", type: "num", label: "Run-up 10d %", get: (r) => r.runUp[10] },
-    { key: "surprise", type: "num", label: `${sLabel} %`, get: (r) => r.surprisePct },
-    ...HORIZON_CHOICES.map((h) => ({ key: `f${h}`, type: "num" as const, label: `+${h}d %`, get: (r: PrintEvent) => r.fwd[h] })),
+    { key: "ticker", type: "text", label: mh("ticker").filterLabel, get: (r) => r.ticker },
+    { key: "reportDate", type: "date", label: mh("matchedReportDate").filterLabel, get: (r) => r.reportDate },
+    { key: "timing", type: "cat", label: mh("timing").filterLabel, get: (r) => r.timing + (r.timingInferred ? "*" : "") },
+    { key: "reactionRet", type: "num", label: mh("reactionRet").filterLabel, get: (r) => r.reactionRet },
+    { key: "gapRet", type: "num", label: mh("gapRet").filterLabel, get: (r) => r.gapRet },
+    { key: "runUp10", type: "num", label: mh("runUp10").filterLabel, get: (r) => r.runUp[10] },
+    { key: "surprise", type: "num", label: mh("surprise").filterLabel, get: (r) => r.surprisePct },
+    ...HORIZON_CHOICES.map((h) => ({ key: `f${h}`, type: "num" as const, label: fwdHead(h).filterLabel, get: (r: PrintEvent) => r.fwd[h] })),
   ], [sLabel]);
   const cfMatched = useColumnFilters(matchedCols, { persistKey: "earnings-matched" });
   const sortMatched = useTableSort<PrintEvent>("reportDate", "desc", "desc", "earnings-matched");
@@ -471,23 +475,25 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     } finally { setRunning(false); setProgress(null); }
   }, [running, subjects, pairMode, settings, sCfg]);
 
+  // Screen headers + hover text: lib/earningsColumns (§D10). Filter labels = headers.
+  const sh = (k: string) => earnHead(k, { h: settings.primaryH, sLabel, upcoming: settings.upcoming } satisfies EarnColCtx);
   const screenCols = useMemo<FilterColumn<ScreenRow>[]>(() => [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "group", type: "cat", label: "Group", get: (r) => r.group },
-    { key: "reportDate", type: "date", label: "Report", get: (r) => r.reportDate },
-    { key: "timing", type: "cat", label: "Timing", get: (r) => r.timing },
-    { key: "reactionRet", type: "num", label: "Reaction %", get: (r) => (Number.isFinite(r.reactionRet) ? r.reactionRet : null) },
-    { key: "gapRet", type: "num", label: "Gap %", get: (r) => r.gapRet },
-    { key: "runUp10", type: "num", label: "Run-up 10d %", get: (r) => r.runUp10 },
-    { key: "driftSoFar", type: "num", label: "Since %", get: (r) => r.driftSoFar },
-    { key: "surprisePct", type: "num", label: `${sLabel} %`, get: (r) => r.surprisePct },
-    { key: "n", type: "num", label: "n", get: (r) => r.n },
-    { key: "median", type: "num", label: "Median", get: (r) => r.median },
-    { key: "pUp", type: "num", label: "Hit", get: (r) => (r.pUp == null ? null : r.pUp * 100) },
-    { key: "edge", type: "num", label: "Edge", get: (r) => r.edge },
-    { key: "verdict", type: "cat", label: "Verdict", get: (r) => VERDICT_LABEL[r.verdict] },
-  ], [sLabel]);
+    { key: "ticker", type: "text", label: sh("ticker").filterLabel, get: (r) => r.ticker },
+    { key: "name", type: "text", label: sh("name").filterLabel, get: (r) => r.name },
+    { key: "group", type: "cat", label: sh("group").filterLabel, get: (r) => r.group },
+    { key: "reportDate", type: "date", label: sh("reportDate").filterLabel, get: (r) => r.reportDate },
+    { key: "timing", type: "cat", label: sh("timing").filterLabel, get: (r) => r.timing },
+    { key: "reactionRet", type: "num", label: sh("reactionRet").filterLabel, get: (r) => (Number.isFinite(r.reactionRet) ? r.reactionRet : null) },
+    { key: "gapRet", type: "num", label: sh("gapRet").filterLabel, get: (r) => r.gapRet },
+    { key: "runUp10", type: "num", label: sh("runUp10").filterLabel, get: (r) => r.runUp10 },
+    { key: "driftSoFar", type: "num", label: sh("driftSoFar").filterLabel, get: (r) => r.driftSoFar },
+    { key: "surprisePct", type: "num", label: sh("surprise").filterLabel, get: (r) => r.surprisePct },
+    { key: "n", type: "num", label: sh("n").filterLabel, get: (r) => r.n },
+    { key: "median", type: "num", label: sh("median").filterLabel, get: (r) => r.median },
+    { key: "pUp", type: "num", label: sh("pUp").filterLabel, get: (r) => (r.pUp == null ? null : r.pUp * 100) },
+    { key: "edge", type: "num", label: sh("edge").filterLabel, get: (r) => r.edge },
+    { key: "verdict", type: "cat", label: sh("verdict").filterLabel, get: (r) => VERDICT_LABEL[r.verdict] },
+  ], [sLabel, settings.primaryH, settings.upcoming]);
   const cfScreen = useColumnFilters(screenCols, { persistKey: "earnings-screen" });
   const sortScreen = useTableSort<ScreenRow>("reactionRet", "asc", "desc", "earnings-screen");
   const screenRows = useMemo(() => sortScreen.apply(cfScreen.apply(rows), (r, k) => {
@@ -643,7 +649,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                   )}
                   <span className="ml-auto flex items-center gap-2">
                     <span className="text-muted-foreground">band [{num(analysis.band.lo, 1)}, {num(analysis.band.hi, 1)}]% → <b data-testid="earnings-n">{analysis.summary.n}</b> prints{analysis.usePooled ? ` (own ${analysis.own.length})` : ""}</span>
-                    <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${verdictCls(analysis.verdict)}`} data-testid="earnings-verdict" title={`At ${settings.primaryH}d: median ${pct(st?.median)}, hit ${hit(st?.pUp)}, n ${st?.count ?? 0}`}>{VERDICT_LABEL[analysis.verdict]} · {settings.primaryH}d median {pct(st?.median)} · hit {hit(st?.pUp)}</span>
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${verdictCls(analysis.verdict)}`} data-testid="earnings-verdict" title={`At ${settings.primaryH}d after the reaction close: median ${pct(st?.median)}; ${hit(st?.pUp)} of ${st?.count ?? 0} matched prints were up. Follow = they kept going the reaction's way (median ≥ 1% and ≥ 60% of them that way); Fade = they reversed by the same test; Noise = neither, or too few prints.`}>{VERDICT_LABEL[analysis.verdict]} · {settings.primaryH}d median {pct(st?.median)} · {hit(st?.pUp)} up</span>
                     <Button size="sm" variant="outline" className="h-6 text-[11px] px-2 gap-1" onClick={chartAllMatched} data-testid="earnings-chart-all"><LineChartIcon className="w-3 h-3" /> Chart</Button>
                   </span>
                 </CardContent>
@@ -712,8 +718,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                   <ColumnFilterBar cf={cfMatched} shown={matchedRows.length} total={analysis.matched.length} className="pb-1" />
                   <table className="w-full text-xs border-collapse" data-testid="earnings-matched-table">
                     <thead><tr className="text-left text-muted-foreground border-b border-border">
-                      {[["ticker", "Ticker"], ["reportDate", "Report"], ["timing", "Timing"], ["reactionRet", "Reaction"], ["gapRet", "Gap"], ["runUp10", "Run-up 10d"], ["surprise", "Surprise"], ...HORIZON_CHOICES.map((h) => [`f${h}`, `+${h}d`])].map(([k, l]) => (
-                        <th key={k} className="py-1 pr-2 font-medium"><SortHeader label={l} columnKey={k} sort={sortMatched} filter={<ColumnFilterButton cf={cfMatched} columnKey={k} rows={analysis.matched} />} /></th>
+                      {([["ticker", mh("ticker")], ["reportDate", mh("matchedReportDate")], ["timing", mh("timing")], ["reactionRet", mh("reactionRet")], ["gapRet", mh("gapRet")], ["runUp10", mh("runUp10")], ["surprise", mh("surprise")],
+                        ...HORIZON_CHOICES.map((h) => [`f${h}`, { ...fwdHead(h), hintId: `col-earn-f${h}` }])] as [string, { label: string; hint: Hint; hintId: string }][]).map(([k, c]) => (
+                        <th key={k} className="py-1 pr-2 font-medium align-bottom"><SortHeader label={<span className="inline-block whitespace-normal max-w-[7rem] text-left">{c.label}</span>} hint={c.hint} hintId={c.hintId} columnKey={k} sort={sortMatched} filter={<ColumnFilterButton cf={cfMatched} columnKey={k} rows={analysis.matched} />} /></th>
                       ))}
                     </tr></thead>
                     <tbody>
@@ -794,9 +801,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           <div className="overflow-auto border border-border rounded">
             <table className="w-full text-xs border-collapse" data-testid="earnings-screen-table">
               <thead><tr className="text-left text-muted-foreground border-b border-border bg-card/60">
-                {[["ticker", "Ticker"], ["name", "Name"], ["group", "Group"], ["reportDate", settings.upcoming ? "Reports" : "Report"], ["timing", "Timing"], ["reactionRet", "Reaction"], ["gapRet", "Gap"], ["runUp10", "Run-up 10d"], ["driftSoFar", "Since"], ["surprisePct", "Surprise"], ["n", "n"], ["median", `Median ${settings.primaryH}d`], ["pUp", "Hit"], ["edge", "Edge"], ["verdict", "Verdict"]].map(([k, l]) => (
-                  <th key={k} className="py-1 px-2 font-medium whitespace-nowrap"><SortHeader label={l} columnKey={k} sort={sortScreen} filter={<ColumnFilterButton cf={cfScreen} columnKey={k} rows={rows} />} /></th>
-                ))}
+                {([["ticker", "ticker"], ["name", "name"], ["group", "group"], ["reportDate", "reportDate"], ["timing", "timing"], ["reactionRet", "reactionRet"], ["gapRet", "gapRet"], ["runUp10", "runUp10"], ["driftSoFar", "driftSoFar"], ["surprisePct", "surprise"], ["n", "n"], ["median", "median"], ["pUp", "pUp"], ["edge", "edge"], ["verdict", "verdict"]] as const).map(([k, ck]) => { const c = sh(ck); return (
+                  <th key={k} className="py-1 px-2 font-medium align-bottom"><SortHeader label={<span className="inline-block whitespace-normal max-w-[7rem] text-left">{c.label}</span>} hint={c.hint} hintId={c.hintId} columnKey={k} sort={sortScreen} filter={<ColumnFilterButton cf={cfScreen} columnKey={k} rows={rows} />} /></th>
+                ); })}
               </tr></thead>
               <tbody>
                 {screenRows.map((r) => (

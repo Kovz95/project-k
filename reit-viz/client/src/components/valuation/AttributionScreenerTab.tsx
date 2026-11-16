@@ -41,6 +41,9 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
+import { G, GH } from "@/lib/columns/glossary";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
@@ -184,26 +187,36 @@ function buildHistogram(vals: number[], bins = 30) {
 // ─── Column filters ──────────────────────────────────────────────────────────
 
 const v = (r: ScreenRow, k: AttrField) => r.values[k];
+const fieldHead = (k: AttrField) => ATTR_FIELDS.find((f) => f.key === k)!.header;
+// Screen table headers that aren't ATTR_FIELDS (docs/plain-english-headers-plan.md C3).
+// The forward-return ones get the live horizon in the header (screenHead below);
+// the filter labels carry the same words without it.
+const SCREEN_HEAD = {
+  ticker: "Ticker", group: "Group", basis: "Basis", split: "Move split", state: "Driver state",
+  stateDays: "Days in driver state",
+  ownMed: "This name: median fwd", ownHit: "This name: % up", ownN: "This name: # dates",
+  allMed: "All names: median fwd", allHit: "All names: % up",
+} as const;
 const SCREEN_COLUMNS: FilterColumn<ScreenRow>[] = [
-  { key: "ticker", type: "text", label: "Sym", get: (r) => r.ticker },
-  { key: "group", type: "cat", label: "Group", get: (r) => r.group },
-  { key: "basis", type: "cat", label: "Basis", get: (r) => r.basis },
-  { key: "tot", type: "num", label: "Total %", get: (r) => v(r, "tot") },
-  { key: "mult", type: "num", label: "Mult %", get: (r) => v(r, "mult") },
-  { key: "est", type: "num", label: "Est %", get: (r) => v(r, "est") },
-  { key: "multShare", type: "num", label: "Mult share %", get: (r) => v(r, "multShare") },
-  { key: "state", type: "cat", label: "State", get: (r) => (r.state ? STATE_SHORT[r.state] : null) },
-  { key: "stateDays", type: "num", label: "Days in state", get: (r) => r.stateDays },
-  { key: "multPct", type: "num", label: "Mult %ile", get: (r) => v(r, "multPct") },
-  { key: "estPct", type: "num", label: "Est %ile", get: (r) => v(r, "estPct") },
-  { key: "levelPct", type: "num", label: "Multiple %ile", get: (r) => v(r, "levelPct") },
-  { key: "multVsPeers", type: "num", label: "Mult vs peers", get: (r) => v(r, "multVsPeers") },
-  { key: "estVsPeers", type: "num", label: "Est vs peers", get: (r) => v(r, "estVsPeers") },
-  { key: "ownMed", type: "num", label: "Own fwd median %", get: (r) => r.own?.median ?? null },
-  { key: "ownHit", type: "num", label: "Own hit %", get: (r) => r.own?.hit ?? null },
-  { key: "ownN", type: "num", label: "Own N", get: (r) => r.own?.n ?? null },
-  { key: "allMed", type: "num", label: "All fwd median %", get: (r) => r.all?.median ?? null },
-  { key: "allHit", type: "num", label: "All hit %", get: (r) => r.all?.hit ?? null },
+  { key: "ticker", type: "text", label: SCREEN_HEAD.ticker, get: (r) => r.ticker },
+  { key: "group", type: "cat", label: SCREEN_HEAD.group, get: (r) => r.group },
+  { key: "basis", type: "cat", label: SCREEN_HEAD.basis, get: (r) => r.basis },
+  { key: "tot", type: "num", label: fieldHead("tot"), get: (r) => v(r, "tot") },
+  { key: "mult", type: "num", label: fieldHead("mult"), get: (r) => v(r, "mult") },
+  { key: "est", type: "num", label: fieldHead("est"), get: (r) => v(r, "est") },
+  { key: "multShare", type: "num", label: `${fieldHead("multShare")} (0–100)`, get: (r) => v(r, "multShare") },
+  { key: "state", type: "cat", label: SCREEN_HEAD.state, get: (r) => (r.state ? STATE_SHORT[r.state] : null) },
+  { key: "stateDays", type: "num", label: SCREEN_HEAD.stateDays, get: (r) => r.stateDays },
+  { key: "multPct", type: "num", label: fieldHead("multPct"), get: (r) => v(r, "multPct") },
+  { key: "estPct", type: "num", label: fieldHead("estPct"), get: (r) => v(r, "estPct") },
+  { key: "levelPct", type: "num", label: fieldHead("levelPct"), get: (r) => v(r, "levelPct") },
+  { key: "multVsPeers", type: "num", label: fieldHead("multVsPeers"), get: (r) => v(r, "multVsPeers") },
+  { key: "estVsPeers", type: "num", label: fieldHead("estVsPeers"), get: (r) => v(r, "estVsPeers") },
+  { key: "ownMed", type: "num", label: `${SCREEN_HEAD.ownMed} (%)`, get: (r) => r.own?.median ?? null },
+  { key: "ownHit", type: "num", label: SCREEN_HEAD.ownHit, get: (r) => r.own?.hit ?? null },
+  { key: "ownN", type: "num", label: SCREEN_HEAD.ownN, get: (r) => r.own?.n ?? null },
+  { key: "allMed", type: "num", label: `${SCREEN_HEAD.allMed} (%)`, get: (r) => r.all?.median ?? null },
+  { key: "allHit", type: "num", label: SCREEN_HEAD.allHit, get: (r) => r.all?.hit ?? null },
 ];
 const screenSortValue = (r: ScreenRow, key: string): number | string | null => {
   switch (key) {
@@ -564,7 +577,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
             <h2 className="text-xs font-bold" data-testid="ascr-tab-title">Attribution</h2>
             <p className="text-[10px] text-muted-foreground max-w-4xl">
               Splits each stock's move over the window into the change in its multiple (re-rating) and the change in its
-              estimate (revisions): Total = Mult + Est, in log %. <b>Screen</b> ranks the scope on that split today, and
+              estimate (revisions): Price move = Re-rating + Revisions, all in log %. <b>Screen</b> ranks the scope on that split today, and
               shows how unusual it is vs the name's own history and its peers. <b>Study</b> finds every past date a
               condition was met across the scope, and shows how those stocks traded afterwards.
             </p>
@@ -628,7 +641,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
             </div>
           </div>
           <div className="flex flex-col">
-            <label className={lblCls} title="A driver 'dominates' the move (sets the state) when it is at least this share of |Mult| + |Est|">Dominance</label>
+            <label className={lblCls} title="A driver 'dominates' the move (sets the state) when it is at least this share of |Re-rating| + |Revisions|">Dominance</label>
             <select value={threshold} onChange={(e) => setThreshold(parseFloat(e.target.value))} className={`${inputCls} mt-0.5`} data-testid="ascr-threshold">
               {[0.55, 0.6, 0.67, 0.75, 0.8].map((t) => <option key={t} value={t}>{Math.round(t * 100)}%</option>)}
             </select>
@@ -761,43 +774,44 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
                     <thead className="bg-card/40 sticky top-0">
                       <tr className="text-[9px] text-muted-foreground">
                         <th colSpan={3} />
-                        <th colSpan={5} className="border-l border-border/40 font-normal">Decomposition ({winLabel(windowDays)})</th>
+                        <th colSpan={5} className="border-l border-border/40 font-normal">Decomposition ({winLabel(windowDays)} window)</th>
                         <th colSpan={1} className="border-l border-border/40 font-normal">State</th>
                         <th colSpan={3} className="border-l border-border/40 font-normal">vs own 5Y history</th>
                         <th colSpan={2} className="border-l border-border/40 font-normal">vs peers</th>
-                        <th colSpan={3} className="border-l border-border/40 font-normal" title="Past dates when this name was in today's state (sampled every 5 days)">This name in this state → {horLabel(horizon)}</th>
-                        <th colSpan={2} className="border-l border-border/40 font-normal" title="Past dates when any name in the scope was in this state">All names in this state</th>
+                        <th colSpan={3} className="border-l border-border/40 font-normal" title="Past dates when this name was in today's state (sampled every 5 days)">This name in this state: next {horLabel(horizon)}</th>
+                        <th colSpan={2} className="border-l border-border/40 font-normal" title="Past dates when any name in the scope was in this state">All names in this state: next {horLabel(horizon)}</th>
                         <th />
                       </tr>
                       <tr>
-                        {([
-                          ["ticker", "Sym", "left", ""],
-                          ["group", "Group", "left", ""],
-                          ["basis", "Basis", "left", "Estimate basis used for this name"],
-                          ["tot", "Total", "right", ATTR_FIELDS[0].help],
-                          ["mult", "Mult", "right", ATTR_FIELDS[1].help],
-                          ["est", "Est", "right", ATTR_FIELDS[2].help],
-                          ["multShare", "M share", "right", ATTR_FIELDS[3].help],
-                          ["split", "Split", "left", "Blue = multiple, amber = estimate (dark = negative)"],
-                          ["state", "State", "left", "Attribution state at the dominance threshold; hover a chip for the thesis"],
-                          ["multPct", "Mult %ile", "right", ATTR_FIELDS[4].help],
-                          ["estPct", "Est %ile", "right", ATTR_FIELDS[5].help],
-                          ["levelPct", "Mult lvl %ile", "right", ATTR_FIELDS[6].help],
-                          ["multVsPeers", "Mult", "right", ATTR_FIELDS[7].help],
-                          ["estVsPeers", "Est", "right", ATTR_FIELDS[8].help],
-                          ["ownMed", "Median", "right", `Median ${horLabel(horizon)} forward return (${measureLabel})`],
-                          ["ownHit", "Hit", "right", "% of those dates followed by a positive return"],
-                          ["ownN", "N", "right", "Sampled dates (needs 8+)"],
-                          ["allMed", "Median", "right", `Pooled median ${horLabel(horizon)} forward return (${measureLabel})`],
-                          ["allHit", "Hit", "right", "Pooled hit rate"],
-                        ] as Array<[string, string, "left" | "right", string]>).map(([key, label, align, title]) => (
-                          <th key={key} className={`px-1.5 py-1 font-mono text-${align}`} title={title}>
-                            {key === "split" ? label : (
-                              <SortHeader label={label} columnKey={key} sort={sort} align={align}
-                                filter={<ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />} />
-                            )}
-                          </th>
-                        ))}
+                        {(() => {
+                          const h = horLabel(horizon);
+                          const fld = (k: AttrField): [string, string, "left" | "right", Hint] => {
+                            const f = ATTR_FIELDS.find((x) => x.key === k)!;
+                            return [k, f.header, "right", { does: f.help }];
+                          };
+                          const cols: Array<[string, string, "left" | "right", Hint]> = [
+                            ["ticker", SCREEN_HEAD.ticker, "left", { does: "Ticker or basket." }],
+                            ["group", SCREEN_HEAD.group, "left", { does: "The peer group used for the vs-peers columns and the vs Peers measure." }],
+                            ["basis", SCREEN_HEAD.basis, "left", { does: "Estimate basis used for this name (the multiple and estimate the split is built on)." }],
+                            fld("tot"), fld("mult"), fld("est"), fld("multShare"),
+                            ["split", SCREEN_HEAD.split, "left", { does: "Bar of the move split: blue = multiple (re-rating), amber = estimate (revisions).", read: "A dark shade = that part was negative." }],
+                            ["state", SCREEN_HEAD.state, "left", { does: "Which driver set the move, at the dominance threshold: Rev rally / Compression / Re-rate rally / De-rate selloff / Rev selloff / Mixed.", read: "The small number is days in a row in this state. Hover a chip for the thesis." }],
+                            fld("multPct"), fld("estPct"), fld("levelPct"), fld("multVsPeers"), fld("estVsPeers"),
+                            ["ownMed", `${SCREEN_HEAD.ownMed} ${h}`, "right", { does: `Median ${h} forward return (${measureLabel}, log %) after past dates when this name was in today's state.`, read: "Dates are sampled every 5 days." }],
+                            ["ownHit", `${SCREEN_HEAD.ownHit} ${h}`, "right", { does: `Share of those dates followed by a positive ${h} return (${measureLabel}).` }],
+                            ["ownN", SCREEN_HEAD.ownN, "right", { does: "Past dates when this name was in today's state (sampled every 5 days).", read: "Needs 8+ before the median and % up are shown." }],
+                            ["allMed", `${SCREEN_HEAD.allMed} ${h}`, "right", { does: `Median ${h} forward return (${measureLabel}, log %) pooled across every name in the scope that was in this state.` }],
+                            ["allHit", `${SCREEN_HEAD.allHit} ${h}`, "right", { does: `Pooled share of positive ${h} forward returns (${measureLabel}) across every name in this state.` }],
+                          ];
+                          return cols.map(([key, label, align, hint]) => (
+                            <th key={key} className={`px-1.5 py-1 font-mono align-bottom text-${align}`}>
+                              {key === "split" ? <ColHead label={label} col={key} hint={hint} hintId="ascr-col-split" /> : (
+                                <ColHead label={label} col={key} hint={hint} hintId={`ascr-col-${key}`} sort={sort} align={align}
+                                  filter={<ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />} />
+                              )}
+                            </th>
+                          ));
+                        })()}
                         <th className="px-1.5 py-1" />
                       </tr>
                     </thead>
@@ -858,9 +872,9 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
             <details className="text-[10px] text-muted-foreground">
               <summary className="cursor-pointer">How to read this</summary>
               <div className="mt-1 space-y-1 max-w-4xl">
-                <p><b>Mult / Est</b> split the window's move: a stock up 10% with Mult +12% and Est −2% rallied on re-rating while estimates were cut. All moves are log %, so Mult + Est = Total (to within rounding in the stored multiples).</p>
-                <p><b>%ile vs own history</b> ranks today's window against every same-length window in the name's trailing 5 years. Mult %ile 3 means only 3% of its past 3-month windows de-rated more. <b>Mult lvl %ile</b> is the multiple itself (0 = cheapest in 5 years).</p>
-                <p><b>vs peers</b> subtracts the median of the other names in the same group on the same day, so a +4% Est vs peers means revisions 4 points better than the group.</p>
+                <p><b>Re-rating / Revisions</b> split the window's move: a stock up 10% with Re-rating +12% and Revisions −2% rallied on re-rating while estimates were cut. All moves are log %, so Re-rating + Revisions = Price move (to within rounding in the stored multiples).</p>
+                <p><b>vs own 5Y history</b> ranks today's window against every same-length window in the name's trailing 5 years (0–100). Re-rating vs own 5Y = 3 means only 3% of its past 3-month windows de-rated more. <b>Multiple richness</b> is the multiple itself (0 = cheapest in 5 years).</p>
+                <p><b>vs peers</b> subtracts the median of the other names in the same group on the same day, so Revisions vs peers of +4 means revisions 4 points better than the group.</p>
                 <p><b>History columns</b> look back at dates when the name (or any name) was in the same state, and report what the stock did over the next {horLabel(horizon)}, measured {measureLabel.toLowerCase()}. They're a quick read; use <b>Study this setup</b> for the full event study with baselines.</p>
               </div>
             </details>
@@ -1092,16 +1106,22 @@ function StudyPanel(props: StudyPanelProps) {
                 <table className="w-full text-[11px]" data-testid="ascr-study-stats">
                   <thead className="bg-card/40">
                     <tr className="text-muted-foreground">
-                      <th className="px-2 py-1 text-left">Horizon</th>
-                      <th className="px-2 py-1 text-right" title="Events with a full forward window">N</th>
-                      <th className="px-2 py-1 text-right">Mean</th>
-                      <th className="px-2 py-1 text-right">Median</th>
-                      <th className="px-2 py-1 text-right">25th–75th</th>
-                      <th className="px-2 py-1 text-right">Hit</th>
-                      <th className="px-2 py-1 text-right border-l border-border/40" title="Every 10th day of every name in the history window">Baseline mean</th>
-                      <th className="px-2 py-1 text-right">Baseline hit</th>
-                      <th className="px-2 py-1 text-right border-l border-border/40" title="Event mean minus baseline mean">Edge</th>
-                      <th className="px-2 py-1 text-right" title="t-stat of the edge with events grouped by calendar month (events on the same days aren't independent). |t| ≥ 2 is the bar.">t (clustered)</th>
+                      {([
+                        ["horizon", "Horizon", "left", { does: "Forward window after the trigger, in trading days." }, ""],
+                        ["n", "# events", "right", GH.sampleSize("trigger events with a full forward window"), ""],
+                        ["mean", "Avg fwd return", "right", { does: `Average forward return after the events (${mLabel}, log %).` }, ""],
+                        ["median", "Median fwd return", "right", { does: `Median forward return after the events (${mLabel}, log %).` }, ""],
+                        ["p25p75", "Middle half (p25 / p75)", "right", { does: "25th and 75th percentile forward returns: the middle half of events falls between them." }, ""],
+                        ["hit", G.pctUp(), "right", { does: `Share of events with a forward return above 0 (${mLabel}).` }, ""],
+                        ["bmean", "All-days avg", "right", { does: `Average forward return (${mLabel}) from every 10th day of every name in the history window, with no condition: the benchmark.` }, "border-l border-border/40"],
+                        ["bhit", `All-days ${G.pctUp()}`, "right", { does: "Share of those benchmark days with a forward return above 0." }, ""],
+                        ["edge", G.vsBaseline("all days"), "right", { ...GH.vsNormal("all days"), does: "Event average minus the all-days average." }, "border-l border-border/40"],
+                        ["tclust", `${G.tStat} (by month)`, "right", { ...GH.tStat("events grouped by calendar month"), does: "t‑statistic of the vs-all-days edge with events grouped by calendar month (events on the same days aren't independent).", read: "|t| ≥ 2 is the bar." }, ""],
+                      ] as Array<[string, string, "left" | "right", Hint, string]>).map(([key, label, align, hint, cls]) => (
+                        <th key={key} className={`px-2 py-1 align-bottom text-${align} ${cls}`}>
+                          <ColHead label={label} col={key} hint={hint} hintId={`ascr-study-col-${key}`} align={align} />
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -1196,7 +1216,7 @@ function StudyPanel(props: StudyPanelProps) {
                 {study.firingNow.map((f) => (
                   <button key={f.ticker} onClick={() => onChart(f.ticker)}
                     className={`px-2 py-0.5 rounded border text-[10px] hover:bg-muted/40 ${f.stale ? "border-amber-500/40 text-amber-300" : "border-border"}`}
-                    title={`${f.group} · ${f.days} day(s) in a row · Total ${fmtP(f.tot)}, Mult ${fmtP(f.mult)}, Est ${fmtP(f.est)}${f.stale ? ` · data ends ${f.date}` : ""}`}
+                    title={`${f.group} · ${f.days} day(s) in a row · Price move ${fmtP(f.tot)}, Re-rating ${fmtP(f.mult)}, Revisions ${fmtP(f.est)} (log %)${f.stale ? ` · data ends ${f.date}` : ""}`}
                     data-testid={`ascr-firing-${f.ticker}`}>
                     <b>{f.ticker}</b> <span className="text-muted-foreground">{f.days}d</span>
                   </button>
@@ -1223,10 +1243,16 @@ function StudyPanel(props: StudyPanelProps) {
                   <table className="w-full text-[11px]" data-testid="ascr-bd-table">
                     <thead className="bg-card/40 sticky top-0">
                       <tr>
-                        {([["key", breakdownTab === "group" ? "Group" : breakdownTab === "ticker" ? "Name" : "Year", "left"], ["n", "Events", "right"],
-                          ["mean", "Mean", "right"], ["median", "Median", "right"], ["hit", "Hit", "right"], ["lastDate", "Last", "right"]] as Array<[string, string, "left" | "right"]>)
-                          .map(([key, label, align]) => (
-                            <th key={key} className={`px-2 py-1 text-${align}`}><SortHeader label={label} columnKey={key} sort={bdSort} align={align} /></th>
+                        {([
+                          ["key", breakdownTab === "group" ? "Group" : breakdownTab === "ticker" ? "Name" : "Year", "left", { does: breakdownTab === "group" ? "Peer group of the triggering names." : breakdownTab === "ticker" ? "Triggering name. Click to filter the event list to it." : "Calendar year of the trigger." }],
+                          ["n", "Events", "right", GH.sampleSize("trigger events in this bucket")],
+                          ["mean", "Avg fwd return", "right", { does: `Average ${horLabel(hDays)} forward return (${mLabel}, log %) after this bucket's events.` }],
+                          ["median", "Median fwd return", "right", { does: `Median ${horLabel(hDays)} forward return (${mLabel}, log %) after this bucket's events.` }],
+                          ["hit", G.pctUp(), "right", { does: `Share of this bucket's events with a positive ${horLabel(hDays)} forward return (${mLabel}).` }],
+                          ["lastDate", "Last event", "right", { does: "Date of the bucket's most recent trigger." }],
+                        ] as Array<[string, string, "left" | "right", Hint]>)
+                          .map(([key, label, align, hint]) => (
+                            <th key={key} className={`px-2 py-1 align-bottom text-${align}`}><SortHeader label={label} columnKey={key} sort={bdSort} align={align} hint={hint} hintId={`ascr-bd-col-${key}`} /></th>
                           ))}
                         {breakdownTab === "ticker" && <th />}
                       </tr>
@@ -1284,10 +1310,21 @@ function StudyPanel(props: StudyPanelProps) {
                       <tr className="text-muted-foreground">
                         <th className="px-2 py-1 text-left">Date</th>
                         <th className="px-2 py-1 text-left">Name</th>
-                        <th className="px-2 py-1 text-right">Total</th>
-                        <th className="px-2 py-1 text-right">Mult</th>
-                        <th className="px-2 py-1 text-right">Est</th>
-                        {study.horizons.map((h) => <th key={h} className="px-2 py-1 text-right" title={`${h}-day forward, ${mLabel}`}>{horLabel(h)}</th>)}
+                        {(["tot", "mult", "est"] as AttrField[]).map((k) => {
+                          const f = ATTR_FIELDS.find((x) => x.key === k)!;
+                          return (
+                            <th key={k} className="px-2 py-1 text-right align-bottom">
+                              <ColHead label={f.header} col={k} align="right" hintId={`ascr-ev-col-${k}`}
+                                hint={{ does: `${f.help}`, read: `Over the ${studyParams ? winLabel(studyParams.window) : ""} window ending on the trigger date.` }} />
+                            </th>
+                          );
+                        })}
+                        {study.horizons.map((h) => (
+                          <th key={h} className="px-2 py-1 text-right align-bottom">
+                            <ColHead label={`Fwd ${horLabel(h)}`} col={`fwd${h}`} align="right" hintId={`ascr-ev-col-fwd${h}`}
+                              hint={{ does: `Forward return over the ${h} trading days after the trigger (${mLabel}, log %).` }} />
+                          </th>
+                        ))}
                         <th />
                       </tr>
                     </thead>
@@ -1324,7 +1361,7 @@ function StudyPanel(props: StudyPanelProps) {
             <div className="mt-1 space-y-1 max-w-4xl">
               <p>Each name is checked on every day of the history window. A day counts as an event when the condition is met{edgeOnly ? " for the first time after not being met" : ""}, and the same name can't trigger again for {cooldown} trading days. All conditions use only data up to that day.</p>
               <p><b>vs Peers</b> subtracts an equal-weight index of the other names in the same peer group over the same days; <b>vs Scope</b> uses every other name in the scope; <b>vs own drift</b> subtracts the name's average daily return × days (from its full history, so it's slightly in-sample). REITs drift upward, so <b>Absolute</b> returns make most setups look bullish; judge a setup by its edge over the baseline.</p>
-              <p><b>Baseline</b> = the same measure from every 10th day of every name (no condition). <b>Edge</b> = event mean − baseline mean. The <b>t (clustered)</b> groups events by calendar month before testing, because names that trigger in the same week move together; plain t-stats on overlapping events overstate significance. Treat |t| ≥ 2 as the bar and check the By year breakdown for consistency.</p>
+              <p><b>All-days</b> = the same measure from every 10th day of every name (no condition). <b>vs all days</b> = event average − all-days average. The <b>t‑stat (by month)</b> groups events by calendar month before testing, because names that trigger in the same week move together; plain t-stats on overlapping events overstate significance. Treat |t| ≥ 2 as the bar and check the By year breakdown for consistency.</p>
               <p><b>Fiscal-year roll:</b> FY1 / FY2 estimates step forward a year when Q4 results are reported (mostly February). With <b>FY roll adj</b> on (default) that step is removed from Est and booked to the multiple, so only genuine revisions count; turn it off to see the raw series.</p>
             </div>
           </details>

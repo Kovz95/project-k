@@ -37,7 +37,8 @@ import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
-import { VALUATION_METRICS, GROWTH_METRICS, CLASSIFICATION_LABELS, revivePdRow, PD_COLUMNS, pdScreenRow } from "@/lib/pdScreenEngine";
+import { VALUATION_METRICS, GROWTH_METRICS, CLASSIFICATION_LABELS, revivePdRow, PD_COLUMNS, PD_COLUMN_HELP, pdScreenRow } from "@/lib/pdScreenEngine";
+import { Hinted } from "@/components/Hinted";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
 
 const PDS_LABELS: Record<string, string> = Object.fromEntries([...VALUATION_METRICS, ...GROWTH_METRICS].map((m) => [m.id, m.label]));
@@ -239,17 +240,23 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
 
   // Called as a plain render function (not <SortTh/>): a component declared in
   // the page body remounts every render, closing the column-filter popover.
-  function SortTh({ k, label, align = "left" }: { k: string; label: string; align?: "left" | "right" }) {
+  // Header text comes from PD_COLUMNS (same words as the filter chips) unless overridden;
+  // the hover definition from PD_COLUMN_HELP.
+  function SortTh({ k, label, align = "left" }: { k: string; label?: string; align?: "left" | "right" }) {
     const active = sortState.key === k;
+    const text = label ?? PD_COLUMNS.find((c) => c.key === k)?.label ?? k;
+    const help = PD_COLUMN_HELP[k];
+    const body = <span className="whitespace-normal max-w-[8rem] leading-tight">{text}</span>;
     return (
       <th
         key={k}
-        className={`px-2 py-1.5 cursor-pointer select-none hover:bg-white/5 ${align === "right" ? "text-right" : "text-left"}`}
+        data-col={k}
+        className={`px-2 py-1.5 cursor-pointer select-none hover:bg-white/5 align-bottom ${align === "right" ? "text-right" : "text-left"}`}
         onClick={() => handleSort(k)}
       >
         <span className={`inline-flex items-center gap-1 ${align === "right" ? "flex-row-reverse" : ""}`}>
           <span className="inline-flex items-center gap-1">
-            {label}
+            {help ? <Hinted id={`pd-col-${k}`} hint={help} span>{body}</Hinted> : body}
             {active && (sortState.dir === -1 ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}
           </span>
           <ColumnFilterButton cf={cf} columnKey={k} rows={baseResults} />
@@ -461,16 +468,16 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
                 {SortTh({ k: "ticker", label: "Ticker" })}
                 {SortTh({ k: "name", label: "Name" })}
                 {SortTh({ k: "peerClass", label: `Peer ${CLASSIFICATION_LABELS[peerDimension]}` })}
-                {SortTh({ k: "verdict", label: "Verdict" })}
-                {SortTh({ k: "score", label: "Score", align: "right" })}
-                {SortTh({ k: "lastP", label: "Prem %", align: "right" })}
-                {SortTh({ k: "premGap", label: "Prem gap", align: "right" })}
-                {SortTh({ k: "premPctile", label: "Prem pct", align: "right" })}
-                {SortTh({ k: "lastG", label: "Growth Δ", align: "right" })}
-                {SortTh({ k: "growthGap", label: "Growth gap", align: "right" })}
-                {SortTh({ k: "growthPctile", label: "Growth pct", align: "right" })}
-                {SortTh({ k: "n", label: "n", align: "right" })}
-                <th className="px-2 py-1.5 text-left">
+                {SortTh({ k: "verdict" })}
+                {SortTh({ k: "score", align: "right" })}
+                {SortTh({ k: "lastP", align: "right" })}
+                {SortTh({ k: "premGap", align: "right" })}
+                {SortTh({ k: "premPctile", align: "right" })}
+                {SortTh({ k: "lastG", align: "right" })}
+                {SortTh({ k: "growthGap", align: "right" })}
+                {SortTh({ k: "growthPctile", align: "right" })}
+                {SortTh({ k: "n", align: "right" })}
+                <th className="px-2 py-1.5 text-left align-bottom">
                   <span className="inline-flex items-center gap-1">
                     Rationale
                     <ColumnFilterButton cf={cf} columnKey="rationale" rows={baseResults} />

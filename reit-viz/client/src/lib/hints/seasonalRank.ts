@@ -34,7 +34,7 @@ export const SRK_HINTS: HintCatalog = {
   "srk-w-csv": { does: "Download both lists with every column." },
   "srk-w-caveat": {
     does: "The windows come from a scan of every year, so their stats are in-sample.",
-    read: "Validated 2026-11-11 on the REIT universe: chosen on prior years only, the best windows ranked at IC t ≈ 0.7 (no edge); with every year visible they look like t ≈ 5.9.",
+    read: "Validated 2026-11-11 on the REIT universe: chosen on prior years only, the best windows ranked at rank corr. t ≈ 0.7 (no edge); with every year visible they look like t ≈ 5.9.",
   },
   "srk-horizon": {
     does: "The span every name is scored on: from the as-of date's month-day forward 2 weeks, 1, 2 or 3 months.",
@@ -78,10 +78,10 @@ export const SRK_HINTS: HintCatalog = {
   "srk-empty": { does: "Shown when fewer than two names in scope have enough daily history." },
   "srk-validate": {
     does: "Walk the score forward: at each month-end, rebuild the ranking from prior years only and compare it with the next 1M / 3M returns.",
-    read: "IC = rank correlation (Spearman) with Newey-West t; Q1−Q5 = best fifth minus worst fifth per period.",
+    read: "Rank corr. = Spearman rank correlation of score vs forward return, with a Newey-West t-stat; Top − bottom fifth = best-scored fifth minus worst-scored fifth per rebalance.",
   },
   "srk-val-years": { does: "How many years of month-end rebalances to test." },
-  "srk-val-within": { does: "Measure IC within each peer group (returns demeaned by group), so a sector's drift can't pass as seasonal skill." },
+  "srk-val-within": { does: "Measure the rank correlation within each peer group (returns demeaned by group), so a sector's drift can't pass as seasonal skill." },
   "srk-val-mined": {
     does: "Also test the Seasonal Patterns scan's best windows as a score: found on prior years only (out of sample) vs on every year (in sample).",
     read: "The gap between the two is the price of mining many windows per name.",

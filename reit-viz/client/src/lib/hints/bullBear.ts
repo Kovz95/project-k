@@ -9,7 +9,7 @@ export const HINT_PAGE: HintPageSpec = {
   files: ["client/src/components/valuation/BullBearLens.tsx"],
 };
 
-const CALIB = "Validated 2026-11-13 on prod (72 names, monthly 2013–2025, 12M, 20/80): the blend held 52.6% of outcomes vs the 60% target (26.9% fell below, 20.5% above) — too narrow, mostly on the downside. Skew did not rank 12-month returns (IC −0.04, t −1.3), and neither did plain cheapness.";
+const CALIB = "Validated 2026-11-13 on prod (72 names, monthly 2013–2025, 12M, 20/80): the blend held 52.6% of outcomes vs the 60% target (26.9% fell below, 20.5% above) — too narrow, mostly on the downside. Up ÷ down (upside ÷ |downside|) did not rank 12-month returns (rank corr. −0.04, t −1.3), and neither did plain cheapness.";
 
 export const BULL_BEAR_HINTS: HintCatalog = {
   "bb-period": {
@@ -39,7 +39,7 @@ export const BULL_BEAR_HINTS: HintCatalog = {
   },
   "bb-bear-widen": {
     does: "Widen the blended bear case in log space: ×1.25 turns a −10% downside into about −12.3%, ×1.5 into about −14.6%. Bull and mid are unchanged.",
-    read: "The walk-forward check found the 20/80 bear too mild (26.9% of 12-month outcomes fell below it vs the 20% target). Fitted on prod 2026-11-13: ×1.49 would have put exactly 20% below — so ×1.5 is the default (the calibrated choice at 20/80, 12M); with it the walk-forward lands at 19.8% below / 59.7% inside / 20.5% above. Off shows the raw blend. The screener's Validate re-fits it for your settings. Skew and bear prices use the widened bear.",
+    read: "The walk-forward check found the 20/80 bear too mild (26.9% of 12-month outcomes fell below it vs the 20% target). Fitted on prod 2026-11-13: ×1.49 would have put exactly 20% below — so ×1.5 is the default (the calibrated choice at 20/80, 12M); with it the walk-forward lands at 19.8% below / 59.7% inside / 20.5% above. Off shows the raw blend. The screener's Validate re-fits it for your settings. Up ÷ down and bear prices use the widened bear.",
   },
   "bb-target": {
     does: "Your own P/FFO for this name and basis. It's saved per ticker (and per data mode) and follows you between machines.",

@@ -15,6 +15,7 @@ import {
   type SeasonalPaths,
 } from "@shared/seasonalScan";
 import type { SeasonalWindow } from "@/lib/seasonalWindows";
+import { Hinted } from "@/components/Hinted";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dayLabel = (startMMDD: string, d: number) => {
@@ -250,10 +251,10 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                   <thead className="sticky top-0 bg-card">
                     <tr className="text-muted-foreground">
                       <th className="text-left px-1.5 py-0.5 font-medium">Year</th>
-                      <th className="text-right px-1.5 py-0.5 font-medium">Return</th>
-                      <th className="text-right px-1.5 py-0.5 font-medium" title="Share of window days on the pattern's side">Right side</th>
-                      <th className="text-right px-1.5 py-0.5 font-medium" title="Worst running return against the pattern">Worst</th>
-                      <th className="text-right px-1.5 py-0.5 font-medium" title="Best running return the pattern's way">Best</th>
+                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="spp-col-final" span hint={{ does: "That year's return over the whole window (start → end).", read: "✓ = went the pattern's way, ✗ = did not." }}><span>Window %</span></Hinted></th>
+                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="timeOnSide"><Hinted id="spp-col-side" span hint={{ does: "Share of the window's days on which that year's running return was on the pattern's side (up for bullish, down for bearish)." }}><span>% days right side</span></Hinted></th>
+                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="worst"><Hinted id="spp-col-worst" span hint={{ does: "Worst running return AGAINST the pattern at any point inside the window (signed as a price return).", read: "0 = never went against the pattern." }}><span>Worst point %</span></Hinted></th>
+                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="best"><Hinted id="spp-col-best" span hint={{ does: "Best running return WITH the pattern at any point inside the window (signed as a price return)." }}><span>Best point %</span></Hinted></th>
                     </tr>
                   </thead>
                   <tbody>

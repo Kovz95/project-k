@@ -5,6 +5,16 @@
 // the options mean different things, otherwise by their base (`corr-window`).
 // Keep text plain; the three parts stack as paragraphs.
 import { registerHints, type ExplainerCatalog, type Hint, type HintCatalog, type HintPageSpec } from "./types";
+import { helpOf, type ColumnDef } from "../columns/types";
+import {
+  DEFAULT_CORR_COL_CTX, DISLOC_PAIR_COLUMNS, DRIVER_COLUMNS, IDIO_COLUMNS, TFDIV_COLUMNS,
+} from "../correlationColumns";
+
+/** `${prefix}-${kebab(key)}` → hover text, so header hints are keyed by the <th> testids. */
+const kebab = (k: string) => k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+function colHints<C>(prefix: string, defs: ColumnDef<C>[], ctx: C): HintCatalog {
+  return Object.fromEntries(defs.map((d) => [`${prefix}-${kebab(d.key)}`, helpOf(d, ctx)]));
+}
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["correlation"],
@@ -265,43 +275,25 @@ export const CORR_HINTS: HintCatalog = {
   "driver-pin": {
     does: "Open this factor as Series B against the target on the Pair tab, with the analysis window set to the factor's best window.",
   },
-  "driver-col-label": { does: "Factor: the macro series or basket tested, with its spec underneath. Click to sort by name." },
-  "driver-col-category": { does: "Macro category (or Basket) of the factor. Click to sort." },
-  "driver-col-best-abs-corr": {
-    does: "Best |ρ|: the largest absolute Pearson correlation found across all windows and lags; the signed value is in brackets. Click to sort.",
-  },
-  "driver-col-spearman": {
-    does: "Spearman rank correlation at the best window and lag — a check that the Pearson figure is not a few outliers.",
-  },
-  "driver-col-best-window": { does: "Lookback window (trading days) at which |ρ| peaked." },
-  "driver-col-best-lag": {
-    does: "Lead/lag (days) at which |ρ| peaked: + = the factor leads the target, − = the target leads the factor.",
-  },
-  "driver-col-stability": {
-    does: "Mean of the positive per-window best correlations over 30…756 days.",
-    read: "Near Best |ρ| = the relationship holds at every horizon; far below = it only shows at one window.",
-  },
-  "driver-col-p-val": {
-    does: "Two-sided t-test p-value of the best correlation at its sample size; green below 0.05.",
-    note: "Picking the best of 66 window × lag combinations and overlapping return windows both make this optimistic.",
-  },
+  // Column headers: text lives in lib/correlationColumns.ts (plain-English headers plan §G1).
+  ...colHints("driver-col", DRIVER_COLUMNS, undefined),
 
   // ── Dislocation scanner ───────────────────────────────────────────────────
   "disloc-mode-crosstf": {
     does: "Flag pairs where one timeframe's rolling ρ broke from its own history (|z| ≥ threshold) while another timeframe stays in line (|z| ≤ anchor), across 1H / D / W.",
-    read: "DECOR when the broken timeframe's ρ fell, HYPER when it tightened. Gap = |z broken − z anchor| ranks the rows.",
+    read: "DECOR when the broken timeframe's ρ fell, HYPER when it tightened. Timeframe z gap = |z broken − z anchor| ranks the rows.",
     note: "The only mode that loads hourly bars; pairs without intraday data fall back to daily-vs-weekly mismatches.",
   },
   "disloc-mode-breakdown": {
-    does: "Daily only: pairs with a typically high ρ whose current rolling ρ collapsed (z ≤ −threshold) and is still falling (Δρ 20d ≤ 0).",
-    read: "Reconvergence framing only when the spread is mean-reverting (MR ✓); otherwise the row points at the leg that moved.",
+    does: "Daily only: pairs with a typically high ρ whose current rolling ρ collapsed (z ≤ −threshold) and is still falling (Corr change 20 days ≤ 0).",
+    read: "Reconvergence framing only when the spread is mean-reverting (Reverts? ✓); otherwise the row points at the leg that moved.",
   },
   "disloc-mode-spreadz": {
     does: "Correlation intact (daily |z| ≤ the intact ceiling) but the log-price spread is at an extreme (|z| ≥ threshold) and the Dickey–Fuller test says it mean-reverts.",
     read: "The earned reconvergence trade: LONG the cheap leg / SHORT the rich leg; the half-life says how long reversion typically takes.",
   },
   "disloc-mode-recoupling": {
-    does: "Pairs whose daily ρ is still depressed (z ≤ −threshold) but healing (Δρ 20d ≥ +0.02) — entry timing for reconvergence.",
+    does: "Pairs whose daily ρ is still depressed (z ≤ −threshold) but healing (Corr change 20 days ≥ +0.02) — entry timing for reconvergence.",
     read: "Sized small when the spread has no mean-reversion basis.",
   },
   "disloc-mode-idio": {
@@ -339,7 +331,7 @@ export const CORR_HINTS: HintCatalog = {
   "disloc-preset-delete": { does: "Delete this preset (no undo)." },
   "run-disloc-scan": {
     does: "Load every leg in scope, compute rolling ρ per timeframe, z-score the current value against its own history and keep the pairs (or names) that pass the mode's rules, ranked by score. Click again while running to cancel.",
-    read: "Pair score = Gap × (0.5 + |hist ρ|). Idio score = |z| × (0.5 + hist ρ̄) × (1 + min(1, 4·|rel ret|)). Top 50 shown by default.",
+    read: "Pair score = Timeframe z gap × (0.5 + |Usual corr|). Idio score = |Peer corr z| × (0.5 + Usual peer corr) × (1 + min(1, 4·|Return vs peers|)). Top 50 shown by default.",
     note: "Needs at least 2 tickers in scope.",
   },
   "disloc-export-csv": { does: "Download the result rows as CSV (column filters applied)." },
@@ -351,53 +343,14 @@ export const CORR_HINTS: HintCatalog = {
     does: "Backtest this spread: enter when |z| ≥ 2, exit at |z| ≤ 0.5 — historical win rate, days to reconverge and drawdown.",
   },
   "disloc-chart": {
-    does: "Open the in-page pair detail: price ratio A/B and the expanding log-spread z (the row's Spread z) with the full indicator suite.",
+    does: "Open the in-page pair detail: price ratio A/B and the expanding log-spread z (the row's Price spread z) with the full indicator suite.",
   },
   "disloc-detail-back": { does: "Close the pair detail and return to the results table." },
   "disloc-detail-pin": { does: "Open this pair on the Pair tab with the TF Divergence pane." },
-  "disloc-idio-col-ticker": { does: "The name that decoupled from its peers. Click to sort." },
-  "disloc-idio-col-group": { does: "Subindustry the name is compared against. Click to sort." },
-  "disloc-idio-col-peers": { does: "How many peers in the group had enough history (at least 4 required)." },
-  "disloc-idio-col-hist-avg-corr": { does: "Hist ρ̄: the name's average rolling correlation to its peers over its whole history." },
-  "disloc-idio-col-cur-avg-corr": { does: "Now ρ̄: the current average peer correlation over the window." },
-  "disloc-idio-col-z": { does: "z of the current peer correlation against its own history; red at |z| ≥ 2." },
-  "disloc-idio-col-rel-ret": {
-    does: "Rel ret: the name's window return minus the subindustry average.",
-    read: "Negative with collapsed ρ = SHORT candidate; positive = LONG candidate.",
-  },
-  "disloc-idio-col-side": { does: "LONG or SHORT candidate, from the sign of Rel ret." },
-  "disloc-col-pair": {
-    does: "The pair A × B with the broken timeframe vs the anchor timeframe beside it. Click to sort by name.",
-  },
-  "disloc-col-hist-corr": { does: "Hist ρ (D): the pair's mean daily rolling correlation over its whole history — the norm it broke from." },
-  "disloc-col-h-z": { does: "Hourly: current rolling ρ and its z against the hourly history. Sorts by z." },
-  "disloc-col-d-z": { does: "Daily: current rolling ρ and its z against the daily history. Sorts by z." },
-  "disloc-col-w-z": { does: "Weekly: current rolling ρ and its z against the weekly history. Sorts by z." },
-  "disloc-col-z-gap": {
-    does: "Gap = |z broken − z anchor|: how stretched the dislocated timeframe is against the calm one. Click to sort.",
-  },
-  "disloc-col-corr-delta": {
-    does: "Δρ 20d: change in the daily rolling ρ over the last 20 bars; red when falling by more than 0.05, green when healing.",
-  },
-  "disloc-col-spread-z": {
-    does: "Spread z: the log-price spread A − B against its own history (signed; purple at |z| ≥ 2). Sorts by |z|.",
-  },
-  "disloc-col-mr-hl": {
-    does: "MR·HL: is the spread mean-reverting (Dickey–Fuller t ≤ −2.86) and its half-life in days; ✗ = no statistical basis to revert.",
-    read: "Sort puts MR pairs first, shortest half-life first.",
-  },
-  "disloc-col-leg-z": {
-    does: "Leg z A·B: each leg's window return z-scored against its own history — who moved. Sorts by the larger |z|.",
-  },
-  "disloc-col-kind": {
-    does: "Result type: DECOR (ρ collapsed), HYPER (ρ unusually tight), STRETCH (spread extreme, ρ intact) or RECOUPLE (ρ healing). Click to sort.",
-  },
-  "disloc-col-spread-ret": {
-    does: "Spread: cumulative return of A minus B over the window on the dislocated timeframe (signed). Sorts by size.",
-  },
-  "disloc-col-suggestion": {
-    does: "Trade idea from the evidence: LONG laggard / SHORT leader only when the spread is mean-reverting, otherwise which leg moved abnormally.",
-  },
+  // Column headers: text lives in lib/correlationColumns.ts (§G2, §G3). The page
+  // passes the live scan window; these registry copies use the default 60.
+  ...colHints("disloc-idio-col", IDIO_COLUMNS, DEFAULT_CORR_COL_CTX),
+  ...colHints("disloc-col", DISLOC_PAIR_COLUMNS, DEFAULT_CORR_COL_CTX),
 
   // ── Pair tab main area ────────────────────────────────────────────────────
   "methodology-toggle": {
@@ -496,10 +449,10 @@ export const CORR_EXPLAINERS: ExplainerCatalog = {
     title: "The five scan modes",
     intro: "Every mode first z-scores a pair's (or name's) current rolling ρ against its own history; the mode decides which pattern passes and how the row is framed.",
     rows: [
-      { label: "Cross-TF", does: "One timeframe's ρ broke (|z| ≥ threshold) while another stays in line (|z| ≤ anchor), across 1H / D / W.", reads: "DECOR or HYPER; Gap ranks how far apart the timeframes are." },
-      { label: "Breakdown", does: "Daily ρ collapsed below its norm (z ≤ −threshold) and is still falling (Δρ 20d ≤ 0).", reads: "DECOR; reconvergence only when MR ✓, otherwise 'who moved'." },
+      { label: "Cross-TF", does: "One timeframe's ρ broke (|z| ≥ threshold) while another stays in line (|z| ≤ anchor), across 1H / D / W.", reads: "DECOR or HYPER; Timeframe z gap ranks how far apart the timeframes are." },
+      { label: "Breakdown", does: "Daily ρ collapsed below its norm (z ≤ −threshold) and is still falling (Corr change 20 days ≤ 0).", reads: "DECOR; reconvergence only when Reverts? ✓, otherwise 'who moved'." },
       { label: "Spread-Z", does: "Daily ρ intact (|z| ≤ ceiling) but the log spread is extreme (|z| ≥ threshold) and Dickey–Fuller confirms mean reversion.", reads: "STRETCH: LONG cheap / SHORT rich, half-life as the horizon." },
-      { label: "Recoupling", does: "Daily ρ still depressed (z ≤ −threshold) but healing (Δρ 20d ≥ +0.02).", reads: "RECOUPLE: entry timing for a reconvergence." },
+      { label: "Recoupling", does: "Daily ρ still depressed (z ≤ −threshold) but healing (Corr change 20 days ≥ +0.02).", reads: "RECOUPLE: entry timing for a reconvergence." },
       { label: "Idio", does: "A name's average correlation to its subindustry peers collapsed (z ≤ −threshold); groups of 4+.", reads: "SHORT candidate when it lagged the group, LONG when it led." },
     ],
     finding: "Min hist |ρ| gates every mode: pairs that were never correlated cannot dislocate. Only Cross-TF loads hourly bars; the rest run on daily closes.",
@@ -514,29 +467,22 @@ export const CORR_EXPLAINERS: ExplainerCatalog = {
       { label: "21d Ret", does: "21-day simple return.", reads: "Monthly; overlapping windows make p-values optimistic." },
       { label: "63d Ret", does: "63-day simple return.", reads: "Quarterly; smooth, strongly overlapping." },
     ],
-    finding: "Each factor is tested over 6 windows (30…756 days) × 11 lags (−60…+60 days) and reported at its best |Pearson r|; with 66 combinations per factor, read Stability and Spearman before trusting a single number.",
+    finding: "Each factor is tested over 6 windows (30…756 days) × 11 lags (−60…+60 days) and reported at its best |Pearson r|; with 66 combinations per factor, read Holds across windows and Spearman corr before trusting a single number.",
   },
   "disloc-col-kind": {
     title: "Result types",
     rows: [
-      { label: "DECOR", does: "The pair's ρ fell well below its norm (Cross-TF with a negative z, or Breakdown).", reads: "Reconvergence only with MR ✓; otherwise the row names the leg that moved." },
+      { label: "DECOR", does: "The pair's ρ fell well below its norm (Cross-TF with a negative z, or Breakdown).", reads: "Reconvergence only with Reverts? ✓; otherwise the row names the leg that moved." },
       { label: "HYPER", does: "The pair's ρ is unusually tight against its norm (Cross-TF with a positive z).", reads: "Crowding or a regime shift to watch, not a trade by itself." },
       { label: "STRETCH", does: "ρ intact, log spread at a multi-sigma extreme, Dickey–Fuller confirms mean reversion (Spread-Z).", reads: "LONG the cheap leg / SHORT the rich leg." },
-      { label: "RECOUPLE", does: "Broken pair whose ρ is turning back up (Recoupling).", reads: "Timing for a reconvergence entry; size small without MR ✓." },
+      { label: "RECOUPLE", does: "Broken pair whose ρ is turning back up (Recoupling).", reads: "Timing for a reconvergence entry; size small without Reverts? ✓." },
     ],
-    finding: "Evidence columns on every row: Spread z, MR ✓/✗ with half-life, and each leg's move z — the trade idea is built from them, not from the type alone.",
+    finding: "Evidence columns on every row: Price spread z, Reverts? ✓/✗ with half-life, and Who moved (each leg's move z) — the trade idea is built from them, not from the type alone.",
   },
 };
 
 /** Timeframe-divergence table inside a correlation chart pane: rolling ρ per timeframe vs its own history. */
-export const CORR_TFDIV_HINTS: HintCatalog = {
-  "corr-tfdiv-col-tf": { does: "Timeframe of the row: the rolling correlation is recomputed on bars of this frequency." },
-  "corr-tfdiv-col-current": { does: "Latest rolling ρ on this timeframe over the pane's window." },
-  "corr-tfdiv-col-hist": { does: "Mean and standard deviation of that rolling ρ over its own history on this timeframe." },
-  "corr-tfdiv-col-z": { does: "(Current ρ − historical mean) ÷ historical σ: how unusual today's correlation is for this timeframe.", read: "|Z| ≥ 2 is a dislocation; sign says whether the pair is more or less coupled than usual." },
-  "corr-tfdiv-col-pctile": { does: "Rank of the current ρ within its own history on this timeframe (0 % = most decoupled it has been, 100 % = most coupled)." },
-  "corr-tfdiv-col-status": { does: "Verbal reading of Z: decoupled / normal / hyper-coupled, so the timeframes can be compared at a glance." },
-};
+export const CORR_TFDIV_HINTS: HintCatalog = colHints("corr-tfdiv-col", TFDIV_COLUMNS, DEFAULT_CORR_COL_CTX);
 
 registerHints(CORR_HINTS, CORR_EXPLAINERS, HINT_PAGE);
 registerHints(CORR_TFDIV_HINTS, undefined, HINT_PAGE);

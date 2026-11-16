@@ -5,7 +5,11 @@
 // Semantics: lib/rankingEngine (composite), lib/rankValidate (walk-forward),
 // docs/ranking-validate-consolidation-plan.md.
 import { DEFAULT_RV_CFG, RV_HORIZON_LABELS } from "@/lib/rankValidate";
-import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+import { registerHints, type ExplainerCatalog, type Hint, type HintCatalog, type HintPageSpec } from "./types";
+import { helpOf } from "../columns/types";
+import { COMPOSITE_HELP, DEFAULT_RANK_COL_CTX, RANK_COL, RANK_GROUP_HELP } from "../rankingColumns";
+
+const colHint = (key: string): Hint => helpOf(RANK_COL[key], DEFAULT_RANK_COL_CTX);
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["ranking", "factor-backtest", "relative-strength", "ranker", "spread"],
@@ -14,7 +18,7 @@ export const HINT_PAGE: HintPageSpec = {
   files: ["client/src/pages/Ranking.tsx", "client/src/components/ranking/RankingValidate.tsx"],
 };
 
-const COMPOSITE = "Composite Z = Σ(sign × weight × z) ÷ Σ weight over the metrics that have a z, where z is each metric's cross-sectional z-score across every name in the loaded data. Higher = better by convention, so lower-is-better metrics (multiples) need the − sign.";
+const COMPOSITE = COMPOSITE_HELP;
 const FIT_CAVEAT = "A ridge fit on a few dozen monthly rebalances of ~75 names overfits easily: the button is green only when the out-of-sample half confirms (OOS IC > 0 and |t| ≥ 2). Treat anything else as a suggestion to test, not a weight set to run.";
 
 export const RANKING_HINTS: HintCatalog = {
@@ -92,12 +96,12 @@ export const RANKING_HINTS: HintCatalog = {
 
   // ── History / columns ─────────────────────────────────────────────────────
   "rank-history-select": {
-    does: "Lookback for each metric's own history: the %ile-vs-own-history percentile, the Z-vs-own-history z-score and the Trend sparkline are all computed over this many trading days.",
+    does: "Lookback for each metric's own history: the %ile-vs-own-history percentile, the Z-vs-own-history z-score and the History sparkline are all computed over this many trading days.",
     read: "Default 1yr (250 d). A print series (parsed fundamentals) is judged on its prints and needs at least 4 of them; a daily metric needs more than 5 bars.",
   },
   "rank-history-custom": { does: "History lookback in trading days (5–5000); Enter or blur applies." },
   "rank-columns-btn": {
-    does: "Choose which sub-columns every metric shows: raw Value, cross-sectional z (Z vs all names), a percentile and / or z within each classification level, own-history percentile and z, and the sparkline Trend.",
+    does: "Choose which sub-columns every metric shows: the value Now (or its N-day average), cross-sectional z (Z vs all names), a percentile and / or z within each classification level, own-history percentile and z, and the History sparkline.",
     read: "Group columns compare a name only with names sharing its value at that level (Subindustry %ile is on by default); history columns compare a name with its own past.",
     note: "Hidden columns keep their filters but those filters are ignored; the CSV export follows the visible set.",
   },
@@ -112,33 +116,36 @@ export const RANKING_HINTS: HintCatalog = {
   "rank-backtest-topn": { does: "How many of the top-ranked rows form the cohort for the single-period Cohort Backtest (1–100)." },
   "rank-backtest-btn": {
     does: "Single-period check: forward 3M / 6M / 12M log returns of today's top-N cohort versus the whole universe, from the most recent date with enough forward data.",
-    read: "Mean Edge and Win% Edge > 0 = the cohort beat the universe. One point estimate from one anchor date.",
+    read: "Top N − all (avg and % up) > 0 = the cohort beat the universe. One point estimate from one anchor date.",
     note: "For a rolling, out-of-sample test of the composite use the Validate tab. Local backend only (needs POST).",
   },
 
   // ── Table headers ─────────────────────────────────────────────────────────
   "rank-sort-metric": { does: "Sort the table by this metric's raw value (click again to flip direction)." },
-  "rank-sort-composite": { does: "Sort by Composite Z. " + COMPOSITE },
-  "rank-sort-val": { does: "Sort by the metric's value in its display units (the only sub-column in units; the rest are unitless)." },
-  "rank-sort-z": { does: "Sort by Z vs all names: the metric's z-score across every loaded name, (value − mean) ÷ sample σ. Green ≤ −0.5 reads cheap / low, red ≥ +0.5 rich / high." },
-  "rank-sort-gp": { does: "Sort by the metric's percentile within the name's own group at this classification level (0 = lowest in group, 100 = highest); needs at least two names in the group." },
-  "rank-sort-gz": { does: "Sort by the metric's z-score within the name's group at this classification level." },
-  "rank-sort-hp": { does: "Sort by %ile vs own history: where today's value sits in the name's own history over the History window (share of past values strictly below it)." },
-  "rank-sort-hz": { does: "Sort by Z vs own history: (today − history mean) ÷ history σ over the History window." },
-  "rank-sort-rev30d": { does: "Sort by the 30-day % change of the chosen estimate." },
-  "rank-sort-rev60d": { does: "Sort by the 60-day % change of the chosen estimate." },
-  "rank-sort-rev90d": { does: "Sort by the 90-day % change of the chosen estimate." },
-  "rank-sort-rev-est": { does: "Sort by the estimate's current value." },
-  "rank-sort-attr-total": { does: "Sort by total price return over the attribution window." },
-  "rank-sort-attr-mult": { does: "Sort by Δln(multiple): the re-rating contribution to the move." },
-  "rank-sort-attr-est": { does: "Sort by Δln(estimate): the earnings-revision contribution to the move." },
-  "rank-sort-attr-share": { does: "Sort by the multiple's share of |move|: |Δln multiple| ÷ (|Δln multiple| + |Δln estimate|)." },
+  // Column definitions: text lives in lib/rankingColumns.ts (plain-English headers plan §A1).
+  // The page passes live context (metric, level, estimate, window); these registry
+  // copies use generic wording. Click a header to sort.
+  "rank-sort-composite": colHint("compositeZ"),
+  "rank-sort-val": colHint("val"),
+  "rank-sort-z": colHint("z"),
+  "rank-sort-gp": colHint("gp"),
+  "rank-sort-gz": colHint("gz"),
+  "rank-sort-hp": colHint("hp"),
+  "rank-sort-hz": colHint("hz"),
+  "rank-sort-rev30d": colHint("rev30d"),
+  "rank-sort-rev60d": colHint("rev60d"),
+  "rank-sort-rev90d": colHint("rev90d"),
+  "rank-sort-rev-est": colHint("revEst"),
+  "rank-sort-attr-total": colHint("attrTotal"),
+  "rank-sort-attr-mult": colHint("attrMult"),
+  "rank-sort-attr-est": colHint("attrEst"),
+  "rank-sort-attr-share": colHint("attrShare"),
   "rank-open": { does: "Open this name on the Charts tab." },
 
   // ── Validate tab ──────────────────────────────────────────────────────────
   "rk-val-intro": {
     does: "Score = Σ sign × weight × z over the names in scope at each rebalance (the Weights contract, higher = better), then forward returns; nothing from the future enters a score.",
-    read: `With XS share 1 and Universe scope the composite at a date equals the Table's Composite Z over the same rows. Horizons ${RV_HORIZON_LABELS.join(" / ")}.`,
+    read: `With XS share 1 and Universe scope the composite at a date equals the Table's Composite z over the same rows. Horizons ${RV_HORIZON_LABELS.join(" / ")}.`,
   },
   "rk-val-years": { does: "How many years of month-end rebalances to walk, counted back from the latest usable month-end.", read: `Default ${DEFAULT_RV_CFG.years}; 1–15.` },
   "rk-val-every": {
@@ -170,7 +177,7 @@ export const RANKING_HINTS: HintCatalog = {
 
 export const RANKING_EXPLAINERS: ExplainerCatalog = {
   "composite-weights-btn": {
-    title: "Composite Z — how the score is built",
+    title: "Composite z — how the score is built",
     intro: COMPOSITE,
     rows: [
       { label: "+ sign", does: "The metric's z enters as is: a high value raises the score.", reads: "Growth, yields, momentum." },
@@ -185,13 +192,13 @@ export const RANKING_EXPLAINERS: ExplainerCatalog = {
     title: "Per-metric columns",
     intro: "Each metric can show up to five kinds of column. Colours: green = low / cheap side, red = high / rich side (by value, not by sign).",
     rows: [
-      { label: "Value", does: "The raw value in display units, with the latest print chip for parsed fundamentals.", reads: "Only column the filters read in units." },
+      { label: "Now (or Nd avg)", does: "The value in display units (averaged over N days when Metric Avg is set), with the latest print chip for parsed fundamentals.", reads: "Only column the filters read in units." },
       { label: "Z vs all names", does: "Cross-sectional z-score of the metric across every loaded name.", reads: "±0.5 tinted, ±1.5 strong." },
       { label: "%ile in <Level>", does: "Percentile within the name's group at that classification level.", reads: "0 = lowest in group; needs ≥ 2 names." },
       { label: "Z in <Level>", does: "Z-score within the name's group at that level.", reads: "Same tints as Z vs all names." },
       { label: "%ile vs own history", does: "Share of the name's own past values (History window) strictly below today's.", reads: "Low = cheap versus its own history." },
       { label: "Z vs own history", does: "(today − own mean) ÷ own σ over the History window.", reads: "Off by default." },
-      { label: "Trend", does: "Sparkline of the metric over the History window with today marked.", reads: "Visual only." },
+      { label: "History", does: "Sparkline of the metric over the History window with today marked.", reads: "Visual only." },
     ],
   },
   "rk-val-scope": {
@@ -221,8 +228,12 @@ export const RANKING_EXPLAINERS: ExplainerCatalog = {
 
 /** Static header cells of the ranking table that are not sort buttons. */
 export const RANKING_COL_HINTS: HintCatalog = {
-  "rank-col-rank": { does: "Position in the current sort order (1 = top). Re-sorting any column renumbers it." },
-  "rank-col-trail": { does: "Sparkline of the metric over the trailing window, so the current value can be read against its own recent path." },
+  "rank-col-rank": colHint("rank"),
+  "rank-col-trail": colHint("trail"),
+  "rank-col-rev-trail": colHint("revTrail"),
+  "rank-col-attr-split": colHint("attrSplit"),
+  "rank-col-rev-group": RANK_GROUP_HELP.revisions(DEFAULT_RANK_COL_CTX),
+  "rank-col-attr-group": RANK_GROUP_HELP.split(DEFAULT_RANK_COL_CTX),
 };
 
 registerHints(RANKING_HINTS, RANKING_EXPLAINERS, HINT_PAGE);

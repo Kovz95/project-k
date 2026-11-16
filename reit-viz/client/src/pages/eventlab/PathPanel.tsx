@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ResponsiveContainer, ComposedChart, Line, Area, XAxis, YAxis, Tooltip, ReferenceLine, CartesianGrid } from "recharts";
 import { CalendarRange, Loader2, X } from "lucide-react";
 import type { PathSet } from "@shared/perfPaths";
+import { Hinted } from "@/components/Hinted";
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const quant = (s: number[], q: number) => { if (!s.length) return NaN; const p = (s.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p); return s[lo] + (s[hi] - s[lo]) * (p - lo); };
@@ -129,7 +130,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
             {!single && (
               <div className="max-h-[170px] overflow-y-auto rounded border border-border/50">
                 <table className="w-full text-[10px]" data-testid="perf-path-instances">
-                  <thead className="sticky top-0 bg-card"><tr className="text-muted-foreground"><th className="text-left px-1.5 py-0.5 font-medium">{data.zeroIndex !== undefined ? "Event" : "Year"}</th><th className="text-right px-1.5 py-0.5 font-medium">End</th><th className="text-right px-1.5 py-0.5 font-medium">Low</th><th className="text-right px-1.5 py-0.5 font-medium">High</th></tr></thead>
+                  <thead className="sticky top-0 bg-card"><tr className="text-muted-foreground"><th className="text-left px-1.5 py-0.5 font-medium">{data.zeroIndex !== undefined ? "Event" : "Year"}</th><th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="ppath-col-final" span hint={{ does: `Return at the end of the ${data.zeroIndex !== undefined ? "event window" : "period"} for this ${data.zeroIndex !== undefined ? "event" : "year"}.` }}><span>Final %</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="low"><Hinted id="ppath-col-low" span hint={{ does: "Lowest running return reached during the instance (vs its start).", read: "The worst drawdown along the way." }}><span>Lowest %</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="high"><Hinted id="ppath-col-high" span hint={{ does: "Highest running return reached during the instance (vs its start)." }}><span>Highest %</span></Hinted></th></tr></thead>
                   <tbody>
                     {[...data.instances].reverse().map((i) => {
                       const fin = i.points.filter(Number.isFinite);

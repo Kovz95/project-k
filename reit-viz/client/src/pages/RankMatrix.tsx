@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Play, Square, ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
+import { ColHead } from "@/components/ColHead";
+import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
 import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, courseHint, restHint } from "@/components/CourseBadge";
@@ -197,10 +199,12 @@ function StockMatrix({ names }: { names: RMName[] }) {
     return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
   }, [rows, onlySplits, sort, delta, courseOfRow]);
   const stale = ranKey && ranKey !== scopeKey && !running;
+  // ⚠ `short` stays the CSV cell value (split_best / split_worst); the screen shows `head`.
   const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.short;
-  const th = (k: SortKey, label: string, title: string) => (
-    <th className="px-1.5 text-right whitespace-nowrap cursor-pointer select-none hover:text-foreground" title={title} onClick={() => setSort((s) => ({ k, dir: s.k === k ? (-s.dir as 1 | -1) : k === "name" ? 1 : -1 }))} data-testid={`rmx-sort-${k}`}>
-      {label}{sort.k === k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}
+  const head = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.head;
+  const th = (k: SortKey, label: string, hint: Hint, sub?: React.ReactNode, align: "left" | "right" = "right") => (
+    <th key={k} className={`px-1.5 ${align === "left" ? "text-left" : "text-right"} align-bottom font-normal whitespace-normal cursor-pointer select-none hover:text-foreground`} onClick={() => setSort((s) => ({ k, dir: s.k === k ? (-s.dir as 1 | -1) : k === "name" ? 1 : -1 }))} data-testid={`rmx-sort-${k}`} data-col={k}>
+      <div><ColHead col={k} align={align} hintId={`rmx-col-${k}`} hint={hint} label={<>{label}{sort.k === k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</>} /></div>{sub}
     </th>
   );
   const csv = () => {
@@ -232,7 +236,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
                 const move = (d: number) => { const a = [...arr]; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; setOrder(a); };
                 return (
                   <div key={k} className="flex items-center gap-1 text-[11px]">
-                    <label className="flex items-center gap-1 flex-1 cursor-pointer"><input type="checkbox" checked={!hidden.includes(k)} onChange={(e) => setHidden((h) => (e.target.checked ? h.filter((x) => x !== k) : [...h, k]))} data-testid={`rmx-col-show-${k}`} />{c.label}</label>
+                    <label className="flex items-center gap-1 flex-1 cursor-pointer"><input type="checkbox" checked={!hidden.includes(k)} onChange={(e) => setHidden((h) => (e.target.checked ? h.filter((x) => x !== k) : [...h, k]))} data-testid={`rmx-col-show-${k}`} />{c.head}{c.head !== c.label ? <span className="text-muted-foreground">({c.label})</span> : null}</label>
                     <button type="button" className="p-0.5 hover:bg-accent rounded disabled:opacity-30" disabled={i === 0} onClick={() => move(-1)} aria-label={`Move ${c.label} left`} data-testid={`rmx-col-up-${k}`}><ArrowUp className="w-3 h-3" /></button>
                     <button type="button" className="p-0.5 hover:bg-accent rounded disabled:opacity-30" disabled={i === arr.length - 1} onClick={() => move(1)} aria-label={`Move ${c.label} right`} data-testid={`rmx-col-down-${k}`}><ArrowDown className="w-3 h-3" /></button>
                   </div>
@@ -260,7 +264,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
         <div className="flex items-center gap-1.5 flex-wrap text-[10px]" data-testid="rmx-status">
           {(["prices", ...visible.map((c) => c.k)] as const).map((k) => {
             const s = state[k]; if (!s) return null;
-            const label = k === "prices" ? "Prices" : short(k as RMColKey);
+            const label = k === "prices" ? "Prices" : head(k as RMColKey);
             return (
               <span key={k} className={`px-1.5 py-0.5 rounded border ${s.status === "done" ? "border-emerald-500/40 text-emerald-300" : s.status === "error" ? "border-rose-500/40 text-rose-300" : "border-border text-muted-foreground"}`} title={s.error ?? ""} data-testid={`rmx-status-${k}`}>
                 {s.status === "running" && <Loader2 className="inline w-3 h-3 animate-spin mr-0.5" />}{label}{s.status === "running" && s.total ? ` ${s.done}/${s.total}` : ""}{s.status === "done" && k !== "prices" ? ` ${cols[k as RMColKey]?.cells.size ?? 0}` : ""}{s.status === "done" && k === "prices" ? ` ${s.done}/${s.total}` : ""}{s.status === "error" ? " failed" : ""}
@@ -271,7 +275,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
       )}
       {stale && <div className="text-[11px] text-muted-foreground">Scope changed — rank again.</div>}
       <div className="text-[10px] text-muted-foreground leading-snug">
-        Each column is that ranking at {mode === "page" ? "the settings its page last used (defaults where the page was never opened — the header tooltip says which)" : "its defaults"}, as a <b>percentile within the scope, higher = more bullish</b> (green top, red bottom). <b>Agreement</b> = the average percentile across the rankings a name has (equal weight). <b>Split</b> = its best minus its worst ranking. Each header shows that ranking's own walk-forward Validate t — greyed when |t| &lt; 2: <b>none of these is a proven edge on its own</b>, and averaging rankings without an edge doesn't create one.
+        Each column is that ranking at {mode === "page" ? "the settings its page last used (defaults where the page was never opened — the header tooltip says which)" : "its defaults"}, as a <b>percentile within the scope, higher = more bullish</b> (green top, red bottom). <b>Agreement</b> = the average percentile across the rankings a name has (equal weight). <b>Disagreement</b> = its best minus its worst ranking. Each ranking header shows that ranking's own walk-forward <b>Backtest t</b> — greyed when |t| &lt; 2: <b>none of these is a proven edge on its own</b>, and averaging rankings without an edge doesn't create one.
       </div>
       {showCorr && colList.length >= 2 && <CorrStrip cols={colList} />}
       {visible.length >= 2 && colList.length === visible.length && !running && (
@@ -280,11 +284,20 @@ function StockMatrix({ names }: { names: RMName[] }) {
       {rows.length > 0 && (
         <div className="overflow-auto max-h-[70vh] border border-border/40 rounded">
           <table className="text-[11px] font-mono w-full" data-testid="rmx-table">
-            <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-10"><tr>
-              <th className="px-1.5 text-left cursor-pointer" onClick={() => setSort((s) => ({ k: "name", dir: s.k === "name" ? (-s.dir as 1 | -1) : 1 }))} data-testid="rmx-sort-name">Name{sort.k === "name" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</th>
-              {th("agreement", "Agreement", "Average percentile across the rankings the name has (equal weight)")}
-              {th("split", "Split", "Best ranking's percentile minus worst ranking's")}
-              {vs && th("delta", "Δ Agr", `Change in Agreement since ${vs.date}`)}
+            <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-10">
+              {/* Section row (plan §1.4): the leaf headers below stay short. */}
+              <tr data-testid="rmx-sections">
+                <th />
+                <th colSpan={vs ? 3 : 2} className="pt-1 text-center font-semibold uppercase tracking-wide text-[9px] border-b border-border/60" data-testid="rmx-section-across">Across rankings</th>
+                <th colSpan={2} className="pt-1 text-center font-semibold uppercase tracking-wide text-[9px] border-b border-border/60" data-testid="rmx-section-seasonal">Seasonal window</th>
+                {visible.length > 0 && <th colSpan={visible.length} className="pt-1 text-center font-semibold uppercase tracking-wide text-[9px] border-b border-border/60" data-testid="rmx-section-rankings"><Hinted id="rmx-section-rankings-hint" hint={{ does: "Each column = one ranking, shown as #rank · percentile within the scope (0–100).", read: "Higher = more bullish (green top, red bottom). The small Backtest t under each header is that ranking's own walk-forward Validate t." }} span><span>Each ranking: #rank · percentile (higher = more bullish)</span></Hinted></th>}
+                <th />
+              </tr>
+              <tr>
+              {th("name", "Ticker", { does: "The name's ticker. Click a row to see each ranking's reading." }, undefined, "left")}
+              {th("agreement", "Agreement (avg %ile)", { does: "Equal-weight average percentile across the rankings the name has.", read: "Higher = more rankings bullish. The small number after it = rankings counted." })}
+              {th("split", "Disagreement (best − worst)", { does: "The name's best ranking percentile minus its worst; the small text names the two rankings (↑ best, ↓ worst).", read: "High = the rankings conflict on this name." })}
+              {vs && th("delta", `Agreement chg vs ${vs.date}`, { does: `Change in Agreement since the ${vs.date} snapshot.`, read: "+ = more rankings like it now; new = not in that snapshot." })}
               {/* Course / Rest: text + hover from components/CourseBadge (P1.8). */}
               <th className="px-1.5 text-right cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "course", dir: s.k === "course" ? (-s.dir as 1 | -1) : -1 }))} data-testid="rmx-sort-course">
                 <Hinted id="rmx-col-course" hint={courseHint("The name's strongest live Seasonal Patterns window on the side the matrix favours (Agreement ≥ 50 → bullish, below 50 → bearish)")} span><span className="whitespace-normal">{COURSE_HEADER}</span></Hinted>{sort.k === "course" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}
@@ -294,24 +307,23 @@ function StockMatrix({ names }: { names: RMName[] }) {
               </th>
               {visible.map((c) => {
                 const col = cols[c.k]; const t = col?.t;
-                return (
-                  <th key={c.k} className="px-1.5 text-right whitespace-nowrap cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: c.k, dir: s.k === c.k ? (-s.dir as 1 | -1) : -1 }))} title={`${c.label}: higher = ${c.orient}.\nSettings: ${ranS?.source[c.k] ?? "—"}.\nValidate: ${t == null ? col?.tNote ?? "—" : `t ${t.toFixed(2)} (${col?.tNote})`}`} data-testid={`rmx-sort-${c.k}`}>
-                    <div>{c.short}{!c.directional ? "*" : ""}{sort.k === c.k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</div>
-                    <div className={`text-[9px] font-normal ${t != null && Math.abs(t) >= 2 ? "text-foreground font-semibold" : "opacity-60"}`} data-testid={`rmx-t-${c.k}`}>{t == null ? (col ? "t —" : "") : `t ${t.toFixed(2)}`}</div>
-                  </th>
-                );
+                return th(c.k, `${c.head}${!c.directional ? "*" : ""}`, {
+                  does: `${c.label}: percentile within the scope; higher = ${c.orient}.`,
+                  read: `Backtest t (small line below): ${t == null ? col?.tNote ?? "—" : `t ${t.toFixed(2)} (${col?.tNote})`} — that ranking's own walk-forward Validate t; greyed when |t| < 2.`,
+                  note: `Settings: ${ranS?.source[c.k] ?? "—"}.`,
+                }, <div className={`text-[9px] font-normal ${t != null && Math.abs(t) >= 2 ? "text-foreground font-semibold" : "opacity-60"}`} data-testid={`rmx-t-${c.k}`}>{t == null ? (col ? "Backtest t —" : "") : `Backtest t ${t.toFixed(2)}`}</div>);
               })}
               <th />
             </tr></thead>
             <tbody>
               {shown.map((r) => (
-                <MatrixRow key={r.name} r={r} visible={visible} delta={delta?.get(r.name) ?? null} vsDate={vs?.date ?? ""} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={short} course={courseOfRow(r)} />
+                <MatrixRow key={r.name} r={r} visible={visible} delta={delta?.get(r.name) ?? null} vsDate={vs?.date ?? ""} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={head} course={courseOfRow(r)} />
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {rows.length > 0 && <div className="text-[10px] text-muted-foreground">{shown.length} of {rows.length} names shown · * Level proximity isn't a bullish/bearish call — "closer to support" ranks higher; untick "Level proximity counts" to keep it out of Agreement and Split.</div>}
+      {rows.length > 0 && <div className="text-[10px] text-muted-foreground">{shown.length} of {rows.length} names shown · * Near support (Level proximity) isn't a bullish/bearish call — "closer to support" ranks higher; untick "Level proximity counts" to keep it out of Agreement and Disagreement.</div>}
     </div>
   );
 }
@@ -360,10 +372,10 @@ function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short, course }:
 }
 
 function CorrStrip({ cols }: { cols: RMColumn[] }) {
-  const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.short;
+  const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.head;
   return (
     <div className="border border-border/40 rounded p-2" data-testid="rmx-corr">
-      <div className="text-[10px] text-muted-foreground mb-1">How much the rankings agree today — Spearman ρ between two columns over the names both have. Near 0 = independent views (the ones worth combining); high = they say the same thing.</div>
+      <div className="text-[10px] text-muted-foreground mb-1">How much the rankings agree today — rank correlation (Spearman) between two rankings over the names both have; hover a cell for the count. Near 0 = independent views (the ones worth combining); high = they say the same thing.</div>
       <table className="text-[10px] font-mono">
         <thead><tr><th />{cols.map((c) => <th key={c.k} className="px-1.5 text-right text-muted-foreground">{short(c.k)}</th>)}</tr></thead>
         <tbody>{cols.map((a) => (
@@ -395,7 +407,7 @@ function ValidateBlock({ visible, cols, extra, px, include, minHave, busy, err, 
     const fwd = forwardByMonth(px, VAL_H, since);
     return validateMatrix(hists, fwd, VAL_H, include, minHave);
   }, [ready, hists, px, include, minHave]);
-  const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.short;
+  const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.head;
   const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
   const best = val ? [...val.columns].filter((c) => c.ic.t != null).sort((a, b) => Math.abs(b.ic.t!) - Math.abs(a.ic.t!))[0] : null;
   const a = val?.agreement;
