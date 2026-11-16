@@ -22,6 +22,8 @@
 import { useState, useCallback, useEffect } from "react";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Hinted } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
 
 export type SortDir = "asc" | "desc";
 export type SortValue = number | string | null | undefined;
@@ -135,6 +137,8 @@ export function SortHeader<T>({
   className,
   title,
   filter,
+  hint,
+  hintId,
 }: {
   label: React.ReactNode;
   columnKey: string;
@@ -144,13 +148,18 @@ export function SortHeader<T>({
   title?: string;
   /** Optional column-filter control (e.g. <ColumnFilterButton/>) shown beside the label. */
   filter?: React.ReactNode;
+  /** Plain-English hover definition (docs/plain-english-headers-plan.md). Replaces `title`. */
+  hint?: Hint | string;
+  /** Hint id for probes (defaults to `col-<columnKey>`). */
+  hintId?: string;
 }) {
   const active = sort.sortKey === columnKey;
   const button = (
     <button
       type="button"
       onClick={() => sort.onSort(columnKey)}
-      title={title}
+      title={hint ? undefined : title}
+      data-col={columnKey}
       className={cn(
         "inline-flex items-center gap-0.5 select-none hover:text-foreground transition-colors",
         active ? "text-foreground" : "",
@@ -162,10 +171,11 @@ export function SortHeader<T>({
       <SortIndicator active={active} dir={sort.sortDir} />
     </button>
   );
-  if (!filter) return button;
+  const labelled = hint ? <Hinted id={hintId ?? `col-${columnKey}`} hint={hint}>{button}</Hinted> : button;
+  if (!filter) return labelled;
   return (
     <span className={cn("inline-flex items-center gap-0.5", align === "right" && "flex-row-reverse")}>
-      {button}
+      {labelled}
       {filter}
     </span>
   );
