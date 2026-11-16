@@ -91,6 +91,8 @@ M2, M3 and M6 are independent of each other after M0 and can run in parallel.
 ## 3. Per-item specs
 
 ### 3.1 Performance › Seasonal Patterns, Upcoming Windows, seasonal path (M1)
+
+> **M1 SHIPPED f4d33ca (2026-11-16)** with §3.3 and §3.5: toolbar "Run on" control on the Seasonal views (other views show "price only for now"); units follow the change rule; Top Cheapening/Richening (valuation) or Rising/Falling windows; client-side density gate (5-name sample, majority verdict) blocks quarterly series and warns on sparse ones; Seasonal Rank + Validate + group calls use the same change rule; basket/pair rows are price only for now; seasonal-upcoming alerts can carry a metric. Prod: price responses byte-identical; P/FFO FY2, Dividend Yield and the quarterly block verified in the browser. Known gaps: static SEASONAL_WINDOW_COLUMNS filter labels still say "%"; opening the page from a metric alert lands on price; path sparklines hidden in level mode.
 - **Now:** `perfFillSeasonalRow(row, decodeMetricToMap(raw.close), …)` at routes.ts ~6789; seasonal-path ~6248; course study ~6820. The engine (`shared/seasonalScan` `scanSeasonalWindows(years, returnFor, …)`) doesn't care what series it gets; only `returnFor` (`perfReturn`, percent change) does.
 - **Change:**
   - `returnFor` uses `changeOf(…, mode)`.
