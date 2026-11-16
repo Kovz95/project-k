@@ -23,7 +23,8 @@ import { useBaskets } from "@/lib/useBaskets";
 import { useGlobalAdvMap, useGlobalGeoMap, type GeoInfo } from "@/lib/globalUniverse";
 import { useWorkbookAdv, type AdvEntry as RawAdvEntry } from "@/lib/workbookAdv";
 import { parseNumericFilter } from "@/lib/numericFilter";
-import { useFundamentalPeriods } from "@/lib/fundamentalPeriods";
+import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
+import { useLastReported } from "@/lib/lastReported";
 
 /** Effective per-ticker liquidity, with real trailing-90d ADV (Yahoo) preferred
  *  over the static global-universe estimate. */
@@ -90,11 +91,15 @@ export interface UniverseContextValue {
    *  Values are average daily dollar volume in $ millions, joined from the global universe dataset. */
   advFilter: string;
   setAdvFilter: (s: string) => void;
-  /** Keep only the names with uploaded fundamentals on file (every tab). */
+  /** "Reported only": keep only names that reported within `reportedWithinDays` (every tab). */
   fundamentalsOnly: boolean;
   setFundamentalsOnly: (on: boolean) => void;
-  /** UPPER-cased tickers with uploaded fundamentals (the periods table's companies). */
-  coveredTickers: Set<string>;
+  /** Window for "Reported only", in days; 0 = any report on record. */
+  reportedWithinDays: number;
+  setReportedWithinDays: (d: number) => void;
+  /** UPPER-cased tickers whose latest report (FMP calendar actuals, or an uploaded
+   *  fundamentals print) falls inside the window. null until the report dates load. */
+  coveredTickers: Set<string> | null;
   /** Which ADV window the liquidity filter (and its bulk-exclude) targets. */
   advWindow: 30 | 90;
   setAdvWindow: (w: 30 | 90) => void;
@@ -145,8 +150,27 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const [advFilter, setAdvFilter] = useState("");
   const [fundamentalsOnly, setFundamentalsOnly] = useState(false);
+  const [reportedWithinDays, setReportedWithinDays] = useState(30);
   const fundPeriods = useFundamentalPeriods();
-  const coveredTickers = useMemo(() => new Set(Object.keys(fundPeriods ?? {}).map((t) => t.toUpperCase())), [fundPeriods]);
+  const lastRep = useLastReported();
+  const coveredTickers = useMemo(() => {
+    if (!lastRep) return null;
+    // Cutoff as an ET calendar day (report dates are ET); 0 = any report on record.
+    let cutoff = "";
+    if (reportedWithinDays > 0) {
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+      const d = new Date(`${today}T12:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - reportedWithinDays);
+      cutoff = d.toISOString().slice(0, 10);
+    }
+    const out = new Set<string>();
+    for (const [t, r] of lastRep.byTicker) if (r.date >= cutoff) out.add(t);
+    for (const t of Object.keys(fundPeriods ?? {})) {
+      const lp = latestPrint(fundPeriods, t);
+      if (lp && lp.print.slice(0, 10) >= cutoff) out.add(t.toUpperCase());
+    }
+    return out;
+  }, [lastRep, fundPeriods, reportedWithinDays]);
   // Which ADV window the liquidity filter (and its bulk-exclude) targets.
   const [advWindow, setAdvWindow] = useState<30 | 90>(90);
   // Nation / exchange whitelists (joined from the global universe dataset).
@@ -316,7 +340,8 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     if (advPredicate) {
       filtered = filtered.filter((t) => advPredicate(advValueOf(t.ticker)));
     }
-    if (fundamentalsOnly) {
+    // (Until the report dates load the filter waits rather than flashing a wrong subset.)
+    if (fundamentalsOnly && coveredTickers) {
       filtered = filtered.filter((t) => coveredTickers.has(t.ticker.toUpperCase()));
     }
     return filtered;
@@ -355,10 +380,11 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
       exchangeFilter: [...exchangeFilter],
       advFilter,
       fundamentalsOnly,
+      reportedWithinDays,
       advWindow,
       universeBasketId,
     };
-  }, [filters, search, manualTickers, nationFilter, exchangeFilter, advFilter, fundamentalsOnly, advWindow, universeBasketId]);
+  }, [filters, search, manualTickers, nationFilter, exchangeFilter, advFilter, fundamentalsOnly, reportedWithinDays, advWindow, universeBasketId]);
 
   const restore = useCallback((data: any) => {
     if (!data) return;
@@ -379,6 +405,7 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     setExchangeFilter(new Set(Array.isArray(data.exchangeFilter) ? data.exchangeFilter : []));
     setAdvFilter(typeof data.advFilter === "string" ? data.advFilter : "");
     setFundamentalsOnly(data.fundamentalsOnly === true);
+    setReportedWithinDays(typeof data.reportedWithinDays === "number" && data.reportedWithinDays >= 0 ? data.reportedWithinDays : 30);
     setAdvWindow(data.advWindow === 30 ? 30 : 90);
     setUniverseBasketId(typeof data.universeBasketId === "string" ? data.universeBasketId : "");
   }, []);
@@ -417,6 +444,8 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     setAdvFilter,
     fundamentalsOnly,
     setFundamentalsOnly,
+    reportedWithinDays,
+    setReportedWithinDays,
     coveredTickers,
     advWindow,
     setAdvWindow,

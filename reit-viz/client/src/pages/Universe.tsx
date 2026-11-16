@@ -68,6 +68,8 @@ export default function Universe() {
     fundamentalsOnly,
     setFundamentalsOnly,
     coveredTickers,
+    reportedWithinDays,
+    setReportedWithinDays,
     advWindow,
     setAdvWindow,
     advValueOf,
@@ -527,10 +529,21 @@ export default function Universe() {
           </div>
           <label
             className={`inline-flex items-center gap-1 h-6 px-1.5 rounded border text-[10px] font-mono cursor-pointer select-none ${fundamentalsOnly ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
-            title={`Keep only the ${coveredTickers.size} name(s) with uploaded fundamentals on file — applies to every tab`}
+            title={`Keep only names that reported earnings ${reportedWithinDays ? `in the last ${reportedWithinDays} days` : "at any point on record"} (FMP report dates, or an uploaded fundamentals print) — applies to every tab`}
           >
             <input type="checkbox" className="h-3 w-3 accent-primary" checked={fundamentalsOnly} onChange={(e) => setFundamentalsOnly(e.target.checked)} data-testid="universe-fundamentals-only" />
-            Reported only ({coveredTickers.size})
+            Reported only
+            <select
+              className="h-4 bg-transparent text-[10px] font-mono border-0 p-0 cursor-pointer focus:outline-none"
+              value={reportedWithinDays}
+              onChange={(e) => setReportedWithinDays(Number(e.target.value))}
+              onClick={(e) => e.stopPropagation()}
+              data-testid="universe-reported-window"
+              title="Report window"
+            >
+              {[7, 14, 30, 90, 0].map((d) => <option key={d} value={d}>{d ? `last ${d}d` : "any"}</option>)}
+            </select>
+            ({coveredTickers ? allTickers.filter((t: any) => coveredTickers.has(String(t.ticker).toUpperCase())).length : "…"})
           </label>
           <button
             type="button"

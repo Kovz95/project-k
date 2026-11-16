@@ -68,6 +68,23 @@ for (const t of ["DLR", "EQIX", "ADC", "RYN", "WY", "O", "PLD"]) {
 }
 const dlr = wb.find((x) => x.id === "DLR");
 check(/3Q26/.test(dlr?.t ?? "") && /●/.test(dlr?.t ?? ""), "DLR: 3Q26 + upload-behind dot", dlr?.t);
+// Reported-only filter: window → expected count from the API
+const etToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+const cutoff = (n) => { const d = new Date(etToday + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+await page.click('[data-testid="universe-fundamentals-only"]');
+for (const n of [7, 30]) {
+  await page.select('[data-testid="universe-reported-window"]', String(n));
+  await wait(1500);
+  const rows = (await cells("universe-fund-")).map((c) => c.id);
+  const want = wb.filter((c) => (byT.get(c.id)?.date ?? "") >= cutoff(n)).length;
+  console.log(`  last ${n}d: ${rows.length} rows (API says ${want})`);
+  check(Math.abs(rows.length - want) <= 1 && rows.every((t) => (byT.get(t)?.date ?? "9") >= cutoff(n) || /3Q|2Q/.test("")), `Reported only, last ${n}d keeps only those names`);
+}
+await page.select('[data-testid="universe-reported-window"]', "0");
+await wait(1500);
+check((await cells("universe-fund-")).length === wb.length, "window 'any' keeps every name");
+await page.click('[data-testid="universe-fundamentals-only"]');
+await wait(800);
 // Global tab
 await page.goto(`${BASE}/?kiosk=1#/global-universe`, { waitUntil: "domcontentloaded" });
 await settle('[data-testid^="global-universe-fund-"]');
