@@ -272,8 +272,8 @@ Commits: pilot 32985f4 · P0 24fa7a7 · P1 bef99fa · P2 825c9c8 · P3 f23ac70 �
 7. Pair Optimizer detail table colours the sell side backwards. Its half-life colour thresholds are day-based but are applied to weekly and monthly bars.
 
 **Wrong units or windows**
-8. Ranking revisions "30d/60d/90d" count data points, not days, and ignore the Ranking Date setting.
-9. PCA residual z and half-life are computed on daily residual RETURNS, not on the cumulative residual (half-life is usually ∞ or under a day). A real reversion half-life would fit on `residualCum`.
+8. **FIXED 07ec643.** Ranking revisions "30d/60d/90d" count data points, not days, and ignore the Ranking Date setting.
+9. **FIXED 07ec643.** PCA residual z and half-life are computed on daily residual RETURNS, not on the cumulative residual (half-life is usually ∞ or under a day). A real reversion half-life would fit on `residualCum`.
 10. Pair Optimizer on the `weekly_on_daily` / `monthly_on_daily` modes: half-life and the other stats are computed on a forward-filled daily series, so they are biased long.
 11. Signal Engine 20d stats count bars, not days. Cohort "3M" is 60 trading days while 6M and 12M are 126 and 252.
 12. Seasonal Rank Forecast "Starting ≤14d" is hard-coded to 14 and ignores the Windows tab's "within N days" setting.
