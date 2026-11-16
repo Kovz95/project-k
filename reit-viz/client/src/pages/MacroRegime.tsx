@@ -392,6 +392,18 @@ function computeRegimes(
   return { classifications, episodes, granularEpisodes, intensityCutoff: cutoff, lastOfficialGDPDate, nowcast };
 }
 
+/** Each workbook name's series for the quadrant stats: one batch request, per-name
+ *  fallback for misses. `metric` (docs/metric-expansion-plan.md §1.4) defaults to price;
+ *  the page passes nothing yet (M3 adds the picker). */
+async function loadRegimeTickerSeries(
+  tickers: readonly string[],
+  metric = "close",
+): Promise<{ batch: Record<string, Record<string, { time: string; value: number }[]>>; one: (ticker: string) => Promise<Array<{ time: string; value: number }>> }> {
+  let batch: Record<string, Record<string, { time: string; value: number }[]>> = {};
+  try { if (tickers.length) batch = await getMetricSeriesForTickers([...tickers], [metric]); } catch { /* per-name fallback */ }
+  return { batch, one: async (t) => batch[t]?.[metric] ?? await fetchMetricSeries(t, metric) };
+}
+
 function computeTickerRegimeStats(
   ticker: string,
   closeSeries: Array<{ time: string; value: number }>,
@@ -1187,15 +1199,14 @@ export default function MacroRegime() {
     (async () => {
       // One batch request for every name's closes (was a full /api/ticker
       // download per name: ~75 requests, 3–5 s each, for one column).
-      let closes: Record<string, Record<string, { time: string; value: number }[]>> = {};
-      try { if (tickers.length) closes = await getMetricSeriesForTickers(tickers, ["close"]); } catch { /* per-name fallback below */ }
+      const closes = await loadRegimeTickerSeries(tickers);
       if (cancelled) return;
       // Misses load in parallel; rows keep the ticker order either way.
       const perName: TickerRegimeStat[][] = new Array(tickers.length);
       await mapPool(tickers.map((_, i) => i), 8, async (i) => {
         if (cancelled) return;
         try {
-          const series = closes[tickers[i]]?.close ?? await fetchMetricSeries(tickers[i], "close");
+          const series = await closes.one(tickers[i]);
           perName[i] = computeTickerRegimeStats(tickers[i], series, classifications);
         } catch { /* skip the name */ }
       });

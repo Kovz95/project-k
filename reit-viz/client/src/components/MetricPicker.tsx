@@ -76,6 +76,10 @@ export interface MetricPickerListProps {
   frontCategories?: readonly string[];
   /** A "none" row at the top; picking it calls onChange(""). */
   allowEmpty?: string | false;
+  /** Pin a "Price" row (value "close") at the top, labelled "Price" — the default of the
+   *  analyses that run on any metric (docs/metric-expansion-plan.md §1.6). Opt-in, so
+   *  existing pickers are unchanged. */
+  includePrice?: boolean;
 }
 
 export interface MetricPickerProps extends MetricPickerListProps {
@@ -102,6 +106,23 @@ export interface MetricPickerProps extends MetricPickerListProps {
   /** Custom trigger element (icon buttons). It must carry its own data-testid
    *  (= `testId`) — the panel's inner ids still derive from `testId`. */
   renderTrigger?: (state: { open: boolean }) => ReactElement;
+}
+
+/** The pinned group `includePrice` adds; its row's testid is `${testId}-opt-close`. */
+export const PRICE_FRONT_GROUP: MetricGroup = { category: "Price", metrics: ["close"] };
+/** `includePrice` → a pinned Price group + "close" labelled "Price" (applied once). */
+const PRICE_ONLY_FRONT: readonly MetricGroup[] = [PRICE_FRONT_GROUP];
+const priceLabel = (m: string) => (m === "close" ? "Price" : m);
+function withPriceOption<P extends MetricPickerListProps>(p: P): P {
+  if (!p.includePrice) return p;
+  const labelOf = p.labelOf;
+  return {
+    ...p,
+    includePrice: false,
+    // Module constants when the host passes none, so the model's memos stay stable.
+    frontGroups: p.frontGroups?.length ? [PRICE_FRONT_GROUP, ...p.frontGroups] : PRICE_ONLY_FRONT,
+    labelOf: labelOf ? (m: string) => (m === "close" ? "Price" : labelOf(m)) : priceLabel,
+  };
 }
 
 const COLLAPSED_LS_KEY = "reit-viz.metricPicker.collapsedCats.v1";
@@ -188,7 +209,8 @@ function useMetricPickerModel(p: MetricPickerListProps & { keep?: string | null;
 
 /** The panel body (tabs + search + list) without a popover — for inline
  *  hosts (floating menus, side panels). */
-export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => void; autoFocus?: boolean }) {
+export function MetricPickerPanel(props0: MetricPickerProps & { onClose?: () => void; autoFocus?: boolean }) {
+  const props = withPriceOption(props0);
   const {
     mode = "single", value, onChange, selected = [], onChangeMany, onAdd, exclude,
     testId, labelOf, renderItem, allowEmpty, onClose,
@@ -308,7 +330,8 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
   );
 }
 
-export default function MetricPicker(props: MetricPickerProps) {
+export default function MetricPicker(props0: MetricPickerProps) {
+  const props = withPriceOption(props0);
   const {
     mode = "single", value, selected = [], labelOf, testId, placeholder = "Select metric…",
     disabled, triggerClassName, triggerStyle, panelClassName = "w-[380px]", align = "start", side, triggerLabel, title, renderTrigger,

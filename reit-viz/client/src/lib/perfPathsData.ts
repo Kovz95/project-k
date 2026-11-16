@@ -32,15 +32,29 @@ async function onGlobalAxis(bars: Array<{ date: string; close: number }>): Promi
   return { dates, c };
 }
 /** The closes a row's table cells were priced from. */
-export function pathSource(row: PathRowLike, barsByName?: BarsByName): Promise<PathSource | null> {
+/** `metric` (docs/metric-expansion-plan.md §1.4): default price. Baskets / pairs use
+ *  whatever bars the caller priced (barsByName). A price-only (Yahoo) name has no
+ *  other metric → null, never a silent fallback to price. */
+export function pathSource(row: PathRowLike, barsByName?: BarsByName, metric = "close"): Promise<PathSource | null> {
   if (row.isBasket || row.isPair) {
     const bars = barsByName?.[row.ticker];
     return Promise.resolve(bars && bars.length > 2 ? fromBars(bars, "composite") : null);
   }
-  const key = `${row.priceOnly ? "y" : "w"}|${row.ticker.toUpperCase()}`;
+  const isPrice = metric === "close";
+  if (!isPrice && row.priceOnly) return Promise.resolve(null);
+  const key = `${row.priceOnly ? "y" : "w"}|${row.ticker.toUpperCase()}${isPrice ? "" : `|${metric}`}`;
   let p = srcCache.get(key);
   if (!p) {
     p = (async () => {
+      if (!isPrice) {
+        // A stored metric, on the global date axis (each value on its own date).
+        const [dates, pts] = await Promise.all([getDates(), getMetricSeries(row.ticker, metric)]);
+        const idx = new Map(dates.map((d, i) => [d, i] as [string, number]));
+        const c = new Float64Array(dates.length).fill(NaN);
+        let n = 0;
+        for (const q of pts) { const i = idx.get(q.time.slice(0, 10)); if (i !== undefined && Number.isFinite(q.value)) { c[i] = q.value; n++; } }
+        return n > 2 ? { dates, c, rules: "server" as const } : null;
+      }
       if (row.priceOnly) {
         const pts = await getMetricSeries(row.ticker, "close");
         const bars = pts.filter((q) => Number.isFinite(q.value) && q.value > 0).map((q) => ({ date: q.time.slice(0, 10), close: q.value }));

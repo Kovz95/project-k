@@ -22,6 +22,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import type { PeerGroupKey } from "@/lib/classTaxonomy";
 import { getMetricSeries } from "@/lib/dataService";
 import { maxStaleLag } from "@shared/derivedMetrics";
+import { carryForwardOntoDates } from "@shared/metricChange";
 import { GUIDANCE_SLOT, fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
 import { isReportedMetric } from "@/lib/metricCatalog";
 import { printOrdinalsOnDates, printsKey } from "@/lib/fundamentalSignals";
@@ -178,20 +179,8 @@ function alignMetricToDates(
   dates: string[],
   maxLag = Infinity,
 ): (number | null)[] {
-  const out: (number | null)[] = new Array(dates.length).fill(null);
-  if (pts.length === 0) return out;
-  const sorted = [...pts].sort((a, b) => (a.time < b.time ? -1 : 1));
-  let p = 0;
-  let last: number | null = null;
-  let lastIdx = -1;
-  for (let i = 0; i < dates.length; i++) {
-    while (p < sorted.length && sorted[p].time <= dates[i]) {
-      if (Number.isFinite(sorted[p].value)) { last = sorted[p].value; lastIdx = i; }
-      p++;
-    }
-    out[i] = i - lastIdx <= maxLag ? last : null;
-  }
-  return out;
+  // One implementation app-wide (docs/metric-expansion-plan.md §1.4).
+  return carryForwardOntoDates(pts, dates, maxLag);
 }
 
 /** The bundle cut after `asOf` (last bar ≤ the date); null when too short. */

@@ -9,11 +9,14 @@ const LEG_CACHE_CAP = 64;
 // Promises, so concurrent pairs sharing a leg share one request.
 const legCache = new Map<string, Promise<LegPoint[]>>();
 
-async function fetchLeg(sym: string): Promise<LegPoint[]> {
+/** `metric` (docs/metric-expansion-plan.md §1.4): default price. A non-price metric
+ *  never falls back to the Yahoo price proxy — a name without it returns []. */
+async function fetchLeg(sym: string, metric = "close"): Promise<LegPoint[]> {
   try {
-    const s = await getMetricSeries(sym, "close", { slim: true });
+    const s = await getMetricSeries(sym, metric, { slim: true });
     if (s.length) return s;
   } catch { /* fall through to the price proxy */ }
+  if (metric !== "close") return [];
   try {
     const resp = await fetch(`/api/yahoo-prices/${encodeURIComponent(sym)}`);
     if (!resp.ok) return [];
@@ -26,14 +29,15 @@ async function fetchLeg(sym: string): Promise<LegPoint[]> {
 }
 
 /** Workbook closes, falling back to the Yahoo / FMP proxy for external symbols. */
-export function loadLegCloses(sym: string): Promise<LegPoint[]> {
-  let p = legCache.get(sym);
+export function loadLegCloses(sym: string, metric = "close"): Promise<LegPoint[]> {
+  const key = metric === "close" ? sym : `${sym}|${metric}`;
+  let p = legCache.get(key);
   if (!p) {
-    p = fetchLeg(sym).then((s) => {
-      if (!s.length) legCache.delete(sym); // a failed fetch must not stick
+    p = fetchLeg(sym, metric).then((s) => {
+      if (!s.length) legCache.delete(key); // a failed fetch must not stick
       return s;
     });
-    boundedSet(legCache, sym, p, LEG_CACHE_CAP);
+    boundedSet(legCache, key, p, LEG_CACHE_CAP);
   }
   return p;
 }

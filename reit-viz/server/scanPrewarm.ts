@@ -82,6 +82,11 @@ export function recordScanRequests(paths: string[], lastIdx: () => number | null
       const last = lastIdx();
       const idx = req.method === "POST" ? req.body?.dateIdx : undefined;
       if (typeof idx === "number" && last != null && idx > last) return next();
+      // Only PRICE runs are pre-warmed (docs/metric-expansion-plan.md §5): a
+      // metric run (?metric=P/FFO… or body.metric) would push the price
+      // requests out of the 20-entry list and add cold scans at every start.
+      const m = req.method === "POST" ? req.body?.metric : req.query?.metric;
+      if (typeof m === "string" && m !== "" && m !== "close") return next();
       const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
       const e: Entry = {
         method: req.method,

@@ -19,11 +19,15 @@ import {
 } from "@shared/seasonalRank";
 
 const barsCache = new Map<string, Promise<SRBar[]>>();
-export function seasonalBars(symbol: string): Promise<SRBar[]> {
-  const key = symbol.toUpperCase();
+/** `metric` (docs/metric-expansion-plan.md §1.4): any stored metric; default price.
+ *  Price keeps its `> 0` filter; other metrics keep every finite value (spreads and
+ *  revisions can be ≤ 0 — the change mode decides what a "return" is downstream). */
+export function seasonalBars(symbol: string, metric = "close"): Promise<SRBar[]> {
+  const isPrice = metric === "close";
+  const key = isPrice ? symbol.toUpperCase() : `${symbol.toUpperCase()}|${metric}`;
   let p = barsCache.get(key);
   if (!p) {
-    p = getMetricSeries(symbol, "close").then((pts) => pts.filter((q) => Number.isFinite(q.value) && q.value > 0).map((q) => ({ date: q.time.slice(0, 10), close: q.value })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))).catch(() => []);
+    p = getMetricSeries(symbol, metric).then((pts) => pts.filter((q) => Number.isFinite(q.value) && (!isPrice || q.value > 0)).map((q) => ({ date: q.time.slice(0, 10), close: q.value })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))).catch(() => []);
     barsCache.set(key, p);
   }
   return p;

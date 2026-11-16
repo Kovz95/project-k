@@ -20,6 +20,8 @@
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { boundedSet } from "@/lib/boundedCache";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { getMetricSeries } from "@/lib/dataService";
+import { isPriceMetric } from "@shared/metricChange";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { dateOfTimestamp } from "@/lib/chartFrequency";
 import type { DataPoint, OhlcBar } from "@/lib/indicators";
@@ -96,6 +98,9 @@ export interface DailySeriesInput {
   closes: number[];
   adjCloses: number[];
   volumes?: number[];
+  /** Built from a non-price metric (O = H = L = C, no volume): code that needs real
+   *  OHLC or volume must refuse it (docs/metric-expansion-plan.md §1.4). */
+  synthetic?: boolean;
 }
 
 // Any-symbol daily loader: workbook first, /api/yahoo-prices fallback so the
@@ -136,6 +141,27 @@ export async function fetchDailyAnySymbol(ticker: string): Promise<DailySeriesIn
     boundedSet(yahooDailyCache, key, p, YAHOO_DAILY_CACHE_CAP);
   }
   return p;
+}
+
+/**
+ * Any stored metric as a daily series (docs/metric-expansion-plan.md §1.4): the
+ * same DailySeriesInput shape as fetchDailyAnySymbol, with O = H = L = C = the
+ * metric on its own dates, no volume, and `synthetic: true`. Price ("close" or
+ * no metric) goes through fetchDailyAnySymbol unchanged. A name without the
+ * metric (incl. off-universe Yahoo names, which have price only) → null; never
+ * a silent fallback to price.
+ */
+export async function fetchDailyMetric(ticker: string, metric = "close"): Promise<DailySeriesInput | null> {
+  if (isPriceMetric(metric)) return fetchDailyAnySymbol(ticker);
+  const pts = await getMetricSeries(ticker, metric).catch(() => []);
+  const rows = pts
+    .filter((p) => Number.isFinite(p.value))
+    .map((p) => ({ d: p.time.slice(0, 10), v: p.value }))
+    .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+  if (!rows.length) return null;
+  const dates = rows.map((r) => r.d);
+  const vals = rows.map((r) => r.v);
+  return { dates, opens: vals, highs: vals, lows: vals, closes: vals, adjCloses: vals, volumes: [], synthetic: true };
 }
 
 /** Daily + hourly inputs cut after `asOf` (YYYY-MM-DD) — the "As of" replay. */

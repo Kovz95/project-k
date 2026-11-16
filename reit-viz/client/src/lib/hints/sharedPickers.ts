@@ -16,6 +16,7 @@ export const HINT_PAGE: HintPageSpec = {
   files: [
     "client/src/components/UnifiedTickerPicker.tsx",
     "client/src/components/MetricPicker.tsx",
+    "client/src/components/MetricChangeControl.tsx",
     "client/src/lib/inputSeriesSelector.tsx",
     "client/src/components/ClassificationFilters.tsx",
     "client/src/components/ClassificationFiltersWithSource.tsx",
@@ -252,6 +253,15 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-metric-show-all": {
     does: "Switch the family scope back to All so the metrics hidden by the current tab are listed.",
     note: "The family scope is one app-wide setting, so this also changes which tab other metric pickers open on.",
+  },
+  // ── MetricChangeControl (docs/metric-expansion-plan.md §1.6) ──────────────
+  "shared-metric-change-mode": {
+    does: "Choose how a change in the metric is measured: Change % (relative, as for prices and multiples) or Level (the difference, in bp for yields and other percent metrics, in the metric's own units otherwise).",
+    note: "Each metric starts on its natural default: % for multiples, level for yields, cap rates and series that can be zero or negative (spreads, revisions, 2s10s). Hidden for price, which is always % change.",
+  },
+  "shared-metric-density": {
+    does: "How often the chosen series actually changes value: daily, semi-monthly (like short interest), monthly (macro prints) or quarterly or sparser (reported fundamentals).",
+    note: "Seasonal and sigma studies are blocked on quarterly series and on monthly ones outside monthly views, because the result would mostly reflect the reporting calendar; a series that rarely changes gets a sparse warning.",
   },
 
   // ── Family tabs: Event Lab ────────────────────────────────────────────────

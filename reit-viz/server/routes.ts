@@ -46,7 +46,14 @@ import {
   type RegimeSpec, type KnownPoint, type RawPoint as RegimeRawPoint,
 } from "@shared/macroRegimes";
 import { periodStartDate } from "@shared/periodStart";
-import { parseSeasonalOpts, scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts } from "@shared/seasonalScan";
+import { parseSeasonalOpts, seasonalWindowPaths } from "@shared/seasonalScan";
+import {
+  perfFindDateIdx, perfSubtractDays, perfCloseAt, perfCloseAtForward, PERF_MONTHS, perfPeriodContext, perfFillPeriodRow,
+  perfFillQuarterRel, perfMonthStats, perfFillMonthlyRow, seasonalPricing, perfFillSeasonalRow,
+} from "./perfCore";
+import {
+  PRICE_CHANGE, changeBy, changeSpec, normalizeMetricParam, parseChangeParam, seriesForWith, type ChangeSpec, type PercentStorage,
+} from "@shared/metricChange";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged, type DataMode } from "./dataMode";
 
@@ -1231,6 +1238,32 @@ export async function registerRoutes(server: Server, app: Express) {
       next = idx + 1;
     }
     return enc;
+  }
+
+  // ── Metric-aware series for the price-only analyses (docs/metric-expansion-plan.md §1.1) ──
+  /** `raw.close` for price (no metric, "close" or "price") — the very same array, so
+   *  price output is byte-identical — else the stored / derived / "Reported ·" series. */
+  function seriesFor(raw: Record<string, any>, metric = "close", ticker?: string): (number | string)[] | undefined {
+    return seriesForWith(raw, metric, (r, m) => encodedMetric(r, m, ticker));
+  }
+  /** Catalog-aware percent storage for changeSpec (parsed fundamentals: a pct row is
+   *  stored as a fraction); undefined = let the shared name rules decide. */
+  function serverPercentStorage(metric: string): PercentStorage | undefined {
+    const t = parseTransformName(metric);
+    if (t) return t.comparator ? undefined : serverPercentStorage(t.base);
+    const c = parseConceptMetric(metric);
+    if (c) return c.concept.units[0] === "pct" ? "decimal" : null;
+    const e = activeCatalog().metrics[metric];
+    if (e) return e.unit === "pct" ? "decimal" : e.unit === "bps" ? "bps" : null;
+    return undefined;
+  }
+  /** `metric` + `change` request params (query for GET, body for POST). Absent → price,
+   *  % change: every existing request is unchanged. */
+  function perfMetricParams(src: Record<string, unknown> | null | undefined): { metric: string; isPrice: boolean; cs: ChangeSpec } {
+    const metric = normalizeMetricParam(src?.metric);
+    const isPrice = metric === "close";
+    const cs = isPrice ? PRICE_CHANGE : changeSpec(metric, parseChangeParam(src?.change), { percentStorage: serverPercentStorage });
+    return { metric, isPrice, cs };
   }
 
   // Helper: get value at a specific date index, or last non-null before it
@@ -5976,256 +6009,7 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // ── Shared performance helpers (price-return computations) ──
-  // Reused by /api/performance, monthly-seasonality, event-returns, seasonal.
-  function perfFindDateIdx(dates: string[], target: string): number {
-    let lo = 0, hi = dates.length - 1, best = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (dates[mid] <= target) { best = mid; lo = mid + 1; }
-      else hi = mid - 1;
-    }
-    return best;
-  }
-  function perfSubtractDays(dateStr: string, days: number): string {
-    const d = new Date(dateStr + "T00:00:00Z");
-    d.setUTCDate(d.getUTCDate() - days);
-    return d.toISOString().slice(0, 10);
-  }
-  function perfCloseAt(closeMap: Map<number, number>, targetIdx: number, back = 20): number | null {
-    for (let i = targetIdx; i >= Math.max(0, targetIdx - back); i--) {
-      if (closeMap.has(i)) return closeMap.get(i)!;
-    }
-    return null;
-  }
-  function perfCloseAtForward(closeMap: Map<number, number>, targetIdx: number, fwd = 20): number | null {
-    for (let i = targetIdx; i <= targetIdx + fwd; i++) {
-      if (closeMap.has(i)) return closeMap.get(i)!;
-    }
-    return null;
-  }
-  function perfReturn(closeMap: Map<number, number>, fromIdx: number, toIdx: number): number | null {
-    const f = perfCloseAtForward(closeMap, fromIdx);
-    const t = perfCloseAt(closeMap, toIdx);
-    if (f === null || t === null || f === 0) return null;
-    return ((t - f) / f) * 100;
-  }
-
-  /** Median of a sample (mean of the middle two when even); null when empty. */
-  function perfMedian(arr: number[]): number | null {
-    if (!arr.length) return null;
-    const s = [...arr].sort((a, b) => a - b);
-    const m = s.length >> 1;
-    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-  }
-
-  // One row each, shared by the workbook scans and POST /api/performance/group.
-  // `closeMap` keys index `dates`, so a Yahoo name can run on its own calendar.
-  const PERF_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  interface PerfMonthStats { ymRet: Map<string, number>; ymMaxRet: Map<string, number>; years: number }
-
-  function perfPeriodContext(dates: string[], customStart?: string, customEnd?: string) {
-  const lastDate = dates[dates.length - 1];
-  const periodOffsets: Record<string, number> = { "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365 };
-
-  let customFromIdx = -1, customToIdx = -1;
-  if (customStart && customEnd) {
-    customFromIdx = perfFindDateIdx(dates, customStart);
-    customToIdx = perfFindDateIdx(dates, customEnd);
-  }
-
-  const firstYear = parseInt(dates[0].slice(0, 4));
-  const lastYear = parseInt(lastDate.slice(0, 4));
-  const qRanges: { year: number; quarter: number; fromIdx: number; toIdx: number }[] = [];
-  for (let y = firstYear; y <= lastYear; y++) {
-    for (const [q, from, to] of [[1, `${y}-01-01`, `${y}-03-31`], [2, `${y}-04-01`, `${y}-06-30`], [3, `${y}-07-01`, `${y}-09-30`], [4, `${y}-10-01`, `${y}-12-31`]] as [number, string, string][]) {
-      const fi = perfFindDateIdx(dates, from), ti = perfFindDateIdx(dates, to);
-      if (fi >= 0 && ti > fi) qRanges.push({ year: y, quarter: q, fromIdx: fi, toIdx: ti });
-    }
-  }
-    return { lastDate, periodOffsets, customFromIdx, customToIdx, qRanges };
-  }
-
-  /** Fills the period + quarter stats; returns each calendar quarter's return keyed "YYYY-Qn"
-   *  (the subindustry-relative pass in GET /api/performance uses it). */
-  function perfFillPeriodRow(row: any, closeMap: Map<number, number>, dates: string[], ctx: ReturnType<typeof perfPeriodContext>): Map<string, number> {
-    const yqRet = new Map<string, number>();
-    let lastIdx = -1;
-    for (const idx of closeMap.keys()) if (idx > lastIdx) lastIdx = idx;
-    if (lastIdx < 0) return yqRet;
-    row.lastClose = closeMap.get(lastIdx) ?? null;
-    const tickerLastDate = lastIdx < dates.length ? dates[lastIdx] : ctx.lastDate;
-    // Sorted (idx, close) pairs once per ticker — used for the
-    // intra-period excursion scan below.
-    const sortedPts = [...closeMap.entries()].sort((a, b) => a[0] - b[0]);
-    // Intra-period excursions: highest / lowest close TOUCHED within the
-    // period, vs the period-start close ("did it hit X% at some point?"
-    // — not just where it ended).
-    const excursion = (startIdx: number, endIdx: number): { max: number; min: number } | null => {
-      const startClose = perfCloseAtForward(closeMap, startIdx);
-      if (startClose === null || startClose === 0) return null;
-      let max = -Infinity, min = Infinity;
-      for (const [idx, close] of sortedPts) {
-        if (idx <= startIdx || idx > endIdx) continue;
-        const r = ((close - startClose) / startClose) * 100;
-        if (r > max) max = r;
-        if (r < min) min = r;
-      }
-      return max === -Infinity ? null : { max, min };
-    };
-    for (const key of Object.keys(ctx.periodOffsets)) {
-      const startIdx = Math.max(0, perfFindDateIdx(dates, periodStartDate(tickerLastDate, key)));
-      row[key] = perfReturn(closeMap, startIdx, lastIdx);
-      const exc = excursion(startIdx, lastIdx);
-      row[`${key}Max`] = exc ? exc.max : null;
-      row[`${key}Min`] = exc ? exc.min : null;
-    }
-    if (ctx.customFromIdx >= 0 && ctx.customToIdx >= 0) {
-      row.custom = perfReturn(closeMap, ctx.customFromIdx, ctx.customToIdx);
-      const exc = excursion(ctx.customFromIdx, ctx.customToIdx);
-      row.customMax = exc ? exc.max : null;
-      row.customMin = exc ? exc.min : null;
-    }
-    const qReturns: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
-    for (const qr of ctx.qRanges) {
-      const ret = perfReturn(closeMap, qr.fromIdx, qr.toIdx);
-      if (ret !== null) { qReturns[qr.quarter].push(ret); yqRet.set(`${qr.year}-Q${qr.quarter}`, ret); }
-    }
-    for (const q of [1, 2, 3, 4]) {
-      const arr = qReturns[q];
-      if (arr.length) row[`Q${q}`] = arr.reduce((s, v) => s + v, 0) / arr.length;
-      row[`Q${q}Med`] = perfMedian(arr);
-    }
-    return yqRet;
-  }
-
-  /** Q1Rel..Q4Rel (avg) and Q1RelMed..Q4RelMed (median) of each year's quarter return minus
-   *  that quarter's subindustry peer mean, self excluded, needing >= 2 other members (as Monthly). */
-  function perfFillQuarterRel(rows: any[], yqByTicker: Map<string, Map<string, number>>): void {
-    const groupAgg = new Map<string, Map<string, { sum: number; n: number }>>();
-    for (const r of rows) {
-      const yq = yqByTicker.get(r.ticker);
-      if (!yq || !r.subindustry) continue;
-      let agg = groupAgg.get(r.subindustry);
-      if (!agg) { agg = new Map(); groupAgg.set(r.subindustry, agg); }
-      for (const [k, ret] of yq) {
-        const c = agg.get(k);
-        if (c) { c.sum += ret; c.n += 1; } else agg.set(k, { sum: ret, n: 1 });
-      }
-    }
-    for (const r of rows) {
-      for (const q of [1, 2, 3, 4]) { r[`Q${q}Rel`] = null; r[`Q${q}RelMed`] = null; }
-      const yq = yqByTicker.get(r.ticker);
-      const agg = r.subindustry ? groupAgg.get(r.subindustry) : undefined;
-      if (!yq || !agg) continue;
-      const rel: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
-      for (const [k, ret] of yq) {
-        const c = agg.get(k);
-        if (c && c.n >= 3) rel[+k.slice(-1)].push(ret - (c.sum - ret) / (c.n - 1));
-      }
-      for (const q of [1, 2, 3, 4]) {
-        const arr = rel[q];
-        if (arr.length) r[`Q${q}Rel`] = arr.reduce((s, v) => s + v, 0) / arr.length;
-        r[`Q${q}RelMed`] = perfMedian(arr);
-      }
-    }
-  }
-
-  function perfMonthStats(closeMap: Map<number, number>, dates: string[]): PerfMonthStats {
-  const monthEnd = new Map<string, { idx: number; close: number }>();
-  const monthHigh = new Map<string, number>();
-  const years = new Set<number>();
-  for (const [idx, close] of closeMap.entries()) {
-    if (idx >= dates.length) continue;
-    const d = dates[idx];
-    const ym = d.slice(0, 7);
-    const prev = monthEnd.get(ym);
-    if (!prev || idx > prev.idx) monthEnd.set(ym, { idx, close });
-    const hi = monthHigh.get(ym);
-    if (hi === undefined || close > hi) monthHigh.set(ym, close);
-    years.add(parseInt(d.slice(0, 4)));
-  }
-  const ymRet = new Map<string, number>();
-  const ymMaxRet = new Map<string, number>();
-  const sortedKeys = [...monthEnd.keys()].sort();
-  for (let i = 1; i < sortedKeys.length; i++) {
-    const cur = monthEnd.get(sortedKeys[i])!;
-    const prv = monthEnd.get(sortedKeys[i - 1])!;
-    if (!prv.close) continue;
-    ymRet.set(sortedKeys[i], (cur.close / prv.close - 1) * 100);
-    const hi = monthHigh.get(sortedKeys[i]);
-    if (hi !== undefined) ymMaxRet.set(sortedKeys[i], (hi / prv.close - 1) * 100);
-  }
-  return { ymRet, ymMaxRet, years: years.size };
-  }
-
-  function perfFillMonthlyRow(row: any, rec: PerfMonthStats, agg: Map<string, { sum: number; n: number }> | undefined, touchPct: number): void {
-    const MONTHS = PERF_MONTHS;
-  row.yearsOfData = rec.years;
-  const byMonth: Record<number, number[]> = {};
-  const relByMonth: Record<number, number[]> = {};
-  const maxByMonth: Record<number, number[]> = {};
-  for (const [ym, ret] of rec.ymRet) {
-    const mo = parseInt(ym.slice(5, 7));
-    (byMonth[mo] ||= []).push(ret);
-    const mx = rec.ymMaxRet.get(ym);
-    if (mx !== undefined) (maxByMonth[mo] ||= []).push(mx);
-    const cell = agg?.get(ym);
-    // Peer mean excluding self; needs at least 2 OTHER members.
-    if (cell && cell.n >= 3) {
-      (relByMonth[mo] ||= []).push(ret - (cell.sum - ret) / (cell.n - 1));
-    }
-  }
-  for (let m = 1; m <= 12; m++) {
-    const arr = byMonth[m];
-    if (arr && arr.length) {
-      row[MONTHS[m - 1]] = arr.reduce((s, v) => s + v, 0) / arr.length;
-      row[`${MONTHS[m - 1]}Win`] = (arr.filter((v) => v > 0).length / arr.length) * 100;
-      row[`${MONTHS[m - 1]}Med`] = perfMedian(arr);
-    }
-    const rel = relByMonth[m];
-    if (rel && rel.length) {
-      row[`${MONTHS[m - 1]}Rel`] = rel.reduce((s, v) => s + v, 0) / rel.length;
-      row[`${MONTHS[m - 1]}RelMed`] = perfMedian(rel);
-    }
-    const mx = maxByMonth[m];
-    if (mx && mx.length) {
-      row[`${MONTHS[m - 1]}Hit`] = (mx.filter((v) => v >= touchPct).length / mx.length) * 100;
-    }
-  }
-  }
-
-  // Scan grid / ranking live in shared/seasonalScan (also used by the client's
-  // basket + pair rows). Dates resolve to the last trading day on or before.
-  /** Years with data, last close date, and the window-return function the
-   *  seasonal scan AND the in-window paths price with. */
-  function seasonalPricing(closeMap: Map<number, number>, dates: string[]) {
-    const yearSet = new Set<number>();
-    let lastIdx = -1;
-    for (const idx of closeMap.keys()) if (idx < dates.length) { yearSet.add(parseInt(dates[idx].slice(0, 4))); if (idx > lastIdx) lastIdx = idx; }
-    const years = [...yearSet].sort();
-    // asOf = last close, so a window open today carries its return so far.
-    const asOf = lastIdx >= 0 ? dates[lastIdx] : "";
-    const returnFor = (sDate: string, eDate: string): number | null => {
-      // A window ending after the last close hasn't finished: keep this year's
-      // partial return out of the history (it used to count as a full year).
-      if (eDate > asOf) return null;
-      const si = perfFindDateIdx(dates, sDate);
-      const ei = perfFindDateIdx(dates, eDate);
-      if (si < 0 || ei <= si) return null;
-      return perfReturn(closeMap, si, ei);
-    };
-    return { years, asOf, returnFor };
-  }
-
-  function perfFillSeasonalRow(row: any, closeMap: Map<number, number>, dates: string[], opts: SeasonalScanOpts): void {
-  const { years, asOf, returnFor } = seasonalPricing(closeMap, dates);
-  row.yearsOfData = years.length;
-  if (years.length < opts.minYears) return;
-  const { bullish, bearish } = scanSeasonalWindows(years, returnFor, opts, asOf || undefined);
-  row.bullish = bullish;
-  row.bearish = bearish;
-  }
+  // Shared performance helpers: server/perfCore.ts.
 
   // ── GET /api/performance/seasonal-path — one window's day-by-day path ──
   // Query: ticker, start (MM-DD), days. Returns shared/seasonalScan SeasonalPaths:
@@ -6240,13 +6024,18 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!ticker || !/^\d{2}-\d{2}$/.test(start) || !Number.isFinite(days) || days < 1 || days > 366) {
         return res.status(400).json({ error: "Query needs ticker, start=MM-DD, days=1..366" });
       }
+      // metric / change (docs/metric-expansion-plan.md §1.1): absent = price.
+      const pm = perfMetricParams(req.query as Record<string, unknown>);
       let closeMap: Map<number, number> | null = null;
       let dates: string[] = [];
       const file = path.join(modeDataDir(), "tickers", `${ticker.replace(/[^\w.\-^=]/g, "")}.json`);
       if (fs.existsSync(file)) {
         const raw = readJSON(file);
-        if (raw?.close) { closeMap = decodeMetricToMap(raw.close); dates = getDates(); }
+        const enc = raw ? seriesFor(raw, pm.metric, ticker) : undefined;
+        if (enc) { closeMap = decodeMetricToMap(enc); dates = getDates(); }
       }
+      // Off-universe / Yahoo names have price only: never a silent fallback to price.
+      if (!closeMap && !pm.isPrice) return res.status(404).json({ error: `No ${pm.metric} for ${ticker}`, noMetric: true });
       if (!closeMap) {
         const { readCachedPrices } = await import("./yahooPrices");
         const y = readCachedPrices(ticker.toUpperCase()) ?? (await fetchYahooPricesPaced(ticker.toUpperCase()).catch(() => null));
@@ -6254,7 +6043,7 @@ export async function registerRoutes(server: Server, app: Express) {
         if (own) { closeMap = own.closeMap; dates = own.dates; }
       }
       if (!closeMap || !dates.length) return res.status(404).json({ error: `No closes for ${ticker}` });
-      const { years, asOf, returnFor } = seasonalPricing(closeMap, dates);
+      const { years, asOf, returnFor } = seasonalPricing(closeMap, dates, pm.cs);
       res.json({ ticker, ...seasonalWindowPaths(years, returnFor, start, days, asOf || undefined) });
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "seasonal-path failed" });
@@ -6277,24 +6066,46 @@ export async function registerRoutes(server: Server, app: Express) {
       // Group seasonal rows: the page's scan settings (minYears was fixed at 5 before).
       const seasonalOpts = parseSeasonalOpts(req.body, { minDays: 5, maxDays: 30 });
       const { readCachedPrices } = await import("./yahooPrices");
+      // metric / change (docs/metric-expansion-plan.md §1.1): absent = price on Yahoo closes.
+      const pm = perfMetricParams(req.body as Record<string, unknown>);
       const rows: any[] = [];
       const missing: string[] = [];
-      const fill = (sym: string, y: YahooPriceData | null) => {
-        const own = y ? yahooOwnCloses(y) : null;
-        if (!own) { missing.push(sym); return; }
+      const fillOwn = (sym: string, closeMap: Map<number, number>, dates: string[]) => {
         const row: any = { ticker: sym, yearsOfData: 0 };
         if (view === "monthly") {
           for (const mo of PERF_MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}RelMed`] = null; row[`${mo}Hit`] = null; }
-          perfFillMonthlyRow(row, perfMonthStats(own.closeMap, own.dates), undefined, touch);
+          perfFillMonthlyRow(row, perfMonthStats(closeMap, dates, pm.cs), undefined, touch);
         } else if (view === "seasonal") {
           row.bullish = [];
           row.bearish = [];
-          perfFillSeasonalRow(row, own.closeMap, own.dates, seasonalOpts);
+          perfFillSeasonalRow(row, closeMap, dates, seasonalOpts, pm.cs);
         } else {
           Object.assign(row, { "1W": null, "1M": null, "3M": null, "6M": null, "12M": null, custom: null, Q1: null, Q2: null, Q3: null, Q4: null, lastClose: null });
-          perfFillPeriodRow(row, own.closeMap, own.dates, perfPeriodContext(own.dates, start, end));
+          perfFillPeriodRow(row, closeMap, dates, perfPeriodContext(dates, start, end), pm.cs);
         }
         rows.push(row);
+      };
+      if (!pm.isPrice) {
+        // A non-price metric reads workbook series on the global date axis. Names
+        // outside the workbook have price only → listed in `noMetric` (and `missing`).
+        const dates = getDates();
+        const noMetric: string[] = [];
+        let n = 0;
+        for (const raw of (tickers as unknown[]).slice(0, 100)) {
+          const sym = String(raw).toUpperCase();
+          if (++n % 10 === 0) await yieldToLoop();
+          const file = path.join(modeDataDir(), "tickers", `${sym.replace(/[^\w.\-^=]/g, "")}.json`);
+          let enc: (number | string)[] | undefined;
+          try { if (dates.length && fs.existsSync(file)) enc = seriesFor(readJSON(file), pm.metric, sym); } catch { /* unreadable → no metric */ }
+          if (!enc) { noMetric.push(sym); missing.push(sym); continue; }
+          fillOwn(sym, decodeMetricToMap(enc), dates);
+        }
+        return res.json({ rows, missing, pending: [], noMetric });
+      }
+      const fill = (sym: string, y: YahooPriceData | null) => {
+        const own = y ? yahooOwnCloses(y) : null;
+        if (!own) { missing.push(sym); return; }
+        fillOwn(sym, own.closeMap, own.dates);
       };
       const waiting = new Set<string>();
       const cold: Promise<void>[] = [];
@@ -6382,13 +6193,20 @@ export async function registerRoutes(server: Server, app: Express) {
     return normalizeRegimeSpec(o && typeof o === "object" ? o : {});
   }
   // Workbook closes as daily returns + subindustry excess, built once per data version.
-  let regimeUniverse: { sig: string; dates: string[]; rows: any[]; closes: Float64Array[]; ret: Float64Array[]; excess: (Float64Array | null)[] } | null = null;
-  async function loadRegimeUniverse() {
+  // `metric` (docs/metric-expansion-plan.md §1.1): another stored series in place of the
+  // close, one cached universe per metric (price + a few). The regime engine compounds
+  // % changes, so a metric runs in % change only (level-change outcomes arrive in M2).
+  type RegimeUniverse = { sig: string; dates: string[]; rows: any[]; closes: Float64Array[]; ret: Float64Array[]; excess: (Float64Array | null)[] };
+  const regimeUniverses = new Map<string, RegimeUniverse>();
+  const REGIME_UNIVERSE_MAX = 4;
+  async function loadRegimeUniverse(metric = "close"): Promise<RegimeUniverse> {
     const tickerDir = path.join(modeDataDir(), "tickers");
     const files = fs.existsSync(tickerDir) ? fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json")) : [];
     const dates = getDates();
     const sig = `${modeDataDir()}|${dates.length}|${tickerDataSignature(tickerDir, files)}`;
-    if (regimeUniverse?.sig === sig) return regimeUniverse;
+    const cached = regimeUniverses.get(metric);
+    if (cached?.sig === sig) return cached;
+    const isPrice = metric === "close";
     const tickersMeta: any[] = (() => { try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; } })();
     const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
     const rows: any[] = [], ret: Float64Array[] = [], allCloses: Float64Array[] = [];
@@ -6399,22 +6217,39 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!meta) continue;
       const closes = new Float64Array(dates.length).fill(NaN);
       let lastClose: number | null = null;
+      let has = false;
       try {
         const raw = readJSON(path.join(tickerDir, file));
-        if (raw.close) for (const [i, c] of decodeMetricToMap(raw.close)) if (i < dates.length && c > 0) { closes[i] = c; lastClose = c; }
+        const enc = seriesFor(raw, metric, ticker);
+        if (enc) { has = true; for (const [i, c] of decodeMetricToMap(enc)) if (i < dates.length && c > 0) { closes[i] = c; lastClose = c; } }
       } catch { /* no closes */ }
       rows.push({
         ticker, name: meta.name || "",
         economy: meta.economy || "", sector: meta.sector || "", subsector: meta.subsector || "",
         industryGroup: meta.industryGroup || "", industry: meta.industry || "", subindustry: meta.subindustry || "",
         lastClose,
+        ...(isPrice || has ? {} : { noMetric: true }),
       });
       ret.push(dailyReturns(closes));
       allCloses.push(closes);
     }
     const excess = peerExcess(ret, rows.map((r) => r.subindustry || null));
-    regimeUniverse = { sig, dates, rows, closes: allCloses, ret, excess };
-    return regimeUniverse;
+    const u: RegimeUniverse = { sig, dates, rows, closes: allCloses, ret, excess };
+    regimeUniverses.delete(metric);
+    regimeUniverses.set(metric, u);
+    while (regimeUniverses.size > REGIME_UNIVERSE_MAX) regimeUniverses.delete(regimeUniverses.keys().next().value!);
+    return u;
+  }
+  /** Regime routes' `metric` / `change`: the engine compounds % changes, so until M2
+   *  a metric runs in % change — an EXPLICIT change=level is refused; an omitted
+   *  change defaults to pct here (not to the metric's usual level mode). */
+  function regimeMetricOf(src: Record<string, unknown> | null | undefined): string {
+    const explicitChange = src && typeof (src as any).change === "string" && (src as any).change !== "" ? String((src as any).change) : null;
+    const pm = perfMetricParams(explicitChange ? src : { ...(src ?? {}), change: "pct" });
+    if (!pm.isPrice && pm.cs.mode !== "pct") {
+      throw new RegimeInputError(`Regimes measure % change only for now; ${pm.metric} defaults to a level change, so send change=pct`);
+    }
+    return pm.metric;
   }
 
   app.get("/api/performance/regimes/known", async (req, res) => {
@@ -6431,11 +6266,12 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const spec = await resolveRegimeSpec(parseRegimeSpec(req.query.spec));
       const spec2 = req.query.spec2 ? await resolveRegimeSpec(parseRegimeSpec(req.query.spec2)) : null;
+      const metric = regimeMetricOf(req.query as Record<string, unknown>);
       const known = await regimeKnownFor(spec);
       if (!known.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec).label} data on the server yet` });
       const known2 = spec2 ? await regimeKnownFor(spec2) : null;
       if (spec2 && !known2?.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec2).label} data on the server yet` });
-      const u = await loadRegimeUniverse();
+      const u = await loadRegimeUniverse(metric);
       const tl1 = regimeTimeline(known, spec, regimeToday());
       const tl = spec2 ? crossTimeline(tl1, regimeTimeline(known2!, spec2, regimeToday())) : tl1;
       const single = !spec2;
@@ -6459,7 +6295,7 @@ export async function registerRoutes(server: Server, app: Express) {
           rankScoreRel: rr?.score ?? null, rankAvgRel: rr?.avg ?? null, rankBlocksRel: rr?.n ?? null,
         });
       }
-      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary, asOf: u.dates[u.dates.length - 1] ?? null, rows });
+      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary, asOf: u.dates[u.dates.length - 1] ?? null, rows, ...(metric === "close" ? {} : { metric, change: "pct" }) });
     } catch (e: any) {
       regimeErr(res, e, "regimes failed");
     }
@@ -6473,7 +6309,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const known = await regimeKnownFor(spec);
       const known2 = spec2 ? await regimeKnownFor(spec2) : null;
       if (!known.length || (spec2 && !known2?.length)) return res.status(503).json({ error: "No regime data on the server yet" });
-      const u = await loadRegimeUniverse();
+      const u = await loadRegimeUniverse(regimeMetricOf(req.body));
       const tl1 = regimeTimeline(known, spec, regimeToday());
       const tl = spec2 ? crossTimeline(tl1, regimeTimeline(known2!, spec2, regimeToday())) : tl1;
       const lab = labelRegimeDates(u.dates, tl);
@@ -6497,7 +6333,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const spec = await resolveRegimeSpec(parseRegimeSpec(req.body?.spec));
       const known = await regimeKnownFor(spec);
       if (!known.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec).label} data on the server yet` });
-      const u = await loadRegimeUniverse();
+      const u = await loadRegimeUniverse(regimeMetricOf(req.body));
       const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
       const idx = u.rows.map((r, k) => k).filter((k) => !want || want.has(u.rows[k].ticker));
       const series = idx.map((k) => ({ dates: u.dates, ret: u.ret[k], excess: u.excess[k] }));
@@ -6519,6 +6355,8 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const customStart = (req.query.start as string) || undefined;
       const customEnd = (req.query.end as string) || undefined;
+      // metric / change (docs/metric-expansion-plan.md §1.1): absent = price, % change.
+      const pm = perfMetricParams(req.query as Record<string, unknown>);
 
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
@@ -6558,8 +6396,9 @@ export async function registerRoutes(server: Server, app: Express) {
         };
         try {
           const raw = readJSON(path.join(tickerDir, file));
-          if (!raw.close) { rows.push(row); continue; }
-          yqByTicker.set(ticker, perfFillPeriodRow(row, decodeMetricToMap(raw.close), dates, ctx));
+          const enc = seriesFor(raw, pm.metric, ticker);
+          if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
+          yqByTicker.set(ticker, perfFillPeriodRow(row, decodeMetricToMap(enc), dates, ctx, pm.cs));
         } catch { /* skip */ }
         rows.push(row);
       }
@@ -6582,6 +6421,9 @@ export async function registerRoutes(server: Server, app: Express) {
   app.get("/api/performance/monthly-seasonality", cachedScanRoute("/api/performance/monthly-seasonality", async (_req, res) => {
     try {
       const touchPct = Number.isFinite(parseFloat(_req.query.touch as string)) ? parseFloat(_req.query.touch as string) : 3;
+      // metric / change (§1.1): absent = price. In level mode `touch` is in the change unit (bp …).
+      const pm = perfMetricParams(_req.query as Record<string, unknown>);
+      const noMetric = new Set<string>();
       const MONTHS = PERF_MONTHS;
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
@@ -6606,9 +6448,10 @@ export async function registerRoutes(server: Server, app: Express) {
         const ticker = file.replace(".json", "");
         try {
           const raw = readJSON(path.join(tickerDir, file));
-          if (!raw.close) { perTicker.set(ticker, { ymRet: new Map(), ymMaxRet: new Map(), years: 0 }); continue; }
-          const closeMap = decodeMetricToMap(raw.close);
-          perTicker.set(ticker, perfMonthStats(closeMap, dates));
+          const enc = seriesFor(raw, pm.metric, ticker);
+          if (!enc) { if (!pm.isPrice) noMetric.add(ticker); perTicker.set(ticker, { ymRet: new Map(), ymMaxRet: new Map(), years: 0 }); continue; }
+          const closeMap = decodeMetricToMap(enc);
+          perTicker.set(ticker, perfMonthStats(closeMap, dates, pm.cs));
         } catch {
           perTicker.set(ticker, { ymRet: new Map(), ymMaxRet: new Map(), years: 0 });
         }
@@ -6639,6 +6482,7 @@ export async function registerRoutes(server: Server, app: Express) {
         for (const mo of MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}RelMed`] = null; row[`${mo}Hit`] = null; }
         const rec = perTicker.get(ticker);
         if (rec) perfFillMonthlyRow(row, rec, meta?.subindustry ? groupAgg.get(meta.subindustry) : undefined, touchPct);
+        if (noMetric.has(ticker)) row.noMetric = true;
         rows.push(row);
       }
       res.json(rows);
@@ -6657,6 +6501,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const PRE = [-5, -3, -1];
       const POST = [1, 3, 5, 10];
       const WINDOWS = [...PRE, ...POST];
+      // metric / change (§1.1): absent = price, % change.
+      const pm = perfMetricParams(req.query as Record<string, unknown>);
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
@@ -6720,8 +6566,9 @@ export async function registerRoutes(server: Server, app: Express) {
         if (!evDates.length) { rows.push(row); continue; }
         try {
           const raw = readJSON(path.join(tickerDir, file));
-          if (!raw.close) { rows.push(row); continue; }
-          const closeMap = decodeMetricToMap(raw.close);
+          const enc = seriesFor(raw, pm.metric, ticker);
+          if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
+          const closeMap = decodeMetricToMap(enc);
           const collected: Record<number, number[]> = {};
           for (const w of WINDOWS) collected[w] = [];
           let count = 0;
@@ -6729,14 +6576,15 @@ export async function registerRoutes(server: Server, app: Express) {
             const evIdx = perfFindDateIdx(dates, ed);
             if (evIdx < 0) continue;
             const base = perfCloseAt(closeMap, evIdx);
-            if (base === null || base === 0) continue;
+            if (base === null || (pm.cs.mode === "pct" && base === 0)) continue;
             count++;
             for (const w of WINDOWS) {
               const targetDate = perfSubtractDays(dates[evIdx], -w); // +w days
               const ti = perfFindDateIdx(dates, targetDate);
               const px = w < 0 ? perfCloseAt(closeMap, ti) : perfCloseAtForward(closeMap, ti);
               if (px === null) continue;
-              collected[w].push(((px - base) / base) * 100);
+              const ch = changeBy(base, px, pm.cs);
+              if (ch !== null) collected[w].push(ch);
             }
           }
           row.eventCount = count;
@@ -6765,6 +6613,8 @@ export async function registerRoutes(server: Server, app: Express) {
   app.get("/api/performance/seasonal-patterns", cachedScanRoute("/api/performance/seasonal-patterns", async (req, res) => {
     try {
       const seasonalOpts = parseSeasonalOpts(req.query as Record<string, unknown>, { minDays: 5, maxDays: 30 });
+      // metric / change (§1.1): absent = price, % change.
+      const pm = perfMetricParams(req.query as Record<string, unknown>);
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
@@ -6786,8 +6636,9 @@ export async function registerRoutes(server: Server, app: Express) {
         const row: any = { ticker, name: meta?.name || "", yearsOfData: 0, bullish: [], bearish: [] };
         try {
           const raw = readJSON(path.join(tickerDir, file));
-          if (!raw.close) { rows.push(row); continue; }
-          perfFillSeasonalRow(row, decodeMetricToMap(raw.close), dates, seasonalOpts);
+          const enc = seriesFor(raw, pm.metric, ticker);
+          if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
+          perfFillSeasonalRow(row, decodeMetricToMap(enc), dates, seasonalOpts, pm.cs);
         } catch { /* skip */ }
         rows.push(row);
       }
@@ -6806,6 +6657,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const { courseStudy, summarizeCourseStudy } = await import("@shared/seasonalCourse");
       const opts = parseSeasonalOpts(req.body ?? {}, { minDays: 5, maxDays: 30 });
       const testYears = Math.max(2, Math.min(15, Math.round(Number(req.body?.testYears) || 8)));
+      // metric / change (§1.1): absent = price, % change.
+      const pm = perfMetricParams(req.body as Record<string, unknown>);
       const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
@@ -6817,8 +6670,9 @@ export async function registerRoutes(server: Server, app: Express) {
         await yieldToLoop();
         try {
           const raw = readJSON(path.join(tickerDir, file));
-          if (!raw.close) continue;
-          const { years, asOf, returnFor } = seasonalPricing(decodeMetricToMap(raw.close), dates);
+          const enc = seriesFor(raw, pm.metric, file.replace(".json", ""));
+          if (!enc) continue;
+          const { years, asOf, returnFor } = seasonalPricing(decodeMetricToMap(enc), dates, pm.cs);
           if (years.length < opts.minYears + 2) continue;
           parts.push(courseStudy(years, returnFor, opts, { testYears, asOf, seed: 7 + i }));
         } catch { /* skip */ }

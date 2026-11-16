@@ -67,6 +67,9 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 // ---------------------------------------------------------------------------
 
 const EWMA_LAMBDA = 0.94;
+/** The series the Live and Earnings modes measure moves on (docs/metric-expansion-plan.md
+ *  §1.4). Price for now; M3 turns it into page state behind a metric picker. */
+const SIGMA_SERIES_METRIC: string = "close";
 /** Past-moves analogs are only matched for |σ-move| at or above this (a 0.4σ day is not a move). */
 const ANALOG_MIN_SIGMA = 1;
 
@@ -1089,7 +1092,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       const dailyFactor = effFreq === "monthly" ? 21 : effFreq === "weekly" ? 5 : 1;
       const neededBars = Math.max(lookbackDays + window + 5, distLookback + window + 5, effFreq === "daily" ? 504 : 60);
       const minBars = Math.min(neededBars * dailyFactor, 2520);
-      const batchData = await fetchMetricSeriesBatch("close", minBars);
+      const batchData = await fetchMetricSeriesBatch(SIGMA_SERIES_METRIC, minBars);
       const tickerSet = new Set(tickerList.map((t: any) => t.ticker));
       const rows: LiveRow[] = [];
       for (const item of batchData) {
@@ -1580,7 +1583,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           batch.map(async (t: any) => {
             try {
               const [closeSeries, earningsDates] = await Promise.all([
-                fetchMetricSeries(t.ticker, "close"),
+                fetchMetricSeries(t.ticker, SIGMA_SERIES_METRIC),
                 fetchEarningsDates(t.ticker),
               ]);
               const filteredDates = ((earningsDates as any).earnings || [])
