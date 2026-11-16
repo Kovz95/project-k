@@ -97,6 +97,22 @@ for (let i = 0; i < 2; i++) { await page.click('[data-testid="global-universe-co
 const top = (await cells("global-universe-fund-"))[0];
 console.log(`  newest first: ${top.id}=${top.t}`);
 check(top.t !== "—", "sort desc puts a dated row first");
+// Global "Reported only": default window 14d; count + rows match the API
+eq(await page.$eval('[data-testid="global-universe-reported-window"]', (e) => e.value), "14", "Global window defaults to 14d");
+await page.click('[data-testid="global-universe-reported-only"]');
+for (const n of [14, 7]) {
+  await page.select('[data-testid="global-universe-reported-window"]', String(n));
+  await wait(2000);
+  const label = await page.$eval('[data-testid="global-universe-reported-only"]', (e) => e.parentElement.innerText.replace(/\s+/g, " "));
+  const shown = Number((label.match(/\(([\d,]+)\)/) ?? [])[1]?.replace(/,/g, ""));
+  const rows = await cells("global-universe-fund-");
+  const allIn = rows.every((c) => c.t !== "—");
+  console.log(`  global last ${n}d: label count ${shown}, page rows ${rows.length}`);
+  check(shown > 0 && rows.length === Math.min(200, shown) && allIn, `Global Reported only last ${n}d filters rows`);
+}
+await page.click('[data-testid="global-universe-reported-only"]');
+await wait(1000);
+check((await cells("global-universe-fund-")).length === 200, "unchecking restores the full page");
 check(errors.length === 0, "no page errors", errors.slice(0, 3).join(" | "));
 check(blocked.length === 0, "no blocked store writes", blocked.join(", "));
 await browser.close();

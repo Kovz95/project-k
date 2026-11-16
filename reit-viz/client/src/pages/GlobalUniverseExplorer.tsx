@@ -163,6 +163,10 @@ export default function GlobalUniverseExplorer() {
     dir: "desc",
   });
   const [page, setPage] = useState(0);
+  // "Reported only" (same control as Universe › Workbook, local to this page):
+  // keep names whose latest report falls in the last N days (0 = any report on record).
+  const [reportedOnly, setReportedOnly] = useState(false);
+  const [reportedWithinDays, setReportedWithinDays] = useState(14);
   const cf = useColumnFilters(GU_COLUMNS, { persistKey: "global-universe" });
 
   // ── Workspace save/restore. The page index is left out: it resets to 0 on
@@ -174,7 +178,9 @@ export default function GlobalUniverseExplorer() {
     sort,
     showExcluded,
     colFilters: cf.filters,
-  }), [classFilters, search, pastedTickers, sort, showExcluded, cf.filters]);
+    reportedOnly,
+    reportedWithinDays,
+  }), [classFilters, search, pastedTickers, sort, showExcluded, cf.filters, reportedOnly, reportedWithinDays]);
   const restoreGlobalUniverse = useCallback((state: any) => {
     if (!state) return;
     if (state.classFilters !== undefined) setClassFilters(deserializeClassFilters(state.classFilters));
@@ -185,6 +191,8 @@ export default function GlobalUniverseExplorer() {
     }
     if (typeof state.showExcluded === "boolean") setShowExcluded(state.showExcluded);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+    setReportedOnly(state.reportedOnly === true);
+    setReportedWithinDays(typeof state.reportedWithinDays === "number" && state.reportedWithinDays >= 0 ? state.reportedWithinDays : 14);
   }, [cf.setAll]);
   useWorkspaceTab("global-universe", serializeGlobalUniverse, restoreGlobalUniverse);
 
@@ -226,10 +234,24 @@ export default function GlobalUniverseExplorer() {
   );
 
   // Page-level filters first; column filters on top (baseRows feed the popovers' value lists).
-  const baseRows = useMemo(() => {
+  const preReportedRows = useMemo(() => {
     if (loading || error) return [] as GlobalRecord[];
     return applyClassFilters(recordsWithEarnings, classFilters, search, pastedTickerSet) as GlobalRecord[];
   }, [recordsWithEarnings, loading, error, classFilters, search, pastedTickerSet]);
+  const reportedCutoff = useMemo(() => {
+    if (!reportedWithinDays) return "";
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - reportedWithinDays);
+    return d.toISOString().slice(0, 10);
+  }, [reportedWithinDays]);
+  const passesReported = useCallback((r: any) => !!r.reportedDate && r.reportedDate >= reportedCutoff, [reportedCutoff]);
+  const reportedCount = useMemo(() => (lastRep ? preReportedRows.filter(passesReported).length : null), [lastRep, preReportedRows, passesReported]);
+  // (Until the report dates load the filter waits rather than showing a wrong subset.)
+  const baseRows = useMemo(
+    () => (reportedOnly && lastRep ? preReportedRows.filter(passesReported) : preReportedRows),
+    [reportedOnly, lastRep, preReportedRows, passesReported],
+  );
   const filteredRows = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
 
   const sortedRows = useMemo(() => {
@@ -252,7 +274,7 @@ export default function GlobalUniverseExplorer() {
 
   useEffect(() => {
     setPage(0);
-  }, [classFilters, search, pastedTickers, sort.key, sort.dir, cf.filters]);
+  }, [classFilters, search, pastedTickers, sort.key, sort.dir, cf.filters, reportedOnly, reportedWithinDays]);
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
   const pageRows = useMemo(
@@ -358,6 +380,7 @@ export default function GlobalUniverseExplorer() {
     setClassFilters(emptyClassFilters());
     setSearch("");
     setPastedTickers("");
+    setReportedOnly(false);
     cf.clearAll();
   };
 
@@ -512,6 +535,24 @@ export default function GlobalUniverseExplorer() {
                   data-testid="global-universe-manual"
                 />
               </div>
+              <label
+                className={`inline-flex items-center gap-1 h-6 px-1.5 rounded border text-[10px] font-mono cursor-pointer select-none ${reportedOnly ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+                title={`Keep only names that reported earnings ${reportedWithinDays ? `in the last ${reportedWithinDays} days` : "at any point on record"} (FMP report dates, or an uploaded fundamentals print)`}
+              >
+                <input type="checkbox" className="h-3 w-3 accent-primary" checked={reportedOnly} onChange={(e) => setReportedOnly(e.target.checked)} data-testid="global-universe-reported-only" />
+                Reported only
+                <select
+                  className="h-4 bg-transparent text-[10px] font-mono border-0 p-0 cursor-pointer focus:outline-none"
+                  value={reportedWithinDays}
+                  onChange={(e) => setReportedWithinDays(Number(e.target.value))}
+                  onClick={(e) => e.stopPropagation()}
+                  data-testid="global-universe-reported-window"
+                  title="Report window"
+                >
+                  {[7, 14, 30, 90, 0].map((d) => <option key={d} value={d}>{d ? `last ${d}d` : "any"}</option>)}
+                </select>
+                ({reportedCount == null ? "…" : reportedCount.toLocaleString()})
+              </label>
               <div className="flex flex-col gap-1 ml-auto max-w-[280px]">
                 {groupPicked && (
                   <Hinted id="shared-scope-run-on-group">
