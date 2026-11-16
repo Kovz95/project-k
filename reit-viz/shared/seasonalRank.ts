@@ -18,6 +18,24 @@ import { isoAddDays, scanSeasonalWindows, type SeasonalScanOpts } from "./season
 
 export interface SRBar { date: string; close: number }
 
+/** How a span's "return" is measured (docs/metric-expansion-plan.md §3.3): pct = the
+ *  price rule ((b / a − 1) × 100, closes > 0); level = (b − a) × scale (bp of a yield,
+ *  a spread's own units). Omitted = pct, so every price caller is unchanged. */
+export interface SRChange { mode: "pct" | "level"; scale: number }
+const isLevel = (c?: SRChange | null): c is SRChange => !!c && c.mode === "level";
+/** A {time, value} series → SRBar[] (client seasonalBars): price keeps only closes > 0
+ *  (unchanged); a metric keeps every finite value (spreads can be ≤ 0); sorted by date. */
+export function toSeasonalBars(pts: ReadonlyArray<{ time: string; value: number }>, metric = "close"): SRBar[] {
+  const isPrice = metric === "close";
+  return pts.filter((q) => Number.isFinite(q.value) && (!isPrice || q.value > 0)).map((q) => ({ date: q.time.slice(0, 10), close: q.value })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/** One span's change from a to b under `c` (null when not priceable). */
+export function srChange(a: number, b: number, c?: SRChange | null): number | null {
+  if (isLevel(c)) return Number.isFinite(a) && Number.isFinite(b) ? (b - a) * c.scale : null;
+  return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
+}
+
 export const SR_HORIZONS = [
   { key: "2W", days: 14, bars: 10 },
   { key: "1M", days: 30, bars: 21 },
@@ -101,8 +119,10 @@ export function yearAxis(barsList: SRBar[][]): { firstYear: number; lastYear: nu
   return Number.isFinite(a) ? { firstYear: a, lastYear: b } : { firstYear: 2000, lastYear: 1999 };
 }
 
-/** Every span's return for one name (bars sorted by date, closes > 0). */
-export function buildReturnTable(bars: SRBar[], horizonDays: number, axis?: { firstYear: number; lastYear: number }): ReturnTable {
+/** Every span's return for one name (bars sorted by date, closes > 0). `change`
+ *  (default pct) measures a metric's span in level mode: (b − a) × scale. */
+export function buildReturnTable(bars: SRBar[], horizonDays: number, axis?: { firstYear: number; lastYear: number }, change?: SRChange | null): ReturnTable {
+  const lvl = isLevel(change);
   const ax = axis ?? yearAxis([bars]);
   const Y = Math.max(0, ax.lastYear - ax.firstYear + 1);
   const R = new Float64Array(366 * Y).fill(NaN);
@@ -119,7 +139,8 @@ export function buildReturnTable(bars: SRBar[], horizonDays: number, axis?: { fi
       const ei = firstAtOrAfter(dates, isoAddDays(s, horizonDays));
       if (ei >= n || ei <= si) continue;
       const a = bars[si].close, b = bars[ei].close;
-      if (a > 0 && b > 0) R[d * Y + yi] = (b / a - 1) * 100;
+      if (lvl) { if (Number.isFinite(a) && Number.isFinite(b)) R[d * Y + yi] = (b - a) * change.scale; }
+      else if (a > 0 && b > 0) R[d * Y + yi] = (b / a - 1) * 100;
     }
   }
   return { firstYear: ax.firstYear, Y, R, horizonDays };
@@ -242,19 +263,28 @@ export function calendarPlacebo(table: ReturnTable, seed: number): ReturnTable {
   return { ...table, R };
 }
 
-/** A random-walk price path on `dates` with a given daily volatility (log-normal). */
-export function randomWalkBars(dates: string[], dailyVol: number, seed: number): SRBar[] {
-  const r = prng(seed); let px = 100;
+/** A random-walk price path on `dates` with a given daily volatility (log-normal).
+ *  Level mode (`change.mode === "level"`): an additive walk from 0 whose daily step σ
+ *  is `dailyVol` in the series' own units — the null for a level-change metric. */
+export function randomWalkBars(dates: string[], dailyVol: number, seed: number, change?: SRChange | null): SRBar[] {
+  const r = prng(seed); let px = isLevel(change) ? 0 : 100;
+  const lvl = isLevel(change);
   return dates.map((date, i) => {
-    if (i) { const u = Math.max(r(), 1e-12), v = r(); px *= Math.exp(dailyVol * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v)); }
+    if (i) {
+      const u = Math.max(r(), 1e-12), v = r();
+      // Price: the original expression (left-to-right products), so the null is bit-identical.
+      if (lvl) px += dailyVol * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+      else px *= Math.exp(dailyVol * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v));
+    }
     return { date, close: px };
   });
 }
-/** Daily log-return σ of a bar series. */
-export function dailyVol(bars: SRBar[]): number {
+/** Daily log-return σ of a bar series; level mode: σ of the daily differences (own units). */
+export function dailyVol(bars: SRBar[], change?: SRChange | null): number {
+  const lvl = isLevel(change);
   let s = 0, s2 = 0, c = 0;
-  for (let i = 1; i < bars.length; i++) { const v = Math.log(bars[i].close / bars[i - 1].close); if (!Number.isFinite(v)) continue; s += v; s2 += v * v; c++; }
-  if (c < 2) return 0.015;
+  for (let i = 1; i < bars.length; i++) { const v = lvl ? bars[i].close - bars[i - 1].close : Math.log(bars[i].close / bars[i - 1].close); if (!Number.isFinite(v)) continue; s += v; s2 += v * v; c++; }
+  if (c < 2) return lvl ? 0 : 0.015;
   const m = s / c; return Math.sqrt(Math.max(0, s2 / c - m * m));
 }
 
@@ -263,7 +293,7 @@ export function dailyVol(bars: SRBar[]): number {
  *  window still ahead. `outOfSample`: the scan sees only spans finished before
  *  `iso` (what a trader had); otherwise it sees every year (look-ahead — the
  *  number the Seasonal Patterns tables imply). */
-export function minedScoreAt(bars: SRBar[], iso: string, scan: SeasonalScanOpts, outOfSample: boolean): number | null {
+export function minedScoreAt(bars: SRBar[], iso: string, scan: SeasonalScanOpts, outOfSample: boolean, change?: SRChange | null): number | null {
   const dates = bars.map((b) => b.date);
   const lastAllowed = outOfSample ? iso : dates[dates.length - 1];
   const years = [...new Set(dates.filter((d) => d < lastAllowed).map((d) => +d.slice(0, 4)))].sort((a, b) => a - b);
@@ -273,6 +303,7 @@ export function minedScoreAt(bars: SRBar[], iso: string, scan: SeasonalScanOpts,
     const si = firstAtOrAfter(dates, s), ei = firstAtOrAfter(dates, e);
     if (si >= dates.length || ei >= dates.length || ei <= si || dates[si] > isoAddDays(s, 7)) return null;
     const a = bars[si].close, b = bars[ei].close;
+    if (isLevel(change)) return srChange(a, b, change);
     return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
   };
   const { bullish, bearish } = scanSeasonalWindows(years, returnFor, scan);
@@ -305,13 +336,14 @@ export const isSeasonalMetric = (metric: string): boolean => parseSeasonalMetric
 
 /** The Seasonal Patterns client pricing for a bar series (years, last date,
  *  returnFor) — for the in-window path chart of a ranked span. */
-export function barsReturnFor(bars: SRBar[]): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
+export function barsReturnFor(bars: SRBar[], change?: SRChange | null): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
   const dates = bars.map((b) => b.date);
   const years = [...new Set(dates.map((d) => +d.slice(0, 4)))].sort((a, b) => a - b);
   const returnFor = (s: string, e: string): number | null => {
     const si = firstAtOrAfter(dates, s), ei = firstAtOrAfter(dates, e);
     if (si >= dates.length || ei >= dates.length || ei <= si || dates[si] > isoAddDays(s, 7)) return null;
     const a = bars[si].close, b = bars[ei].close;
+    if (isLevel(change)) return srChange(a, b, change);
     return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
   };
   return { years, asOf: dates[dates.length - 1] ?? "", returnFor };

@@ -2,18 +2,19 @@
 // out of sample, when a seasonal window starts badly, does it still finish the pattern's
 // way more often than a random window that starts equally badly? Stocks run on the
 // server, pairs / baskets in a worker (same engine: shared/seasonalCourse).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SeasonalScanOpts } from "@shared/seasonalScan";
 import type { CourseCell, CourseStat } from "@shared/seasonalCourse";
 import { Hinted } from "@/components/Hinted";
 import type { Hint } from "@/lib/hints/types";
+import { PRICE_VIEW, fmtChange, type MetricView } from "@/lib/metricView";
 
 type Result = { cells: CourseCell[]; names: number; windows: number; testYears: number[]; ms?: number };
 
 const pct = (v: number | null | undefined, d = 0) => (v == null || !Number.isFinite(v) ? "—" : `${v.toFixed(d)}%`);
-const sgnPct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+const sgnPctPrice = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 
 function runPairs(bars: Record<string, { date: string; close: number }[]>, opts: SeasonalScanOpts, testYears: number, onProgress: (d: number, t: number) => void): Promise<Result> {
   return new Promise((resolve, reject) => {
@@ -38,18 +39,24 @@ export function verdictFor(cell: CourseCell | undefined): { text: string; tone: 
   return { text: `finished the pattern's way ${pct(cell.against.finished)} vs ${pct(cell.placeboAgainst.finished)} for random windows — no better than chance; don't count on a recovery`, tone: "text-amber-400" };
 }
 
-export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts }: {
+export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts, mv = PRICE_VIEW }: {
   subject: "stocks" | "pairs";
   tickers: string[];
   pairBars?: Record<string, { date: string; close: number }[]>;
   scanOpts?: SeasonalScanOpts;
+  /** The page's metric + change mode (docs/metric-expansion-plan.md M1): stocks run the study
+   *  on it server-side; the "rest of window" column reads in its unit. Pairs stay on price. */
+  mv?: MetricView;
 }) {
+  const sgnPct = (v: number | null | undefined, d = 2) => (mv.isPrice ? sgnPctPrice(v, d) : fmtChange(v, mv.unit, d));
   const [open, setOpen] = useState(false);
   const [years, setYears] = useState(8);
   const [busy, setBusy] = useState(false);
   const [prog, setProg] = useState<[number, number] | null>(null);
   const [err, setErr] = useState("");
   const [res, setRes] = useState<(Result & { subject: string }) | null>(null);
+  // A result belongs to the metric it ran on: clear it when the page switches metric / mode.
+  useEffect(() => { setRes(null); }, [mv.metric, mv.mode]);
   const run = async () => {
     if (!scanOpts) return;
     setBusy(true); setErr(""); setProg(null);
@@ -59,7 +66,7 @@ export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts }: {
         if (!pairBars || !Object.keys(pairBars).length) throw new Error("No pair set yet — add pairs with the toolbar's Pairs button");
         r = await runPairs(pairBars, scanOpts, years, (d, t) => setProg([d, t]));
       } else {
-        const resp = await fetch("/api/performance/seasonal-course-study", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...scanOpts, tickers, testYears: years }) });
+        const resp = await fetch("/api/performance/seasonal-course-study", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...scanOpts, tickers, testYears: years, ...mv.params }) });
         const t = await resp.text();
         if (t.trimStart().startsWith("<")) throw new Error("The server doesn't have the study route yet");
         const j = JSON.parse(t);
@@ -137,7 +144,7 @@ export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts }: {
                     {hth("againstN", "Windows (against)", "pr-2 text-right", { does: "Picked windows that stood AGAINST the pattern at the check-in point, across the test years." })}
                     {hth("againstFin", "% finished right way", "pr-2 text-right", { does: "Of those windows against the pattern at check-in, the share that still finished the pattern's way.", read: "Compare with the random windows next to it: that is chance level." })}
                     {hth("againstPl", "Random windows %", "pr-2 text-right", { does: "The same share for random (placebo) windows of the same length and side that were equally against at check-in.", read: "Chance level for the column to its left." })}
-                    {hth("againstRest", "Rest of window vs random (avg %)", "pr-3 text-right", { does: "Average return over the rest of the window, in the pattern's direction (+ = went the pattern's way), then the same for the random windows.", read: "Hover a cell for its t-stat." })}
+                    {hth("againstRest", `Rest of window vs random (avg ${mv.unit === "%" ? "%" : mv.unit || "chg"})`, "pr-3 text-right", { does: mv.isPrice ? "Average return over the rest of the window, in the pattern's direction (+ = went the pattern's way), then the same for the random windows." : `Average change in ${mv.metric} over the rest of the window, in the pattern's direction (+ = went the pattern's way), then the same for the random windows.`, read: "Hover a cell for its t-stat." })}
                     {hth("onTrackN", "Windows (on track)", "pr-2 text-right", { does: "Picked windows that were ON TRACK (on the pattern's side) at the check-in point." })}
                     {hth("onTrackFin", "% finished (on track)", "pr-2 text-right", { does: "Of the windows on track at check-in, the share that finished the pattern's way." })}
                     {hth("onTrackPl", "Random % (on track)", "pr-2 text-right", { does: "The same share for random (placebo) windows that were equally on track at check-in: chance level." })}

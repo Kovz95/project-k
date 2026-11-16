@@ -5,7 +5,7 @@
 // lib/excessBars), so every score is already relative: a market-wide month is never a call.
 import { barsPricing } from "@shared/seasonalCourse";
 import { groupScoreCalls, type GSMeta, type GSStatus } from "./groupScoreCalls";
-import { buildReturnTable, forecastAt, calendarPlacebo, yearAxis, doyIndex } from "@shared/seasonalRank";
+import { buildReturnTable, forecastAt, calendarPlacebo, yearAxis, doyIndex, srChange, type SRChange } from "@shared/seasonalRank";
 import { isoAddDays } from "@shared/seasonalScan";
 import { widenRangeBear, widenRangeBull, fitBullWiden, type GroupRange } from "./seasonalGroupRange";
 import { fitBearWiden } from "./bullBearMultiple";
@@ -28,12 +28,14 @@ class RangeAcc {
   raw: RangeStat = { n: 0, below: 0, inside: 0, above: 0 };
   wid: RangeStat = { n: 0, below: 0, inside: 0, above: 0 };
   bp: [number, number][] = []; up: [number, number][] = [];
-  constructor(public kBear: number, public kBull: number) {}
+  /** `level`: outcomes are a metric's level changes — linear widening, no fitted k (the fit is log-space). */
+  constructor(public kBear: number, public kBull: number, public level = false) {}
   private t(st: RangeStat, v: number, lo: number, hi: number) { st.n++; if (v < lo) st.below++; else if (v > hi) st.above++; else st.inside++; }
   add(real: number | null, rg: GroupRange | null) {
     if (real === null || !Number.isFinite(real) || !rg) return;
     this.t(this.raw, real, rg.bear, rg.bull);
-    this.t(this.wid, real, widenRangeBear(rg.bear, this.kBear), widenRangeBull(rg.bull, this.kBull));
+    this.t(this.wid, real, widenRangeBear(rg.bear, this.kBear, this.level), widenRangeBull(rg.bull, this.kBull, this.level));
+    if (this.level) return;
     this.bp.push([1 + real / 100, 1 + rg.bear / 100]); this.up.push([1 + real / 100, 1 + rg.bull / 100]);
   }
   result(): RangeCalib { return { raw: this.raw, widened: this.wid, kBear: this.kBear, kBull: this.kBull, fittedBear: fitBearWiden(this.bp, 0.2), fittedBull: fitBullWiden(this.up, 0.2) }; }
@@ -197,18 +199,20 @@ export interface SRScoreOpts { horizonDays: number; minYears: number; lookback: 
 
 /** Every name's point-in-time seasonal score (shrunk t of its EXCESS return over the next
  *  horizon, prior years only — shared/seasonalRank forecastAt) as of `iso`. */
-export function seasonalRankScores(barsBy: Record<string, Bars>, iso: string, o: SRScoreOpts): Map<string, number> {
+export function seasonalRankScores(barsBy: Record<string, Bars>, iso: string, o: SRScoreOpts & { change?: SRChange }): Map<string, number> {
   const list = Object.entries(barsBy);
   const axis = yearAxis(list.map(([, b]) => b));
   const out = new Map<string, number>();
   for (const [t, b] of list) {
-    const st = forecastAt(buildReturnTable(b, o.horizonDays, axis), iso, o);
+    const st = forecastAt(buildReturnTable(b, o.horizonDays, axis, o.change), iso, o);
     if (st.score != null && Number.isFinite(st.score)) out.set(t, st.score);
   }
   return out;
 }
 
-export interface SRValidateInput extends SRScoreOpts { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number; kBear?: number; kBull?: number }
+export interface SRValidateInput extends SRScoreOpts { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number; kBear?: number; kBull?: number;
+  /** Level-change metric (docs/metric-expansion-plan.md §3.5): scores, placebo and outcomes all use it. Omitted = % (price). */
+  change?: SRChange }
 
 /**
  * Seasonal Rank: on the 1st and 15th of every month, score every name from prior years only,
@@ -220,7 +224,7 @@ export interface SRValidateInput extends SRScoreOpts { bars: Record<string, Bars
 export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
   const names = p.scope.filter((t) => p.bars[t]?.length);
   const axis = yearAxis(names.map((t) => p.bars[t]));
-  const tables = new Map(names.map((t) => [t, buildReturnTable(p.bars[t], p.horizonDays, axis)]));
+  const tables = new Map(names.map((t) => [t, buildReturnTable(p.bars[t], p.horizonDays, axis, p.change)]));
   const placebo = new Map(names.map((t, i) => [t, calendarPlacebo(tables.get(t)!, 97 + i)]));
   const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
   let seed = 777; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
@@ -254,7 +258,7 @@ export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number
   const push = (mp: Map<string, number[]>, k: string, v: number) => { const a = mp.get(k) ?? []; a.push(v); mp.set(k, a); };
   const examples: PGValidateResult["examples"] = [];
   let done = 0;
-  const racc = new RangeAcc(p.kBear ?? 1, p.kBull ?? 1);
+  const racc = new RangeAcc(p.kBear ?? 1, p.kBull ?? 1, p.change?.mode === "level");
   const rgroups = rangeGroups(names, p.metas, p.levels);
   const priorAt = (members: string[], iso: string) => {
     const vals: number[] = [];
@@ -657,12 +661,12 @@ export function monthlyGroupRange(bars: Record<string, Bars>, members: string[],
   return rangeFromValues(vals);
 }
 /** Seasonal Rank: the group's excess over the next horizon from today's MM-DD in every prior year. */
-export function seasonalRankGroupRange(bars: Record<string, Bars>, members: string[], iso: string, horizonDays: number): GroupRange | null {
+export function seasonalRankGroupRange(bars: Record<string, Bars>, members: string[], iso: string, horizonDays: number, change?: SRChange): GroupRange | null {
   const y0 = +iso.slice(0, 4);
   const vals: number[] = [];
   for (let y = y0 - 1; y >= y0 - 25; y--) {
     const s = `${y}${iso.slice(4)}`.replace(/-02-29$/, "-02-28"), e = isoAddDays(s, horizonDays);
-    const v = meanOf(members.map((t) => { const b = bars[t]; if (!b) return null; const i = idxOnOrAfter(b, s), j = idxOnOrAfter(b, e); return i < 0 || j < 0 ? null : chg(b, i, j); }), Math.max(2, Math.ceil(members.length / 2)));
+    const v = meanOf(members.map((t) => { const b = bars[t]; if (!b) return null; const i = idxOnOrAfter(b, s), j = idxOnOrAfter(b, e); return i < 0 || j < 0 ? null : change?.mode === "level" ? (j > i ? srChange(b[i].close, b[j].close, change) : null) : chg(b, i, j); }), Math.max(2, Math.ceil(members.length / 2)));
     if (v !== null) vals.push(v);
   }
   return rangeFromValues(vals);

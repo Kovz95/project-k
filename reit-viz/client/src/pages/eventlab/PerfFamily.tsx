@@ -93,6 +93,13 @@ import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupBlankNote, GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { loadPerfGroupRows, type PerfGroupView } from "@/lib/perfGroupRows";
 import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
+// Metric runs (docs/metric-expansion-plan.md M1): Seasonal Patterns / Upcoming / path /
+// Seasonal Rank / their group calls run on any metric; the other views stay on price (M2).
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { metricView, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, type MetricView } from "@/lib/metricView";
+import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
+import { densityGate, type GateResult } from "@shared/metricDensity";
+import { excessVsOthersLevelBars } from "@/lib/excessBars";
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
 /** Windows the server keeps per side for the page's filters to pick from. */
 const SEASONAL_POOL = 30;
@@ -158,9 +165,11 @@ function medianOf(arr: number[]): number | null {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-function barReturn(bars: BasketBar[], fromIdx: number, toIdx: number): number | null {
+function barReturn(bars: BasketBar[], fromIdx: number, toIdx: number, mv: MetricView = PRICE_VIEW): number | null {
   if (fromIdx < 0 || toIdx <= fromIdx || toIdx >= bars.length) return null;
   const a = bars[fromIdx].close, b = bars[toIdx].close;
+  // Level change of a metric (vs-scope excess bars on a level metric): (b − a) × scale.
+  if (mv.mode === "level") return Number.isFinite(a) && Number.isFinite(b) ? (b - a) * mv.spec.scale : null;
   return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
 }
 
@@ -276,10 +285,10 @@ function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3): any 
 
 /** Seasonal-pattern row for a basket / pair composite — the same scan as the
  *  server (shared/seasonalScan); dates resolve to the first bar on or after. */
-function basketSeasonalRow(basket: Basket, bars: BasketBar[], opts: SeasonalScanOpts): SeasonalPatternRow {
+function basketSeasonalRow(basket: Basket, bars: BasketBar[], opts: SeasonalScanOpts, mv: MetricView = PRICE_VIEW): SeasonalPatternRow {
   const row: any = { ticker: basket.name, name: `Basket · ${basket.tickers.length} members`, isBasket: true, yearsOfData: 0, bullish: [], bearish: [] };
   if (bars.length < 30) return row;
-  const { years, asOf, returnFor } = barsSeasonalPricing(bars);
+  const { years, asOf, returnFor } = barsSeasonalPricing(bars, mv);
   row.yearsOfData = years.length;
   if (years.length < opts.minYears) return row;
   const { bullish, bearish } = scanSeasonalWindows(years, returnFor, opts, asOf);
@@ -290,7 +299,7 @@ function basketSeasonalRow(basket: Basket, bars: BasketBar[], opts: SeasonalScan
 
 /** Years, last bar date and window-return function for composite bars — the
  *  scan and the in-window path chart both price with this. */
-function barsSeasonalPricing(bars: BasketBar[]) {
+function barsSeasonalPricing(bars: BasketBar[], mv: MetricView = PRICE_VIEW) {
   const years = [...new Set(bars.map((b) => parseInt(b.date.slice(0, 4))))].sort();
   const returnFor = (sDate: string, eDate: string): number | null => {
     const si = firstBarAtOrAfter(bars, sDate);
@@ -301,7 +310,7 @@ function barsSeasonalPricing(bars: BasketBar[]) {
     // Guard: the located start must still be near the target (a composite
     // whose history starts mid-range would otherwise fabricate returns).
     if (bars[si].date > isoSubtractDays(sDate, -7)) return null;
-    return barReturn(bars, si, ei);
+    return barReturn(bars, si, ei, mv);
   };
   return { years, asOf: bars[bars.length - 1].date, returnFor };
 }
@@ -312,6 +321,8 @@ async function loadSeasonalPaths(
   row: { ticker: string; isBasket?: boolean; isPair?: boolean },
   w: SeasonalWindow,
   barsByName: Record<string, BasketBar[]> | undefined,
+  /** The page's metric + change mode (price = the old request, no extra params). */
+  mv: MetricView = PRICE_VIEW,
 ): Promise<SeasonalPaths> {
   const days = w.calendarDays ?? 30;
   if (row.isBasket || row.isPair) {
@@ -320,7 +331,7 @@ async function loadSeasonalPaths(
     const { years, asOf, returnFor } = barsSeasonalPricing(bars);
     return seasonalWindowPaths(years, returnFor, w.startMMDD, days, asOf);
   }
-  const res = await fetch(`/api/performance/seasonal-path?${new URLSearchParams({ ticker: row.ticker, start: w.startMMDD, days: String(days) })}`);
+  const res = await fetch(`/api/performance/seasonal-path?${new URLSearchParams({ ticker: row.ticker, start: w.startMMDD, days: String(days), ...mv.params })}`);
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `seasonal-path ${res.status}`);
   return res.json();
 }
@@ -334,8 +345,10 @@ const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret
 
 /** `data` = the visible rows (filters / rank / Show N applied); `scan` + `view`
  *  go into an alert's spec so the nightly run sees the same windows. */
-function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, showPaths = false }: {
+function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, showPaths = false, mv = PRICE_VIEW }: {
   data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView;
+  /** The page's metric + change mode (docs/metric-expansion-plan.md M1): units, words, colours. */
+  mv?: MetricView;
   /** Path sparkline column (each window's average path). */
   showPaths?: boolean;
   /** Basket name → id, so basket rows can open as `BASKET:<id>` on Charts. */
@@ -361,22 +374,25 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
     return d;
   }, []);
 
+  // Header / filter text follows the metric (unit + direction words); price = the old text.
+  const swc = useMemo(() => swCtxOf(mv), [mv]);
+  const upGreenDir = (dir: string) => (dir === "bullish") === mv.upGreen;
   const upcomingCols = useMemo<FilterColumn<any>[]>(() => [
     { key: "status", type: "cat", label: "Status", get: (r) => (r.isActive ? "Live" : r.daysUntilEnd < 0 ? "Ended" : "Soon") },
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
     { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "dir", type: "cat", label: swFilterLabel("dir"), get: (r) => (r.direction === "bullish" ? "Bullish" : "Bearish") },
-    { key: "window", type: "text", label: swFilterLabel("window"), get: (r) => `${r.window.startLabel} → ${r.window.endLabel}` },
-    { key: "starts", type: "num", label: swFilterLabel("starts"), get: (r) => r.daysUntilStart },
-    { key: "now", type: "num", label: swFilterLabel("now"), get: (r) => nowReturn(r) },
-    { key: "course", type: "num", label: swFilterLabel("course"), get: (r) => courseShare(r.window.course) },
-    { key: "rest", type: "num", label: swFilterLabel("rest"), get: (r) => r.window.course?.restMean ?? null },
-    { key: "avg", type: "num", label: swFilterLabel("avg"), get: (r) => r.window.avgReturn },
-    { key: "median", type: "num", label: swFilterLabel("med"), get: (r) => r.window.medianReturn },
-    { key: "win", type: "num", label: swFilterLabel("win"), get: (r) => r.window.winRate },
-    { key: "n", type: "num", label: swFilterLabel("n"), get: (r) => r.window.years },
-    { key: "t", type: "num", label: swFilterLabel("t"), get: (r) => r.window.tStat },
-  ], []);
+    { key: "dir", type: "cat", label: swFilterLabel("dir", swc), get: (r) => (r.direction === "bullish" ? mv.words.up : mv.words.down) },
+    { key: "window", type: "text", label: swFilterLabel("window", swc), get: (r) => `${r.window.startLabel} → ${r.window.endLabel}` },
+    { key: "starts", type: "num", label: swFilterLabel("starts", swc), get: (r) => r.daysUntilStart },
+    { key: "now", type: "num", label: swFilterLabel("now", swc), get: (r) => nowReturn(r) },
+    { key: "course", type: "num", label: swFilterLabel("course", swc), get: (r) => courseShare(r.window.course) },
+    { key: "rest", type: "num", label: swFilterLabel("rest", swc), get: (r) => r.window.course?.restMean ?? null },
+    { key: "avg", type: "num", label: swFilterLabel("avg", swc), get: (r) => r.window.avgReturn },
+    { key: "median", type: "num", label: swFilterLabel("med", swc), get: (r) => r.window.medianReturn },
+    { key: "win", type: "num", label: swFilterLabel("win", swc), get: (r) => r.window.winRate },
+    { key: "n", type: "num", label: swFilterLabel("n", swc), get: (r) => r.window.years },
+    { key: "t", type: "num", label: swFilterLabel("t", swc), get: (r) => r.window.tStat },
+  ], [swc, mv.words.up, mv.words.down]);
   const cfUp = useColumnFilters(upcomingCols, { persistKey: "perf-upcoming" });
 
   // Workspace save/restore for this panel's own controls (mounted only in the
@@ -445,7 +461,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
     });
   }, [baseWindows, cfUp.apply, sortKey, sortAsc]);
   const upSparkItems = useMemo(() => (showPaths ? windows.slice(0, 400).map((r: any) => ({ key: `${r.ticker}|${r.window.startMMDD}|${r.window.calendarDays}`, row: r, startMMDD: r.window.startMMDD, days: r.window.calendarDays ?? 30 })) : []), [showPaths, windows]);
-  const upSparks = useSeasonalSparksLive(upSparkItems, barsByName, showPaths);
+  const upSparks = useSeasonalSparksLive(upSparkItems, barsByName, showPaths, mv.metric);
 
   const activeCount = windows.filter((w) => w.isActive).length;
   const upcomingCount = windows.filter((w) => !w.isActive && w.daysUntilStart > 0).length;
@@ -467,7 +483,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
       data-testid={`upcoming-sort-${k}`}
     >
       <span className="inline-flex items-center gap-1">
-        {concept ? <Hinted id={`upcoming-col-${k}`} hint={swHint(concept)} span><span className="whitespace-normal">{label}</span></Hinted> : label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+        {concept ? <Hinted id={`upcoming-col-${k}`} hint={swHint(concept, swc)} span><span className="whitespace-normal">{label}</span></Hinted> : label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
         <ColumnFilterButton cf={cfUp} columnKey={k} rows={baseWindows} />
       </span>
     </th>
@@ -493,15 +509,17 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
           <AlertMeButton
             screenId="seasonal-upcoming"
             route="/performance"
-            defaultName={`Seasonality · ${dirFilter === "all" ? "windows" : `${dirFilter} windows`} · next ${lookaheadDays}d`}
+            defaultName={`Seasonality${mv.isPrice ? "" : ` (${mv.metric})`} · ${dirFilter === "all" ? "windows" : `${(dirFilter === "bullish" ? mv.words.up : mv.words.down).toLowerCase()} windows`} · next ${lookaheadDays}d`}
             getSpec={() => {
               const tickers = [...new Set(data.map((r) => r.ticker))];
               if (tickers.length === 0) return { error: "No seasonal pattern rows in scope." };
               return {
                 // The page's scan + window filters / rank / Show N, so the
                 // nightly run reports the same windows this table lists.
-                spec: { tickers, minYears: scan.minYears, minDays, maxDays, steps: scan.steps, grid: scan.grid, top: scan.top, distinct: scan.distinct, view, lookaheadDays, dirFilter },
-                summary: `Every night: check ${tickers.length} names and report ${dirFilter === "all" ? "" : `${dirFilter} `}seasonal windows that go live or start within ${lookaheadDays} days.`,
+                // Metric runs add metric / change / unit / words (absent = price, so older alerts are unchanged).
+                spec: { tickers, minYears: scan.minYears, minDays, maxDays, steps: scan.steps, grid: scan.grid, top: scan.top, distinct: scan.distinct, view, lookaheadDays, dirFilter,
+                  ...(mv.isPrice ? {} : { metric: mv.metric, change: mv.mode, unit: mv.unit, words: { up: mv.words.up, down: mv.words.down } }) },
+                summary: `Every night: check ${tickers.length} names and report ${dirFilter === "all" ? "" : `${(dirFilter === "bullish" ? mv.words.up : mv.words.down).toLowerCase()} `}seasonal windows${mv.isPrice ? "" : ` in ${mv.label}`} that go live or start within ${lookaheadDays} days.`,
               };
             }}
             presetKey={SEASONAL_ALERT_KEY}
@@ -535,16 +553,16 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                   key={d}
                   className={`px-2 py-0.5 text-[10px] font-medium rounded transition-colors ${
                     dirFilter === d
-                      ? d === "bullish"
+                      ? d === "all"
+                        ? "bg-background text-foreground shadow-sm"
+                        : upGreenDir(d)
                         ? "bg-emerald-600/30 text-emerald-400 shadow-sm"
-                        : d === "bearish"
-                        ? "bg-red-600/30 text-red-400 shadow-sm"
-                        : "bg-background text-foreground shadow-sm"
+                        : "bg-red-600/30 text-red-400 shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                   onClick={() => setDirFilter(d)}
                 >
-                  {d === "all" ? "All" : d === "bullish" ? "Bullish" : "Bearish"}
+                  {d === "all" ? "All" : d === "bullish" ? mv.words.up : mv.words.down}
                 </button>
               ))}
             </div>
@@ -592,18 +610,18 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                     {sortableTh("status", "Status", "text-left w-12")}
                     {sortableTh("ticker", "Ticker", "text-left w-16")}
                     {sortableTh("name", "Name", "text-left")}
-                    {sortableTh("dir", swHeader("dir"), "text-left w-10", "dir")}
-                    {sortableTh("window", swHeader("window"), "text-left", "window")}
-                    {showPaths && <th className="px-1 py-1.5 text-[10px] font-medium text-muted-foreground text-left" data-testid="upcoming-path-col"><Hinted id="upcoming-col-path" span hint={{ does: "Average path through the window across finished years.", read: "Ends on the Avg window % value. Click a row for every year's path." }}><span>Path</span></Hinted></th>}
-                    {sortableTh("starts", swHeader("starts"), "text-right w-20", "starts")}
-                    {sortableTh("now", swHeader("now"), "text-right w-16", "now")}
-                    {sortableTh("course", swHeader("course"), "text-right w-16", "course")}
-                    {sortableTh("rest", swHeader("rest"), "text-right w-14", "rest")}
-                    {sortableTh("avg", swHeader("avg"), "text-right w-14", "avg")}
-                    {sortableTh("median", swHeader("med"), "text-right w-14", "med")}
-                    {sortableTh("win", swHeader("win"), "text-right w-12", "win")}
-                    {sortableTh("n", swHeader("n"), "text-right w-8", "n")}
-                    {sortableTh("t", swHeader("t"), "text-right w-12", "t")}
+                    {sortableTh("dir", swHeader("dir", swc), "text-left w-10", "dir")}
+                    {sortableTh("window", swHeader("window", swc), "text-left", "window")}
+                    {showPaths && <th className="px-1 py-1.5 text-[10px] font-medium text-muted-foreground text-left" data-testid="upcoming-path-col"><Hinted id="upcoming-col-path" span hint={{ does: "Average path through the window across finished years.", read: `Ends on the ${swHeader("avg", swc)} value. Click a row for every year's path.` }}><span>Path</span></Hinted></th>}
+                    {sortableTh("starts", swHeader("starts", swc), "text-right w-20", "starts")}
+                    {sortableTh("now", swHeader("now", swc), "text-right w-16", "now")}
+                    {sortableTh("course", swHeader("course", swc), "text-right w-16", "course")}
+                    {sortableTh("rest", swHeader("rest", swc), "text-right w-14", "rest")}
+                    {sortableTh("avg", swHeader("avg", swc), "text-right w-14", "avg")}
+                    {sortableTh("median", swHeader("med", swc), "text-right w-14", "med")}
+                    {sortableTh("win", swHeader("win", swc), "text-right w-12", "win")}
+                    {sortableTh("n", swHeader("n", swc), "text-right w-8", "n")}
+                    {sortableTh("t", swHeader("t", swc), "text-right w-12", "t")}
                   </tr>
                 </thead>
                 <tbody>
@@ -646,7 +664,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                         >
                           {row.ticker}
                         </span>
-                        <PeriodChartsButton symbol={plainTicker || row.ticker.includes("/") ? row.ticker : comp?.sym} label={`${row.ticker} · ${row.window.startLabel} → ${row.window.endLabel} (${row.direction})`} source="Event Lab · Seasonal" bullish={row.direction === "bullish"} load={() => loadSeasonalPaths(row, row.window, barsByName)} className="ml-1.5" testId={`upcoming-period-${row.ticker}-${idx}`} />
+                        <PeriodChartsButton symbol={plainTicker || row.ticker.includes("/") ? row.ticker : comp?.sym} label={`${row.ticker} · ${row.window.startLabel} → ${row.window.endLabel} (${row.direction})`} source="Event Lab · Seasonal" bullish={row.direction === "bullish"} load={() => loadSeasonalPaths(row, row.window, barsByName, mv)} className="ml-1.5" testId={`upcoming-period-${row.ticker}-${idx}`} />
                         {comp && (
                           <OpenInChartsButton
                             ticker={comp.sym}
@@ -658,19 +676,19 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                         )}
                       </td>
                       <td className="px-2 py-1 text-muted-foreground truncate max-w-[160px]" title={row.name}>{row.name}</td>
-                      <td className="px-2 py-1">
+                      <td className="px-2 py-1" title={row.direction === "bullish" ? mv.words.up : mv.words.down}>
                         {row.direction === "bullish" ? (
-                          <span className="w-3 h-3 text-emerald-400">▲</span>
+                          <span className={`w-3 h-3 ${upGreenDir("bullish") ? "text-emerald-400" : "text-red-400"}`}>▲</span>
                         ) : (
-                          <TrendingDown className="w-3 h-3 text-red-400" />
+                          <TrendingDown className={`w-3 h-3 ${upGreenDir("bearish") ? "text-emerald-400" : "text-red-400"}`} />
                         )}
                       </td>
                       <td className="px-2 py-1 whitespace-nowrap">
-                        <span className={row.direction === "bullish" ? "text-emerald-400 font-medium" : "text-red-400 font-medium"}>
+                        <span className={upGreenDir(row.direction) ? "text-emerald-400 font-medium" : "text-red-400 font-medium"}>
                           {row.window.startLabel}
                         </span>
                         <span className="text-muted-foreground mx-0.5">→</span>
-                        <span className={row.direction === "bullish" ? "text-emerald-400 font-medium" : "text-red-400 font-medium"}>
+                        <span className={upGreenDir(row.direction) ? "text-emerald-400 font-medium" : "text-red-400 font-medium"}>
                           {row.window.endLabel}
                         </span>
                       </td>
@@ -705,30 +723,32 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                           const onTrack = bull ? c.ret > 0 : c.ret < 0;
                           return (
                             <span
-                              className={`font-mono tabular-nums ${c.ret > 0 ? "text-emerald-400" : c.ret < 0 ? "text-red-400" : "text-foreground"}`}
-                              title={`Return so far: ${c.start} → ${c.asOf} close (${c.daysIn} of ${row.window.calendarDays ?? "?"} days). Window average ${row.window.avgReturn >= 0 ? "+" : ""}${row.window.avgReturn.toFixed(2)}%. ${onTrack ? "Moving the pattern's way." : "Moving against the pattern so far."}`}
+                              className={`font-mono tabular-nums ${changeTone(c.ret, mv.upGreen)}`}
+                              title={mv.isPrice
+                                ? `Return so far: ${c.start} → ${c.asOf} close (${c.daysIn} of ${row.window.calendarDays ?? "?"} days). Window average ${row.window.avgReturn >= 0 ? "+" : ""}${row.window.avgReturn.toFixed(2)}%. ${onTrack ? "Moving the pattern's way." : "Moving against the pattern so far."}`
+                                : `Change in ${mv.metric} so far: ${c.start} → ${c.asOf} (${c.daysIn} of ${row.window.calendarDays ?? "?"} days). Window average ${fmtChange(row.window.avgReturn, mv.unit)}. ${onTrack ? "Moving the pattern's way." : "Moving against the pattern so far."}`}
                             >
-                              {c.ret > 0 ? "+" : ""}{c.ret.toFixed(2)}%
+                              {fmtChange(c.ret, mv.unit, 2)}
                               {onTrack ? <span className="ml-0.5 text-[9px] text-emerald-400">✓</span> : <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-300 text-[9px] font-semibold" data-testid={`upcoming-against-${row.ticker}-${idx}`}>against</span>}
                             </span>
                           );
                         })()}
                       </td>
                       <td className="px-2 py-1 text-right whitespace-nowrap" data-testid={`upcoming-course-${row.ticker}-${idx}`}>
-                        {row.isActive && row.window.course ? <CourseBadge course={row.window.course} bull={row.direction === "bullish"} compact /> : <span className="text-muted-foreground/50">—</span>}
+                        {row.isActive && row.window.course ? <CourseBadge course={row.window.course} bull={row.direction === "bullish"} compact unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
                       </td>
                       <td className="px-2 py-1 text-right" data-testid={`upcoming-rest-${row.ticker}-${idx}`}>
-                        {row.isActive ? <CourseRest course={row.window.course} bull={row.direction === "bullish"} /> : <span className="text-muted-foreground/50">—</span>}
+                        {row.isActive ? <CourseRest course={row.window.course} bull={row.direction === "bullish"} unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
                       </td>
                       <td className="px-2 py-1 text-right">
-                        <span className={`font-mono tabular-nums ${row.window.avgReturn > 0 ? "text-emerald-400" : "text-red-400"}`}>
-                          {row.window.avgReturn > 0 ? "+" : ""}{row.window.avgReturn.toFixed(2)}%
+                        <span className={`font-mono tabular-nums ${(row.window.avgReturn > 0) === mv.upGreen ? "text-emerald-400" : "text-red-400"}`}>
+                          {fmtChange(row.window.avgReturn, mv.unit, 2)}
                         </span>
                       </td>
                       <td className="px-2 py-1 text-right">
                         {row.window.medianReturn != null ? (
-                          <span className={`font-mono tabular-nums ${row.window.medianReturn > 0 ? "text-emerald-400" : "text-red-400"}`}>
-                            {row.window.medianReturn > 0 ? "+" : ""}{row.window.medianReturn.toFixed(2)}%
+                          <span className={`font-mono tabular-nums ${(row.window.medianReturn > 0) === mv.upGreen ? "text-emerald-400" : "text-red-400"}`}>
+                            {fmtChange(row.window.medianReturn, mv.unit, 2)}
                           </span>
                         ) : (
                           <span className="text-muted-foreground">-</span>
@@ -752,7 +772,9 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                             name={row.name}
                             window={row.window}
                             direction={row.direction}
-                            load={() => loadSeasonalPaths(row, row.window, barsByName)}
+                            unit={mv.unit}
+                            metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
+                            load={() => loadSeasonalPaths(row, row.window, barsByName, mv)}
                             chartSymbol={plainTicker || row.ticker.includes("/") ? row.ticker : comp?.sym}
                             onOpenCharts={plainTicker ? () => navigateToTicker(row.ticker) : undefined}
                             onClose={() => setOpenPath(null)}
@@ -905,6 +927,16 @@ export default function PerfFamily() {
   // Periods view statistic: period-end return / highest / lowest point
   // touched within the period vs its start ("did it hit X% intra-period?").
   const [periodStat, setPeriodStat] = useState<"end" | "max" | "min">("end");
+  // Metric runs (docs/metric-expansion-plan.md M1): "close" = price (default); changeMode
+  // undefined = the metric's default (% for multiples, bp level for yields …). Only the
+  // Seasonal views use it in this phase — the others stay on price until M2.
+  const [metric, setMetric] = useState("close");
+  const [changeMode, setChangeMode] = useState<ChangeMode | undefined>(undefined);
+  const metricMv = useMemo(() => metricView(metric, changeMode), [metric, changeMode]);
+  const seasonalViewOn = viewMode === "seasonal-patterns" || viewMode === "seasonal-rank";
+  /** What the seasonal data runs on: the picked metric on the Seasonal views, price elsewhere. */
+  const mv = seasonalViewOn ? metricMv : PRICE_VIEW;
+  const mvKey = mv.isPrice ? "" : `${mv.metric}|${mv.mode}`;
 
   // ── Column filters ──
   // Main grid (periods / quarterly / monthly / events): columns follow the
@@ -983,8 +1015,10 @@ export default function PerfFamily() {
       seasonalRank,
       regimes: regimeCfg,
       showPaths,
+      // Absent = price (so templates / workspaces saved on price look exactly as before).
+      ...(metric !== "close" ? { metric, ...(changeMode ? { changeMode } : {}) } : {}),
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, quarterStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, regimeCfg, showPaths]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, quarterStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, regimeCfg, showPaths, metric, changeMode]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -1004,6 +1038,9 @@ export default function PerfFamily() {
       setSeasonal((s) => ({ ...s, minDays: state.seasonalMinDays ?? s.minDays, maxDays: state.seasonalMaxDays ?? s.maxDays }));
     }
     if (typeof state.showPaths === "boolean") setShowPaths(state.showPaths);
+    // A missing metric means price (every save before M1); a missing mode = the metric's default.
+    setMetric(normalizeMetricParam(state.metric));
+    setChangeMode(parseChangeParam(state.changeMode));
     if (state.seasonalRank && typeof state.seasonalRank === "object") setSeasonalRank({ ...SEASONAL_RANK_DEFAULTS, ...state.seasonalRank });
     if (state.regimes && typeof state.regimes === "object") setRegimeCfg(hydrateRegimeCfg(state.regimes));
     if (state.showBaskets !== undefined) setShowBaskets(state.showBaskets);
@@ -1076,7 +1113,7 @@ export default function PerfFamily() {
   }, [group.source, group.members, group.pool, basketScope.members, perfData, universePin.set]);
   const groupAbort = useRef<AbortController | null>(null);
   const { data: groupRows, isFetching: groupFetching } = useQuery({
-    queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalScanKey],
+    queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalScanKey, groupView === "seasonal" ? mvKey : ""],
     enabled: !!groupView && groupPriceOnly.length > 0,
     staleTime: 10 * 60 * 1000,
     gcTime: 60 * 1000,
@@ -1086,7 +1123,8 @@ export default function PerfFamily() {
       return loadPerfGroupRows(
         groupView!,
         groupPriceOnly,
-        { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, ...seasonalScan },
+        // Seasonal Patterns rows follow the page's metric (names without it come back in noMetric).
+        { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, ...seasonalScan, ...(groupView === "seasonal" ? mv.params : {}) },
         (d, t) => setGroupProgress([d, t]),
         groupAbort.current.signal,
       );
@@ -1103,16 +1141,43 @@ export default function PerfFamily() {
     queryFn: () => getEventReturns(eventType as EventType),
     enabled: viewMode === "events",
   });
+  // Density guard (docs/metric-expansion-plan.md §1.5, decision §5.1 = block): runs on the
+  // CLIENT from a sample of the scope's own series of the metric — up to 5 workbook names that
+  // have it (getMetricSeries, cached) — each classified by shared/metricDensity on the dates its
+  // value changes; the majority verdict wins (ties → the stricter). Price never gates.
+  const gateSample = useMemo(() => groupWorkbook.slice(0, 12).map((r: any) => String(r.ticker)), [groupWorkbook]);
+  const { data: densityGateRes, isFetching: gateBusy } = useQuery<GateResult | null>({
+    queryKey: ["/perf-metric-density", metricMv.metric, gateSample.join(",")],
+    enabled: seasonalViewOn && !metricMv.isPrice && gateSample.length > 0,
+    staleTime: 30 * 60_000,
+    queryFn: async () => {
+      const gates: GateResult[] = [];
+      for (const t of gateSample) {
+        if (gates.length >= 5) break;
+        const pts = await getMetricSeries(t, metricMv.metric, { slim: true }).catch(() => []);
+        if (pts.length >= 30) gates.push(densityGate("seasonal", pts));
+      }
+      if (!gates.length) return null;
+      const rank = { block: 2, warn: 1, allow: 0 } as const;
+      const count = (v: GateResult["verdict"]) => gates.filter((g) => g.verdict === v).length;
+      const best = (["block", "warn", "allow"] as const).reduce((a, v) => (count(v) > count(a) || (count(v) === count(a) && rank[v] > rank[a]) ? v : a), "allow" as GateResult["verdict"]);
+      return gates.find((g) => g.verdict === best) ?? gates[0];
+    },
+  });
+  const metricGate: GateResult | null = seasonalViewOn && !metricMv.isPrice ? densityGateRes ?? null : null;
+  const metricBlocked = metricGate?.verdict === "block";
+
   // Keeps the last scan on screen while a new one runs, so changing a setting
   // doesn't blank the page (and the settings panel) behind the loader.
   const { data: seasonalData, isLoading: seasonalLoading, isFetching: seasonalFetching } = useQuery({
-    placeholderData: (prev: any[] | undefined) => prev,
-    queryKey: ["/seasonal-patterns", seasonalScanKey],
+    // Only a rescan of the SAME metric keeps the old rows (never show price rows under a metric's labels).
+    placeholderData: (prev: any[] | undefined, prevQuery: any) => (prevQuery?.queryKey?.[2] === mvKey ? prev : undefined),
+    queryKey: ["/seasonal-patterns", seasonalScanKey, mvKey],
     queryFn: () => fetchSeasonalPatterns(seasonalScan.minYears, seasonalScan.minDays, seasonalScan.maxDays, {
-      steps: seasonalScan.steps, grid: seasonalScan.grid, top: seasonalScan.top, distinct: seasonalScan.distinct,
+      steps: seasonalScan.steps, grid: seasonalScan.grid, top: seasonalScan.top, distinct: seasonalScan.distinct, ...mv.params,
     }),
-    // The Seasonal Rank view reads the scan too (its Live / Next columns).
-    enabled: viewMode === "seasonal-patterns" || viewMode === "seasonal-rank",
+    // The Seasonal Rank view reads the scan too (its Live / Next columns). A blocked metric never scans.
+    enabled: seasonalViewOn && !metricBlocked && (mv.isPrice || !gateBusy),
   });
 
   // Basket composite rows (periods/seasonality + monthly views)
@@ -1216,7 +1281,7 @@ export default function PerfFamily() {
       : viewMode === "monthly"
       ? monthlyLoading
       : viewMode === "seasonal-patterns"
-      ? seasonalLoading
+      ? seasonalLoading || (!mv.isPrice && gateBusy)
       : eventLoading;
 
   // ── Filtered & sorted rows ──
@@ -1316,12 +1381,13 @@ export default function PerfFamily() {
     if (showBaskets && basketRowData) {
       if (viewMode === "periods" || viewMode === "seasonality") basketExtras = basketRowData.perf;
       else if (viewMode === "monthly") basketExtras = basketRowData.monthly;
-      else if (viewMode === "seasonal-patterns") basketExtras = basketRowData.seasonal ?? [];
+      // Basket / pair composites are price only for now: a metric run leaves them out (note shown).
+      else if (viewMode === "seasonal-patterns" && mv.isPrice) basketExtras = basketRowData.seasonal ?? [];
     }
     if (pairDefs.length && pairRowData) {
       if (viewMode === "periods" || viewMode === "seasonality") basketExtras = [...basketExtras, ...pairRowData.perf];
       else if (viewMode === "monthly") basketExtras = [...basketExtras, ...pairRowData.monthly];
-      else if (viewMode === "seasonal-patterns") basketExtras = [...basketExtras, ...(pairRowData.seasonal ?? [])];
+      else if (viewMode === "seasonal-patterns" && mv.isPrice) basketExtras = [...basketExtras, ...(pairRowData.seasonal ?? [])];
     }
     if (pairDefs.length && viewMode === "events" && pairEventRows) basketExtras = [...basketExtras, ...pairEventRows];
     {
@@ -1335,7 +1401,7 @@ export default function PerfFamily() {
 
     if (pairsOnly && pairDefs.length) return basketExtras.filter((r: any) => r.isPair);
     return [...tickerRows, ...basketExtras];
-  }, [tickerRows, viewMode, searchText, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly, group.source]);
+  }, [tickerRows, viewMode, searchText, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly, group.source, mv.isPrice]);
 
   const activeCf = viewMode === "seasonal-patterns" ? cfSeasonal : cfMain;
   const displayRows = useMemo(() => {
@@ -1412,17 +1478,20 @@ export default function PerfFamily() {
   // Scope closes + each name ÷ the equal-weight rest of scope, loaded ONCE for every view that
   // needs group calls (Seasonal Patterns vs-scope windows, Monthly, …). Query cache only.
   const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank" || viewMode === "periods" || viewMode === "seasonality" || viewMode === "events" || viewMode === "regimes");
+  // On the Seasonal views the scope series are the page's METRIC (docs/metric-expansion-plan.md
+  // §3.5): each name ÷ the rest (% change) or minus the rest's average level change (level mode),
+  // so group calls answer "which groups cheapen / rise more than the rest then". Price elsewhere.
   const { data: scopeBars, isFetching: scopeBarsLoading } = useQuery({
-    queryKey: ["/perf-scope-bars", sgcScope.join("|")],
-    enabled: needScopeBars,
+    queryKey: ["/perf-scope-bars", sgcScope.join("|"), mvKey],
+    enabled: needScopeBars && !metricBlocked,
     staleTime: 30 * 60_000,
     queryFn: async () => {
       const series = new Map<string, LegPoint[]>();
       setExProgress([0, sgcScope.length]);
       let loaded = 0;
-      await mapPool(sgcScope, 6, async (sym) => { const s = await loadLegCloses(sym).catch(() => [] as LegPoint[]); if (s.length > 250) series.set(sym, s); setExProgress([++loaded, sgcScope.length]); });
+      await mapPool(sgcScope, 6, async (sym) => { const s = await loadLegCloses(sym, mv.metric).catch(() => [] as LegPoint[]); if (s.length > 250) series.set(sym, s); setExProgress([++loaded, sgcScope.length]); });
       setExProgress(null);
-      return { series, ex: excessVsOthersBars(series) };
+      return { series, ex: mv.mode === "level" ? excessVsOthersLevelBars(series) : excessVsOthersBars(series) };
     },
   });
   // Monthly group calls (docs/perf-group-calls-plan.md P1).
@@ -1430,7 +1499,9 @@ export default function PerfFamily() {
   const [pgcMonthOffset, setPgcMonthOffset] = useState<0 | 1>(0);
   const pgcMonth = ((new Date().getMonth() + pgcMonthOffset) % 12) + 1;
   // Seasonal Rank group calls (P2): the view's own point-in-time seasonal score, on excess bars.
-  const srOpts = useMemo(() => ({ horizonDays: srHorizon(seasonalRank.horizon).days, minYears: seasonalRank.minYears, lookback: seasonalRank.lookback, shrinkK: seasonalRank.shrinkK }), [seasonalRank.horizon, seasonalRank.minYears, seasonalRank.lookback, seasonalRank.shrinkK]);
+  // The change definition rides along (omitted on price, so the price run is unchanged).
+  const srChangeOpt = useMemo<{ change?: { mode: ChangeMode; scale: number } }>(() => (mv.isPrice ? {} : { change: { mode: mv.mode, scale: mv.spec.scale } }), [mv]);
+  const srOpts = useMemo(() => ({ horizonDays: srHorizon(seasonalRank.horizon).days, minYears: seasonalRank.minYears, lookback: seasonalRank.lookback, shrinkK: seasonalRank.shrinkK, ...srChangeOpt }), [seasonalRank.horizon, seasonalRank.minYears, seasonalRank.lookback, seasonalRank.shrinkK, srChangeOpt]);
   const srGroupScores = useMemo(() => (viewMode === "seasonal-rank" && exBarsObj ? seasonalRankScores(exBarsObj, new Date().toISOString().slice(0, 10), srOpts) : null), [viewMode, exBarsObj, srOpts]);
   // Periods / Quarterly group calls (P3): trailing excess return = relative momentum.
   const [pgcLookback, setPgcLookback] = useState<21 | 63 | 126 | 252>(63);
@@ -1455,12 +1526,12 @@ export default function PerfFamily() {
   const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcEventWin) : null), [viewMode, exBarsObj, pgcEventsBy, pgcEventWin]);
   // Ranges per view (docs/perf-group-calls-plan.md: "Ranges"): the group's own past outcomes.
   const pgcRangeMonthly = useCallback((mem: string[]) => (exBarsObj ? monthlyGroupRange(exBarsObj, mem, pgcMonth) : null), [exBarsObj, pgcMonth]);
-  const pgcRangeSR = useCallback((mem: string[]) => (exBarsObj ? seasonalRankGroupRange(exBarsObj, mem, new Date().toISOString().slice(0, 10), srOpts.horizonDays) : null), [exBarsObj, srOpts.horizonDays]);
+  const pgcRangeSR = useCallback((mem: string[]) => (exBarsObj ? seasonalRankGroupRange(exBarsObj, mem, new Date().toISOString().slice(0, 10), srOpts.horizonDays, srOpts.change) : null), [exBarsObj, srOpts.horizonDays, srOpts.change]);
   const pgcRangeMomentum = useCallback((mem: string[]) => (exBarsObj ? momentumGroupRange(exBarsObj, mem, pgcLookback) : null), [exBarsObj, pgcLookback]);
   const pgcRangeEvents = useCallback((mem: string[]) => (exBarsObj && pgcEventsBy ? eventGroupRange(exBarsObj, pgcEventsBy.by, mem, pgcEventWin, pgcEventsBy.macro) : null), [exBarsObj, pgcEventsBy, pgcEventWin]);
   const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth) : null), [viewMode, exBarsObj, pgcMonth]);
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
-    queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars],
+    queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars, mvKey],
     enabled: viewMode === "seasonal-patterns" && sgcEx && !!scopeBars,
     queryFn: async () => {
       const series = scopeBars!.series;
@@ -1469,7 +1540,7 @@ export default function PerfFamily() {
       let i = 0;
       for (const [t, b] of bars) {
         if (++i % 10 === 0) await yieldMain();
-        const row: any = basketSeasonalRow({ id: `EX:${t}`, name: `${t} ÷ scope`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan);
+        const row: any = basketSeasonalRow({ id: `EX:${t}`, name: `${t} ÷ scope`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan, mv);
         seasonal.push(Object.assign(row, { name: "vs rest of scope", isEx: true, exOf: t, isBasket: false }));
       }
       // Each name ÷ the other members of its own sub-industry (same closes, no extra fetch):
@@ -1480,10 +1551,10 @@ export default function PerfFamily() {
       const inSeasonal: any[] = [];
       for (const [g, members] of groups) {
         if (members.length < 3) continue;
-        const inBars = excessVsOthersBars(new Map(members.map((m) => [m, series.get(m)!])), 2);
+        const inBars = (mv.mode === "level" ? excessVsOthersLevelBars : excessVsOthersBars)(new Map(members.map((m) => [m, series.get(m)!])), 2);
         for (const [t, b] of inBars) {
           if (++i % 10 === 0) await yieldMain();
-          const row: any = basketSeasonalRow({ id: `IN:${t}`, name: `${t} ÷ ${g}`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan);
+          const row: any = basketSeasonalRow({ id: `IN:${t}`, name: `${t} ÷ ${g}`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan, mv);
           inSeasonal.push(Object.assign(row, { name: "vs own sub-industry", isIn: true, inOf: t, inLevel: "subindustry", inGroup: g, isBasket: false }));
         }
       }
@@ -1519,10 +1590,10 @@ export default function PerfFamily() {
   // filters, min |t|, rank-by, Show N) for the scope's names — workbook rows from
   // the scan, price-only scope names scanned on their own.
   const { data: rankGroupSeasonal } = useQuery({
-    queryKey: ["/perf-group-rank-seasonal", groupPriceOnly.map((m) => m.ticker).join(","), seasonalScanKey],
-    enabled: viewMode === "seasonal-rank" && groupPriceOnly.length > 0,
+    queryKey: ["/perf-group-rank-seasonal", groupPriceOnly.map((m) => m.ticker).join(","), seasonalScanKey, mvKey],
+    enabled: viewMode === "seasonal-rank" && groupPriceOnly.length > 0 && !metricBlocked,
     staleTime: 10 * 60 * 1000,
-    queryFn: () => loadPerfGroupRows("seasonal", groupPriceOnly, { ...seasonalScan }),
+    queryFn: () => loadPerfGroupRows("seasonal", groupPriceOnly, { ...seasonalScan, ...mv.params }),
   });
   const rankWindowRows = useMemo<SeasonalPatternRow[]>(() => {
     if (viewMode !== "seasonal-rank") return [];
@@ -1533,9 +1604,10 @@ export default function PerfFamily() {
     return visibleSeasonalRows([...fromScan, ...priceOnly] as SeasonalPatternRow[], seasonalView);
   }, [viewMode, baseRows, seasonalData, rankGroupSeasonal, seasonalView]);
   // Seasonal Rank › Pairs: the pair set's rows, cut to the same visible windows.
+  // Pairs are price only for now: a metric run shows no pair rows (Seasonal Rank says so).
   const rankPairRows = useMemo<SeasonalPatternRow[]>(
-    () => (viewMode === "seasonal-rank" && pairRowData?.seasonal ? visibleSeasonalRows(pairRowData.seasonal as SeasonalPatternRow[], seasonalView) : []),
-    [viewMode, pairRowData, seasonalView],
+    () => (viewMode === "seasonal-rank" && mv.isPrice && pairRowData?.seasonal ? visibleSeasonalRows(pairRowData.seasonal as SeasonalPatternRow[], seasonalView) : []),
+    [viewMode, pairRowData, seasonalView, mv.isPrice],
   );
   // Composite bars (baskets + pairs) for the in-window path charts.
   const seasonalBarsByName = useMemo(
@@ -1565,9 +1637,18 @@ export default function PerfFamily() {
       : "events";
   const openPath = (ticker: string, key: string) => setPathOpen((cur) => (cur && cur.ticker === ticker && cur.key === key ? null : { ticker, key }));
   const loadPathsFor = useCallback(
-    (row: SeasonalPatternRow, w: SeasonalWindow) => loadSeasonalPaths(row as any, w, seasonalBarsByName),
-    [seasonalBarsByName],
+    (row: SeasonalPatternRow, w: SeasonalWindow) => loadSeasonalPaths(row as any, w, seasonalBarsByName, mv),
+    [seasonalBarsByName, mv],
   );
+  // Rows the metric scan flagged: names that have no such metric (never a silent price fallback).
+  const noMetricNames = useMemo(() => {
+    if (mv.isPrice || !seasonalViewOn) return [] as string[];
+    const scope = new Set(liveTickerRows.map((r: any) => String(r.ticker)));
+    const fromScan = (seasonalData ?? []).filter((r: any) => r.noMetric && scope.has(String(r.ticker))).map((r: any) => String(r.ticker));
+    return [...new Set([...fromScan, ...(groupRows?.noMetric ?? []), ...(rankGroupSeasonal?.noMetric ?? [])])].sort();
+  }, [mv.isPrice, seasonalViewOn, liveTickerRows, seasonalData, groupRows, rankGroupSeasonal]);
+  // Path sparklines run on the metric's % path only: hidden on a level-change metric for now.
+  const showSeasonalPaths = showPaths && (mv.isPrice || mv.mode === "pct");
   // Every pooled window per side (before window filters) — funnel facets / ranges.
   const seasonalPools = useMemo(() => {
     if (viewMode !== "seasonal-patterns") return { bull: [] as SeasonalWindow[], bear: [] as SeasonalWindow[] };
@@ -1751,6 +1832,33 @@ export default function PerfFamily() {
     { key: "regimes", label: "Regimes" },
   ];
 
+  // Metric run summary (Seasonal views): what is measured, the density warning, which rows are
+  // left out (basket / pair composites are price only; names without the metric).
+  const compositesHidden = (showBaskets && baskets.length > 0) || pairDefs.length > 0;
+  const metricStrip = (
+    <div className="px-3 py-1 border-b border-border bg-card/40 flex flex-col gap-0.5 text-[11px]" data-testid="perf-metric-strip">
+      <Hinted id="perf-metric-summary" span>
+        <span data-testid="perf-metric-summary">
+          <b className="text-foreground">{viewMode === "seasonal-rank" ? "Seasonal rank" : "Seasonal windows"} — {mv.label}</b>
+          <span className="text-muted-foreground"> · up = <span className={mv.upGreen ? "text-emerald-400" : "text-red-400"}>{mv.words.up}</span>, down = <span className={mv.upGreen ? "text-red-400" : "text-emerald-400"}>{mv.words.down}</span></span>
+        </span>
+      </Hinted>
+      {metricGate?.verdict === "warn" && (
+        <Hinted id="perf-metric-gate" span><span className="text-amber-400" data-testid="perf-metric-gate-warn">{metricGate.reason}</span></Hinted>
+      )}
+      {compositesHidden && (
+        <Hinted id="perf-metric-composites" span><span className="text-amber-400/90" data-testid="perf-metric-composites">Basket and pair rows: price only for now, so they are left out of this {mv.metric} run.</span></Hinted>
+      )}
+      {noMetricNames.length > 0 && (
+        <Hinted id="perf-metric-missing" span>
+          <span className="text-muted-foreground" data-testid="perf-metric-missing" title={noMetricNames.join(", ")}>
+            {noMetricNames.length} name{noMetricNames.length === 1 ? "" : "s"} with no {mv.metric}: {noMetricNames.slice(0, 12).join(", ")}{noMetricNames.length > 12 ? ` … +${noMetricNames.length - 12}` : ""}
+          </span>
+        </Hinted>
+      )}
+    </div>
+  );
+
   const totalRowCount =
     (viewMode === "periods" || viewMode === "seasonality"
       ? perfData
@@ -1810,6 +1918,25 @@ export default function PerfFamily() {
               </button>
             ))}
           </div>
+
+          {/* Metric + change mode (docs/metric-expansion-plan.md M1): Seasonal views only for now. */}
+          {seasonalViewOn ? (
+            <div className="flex items-center gap-1.5" data-testid="perf-metric-wrap">
+              <Hinted id="perf-metric" span><span className="text-[11px] text-muted-foreground">Run on</span></Hinted>
+              <MetricChangeControl
+                metric={metric}
+                changeMode={changeMode}
+                onChange={(v) => { setMetric(normalizeMetricParam(v.metric)); setChangeMode(v.changeMode); }}
+                testIdPrefix="perf"
+                density={metricGate}
+              />
+              {!metricMv.isPrice && gateBusy && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
+            </div>
+          ) : !metricMv.isPrice ? (
+            <Hinted id="perf-metric-price-only" span>
+              <span className="text-[10px] text-amber-400 whitespace-nowrap" data-testid="perf-metric-price-only">Price only for now · {metricMv.metric} applies to the Seasonal views</span>
+            </Hinted>
+          ) : null}
 
           {/* Period statistic toggle */}
           {viewMode === "periods" && (
@@ -2103,8 +2230,14 @@ export default function PerfFamily() {
 
       {/* ── Content ── */}
       <div className="flex-1 overflow-auto">
+        {seasonalViewOn && !mv.isPrice && metricStrip}
         {group.source === "global" && group.isBlank ? (
           <GroupBlankNote scope={group} />
+        ) : seasonalViewOn && metricBlocked ? (
+          <div className="px-4 py-8 text-center text-xs text-muted-foreground" data-testid="perf-metric-blocked">
+            <div className="text-sm text-foreground mb-1">Seasonal windows can't run on {mv.metric}</div>
+            <div>{metricGate?.reason} Pick a metric that updates daily (a multiple, a yield, an estimate) or switch back to Price.</div>
+          </div>
         ) : isLoading ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
             {viewMode === "seasonal-patterns"
@@ -2118,22 +2251,26 @@ export default function PerfFamily() {
           <>
           {group.source !== "global" && (
             <PerfGroupCalls
-              title={`for the next ${seasonalRank.horizon}`}
+              title={`for the next ${seasonalRank.horizon}${mv.isPrice ? "" : ` · ${mv.metric}`}`}
               scores={srGroupScores}
               busy={scopeBarsLoading}
-              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              busyText={`Loading ${mv.isPrice ? "closes" : mv.metric}${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
               scope={sgcScope}
               fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}`}
-              scoreNote={`Score = each name's point-in-time seasonal score (shrunk t of its excess return vs the equal-weight rest of the scope over the next ${seasonalRank.horizon}, prior years only; this view's min years / lookback / shrink settings).`}
+              scoreNote={mv.isPrice
+                ? `Score = each name's point-in-time seasonal score (shrunk t of its excess return vs the equal-weight rest of the scope over the next ${seasonalRank.horizon}, prior years only; this view's min years / lookback / shrink settings).`
+                : `Score = each name's point-in-time seasonal score on ${mv.label}: shrunk t of its change minus the equal-weight rest of the scope's over the next ${seasonalRank.horizon}, prior years only. "Outperform" = ${mv.words.up.toLowerCase()} more than the rest (${mv.metric} rises more); "underperform" = ${mv.words.down.toLowerCase()} more.`}
               validateMsg={exBarsObj ? { view: "seasonal-rank", bars: exBarsObj, ...srOpts } : null}
-              outcomeLabel={`the group's mean excess return over the next ${seasonalRank.horizon}`}
+              outcomeLabel={mv.isPrice ? `the group's mean excess return over the next ${seasonalRank.horizon}` : `the group's mean excess change in ${mv.metric} (${mv.unit || "own units"}) over the next ${seasonalRank.horizon}`}
               rangeFor={pgcRangeSR}
               widenDefaults={PGC_WIDEN_DEFAULTS.seasonalRank}
-              finding="Validated 2026-11-13 on prod (1M, non-overlapping checks 2015–2026): 249 calls came true 53% of the time with a mean excess of +0.05% (t 0.0) — no edge, same as the single-name Seasonal Rank test."
+              finding={mv.isPrice ? "Validated 2026-11-13 on prod (1M, non-overlapping checks 2015–2026): 249 calls came true 53% of the time with a mean excess of +0.05% (t 0.0) — no edge, same as the single-name Seasonal Rank test." : undefined}
+              unit={mv.unit}
+              words={groupWords(mv)}
             />
           )}
-          <SeasonalRankSection scanOpts={seasonalScan} rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank}
-            pairRows={rankPairRows} pairBars={pairRowData?.barsByName} pairCount={pairDefs.length} pairsBusy={pairsComputing} />
+          <SeasonalRankSection scanOpts={seasonalScan} rows={baseRows} scanRows={seasonalData} windowRows={rankWindowRows} pageRankBy={seasonal.rankBy} scanBusy={seasonalFetching} loadPaths={loadPathsFor} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} cfg={seasonalRank} setCfg={patchSeasonalRank}
+            pairRows={rankPairRows} pairBars={pairRowData?.barsByName} pairCount={pairDefs.length} pairsBusy={pairsComputing} mv={mv} />
           </>
         ) : viewMode === "seasonal-patterns" ? (
           <>
@@ -2159,6 +2296,7 @@ export default function PerfFamily() {
                   exBars={sgcEx ? exRowData?.bars ?? null : null}
                   scan={seasonalScan}
                   view={seasonalView}
+                  mv={mv}
                 />
               )}
               <ScanSettingsSection
@@ -2170,9 +2308,9 @@ export default function PerfFamily() {
                 onToggle={() => setSettingsCollapsed((c) => !c)}
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} showPaths={showPaths} />
-              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showPaths} barsByName={seasonalBarsByName} />
-              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showPaths} barsByName={seasonalBarsByName} />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} mv={mv} />
+              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} />
+              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} />
               {displayRows.length === 0 && !isLoading && (
                 <div className="text-center py-8 text-muted-foreground text-xs">
                   {baseRows.length > 0 ? "No names match the ticker filters." : "No tickers match the current filters"}

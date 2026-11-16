@@ -8,6 +8,9 @@ import type { SeasonalCourse } from "@shared/seasonalScan";
 export * from "@/lib/courseColumns";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+/** Change unit of a metric run (docs/metric-expansion-plan.md M1); "%" = price (unchanged text). */
+type ChangeU = "%" | "bp" | "pp" | "";
+const fmtU = (v: number | null | undefined, u: ChangeU, d = 1) => (u === "%" ? pct(v, d) : v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(u === "bp" ? Math.max(0, d - 1) : d)}${u}`);
 export type CourseCtx = "seasonal" | "regime";
 
 /** Comparable occurrences and how many finished the expected way. */
@@ -26,7 +29,8 @@ export function courseTone(c: SeasonalCourse): string {
   return share >= 60 ? "text-emerald-400" : share >= 40 ? "text-amber-400" : "text-rose-400";
 }
 
-export function courseTitle(c: SeasonalCourse, bull: boolean, ctx: CourseCtx = "seasonal"): string {
+export function courseTitle(c: SeasonalCourse, bull: boolean, ctx: CourseCtx = "seasonal", u: ChangeU = "%"): string {
+  const pct = (v: number | null | undefined, d = 1) => fmtU(v, u, d);
   const way = bull ? "up" : "down";
   const { n } = courseCounts(c);
   const reg = ctx === "regime";
@@ -56,19 +60,19 @@ export function courseTitle(c: SeasonalCourse, bull: boolean, ctx: CourseCtx = "
 }
 
 /** Compact "↺ 2/4 recovered" (against) or "✓ 9/11 held" (on track). */
-export function CourseBadge({ course, bull, testId, compact = false, ctx = "seasonal" }: { course?: SeasonalCourse | null; bull: boolean; testId?: string; compact?: boolean; ctx?: CourseCtx }) {
+export function CourseBadge({ course, bull, testId, compact = false, ctx = "seasonal", unit = "%" }: { course?: SeasonalCourse | null; bull: boolean; testId?: string; compact?: boolean; ctx?: CourseCtx; unit?: ChangeU }) {
   if (!course) return null;
   const { k, n } = courseCounts(course);
   return (
-    <span className={`font-mono tabular-nums ${courseTone(course)}`} title={courseTitle(course, bull, ctx)} data-testid={testId}>
+    <span className={`font-mono tabular-nums ${courseTone(course)}`} title={courseTitle(course, bull, ctx, unit)} data-testid={testId}>
       {course.against ? "↺" : "✓"} {k}/{n}{compact ? "" : course.against ? " recovered" : " held"}
     </span>
   );
 }
 
 /** Rest-of-window average for the comparable occurrences (green when it goes the expected way). */
-export function CourseRest({ course, bull, testId, ctx = "seasonal" }: { course?: SeasonalCourse | null; bull: boolean; testId?: string; ctx?: CourseCtx }) {
+export function CourseRest({ course, bull, testId, ctx = "seasonal", unit = "%" }: { course?: SeasonalCourse | null; bull: boolean; testId?: string; ctx?: CourseCtx; unit?: ChangeU }) {
   if (!course || course.restMean == null) return <span className="text-muted-foreground/50">—</span>;
   const good = bull ? course.restMean > 0 : course.restMean < 0;
-  return <span className={`font-mono tabular-nums ${good ? "text-emerald-400" : "text-rose-400"}`} title={courseTitle(course, bull, ctx)} data-testid={testId}>{pct(course.restMean, 1)}</span>;
+  return <span className={`font-mono tabular-nums ${good ? "text-emerald-400" : "text-rose-400"}`} title={courseTitle(course, bull, ctx, unit)} data-testid={testId}>{fmtU(course.restMean, unit, 1)}</span>;
 }

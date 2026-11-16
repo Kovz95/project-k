@@ -878,7 +878,10 @@ const seasonalUpcoming: Adapter = async (spec) => {
   const want = new Set(spec.tickers as string[]);
   // Scan grid + pool as on the page (alerts saved before these existed omit them
   // → the old 1st/15th × 3-length top-5 scan).
-  const extra = { steps: spec.steps, grid: spec.grid, top: spec.top, distinct: spec.distinct };
+  // Metric runs (docs/metric-expansion-plan.md M1): optional `metric` / `change` / `unit` /
+  // `words`; alerts saved without them (all of them before M1) stay on price.
+  const isMetric = typeof spec.metric === "string" && spec.metric && spec.metric !== "close";
+  const extra = { steps: spec.steps, grid: spec.grid, top: spec.top, distinct: spec.distinct, ...(isMetric ? { metric: spec.metric, change: spec.change } : {}) };
   const data: any[] = (await pf.fetchSeasonalPatterns(spec.minYears, spec.minDays, spec.maxDays, extra)).filter((r: any) => want.has(r.ticker));
   // Names outside the workbook aren't in that scan: their rows come as on the page.
   const have = new Set(data.map((r) => r.ticker));
@@ -896,12 +899,14 @@ const seasonalUpcoming: Adapter = async (spec) => {
   for (const r of eng.seasonalWindowPool(rows, today, spec.lookaheadDays, spec.dirFilter)) {
     if (r.daysUntilEnd < 0) continue;
     const w = r.window, bull = r.direction === "bullish";
+    const dirWord = isMetric ? `${String((bull ? spec.words?.up : spec.words?.down) ?? (bull ? "rising" : "falling")).toLowerCase()} ${spec.metric}` : r.direction;
+    const unit = isMetric ? (typeof spec.unit === "string" ? spec.unit : "%") : "%";
     hits.push({
-      key: `${r.ticker}|${r.direction}|${w.startMMDD}|${w.endMMDD}`,
+      key: `${isMetric ? `${spec.metric}|` : ""}${r.ticker}|${r.direction}|${w.startMMDD}|${w.endMMDD}`,
       subject: r.ticker,
-      label: `${arrow(bull ? "up" : "down")} ${r.direction} window ${w.startLabel} → ${w.endLabel} ${r.isActive ? "is live" : `starts in ${r.daysUntilStart}d`}`,
+      label: `${arrow(bull ? "up" : "down")} ${dirWord} window ${w.startLabel} → ${w.endLabel} ${r.isActive ? "is live" : `starts in ${r.daysUntilStart}d`}`,
       direction: bull ? 1 : -1,
-      detail: `avg ${fmt(w.avgReturn)}% · win ${fmt(w.winRate, 0)}% · ${w.years} yrs · t ${fmt(w.tStat, 1)}`,
+      detail: `avg ${fmt(w.avgReturn)}${unit} · win ${fmt(w.winRate, 0)}% · ${w.years} yrs · t ${fmt(w.tStat, 1)}`,
     });
   }
   return hits;

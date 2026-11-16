@@ -154,10 +154,14 @@ export interface RankCorrTableProps {
   extra?: Array<{ col: string; label: string; hint: Hint | string }>;
   noteLabel?: string;
   className?: string;
+  /** Unit of the spread (default "%"): a metric's level change reads in "bp" / "pp" / "" (own units). */
+  spreadUnit?: "%" | "bp" | "pp" | "";
 }
 
-export function RankCorrTable({ testId, rows, rowHeader, horizons, horizonInHeader, stats, bucket = "fifth", periods = "months", extra = [], noteLabel, className }: RankCorrTableProps) {
+export function RankCorrTable({ testId, rows, rowHeader, horizons, horizonInHeader, stats, bucket = "fifth", periods = "months", extra = [], noteLabel, className, spreadUnit = "%" }: RankCorrTableProps) {
   const many = horizons.length > 1 || !!horizonInHeader;
+  const spU = (v: number | null | undefined) => (spreadUnit === "%" ? sp(v) : isNum(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(spreadUnit === "bp" ? 1 : 2)}${spreadUnit}` : "—");
+  const spLbl = spreadUnit === "%" ? "%" : `(${spreadUnit || "chg"})`;
   const head = (stat: RCStat, h: string) => {
     const hh = many ? h : undefined;
     const col = `${stat}${many ? `-${h}` : ""}`;
@@ -165,7 +169,7 @@ export function RankCorrTable({ testId, rows, rowHeader, horizons, horizonInHead
       case "ic": return <VTh key={col} col={col} label={G.rankCorr(hh)} hint={GH.rankCorr(h)} />;
       case "icT": return <VTh key={col} col={col} label={G.rankCorrT(hh)} hint={GH.rankCorrT(h)} />;
       case "icPos": return <VTh key={col} col={col} label={G.pctNounIcPos(periods, hh)} hint={GH.pctNounIcPos(periods)} />;
-      case "spread": return <VTh key={col} col={col} label={`${G.topMinusBottomOf(bucket, hh)} %`} hint={GH.topMinusBottomOf(bucket, h)} />;
+      case "spread": return <VTh key={col} col={col} label={`${G.topMinusBottomOf(bucket, hh)} ${spLbl}`} hint={GH.topMinusBottomOf(bucket, h)} />;
       case "spreadT": return <VTh key={col} col={col} label={G.spreadT(hh)} hint={GH.spreadT()} />;
     }
   };
@@ -174,7 +178,7 @@ export function RankCorrTable({ testId, rows, rowHeader, horizons, horizonInHead
       case "ic": return <td key={k} className="pr-2 text-right font-mono">{f(c?.ic, 3)}</td>;
       case "icT": return <td key={k} className={cn("pr-2 text-right font-mono", tBold(c?.icT))}>{f(c?.icT)}</td>;
       case "icPos": return <td key={k} className="pr-2 text-right font-mono">{sharePct(c?.icPos)}</td>;
-      case "spread": return <td key={k} className="pr-2 text-right font-mono">{sp(c?.spread)}</td>;
+      case "spread": return <td key={k} className="pr-2 text-right font-mono">{spU(c?.spread)}</td>;
       case "spreadT": return <td key={k} className={cn("pr-2 text-right font-mono", tBold(c?.spreadT))}>{f(c?.spreadT)}</td>;
     }
   };

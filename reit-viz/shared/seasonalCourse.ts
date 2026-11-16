@@ -128,8 +128,11 @@ export function summarizeCourseStudy(list: CourseStudyRaw[]) {
 }
 
 /** The page's composite pricing (PerfFamily barsSeasonalPricing): dates resolve to the
- *  first bar on or after; a start more than 7 days from its target is not priced. */
-export function barsPricing(bars: { date: string; close: number }[]) {
+ *  first bar on or after; a start more than 7 days from its target is not priced.
+ *  `change` (docs/metric-expansion-plan.md §3.1): level mode = (b − a) × scale for a
+ *  metric's level change; omitted = % change (price, unchanged). */
+export function barsPricing(bars: { date: string; close: number }[], change?: { mode: "pct" | "level"; scale: number } | null) {
+  const lvl = change?.mode === "level" ? change.scale : null;
   const first = (iso: string) => { let lo = 0, hi = bars.length - 1, ans = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (bars[m].date >= iso) { ans = m; hi = m - 1; } else lo = m + 1; } return ans; };
   const years = [...new Set(bars.map((b) => parseInt(b.date.slice(0, 4))))].sort((a, b) => a - b);
   const returnFor = (sDate: string, eDate: string): number | null => {
@@ -137,6 +140,7 @@ export function barsPricing(bars: { date: string; close: number }[]) {
     if (si < 0 || ei < 0 || ei <= si) return null;
     if (bars[si].date > isoAddDays(sDate, 7)) return null;
     const a = bars[si].close, b = bars[ei].close;
+    if (lvl !== null) return Number.isFinite(a) && Number.isFinite(b) ? (b - a) * lvl : null;
     return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
   };
   return { years, asOf: bars.length ? bars[bars.length - 1].date : "", returnFor };

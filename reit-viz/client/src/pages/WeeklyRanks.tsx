@@ -662,7 +662,7 @@ export default function WeeklyRanks() {
         onDragStart={() => { dragIdx.current = i; }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={() => onDrop(i)}
-        className={`border-b border-border/40 hover:bg-card/60 ${armed ? "ring-1 ring-cyan-400/60" : ""} ${tieArmed ? "ring-1 ring-violet-400/60" : ""} ${inCycle ? "bg-rose-500/10" : inConflict ? "bg-amber-500/10" : tier != null ? "bg-violet-500/[0.06]" : ""}`}
+        className={`border-b border-border/40 ${armed ? "ring-1 ring-cyan-400/60" : ""} ${tieArmed ? "ring-1 ring-violet-400/60" : ""} ${inCycle ? "bg-rose-500/10 hover:bg-rose-500/20" : inConflict ? "bg-amber-500/10 hover:bg-amber-500/20" : tier != null ? "bg-violet-500/[0.06] hover:bg-violet-500/[0.12]" : "hover:bg-card/60"}`}
         data-testid={`wr-row-${t}`}>
         <td className="text-right pr-1 font-mono tabular-nums" data-testid={`wr-rank-${t}`}>{i + 1}</td>
         <td className="text-muted-foreground cursor-grab"><GripVertical className="w-3 h-3" /></td>

@@ -15,14 +15,20 @@ export interface GroupRange { bear: number; mid: number; bull: number; n: number
 const q = (s: number[], p: number) => { const pos = (s.length - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos); return s[lo] + (s[hi] - s[lo]) * (pos - lo); };
 const shiftYears = (iso: string, j: number) => `${+iso.slice(0, 4) - j}${iso.slice(4)}`.replace(/-02-29$/, "-02-28");
 
-/** Pricing per name, cached by the bars object. */
-const pricingCache = new WeakMap<Bars, ReturnType<typeof barsPricing>>();
-function pricing(b: Bars) { let p = pricingCache.get(b); if (!p) { p = barsPricing(b); pricingCache.set(b, p); } return p; }
+/** A metric's change definition (docs/metric-expansion-plan.md §3.5); omitted = % change (price). */
+export type RangeChange = { mode: "pct" | "level"; scale: number } | null | undefined;
+/** Pricing per name, cached by the bars object (and the change definition). */
+const pricingCache = new WeakMap<Bars, Map<string, ReturnType<typeof barsPricing>>>();
+function pricing(b: Bars, change?: RangeChange) {
+  const key = change?.mode === "level" ? `l${change.scale}` : "p";
+  let m = pricingCache.get(b); if (!m) { m = new Map(); pricingCache.set(b, m); }
+  let p = m.get(key); if (!p) { p = barsPricing(b, change); m.set(key, p); } return p;
+}
 
 /** The group's mean excess % return over [s, e] (null when fewer than half the members price it). */
-export function groupSpanReturn(bars: Record<string, Bars>, members: string[], s: string, e: string): number | null {
+export function groupSpanReturn(bars: Record<string, Bars>, members: string[], s: string, e: string, change?: RangeChange): number | null {
   const xs: number[] = [];
-  for (const t of members) { const b = bars[t]; if (!b?.length) continue; const r = pricing(b).returnFor(s, e); if (r != null && Number.isFinite(r)) xs.push(r); }
+  for (const t of members) { const b = bars[t]; if (!b?.length) continue; const r = pricing(b, change).returnFor(s, e); if (r != null && Number.isFinite(r)) xs.push(r); }
   return xs.length >= Math.max(2, Math.ceil(members.length / 2)) ? xs.reduce((a, c) => a + c, 0) / xs.length : null;
 }
 
@@ -31,12 +37,12 @@ export function groupSpanReturn(bars: Record<string, Bars>, members: string[], s
  * years whose shifted span ENDED before `before` count (point-in-time in the walk-forward; today
  * on the panel). Null with fewer than `minYears` years.
  */
-export function groupPeriodRange(bars: Record<string, Bars>, members: string[], start: string, end: string, before: string, qLo = 0.2, minYears = 5, maxYears = 20): GroupRange | null {
+export function groupPeriodRange(bars: Record<string, Bars>, members: string[], start: string, end: string, before: string, qLo = 0.2, minYears = 5, maxYears = 20, change?: RangeChange): GroupRange | null {
   const vals: number[] = [];
   for (let j = 1; j <= maxYears; j++) {
     const s = shiftYears(start, j), e = shiftYears(end, j);
     if (e >= before) continue;
-    const v = groupSpanReturn(bars, members, s, e);
+    const v = groupSpanReturn(bars, members, s, e, change);
     if (v !== null) vals.push(v);
   }
   if (vals.length < minYears) return null;
@@ -44,14 +50,17 @@ export function groupPeriodRange(bars: Record<string, Bars>, members: string[], 
   return { bear: q(vals, qLo), mid: q(vals, 0.5), bull: q(vals, 1 - qLo), n: vals.length };
 }
 
-/** Bear widened by k in log space (returns in %): (1 + bear)^k − 1 when bear < 0. */
-export function widenRangeBear(bearPct: number, k: number): number {
+/** Bear widened by k in log space (returns in %): (1 + bear)^k − 1 when bear < 0.
+ *  `level` (a metric's level change, docs/metric-expansion-plan.md §3.5): linear, bear × k. */
+export function widenRangeBear(bearPct: number, k: number, level = false): number {
+  if (level) return Number.isFinite(bearPct) && bearPct < 0 && k > 0 ? bearPct * k : bearPct;
   return (widenBear(1, 1 + bearPct / 100, k) - 1) * 100;
 }
 
-/** Bull widened by k in log space (returns in %): (1 + bull)^k - 1 when bull > 0. */
-export function widenRangeBull(bullPct: number, k: number): number {
+/** Bull widened by k in log space (returns in %): (1 + bull)^k - 1 when bull > 0. `level`: bull × k. */
+export function widenRangeBull(bullPct: number, k: number, level = false): number {
   if (!Number.isFinite(bullPct) || bullPct <= 0 || !(k > 0) || k === 1) return bullPct;
+  if (level) return bullPct * k;
   return (Math.pow(1 + bullPct / 100, k) - 1) * 100;
 }
 

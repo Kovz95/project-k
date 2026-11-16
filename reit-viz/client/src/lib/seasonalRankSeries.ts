@@ -14,7 +14,7 @@
 // so the series is safe for Ranking › Validate and the Pair Rank walk-forward.
 import { getMetricSeries, getTickers, type TimeValue } from "@/lib/dataService";
 import {
-  buildReturnTable, excessTables, forecastSeries, parseSeasonalMetric, yearAxis, calendarOnly, SR_DEFAULTS,
+  buildReturnTable, excessTables, forecastSeries, parseSeasonalMetric, yearAxis, calendarOnly, SR_DEFAULTS, toSeasonalBars,
   type ReturnTable, type SRBar, type SRField,
 } from "@shared/seasonalRank";
 
@@ -27,7 +27,7 @@ export function seasonalBars(symbol: string, metric = "close"): Promise<SRBar[]>
   const key = isPrice ? symbol.toUpperCase() : `${symbol.toUpperCase()}|${metric}`;
   let p = barsCache.get(key);
   if (!p) {
-    p = getMetricSeries(symbol, metric).then((pts) => pts.filter((q) => Number.isFinite(q.value) && (!isPrice || q.value > 0)).map((q) => ({ date: q.time.slice(0, 10), close: q.value })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))).catch(() => []);
+    p = getMetricSeries(symbol, metric).then((pts) => toSeasonalBars(pts, metric)).catch(() => []);
     barsCache.set(key, p);
   }
   return p;

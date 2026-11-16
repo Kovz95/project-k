@@ -29,6 +29,10 @@ export interface RankPanel {
   metrics: string[];
   /** [metric][ticker] value over dates; NaN gaps, forward-filled up to ffill[m] bars. */
   values: Float64Array[][];
+  /** Level-change outcome (docs/metric-expansion-plan.md §3.3): when set, `closes` are a
+   *  metric's levels and the forward "return" is (b − a) × fwdLevel / 100, so the ×100
+   *  displays read in the metric's change unit (bp, own units). Omitted = b / a − 1. */
+  fwdLevel?: number;
 }
 
 export interface RankValidateCfg {
@@ -289,6 +293,7 @@ export function runRankValidate(panel: RankPanel, cfgIn: RankValidateCfg, onProg
   const n = panel.tickers.length, T = panel.dates.length, K = panel.metrics.length, H = horizons.length, B = Math.max(2, cfg.nBuckets);
   const groups = cfg.groups;
   const grpOf = (i: number) => (groups ? groups[i] : 0);
+  const fwdLevel = panel.fwdLevel ?? null;
 
   // Time-series z only when it is blended in.
   const tsZ = cfg.alpha < 1 ? panel.values.map((rows) => rows.map((r) => tsZRow(r, cfg.tsWindow, cfg.tsMinBars))) : null;
@@ -318,7 +323,11 @@ export function runRankValidate(panel: RankPanel, cfgIn: RankValidateCfg, onProg
     const fwdBy = horizons.map((h) => {
       const f = new Array<number>(n).fill(NaN);
       if (d + h >= T) return f;
-      for (const i of active) { const a = panel.closes[i][d], b = panel.closes[i][d + h]; if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) f[i] = b / a - 1; }
+      for (const i of active) {
+        const a = panel.closes[i][d], b = panel.closes[i][d + h];
+        if (fwdLevel != null) { if (Number.isFinite(a) && Number.isFinite(b)) f[i] = ((b - a) * fwdLevel) / 100; }
+        else if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) f[i] = b / a - 1;
+      }
       if (groups) {
         const by = new Map<number, number[]>();
         for (const i of active) if (Number.isFinite(f[i])) (by.get(grpOf(i)) ?? by.set(grpOf(i), []).get(grpOf(i))!).push(i);
@@ -378,6 +387,12 @@ export function runRankValidate(panel: RankPanel, cfgIn: RankValidateCfg, onProg
       const top: number[] = [], bot: number[] = [];
       for (const i of active) {
         const a = panel.closes[i][d], b = panel.closes[i][next];
+        if (fwdLevel != null) {
+          if (!(Number.isFinite(a) && Number.isFinite(b))) continue;
+          const v = ((b - a) * fwdLevel) / 100;
+          if (buckets[i] === 0) top.push(v); else if (buckets[i] === B - 1) bot.push(v);
+          continue;
+        }
         if (!(Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0)) continue;
         if (buckets[i] === 0) top.push(b / a - 1); else if (buckets[i] === B - 1) bot.push(b / a - 1);
       }

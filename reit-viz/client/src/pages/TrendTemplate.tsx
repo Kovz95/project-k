@@ -373,7 +373,7 @@ export default function TrendTemplate() {
                   const open = openKey === r.key;
                   return (
                     <Fragment key={r.key}>
-                      <tr className={`border-b border-border/30 hover:bg-accent/30 cursor-pointer ${open ? "bg-accent/40" : r.grade.allPass ? "bg-emerald-500/5" : ""}`}
+                      <tr className={`border-b border-border/30 cursor-pointer ${r.grade.allPass ? "bg-emerald-500/5 hover:bg-emerald-500/10" : `hover:bg-accent/30 ${open ? "bg-accent/40" : ""}`}`}
                         onClick={() => setOpenKey(open ? null : r.key)} data-testid={`tt-row-${r.key}`}>
                         <td className="px-1.5 py-1 font-mono font-semibold whitespace-nowrap">
                           <span className="text-muted-foreground text-[9px] mr-1">{open ? "▾" : "▸"}</span>{r.ticker}

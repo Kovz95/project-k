@@ -1719,8 +1719,8 @@ function SignalRow({
 
   return (
     <tr
-      className={`border-t border-border/20 hover:bg-card/30 ${
-        sig.firing ? "bg-amber-500/5" : ""
+      className={`border-t border-border/20 ${
+        sig.firing ? "bg-amber-500/5 hover:bg-amber-500/10" : "hover:bg-card/30"
       }`}
       data-testid={`signal-row-${sig.signal}`}
     >

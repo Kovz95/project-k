@@ -1,0 +1,71 @@
+// One resolved view of "which metric, how its change is measured, how to say and colour
+// it" for an analysis run on any metric (docs/metric-expansion-plan.md §1.2 / §1.3 / M1).
+// Price is the default and resolves to exactly the old behaviour: % change, "%" units,
+// Bullish / Bearish, green = up.
+import { isPriceMetric, type ChangeMode, type ChangeSpec, type ChangeUnitLabel } from "@shared/metricChange";
+import { clientChangeSpec, clientDefaultChangeMode } from "@/lib/metricChangeClient";
+import { directionWords, type DirectionWords } from "@/lib/metricDirection";
+
+export interface MetricView {
+  /** "close" = price. */
+  metric: string;
+  isPrice: boolean;
+  mode: ChangeMode;
+  spec: ChangeSpec;
+  unit: ChangeUnitLabel;
+  words: DirectionWords;
+  /** A RISE in the metric is the favourable (green) side: price up, a yield up (cheapening);
+   *  false for multiples (a rise is richening). Rising / Falling metrics keep green = up. */
+  upGreen: boolean;
+  /** Title fragment: "price" or "P/FFO FY2 (% change)" / "Dividend Yield (level change, bp)". */
+  label: string;
+  /** Server params: {} for price, else { metric, change } (absent = price on every route). */
+  params: Record<string, string>;
+}
+
+export function metricView(metric: string | null | undefined, changeMode?: ChangeMode): MetricView {
+  const isPrice = isPriceMetric(metric);
+  const m = isPrice ? "close" : String(metric);
+  const mode: ChangeMode = isPrice ? "pct" : changeMode ?? clientDefaultChangeMode(m);
+  const spec = clientChangeSpec(m, mode);
+  const words = directionWords(m);
+  const label = isPrice ? "price" : `${m} (${mode === "pct" ? "% change" : `level change${spec.unit ? `, ${spec.unit}` : ""}`})`;
+  return {
+    metric: m, isPrice, mode, spec, unit: spec.unit, words, upGreen: words.upGood !== false, label,
+    params: isPrice ? {} : { metric: m, change: mode },
+  };
+}
+
+export const PRICE_VIEW: MetricView = metricView("close");
+
+/** "+1.23%" / "+12.3bp" / "+0.12pp" / "+0.12" — a change in the view's unit. */
+export function fmtChange(v: number | null | undefined, unit: ChangeUnitLabel = "%", d = 2): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  const sign = v > 0 ? "+" : "";
+  if (unit === "bp") return `${sign}${v.toFixed(Math.max(0, d - 1))}bp`;
+  return `${sign}${v.toFixed(d)}${unit}`;
+}
+
+/** Magnitude that saturates a heat cell: 5% / 50bp / 0.5pp / 5 own units. */
+export function heatSpan(unit: ChangeUnitLabel = "%"): number {
+  return unit === "bp" ? 50 : unit === "pp" ? 0.5 : 5;
+}
+
+/** Tailwind text class for a signed change: green on the favourable side of the view. */
+export function changeTone(v: number | null | undefined, upGreen = true, pos = "text-emerald-400", neg = "text-red-400", zero = "text-foreground"): string {
+  if (v == null || !Number.isFinite(v) || v === 0) return zero;
+  return (v > 0) === upGreen ? pos : neg;
+}
+
+/** Group-call wording (PerfGroupCalls / SeasonalGroupCalls): price = outperform / underperform;
+ *  a metric = "<up> vs rest" / "<down> vs rest" (P/FFO: "richening vs rest" in red). */
+export function groupWords(v: MetricView): { out: string; under: string; outGreen: boolean } {
+  return v.isPrice
+    ? { out: "outperform", under: "underperform", outGreen: true }
+    : { out: `${v.words.up.toLowerCase()} vs rest`, under: `${v.words.down.toLowerCase()} vs rest`, outGreen: v.upGreen };
+}
+
+/** SwCtx fields (lib/seasonalWindowColumns) for a view: nothing on price, so price headers are unchanged. */
+export function swCtxOf(v: MetricView): { unit?: ChangeUnitLabel; metric?: string; words?: { up: string; down: string } } {
+  return v.isPrice ? {} : { unit: v.unit, metric: v.metric, words: { up: v.words.up, down: v.words.down } };
+}

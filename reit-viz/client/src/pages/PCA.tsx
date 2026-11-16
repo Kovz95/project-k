@@ -595,7 +595,7 @@ function ResidualTable({
           {rowsPager.shown.map((r) => (
             <tr
               key={r.ticker}
-              className={`cursor-pointer hover:bg-primary/10 ${r.ticker === selected ? "bg-primary/20" : ""}`}
+              className={`cursor-pointer ${r.ticker === selected ? "bg-primary/20" : "hover:bg-primary/10"}`}
               onClick={() => onSelect(r.ticker)}
             >
               <td className="p-1 font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="PCA" testId={`pca-resid-open-charts-${r.ticker}`} className="ml-1.5" /></td>

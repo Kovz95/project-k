@@ -148,10 +148,13 @@ const MONTH_INDEX: Record<string, number> = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, Ma
 
 /** Average-path sparklines for seasonal windows (Seasonal Patterns / Upcoming / Seasonal Rank rows). */
 /** Seasonal sparklines with this year's live path (C3): Map key → { mean, live } (null = no history). */
-export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true): Map<string, SparkWithLive | null> {
+export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true, metric = "close"): Map<string, SparkWithLive | null> {
   const cache = useRef(new Map<string, SparkWithLive | null>());
   const [, bump] = useState(0);
-  const sig = items.map((i) => i.key).join(",");
+  // Metric runs (docs/metric-expansion-plan.md M1): the path is the metric's % path (hosts
+  // only enable this on price or % change); the cache key carries the metric.
+  const mk = metric === "close" ? "" : `|${metric}`;
+  const sig = items.map((i) => i.key).join(",") + mk;
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -159,9 +162,9 @@ export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLi
       let since = 0;
       for (const it of items) {
         if (cancelled) return;
-        if (cache.current.has(it.key)) continue;
-        const src = await pathSource(it.row, barsByName);
-        cache.current.set(it.key, src ? (src.rules === "composite" ? seasonalSparkCompositeLive : seasonalSparkLive)(src.dates, src.c, it.startMMDD, it.days) : null);
+        if (cache.current.has(it.key + mk)) continue;
+        const src = await pathSource(it.row, barsByName, metric);
+        cache.current.set(it.key + mk, src ? (src.rules === "composite" ? seasonalSparkCompositeLive : seasonalSparkLive)(src.dates, src.c, it.startMMDD, it.days) : null);
         if (++since % 10 === 0) { bump((n) => n + 1); await yieldMain(); }
       }
       if (!cancelled) bump((n) => n + 1);
@@ -170,7 +173,7 @@ export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig, enabled, barsByName]);
   const m = new Map<string, SparkWithLive | null>();
-  for (const it of items) { const s = cache.current.get(it.key); if (s !== undefined) m.set(it.key, s); }
+  for (const it of items) { const s = cache.current.get(it.key + mk); if (s !== undefined) m.set(it.key, s); }
   return m;
 }
 

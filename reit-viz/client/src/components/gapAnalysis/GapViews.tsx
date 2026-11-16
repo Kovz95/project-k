@@ -300,7 +300,7 @@ export function ConditionsView({ events, freq, horizons, hIdx, active, onPick }:
                   const on = active?.key === def.key && active.bucket === r.bucket;
                   return (
                     <tr key={r.bucket}
-                      className={`border-t border-border cursor-pointer hover:bg-card/60 ${on ? "bg-primary/20" : ""}`}
+                      className={`border-t border-border cursor-pointer ${on ? "bg-primary/20 hover:bg-primary/25" : "hover:bg-card/60"}`}
                       onClick={() => onPick(on ? null : { key: def.key, bucket: r.bucket, label: `${def.label}: ${r.bucket}` })}
                       data-testid={`gapan-cond-${def.key}-${r.bucket.replace(/\W+/g, "_")}`}>
                       <td className="px-2 py-0.5">{r.bucket}</td>

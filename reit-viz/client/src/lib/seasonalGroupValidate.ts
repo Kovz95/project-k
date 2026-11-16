@@ -35,6 +35,9 @@ export interface SGValidateInput {
   /** Bear / bull widening applied to each range (1 = off). */
   bearWiden?: number;
   bullWiden?: number;
+  /** A metric's change definition (docs/metric-expansion-plan.md §3.5): the bars are then
+   *  metric excess series and every window / outcome uses it. Omitted = % change (price). */
+  change?: { mode: "pct" | "level"; scale: number };
 }
 
 export interface SGOutcomeStat { n: number; hit: number; mean: number; t: number | null }
@@ -70,7 +73,8 @@ function stat(xsByDate: Map<string, number[]>): SGOutcomeStat {
 
 export function runGroupValidation(p: SGValidateInput, onProgress?: (done: number, total: number) => void): SGValidateResult {
   const names = p.scope.filter((t) => p.bars[t]?.length);
-  const pricing = new Map(names.map((t) => [t, barsPricing(p.bars[t])]));
+  const lvl = p.change?.mode === "level";
+  const pricing = new Map(names.map((t) => [t, barsPricing(p.bars[t], p.change)]));
   const allYears = [...new Set(names.flatMap((t) => pricing.get(t)!.years))].sort((a, b) => a - b);
   const lastDate = names.reduce((m, t) => { const b = p.bars[t]; const d = b[b.length - 1].date; return d > m ? d : m; }, "");
   const lastYear = parseInt(lastDate.slice(0, 4));
@@ -142,11 +146,12 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
         if ((rangeLastEnd.get(rk) ?? "") >= s) continue;
         const members = names.filter((t) => metaBy.get(t)?.[c.level] === c.group);
         const real = groupMean(members, s, e);
-        const rg0 = real === null ? null : groupPeriodRange(p.bars, members, s, e, D);
+        const rg0 = real === null ? null : groupPeriodRange(p.bars, members, s, e, D, 0.2, 5, 20, p.change);
         if (real === null || !rg0) continue;
         rangeLastEnd.set(rk, e);
         tallyR(rangeRaw, real, rg0.bear, rg0.bull);
-        tallyR(rangeW, real, widenRangeBear(rg0.bear, kW), widenRangeBull(rg0.bull, kB));
+        tallyR(rangeW, real, widenRangeBear(rg0.bear, kW, lvl), widenRangeBull(rg0.bull, kB, lvl));
+        if (lvl) continue; // the fitted widening is log-space: price / % change only
         rangePairs.push([1 + real / 100, 1 + rg0.bear / 100]);
         bullPairs.push([1 + real / 100, 1 + rg0.bull / 100]);
       }

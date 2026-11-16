@@ -14,7 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
-import { swHeader, swHint, swFilterLabel, type SwConcept } from "@/lib/seasonalWindowColumns";
+import { swHeader as swHeaderBase, swHint as swHintBase, swFilterLabel as swFilterLabelBase, type SwConcept, type SwCtx } from "@/lib/seasonalWindowColumns";
+import { PRICE_VIEW, fmtChange, swCtxOf, type MetricView } from "@/lib/metricView";
 import type { Hint } from "@/lib/hints/types";
 import { CourseStudyPanel } from "./CourseStudyPanel";
 import { RankCorrTable } from "@/components/ValidateTable";
@@ -82,6 +83,24 @@ const PEER_LEVELS: Array<{ v: PeerLevel; label: string }> = [
 const fmt = (v: number | null | undefined, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const pct = (v: number | null | undefined, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const tone = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+// Metric runs (docs/metric-expansion-plan.md §3.3): each component re-declares these with the
+// page's metric (unit in headers, change text, colour orientation). Price = the old text exactly.
+const swHeader = (c: SwConcept, ctx: SwCtx = {}) => swHeaderBase(c, ctx);
+const swHint = (c: SwConcept, ctx: SwCtx = {}) => swHintBase(c, ctx);
+/** Change text in the view's unit; price keeps the "+0.00%" (≥ 0 signed) form. */
+const pctOf = (mv: MetricView) => (v: number | null | undefined, d = 2) => (mv.isPrice ? pct(v, d) : fmtChange(v, mv.unit, d));
+/** Tone with the view's colour orientation (a rising multiple is red). */
+const toneOf = (mv: MetricView) => (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "text-muted-foreground" : v === 0 ? "" : (v > 0) === mv.upGreen ? "text-emerald-400" : "text-rose-400");
+/** Shadowing helpers bound to a view's SwCtx. */
+const swOf = (mv: MetricView) => {
+  const sw = swCtxOf(mv);
+  return {
+    sw,
+    swHeader: (c: SwConcept, ctx: SwCtx = {}) => swHeaderBase(c, { ...sw, ...ctx }),
+    swHint: (c: SwConcept, ctx: SwCtx = {}) => swHintBase(c, { ...sw, ...ctx }),
+    swFilterLabel: (c: SwConcept, ctx: SwCtx = {}) => swFilterLabelBase(c, { ...sw, ...ctx }),
+  };
+};
 
 /** Run on the worker; fall back inline if the worker can't start. */
 function runWorker<T>(type: "rank" | "validate", payload: unknown, onStage: (s: string) => void, inline: () => T, signal: { cancelled: boolean; terminate?: () => void }): Promise<T> {
@@ -123,6 +142,8 @@ interface SectionProps {
   setCfg: (p: Partial<SeasonalRankCfg>) => void;
   /** The page's seasonal scan settings (for the out-of-sample course study). */
   scanOpts?: SeasonalScanOpts;
+  /** The page's metric + change mode (docs/metric-expansion-plan.md §3.3). Default price. */
+  mv?: MetricView;
 }
 
 /** Event Lab › Performance › Seasonal Rank: two ways to rank. */
@@ -145,7 +166,11 @@ export function SeasonalRankSection(props: SectionProps) {
           ))}
         </div></Hinted>
       </div>
-      {pairsMode && !props.pairCount ? (
+      {pairsMode && props.mv && !props.mv.isPrice ? (
+        <div className="px-3 py-4 text-[11px] text-muted-foreground" data-testid="srk-pairs-metric">
+          Pairs are price only for now: switch the <b className="text-foreground">Run on</b> picker back to Price to rank the pair set's A/B ratios, or rank <b className="text-foreground">Stocks</b> on {props.mv.metric}.
+        </div>
+      ) : pairsMode && !props.pairCount ? (
         <div className="px-3 py-4 text-[11px] text-muted-foreground" data-testid="srk-pairs-empty">
           No pair set yet. Use the <b className="text-foreground">Pairs</b> button in the toolbar to pick legs (or a basket / group); every A/B pair of them is scanned for seasonal windows and ranked here.
         </div>
@@ -153,7 +178,7 @@ export function SeasonalRankSection(props: SectionProps) {
         <div className="px-3 py-4 text-[11px] text-muted-foreground flex items-center gap-1" data-testid="srk-pairs-busy"><Loader2 className="w-3 h-3 animate-spin" />Scanning {props.pairCount?.toLocaleString()} pair ratios…</div>
       ) : cfg.mode === "windows"
         ? <WindowsRank {...props} windowRows={pairsMode ? props.pairRows : props.windowRows} pairsMode={pairsMode} />
-        : <ForecastRank rows={props.rows} scanRows={pairsMode ? props.pairRows : props.scanRows} cfg={cfg} setCfg={setCfg} pairBars={pairsMode ? props.pairBars : undefined} />}
+        : <ForecastRank rows={props.rows} scanRows={pairsMode ? props.pairRows : props.scanRows} cfg={cfg} setCfg={setCfg} pairBars={pairsMode ? props.pairBars : undefined} mv={pairsMode ? PRICE_VIEW : props.mv ?? PRICE_VIEW} />}
     </div>
   );
 }
@@ -188,7 +213,8 @@ const W_SORT_VAL: Record<Exclude<WSortKey, "rank">, (p: WinPick) => number | str
   rest: (p) => finite(p.w.course?.restMean),
   count: (p) => p.count,
 };
-const W_FILTER_COLS: FilterColumn<RankedPick>[] = [
+/** Filter columns, labels in the view's units (the keys never change). */
+const wFilterCols = (mv: MetricView): FilterColumn<RankedPick>[] => { const { swFilterLabel } = swOf(mv); return [
   { key: "ticker", type: "text", label: "Ticker", get: (p) => String(p.row.ticker) },
   { key: "window", type: "text", label: "Best window", get: (p) => `${p.w.startLabel} → ${p.w.endLabel}` },
   { key: "days", type: "num", label: swFilterLabel("days"), get: (p) => p.w.calendarDays ?? null },
@@ -202,7 +228,7 @@ const W_FILTER_COLS: FilterColumn<RankedPick>[] = [
   { key: "course", type: "num", label: swFilterLabel("course"), get: (p) => courseShare(p.w.course) },
   { key: "rest", type: "num", label: swFilterLabel("rest"), get: (p) => finite(p.w.course?.restMean) },
   { key: "count", type: "num", label: swFilterLabel("count"), get: (p) => p.count },
-];
+]; };
 
 // Forecast-table hovers that need surface-specific wording (the rest come from lib/seasonalWindowColumns).
 const FORECAST_RANK_HINT: Hint = { does: "Position by seasonal score (highest first).", read: "Click to reverse." };
@@ -211,7 +237,13 @@ const FORECAST_COURSE_HINT: Hint = {
   note: "Latest date only: blank on an as-of date. The window was picked because it worked in most years, so these counts flatter it.",
 };
 
-function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false, pairBars, scanOpts }: SectionProps & { pairsMode?: boolean }) {
+function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false, pairBars, scanOpts, mv: mvIn }: SectionProps & { pairsMode?: boolean }) {
+  // Pairs are price only for now (the section shows a note instead on a metric run).
+  const mv = pairsMode ? PRICE_VIEW : mvIn ?? PRICE_VIEW;
+  const { swHeader, swHint } = swOf(mv);
+  const pct = pctOf(mv), tone = toneOf(mv);
+  const W_FILTER_COLS = useMemo(() => wFilterCols(mv), [mv]);
+  const upWord = mv.words.up.toLowerCase(), downWord = mv.words.down.toLowerCase();
   const studyTickers = useMemo(() => (rows ?? []).filter((r: any) => !r.isBasket && !r.isPair && !r.priceOnly).map((r: any) => String(r.ticker)), [rows]);
   const rankBy: SeasonalRankBy = cfg.wRankBy === "page" ? pageRankBy : cfg.wRankBy;
   const today = useMemo(() => new Date(), []);
@@ -262,7 +294,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
   const allRanked = useMemo(() => [...ranked.bull, ...ranked.bear], [ranked]);
 
   const sparkItems = useMemo(() => (showPaths ? (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].slice(0, 200).map((p) => ({ key: `${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`, row: p.row as any, startMMDD: p.w.startMMDD, days: p.w.calendarDays ?? 30 }))) : []), [showPaths, picks]);
-  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths);
+  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths, mv.metric);
   const [open, setOpen] = useState<string | null>(null);
   const timingLabel = cfg.timing === "any" ? "" : cfg.timing === "live" ? " · live" : ` · ≤${cfg.soonDays}d`;
   const toWeeklyRanks = () => {
@@ -296,9 +328,10 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
     const list = shownBy[side];
     const total = picks[side].length;
     const bull = side === "bull";
+    const sideGreen = bull === mv.upGreen;
     return (
       <div className="min-w-0 overflow-x-auto" data-testid={`srk-w-${side}`}>
-        <div className={`px-3 py-1 font-semibold ${bull ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : bull ? "Top bullish stocks" : "Top bearish stocks"} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span></div>
+        <div className={`px-3 py-1 font-semibold ${sideGreen ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : `Top ${bull ? upWord : downWord} stocks${mv.isPrice ? "" : ` (${mv.metric} ${bull ? "rises" : "falls"})`}`} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span></div>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground border-b border-border"><tr>
             {wth("rank", swHeader("rank"), "text-right", undefined, "rank")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "The name's strongest qualifying window on this side (picked by the rank-by stat), start → end. Sorts by calendar start date; the filter matches the label text.")}{showPaths && <th className="px-1 text-left"><Hinted id="srk-w-col-path" span hint={{ does: "Average path through the window across finished years.", read: "Ends on the Avg window % value." }}><span>Path</span></Hinted></th>}{wth("when", swHeader("starts"), "text-left", undefined, "starts")}
@@ -321,21 +354,21 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
                       const dd = p.w.calendarDays ?? 30;
                       return <td className="px-1">{v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" /> : v === null ? <span className="text-[9px] text-muted-foreground">—</span> : <Sparkline values={v.mean} overlay={v.live} zoom invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.mean.length - 1)) * dd)}`} testId={`srk-w-spark-${side}-${p.row.ticker}`} />}</td>;
                     })()}
-                    <td className="px-1.5 whitespace-nowrap">{p.status?.live ? <span className={bull ? "text-emerald-400" : "text-rose-400"}>live · {p.status.endsIn}d left</span> : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : <span className="text-muted-foreground">—</span>}</td>
+                    <td className="px-1.5 whitespace-nowrap">{p.status?.live ? <span className={sideGreen ? "text-emerald-400" : "text-rose-400"}>live · {p.status.endsIn}d left</span> : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : <span className="text-muted-foreground">—</span>}</td>
                     <td className={`px-1.5 text-right font-mono ${tone(p.w.avgReturn)}`}>{pct(p.w.avgReturn, 1)}</td>
                     <td className="px-1.5 text-right font-mono">{pct(p.w.medianReturn ?? null, 1)}</td>
                     <td className="px-1.5 text-right font-mono">{fmt(p.w.winRate, 0)}</td>
                     <td className="px-1.5 text-right font-mono font-semibold">{fmt(p.w.tStat)}</td>
                     <td className="px-1.5 text-right font-mono">{p.w.years}</td>
                     <td className={`px-1.5 text-right font-mono whitespace-nowrap ${tone(p.w.current?.ret ?? null)}`}>{p.w.current ? pct(p.w.current.ret, 1) : "—"}{track === "against" && <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-300 text-[9px] font-semibold font-sans" data-testid={`srk-w-against-${side}-${p.row.ticker}`}>against</span>}{track === "with" && <span className="ml-0.5 text-[9px] text-emerald-400">✓</span>}</td>
-                    <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-w-course-${side}-${p.row.ticker}`}>{p.w.course ? <CourseBadge course={p.w.course} bull={bull} compact /> : <span className="text-muted-foreground/50">—</span>}</td>
-                    <td className="px-1.5 text-right">{p.w.course ? <CourseRest course={p.w.course} bull={bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
+                    <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-w-course-${side}-${p.row.ticker}`}>{p.w.course ? <CourseBadge course={p.w.course} bull={bull} compact unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}</td>
+                    <td className="px-1.5 text-right">{p.w.course ? <CourseRest course={p.w.course} bull={bull} unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}</td>
                     <td className="px-1.5 text-right font-mono text-muted-foreground">{p.count}</td>
                     <td className="px-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} />{loadPaths && <PeriodChartsButton symbol={p.row.ticker} label={`${p.row.ticker} · ${p.w.startLabel} → ${p.w.endLabel} (${bull ? "bullish" : "bearish"})`} source="Event Lab · Seasonal Rank" bullish={bull} load={() => loadPaths(p.row, p.w)} className="ml-1" testId={`srk-w-period-${side}-${p.row.ticker}`} />}</td>
                   </tr>
                   {isOpen && loadPaths && (
                     <tr className="border-b border-border"><td colSpan={15} className="px-2 py-2 bg-card/30">
-                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} />
+                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} unit={mv.unit} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`} />
                     </td></tr>
                   )}
                 </Fragment>
@@ -343,8 +376,8 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
             })}
           </tbody>
         </table>
-        {!list.length && total > 0 && <div className="px-3 py-3 text-muted-foreground text-[11px]">No {bull ? "bullish" : "bearish"} rows match the column filters.</div>}
-        {!total && <div className="px-3 py-3 text-muted-foreground text-[11px]">No stock has a qualifying {bull ? "bullish" : "bearish"} window{cfg.timing === "any" ? "" : " with this timing"}.</div>}
+        {!list.length && total > 0 && <div className="px-3 py-3 text-muted-foreground text-[11px]">No {bull ? upWord : downWord} rows match the column filters.</div>}
+        {!total && <div className="px-3 py-3 text-muted-foreground text-[11px]">No stock has a qualifying {bull ? upWord : downWord} window{cfg.timing === "any" ? "" : " with this timing"}.</div>}
       </div>
     );
   };
@@ -371,7 +404,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
           <Hinted id="srk-w-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!shownBy.bull.length && !shownBy.bear.length} onClick={csv} data-testid="srk-w-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
         </div>
       </div>
-      <CourseStudyPanel subject={pairsMode ? "pairs" : "stocks"} tickers={studyTickers} pairBars={pairBars} scanOpts={scanOpts} />
+      <CourseStudyPanel subject={pairsMode ? "pairs" : "stocks"} tickers={studyTickers} pairBars={pairBars} scanOpts={scanOpts} mv={mv} />
       <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at rank corr. t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
       <ColumnFilterBar cf={cf} shown={shownBy.bull.length + shownBy.bear.length} total={picks.bull.length + picks.bear.length} className="px-3 py-1 border-b border-border bg-card/30" />
       <div className="grid grid-cols-1 min-[1680px]:grid-cols-2 gap-x-3">
@@ -382,7 +415,9 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
   );
 }
 
-function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
+function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = PRICE_VIEW }: {
+  /** The page's metric + change mode (§3.3): bars, tables, Validate and units follow it. */
+  mv?: MetricView;
   /** Pairs mode: each pair's ratio bars (A ÷ B); the scope's stocks are ignored and peers are off. */
   pairBars?: Record<string, Array<{ date: string; close: number }>>;
   /** The page's scope rows (ticker, name, classification fields). */
@@ -397,6 +432,11 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
   const tickers = useMemo(() => (pairBars ? Object.keys(pairBars).filter((k) => (pairBars[k]?.length ?? 0) > 300).sort() : [...new Set(rows.filter((r) => !r.isBasket && !r.isPair).map((r) => String(r.ticker)))]), [rows, pairBars]);
   const rowBy = useMemo(() => new Map(rows.map((r) => [String(r.ticker), r])), [rows]);
   const h = srHorizon(cfg.horizon);
+  const { swHeader, swHint, swFilterLabel } = swOf(mv);
+  const pct = pctOf(mv), tone = toneOf(mv);
+  /** Span change rule for the engine (omitted on price → the price tables, unchanged). */
+  const srChange = useMemo(() => (mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale }), [mv]);
+  const uLbl = mv.unit === "%" ? "%" : `(${mv.unit || "chg"})`;
 
   // ── Load closes (cached per name in lib/seasonalRankSeries) ──
   const [bars, setBars] = useState<Map<string, SRBar[]>>(new Map());
@@ -411,13 +451,14 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
     const lane = async () => {
       for (;;) {
         const k = i++; if (k >= tickers.length || cancelled) return;
-        const b = await seasonalBars(tickers[k]); if (b.length > 300) out.set(tickers[k], b);
+        // The page's metric (price keeps its > 0 filter; a metric keeps every finite value).
+        const b = await seasonalBars(tickers[k], mv.metric); if (b.length > 300) out.set(tickers[k], b);
         done++; if (done % 5 === 0 || done === tickers.length) setLoadProg([done, tickers.length]);
       }
     };
     void Promise.all(Array.from({ length: 8 }, lane)).then(() => { if (!cancelled) { setBars(out); setLoadProg(null); } });
     return () => { cancelled = true; };
-  }, [tickKey, pairBars]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tickKey, pairBars, mv.metric]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const input = useMemo<SRInput | null>(() => {
     const names = tickers.filter((t) => bars.has(t));
@@ -431,8 +472,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
       if (!ids.has(g)) ids.set(g, ids.size);
       return ids.get(g)!;
     });
-    return { names, bars: names.map((t) => bars.get(t)!), groups, opts: { horizonDays: h.days, minYears: cfg.minYears, lookback: cfg.lookback, shrinkK: cfg.shrinkK }, peers: pairs ? false : cfg.peers, minPeers: 3, calendarOnly: cfg.calendarOnly };
-  }, [tickers, bars, rowBy, cfg.peerLevel, cfg.peers, cfg.calendarOnly, cfg.minYears, cfg.lookback, cfg.shrinkK, h.days, pairs]);
+    return { names, bars: names.map((t) => bars.get(t)!), groups, opts: { horizonDays: h.days, minYears: cfg.minYears, lookback: cfg.lookback, shrinkK: cfg.shrinkK }, peers: pairs ? false : cfg.peers, minPeers: 3, calendarOnly: cfg.calendarOnly, ...(srChange ? { change: srChange } : {}) };
+  }, [tickers, bars, rowBy, cfg.peerLevel, cfg.peers, cfg.calendarOnly, cfg.minYears, cfg.lookback, cfg.shrinkK, h.days, pairs, srChange]);
 
   // ── Rank ──
   const [res, setRes] = useState<SRRankResult | null>(null);
@@ -502,7 +543,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
     return list;
   }, [res, rowBy, cfg.peerLevel]);
 
-  const expHeader = cfg.peers && cfg.calendarOnly ? "Expected (adj.) %" : cfg.peers ? "Expected vs peers %" : cfg.calendarOnly ? "Expected vs calendar %" : swHeader("exp");
+  const expHeader = cfg.peers && cfg.calendarOnly ? `Expected (adj.) ${uLbl}` : cfg.peers ? `Expected vs peers ${uLbl}` : cfg.calendarOnly ? `Expected vs calendar ${uLbl}` : swHeader("exp");
   const filterCols = useMemo<FilterColumn<View>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (v) => v.ticker },
     { key: "name", type: "text", label: "Name", get: (v) => v.name },
@@ -517,8 +558,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
     { key: "live", type: "num", label: swFilterLabel("live"), get: (v) => liveBy.get(v.ticker)?.live ?? null },
     { key: "next", type: "num", label: swFilterLabel("next", { soonDays: cfg.soonDays }), get: (v) => liveBy.get(v.ticker)?.next ?? null },
     { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (v) => courseShare(courseFor(v)?.c) },
-    { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (v) => courseFor(v)?.c.restMean ?? null },
-  ], [liveBy, courseBy, atLatest, expHeader, cfg.soonDays]); // eslint-disable-line react-hooks/exhaustive-deps
+    { key: "rest", type: "num", label: mv.isPrice ? REST_FILTER_LABEL : swFilterLabel("rest"), get: (v) => courseFor(v)?.c.restMean ?? null },
+  ], [liveBy, courseBy, atLatest, expHeader, cfg.soonDays, mv]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-seasonal-rank" });
 
   const [sortKey, setSortKey] = useState<SortKey>("rank");
@@ -631,7 +672,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
           <Input type="number" min={0} max={50} value={cfg.shrinkK} onChange={(e) => setCfg({ shrinkK: Math.max(0, +e.target.value || 0) })} className="h-6 w-12 text-[11px]" data-testid="srk-shrink" /></label></Hinted>
         <Hinted id="srk-show-n"><label className="flex items-center gap-1 text-[11px] text-muted-foreground">show
           <Input type="number" min={0} value={cfg.showN} onChange={(e) => setCfg({ showN: Math.max(0, Math.round(+e.target.value || 0)) })} className="h-6 w-12 text-[11px]" data-testid="srk-show-n" />(0 = all)</label></Hinted>
-        {(busy || loadProg) && <span className="flex items-center gap-1 text-muted-foreground" data-testid="srk-busy"><Loader2 className="w-3 h-3 animate-spin" />{loadProg ? `loading prices ${loadProg[0]}/${loadProg[1]}` : "ranking…"}</span>}
+        {(busy || loadProg) && <span className="flex items-center gap-1 text-muted-foreground" data-testid="srk-busy"><Loader2 className="w-3 h-3 animate-spin" />{loadProg ? `loading ${mv.isPrice ? "prices" : mv.metric} ${loadProg[0]}/${loadProg[1]}` : "ranking…"}</span>}
         <div className="ml-auto flex items-center gap-1">
           {!pairs && <Hinted id="srk-weekly"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWeeklyRanks} data-testid="srk-weekly"><ListOrdered className="w-3 h-3 mr-1" />Weekly Ranks</Button></Hinted>}
           {!pairs && <Hinted id="srk-wall"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={!ranked.length} onClick={toWall} data-testid="srk-wall"><WallIcon className="w-3 h-3 mr-1" />Wall</Button></Hinted>}
@@ -642,7 +683,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
       {/* What the score is + the distribution */}
       {res && (
         <div className="flex items-center gap-3 flex-wrap px-3 py-1 border-b border-border text-[11px] text-muted-foreground" data-testid="srk-meta">
-          <span>Span <b className="text-foreground">{spanLabel}</b> as of {res.asOf} · each name scored on <b className="text-foreground">prior years only</b> ({res.firstYear}–{(+res.asOf.slice(0, 4)) - 1}){res.peers ? ` · return minus its ${PEER_LEVELS.find((p) => p.v === cfg.peerLevel)?.label.toLowerCase()} peers (self excluded, ≥ 3)` : " · own return"}{res.calendarOnly ? " · minus each year's average span (calendar only)" : ""} · score = t × √(n / (n + {cfg.shrinkK}))</span>
+          <span>{!mv.isPrice && <><b className="text-foreground" data-testid="srk-metric-label">{mv.label}</b> · {tickers.length - (input?.names.length ?? 0) > 0 ? `${tickers.length - (input?.names.length ?? 0)} names with no ${mv.metric} history (≥ 300 values) left out · ` : ""}</>}Span <b className="text-foreground">{spanLabel}</b> as of {res.asOf} · each name scored on <b className="text-foreground">prior years only</b> ({res.firstYear}–{(+res.asOf.slice(0, 4)) - 1}){res.peers ? ` · return minus its ${PEER_LEVELS.find((p) => p.v === cfg.peerLevel)?.label.toLowerCase()} peers (self excluded, ≥ 3)` : " · own return"}{res.calendarOnly ? " · minus each year's average span (calendar only)" : ""} · score = t × √(n / (n + {cfg.shrinkK}))</span>
           <span className="flex items-center gap-1" title="Score distribution across the scope, −4 … +4. |score| ≥ 2 is roughly the bar for one name; with many names a few will clear it by chance.">
             <svg width="96" height="18" data-testid="srk-hist">
               {hist.bins.map((c, i) => { const mx = Math.max(1, ...hist.bins); const hgt = (c / mx) * 16; return <rect key={i} x={i * 6} y={18 - hgt} width={5} height={hgt} fill={i < 4 ? "#f43f5e" : i >= 12 ? "#34d399" : "#64748b"} />; })}
@@ -672,7 +713,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
             {th("live", swHeader("live"), "text-right", undefined, swHint("live"))}
             {th("next", swHeader("next", { soonDays: cfg.soonDays }), "text-right", undefined, swHint("next", { soonDays: cfg.soonDays }))}
             {th("course", COURSE_HEADER, "text-right", undefined, FORECAST_COURSE_HINT)}
-            {th("rest", REST_HEADER, "text-right", undefined, restHint())}
+            {th("rest", mv.isPrice ? REST_HEADER : swHeader("rest"), "text-right", undefined, mv.isPrice ? restHint() : swHint("rest"))}
             <th />
           </tr>
         </thead>
@@ -702,9 +743,9 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
                     return (
                       <>
                         <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-course-${v.ticker}`} title={lc ? `Live window ${lc.label} (t ${lc.t.toFixed(2)})` : none}>
-                          {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
+                          {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
                         </td>
-                        <td className="px-1.5 text-right" data-testid={`srk-rest-${v.ticker}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
+                        <td className="px-1.5 text-right" data-testid={`srk-rest-${v.ticker}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}</td>
                       </>
                     );
                   })()}
@@ -712,7 +753,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
                 </tr>
                 {isOpen && res && (
                   <tr className="border-b border-border"><td colSpan={16} className="px-3 py-2 bg-card/30">
-                    <RowDetail v={v} asOf={res.asOf} days={res.horizonDays} adjusted={res.peers || res.calendarOnly} bars={bars.get(v.ticker) ?? []} onClose={() => setOpen(null)} />
+                    <RowDetail v={v} asOf={res.asOf} days={res.horizonDays} adjusted={res.peers || res.calendarOnly} bars={bars.get(v.ticker) ?? []} onClose={() => setOpen(null)} mv={mv} />
                   </td></tr>
                 )}
               </Fragment>
@@ -721,7 +762,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
         </tbody>
       </table>
       {!busy && !loadProg && res && shown.length === 0 && <div className="text-center py-6 text-muted-foreground">No names match the filters.</div>}
-      {!busy && !loadProg && !input && <div className="text-center py-6 text-muted-foreground" data-testid="srk-empty">Need at least 2 names with ≥ 300 daily closes in scope.</div>}
+      {!busy && !loadProg && !input && <div className="text-center py-6 text-muted-foreground" data-testid="srk-empty">{mv.isPrice ? "Need at least 2 names with ≥ 300 daily closes in scope." : `Need at least 2 names with ≥ 300 values of ${mv.metric} in scope.`}</div>}
 
       {/* Validate */}
       <div className="border-t border-border px-3 py-2 space-y-1.5" data-testid="srk-validate">
@@ -737,13 +778,15 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
             : <Hinted id="srk-val-run"><Button size="sm" className="h-6 px-2 text-[11px]" disabled={!input} onClick={runValidate} data-testid="srk-val-run"><Play className="w-3 h-3 mr-1" />Run</Button></Hinted>}
         </div>
         {valErr && <div className="text-rose-400 text-[11px]">{valErr}</div>}
-        {val && <ValidateCard val={val} />}
+        {val && <ValidateCard val={val} mv={mv} />}
       </div>
     </div>
   );
 }
 
-function RowDetail({ v, asOf, days, adjusted, bars, onClose }: { v: { ticker: string; name: string; r: SRRow; chosen: SRRow["raw"] }; asOf: string; days: number; adjusted: boolean; bars: SRBar[]; onClose: () => void }) {
+function RowDetail({ v, asOf, days, adjusted, bars, onClose, mv = PRICE_VIEW }: { v: { ticker: string; name: string; r: SRRow; chosen: SRRow["raw"] }; asOf: string; days: number; adjusted: boolean; bars: SRBar[]; onClose: () => void; mv?: MetricView }) {
+  const change = mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale };
+  const pct = pctOf(mv);
   const st = v.chosen;
   const years = st.years ?? [], rets = st.rets ?? [];
   const mx = Math.max(1e-9, ...rets.map(Math.abs));
@@ -758,26 +801,26 @@ function RowDetail({ v, asOf, days, adjusted, bars, onClose }: { v: { ticker: st
       <div className="text-[11px] text-muted-foreground">Prior-year values of the span{adjusted ? " (adjusted: minus peers / the year's average span, per the settings)" : " (own return)"} — what the score is built from:</div>
       <div className="flex items-end gap-1 h-20" data-testid={`srk-years-${v.ticker}`}>
         {rets.map((r, i) => (
-          <div key={i} className="flex flex-col items-center justify-end h-full" title={`${years[i]}: ${r.toFixed(2)}%`}>
-            <div style={{ height: `${(Math.abs(r) / mx) * 60}px` }} className={`w-3 ${r >= 0 ? "bg-emerald-500/70" : "bg-rose-500/70"}`} />
+          <div key={i} className="flex flex-col items-center justify-end h-full" title={`${years[i]}: ${mv.isPrice ? `${r.toFixed(2)}%` : pct(r)}`}>
+            <div style={{ height: `${(Math.abs(r) / mx) * 60}px` }} className={`w-3 ${(r >= 0) === mv.upGreen ? "bg-emerald-500/70" : "bg-rose-500/70"}`} />
             <span className="text-[8px] text-muted-foreground">{String(years[i]).slice(2)}</span>
           </div>
         ))}
       </div>
       {bars.length > 300 && (
         <SeasonalPathPanel ticker={v.ticker} name={v.name} window={w} direction={v.r.raw.mean >= 0 ? "bullish" : "bearish"}
-          load={async () => { const { years: ys, asOf: ao, returnFor } = barsReturnFor(bars); return seasonalWindowPaths(ys, returnFor, startMMDD, days, ao); }}
-          onClose={onClose} />
+          load={async () => { const { years: ys, asOf: ao, returnFor } = barsReturnFor(bars, change); return seasonalWindowPaths(ys, returnFor, startMMDD, days, ao); }}
+          onClose={onClose} unit={mv.unit} metricKey={mv.isPrice ? "" : `srk|${mv.metric}|${mv.mode}`} />
       )}
     </div>
   );
 }
 
-function ValidateCard({ val }: { val: SRValidateResult }) {
+function ValidateCard({ val, mv = PRICE_VIEW }: { val: SRValidateResult; mv?: MetricView }) {
   const lines: Array<{ key: string; label: string; r?: RankValidateResult; note: string }> = [
     { key: "real", label: "Seasonal score", r: val.real, note: "the ranking above, rebuilt at each month-end from prior years only" },
     { key: "placebo", label: "Calendar placebo", r: val.placebo, note: "same returns, each year's calendar rotated at random — any 'edge' here is noise" },
-    { key: "rw", label: "Random walks", r: val.randomWalk, note: "the whole pipeline on simulated prices with each name's volatility" },
+    { key: "rw", label: "Random walks", r: val.randomWalk, note: mv.mode === "level" ? `the whole pipeline on simulated level walks with each name's daily ${mv.metric} change σ` : mv.isPrice ? "the whole pipeline on simulated prices with each name's volatility" : `the whole pipeline on simulated ${mv.metric} paths with each name's volatility` },
     { key: "mined-oos", label: "Mined windows · out of sample", r: val.minedOOS, note: "Seasonal Patterns' best windows found on prior years only" },
     { key: "mined-is", label: "Mined windows · in sample", r: val.minedIS, note: "the same scan seeing every year — the look-ahead the tables imply" },
   ];
@@ -791,7 +834,7 @@ function ValidateCard({ val }: { val: SRValidateResult }) {
     <div className="space-y-1" data-testid="srk-val-result">
       <div className="text-[11px]" data-testid="srk-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{val.names} names · {val.real.rows.length} rebalances · {(val.ms / 1000).toFixed(1)}s</span></div>
       <RankCorrTable testId="srk-val-table" rowHeader={{ label: "Score", hint: "The seasonal score, then controls run through the same walk-forward test." }}
-        horizons={hs.map((x) => x.label)} horizonInHeader stats={["ic", "icT", "icPos", "spread"]} bucket="fifth" periods="rebalances" noteLabel="What it is"
+        horizons={hs.map((x) => x.label)} horizonInHeader stats={["ic", "icT", "icPos", "spread"]} bucket="fifth" periods="rebalances" noteLabel="What it is" spreadUnit={mv.unit}
         rows={lines.filter((l) => l.r).map((l) => ({
           testId: `srk-val-${l.key}`, label: <span className="font-medium whitespace-nowrap">{l.label}</span>, note: l.note,
           cells: l.r!.summaries.map((s) => ({ ic: s.icMean, icT: s.icT, icPos: s.icHit === null ? null : s.icHit * 100, spread: s.lsMean === null ? null : s.lsMean * 100 })),

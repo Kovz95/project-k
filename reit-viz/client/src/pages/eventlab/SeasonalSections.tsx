@@ -19,6 +19,7 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { CourseBadge, CourseRest } from "@/components/CourseBadge";
 import { Hinted } from "@/components/Hinted";
 import { swHeader, swHint, type SwConcept } from "@/lib/seasonalWindowColumns";
+import { PRICE_VIEW, changeTone, fmtChange, heatSpan, swCtxOf, type MetricView } from "@/lib/metricView";
 import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import type { ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -274,15 +275,18 @@ export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }:
 
 type SortKey = "rank" | "ticker" | "name" | "yrs" | "window" | "days" | "avg" | "med" | "win" | "n" | "t" | "course" | "rest";
 
-function HeatCell({ value }: { value: number | null | undefined }) {
+/** Signed change cell. `mv` (metric runs): the unit (bp …) and the colour orientation — a
+ *  rise in a multiple (richening) is red; price keeps green = up and "%". */
+function HeatCell({ value, mv = PRICE_VIEW }: { value: number | null | undefined; mv?: MetricView }) {
   if (value == null) return <span className="text-muted-foreground">-</span>;
-  const clamped = Math.max(-5, Math.min(5, value)) / 5;
+  const span = heatSpan(mv.unit);
+  const clamped = (Math.max(-span, Math.min(span, value)) / span) * (mv.upGreen ? 1 : -1);
   const intensity = Math.abs(clamped) * 0.25;
   const bg = clamped > 0 ? `rgba(34, 197, 94, ${intensity})` : clamped < 0 ? `rgba(239, 68, 68, ${intensity})` : "transparent";
-  const colorClass = value > 0 ? "text-emerald-400" : value < 0 ? "text-red-400" : "text-foreground";
+  const colorClass = changeTone(value, mv.upGreen);
   return (
     <span className={`font-mono text-xs tabular-nums ${colorClass} px-1.5 py-0.5 rounded`} style={{ backgroundColor: bg }}>
-      {value > 0 ? "+" : ""}{value.toFixed(2)}%
+      {fmtChange(value, mv.unit, 2)}
     </span>
   );
 }
@@ -311,8 +315,11 @@ export function compositeChartSymbol(
 }
 
 export function WindowsSection({
-  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths, basketIdByName, showPaths = false, barsByName,
+  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths, basketIdByName, showPaths = false, barsByName, mv = PRICE_VIEW,
 }: {
+  /** The page's metric + change mode (docs/metric-expansion-plan.md M1): units, direction words
+   *  and colours. "bull" stays the side where the metric RISES on average. Default price. */
+  mv?: MetricView;
   /** Path sparkline column (docs/perf-path-charts-plan.md): each window's average path. */
   showPaths?: boolean;
   /** Composite bars (baskets / pairs) for their sparklines. */
@@ -412,7 +419,13 @@ export function WindowsSection({
   }, [layout, withWindows, sideKey, sortKey, sortAsc, rankBy, side]);
 
   // Window-stat headers + hovers come from lib/seasonalWindowColumns (pass the concept).
-  const swCtx = { side: bull ? "bull" : "bear" } as const;
+  const swCtx = { side: bull ? "bull" : "bear", ...swCtxOf(mv) } as const;
+  // Side colour: green on the favourable side (a rising multiple is richening → red).
+  const sideGreen = bull === mv.upGreen;
+  const sideCls = sideGreen ? "text-emerald-400" : "text-red-400";
+  const sideWord = bull ? mv.words.up : mv.words.down;
+  /** Live change text: price keeps its "+0.0%" (≥ 0 gets a sign); metrics use their unit. */
+  const liveChg = (v: number, d: number) => (mv.isPrice ? `${v >= 0 ? "+" : ""}${v.toFixed(d)}%` : fmtChange(v, mv.unit, d));
   const th = (k: SortKey, label: string, align: "left" | "right", filter: ReactNode, title?: string, concept?: SwConcept) => (
     <th
       key={k}
@@ -438,7 +451,7 @@ export function WindowsSection({
     const list = layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems.slice(0, FLAT_RENDER_CAP);
     return list.slice(0, 600).map(({ row, w }) => ({ key: `${row.ticker}|${w.startMMDD}|${w.calendarDays}`, row: row as any, startMMDD: w.startMMDD, days: w.calendarDays ?? 30 }));
   }, [showPaths, layout, tickerGroups, flatItems]);
-  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths);
+  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths, mv.metric);
   const sparkCell = (row: SeasonalPatternRow, w: SeasonalWindow) => {
     if (!showPaths) return null;
     const v = sparks.get(`${row.ticker}|${w.startMMDD}|${w.calendarDays}`);
@@ -462,19 +475,19 @@ export function WindowsSection({
     <>
       <td className="px-1.5 py-1 text-xs whitespace-nowrap">
         <span className="text-muted-foreground mr-1 text-[9px]">{isOpen ? "▾" : "▸"}</span>
-        <span className={`${bull ? "text-emerald-400" : "text-red-400"} font-medium`}>{w.startLabel}</span>
+        <span className={`${sideCls} font-medium`}>{w.startLabel}</span>
         <span className="text-muted-foreground mx-0.5">→</span>
-        <span className={`${bull ? "text-emerald-400" : "text-red-400"} font-medium`}>{w.endLabel}</span>
+        <span className={`${sideCls} font-medium`}>{w.endLabel}</span>
         {w.current && (
           <span
             className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-amber-400"
             title={w.current.ret == null
               ? `Live: started ${w.current.start}, no close after the start yet`
-              : `Live now: ${w.current.ret >= 0 ? "+" : ""}${w.current.ret.toFixed(2)}% from ${w.current.start} to the ${w.current.asOf} close (${w.current.daysIn} of ${w.calendarDays} days)`}
+              : `Live now: ${liveChg(w.current.ret, 2)} from ${w.current.start} to the ${w.current.asOf} close (${w.current.daysIn} of ${w.calendarDays} days)`}
             data-testid="seasonal-live-chip"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-            {w.current.ret == null ? "live" : `${w.current.ret >= 0 ? "+" : ""}${w.current.ret.toFixed(1)}%`}
+            {w.current.ret == null ? "live" : liveChg(w.current.ret, 1)}
             {liveTrack(w, bull) === "against" && <span className="ml-0.5 px-1 rounded bg-yellow-400/25 text-yellow-300 font-semibold" data-testid="seasonal-live-against">against</span>}
             {liveTrack(w, bull) === "with" && <span className="ml-0.5 text-emerald-400">✓</span>}
           </span>
@@ -483,16 +496,16 @@ export function WindowsSection({
       </td>
       {row && sparkCell(row, w)}
       <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.calendarDays ?? "—"}</td>
-      <td className="px-1.5 py-1 text-right"><HeatCell value={w.avgReturn} /></td>
-      <td className="px-1.5 py-1 text-right"><HeatCell value={w.medianReturn} /></td>
+      <td className="px-1.5 py-1 text-right"><HeatCell value={w.avgReturn} mv={mv} /></td>
+      <td className="px-1.5 py-1 text-right"><HeatCell value={w.medianReturn} mv={mv} /></td>
       <td className="px-1.5 py-1 text-right"><WinCell value={w.winRate} /></td>
       <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.years}</td>
       <td className={`px-1.5 py-1 text-right font-mono text-xs tabular-nums ${Math.abs(w.tStat) >= 3 ? "text-foreground font-semibold" : "text-muted-foreground"}`}>{w.tStat.toFixed(2)}</td>
       <td className="px-1.5 py-1 text-right text-xs whitespace-nowrap" data-testid={row ? `seasonal-${side}-course-${row.ticker}` : undefined}>
-        {w.course ? <CourseBadge course={w.course} bull={bull} compact testId="seasonal-live-course" /> : <span className="text-muted-foreground/50">—</span>}
+        {w.course ? <CourseBadge course={w.course} bull={bull} compact testId="seasonal-live-course" unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
       </td>
       <td className="px-1.5 py-1 text-right text-xs" data-testid={row ? `seasonal-${side}-rest-${row.ticker}` : undefined}>
-        {w.course ? <CourseRest course={w.course} bull={bull} /> : <span className="text-muted-foreground/50">—</span>}
+        {w.course ? <CourseRest course={w.course} bull={bull} unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
       </td>
     </>
   );
@@ -510,6 +523,8 @@ export function WindowsSection({
             name={row.name}
             window={w}
             direction={bull ? "bullish" : "bearish"}
+            unit={mv.unit}
+            metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
             load={() => loadPaths(row, w)}
             chartSymbol={symOf(row)}
             onOpenCharts={plain ? () => navigateToTicker(row.ticker) : undefined}
@@ -548,14 +563,14 @@ export function WindowsSection({
   return (
     <div data-testid={`seasonal-${side}-section`}>
       <SectionHeader
-        title={bull ? "Top Bullish Windows" : "Top Bearish Windows"}
-        tone={side}
+        title={`Top ${sideWord} Windows`}
+        tone={sideGreen ? "bull" : "bear"}
         collapsed={collapsed}
         onToggle={() => setCollapsed((c) => !c)}
         testId={`seasonal-${side}-header`}
         badges={
           <>
-            <Badge tone={side}>{withWindows.length} names</Badge>
+            <Badge tone={sideGreen ? "bull" : "bear"}>{withWindows.length} names</Badge>
             <Badge>{windowCount} windows</Badge>
             {cfWin.active.length > 0 && <Badge tone="amber">{cfWin.active.length} filter{cfWin.active.length === 1 ? "" : "s"}</Badge>}
             {weakHidden > 0 && (
@@ -565,7 +580,9 @@ export function WindowsSection({
             )}
           </>
         }
-        subtitle={bull ? "average return > 0 · % yrs right way = years up" : "average return < 0 · % yrs right way = years down"}
+        subtitle={mv.isPrice
+          ? (bull ? "average return > 0 · % yrs right way = years up" : "average return < 0 · % yrs right way = years down")
+          : (bull ? `${mv.metric} rises on average · % yrs right way = years it rose` : `${mv.metric} falls on average · % yrs right way = years it fell`)}
         right={
           <Seg
             value={layout}
@@ -589,14 +606,14 @@ export function WindowsSection({
                 {th("yrs", swHeader("yrs"), "right", tf("yearsOfData"), undefined, "yrs")}
                 {th("window", swHeader("window"), "left", wf("window"), undefined, "window")}
                 {showPaths && <th className="px-1 py-1 text-[10px] font-medium text-muted-foreground text-left" title="Average path through the window across finished years; its end = Avg. Click the row for the full chart." data-testid={`seasonal-${side}-path-col`}>Path</th>}
-                {th("days", swHeader("days"), "right", wf("days"), undefined, "days")}
-                {th("avg", swHeader("avg"), "right", wf("avg"), undefined, "avg")}
-                {th("med", swHeader("med"), "right", wf("med"), undefined, "med")}
-                {th("win", swHeader("win"), "right", wf("win"), undefined, "win")}
-                {th("n", swHeader("n"), "right", wf("n"), undefined, "n")}
-                {th("t", swHeader("t"), "right", wf("t"), undefined, "t")}
-                {th("course", swHeader("course"), "right", wf("course"), undefined, "course")}
-                {th("rest", swHeader("rest"), "right", wf("rest"), undefined, "rest")}
+                {th("days", swHeader("days", swCtx), "right", wf("days"), undefined, "days")}
+                {th("avg", swHeader("avg", swCtx), "right", wf("avg"), undefined, "avg")}
+                {th("med", swHeader("med", swCtx), "right", wf("med"), undefined, "med")}
+                {th("win", swHeader("win", swCtx), "right", wf("win"), undefined, "win")}
+                {th("n", swHeader("n", swCtx), "right", wf("n"), undefined, "n")}
+                {th("t", swHeader("t", swCtx), "right", wf("t"), undefined, "t")}
+                {th("course", swHeader("course", swCtx), "right", wf("course"), undefined, "course")}
+                {th("rest", swHeader("rest", swCtx), "right", wf("rest"), undefined, "rest")}
               </tr>
             </thead>
             <tbody>
@@ -662,8 +679,8 @@ export function WindowsSection({
                 <tr>
                   <td colSpan={12} className="text-center py-6 text-[11px] text-muted-foreground">
                     {pool.length === 0
-                      ? `No ${bull ? "bullish" : "bearish"} windows with at least the minimum years of data.`
-                      : `No ${bull ? "bullish" : "bearish"} window passes the filters${minAbsT > 0 ? ` and |t| ≥ ${minAbsT}` : ""} (searched the ${poolSize} strongest per name).`}
+                      ? `No ${sideWord.toLowerCase()} windows with at least the minimum years of data.`
+                      : `No ${sideWord.toLowerCase()} window passes the filters${minAbsT > 0 ? ` and |t| ≥ ${minAbsT}` : ""} (searched the ${poolSize} strongest per name).`}
                   </td>
                 </tr>
               )}

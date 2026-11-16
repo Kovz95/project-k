@@ -16,12 +16,15 @@ export interface PerfGroupResult {
   missing: string[];
   /** Cancelled part way, so `rows` is partial. */
   stopped?: boolean;
+  /** Metric runs (docs/metric-expansion-plan.md M1): names with price only — no such metric. */
+  noMetric?: string[];
 }
 
 export async function loadPerfGroupRows(
   view: PerfGroupView,
   members: ScopeRow[],
-  params: { start?: string; end?: string; touch?: number; minDays?: number; maxDays?: number; minYears?: number; steps?: number; grid?: string; top?: number; distinct?: boolean },
+  /** `metric` / `change` (absent = price): the server answers names without the metric in `noMetric`. */
+  params: { start?: string; end?: string; touch?: number; minDays?: number; maxDays?: number; minYears?: number; steps?: number; grid?: string; top?: number; distinct?: boolean; metric?: string; change?: string },
   onProgress?: (done: number, total: number) => void,
   /** Aborting keeps the rows so far and sets `stopped`. */
   signal?: AbortSignal,
@@ -34,6 +37,7 @@ export async function loadPerfGroupRows(
   const ids = [...bySymbol.keys()];
   const rows: any[] = [];
   const missing: string[] = [];
+  const noMetric: string[] = [];
   let pending: string[] = [];
   const ask = async (chunk: string[]) => {
     const res = await fetch("/api/performance/group", {
@@ -56,6 +60,7 @@ export async function loadPerfGroupRows(
     }
     missing.push(...(body.missing ?? []));
     pending.push(...(body.pending ?? []));
+    if (Array.isArray(body.noMetric)) noMetric.push(...body.noMetric);
     onProgress?.(rows.length + missing.length, ids.length);
   };
   const chunks: string[][] = [];
@@ -76,7 +81,8 @@ export async function loadPerfGroupRows(
       try { await ask(part); } catch { pending.push(...part); }
     }
   }
-  if (signal?.aborted) return { rows, missing, stopped: true };
+  const nm = noMetric.length ? { noMetric } : {};
+  if (signal?.aborted) return { rows, missing, stopped: true, ...nm };
   missing.push(...pending);
-  return { rows, missing };
+  return { rows, missing, ...nm };
 }

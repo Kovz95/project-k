@@ -1354,7 +1354,7 @@ export default function MaSlope() {
                   const expanded = expandedRow === r.ticker;
                   return (
                     <Fragment key={r.ticker}>
-                      <tr className={`border-b border-border/40 hover:bg-muted/30 cursor-pointer ${r.fresh ? "bg-amber-500/5" : ""}`}
+                      <tr className={`border-b border-border/40 cursor-pointer ${r.fresh ? "bg-amber-500/5 hover:bg-amber-500/10" : "hover:bg-muted/30"}`}
                         onClick={() => setExpandedRow(expanded ? null : r.ticker)}>
                         <td className="py-1 px-2 font-semibold whitespace-nowrap">
                           <span className="inline-flex items-center gap-1">

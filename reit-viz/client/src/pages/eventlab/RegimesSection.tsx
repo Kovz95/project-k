@@ -620,7 +620,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                   const cellStats = cross ? [crossStat] : statsList;
                   return (
                     <Fragment key={r.ticker}>
-                      <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${isSel ? "bg-primary/10" : ""}`}
+                      <tr className={`border-b border-border/40 cursor-pointer ${isSel ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-muted/40"}`}
                         onClick={() => { setSel(isSel && after ? "" : r.ticker); if (after) setPathState(pathState ?? visible[0] ?? 0); }}
                         title={after ? "Show every start's path" : cross ? "Show this name in the matrix" : "Use this name in the sensitivity grid"}
                         data-testid={`rg-row-${r.ticker}`}>

@@ -16,17 +16,21 @@ import {
 } from "@shared/seasonalScan";
 import type { SeasonalWindow } from "@/lib/seasonalWindows";
 import { Hinted } from "@/components/Hinted";
+import { fmtChange } from "@/lib/metricView";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dayLabel = (startMMDD: string, d: number) => {
   const iso = isoAddDays(`2021-${startMMDD}`, d);
   return `${MONTHS[parseInt(iso.slice(5, 7)) - 1]} ${parseInt(iso.slice(8, 10))}`;
 };
-const pct = (v: number | null | undefined, dp = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(dp)}%`);
 
 const YEAR_COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#2dd4bf", "#facc15", "#fb923c", "#94a3b8", "#4ade80", "#e879f9", "#38bdf8"];
 
-export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose, chartSymbol }: {
+export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose, chartSymbol, unit = "%", metricKey = "" }: {
+  /** Metric runs (docs/metric-expansion-plan.md M1): the change unit of the paths ("%", "bp",
+   *  "pp" or "" = the metric's own units) and a cache key naming the metric + mode ("" = price). */
+  unit?: "%" | "bp" | "pp" | "";
+  metricKey?: string;
   /** Ticker, "A/B" pair or BASKET:<id> for "Period in Charts" (null = not chartable). */
   chartSymbol?: string | null;
   ticker: string;
@@ -41,11 +45,14 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
   const side = direction === "bullish" ? "bull" : "bear";
   const bull = side === "bull";
   const days = w.calendarDays ?? 30;
+  // Unit-aware change text (shadows the module's % formatter): "+1.23%" / "+12.3bp".
+  const pct = (v: number | null | undefined, dp = 2) => fmtChange(v, unit, dp);
+  const uSfx = unit === "%" ? " %" : ` (${unit || "chg"})`;
   const [showYears, setShowYears] = useState(false);
   // C1: only the past years that stood like this one by today (docs/live-window-course-plan.md).
   const [showLike, setShowLike] = useState(false);
   const { data, isLoading, error } = useQuery({
-    queryKey: ["/seasonal-path", ticker, w.startMMDD, days],
+    queryKey: ["/seasonal-path", ticker, w.startMMDD, days, ...(metricKey ? [metricKey] : [])],
     queryFn: load,
     staleTime: 10 * 60 * 1000,
   });
@@ -133,14 +140,14 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
         <div className="grid gap-3" style={{ gridTemplateColumns: "minmax(0, 1.6fr) minmax(280px, 1fr)" }}>
           <div className="min-w-0">
             <div className="text-[10px] text-muted-foreground mb-0.5">
-              Cumulative return through the window — <span style={{ color: accent }}>average</span> · <span className="text-zinc-300">median</span> (dashed) · middle half of years (band) · best / worst year (faint){cur ? <> · <span className="text-amber-400">this year</span></> : null}
+              {unit === "%" ? "Cumulative return" : `Cumulative change (${unit || "own units"})`} through the window —<span style={{ color: accent }}>average</span> · <span className="text-zinc-300">median</span> (dashed) · middle half of years (band) · best / worst year (faint){cur ? <> · <span className="text-amber-400">this year</span></> : null}
             </div>
             <div className="h-[230px]" data-testid="seasonal-path-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartRows} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
                   <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
                   <XAxis dataKey="d" type="number" domain={[0, days]} tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(d) => dayLabel(w.startMMDD, d)} tickCount={7} />
-                  <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(v) => `${v.toFixed(0)}%`} width={44} />
+                  <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(v) => `${v.toFixed(0)}${unit}`} width={44} />
                   <ReferenceLine y={0} stroke="#71717a" />
                   <Tooltip
                     contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", fontSize: 11 }}
@@ -251,10 +258,10 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                   <thead className="sticky top-0 bg-card">
                     <tr className="text-muted-foreground">
                       <th className="text-left px-1.5 py-0.5 font-medium">Year</th>
-                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="spp-col-final" span hint={{ does: "That year's return over the whole window (start → end).", read: "✓ = went the pattern's way, ✗ = did not." }}><span>Window %</span></Hinted></th>
+                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="spp-col-final" span hint={{ does: "That year's return over the whole window (start → end).", read: "✓ = went the pattern's way, ✗ = did not." }}><span>{`Window${uSfx}`}</span></Hinted></th>
                       <th className="text-right px-1.5 py-0.5 font-medium" data-col="timeOnSide"><Hinted id="spp-col-side" span hint={{ does: "Share of the window's days on which that year's running return was on the pattern's side (up for bullish, down for bearish)." }}><span>% days right side</span></Hinted></th>
-                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="worst"><Hinted id="spp-col-worst" span hint={{ does: "Worst running return AGAINST the pattern at any point inside the window (signed as a price return).", read: "0 = never went against the pattern." }}><span>Worst point %</span></Hinted></th>
-                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="best"><Hinted id="spp-col-best" span hint={{ does: "Best running return WITH the pattern at any point inside the window (signed as a price return)." }}><span>Best point %</span></Hinted></th>
+                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="worst"><Hinted id="spp-col-worst" span hint={{ does: "Worst running return AGAINST the pattern at any point inside the window (signed as a price return).", read: "0 = never went against the pattern." }}><span>{`Worst point${uSfx}`}</span></Hinted></th>
+                      <th className="text-right px-1.5 py-0.5 font-medium" data-col="best"><Hinted id="spp-col-best" span hint={{ does: "Best running return WITH the pattern at any point inside the window (signed as a price return)." }}><span>{`Best point${uSfx}`}</span></Hinted></th>
                     </tr>
                   </thead>
                   <tbody>

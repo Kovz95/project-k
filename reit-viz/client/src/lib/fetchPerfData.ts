@@ -72,9 +72,15 @@ export async function fetchSeasonalPatterns(
   minDays?: number,
   maxDays?: number,
   /** Scan grid + pool (shared/seasonalScan); omitted = the server's old defaults. */
-  extra?: { steps?: number; grid?: string; top?: number; distinct?: boolean }
+  extra?: { steps?: number; grid?: string; top?: number; distinct?: boolean; metric?: string; change?: string }
 ): Promise<any[]> {
   const params = new URLSearchParams();
+  // A metric run (docs/metric-expansion-plan.md M1) never reads the price-only static file.
+  const isMetric = !!extra?.metric && extra.metric !== "close";
+  if (isMetric) {
+    params.set("metric", extra!.metric!);
+    if (extra?.change) params.set("change", extra.change);
+  }
   if (minYears !== undefined) params.set("minYears", String(minYears));
   if (minDays !== undefined) params.set("minDays", String(minDays));
   if (maxDays !== undefined) params.set("maxDays", String(maxDays));
@@ -83,7 +89,7 @@ export async function fetchSeasonalPatterns(
   if (extra?.top !== undefined) params.set("top", String(extra.top));
   if (extra?.distinct !== undefined) params.set("distinct", extra.distinct ? "1" : "0");
   return (
-    (await fetchJsonArray(`/data/performance-seasonal-patterns.json`)) ??
+    (isMetric ? null : await fetchJsonArray(`/data/performance-seasonal-patterns.json`)) ??
     (await fetchJsonArray(`/api/performance/seasonal-patterns?${params.toString()}`)) ??
     []
   );

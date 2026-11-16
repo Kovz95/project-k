@@ -11,6 +11,10 @@ import type { Hint } from "@/lib/hints/types";
 
 export interface GcCtx {
   kind: "perf" | "seasonal";
+  /** Metric runs (docs/metric-expansion-plan.md M1): the "up" word ("Richening", "Rising"…)
+   *  and the outcome unit ("bp", "pp", "" = own units). Absent on price, so price headers are unchanged. */
+  up?: string;
+  unit?: string;
 }
 
 export type GcKey =
@@ -37,11 +41,11 @@ export const GROUP_CALLS_CATALOG: ColumnDef<GcCtx>[] = [
       ? "Breadth: 3+ voting names and 40%+ of the group; relative calls must not rest on one other group."
       : "Breadth: 3+ scored names, 60%+ on the call's side; must survive dropping its most extreme name.",
   }) },
-  { key: "favour", header: "Bullish vote share %", unit: "%", help: {
+  { key: "favour", header: (c) => `${c.up ?? "Bullish"} vote share %`, unit: "%", help: {
     does: "Weighted share of the group's window votes that are bullish (weight = |t| capped at 4).",
     read: "Compare with the scope's share: a call needs the group clearly away from it.",
   } },
-  { key: "poolShare", header: "Scope bullish share %", unit: "%", help: {
+  { key: "poolShare", header: (c) => `Scope ${(c.up ?? "Bullish").toLowerCase()} share %`, unit: "%", help: {
     does: "The same weighted bullish share for every name in scope, in the same period.",
     read: "The baseline: if everything is bullish (market seasonality), no group stands out.",
   } },
@@ -63,7 +67,7 @@ export const GROUP_CALLS_CATALOG: ColumnDef<GcCtx>[] = [
   { key: "period", header: "Voting period (dates)", help: {
     does: "When the voting windows run, start → end date (now = already live), and how many of the windows overlap.",
   } },
-  { key: "range", header: "Past range % (20th · median · 80th)", unit: "%", help: (c) => ({
+  { key: "range", header: (c) => `Past range ${c.unit === undefined || c.unit === "%" ? "%" : c.unit ? `(${c.unit})` : "(units)"} (20th · median · 80th)`, unit: "%", help: (c) => ({
     does: c.kind === "seasonal"
       ? "The group's equal-weight excess return vs the rest of scope over this period in past years: 20th percentile · median · 80th percentile, plus the years used."
       : "The group's own past outcomes over this view's horizon: 20th percentile · median · 80th percentile, plus the count used.",
