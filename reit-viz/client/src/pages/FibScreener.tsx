@@ -27,6 +27,8 @@ import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { SkippedNames } from "@/components/SkippedNames";
 import { forEachBounded, pairCountOf, pairsOf, scopeTargets, sessionRows } from "@/lib/boundedRun";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { ColHead } from "@/components/ColHead";
+import { catalogIndex, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { PagePresets } from "@/components/PagePresets";
@@ -60,20 +62,54 @@ const FREQS: Array<{ key: FibFreq; label: string }> = [
   { key: "monthly", label: "Monthly" },
 ];
 
+// Column catalog (docs/plain-english-headers-plan.md §E5): ONE source for the
+// header text, hover definition and column-filter label. Keys are the persisted
+// sort / filter keys (fib, fib-screener) and never change; CSV headers stay as-is.
+interface FibCtx { tolPct: number; bouncePct: number; lookahead: number; holdBars: number; recentBars: number }
+const FIB_DEFS: ColumnDef<FibCtx>[] = [
+  { key: "ticker", header: "Ticker", help: { does: "Symbol, or A/B for a pair ratio. Click a pair to open its detail with the fib lines." } },
+  { key: "swingHighDate", header: "Swing end date",
+    help: { does: "The dominant swing in the lookback window, shown start → end: ↑ = low then high (an up-swing), ↓ = high then low. The fib ladder is drawn on this swing.", read: "Sorts and filters on the swing's END date (the later extreme)." } },
+  { key: "nearestRatio", header: "Nearest fib level",
+    help: { does: "The fib ratio closest to the last close, with its price.", read: "R = retracement (0 to 1 of the swing, measured back from the later extreme). X = extension (1.272 / 1.618 / 2.618, projected past it in the trend direction)." } },
+  { key: "distancePct", header: "Price vs level %", unit: "%",
+    help: { does: "(Last close − level) ÷ level × 100.", read: "Positive = price is above the level; negative = below." } },
+  { key: "absDist", header: "Distance from level (abs) %", unit: "%",
+    help: { does: "Size of the gap between the last close and the nearest level, ignoring direction.", read: "Sort ascending to find names sitting on a level." } },
+  { key: "touchCount", header: "Touches (bars)",
+    help: (c) => ({ does: `Bars in the lookback whose close, high or low came within ${c.tolPct}% of the level.`, read: "Consecutive bars near the level each count as a touch." }) },
+  { key: "bounceReverseRate", header: "% touches reversed", unit: "%",
+    help: (c) => ({ does: `Share of touches followed, within ${c.lookahead} bars, by a close at least ${c.bouncePct}% away from the level on the side price came from (above it for support, below it for resistance).` }) },
+  { key: "avgBounce", header: "Avg bounce %", unit: "%",
+    help: (c) => ({ does: `Average of the largest move away from the level (close vs level) within ${c.lookahead} bars after each touch.`, note: "Touches where price only went through the level are left out of the average, so it flatters levels that often break." }) },
+  { key: "holdRate", header: "% touches held", unit: "%",
+    help: (c) => ({ does: `Share of touches with no close beyond the level (by more than ${c.tolPct}%) over the next ${c.holdBars} bars.` }) },
+  { key: "lastTouchDate", header: "Last touch", help: { does: "Date of the most recent bar that touched the level." } },
+  { key: "recentBounce", header: "Bounced recently",
+    help: (c) => ({ does: `The level had a touch that reversed (see % touches reversed) within the last ${c.recentBars} bars.`, read: `A reversal needs ${c.lookahead} later bars to confirm, so a touch in the last few bars may not qualify yet.` }) },
+  { key: "compositeScore", header: "Level strength (0–1)",
+    help: { does: "0.3 × touches (capped at 10) + 0.3 × % touches reversed + 0.2 × % touches held + 0.2 × recency (1 = touched today, 0 = a year ago or more).", read: "Higher = a level price has respected more often and more recently.", note: "Recency counts from today's date, even when As of is set." } },
+  // Expanded ladder (display only).
+  { key: "ladder.level", header: "Level", help: { does: "Fib ratio: R = retracement, X = extension. ⤾ = bounced recently." } },
+  { key: "ladder.price", header: "Price", help: { does: "Price of this fib level." } },
+];
+const FIB_COL = catalogIndex(FIB_DEFS);
+const fibH = (k: string) => headerOf(FIB_COL[k], {} as FibCtx);
+
 // Column filters — values in DISPLAYED units (rates shown as %, so ×100).
 const FIB_COLUMNS: FilterColumn<FibDisplayRow>[] = [
-  { key: "ticker", type: "text", label: "Sym", get: (r) => r.key },
-  { key: "swingHighDate", type: "date", label: "Swing end", get: (r) => (r.swingDirection === "up" ? r.swingHighDate : r.swingLowDate) },
-  { key: "nearestRatio", type: "num", label: "Nearest ratio", get: (r) => r.nearest.ratio },
-  { key: "distancePct", type: "num", label: "Dist %", get: (r) => r.nearest.distancePct },
-  { key: "absDist", type: "num", label: "|Dist| %", get: (r) => r.absDist },
-  { key: "touchCount", type: "num", label: "Touches", get: (r) => r.nearest.touchCount },
-  { key: "bounceReverseRate", type: "num", label: "Bounce %", get: (r) => r.nearest.bounceReverseRate * 100 },
-  { key: "avgBounce", type: "num", label: "Avg bnc %", get: (r) => r.nearest.avgBounceMagnitudePct },
-  { key: "holdRate", type: "num", label: "Hold %", get: (r) => r.nearest.holdRate * 100 },
-  { key: "lastTouchDate", type: "date", label: "Last touch", get: (r) => r.nearest.lastTouchDate },
-  { key: "recentBounce", type: "bool", label: "Recent bounce", get: (r) => r.nearest.recentBounce },
-  { key: "compositeScore", type: "num", label: "Score", get: (r) => r.nearest.compositeScore },
+  { key: "ticker", type: "text", label: fibH("ticker"), get: (r) => r.key },
+  { key: "swingHighDate", type: "date", label: fibH("swingHighDate"), get: (r) => (r.swingDirection === "up" ? r.swingHighDate : r.swingLowDate) },
+  { key: "nearestRatio", type: "num", label: fibH("nearestRatio"), get: (r) => r.nearest.ratio },
+  { key: "distancePct", type: "num", label: fibH("distancePct"), get: (r) => r.nearest.distancePct },
+  { key: "absDist", type: "num", label: fibH("absDist"), get: (r) => r.absDist },
+  { key: "touchCount", type: "num", label: fibH("touchCount"), get: (r) => r.nearest.touchCount },
+  { key: "bounceReverseRate", type: "num", label: fibH("bounceReverseRate"), get: (r) => r.nearest.bounceReverseRate * 100 },
+  { key: "avgBounce", type: "num", label: fibH("avgBounce"), get: (r) => r.nearest.avgBounceMagnitudePct },
+  { key: "holdRate", type: "num", label: fibH("holdRate"), get: (r) => r.nearest.holdRate * 100 },
+  { key: "lastTouchDate", type: "date", label: fibH("lastTouchDate"), get: (r) => r.nearest.lastTouchDate },
+  { key: "recentBounce", type: "bool", label: fibH("recentBounce"), get: (r) => r.nearest.recentBounce },
+  { key: "compositeScore", type: "num", label: fibH("compositeScore"), get: (r) => r.nearest.compositeScore },
 ];
 
 const fmtRatio = (r: number) => (r === 0 || r === 1 ? r.toFixed(0) : String(r));
@@ -262,6 +298,7 @@ export default function FibScreener() {
   }, [results, levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces]);
 
   const sort = useTableSort<FibDisplayRow>("absDist", "asc", "asc", "fib");
+  const fibCtx: FibCtx = { tolPct, bouncePct: bounceThreshPct, lookahead: bounceLookahead, holdBars, recentBars: recentBounceBars };
 
   // ── Saved workspace: settings only (scan rows/skipped are run results)
   const serializeWorkspace = useCallback(() => {
@@ -668,18 +705,15 @@ export default function FibScreener() {
                         title="Select all" data-testid="fib-select-all" />
                     </th>
                     <th className="px-2 py-1" />
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Sym" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={displayRows} />} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Swing" columnKey="swingHighDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="swingHighDate" rows={displayRows} />} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Nearest" columnKey="nearestRatio" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="nearestRatio" rows={displayRows} />} /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="(current − level) ÷ level × 100; positive = price above the level"><SortHeader label="Dist %" columnKey="distancePct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="distancePct" rows={displayRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="|Dist|" columnKey="absDist" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="absDist" rows={displayRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Touches" columnKey="touchCount" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="touchCount" rows={displayRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Share of touches followed by a confirmed reversal"><SortHeader label="Bounce %" columnKey="bounceReverseRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bounceReverseRate" rows={displayRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Average post-touch move away from the level"><SortHeader label="Avg bnc %" columnKey="avgBounce" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="avgBounce" rows={displayRows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Share of touches where the level held without a close through it"><SortHeader label="Hold %" columnKey="holdRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="holdRate" rows={displayRows} />} align="right" /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Last touch" columnKey="lastTouchDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lastTouchDate" rows={displayRows} />} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Recent" columnKey="recentBounce" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="recentBounce" rows={displayRows} />} /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Composite of touch count, bounce rate, hold rate, recency"><SortHeader label="Score" columnKey="compositeScore" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="compositeScore" rows={displayRows} />} align="right" /></th>
+                    {(["ticker", "swingHighDate", "nearestRatio", "distancePct", "absDist", "touchCount", "bounceReverseRate", "avgBounce", "holdRate", "lastTouchDate", "recentBounce", "compositeScore"] as const).map((k) => {
+                      const right = !(k === "ticker" || k === "swingHighDate" || k === "nearestRatio" || k === "lastTouchDate" || k === "recentBounce");
+                      return (
+                        <th key={k} data-col={k} className={`${right ? "text-right" : "text-left"} px-2 py-1 font-mono align-bottom`}>
+                          <SortHeader label={fibH(k)} columnKey={k} sort={sort} hint={helpOf(FIB_COL[k], fibCtx)} align={right ? "right" : "left"}
+                            filter={<ColumnFilterButton cf={cf} columnKey={k} rows={displayRows} />} />
+                        </th>
+                      );
+                    })}
                     <th className="px-2 py-1" />
                   </tr>
                 </thead>
@@ -753,13 +787,14 @@ export default function FibScreener() {
                             <table className="text-[10px]">
                               <thead>
                                 <tr className="text-muted-foreground">
-                                  <th className="text-left pr-4 font-normal">Level</th>
-                                  <th className="text-right pr-4 font-normal">Price</th>
-                                  <th className="text-right pr-4 font-normal">Dist %</th>
-                                  <th className="text-right pr-4 font-normal">Touches</th>
-                                  <th className="text-right pr-4 font-normal">Bounce %</th>
-                                  <th className="text-right pr-4 font-normal">Hold %</th>
-                                  <th className="text-left pr-4 font-normal">Last touch</th>
+                                  {(["ladder.level", "ladder.price", "distancePct", "touchCount", "bounceReverseRate", "holdRate", "lastTouchDate"] as const).map((k) => {
+                                    const left = k === "ladder.level" || k === "lastTouchDate";
+                                    return (
+                                      <th key={k} className={`${left ? "text-left" : "text-right"} pr-4 font-normal align-bottom`}>
+                                        <ColHead label={fibH(k)} col={k} hintId={`col-fib-ladder-${k}`} hint={helpOf(FIB_COL[k], fibCtx)} align={left ? "left" : "right"} wrap={false} />
+                                      </th>
+                                    );
+                                  })}
                                   <th className="pr-4" />
                                 </tr>
                               </thead>

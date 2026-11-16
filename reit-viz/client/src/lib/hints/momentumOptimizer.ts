@@ -23,7 +23,7 @@ const CLASSES =
 
 /** SortHeader titles (no testids on the headers) — passed as hintText(...). */
 export const MOM_COL: Record<string, Hint> = {
-  ticker: { does: "Sort by ticker. One row per name; click to expand the best config's six classes." },
+  ticker: { does: "The name. One row per name; click the row to expand the best config's six classes." },
   signal: { does: "The class this name is in on the last bar of the data under its best config (momentum percentile × revision trend).", read: CLASSES },
   category: { does: "The class whose historical forward returns scored highest for this name — what the Hit target / Avg fwd / Profit factor cells belong to." },
   hit: { does: "Share of the best class's signals whose forward path reached the target (or entered the band) within this horizon.", read: C.HIT_DEF, note: C.HORIZONS_NOTE },

@@ -23,6 +23,7 @@ import { DATA_MODES, DATA_MODE_LABEL, type DataMode } from "@/lib/dataMode";
 import { useShowTransforms, setShowTransforms, type MetricCatalog } from "@/lib/metricCatalog";
 import FundamentalsConceptEditor from "@/components/FundamentalsConceptEditor";
 import FundamentalsCoveragePanel from "@/components/FundamentalsCoveragePanel";
+import { ColHead } from "@/components/ColHead";
 
 interface PreviewTicker {
   ticker: string; sheet: string; quarters: number; years: number;
@@ -52,6 +53,21 @@ const fmtWhen = (iso: string) => (iso ? new Date(iso).toLocaleString("en-US", { 
 const fmtBytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const REVIEW_FIRST_KEY = "reit-viz:fundamentals:review-first";
+
+/** Hover definitions for the three tables' headers (docs/plain-english-headers-plan.md §G10). */
+const FH = {
+  lineItems: { does: "Number of metric rows (line items) stored for this company from the workbook." },
+  lineItemsUpload: { does: "Number of metric rows (line items) the upload stored, across all its companies." },
+  periodRange: { does: "First → last fiscal period found, with the count of quarters (Q) and fiscal years (FY)." },
+  periodRangeUpload: { does: "First → last fiscal period across all the upload's companies." },
+  fyEnd: { does: "Fiscal-year-end month and how it was found: cell (the sheet's Fiscal year end cell), report dates or earnings (inferred), default (Dec, nothing found) or override (set by you)." },
+  fyEndPreview: { does: "Fiscal-year-end month and how it was found: cell (the sheet's Fiscal year end cell), report dates or earnings (inferred), or default (Dec). Change it here if it is wrong; the label then says override." },
+  mergeMode: { does: "How the upload combined with data already stored: merge (overwrite the same periods, add new ones, keep everything else) or replace (drop stored fundamentals first)." },
+  quarters: { does: "Quarterly periods found on the company's sheet." },
+  years: { does: "Fiscal-year (annual) periods found on the company's sheet." },
+  reportDates: { does: "Where each value is dated from: the sheet's report-date row, or (amber) earnings dates / a reporting lag when the sheet has none." },
+  fileSize: { does: "Size of the uploaded workbook file." },
+} as const;
 
 /** Box 2: every workbook in use, as a dropdown; the companies from the picked one + its upload history. */
 function UploadedWorkbooks({ status }: { status: Status | null }) {
@@ -104,9 +120,9 @@ function UploadedWorkbooks({ status }: { status: Status | null }) {
                   <th className="px-1.5 py-1 text-left font-medium">Company</th>
                   {!selected && <th className="px-1.5 py-1 text-left font-medium">From workbook</th>}
                   <th className="px-1.5 py-1 text-left font-medium">Uploaded</th>
-                  <th className="px-1.5 py-1 text-right font-medium">Series</th>
-                  <th className="px-1.5 py-1 text-left font-medium">Periods</th>
-                  <th className="px-1.5 py-1 text-left font-medium">FYE</th>
+                  <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Line items" col="items" align="right" hintId="fund-company-col-items" hint={FH.lineItems} /></th>
+                  <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Period range" col="periods" hintId="fund-company-col-periods" hint={FH.periodRange} /></th>
+                  <th className="px-1.5 py-1 text-left font-medium"><ColHead label="FY end" col="fye" hintId="fund-company-col-fye" hint={FH.fyEnd} /></th>
                 </tr>
               </thead>
               <tbody>
@@ -137,11 +153,11 @@ function UploadedWorkbooks({ status }: { status: Status | null }) {
                   <tr>
                     <th className="px-1.5 py-1 text-left font-medium">Workbook</th>
                     <th className="px-1.5 py-1 text-left font-medium">Uploaded</th>
-                    <th className="px-1.5 py-1 text-left font-medium">Mode</th>
+                    <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Merge mode" col="mode" hintId="fund-upload-col-mode" hint={FH.mergeMode} /></th>
                     <th className="px-1.5 py-1 text-left font-medium">Companies</th>
-                    <th className="px-1.5 py-1 text-right font-medium">Series</th>
-                    <th className="px-1.5 py-1 text-left font-medium">Periods</th>
-                    <th className="px-1.5 py-1 text-right font-medium">Size</th>
+                    <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Line items" col="items" align="right" hintId="fund-upload-col-items" hint={FH.lineItemsUpload} /></th>
+                    <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Period range" col="periods" hintId="fund-upload-col-periods" hint={FH.periodRangeUpload} /></th>
+                    <th className="px-1.5 py-1 text-right font-medium"><ColHead label="File size" col="size" align="right" hintId="fund-upload-col-size" hint={FH.fileSize} /></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -465,12 +481,12 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
                   <tr>
                     <th className="px-1.5 py-1 text-left font-medium">Ticker</th>
                     <th className="px-1.5 py-1 text-left font-medium">Sheet</th>
-                    <th className="px-1.5 py-1 text-right font-medium">Qtrs</th>
-                    <th className="px-1.5 py-1 text-right font-medium">Yrs</th>
-                    <th className="px-1.5 py-1 text-left font-medium">Periods</th>
-                    <th className="px-1.5 py-1 text-right font-medium">Metrics</th>
-                    <th className="px-1.5 py-1 text-left font-medium" title="Where each value is dated from">Report dates</th>
-                    <th className="px-1.5 py-1 text-left font-medium" title="Fiscal year end month and how it was found; change it here if wrong">FYE</th>
+                    <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Quarters" col="quarters" align="right" hintId="fund-preview-col-quarters" hint={FH.quarters} /></th>
+                    <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Fiscal years" col="years" align="right" hintId="fund-preview-col-years" hint={FH.years} /></th>
+                    <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Period range" col="periods" hintId="fund-preview-col-periods" hint={{ does: "First → last fiscal period found on the sheet." }} /></th>
+                    <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Line items" col="items" align="right" hintId="fund-preview-col-items" hint={{ does: "Number of metric rows (line items) found on the sheet." }} /></th>
+                    <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Report dates" col="reportDates" hintId="fund-preview-col-reportDates" hint={FH.reportDates} /></th>
+                    <th className="px-1.5 py-1 text-left font-medium"><ColHead label="FY end" col="fye" hintId="fund-preview-col-fye" hint={FH.fyEndPreview} /></th>
                   </tr>
                 </thead>
                 <tbody>

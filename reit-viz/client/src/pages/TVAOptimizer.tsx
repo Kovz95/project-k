@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/TVAOptimizer-D4A65F3C.js on 2026-06-11
-import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
+import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
@@ -1221,10 +1221,10 @@ export default function TVAOptimizer() {
                 <div className="flex-1 min-w-0 px-4 py-1 flex items-center gap-3">
                   <span className="w-16 inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={baseResults} /></span>
                   <span className="flex-1 inline-flex items-center gap-0.5">Name<ColumnFilterButton cf={cfResults} columnKey="name" rows={baseResults} /></span>
-                  <span className="w-12 inline-flex items-center justify-center gap-0.5 text-center" title="BULL / BEAR / FLAT = sign of the TVA oscillator on the last bar.">TVA state now<ColumnFilterButton cf={cfResults} columnKey="signal" rows={baseResults} /></span>
-                  <span className="w-16 inline-flex items-center justify-center gap-0.5 text-center" title={optTitle("side")}>{optHeader("side")}<ColumnFilterButton cf={cfResults} columnKey="dir" rows={baseResults} /></span>
-                  <span className="w-12 inline-flex items-center justify-center gap-0.5 text-center" title={optTitle("score", { score: "blend" })}>{optHeader("score")}<ColumnFilterButton cf={cfResults} columnKey="score" rows={baseResults} /></span>
-                  <span className="hidden md:inline-flex items-center gap-0.5 max-w-[280px]" title={optTitle("bestConfig")}>{optHeader("bestConfig")}<ColumnFilterButton cf={cfResults} columnKey="config" rows={baseResults} /></span>
+                  <span className="w-12 inline-flex items-center justify-center gap-0.5 text-center"><Hinted id="tva-col-tva-state-now" hint="BULL / BEAR / FLAT = sign of the TVA oscillator on the last bar." span><span>TVA state now</span></Hinted><ColumnFilterButton cf={cfResults} columnKey="signal" rows={baseResults} /></span>
+                  <span className="w-16 inline-flex items-center justify-center gap-0.5 text-center"><Hinted id="tva-col-side" hint={optHelp("side")} span><span>{optHeader("side")}</span></Hinted><ColumnFilterButton cf={cfResults} columnKey="dir" rows={baseResults} /></span>
+                  <span className="w-12 inline-flex items-center justify-center gap-0.5 text-center"><Hinted id="tva-col-score" hint={optHelp("score", { score: "blend" })} span><span>{optHeader("score")}</span></Hinted><ColumnFilterButton cf={cfResults} columnKey="score" rows={baseResults} /></span>
+                  <span className="hidden md:inline-flex items-center gap-0.5 max-w-[280px]"><Hinted id="tva-col-bestConfig" hint={optHelp("bestConfig")} span><span>{optHeader("bestConfig")}</span></Hinted><ColumnFilterButton cf={cfResults} columnKey="config" rows={baseResults} /></span>
                 </div>
               </div>
               </div>
@@ -1308,13 +1308,13 @@ export default function TVAOptimizer() {
                       <table className="w-full text-[10px] font-mono" data-testid="tva-config-table">
                         <thead className="text-muted-foreground">
                           <tr className="border-b border-border">
-                            <th className="text-left p-1" title={optTitle("config")}><span className="inline-flex items-center gap-0.5">{optHeader("config")}<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={expandedConfigRows} /></span></th>
-                            <th className="p-1" title={optTitle("side")}><span className="inline-flex items-center gap-0.5">{optHeader("side")}<ColumnFilterButton cf={cfConfigs} columnKey="dir" rows={expandedConfigRows} /></span></th>
-                            <th className="p-1" title={optTitle("signals")}><span className="inline-flex items-center gap-0.5">{optHeader("signals")}<ColumnFilterButton cf={cfConfigs} columnKey="sigs" rows={expandedConfigRows} /></span></th>
-                            <th className="p-1" title={`${optTitle("score", { score: "composite" })}\n\nThe results strip above ranks by the ½-composite blend, so its scores run about half these.`}><span className="inline-flex items-center gap-0.5">Composite score<ColumnFilterButton cf={cfConfigs} columnKey="score" rows={expandedConfigRows} /></span></th>
-                            <th className="p-1" title={optTitle("hc")}>{optHeader("hc")}</th>
-                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label} className="p-1" title={optTitle("hit", { h: h.label })}><span className="inline-flex items-center gap-0.5">{optHeader("hit", { h: h.label })}<ColumnFilterButton cf={cfConfigs} columnKey={`hit-${h.label}`} rows={expandedConfigRows} /></span></th>)}
-                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label + "ret"} className="p-1" title={optTitle("avg", { h: h.label })}><span className="inline-flex items-center gap-0.5">{optHeader("avg", { h: h.label })}<ColumnFilterButton cf={cfConfigs} columnKey={`ret-${h.label}`} rows={expandedConfigRows} /></span></th>)}
+                            <th className="text-left p-1"><span className="inline-flex items-center gap-0.5"><Hinted id="tva-col-config" hint={optHelp("config")} span><span>{optHeader("config")}</span></Hinted><ColumnFilterButton cf={cfConfigs} columnKey="config" rows={expandedConfigRows} /></span></th>
+                            <th className="p-1"><span className="inline-flex items-center gap-0.5"><Hinted id="tva-col-side" hint={optHelp("side")} span><span>{optHeader("side")}</span></Hinted><ColumnFilterButton cf={cfConfigs} columnKey="dir" rows={expandedConfigRows} /></span></th>
+                            <th className="p-1"><span className="inline-flex items-center gap-0.5"><Hinted id="tva-col-signals" hint={optHelp("signals")} span><span>{optHeader("signals")}</span></Hinted><ColumnFilterButton cf={cfConfigs} columnKey="sigs" rows={expandedConfigRows} /></span></th>
+                            <th className="p-1"><span className="inline-flex items-center gap-0.5"><Hinted id="tva-col-composite" hint={{ ...optHelp("score", { score: "composite" }), note: "The results strip above ranks by the ½-composite blend, so its scores run about half these." }} span><span>Composite score</span></Hinted><ColumnFilterButton cf={cfConfigs} columnKey="score" rows={expandedConfigRows} /></span></th>
+                            <th className="p-1"><Hinted id="tva-col-hc" hint={optHelp("hc")} span><span>{optHeader("hc")}</span></Hinted></th>
+                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label} className="p-1"><span className="inline-flex items-center gap-0.5"><Hinted id="tva-col-hit" hint={optHelp("hit", { h: h.label })} span><span>{optHeader("hit", { h: h.label })}</span></Hinted><ColumnFilterButton cf={cfConfigs} columnKey={`hit-${h.label}`} rows={expandedConfigRows} /></span></th>)}
+                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label + "ret"} className="p-1"><span className="inline-flex items-center gap-0.5"><Hinted id="tva-col-avg" hint={optHelp("avg", { h: h.label })} span><span>{optHeader("avg", { h: h.label })}</span></Hinted><ColumnFilterButton cf={cfConfigs} columnKey={`ret-${h.label}`} rows={expandedConfigRows} /></span></th>)}
                           </tr>
                         </thead>
                         <tbody>

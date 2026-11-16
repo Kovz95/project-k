@@ -12,6 +12,7 @@
  */
 import { useState, useMemo } from "react";
 import { X, BarChart3 } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -516,8 +517,8 @@ export default function QuickAnalyzePanel({
                 <thead>
                   <tr className="text-muted-foreground">
                     <th className="text-left font-normal py-0.5">Stat</th>
-                    <th className="text-right font-normal py-0.5" title="Y stats over bars where X sat in today's percentile band.">Y when X is like now</th>
-                    <th className="text-right font-normal py-0.5" title="Y stats over all bars.">Y, all history</th>
+                    <th className="text-right font-normal py-0.5"><Hinted id="qa-col-y-when-x-is-like-now" hint="Y stats over bars where X sat in today's percentile band." span><span>Y when X is like now</span></Hinted></th>
+                    <th className="text-right font-normal py-0.5"><Hinted id="qa-col-y-all-history" hint="Y stats over all bars." span><span>Y, all history</span></Hinted></th>
                   </tr>
                 </thead>
                 <tbody className="font-mono">

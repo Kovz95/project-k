@@ -24,6 +24,7 @@ import { fundamentalInfo, useShowTransforms, ttmEligible } from "@/lib/metricCat
 import { transformVariants, parseTransformName } from "@shared/fundamentalTransforms";
 import { useFundamentalPeriods, periodLabelFor, type PeriodLabel } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
+import { Hinted } from "@/components/Hinted";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,19 +101,19 @@ interface Lookback {
 const DEFAULT_LOOKBACK: Lookback = { key: "1Y", value: 3, unit: "Y" };
 
 type StatKey = "mean" | "median" | "min" | "p25" | "p75" | "max" | "current" | "pct";
-const STAT_ROWS: { key: StatKey; label: string }[] = [
-  { key: "mean", label: "Mean" },
-  { key: "median", label: "Median" },
-  { key: "min", label: "Min" },
-  { key: "p25", label: "25th %" },
-  { key: "p75", label: "75th %" },
-  { key: "max", label: "Max" },
+const STAT_ROWS: { key: StatKey; label: string; does: string }[] = [
+  { key: "mean", label: "Mean", does: "Average value" },
+  { key: "median", label: "Median", does: "Middle value" },
+  { key: "min", label: "Min", does: "Lowest value" },
+  { key: "p25", label: "25th pctile", does: "25th percentile: a quarter of the values are below it" },
+  { key: "p75", label: "75th pctile", does: "75th percentile: three quarters of the values are below it" },
+  { key: "max", label: "Max", does: "Highest value" },
 ];
 // Where the latest value sits relative to the summary window above. Rendered as
 // a separate group below STAT_ROWS with a divider; also offered in the preview picker.
-const POSITION_ROWS: { key: StatKey; label: string }[] = [
-  { key: "current", label: "Current" },
-  { key: "pct", label: "%ile" },
+const POSITION_ROWS: { key: StatKey; label: string; does: string }[] = [
+  { key: "current", label: "Current", does: "Latest value" },
+  { key: "pct", label: "Pctile now", does: "Percentile rank (0–100) of the latest value" },
 ];
 const PREVIEW_STATS = [...STAT_ROWS, ...POSITION_ROWS];
 
@@ -1193,9 +1194,10 @@ export default function DataExplorer() {
                       scope="row"
                       className={`sticky left-0 z-30 bg-muted text-left px-2 py-0.5 text-[10px] border-r border-border whitespace-nowrap overflow-hidden ${isMedian ? "font-semibold text-foreground" : "font-medium text-muted-foreground"} ${isLast ? "border-b border-b-border/60" : "border-b border-border/30"}`}
                       style={{ width: DATE_W, maxWidth: DATE_W }}
-                      title={`${sr.label} over last ${lookbackLabel}`}
                     >
-                      {sr.label}
+                      <Hinted id={`data-stat-row-${sr.key}-label`} hint={{ does: `${sr.does} over the last ${lookbackLabel} (the stats lookback).` }} span>
+                        <span>{sr.label}</span>
+                      </Hinted>
                     </th>
                     {colWindow.leftPad > 0 && <td aria-hidden className="bg-card" style={{ width: colWindow.leftPad }} />}
                     {colWindow.cols.map(({ m, idx, w }) => {
@@ -1229,13 +1231,10 @@ export default function DataExplorer() {
                       scope="row"
                       className={`sticky left-0 z-30 bg-muted text-left px-2 py-0.5 text-[10px] border-r border-border whitespace-nowrap overflow-hidden ${isCurrent ? "font-bold text-foreground border-t border-t-border/60" : "font-semibold text-foreground/80"} ${isLast ? "border-b-2 border-b-border" : "border-b border-border/30"}`}
                       style={{ width: DATE_W, maxWidth: DATE_W }}
-                      title={
-                        sr.key === "pct"
-                          ? `Percentile rank of the current value within the last ${lookbackLabel}`
-                          : `Latest value`
-                      }
                     >
-                      {sr.label}
+                      <Hinted id={`data-stat-row-${sr.key}-label`} hint={{ does: sr.key === "pct" ? `${sr.does} within the last ${lookbackLabel} (the stats lookback).` : `${sr.does} of each metric.` }} span>
+                        <span>{sr.label}</span>
+                      </Hinted>
                     </th>
                     {colWindow.leftPad > 0 && (
                       <td

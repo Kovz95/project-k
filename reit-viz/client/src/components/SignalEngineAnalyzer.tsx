@@ -4,6 +4,7 @@
 // + bucket tables (lqe) + trigger detection (cqe) + firing (uqe) + bucket ranges (aqe).
 
 import { useMetricCoverage } from "@/lib/useMetricCoverage";
+import { Hinted } from "@/components/Hinted";
 import {
   useCallback,
   useEffect,
@@ -1614,7 +1615,7 @@ function ResultView({
                   <thead className="bg-card/40 text-muted-foreground">
                     <tr>
                       <th className="text-left px-2 py-1 w-[44px]">Chart</th>
-                      <th className="text-left px-2 py-1"><SortHeader label="Signal" columnKey="signal" sort={sort} filter={fb("signal")} /></th>
+                      <th className="text-left px-2 py-1"><SortHeader label="Signal" columnKey="signal" sort={sort} hint={{ does: "The indicator and its trigger rule being tested on this series." }} filter={fb("signal")} /></th>
                       <th className="text-right px-2 py-1"><SortHeader label="Value now" columnKey="now" sort={sort} align="right" hint={{ does: "Latest indicator value." }} filter={fb("now")} /></th>
                       <th className="text-right px-2 py-1"><SortHeader label="Firing now" columnKey="firing" sort={sort} align="right" hint={{ does: "LONG / SHORT if today's value is in a signal zone." }} filter={fb("firing")} /></th>
                       <th className="text-right px-2 py-1"><SortHeader label="Avg fwd 20d %" columnKey="edge" sort={sort} align="right" hint={{ does: "Mean 20-bar return after past triggers (needs 5+ triggers).", read: "Raw average with no baseline subtracted, so it is not an edge over buy-and-hold." }} filter={fb("edge")} /></th>
@@ -1790,13 +1791,13 @@ function SignalDetail({ sig }: { sig: SignalResult }) {
         <table className="w-full text-[10px] font-mono">
           <thead className="bg-card/30 text-muted-foreground">
             <tr>
-              <th className="text-left px-2 py-1">Bucket</th>
-              <th className="text-right px-2 py-1" title="History bars in this bucket.">Bars (n)</th>
-              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 5-bar forward return / share whose return went the expected way.">Fwd 5d: avg % / right sign %</th>
-              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 10-bar forward return / share whose return went the expected way.">Fwd 10d: avg % / right sign %</th>
-              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 20-bar forward return / share whose return went the expected way.">Fwd 20d: avg % / right sign %</th>
-              <th className="text-right px-2 py-1" title="For bars in this bucket: mean 60-bar forward return / share whose return went the expected way.">Fwd 60d: avg % / right sign %</th>
-              <th className="text-right px-2 py-1" title="|avg 20d| × (right sign 20d − 50) × log10(n + 1) / 100, signed by the 20d average. |Q| ≥ 1.5 is highlighted.">Bucket quality</th>
+              <th className="text-left px-2 py-1"><Hinted id="se-col-bucket" hint="Value range of the indicator; the highlighted row holds today's value." span><span>Value bucket</span></Hinted></th>
+              <th className="text-right px-2 py-1"><Hinted id="se-col-bars-n" hint="History bars in this bucket." span><span>Bars (n)</span></Hinted></th>
+              <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-5d-avg-right-sign" hint="For bars in this bucket: mean 5-bar forward return / share whose return went the expected way." span><span>Fwd 5d: avg % / right sign %</span></Hinted></th>
+              <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-10d-avg-right-sign" hint="For bars in this bucket: mean 10-bar forward return / share whose return went the expected way." span><span>Fwd 10d: avg % / right sign %</span></Hinted></th>
+              <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-20d-avg-right-sign" hint="For bars in this bucket: mean 20-bar forward return / share whose return went the expected way." span><span>Fwd 20d: avg % / right sign %</span></Hinted></th>
+              <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-60d-avg-right-sign" hint="For bars in this bucket: mean 60-bar forward return / share whose return went the expected way." span><span>Fwd 60d: avg % / right sign %</span></Hinted></th>
+              <th className="text-right px-2 py-1"><Hinted id="se-col-bucket-quality" hint="|avg 20d| × (right sign 20d − 50) × log10(n + 1) / 100, signed by the 20d average. |Q| ≥ 1.5 is highlighted." span><span>Bucket quality</span></Hinted></th>
             </tr>
           </thead>
           <tbody>

@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
-import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
+import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -76,7 +76,8 @@ import { B as BasketPicker } from "@/components/BasketPicker";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
 import "@/lib/hints/harsiOptimizer"; // registers the control-hint catalog
 import { Download, LineChart, Filter } from "lucide-react";
 import "@/lib/harsi";
@@ -317,10 +318,11 @@ function harsiFilterColumns(useBand: boolean): FilterColumn<ProcessedRow>[] {
 }
 
 /** Header label + funnel (module-level so the popover survives re-renders). */
-function FH<T>({ label, cf, k, rows }: { label: React.ReactNode; cf: ColumnFilters<T>; k: string; rows: T[] }) {
+/** `hintId` (catalog key) or `hint` (inline) adds the column's hover definition. */
+function FH<T>({ label, cf, k, rows, hintId, hint }: { label: React.ReactNode; cf: ColumnFilters<T>; k: string; rows: T[]; hintId?: string; hint?: Hint | string }) {
   return (
     <span className="inline-flex items-center gap-0.5">
-      {label}
+      {hintId || hint ? <Hinted id={hintId ?? `harsi-opt-col-${k}`} hint={hint} span><span>{label}</span></Hinted> : label}
       <ColumnFilterButton cf={cf} columnKey={k} rows={rows} />
     </span>
   );
@@ -357,17 +359,17 @@ function HarsiDetailPanel({
       <table className="w-full text-[11px]">
         <thead>
           <tr className="border-b border-border">
-            <th className="text-left px-2 py-1" title={optTitle("config")}>{optHeader("config")}</th>
-            <th className="text-left px-2 py-1" title={optTitle("side")}>{optHeader("side")}</th>
+            <th className="text-left px-2 py-1"><Hinted id="harsi-opt-col-config" hint={optHelp("config")} span><span>{optHeader("config")}</span></Hinted></th>
+            <th className="text-left px-2 py-1"><Hinted id="harsi-opt-col-side" hint={optHelp("side")} span><span>{optHeader("side")}</span></Hinted></th>
             {/* Composite (0–100) here; the results table's Rank score is the ½-composite blend. */}
-            <th className="text-right px-2 py-1" title={optTitle("score", { score: "composite" })}>Composite score</th>
-            <th className="text-right px-2 py-1" title={optTitle("signals")}>{optHeader("signals")}</th>
+            <th className="text-right px-2 py-1"><Hinted id="harsi-opt-col-score" hint={optHelp("score", { score: "composite" })} span><span>Composite score</span></Hinted></th>
+            <th className="text-right px-2 py-1"><Hinted id="harsi-opt-col-signals" hint={optHelp("signals")} span><span>{optHeader("signals")}</span></Hinted></th>
             {horizons.map((h) => (
-              <th key={"hh" + h.label} className="text-right px-1.5 py-1" title={optTitle("hit", { h: h.label, band: useBand })}>
-                {optHeader("hit", { h: h.label, band: useBand })}
+              <th key={"hh" + h.label} className="text-right px-1.5 py-1">
+                <Hinted id="harsi-opt-col-hit" hint={optHelp("hit", { h: h.label, band: useBand })} span><span>{optHeader("hit", { h: h.label, band: useBand })}</span></Hinted>
               </th>
             ))}
-            <th className="text-right px-2 py-1" title={optTitle("pfBest")}>{optHeader("pfBest")}</th>
+            <th className="text-right px-2 py-1"><Hinted id="harsi-opt-col-pfBest" hint={optHelp("pfBest")} span><span>{optHeader("pfBest")}</span></Hinted></th>
           </tr>
         </thead>
         <tbody>
@@ -2632,69 +2634,69 @@ export default function HarsiOptimizer() {
                       <th
                         className="text-left px-3 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("ticker")}
-                        data-testid="harsi-col-ticker" title={hintTitle("harsi-col-ticker")}
+                        data-testid="harsi-col-ticker"
                       >
-                        <FH label={<>Ticker{" "}{sortState.col === "ticker" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ticker" rows={baseRows} />
+                        <FH hintId="harsi-col-ticker" label={<>Ticker{" "}{sortState.col === "ticker" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ticker" rows={baseRows} />
                       </th>
                       <th
                         className="text-left px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("currentSignal")}
-                        data-testid="harsi-col-live-signal" title={hintTitle("harsi-col-live-signal")}
+                        data-testid="harsi-col-live-signal"
                       >
-                        <FH label={optHeader("signalNow")} cf={cfResults} k="currentSignal" rows={baseRows} />
+                        <FH hintId="harsi-col-live-signal" label={optHeader("signalNow")} cf={cfResults} k="currentSignal" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("rsi")}
-                        data-testid="harsi-col-rsi" title={hintTitle("harsi-col-rsi")}
+                        data-testid="harsi-col-rsi"
                       >
-                        <FH label={<>HA-RSI now{" "}{sortState.col === "rsi" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="rsi" rows={baseRows} />
+                        <FH hintId="harsi-col-rsi" label={<>HA-RSI now{" "}{sortState.col === "rsi" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="rsi" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("k")}
-                        data-testid="harsi-col-k" title={hintTitle("harsi-col-k")}
+                        data-testid="harsi-col-k"
                       >
-                        <FH label={<>HA Stoch %K now{" "}{sortState.col === "k" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="k" rows={baseRows} />
+                        <FH hintId="harsi-col-k" label={<>HA Stoch %K now{" "}{sortState.col === "k" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="k" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("d")}
-                        data-testid="harsi-col-d" title={hintTitle("harsi-col-d")}
+                        data-testid="harsi-col-d"
                       >
-                        <FH label={<>HA Stoch %D now{" "}{sortState.col === "d" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="d" rows={baseRows} />
+                        <FH hintId="harsi-col-d" label={<>HA Stoch %D now{" "}{sortState.col === "d" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="d" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("ha")}
-                        data-testid="harsi-col-ha" title={hintTitle("harsi-col-ha")}
+                        data-testid="harsi-col-ha"
                       >
-                        <FH label={<>HA close now{" "}{sortState.col === "ha" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ha" rows={baseRows} />
+                        <FH hintId="harsi-col-ha" label={<>HA close now{" "}{sortState.col === "ha" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ha" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("score")}
-                        data-testid="harsi-col-score" title={hintTitle("harsi-col-score")}
+                        data-testid="harsi-col-score"
                       >
-                        <FH label={<>{optHeader("score")}{" "}{sortState.col === "score" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="score" rows={baseRows} />
+                        <FH hintId="harsi-col-score" label={<>{optHeader("score")}{" "}{sortState.col === "score" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="score" rows={baseRows} />
                       </th>
-                      <th className="text-left px-2 py-1.5" title={optTitle("bestConfig")}><FH label={optHeader("bestConfig")} cf={cfResults} k="config" rows={baseRows} /></th>
-                      <th className="text-left px-2 py-1.5" title={optTitle("side")}><FH label={optHeader("side")} cf={cfResults} k="side" rows={baseRows} /></th>
+                      <th className="text-left px-2 py-1.5"><FH hint={optHelp("bestConfig")} label={optHeader("bestConfig")} cf={cfResults} k="config" rows={baseRows} /></th>
+                      <th className="text-left px-2 py-1.5"><FH hint={optHelp("side")} label={optHeader("side")} cf={cfResults} k="side" rows={baseRows} /></th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("sigs")}
-                        data-testid="harsi-col-sigs" title={hintTitle("harsi-col-sigs")}
+                        data-testid="harsi-col-sigs"
                       >
-                        <FH label={<>{optHeader("signals")}{" "}{sortState.col === "sigs" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="sigs" rows={baseRows} />
+                        <FH hintId="harsi-col-sigs" label={<>{optHeader("signals")}{" "}{sortState.col === "sigs" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="sigs" rows={baseRows} />
                       </th>
                       {horizons.map((h) => (
                         <th
                           key={h.label}
                           className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent"
                           onClick={() => handleSort("hit_" + h.label)}
-                          data-testid={`harsi-col-hit-${h.label}`} title={hintTitle("harsi-col-hit")}
+                          data-testid={`harsi-col-hit-${h.label}`}
                         >
-                          <FH label={<>{optHeader("hit", { h: h.label, band: useBand })}{" "}{sortState.col === "hit_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"hit_" + h.label} rows={baseRows} />
+                          <FH hintId="harsi-col-hit" label={<>{optHeader("hit", { h: h.label, band: useBand })}{" "}{sortState.col === "hit_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"hit_" + h.label} rows={baseRows} />
                         </th>
                       ))}
                       {horizons.map((h) => (
@@ -2702,12 +2704,12 @@ export default function HarsiOptimizer() {
                           key={"avg" + h.label}
                           className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent"
                           onClick={() => handleSort("avg_" + h.label)}
-                          data-testid={`harsi-col-avg-${h.label}`} title={hintTitle("harsi-col-avg")}
+                          data-testid={`harsi-col-avg-${h.label}`}
                         >
-                          <FH label={<>{optHeader("avg", { h: h.label })}{" "}{sortState.col === "avg_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"avg_" + h.label} rows={baseRows} />
+                          <FH hintId="harsi-col-avg" label={<>{optHeader("avg", { h: h.label })}{" "}{sortState.col === "avg_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"avg_" + h.label} rows={baseRows} />
                         </th>
                       ))}
-                      <th className="text-left px-2 py-1.5">Actions</th>
+                      <th className="text-left px-2 py-1.5"><Hinted id="harsi-opt-col-actions" hint={optHelp("actions")} span><span>{optHeader("actions")}</span></Hinted></th>
                     </tr>
                   </thead>
                   <tbody>

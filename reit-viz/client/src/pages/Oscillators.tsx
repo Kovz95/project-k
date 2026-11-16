@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/Oscillators-BTlPqSR6.js on 2026-06-12
-import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
+import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getHint } from "@/lib/hints/types";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -2151,7 +2151,7 @@ export default function Oscillators() {
                           <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold" data-testid={`osc-col-pf-${h.label}`}><SortHeader label={optHeader("pf", { h: h.label })} columnKey={`pf-${h.label}`} sort={headerSort} align="center" hint={getHint("osc-col-pf")} hintId="osc-col-pf" filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
                         <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-score"><SortHeader label={optHeader("score")} columnKey="score" sort={headerSort} align="center" hint={getHint("osc-col-score")} hintId="osc-col-score" filter={<ColumnFilterButton cf={cf} columnKey="score" rows={filteredSortedResults} />} /></th>
-                        <th className="text-left px-2 py-1 font-bold">Actions</th>
+                        <th className="text-left px-2 py-1 font-bold"><Hinted id="osc-opt-col-actions" hint={optHelp("actions")} span><span>{optHeader("actions")}</span></Hinted></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2313,14 +2313,14 @@ export default function Oscillators() {
                                         <table className="w-full text-[9px] font-mono">
                                           <thead>
                                             <tr className="text-muted-foreground">
-                                              <th className="text-left px-1 py-0.5" data-testid="osc-cfg-col-hz" title={hintTitle("osc-cfg-col-hz")}>{optHeader("horizon")}</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-hit" title={hintTitle("osc-cfg-col-hit")}>{optHeader("hit")}</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-win" title={hintTitle("osc-cfg-col-win")}>{optHeader("win")}</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-avg" title={hintTitle("osc-cfg-col-avg")}>{optHeader("avg")}</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-med" title={hintTitle("osc-cfg-col-med")}>{optHeader("median")}</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-peak" title={hintTitle("osc-cfg-col-peak")}>{optHeader("pathHigh")}</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-trough" title={hintTitle("osc-cfg-col-trough")}>{optHeader("pathLow")}</th>
-                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-pf" title={hintTitle("osc-cfg-col-pf")}>{optHeader("pf")}</th>
+                                              <th className="text-left px-1 py-0.5" data-testid="osc-cfg-col-hz"><Hinted id="osc-cfg-col-hz" span><span>{optHeader("horizon")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-hit"><Hinted id="osc-cfg-col-hit" span><span>{optHeader("hit")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-win"><Hinted id="osc-cfg-col-win" span><span>{optHeader("win")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-avg"><Hinted id="osc-cfg-col-avg" span><span>{optHeader("avg")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-med"><Hinted id="osc-cfg-col-med" span><span>{optHeader("median")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-peak"><Hinted id="osc-cfg-col-peak" span><span>{optHeader("pathHigh")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-trough"><Hinted id="osc-cfg-col-trough" span><span>{optHeader("pathLow")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5" data-testid="osc-cfg-col-pf"><Hinted id="osc-cfg-col-pf" span><span>{optHeader("pf")}</span></Hinted></th>
                                             </tr>
                                           </thead>
                                           <tbody>

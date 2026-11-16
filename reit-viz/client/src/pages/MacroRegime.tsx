@@ -25,6 +25,8 @@ import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import { useColumnFilters, type ColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { Hinted } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { basketSymbolOf } from "@/lib/basketMembers";
@@ -936,14 +938,29 @@ function RegimeTimeline({ classifications, episodes, granularEpisodes, shading, 
 
 type PerTickerRow = { ticker: string; byR: Record<string, TickerRegimeStat | undefined> };
 
+// Plain-English headers + hover definitions (docs/plain-english-headers-plan.md §G7).
+// Shared by the per-ticker table, its filters and the aggregate cards.
+const REGIME_STAT_LABEL = { annReturn: "Ann. return in regime %", hitRate: "% up months", sharpe: "Sharpe" } as const;
+const REGIME_STAT_HINT: Record<keyof typeof REGIME_STAT_LABEL, Hint> = {
+  annReturn: {
+    does: "Geometric annualised return using only the months the economy spent in this regime (smoothed classification), chained together.",
+    read: "Months in other regimes are skipped, so this is what holding the name only during this regime would have earned.",
+  },
+  hitRate: { does: "Share of this regime's months in which the name's monthly return was ≥ 0." },
+  sharpe: {
+    does: "(Ann. return in regime − 2%) ÷ annualised monthly volatility, regime months only.",
+    read: "2% is a fixed risk-free rate; volatility is the monthly standard deviation × √12.",
+  },
+};
+
 // Column filters for the per-ticker table — keys match the sort keys
 // (`${regime}:annReturn` etc.). annualizedReturn / hitRate are already in % units.
 const PER_TICKER_FILTER_COLUMNS: FilterColumn<PerTickerRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   ...COARSE_ORDER.flatMap((reg): FilterColumn<PerTickerRow>[] => [
-    { key: `${reg}:annReturn`, type: "num", label: `${COARSE_META[reg].label} Ann Ret`, get: (r) => r.byR[reg]?.annualizedReturn },
-    { key: `${reg}:hitRate`, type: "num", label: `${COARSE_META[reg].label} Hit %`, get: (r) => r.byR[reg]?.hitRate },
-    { key: `${reg}:sharpe`, type: "num", label: `${COARSE_META[reg].label} Sharpe`, get: (r) => r.byR[reg]?.sharpe },
+    { key: `${reg}:annReturn`, type: "num", label: `${COARSE_META[reg].label} · ${REGIME_STAT_LABEL.annReturn}`, get: (r) => r.byR[reg]?.annualizedReturn },
+    { key: `${reg}:hitRate`, type: "num", label: `${COARSE_META[reg].label} · ${REGIME_STAT_LABEL.hitRate}`, get: (r) => r.byR[reg]?.hitRate },
+    { key: `${reg}:sharpe`, type: "num", label: `${COARSE_META[reg].label} · ${REGIME_STAT_LABEL.sharpe}`, get: (r) => r.byR[reg]?.sharpe },
   ]),
 ];
 
@@ -966,9 +983,11 @@ interface SortableHeaderProps {
   className?: string;
   align?: "left" | "center" | "right";
   testId?: string;
+  /** Hover definition (replaces the old "Sort by …" title). */
+  hint?: Hint;
 }
 
-function SortableHeader({ label, column, sortColumn, sortDir, onSort, className = "", align = "right", testId }: SortableHeaderProps) {
+function SortableHeader({ label, column, sortColumn, sortDir, onSort, className = "", align = "right", testId, hint }: SortableHeaderProps) {
   const active = sortColumn === column;
   const Icon = active ? (sortDir === "asc" ? SortAsc : SortDesc) : ArrowUpDown;
   const justify = align === "left" ? "justify-start" : align === "center" ? "justify-center" : "justify-end";
@@ -978,9 +997,11 @@ function SortableHeader({ label, column, sortColumn, sortDir, onSort, className 
       onClick={() => onSort(column)}
       className={`w-full inline-flex items-center gap-1 ${justify} cursor-pointer select-none transition-colors ${active ? "text-foreground" : "text-muted-foreground hover:text-foreground"} ${className}`}
       data-testid={testId}
-      title={`Sort by ${label}`}
+      title={hint ? undefined : `Sort by ${label}`}
     >
-      <span>{label}</span>
+      {hint
+        ? <Hinted id={`macro-regime-col-${column.replace(":", "-").toLowerCase()}`} hint={hint} span><span className="whitespace-normal leading-tight text-right">{label}</span></Hinted>
+        : <span>{label}</span>}
       <Icon className={`w-3 h-3 ${active ? "opacity-100" : "opacity-40"}`} />
     </button>
   );
@@ -1002,7 +1023,7 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: Per
             <tr className="border-b border-border">
               <th className="text-left px-2 py-1.5 sticky left-0 bg-card" rowSpan={2}>
                 <span className="inline-flex items-center gap-1">
-                  <SortableHeader label="Ticker" column="ticker" sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} align="left" testId="sort-header-ticker" />
+                  <SortableHeader label="Ticker" column="ticker" sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} align="left" testId="sort-header-ticker" hint={{ does: "The name. Months need a price at both month-ends to count." }} />
                   <ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} />
                 </span>
               </th>
@@ -1015,19 +1036,19 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: Per
                 <Fragment key={r + "-headers"}>
                   <th className="px-1.5 py-1 border-l border-border">
                     <span className="flex items-center justify-end gap-1">
-                      <SortableHeader label="Ann Ret" column={`${r}:annReturn`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-annreturn`} />
+                      <SortableHeader label={REGIME_STAT_LABEL.annReturn} hint={REGIME_STAT_HINT.annReturn} column={`${r}:annReturn`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-annreturn`} />
                       <ColumnFilterButton cf={cf} columnKey={`${r}:annReturn`} rows={baseRows} />
                     </span>
                   </th>
                   <th className="px-1.5 py-1">
                     <span className="flex items-center justify-end gap-1">
-                      <SortableHeader label="Hit %" column={`${r}:hitRate`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-hitrate`} />
+                      <SortableHeader label={REGIME_STAT_LABEL.hitRate} hint={REGIME_STAT_HINT.hitRate} column={`${r}:hitRate`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-hitrate`} />
                       <ColumnFilterButton cf={cf} columnKey={`${r}:hitRate`} rows={baseRows} />
                     </span>
                   </th>
                   <th className="px-1.5 py-1">
                     <span className="flex items-center justify-end gap-1">
-                      <SortableHeader label="Sharpe" column={`${r}:sharpe`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-sharpe`} />
+                      <SortableHeader label={REGIME_STAT_LABEL.sharpe} hint={REGIME_STAT_HINT.sharpe} column={`${r}:sharpe`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-sharpe`} />
                       <ColumnFilterButton cf={cf} columnKey={`${r}:sharpe`} rows={baseRows} />
                     </span>
                   </th>
@@ -1477,8 +1498,8 @@ export default function MacroRegime() {
                     <div key={r} className="rounded-md p-3 border bg-card" style={{ borderColor: COARSE_META[r].color + "55" }} data-testid={`agg-${r.toLowerCase()}`}>
                       <div className="text-xs font-semibold" style={{ color: COARSE_META[r].color }}>{COARSE_META[r].label}</div>
                       <div className="grid grid-cols-3 gap-1.5 mt-2 text-xs font-mono">
-                        <StatCell label="Ann Ret" value={fmtPct(agg?.avgAnnReturn ?? NaN)} />
-                        <StatCell label="Hit Rate" value={fmtPct(agg?.avgHitRate ?? NaN)} />
+                        <StatCell label="Ann. return" value={fmtPct(agg?.avgAnnReturn ?? NaN)} />
+                        <StatCell label={REGIME_STAT_LABEL.hitRate} value={fmtPct(agg?.avgHitRate ?? NaN)} />
                         <StatCell label="Sharpe" value={fmtNum(agg?.avgSharpe ?? NaN)} />
                       </div>
                       <div className="text-[10px] text-muted-foreground mt-1.5">n={agg?.nTickers ?? 0} tickers</div>

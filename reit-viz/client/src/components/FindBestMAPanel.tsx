@@ -6,6 +6,7 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { Sparkles, ChevronUp, ChevronDown, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Hinted } from "@/components/Hinted";
 import { getTickers } from "@/lib/dataService";
 import MetricPicker from "@/components/MetricPicker";
 import { getMaLines, setMaLines } from "@/components/ChartPane";
@@ -223,11 +224,11 @@ export function FindBestMAPanel({
               </div>
               <div className="rounded border border-border overflow-hidden">
                 <div className={`${cols} px-1.5 py-1 bg-muted/40 text-[9px] uppercase tracking-wider text-muted-foreground`}>
-                  <span>Type · Period</span>
-                  <span className="text-right" title="exp(−mean |price − MA| / price). Higher = the MA hugs price more tightly.">Tracks price</span>
-                  <span className="text-right" title="Share of touches that bounced without crossing.">Bounce rate</span>
-                  <span className="text-right" title="Gap between forward returns above vs below the MA, mapped to 0–1.">Regime split</span>
-                  <span className="text-right" title="Cube root of tracks price × bounce rate × regime split.">Overall</span>
+                  <Hinted id="find-best-ma-col-type" hint="MA type and length (bars)." span><span>MA type · length</span></Hinted>
+                  <Hinted id="find-best-ma-col-hug" hint={{ does: "How tightly the MA tracks price, 0–100 %: exp(−mean |price − MA| / price).", read: `Higher = tighter. Ranked by this in "${MODE_LABELS.hug}" mode.` }} span className="justify-end"><span className="text-right">Tracks price</span></Hinted>
+                  <Hinted id="find-best-ma-col-sr" hint={{ does: "Share of touches where price bounced off the MA without crossing it (dynamic support / resistance).", read: `Ranked by this in "${MODE_LABELS.sr}" mode.` }} span className="justify-end"><span className="text-right">Bounce rate</span></Hinted>
+                  <Hinted id="find-best-ma-col-trend" hint={{ does: "Gap between forward returns while price is above vs below the MA (standardised, mapped to 0–1 by a logistic).", read: `Higher = the MA separates up and down regimes better. Ranked by this in "${MODE_LABELS.trend}" mode.` }} span className="justify-end"><span className="text-right">Regime split</span></Hinted>
+                  <Hinted id="find-best-ma-col-composite" hint={{ does: "Cube root of tracks price × bounce rate × regime split: balances all three.", read: `Ranked by this in "${MODE_LABELS.composite}" mode.` }} span className="justify-end"><span className="text-right">Overall</span></Hinted>
                   <span className="text-right">Add</span>
                 </div>
                 {ranked.map((c, i) => (

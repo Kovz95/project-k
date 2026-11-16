@@ -17,6 +17,7 @@ import { formatMetricValue, getTickerSlim, type RawTickerData } from "@/lib/data
 import { useMetricCatalog, conceptRowFor } from "@/lib/metricCatalog";
 import { hasFundamentals, useFundamentalPeriods } from "@/lib/fundamentalPeriods";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { ColHead } from "@/components/ColHead";
 import type { Cadence } from "@shared/fundamentalTransforms";
 
 interface Period { label: string; end: string; reported: string | null; stamp: string | null }
@@ -250,16 +251,26 @@ export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: stri
             <table className="text-[11px] whitespace-nowrap w-full">
               <thead className="sticky top-0 bg-muted text-muted-foreground">
                 <tr>
-                  <th className="px-2 py-1 text-left font-medium">Row</th>
-                  <th className="px-1.5 py-1 text-right font-medium">Latest</th>
-                  <th className="px-1.5 py-1 text-left font-medium">Period</th>
-                  {cadence === "Q" && <th className="px-1.5 py-1 text-right font-medium" title="vs the prior quarter (percent rows: Δ points)">QoQ</th>}
-                  <th className="px-1.5 py-1 text-right font-medium" title="vs the same period a year earlier (percent rows: Δ points)">YoY</th>
-                  <th className="px-1.5 py-1 text-right font-medium" title="vs two years earlier (percent rows: Δ points)">2Y</th>
-                  <th className="px-1.5 py-1 text-left font-medium" title="last 8 prints">History</th>
-                  <th className="px-1.5 py-1 text-right font-medium">Low</th>
-                  <th className="px-1.5 py-1 text-right font-medium">High</th>
-                  <th className="px-1.5 py-1 text-left font-medium" title="cross-company concept this row stands for (Data Management › Fundamentals)">Concept</th>
+                  <th className="px-2 py-1 text-left font-medium align-bottom"><ColHead label="Line item" col="row" hintId="fund-sheet-col-row"
+                    hint={{ does: "Metric row from the company's fundamentals sheet, grouped by the sheet's category and sub-category." }} /></th>
+                  <th className="px-1.5 py-1 text-right font-medium align-bottom"><ColHead label="Latest" col="latest" align="right" hintId="fund-sheet-col-latest"
+                    hint={{ does: `Most recent reported value at the ${cadence === "Q" ? "quarterly" : "fiscal-year"} cadence.` }} /></th>
+                  <th className="px-1.5 py-1 text-left font-medium align-bottom"><ColHead label="Period" col="period" hintId="fund-sheet-col-period"
+                    hint={{ does: "Fiscal period of the latest value (e.g. 2Q26, FY25).", read: "Hover a cell for the period end and report date." }} /></th>
+                  {cadence === "Q" && <th className="px-1.5 py-1 text-right font-medium align-bottom"><ColHead label="Q/Q chg" col="qoq" align="right" hintId="fund-sheet-col-qoq"
+                    hint={{ does: "Change vs the prior quarter: % for levels, percentage points (pts) for rows that are already percentages." }} /></th>}
+                  <th className="px-1.5 py-1 text-right font-medium align-bottom"><ColHead label="Y/Y chg" col="yoy" align="right" hintId="fund-sheet-col-yoy"
+                    hint={{ does: "Change vs the same period a year earlier: % for levels, percentage points (pts) for rows that are already percentages." }} /></th>
+                  <th className="px-1.5 py-1 text-right font-medium align-bottom"><ColHead label="vs 2Y ago" col="d2y" align="right" hintId="fund-sheet-col-d2y"
+                    hint={{ does: "Change vs the same period two years earlier: % for levels, percentage points (pts) for rows that are already percentages.", note: "Not the 2-year Treasury." }} /></th>
+                  <th className="px-1.5 py-1 text-left font-medium align-bottom"><ColHead label={cadence === "Q" ? "Last 8 quarters" : "Last 8 years"} col="history" hintId="fund-sheet-col-history"
+                    hint={{ does: `Step sparkline of the last 8 ${cadence === "Q" ? "quarters" : "fiscal years"}, ending at the latest value.` }} /></th>
+                  <th className="px-1.5 py-1 text-right font-medium align-bottom"><ColHead label="Low (all periods)" col="lo" align="right" hintId="fund-sheet-col-lo"
+                    hint={{ does: `Lowest value across every ${cadence === "Q" ? "quarter" : "fiscal year"} in the sheet.` }} /></th>
+                  <th className="px-1.5 py-1 text-right font-medium align-bottom"><ColHead label="High (all periods)" col="hi" align="right" hintId="fund-sheet-col-hi"
+                    hint={{ does: `Highest value across every ${cadence === "Q" ? "quarter" : "fiscal year"} in the sheet.` }} /></th>
+                  <th className="px-1.5 py-1 text-left font-medium align-bottom"><ColHead label="Maps to" col="concept" hintId="fund-sheet-col-concept"
+                    hint={{ does: "Cross-company concept this row stands for (set in Data Management › Fundamentals), so peers can be compared on the same line." }} /></th>
                   <th className="px-1 py-1" />
                 </tr>
               </thead>

@@ -5,6 +5,7 @@
 import { getMultiMetricForAllTickers, getMetricSeriesForTickers, getDates, type ClassifiedBase } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import type { FilterColumn } from "@/lib/columnFilters";
+import { ratingsHead } from "@/lib/ratingsSiColumns";
 
 export interface RatingsRow extends ClassifiedBase {
   buyCount: number | null;
@@ -191,16 +192,18 @@ export function buildRatingsRows(rawData: RatingsRaw, scoped: RatingsRaw, rating
 
 /** The table's filter columns ("group" follows the active groupBy). */
 export function ratingsFilterColumns(groupBy: string): FilterColumn<RatingsRow>[] {
-  const num = (key: string, label: string): FilterColumn<RatingsRow> =>
-    ({ key, type: "num", label, get: (r) => (r as any)[key] });
+  // Labels = the table headers (lib/ratingsSiColumns, plan §D12); keys never change.
+  const L = (key: string) => ratingsHead(key).filterLabel;
+  const num = (key: string): FilterColumn<RatingsRow> =>
+    ({ key, type: "num", label: L(key), get: (r) => (r as any)[key] });
   return [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "name", type: "text", label: "Name", get: (r) => r.name },
+    { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+    { key: "name", type: "text", label: L("name"), get: (r) => r.name },
     ...(groupBy !== "none"
-      ? [{ key: "group", type: "cat", label: "Group", get: (r: RatingsRow) => (r as any)[groupBy] || "Other" } as FilterColumn<RatingsRow>]
+      ? [{ key: "group", type: "cat", label: L("group"), get: (r: RatingsRow) => (r as any)[groupBy] || "Other" } as FilterColumn<RatingsRow>]
       : []),
-    num("buyPct", "Buy%"), num("buyD1M", "Δ1M"), num("buyD3M", "Δ3M"), num("pctile2Y", "%ile 2Y"),
-    num("exSub", "vs Sub"), num("holdPct", "Hold%"), num("sellPct", "Sell%"), num("totalCount", "# An"),
-    num("anD3M", "ΔAn 3M"), num("bullPct", "Bull%"), num("bearPct", "Bear%"),
+    num("buyPct"), num("buyD1M"), num("buyD3M"), num("pctile2Y"),
+    num("exSub"), num("holdPct"), num("sellPct"), num("totalCount"),
+    num("anD3M"), num("bullPct"), num("bearPct"),
   ];
 }

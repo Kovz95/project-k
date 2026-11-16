@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/ZScoreOptimizer-Dl9PXr46.js on 2026-06-16
-import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
+import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import MetricPicker from "@/components/MetricPicker";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
@@ -74,7 +74,7 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/zscoreOptimizer";
 import { Z_COL, Z_PLOT_ROW, Z_EXPORT_CSV, Z_MODE_UNIVERSE } from "@/lib/hints/zscoreOptimizer";
-import { hintText } from "@/lib/hints/types";
+import type { Hint } from "@/lib/hints/types";
 import { evalZScreenTicker, priceOnlyZSeries, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, createDefaultDateRange, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings } from "@/lib/zscoreEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -949,7 +949,7 @@ export default function ZScoreOptimizer() {
   const heatmapBestLabel = useMemo(() => new Map(results.map((r) => [r.ticker, windowLabelFor(r.bestWindow, frequency)])), [results, frequency]);
   const heatmapColumns = useMemo<FilterColumn<{ ticker: string; scores: (number | null)[] }>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
-    ...heatmapWindows.map((w, i): FilterColumn<{ ticker: string; scores: (number | null)[] }> => ({ key: String(w), type: "num", label: `Score @ ${windowLabelFor(w, frequency)}`, get: (m) => m.scores[i] })),
+    ...heatmapWindows.map((w, i): FilterColumn<{ ticker: string; scores: (number | null)[] }> => ({ key: String(w), type: "num", label: `Score, ${windowLabelFor(w, frequency)} z-window`, get: (m) => m.scores[i] })),
     { key: "best", type: "text", label: "Best window", get: (m) => heatmapBestLabel.get(m.ticker) ?? null },
   ], [heatmapWindows, heatmapBestLabel, frequency]);
   const cfHeatmap = useColumnFilters(heatmapColumns, { persistKey: "zscore-heatmap" });
@@ -1312,7 +1312,7 @@ export default function ZScoreOptimizer() {
                       <thead>
                         <tr className="bg-card text-muted-foreground">
                           {([["ticker", "Ticker", "text-left"], ["lastDate", "Last signal", "text-left"], ["barsSince", optHeader("barsSince"), "text-right"], ["count", optHeader("signals"), "text-right"], ["hit", optHeader("hit", { h: "3M" }), "text-right"], ["avg", optHeader("avg", { h: "3M" }), "text-right"]] as const).map(([key, label, cls]) => (
-                            <th key={key} className={`${cls} px-2 py-1 font-bold`}><span className="inline-flex items-center gap-0.5">{label}<ColumnFilterButton cf={cfScreen} columnKey={key} rows={firingRowsBase} /></span></th>
+                            <th key={key} className={`${cls} px-2 py-1 font-bold`}><span className="inline-flex items-center gap-0.5">{key === "ticker" ? label : <Hinted id={`z-screen-col-${key}`} hint={key === "lastDate" ? "Date the screened config last fired on this name." : key === "barsSince" ? optHelp("barsSince") : key === "count" ? optHelp("signals") : key === "hit" ? optHelp("hit", { h: "3M" }) : optHelp("avg", { h: "3M" })} span><span>{label}</span></Hinted>}<ColumnFilterButton cf={cfScreen} columnKey={key} rows={firingRowsBase} /></span></th>
                           ))}
                           <th className="text-right px-2 py-1 font-bold"></th>
                         </tr>
@@ -1588,22 +1588,22 @@ export default function ZScoreOptimizer() {
                     <thead>
                       <tr className="bg-card">
                         <th className="text-left px-2 py-1 text-muted-foreground font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer hover:text-foreground select-none"
-                          onClick={() => toggleMatrixSort("ticker")} title={hintText(Z_COL.heatTicker)}>
+                          onClick={() => toggleMatrixSort("ticker")}>
                           <span className="inline-flex items-center gap-0.5">
-                            Ticker{matrixSort?.key === "ticker" ? (matrixSort.asc ? " ▲" : " ▼") : ""}
+                            <Hinted id="z-heat-col-ticker" hint={Z_COL.heatTicker} span><span>Ticker</span></Hinted>{matrixSort?.key === "ticker" ? (matrixSort.asc ? " ▲" : " ▼") : ""}
                             <ColumnFilterButton cf={cfHeatmap} columnKey="ticker" rows={heatmapData.matrix} />
                           </span>
                         </th>
                         {heatmapData.windows.map((e) => (
                           <th key={e} className="text-center px-2 py-1 text-muted-foreground font-bold cursor-pointer hover:text-foreground select-none"
-                            onClick={() => toggleMatrixSort(e)} title={`Composite score using a ${windowLabelFor(e, frequency)} z-window (average of the buy and sell composites, 0–100).`}>
+                            onClick={() => toggleMatrixSort(e)}>
                             <span className="inline-flex items-center gap-0.5">
-                              Score @ {windowLabelFor(e, frequency)}{matrixSort?.key === e ? (matrixSort.asc ? " ▲" : " ▼") : ""}
+                              <Hinted id={`z-heat-col-${e}`} hint={`Composite score using a ${windowLabelFor(e, frequency)} z-window (average of the buy and sell composites, 0–100).`} span><span>Score, {windowLabelFor(e, frequency)} z-window</span></Hinted>{matrixSort?.key === e ? (matrixSort.asc ? " ▲" : " ▼") : ""}
                               <ColumnFilterButton cf={cfHeatmap} columnKey={String(e)} rows={heatmapData.matrix} />
                             </span>
                           </th>
                         ))}
-                        <th className="text-center px-2 py-1 text-muted-foreground font-bold" title="Look-back with the top score for this name (· d = frac-diff order)."><span className="inline-flex items-center gap-0.5">Best window<ColumnFilterButton cf={cfHeatmap} columnKey="best" rows={heatmapData.matrix} /></span></th>
+                        <th className="text-center px-2 py-1 text-muted-foreground font-bold"><span className="inline-flex items-center gap-0.5"><Hinted id="z-opt-col-best-window" hint="Look-back with the top score for this name (· d = frac-diff order)." span><span>Best window</span></Hinted><ColumnFilterButton cf={cfHeatmap} columnKey="best" rows={heatmapData.matrix} /></span></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1665,8 +1665,8 @@ export default function ZScoreOptimizer() {
                       <span className="w-3" />
                       <span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={enrichedResults} /></span>
                       <span className="inline-flex items-center gap-0.5">Name<ColumnFilterButton cf={cfResults} columnKey="name" rows={enrichedResults} /></span>
-                      <span className="ml-auto inline-flex items-center gap-0.5" title="Look-back with the top score for this name (· d = frac-diff order).">Best window<ColumnFilterButton cf={cfResults} columnKey="bestWindow" rows={enrichedResults} /></span>
-                      <span className="inline-flex items-center gap-0.5 pr-36" title={optTitle("score", { score: "zscore" })}>{optHeader("score")}<ColumnFilterButton cf={cfResults} columnKey="bestScore" rows={enrichedResults} /></span>
+                      <span className="ml-auto inline-flex items-center gap-0.5"><Hinted id="z-opt-col-best-window" hint="Look-back with the top score for this name (· d = frac-diff order)." span><span>Best window</span></Hinted><ColumnFilterButton cf={cfResults} columnKey="bestWindow" rows={enrichedResults} /></span>
+                      <span className="inline-flex items-center gap-0.5 pr-36"><Hinted id="z-opt-col-score" hint={optHelp("score", { score: "zscore" })} span><span>{optHeader("score")}</span></Hinted><ColumnFilterButton cf={cfResults} columnKey="bestScore" rows={enrichedResults} /></span>
                     </div>
                     {sortedResults.length === 0 && (
                       <div className="px-2 py-3 text-center text-[10px] font-mono text-muted-foreground italic">No rows match the column filters.</div>
@@ -1690,8 +1690,8 @@ export default function ZScoreOptimizer() {
                   );
                   const winBase = isExpanded ? e.results.filter((r) => r.buySummary && r.sellSummary) : [];
                   const winRows = isExpanded ? cfWindows.apply(winBase) : [];
-                  const winTh = (key: string, label: string, cls = "text-center", tip?: string) => (
-                    <th key={key} className={`${cls} px-2 py-1 font-bold`} title={tip}><span className="inline-flex items-center gap-0.5">{label}<ColumnFilterButton cf={cfWindows} columnKey={key} rows={winBase} /></span></th>
+                  const winTh = (key: string, label: string, cls = "text-center", tip?: Hint | string) => (
+                    <th key={key} className={`${cls} px-2 py-1 font-bold`}><span className="inline-flex items-center gap-0.5">{tip ? <Hinted id={`z-win-col-${key}`} hint={tip} span><span>{label}</span></Hinted> : label}<ColumnFilterButton cf={cfWindows} columnKey={key} rows={winBase} /></span></th>
                   );
                   return (
                     <div key={e.ticker} className="mb-3">
@@ -1722,15 +1722,15 @@ export default function ZScoreOptimizer() {
                             <thead>
                               <tr className="bg-card text-muted-foreground">
                                 {winTh("window", "Z window", "text-left", "Look-back the z-score is computed over (· d = frac-diff order).")}
-                                {signalType === "both" && <th className="text-center px-2 py-1 font-bold" title="BRK = extreme-crossing breakout row; REV = reversion row.">Breakout / reversion</th>}
-                                {winTh("buySig", "Buy signals (n)", undefined, optTitle("signals"))}
-                                {winTh("sellSig", "Sell signals (n)", undefined, optTitle("signals"))}
-                                {FORWARD_HORIZONS.map((r) => winTh(`bh-${r.label}`, `Buy: ${optHeader("hit", { h: r.label, band: isBand })}`, undefined, optTitle("hit", { h: r.label, band: isBand })))}
-                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`ba-${r.label}`, `Buy: ${optHeader("avg", { h: r.label })}`, undefined, optTitle("avg", { h: r.label })))}
-                                {FORWARD_HORIZONS.map((r) => winTh(`sh-${r.label}`, `Sell: ${optHeader("hit", { h: r.label, band: isBand })}`, undefined, optTitle("hit", { h: r.label, band: isBand })))}
-                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`sa-${r.label}`, `Sell: ${optHeader("avg", { h: r.label })}`, undefined, optTitle("avg", { h: r.label })))}
-                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`pf-${r.label}`, `${optHeader("pf", { h: r.label })} (buy, else sell)`, undefined, `${optTitle("pf", { h: r.label })} Shows the BUY side's profit factor when the window has buy signals, otherwise the SELL side's.`))}
-                                {winTh("score", optHeader("score"), undefined, optTitle("score", { score: "zscore" }))}
+                                {signalType === "both" && <th className="text-center px-2 py-1 font-bold"><Hinted id="z-opt-col-breakout-reversion" hint="BRK = extreme-crossing breakout row; REV = reversion row." span><span>Breakout / reversion</span></Hinted></th>}
+                                {winTh("buySig", "Buy signals (n)", undefined, optHelp("signals"))}
+                                {winTh("sellSig", "Sell signals (n)", undefined, optHelp("signals"))}
+                                {FORWARD_HORIZONS.map((r) => winTh(`bh-${r.label}`, `Buy: ${optHeader("hit", { h: r.label, band: isBand })}`, undefined, optHelp("hit", { h: r.label, band: isBand })))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`ba-${r.label}`, `Buy: ${optHeader("avg", { h: r.label })}`, undefined, optHelp("avg", { h: r.label })))}
+                                {FORWARD_HORIZONS.map((r) => winTh(`sh-${r.label}`, `Sell: ${optHeader("hit", { h: r.label, band: isBand })}`, undefined, optHelp("hit", { h: r.label, band: isBand })))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`sa-${r.label}`, `Sell: ${optHeader("avg", { h: r.label })}`, undefined, optHelp("avg", { h: r.label })))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`pf-${r.label}`, `${optHeader("pf", { h: r.label })} (buy, else sell)`, undefined, { ...optHelp("pf", { h: r.label }), note: "Shows the BUY side's profit factor when the window has buy signals, otherwise the SELL side's." }))}
+                                {winTh("score", optHeader("score"), undefined, optHelp("score", { score: "zscore" }))}
                               </tr>
                             </thead>
                             <tbody>

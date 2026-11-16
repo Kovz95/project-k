@@ -1,10 +1,13 @@
 // Analogs › Across peers. The anchor stock's bands, tested on every name in a
 // group. Group scope picks the names; lib/analogPool does the statistics.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { Hinted } from "@/components/Hinted";
+import { HintTh } from "@/components/ValidateTable";
+import { G, GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -17,6 +20,8 @@ import type { TickerMeta } from "@/lib/fetchWorkbookTickers";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+/** Plain-English header with a hover definition (docs/plain-english-headers-plan.md §E14). */
+const pth = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} className="py-1" hintId={`analogs-peers-col-${col}`} />;
 
 function peerRead(r: PoolResult["rows"][number], label: string): string {
   if (!r.n) return `No finished episodes at ${label}.`;
@@ -130,8 +135,16 @@ export function AnalogPeers({
             <table className="text-[11px] w-full" data-testid="analogs-peers-table">
               <thead>
                 <tr className="text-muted-foreground text-left border-b border-border/40">
-                  <th className="py-1 pr-3 font-medium">Horizon</th>
-                  {["Episodes", "Names", "Months", "Median", "Up %", "vs normal", "t (by month)", "Shifted did this well", "After all horizons"].map((h) => <th key={h} className="py-1 px-2 text-right font-medium whitespace-nowrap">{h}</th>)}
+                  {pth("h", "Fwd horizon", "Forward window measured on this row. The bold row is the horizon picked above.", "left")}
+                  {pth("n", "Episodes counted", "Finished, non-overlapping episodes at this horizon, summed over every peer.")}
+                  {pth("names", "Names with episodes", "Peers that had at least one counted episode at this horizon.")}
+                  {pth("months", "Separate months", { does: "Distinct calendar months the episodes fall in.", read: "Peers move together, so this, not the episode count, is the real sample size." })}
+                  {pth("median", "Median fwd %", "Median forward return across every peer episode at this horizon.")}
+                  {pth("hit", G.pctUp(), GH.pctUp())}
+                  {pth("vsNormal", `${G.vsNormal()} (pp)`, { does: "Average return after the episodes minus each name's own every-day average return at this horizon.", read: "Positive = the setup beat an ordinary day for these names." })}
+                  {pth("t", `${G.tStat} (by month)`, { does: "t-statistic of the vs-normal return, with episodes grouped by calendar month first.", read: "Grouping by month stops a day when every peer matched from counting many times. |t| ≥ 2 is the usual bar." })}
+                  {pth("luck", "Luck odds (shifted dates)", { does: "Slides every name's episode dates by the same amount, which keeps the clustering, and asks how often the result was this strong.", read: "Lower is better: below 5% is unlikely to be luck." })}
+                  {pth("q", "Luck odds (adj. for horizons)", { does: "The shifted-date luck odds adjusted for testing every horizon in this table.", read: "Below 10% is the stronger evidence." })}
                 </tr>
               </thead>
               <tbody>
@@ -152,7 +165,7 @@ export function AnalogPeers({
               </tbody>
             </table>
             <div className="text-[10px] text-muted-foreground mt-1">
-              Peers move together, so these count months, not just episodes. "Shifted did this well" slides every name's dates by the same amount, which keeps that clustering, and asks how often the result was this strong. Peer prices come from Yahoo, in local currency, with dividends.
+              Peers move together, so these count months, not just episodes. "Luck odds (shifted dates)" slides every name's dates by the same amount, which keeps that clustering, and asks how often the result was this strong. Peer prices come from Yahoo, in local currency, with dividends.
             </div>
           </div>
           {current.regime && <AnalogPeerRegimeTable regime={current.regime} seriesName={regimeName} horizons={horizons} hPick={hPick} />}
@@ -166,10 +179,10 @@ export function AnalogPeers({
               <table className="text-[11px] w-full">
                 <thead className="sticky top-0 bg-background">
                   <tr className="text-muted-foreground text-left border-b border-border/40">
-                    <th className="py-1 pr-3 font-medium">Name</th>
-                    <th className="py-1 px-2 text-right font-medium">Today</th>
-                    <th className="py-1 px-2 text-right font-medium">Episodes</th>
-                    {horizons.map((h) => <th key={h.bars} className="py-1 px-2 text-right font-medium">{h.label}</th>)}
+                    {pth("name", "Name", "Peer ticker; the chart button opens it on Charts.", "left")}
+                    {pth("now", "In setup today", { does: `"In" = this peer's readings today sit inside ${ticker}'s match ranges.` })}
+                    {pth("episodes", "Episodes (all)", "This peer's separate matching runs, each counted once at its first day.")}
+                    {horizons.map((h) => <Fragment key={h.bars}>{pth(`median-${h.label}`, `Median fwd ${h.label} %`, `Median ${h.label} forward return after this peer's episodes.`)}</Fragment>)}
                   </tr>
                 </thead>
                 <tbody>

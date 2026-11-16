@@ -187,16 +187,16 @@ export const HARSI_HINTS: HintCatalog = {
   "harsi-rank-by": { does: "Intended to choose which statistic picks each name's best config and orders the rows.", note: RANK_BY_NOTE },
 
   // ── Results table headers ─────────────────────────────────────────────────
-  "harsi-col-ticker": { does: "Sort by ticker (A→Z first). Click a row to expand its top configs." },
-  "harsi-col-live-signal": { does: "Sort by the live state of the best config on the latest bar: '→ Buy' / '→ Sell' when it fired on that bar." },
+  "harsi-col-ticker": { does: "The name. Click a row to expand its top configs." },
+  "harsi-col-live-signal": { does: "The live state of the best config on the latest bar: '→ Buy' / '→ Sell' when it fired on that bar." },
   "harsi-col-rsi": { does: "HA-RSI now: the latest centred HA-RSI (±Stoch fit scale, 0 = RSI 50)." },
   "harsi-col-k": { does: "HA Stoch %K now: the latest HA stochastic %K (−50 to +50)." },
   "harsi-col-d": { does: "HA Stoch %D now: the latest HA stochastic %D (−50 to +50)." },
   "harsi-col-ha": { does: "HA close now: the latest smoothed Heikin-Ashi close." },
-  "harsi-col-score": { does: "Sort by the row score of the displayed side: ½ × composite + 0.4 × mean hit rate across the six horizons.", read: COMPOSITE_RULE },
+  "harsi-col-score": { does: "The row score of the displayed side: ½ × composite + 0.4 × mean hit rate across the six horizons.", read: COMPOSITE_RULE },
   "harsi-col-sigs": { does: "Signals (n): the number of signals the best config produced on that side after the min-hold cooldown.", note: "Fewer than 20 signals lowers the composite; fewer than 10 noticeably." },
-  "harsi-col-hit": { does: "Sort by the share of the best config's signals that were hits within this horizon.", read: HIT_RULE },
-  "harsi-col-avg": { does: "Sort by the mean point-to-point return of the best config's signals at this horizon (signed, not direction-adjusted)." },
+  "harsi-col-hit": { does: "The share of the best config's signals that were hits within this horizon.", read: HIT_RULE },
+  "harsi-col-avg": { does: "The mean point-to-point return of the best config's signals at this horizon (signed, not direction-adjusted)." },
   "plot-on-charts-row": PLOT_ROW_HINT,
   "screen-config-row": SCREEN_ROW_HINT,
   "harsi-hc": {

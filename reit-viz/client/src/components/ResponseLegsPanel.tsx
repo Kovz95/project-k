@@ -22,6 +22,9 @@ import {
 } from "@/lib/responseAnalog";
 import type { OhlcBar } from "@/lib/indicators";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
+import { barHorizon, barSpan } from "@/lib/forwardStatsColumns";
+import { Hinted } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
 
 export interface ResponseLegsParams {
   source: number;
@@ -146,6 +149,23 @@ export function ResponseLegsPanel({
   const n = detail?.analogs.length ?? 0;
   const dirWord = detail ? (detail.dir > 0 ? "up" : detail.dir < 0 ? "down" : "no") : "no";
   const srcLabel = responseSourceLabel(p.source, p.period);
+  // Table headers (docs/plain-english-headers-plan.md §D13). The forward columns are
+  // 21 / 63 / 126 bars of the panel's (resampled) frequency, so the label says the
+  // bar unit: 21d on daily, 21wk on weekly, 21mo on monthly, 21h on hourly bars.
+  const hourly = !freq && bars.length > 0 && !/^\d{4}-\d{2}/.test(bars[0].time);
+  const fwdHz = (n: number) => (hourly ? `${n}h` : barHorizon(n, freq ?? "daily"));
+  const fwdSpan = (n: number) => (hourly ? `${n} hourly bars` : barSpan(n, freq ?? "daily"));
+  const legHeads: { col: string; label: string; hint: Hint; right?: boolean }[] = [
+    { col: "leg", label: "Leg", hint: { does: "★ = the current leg (as of the evaluated bar); A1, A2… = earlier legs in the same direction that reached at least ★'s indicator move.", read: "Rows run from the weakest price response to the strongest: the order the percentile ranks by. Click a row to focus the chart on that leg." } },
+    { col: "start", label: "Leg start", hint: { does: "Bar where the indicator leg began (the last confirmed reversal)." } },
+    { col: "end", label: "Leg end", hint: { does: "Bar where the leg ended (the next confirmed reversal). ★: the evaluated bar." } },
+    { col: "indMove", label: "Indicator move", right: true, hint: { does: `How far ${srcLabel} travelled over the leg, in the indicator's own units.`, read: "★: the move so far." } },
+    { col: "barsToMatch", label: "Bars to reach ★ size", right: true, hint: { does: "Bars from the leg's start until its indicator move first reached ★'s move so far. ★ row: the bars in the current leg so far." } },
+    { col: "priceAtMatch", label: "Price move at that point %", right: true, hint: { does: "Price change from the leg's start to the bar where it first matched ★'s indicator move, signed in the leg's direction (positive = price followed the indicator).", read: "The comparison the Indicator Response percentile and ratio rank ★ against." } },
+    { col: "priceFull", label: "Price move, full leg %", right: true, hint: { does: "Price change over the whole leg (start → end), signed in the leg's direction." } },
+    ...[21, 63, 126].map((n) => ({ col: `fwd${n}`, label: `Fwd ${fwdHz(n)} %`, right: true,
+      hint: { does: `Price return over the ${fwdSpan(n)} after the matching bar (★: after the evaluated bar), not signed by direction.`, read: "Blank when there are not enough bars after it." } })),
+  ];
   const asOf = evalIdx >= 0 && bars[evalIdx] ? bars[evalIdx].time : null;
   const onChart = overlayBarsAgo != null;
   const chartMatches = onChart && (overlayBarsAgo ?? 0) === barsAgo;
@@ -285,16 +305,11 @@ export function ResponseLegsPanel({
                   <table className="w-full text-[10px] font-mono">
                     <thead className="bg-background/80 sticky top-0">
                       <tr className="text-left text-muted-foreground">
-                        <th className="px-2 py-1">#</th>
-                        <th className="px-2 py-1">Leg start</th>
-                        <th className="px-2 py-1">Leg end</th>
-                        <th className="px-2 py-1 text-right">Ind move</th>
-                        <th className="px-2 py-1 text-right">Bars to match</th>
-                        <th className="px-2 py-1 text-right">Price @ match</th>
-                        <th className="px-2 py-1 text-right">Price full leg</th>
-                        <th className="px-2 py-1 text-right">Fwd 1M</th>
-                        <th className="px-2 py-1 text-right">Fwd 3M</th>
-                        <th className="px-2 py-1 text-right">Fwd 6M</th>
+                        {legHeads.map((h) => (
+                          <th key={h.col} data-col={h.col} className={`px-2 py-1 font-normal align-bottom ${h.right ? "text-right" : ""}`}>
+                            <Hinted id={`col-rlegs-${h.col}`} hint={h.hint} span><span className="leading-tight">{h.label}</span></Hinted>
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>

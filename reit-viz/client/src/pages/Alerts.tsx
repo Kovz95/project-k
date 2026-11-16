@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { Bell, BarChart3, CheckCheck, History, Loader2, Pencil, Play, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Hinted } from "@/components/Hinted";
 import {
   listAlerts, listHits, listRuns, markRead, runAlertsNow, updateAlert, deleteAlert, stashAlertApply, ALERTS_CHANGED_EVENT,
   type AlertWithUnread, type AlertInboxHit, type AlertRunState,
@@ -221,7 +222,14 @@ export default function Alerts() {
             <div className="px-6 py-1.5 border-b border-border/30 bg-muted/20 text-[10px] font-mono" data-testid={`alert-history-panel-${a.id}`}>
               {runs.length === 0 ? <span className="text-muted-foreground">No runs yet.</span> : (
                 <table className="w-full max-w-2xl">
-                  <thead><tr className="text-muted-foreground text-left"><th className="font-normal pr-3">ran</th><th className="font-normal pr-3">data to</th><th className="font-normal pr-3 text-right">hits</th><th className="font-normal pr-3 text-right">new</th><th className="font-normal pr-3 text-right">time</th><th className="font-normal">result</th></tr></thead>
+                  <thead><tr className="text-muted-foreground text-left">
+                    <th className="font-normal pr-3"><Hinted id="alert-run-col-ran" hint="When the alert ran (your local time)." span><span>Ran</span></Hinted></th>
+                    <th className="font-normal pr-3"><Hinted id="alert-run-col-data" hint="Last date of data the run screened." span><span>Data to</span></Hinted></th>
+                    <th className="font-normal pr-3 text-right"><Hinted id="alert-run-col-hits" hint="Names that passed the screen on this run." span><span>Hits</span></Hinted></th>
+                    <th className="font-normal pr-3 text-right"><Hinted id="alert-run-col-new" hint={{ does: "Hits posted to the inbox: names not seen within the cooldown window (only-new mode).", read: "Every-hit mode posts all hits. The first run of an only-new alert is a silent baseline and posts 0." }} span><span>New hits</span></Hinted></th>
+                    <th className="font-normal pr-3 text-right"><Hinted id="alert-run-col-time" hint="Seconds the run took." span><span>Run time</span></Hinted></th>
+                    <th className="font-normal"><Hinted id="alert-run-col-result" hint="ok, or the error the run stopped on." span><span>Result</span></Hinted></th>
+                  </tr></thead>
                   <tbody>
                     {runs.slice(0, 15).map((r) => (
                       <tr key={r.id} data-testid="alert-history-row">

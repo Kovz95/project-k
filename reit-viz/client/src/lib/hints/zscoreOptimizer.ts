@@ -24,7 +24,7 @@ const WINDOWS = `Windows: ${CANDIDATE_WINDOWS.join(" / ")} bars (21 bars ≈ 1 m
 
 /** Heatmap header title (sortable th without a testid). */
 export const Z_COL: Record<string, Hint> = {
-  heatTicker: { does: "Sort the heatmap rows alphabetically by ticker (click again to reverse)." },
+  heatTicker: { does: "The name. Click the header to sort the heatmap rows alphabetically (click again to reverse)." },
 };
 
 export const Z_HINTS: HintCatalog = {

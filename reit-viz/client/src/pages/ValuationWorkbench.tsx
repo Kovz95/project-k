@@ -938,8 +938,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
       {showIndicators && mode === "single" && (() => {
         const plainTicker = activeTicker && !activeTicker.includes("/") && !activeTicker.startsWith("BASKET:") ? activeTicker : undefined;
         const panelPanes = [
-          { id: "cum", label: "Cumulative Total Δln(P)", ticker: plainTicker },
-          { id: "roll", label: "Rolling Total Δln(P)", ticker: plainTicker },
+          { id: "cum", label: "Cumulative price move (log %)", ticker: plainTicker },
+          { id: "roll", label: "Rolling-window price move (log %)", ticker: plainTicker },
           { id: "share", label: "Multiple share of move %", ticker: plainTicker },
         ];
         const activeId = panelPanes.some((p) => p.id === indicatorPaneId) ? indicatorPaneId : "cum";

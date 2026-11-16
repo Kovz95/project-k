@@ -9,7 +9,8 @@ import { usePersistedState } from "@/lib/persistedState";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { Hinted, hintTitle } from "@/components/Hinted";
+import { Hinted } from "@/components/Hinted";
+import { getHint } from "@/lib/hints/types";
 import "@/lib/hints/marketHours"; // registers the page's control hints
 import {
   EXCHANGES, LONDON, addDays, buildHolidayMap, dateInZone, dayDelta, dayPlan, liveTradingDate, londonZoneLabel, offsetLabel,
@@ -210,17 +211,17 @@ export default function MarketHours() {
         <table className="w-full text-xs" data-testid="mh-table">
           <thead className="text-[10px] text-muted-foreground border-b border-border">
             <tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:text-left [&>th]:font-medium">
-              <th data-testid="mh-col-status" title={hintTitle("mh-col-status")}><SortHeader label="Status" columnKey="status" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="status" rows={rows} />} /></th>
-              <th data-testid="mh-col-exchange" title={hintTitle("mh-col-exchange")}><SortHeader label="Exchange" columnKey="exchange" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="exchange" rows={rows} />} /></th>
-              <th data-testid="mh-col-region" title={hintTitle("mh-col-region")}><SortHeader label="Region" columnKey="region" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="region" rows={rows} />} /></th>
-              <th data-testid="mh-col-offset" title={hintTitle("mh-col-offset")}><SortHeader label="vs London" columnKey="offset" sort={sort} /></th>
-              <th data-testid="mh-col-pre" title={hintTitle("mh-col-pre")}><SortHeader label="Pre" columnKey="pre" sort={sort} /></th>
-              <th data-testid="mh-col-open" title={hintTitle("mh-col-open")}><SortHeader label="Open" columnKey="open" sort={sort} /></th>
-              <th data-testid="mh-col-lunch" title={hintTitle("mh-col-lunch")}><SortHeader label="Lunch" columnKey="lunch" sort={sort} /></th>
-              <th data-testid="mh-col-close" title={hintTitle("mh-col-close")}><SortHeader label="Close" columnKey="close" sort={sort} /></th>
-              <th data-testid="mh-col-post" title={hintTitle("mh-col-post")}><SortHeader label="Post" columnKey="post" sort={sort} /></th>
-              <th data-testid="mh-col-overnight" title={hintTitle("mh-col-overnight")}><SortHeader label="Overnight" columnKey="overnight" sort={sort} /></th>
-              {live && <th data-testid="mh-col-next" title={hintTitle("mh-col-next")}><SortHeader label="Next" columnKey="next" sort={sort} /></th>}
+              <th data-testid="mh-col-status"><SortHeader label="Status" columnKey="status" sort={sort} hint={getHint("mh-col-status")} hintId="mh-col-status" filter={<ColumnFilterButton cf={cf} columnKey="status" rows={rows} />} /></th>
+              <th data-testid="mh-col-exchange"><SortHeader label="Exchange" columnKey="exchange" sort={sort} hint={getHint("mh-col-exchange")} hintId="mh-col-exchange" filter={<ColumnFilterButton cf={cf} columnKey="exchange" rows={rows} />} /></th>
+              <th data-testid="mh-col-region"><SortHeader label="Region" columnKey="region" sort={sort} hint={getHint("mh-col-region")} hintId="mh-col-region" filter={<ColumnFilterButton cf={cf} columnKey="region" rows={rows} />} /></th>
+              <th data-testid="mh-col-offset"><SortHeader label="vs London (hours)" columnKey="offset" sort={sort} hint={getHint("mh-col-offset")} hintId="mh-col-offset" /></th>
+              <th data-testid="mh-col-pre"><SortHeader label="Pre-market" columnKey="pre" sort={sort} hint={getHint("mh-col-pre")} hintId="mh-col-pre" /></th>
+              <th data-testid="mh-col-open"><SortHeader label="Open" columnKey="open" sort={sort} hint={getHint("mh-col-open")} hintId="mh-col-open" /></th>
+              <th data-testid="mh-col-lunch"><SortHeader label="Lunch" columnKey="lunch" sort={sort} hint={getHint("mh-col-lunch")} hintId="mh-col-lunch" /></th>
+              <th data-testid="mh-col-close"><SortHeader label="Close" columnKey="close" sort={sort} hint={getHint("mh-col-close")} hintId="mh-col-close" /></th>
+              <th data-testid="mh-col-post"><SortHeader label="After-hours" columnKey="post" sort={sort} hint={getHint("mh-col-post")} hintId="mh-col-post" /></th>
+              <th data-testid="mh-col-overnight"><SortHeader label="Overnight" columnKey="overnight" sort={sort} hint={getHint("mh-col-overnight")} hintId="mh-col-overnight" /></th>
+              {live && <th data-testid="mh-col-next"><SortHeader label="Next change" columnKey="next" sort={sort} hint={getHint("mh-col-next")} hintId="mh-col-next" /></th>}
             </tr>
           </thead>
           <tbody className="font-mono tabular-nums">

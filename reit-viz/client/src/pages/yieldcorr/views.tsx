@@ -1,7 +1,10 @@
 // Macro → Yield Corr views (Recharts). One component per tab of the former
 // standalone app, same series / colours / axes / notes; data from /api/yc/*.
 
-import { useCallback, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
+import { Hinted } from "@/components/Hinted";
+import { G } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
   Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart,
@@ -189,9 +192,15 @@ export function StatTests({ dash, ticker }: Common) {
             <table className="w-full text-sm" data-testid="yc-stats">
               <thead>
                 <tr className="border-b border-border/50">
-                  <th className={`${th} text-left`}>Pair</th>
-                  {["r", "Raw N", "Eff. N", "Adj. SE", "t-stat", "p-value", "95% CI"].map((h) => <th key={h} className={`${th} text-right`}>{h}</th>)}
-                  <th className={`${th} text-center`}>Sig.</th>
+                  {hth(`${th} text-left`, "pair", "Pair", { does: `${ticker}'s daily % return against the daily change in one Treasury yield (bp).` })}
+                  {hth(`${th} text-right`, "r", "Corr", { does: "Full-period Pearson correlation of daily % returns with daily yield changes (bp)." })}
+                  {hth(`${th} text-right`, "raw_n", "Days", { does: "Daily observations where the return and all three yield changes exist." })}
+                  {hth(`${th} text-right`, "effective_n", "Effective days", { does: "Days after the autocorrelation adjustment N · (1 − ρx·ρy) / (1 + ρx·ρy), using each series' lag-1 autocorrelation.", read: "Fewer effective days = wider error bars." })}
+                  {hth(`${th} text-right`, "adjusted_se", "Std error (adj.)", { does: "Standard error of the correlation, √((1 − r²) / (Effective days − 2))." })}
+                  {hth(`${th} text-right`, "t_stat", G.tStat, { does: "Corr ÷ Std error (adj.).", read: "|t| ≥ 2 is the usual bar." })}
+                  {hth(`${th} text-right`, "p_value", "p-value", { does: "Two-sided p from a normal approximation to the t-stat." })}
+                  {hth(`${th} text-right`, "ci", "95% CI", { does: "Corr ± 1.96 × Std error (adj.)." })}
+                  {hth(`${th} text-center`, "significant", "Significant (5%)", { does: "Yes when the adjusted two-sided p < 0.05." })}
                 </tr>
               </thead>
               <tbody>
@@ -254,27 +263,42 @@ export function RollingCurve({ dash, ticker, window }: Common) {
   );
 }
 
-const RANK_COLS: { key: keyof YcRankingRow; label: string; w: string }[] = [
-  { key: "rank", label: "#", w: "w-10" }, { key: "ticker", label: "Ticker", w: "w-16" }, { key: "sector", label: "Sector", w: "w-28" },
-  { key: "corr_vs_spread", label: "Corr vs Δ(2s10s)", w: "w-24" }, { key: "beta_vs_spread", label: "Beta vs Δ(2s10s)", w: "w-24" },
-  { key: "r2_spread", label: "R²", w: "w-16" }, { key: "corr_vs_10y", label: "Corr vs Δ10Y", w: "w-24" },
-  { key: "corr_spread_1y", label: "1Y Corr", w: "w-20" }, { key: "corr_spread_3y", label: "3Y Corr", w: "w-20" },
-  { key: "annualized_vol", label: "Ann. Vol", w: "w-20" }, { key: "significant", label: "Sig.", w: "w-12" },
+// Plain-English headers + hover definitions (docs/plain-english-headers-plan.md §G9).
+// Keys (sort, filter, workspace) unchanged; the filter labels read from here.
+const RANK_COLS: { key: keyof YcRankingRow; label: string; w: string; hint: Hint }[] = [
+  { key: "rank", label: "Rank", w: "w-12", hint: { does: "Position by the size of the 2s10s correlation, either sign (largest |Corr to 2s10s chg| = 1).", read: "The table itself opens sorted by the signed correlation, steepening longs first." } },
+  { key: "ticker", label: "Ticker", w: "w-16", hint: { does: "The REIT. Click a row to load it on the Price Overlay tab." } },
+  { key: "sector", label: "Sector", w: "w-28", hint: { does: "The REIT's sector from the Yield Corr dataset." } },
+  { key: "corr_vs_spread", label: "Corr to 2s10s chg", w: "w-24", hint: { does: "Full-sample Pearson correlation of daily % returns with the daily change in the 10Y − 2Y spread (bp).", read: "+ = rallies when the curve steepens; − = benefits from flattening." } },
+  { key: "beta_vs_spread", label: "Beta to 2s10s (% per bp)", w: "w-24", hint: { does: "OLS slope: daily % return per 1bp change in the 10Y − 2Y spread.", read: "0.05 = +5bp of return per 1bp of steepening." } },
+  { key: "r2_spread", label: "R² (2s10s)", w: "w-16", hint: { does: "Share of the REIT's daily return variance explained by daily 2s10s changes (0–1)." } },
+  { key: "corr_vs_10y", label: "Corr to 10Y chg", w: "w-24", hint: { does: "Full-sample correlation of daily % returns with the daily 10Y yield change (bp), for comparison.", read: "− = benefits from falling rates (shown green)." } },
+  { key: "corr_spread_1y", label: "Corr to 2s10s, 1Y", w: "w-20", hint: { does: "Corr to 2s10s chg over the last year only.", read: "Blank with fewer than 60 days of data." } },
+  { key: "corr_spread_3y", label: "Corr to 2s10s, 3Y", w: "w-20", hint: { does: "Corr to 2s10s chg over the last 3 years only.", read: "Blank with fewer than 180 days of data." } },
+  { key: "annualized_vol", label: "Ann. vol %", w: "w-20", hint: { does: "Standard deviation of daily % returns × √252, over the full sample." } },
+  { key: "significant", label: "Significant (5%)", w: "w-16", hint: { does: "Yes when the 2s10s correlation's two-sided p < 0.05 after the autocorrelation (Bartlett effective-N) adjustment." } },
 ];
-// Column filters (keys = sort keys; # is rank-only, unfiltered). annualized_vol is
+const RANK_LABEL = Object.fromEntries(RANK_COLS.map((c) => [c.key, c.label])) as Record<string, string>;
+// Column filters (keys = sort keys; Rank is sort-only, unfiltered). annualized_vol is
 // already in % units (shown as "x.x%"), correlations / beta / R² are raw.
 const RANK_FILTER_COLUMNS: FilterColumn<YcRankingRow>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "sector", type: "cat", label: "Sector", get: (r) => r.sector },
-  { key: "corr_vs_spread", type: "num", label: "Corr vs Δ(2s10s)", get: (r) => r.corr_vs_spread },
-  { key: "beta_vs_spread", type: "num", label: "Beta vs Δ(2s10s)", get: (r) => r.beta_vs_spread },
-  { key: "r2_spread", type: "num", label: "R²", get: (r) => r.r2_spread },
-  { key: "corr_vs_10y", type: "num", label: "Corr vs Δ10Y", get: (r) => r.corr_vs_10y },
-  { key: "corr_spread_1y", type: "num", label: "1Y Corr", get: (r) => r.corr_spread_1y },
-  { key: "corr_spread_3y", type: "num", label: "3Y Corr", get: (r) => r.corr_spread_3y },
-  { key: "annualized_vol", type: "num", label: "Ann. Vol", get: (r) => r.annualized_vol },
-  { key: "significant", type: "bool", label: "Sig.", get: (r) => r.significant },
+  { key: "ticker", type: "text", label: RANK_LABEL.ticker, get: (r) => r.ticker },
+  { key: "sector", type: "cat", label: RANK_LABEL.sector, get: (r) => r.sector },
+  { key: "corr_vs_spread", type: "num", label: RANK_LABEL.corr_vs_spread, get: (r) => r.corr_vs_spread },
+  { key: "beta_vs_spread", type: "num", label: RANK_LABEL.beta_vs_spread, get: (r) => r.beta_vs_spread },
+  { key: "r2_spread", type: "num", label: RANK_LABEL.r2_spread, get: (r) => r.r2_spread },
+  { key: "corr_vs_10y", type: "num", label: RANK_LABEL.corr_vs_10y, get: (r) => r.corr_vs_10y },
+  { key: "corr_spread_1y", type: "num", label: RANK_LABEL.corr_spread_1y, get: (r) => r.corr_spread_1y },
+  { key: "corr_spread_3y", type: "num", label: RANK_LABEL.corr_spread_3y, get: (r) => r.corr_spread_3y },
+  { key: "annualized_vol", type: "num", label: RANK_LABEL.annualized_vol, get: (r) => r.annualized_vol },
+  { key: "significant", type: "bool", label: RANK_LABEL.significant, get: (r) => r.significant },
 ];
+/** Non-sortable header with a hover definition. */
+const hth = (cls: string, col: string, label: string, hint: Hint) => (
+  <th className={`${cls} align-bottom`} data-col={col}>
+    <Hinted id={`yc-col-${col}`} hint={hint} span><span className="whitespace-normal leading-tight">{label}</span></Hinted>
+  </th>
+);
 const tone = (v: Num, flip = false) => {
   if (v == null) return "text-muted-foreground/50";
   const x = flip ? -v : v;
@@ -336,10 +360,10 @@ export function CurveRanking({ rows, onPick }: { rows: YcRankingRow[] | undefine
               <thead>
                 <tr className="border-b border-border/50 bg-muted/30">
                   {RANK_COLS.map((c) => (
-                    <th key={c.key} className={`px-2 py-2 text-left font-semibold cursor-pointer hover:bg-muted/50 select-none ${c.w} ${sortKey === c.key ? "text-primary" : "text-muted-foreground"}`}
+                    <th key={c.key} className={`px-2 py-2 text-left align-bottom font-semibold cursor-pointer hover:bg-muted/50 select-none ${c.w} ${sortKey === c.key ? "text-primary" : "text-muted-foreground"}`}
                       onClick={() => { if (sortKey === c.key) setAsc(!asc); else { setSortKey(c.key); setAsc(c.key === "ticker" || c.key === "sector"); } }}
-                      data-testid={`yc-ranking-sort-${c.key}`}>
-                      <span className="flex items-center gap-1">{c.label}{sortKey === c.key && <span className="text-[10px]">{asc ? "▲" : "▼"}</span>}<ColumnFilterButton cf={cf} columnKey={c.key} rows={baseRows} /></span>
+                      data-testid={`yc-ranking-sort-${c.key}`} data-col={c.key}>
+                      <span className="flex items-end gap-1"><Hinted id={`yc-ranking-col-${c.key}`} hint={c.hint} span><span className="whitespace-normal leading-tight">{c.label}</span></Hinted>{sortKey === c.key && <span className="text-[10px]">{asc ? "▲" : "▼"}</span>}<ColumnFilterButton cf={cf} columnKey={c.key} rows={baseRows} /></span>
                     </th>
                   ))}
                 </tr>
@@ -369,9 +393,9 @@ export function CurveRanking({ rows, onPick }: { rows: YcRankingRow[] | undefine
           </div>
           {shown.length === 0 && <div className="text-center py-8 text-muted-foreground text-sm">No ranking data available</div>}
           <div className="px-4 py-3 border-t border-border/30 bg-muted/20 text-xs text-muted-foreground space-y-1">
-            <p><strong>Interpretation:</strong> Positive correlation vs Δ(2s10s) means the REIT rallies when the yield curve steepens (10Y rises more than 2Y). These are your curve-steepening longs. Negative correlation means the REIT benefits from flattening/inversion.</p>
+            <p><strong>Interpretation:</strong> A positive Corr to 2s10s chg means the REIT rallies when the yield curve steepens (10Y rises more than 2Y). These are your curve-steepening longs. Negative correlation means the REIT benefits from flattening/inversion.</p>
             <p><strong>Beta:</strong> The daily % return per 1bp change in the 2s10s spread. A beta of 0.05 means +5bps return per 1bp steepening.</p>
-            <p><strong>Corr vs Δ10Y:</strong> For comparison — sensitivity to outright 10Y moves (negative = benefits from falling rates).</p>
+            <p><strong>Corr to 10Y chg:</strong> For comparison — sensitivity to outright 10Y moves (negative = benefits from falling rates).</p>
             <p><strong>Significance:</strong> Bartlett-adjusted for autocorrelation. "Yes" = p &lt; 0.05 after adjusting effective sample size.</p>
           </div>
         </>
@@ -395,7 +419,11 @@ export function Regime({ dash, ticker }: Common) {
           <div className="space-y-4">
             <div className="overflow-x-auto">
               <table className="w-full text-sm" data-testid="yc-regime-table">
-                <thead><tr className="border-b border-border/50"><th className={`${th} text-left`}>Regime</th>{["Obs", "vs 2Y", "vs 5Y", "vs 10Y"].map((h) => <th key={h} className={`${th} text-right`}>{h}</th>)}</tr></thead>
+                <thead><tr className="border-b border-border/50">
+                  {hth(`${th} text-left`, "regime", "Regime", { does: "Rate regime from the trailing 126-day change in the 10Y yield: rising (> +50bp), falling (< −50bp), flat (in between), or all days." })}
+                  {hth(`${th} text-right`, "count", "Days", { does: "Daily observations in this rate regime." })}
+                  {(["2Y", "5Y", "10Y"] as const).map((y) => <Fragment key={y}>{hth(`${th} text-right`, `r_vs_${y.toLowerCase()}`, `Corr to ${y} chg`, { does: `Correlation of ${ticker}'s daily % return with the daily ${y} yield change (bp), on days in this regime only.` })}</Fragment>)}
+                </tr></thead>
                 <tbody>
                   {rc.correlations.map((k) => (
                     <tr key={k.regime} className="border-b border-border/30">
@@ -501,9 +529,10 @@ export function SectorMap({ sectors }: { sectors: YcSector[] | undefined }) {
         <div className="overflow-x-auto">
           <table className="w-full text-sm" data-testid="yc-sector-table">
             <thead><tr className="border-b border-border/50">
-              <th className="p-2 text-left text-xs text-muted-foreground font-medium">Sector</th>
-              <th className="p-2 text-center text-xs text-muted-foreground font-medium">REITs</th>
-              {["vs 2Y", "vs 5Y", "vs 10Y", "vs Curve"].map((h) => <th key={h} className={th}>{h}</th>)}
+              {hth("p-2 text-left text-xs text-muted-foreground font-medium", "sector", "Sector", { does: "Sector from the Yield Corr dataset. Hover a name to see its members." })}
+              {hth("p-2 text-center text-xs text-muted-foreground font-medium", "reits", "# REITs", { does: "Names averaged in the sector." })}
+              {(["2Y", "5Y", "10Y"] as const).map((y) => <Fragment key={y}>{hth(th, `r_vs_${y.toLowerCase()}`, `Avg corr to ${y} chg`, { does: `Average of the members' full-sample correlations of daily % return with the daily ${y} yield change (bp).` })}</Fragment>)}
+              {hth(th, "r_vs_spread", "Avg corr to 2s10s chg", { does: "The same average against the daily change in the 10Y − 2Y spread.", read: "+ = the sector tends to rally when the curve steepens." })}
             </tr></thead>
             <tbody>
               {sectors.map((s) => (
@@ -518,7 +547,7 @@ export function SectorMap({ sectors }: { sectors: YcSector[] | undefined }) {
               ))}
             </tbody>
           </table>
-          <Note><p><strong>Portfolio construction:</strong> Green = positive (return rises when yields rise), Red = negative (sells off when yields rise). Computed on daily returns vs daily Δyield (bps). "vs Curve" = sensitivity to daily change in 10Y-2Y spread.</p></Note>
+          <Note><p><strong>Portfolio construction:</strong> Green = positive (return rises when yields rise), Red = negative (sells off when yields rise). Computed on daily returns vs daily Δyield (bps). "Avg corr to 2s10s chg" = sensitivity to the daily change in the 10Y-2Y spread.</p></Note>
         </div>
       ) : <Skeleton className="h-60" />}
     </ViewCard>

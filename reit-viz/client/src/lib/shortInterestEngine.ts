@@ -5,6 +5,7 @@
 import { getDates, getMetricSeriesForTickers, getLatestMetricForAllTickers } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import type { FilterColumn } from "@/lib/columnFilters";
+import { siHead } from "@/lib/ratingsSiColumns";
 
 export const SI_METRIC = "Short Interest%";
 
@@ -32,11 +33,13 @@ export interface SIRow {
 }
 
 export const siNum = (key: keyof SIRow, label: string): FilterColumn<SIRow> => ({ key, type: "num", label, get: (r) => r[key] });
+// Labels = the table headers (lib/ratingsSiColumns, plan §D12); keys never change.
+const siL = (key: keyof SIRow) => siHead(key).filterLabel;
 export const SI_COLUMNS: FilterColumn<SIRow>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "name", type: "text", label: "Name", get: (r) => r.name },
-  siNum("siPct", "SI %"), siNum("pctile3Y", "%ile 3Y"), siNum("z3Y", "z 3Y"), siNum("exSub", "vs Sub"),
-  siNum("delta1W", "Δ Last Rpt"), siNum("delta1M", "Δ 1M"), siNum("delta3M", "Δ 3M"), siNum("delta6M", "Δ 6M"),
+  { key: "ticker", type: "text", label: siL("ticker"), get: (r) => r.ticker },
+  { key: "name", type: "text", label: siL("name"), get: (r) => r.name },
+  siNum("siPct", siL("siPct")), siNum("pctile3Y", siL("pctile3Y")), siNum("z3Y", siL("z3Y")), siNum("exSub", siL("exSub")),
+  siNum("delta1W", siL("delta1W")), siNum("delta1M", siL("delta1M")), siNum("delta3M", siL("delta3M")), siNum("delta6M", siL("delta6M")),
 ];
 
 export interface SiMetrics { siPct: Record<string, number>; d1W: Record<string, number>; d1M: Record<string, number>; d3M: Record<string, number>; d6M: Record<string, number> }

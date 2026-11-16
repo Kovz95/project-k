@@ -144,9 +144,9 @@ export default function BasketWeightsPanel({ basket, asOf }: { basket: WeightsPa
   const filterColumns = useMemo<FilterColumn<WeightRow>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
     { key: "source", type: "text", label: "Source", get: (r) => (r.source ? SOURCE_LABEL[r.source]?.label ?? r.source : null) },
-    { key: "set", type: "num", label: "Set %", get: (r) => (r.set == null ? null : r.set * 100) },
-    { key: "now", type: "num", label: "Now %", get: (r) => (r.now == null ? null : r.now * 100) },
-    { key: "drift", type: "num", label: "Drift (pp)", get: (r) => (r.drift == null ? null : r.drift * 100) },
+    { key: "set", type: "num", label: "Weight at reset (%)", get: (r) => (r.set == null ? null : r.set * 100) },
+    { key: "now", type: "num", label: "Weight now (%)", get: (r) => (r.now == null ? null : r.now * 100) },
+    { key: "drift", type: "num", label: "Drift since reset (pp)", get: (r) => (r.drift == null ? null : r.drift * 100) },
   ], []);
   const cf = useColumnFilters(filterColumns, { persistKey: "basket-weights-panel" });
   const filtered = useMemo(() => cf.apply(rows), [cf.apply, rows]);
@@ -223,11 +223,16 @@ export default function BasketWeightsPanel({ basket, asOf }: { basket: WeightsPa
           <thead className="bg-muted/60 text-muted-foreground">
             <tr>
               <th className="text-left px-2 py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
-              <th className="text-right px-2 py-1" title="What the weight was set from on the reset date, in the scheme's own units"><SortHeader label="Basis" columnKey="basis" sort={sort} align="right" /></th>
-              <th className="text-left px-2 py-1"><SortHeader label="Source" columnKey="source" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="source" rows={rows} />} /></th>
-              <th className="text-right px-2 py-1" title="Weight set at the last reset"><SortHeader label="Set" columnKey="set" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="set" rows={rows} />} /></th>
-              <th className="text-right px-2 py-1" title="Weight now, after price drift since the reset"><SortHeader label="Now" columnKey="now" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="now" rows={rows} />} /></th>
-              <th className="text-right px-2 py-1" title="Now − Set, in percentage points"><SortHeader label="Drift" columnKey="drift" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="drift" rows={rows} />} /></th>
+              <th className="text-right px-2 py-1"><SortHeader label="Weighted on" columnKey="basis" sort={sort} align="right" hintId="basket-weights-col-basis"
+                hint={{ does: "What the weight was set from on the reset date, in the scheme's own units: market cap $, price $, daily volatility (inverse-vol weighting) or 1/N (equal)." }} /></th>
+              <th className="text-left px-2 py-1"><SortHeader label="Source" columnKey="source" sort={sort} hintId="basket-weights-col-source"
+                hint={{ does: "Where the weighting input came from on the reset date: FMP cap, EV-implied, cap snapshot, avg fallback, computed or fixed.", read: "Amber/red = a fallback was used. Hover a cell for the detail." }} filter={<ColumnFilterButton cf={cf} columnKey="source" rows={rows} />} /></th>
+              <th className="text-right px-2 py-1"><SortHeader label="Weight at reset (%)" columnKey="set" sort={sort} align="right" hintId="basket-weights-col-set"
+                hint={{ does: "Weight set at the last rebalance (reset)." }} filter={<ColumnFilterButton cf={cf} columnKey="set" rows={rows} />} /></th>
+              <th className="text-right px-2 py-1"><SortHeader label="Weight now (%)" columnKey="now" sort={sort} align="right" hintId="basket-weights-col-now"
+                hint={{ does: "Current weight, after price drift since the reset." }} filter={<ColumnFilterButton cf={cf} columnKey="now" rows={rows} />} /></th>
+              <th className="text-right px-2 py-1"><SortHeader label="Drift since reset (pp)" columnKey="drift" sort={sort} align="right" hintId="basket-weights-col-drift"
+                hint={{ does: "Weight now − weight at reset, in percentage points.", read: "Green = grew past its reset weight, red = shrank." }} filter={<ColumnFilterButton cf={cf} columnKey="drift" rows={rows} />} /></th>
               <th className="px-2 py-1 w-[120px]" />
             </tr>
           </thead>

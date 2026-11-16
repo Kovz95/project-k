@@ -18,6 +18,9 @@ import {
   type CellStat, type DecileMode, type DecileResult, type DecileSplit, type DecileTickerInput,
 } from "@/lib/harsiDeciles";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { ColHead } from "@/components/ColHead";
+import { catalogIndex, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
+import { G, GH } from "@/lib/columns/glossary";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { HARSI_DECILES_ALERT_KIND, HARSI_DECILES_ALERT_ROUTE, buildHarsiDecilesAlertSpec, harsiDecilesAlertLabel, normalizeHarsiDecilesAlert } from "@/lib/harsiDecilesAlert";
 
@@ -31,6 +34,43 @@ const MODE_HINT: Record<DecileMode, string> = {
   fixed: "Raw HARSI RSI level: D1 = 0–10, D2 = 10–20, … D10 = 90–100. Comparable across names; outer cells are thin.",
   xs: "Each name's RSI ranked against every name of the run on the SAME day (≥10 names): D10 = highest RSI in the group that day — relative, not absolute.",
 };
+// Column catalog (docs/plain-english-headers-plan.md §E15): header text + hover
+// definitions for the heatmap edges, the Today table and the train → test table.
+// Display only — nothing here is persisted; the CSVs keep their own headers.
+interface HdCtx { h: string; entries: boolean }
+const sampleWord = (c: HdCtx) => (c.entries ? "entry days (name-days on which a name moved into the cell)" : "name-days (one per name per day in the cell)");
+const HD_DEFS: ColumnDef<HdCtx>[] = [
+  { key: "grid.corner", header: "Weekly RSI (rows) × Daily RSI (columns)",
+    help: (c) => ({ does: `Each cell = the chosen statistic of the ${c.h} forward return over days when the weekly HARSI RSI sat in the row's bucket and the daily HARSI RSI in the column's bucket.`, read: "Click a cell for its dates and names. •• / • = false-discovery q < 0.05 / < 0.10. Cells under the min sample show just their count." }) },
+  { key: "grid.weeklyAlone", header: "Weekly alone",
+    help: (c) => ({ does: `The row's weekly bucket on its own, ignoring the daily RSI: the same statistic of the ${c.h} forward return over every day in that weekly bucket.` }) },
+  { key: "grid.dailyAlone", header: "Daily alone",
+    help: (c) => ({ does: `The column's daily bucket on its own, ignoring the weekly RSI (${c.h} forward return).`, read: "The corner cell at the end of this row is the average over all days (the normal level)." }) },
+  { key: "today.ticker", header: "Ticker", help: { does: "Each name in the run. Click a row to open its cell's drill-down." } },
+  { key: "today.wRsi", header: "Weekly RSI", help: { does: "Today's weekly HARSI RSI (last completed week, or the in-progress week in live mode)." } },
+  { key: "today.dRsi", header: "Daily RSI", help: { does: "Today's daily HARSI RSI." } },
+  { key: "today.cell", header: "Today's cell (weekly × daily)", help: { does: "The weekly bucket × daily bucket the name sits in today, under the decile meaning picked above the table." } },
+  { key: "today.n", header: "Cell sample",
+    help: (c) => ({ ...GH.sampleSize(`past ${sampleWord(c)} in today's cell, across all names and the whole date range`), note: "Uses all dates (it ignores the All / Train / Test switch)." }) },
+  { key: "today.avg", unit: "%", header: (c) => `Cell avg fwd ${c.h} %`,
+    help: (c) => ({ does: `Average ${c.h} forward return over the past days in today's cell.`, read: "Blank when the cell has fewer past days than the min sample." }) },
+  { key: "today.excess", unit: "pp", header: (c) => `${G.vsNormal(c.h)} (pp)`,
+    help: (c) => ({ does: `Cell avg fwd ${c.h} minus the average ${c.h} forward return over all days in the run${c.entries ? " (all days, not just entries)" : ""}.`, read: "Positive = better than normal. The table is sorted on this, best first." }) },
+  { key: "today.pctUp", unit: "%", header: (c) => G.pctUp(c.h),
+    help: (c) => ({ does: `Share of the past days in today's cell followed by a positive ${c.h} return.` }) },
+  { key: "tt.cell", header: "Train's best / worst cells", help: { does: "The 5 best (▲) and 5 worst (▼) cells by noise-adjusted vs-normal return in the TRAIN period." } },
+  { key: "tt.train", unit: "pp", header: "vs normal (train)",
+    help: (c) => ({ does: `Cell avg fwd ${c.h} minus the train period's all-days average (train period only).` }) },
+  { key: "tt.test", unit: "pp", header: "vs normal (test)",
+    help: (c) => ({ does: `The same cell's avg fwd ${c.h} minus the test period's all-days average, from the test start on.`, read: "Same sign as the train column = the cell held up out of sample." }) },
+  { key: "tt.testN", header: "Test sample",
+    help: (c) => ({ ...GH.sampleSize(`${sampleWord(c)} in this cell during the test period`) }) },
+];
+const HD_COL = catalogIndex(HD_DEFS);
+function HdHead({ k, ctx, align = "right" }: { k: string; ctx: HdCtx; align?: "left" | "right" }) {
+  return <ColHead label={headerOf(HD_COL[k], ctx)} col={k} hintId={`col-hd-${k}`} hint={helpOf(HD_COL[k], ctx)} align={align} />;
+}
+
 const decLabel = (mode: DecileMode, k: number) => (mode === "fixed" ? `${k * 10}–${k * 10 + 10}` : `D${k + 1}`);
 const pct = (v: number, d = 1) => (Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${(v * 100).toFixed(d)}%` : "—");
 
@@ -89,6 +129,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
   const events = cfg.events;
   /** The grids the view reads: every day, or only cell-entry days. */
   const gridsOf = (r: DecileResult) => (events === "entries" ? r.entryGrids : r.grids);
+  const hdCtx: HdCtx = { h: horizon, entries: events === "entries" };
   const toggleMode = (m: DecileMode) => {
     const has = cfg.modes.includes(m);
     const next = has ? cfg.modes.filter((x) => x !== m) : [...cfg.modes, m];
@@ -185,7 +226,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
   const valueOf = (c: CellStat, base: CellStat): number =>
     metric === "excess" ? c.mean - base.mean : metric === "shrunk" ? c.shrunk : metric === "mean" ? c.mean : metric === "median" ? c.median : metric === "hit" ? c.hit - base.hit : c.n;
   const tip = (c: CellStat, base: CellStat) =>
-    `n ${c.n.toLocaleString()} · ${c.blocks} blocks (effective sample) · avg ${pct(c.mean)} (baseline ${pct(base.mean)}) · median ${pct(c.median)} · hit ${(c.hit * 100).toFixed(0)}%\n` +
+    `n ${c.n.toLocaleString()} · ${c.blocks} blocks (effective sample) · avg ${pct(c.mean)} (normal ${pct(base.mean)}) · median ${pct(c.median)} · % up ${(c.hit * 100).toFixed(0)}%\n` +
     (Number.isFinite(c.tc)
       ? `clustered t ${c.tc.toFixed(2)} · q ${Number.isFinite(c.q) ? c.q.toFixed(3) : "—"} · shrunk excess ${pct(c.shrunk, 2)}`
       : `too few blocks (< ${MIN_BLOCKS}) for a clustered t`) +
@@ -213,9 +254,9 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
         <table className="border-collapse text-[10px] font-mono">
           <thead>
             <tr>
-              <th className="px-1 text-[9px] text-muted-foreground text-left whitespace-nowrap">W ↓ · D →</th>
+              <th className="px-1 text-[9px] text-muted-foreground text-left align-bottom font-normal max-w-[7rem]"><HdHead k="grid.corner" ctx={hdCtx} align="left" /></th>
               {Array.from({ length: 10 }, (_, d) => <th key={d} className="px-1 text-[9px] text-muted-foreground font-normal">{decLabel(mode, d)}</th>)}
-              <th className="px-1 text-[9px] text-muted-foreground font-normal" title="Weekly decile alone">W only</th>
+              <th className="px-1 text-[9px] text-muted-foreground font-normal align-bottom"><HdHead k="grid.weeklyAlone" ctx={hdCtx} align="left" /></th>
             </tr>
           </thead>
           <tbody>
@@ -242,9 +283,9 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
               </tr>
             ))}
             <tr>
-              <th className="px-1 text-[9px] text-muted-foreground font-normal text-right whitespace-nowrap" title="Daily decile alone">D only</th>
+              <th className="px-1 text-[9px] text-muted-foreground font-normal text-right"><HdHead k="grid.dailyAlone" ctx={hdCtx} /></th>
               {g.cols[hi].map((c, d) => marg(c, `c${d}`))}
-              <td className="px-1 text-center text-[9px] font-mono border border-border/30" title="Unconditional baseline">{pct(base.mean)}</td>
+              <td className="px-1 text-center text-[9px] font-mono border border-border/30" title="Normal: the average over all days (unconditional baseline)">{pct(base.mean)}</td>
             </tr>
           </tbody>
         </table>
@@ -325,11 +366,11 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
         </span>
         <span className="text-muted-foreground">show</span>
         <select value={metric} onChange={(e) => setMetric(e.target.value as Metric)} className="bg-background border border-border rounded px-1 py-0.5" data-testid="hd-metric">
-          <option value="excess">Avg return − baseline</option>
-          <option value="shrunk">Shrunk excess (noise-adjusted)</option>
+          <option value="excess">Avg return − normal (pp)</option>
+          <option value="shrunk">vs normal, noise-adjusted (pp)</option>
           <option value="mean">Avg return</option>
           <option value="median">Median return</option>
-          <option value="hit">Hit rate − baseline</option>
+          <option value="hit">% up (shaded vs normal)</option>
           <option value="n">Observations</option>
         </select>
         <label className="flex items-center gap-1 text-muted-foreground" title="Cells with fewer observations are greyed (just the count is shown)">
@@ -457,7 +498,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                   <div className="flex flex-wrap gap-1">
                     {drill.origins.slice(0, 12).map((o) => (
                       <span key={`${o.w}-${o.d}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border text-[10px] font-mono"
-                        title={`${o.n} entries from weekly ${decLabel(sel.mode, o.w)} × daily ${decLabel(sel.mode, o.d)} · avg ${horizon} ${pct(o.avg)} · hit ${(o.hit * 100).toFixed(0)}%`}>
+                        title={`${o.n} entries from weekly ${decLabel(sel.mode, o.w)} × daily ${decLabel(sel.mode, o.d)} · avg ${horizon} ${pct(o.avg)} · % up ${(o.hit * 100).toFixed(0)}%`}>
                         <span className="text-muted-foreground">from</span> W {decLabel(sel.mode, o.w)} × D {decLabel(sel.mode, o.d)}
                         <span className="text-muted-foreground">{o.n}</span>
                         <span className={o.avg >= 0 ? "text-emerald-400" : "text-rose-400"}>{pct(o.avg)}</span>
@@ -513,8 +554,10 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             <div className="max-h-80 overflow-y-auto">
               <table className="w-full text-[10px] font-mono" data-testid="hd-today-table">
                 <thead className="text-muted-foreground"><tr>
-                  <th className="text-left">Name</th><th className="text-right">Weekly RSI</th><th className="text-right">Daily RSI</th>
-                  <th className="text-right">Cell (W × D)</th><th className="text-right">Cell n</th><th className="text-right">Cell avg</th><th className="text-right">vs baseline</th><th className="text-right">Hit</th>
+                  <th className="text-left align-bottom font-normal"><HdHead k="today.ticker" ctx={hdCtx} align="left" /></th>
+                  {(["today.wRsi", "today.dRsi", "today.cell", "today.n", "today.avg", "today.excess", "today.pctUp"] as const).map((k) => (
+                    <th key={k} className="text-right align-bottom font-normal"><HdHead k={k} ctx={hdCtx} /></th>
+                  ))}
                 </tr></thead>
                 <tbody>
                   {today.map((r) => (
@@ -545,6 +588,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
  *  train's top / bottom cells (by shrunk excess) with their test results. */
 function TrainTest({ result, hi, minN, horizon, events, modes }: { result: DecileResult; hi: number; minN: number; horizon: string; events: "all" | "entries"; modes: DecileMode[] }) {
   const checks = modes.map((mode) => ({ mode, c: trainTestCheck(result, mode, hi, minN, 5, events) }));
+  const ttCtx: HdCtx = { h: horizon, entries: events === "entries" };
   return (
     <div className="border border-border rounded p-2" data-testid="hd-traintest">
       <div className="text-[11px] font-mono mb-1">
@@ -563,7 +607,7 @@ function TrainTest({ result, hi, minN, horizon, events, modes }: { result: Decil
               <span className="text-muted-foreground"> over {c.nCells} cells</span>
             </div>
             <table className="w-full">
-              <thead className="text-muted-foreground"><tr><th className="text-left">Train's best / worst cells</th><th className="text-right">Train excess</th><th className="text-right">Test excess</th><th className="text-right">Test n</th></tr></thead>
+              <thead className="text-muted-foreground"><tr><th className="text-left align-bottom font-normal"><HdHead k="tt.cell" ctx={ttCtx} align="left" /></th>{(["tt.train", "tt.test", "tt.testN"] as const).map((k) => <th key={k} className="text-right align-bottom font-normal"><HdHead k={k} ctx={ttCtx} /></th>)}</tr></thead>
               <tbody>
                 {c.top.map((r) => (
                   <tr key={`t${r.w}${r.d}`} className="border-t border-border/20">

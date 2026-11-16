@@ -2,7 +2,7 @@
 // the stock did after past dates that matched, for all of them together, each
 // alone, and on an ordinary day (docs/indicator-analogs-plan.md). Indicators come
 // from the existing compute functions; see lib/analogMeasures.ts.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,9 @@ import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { PagePresets } from "@/components/PagePresets";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
+import { HintTh } from "@/components/ValidateTable";
+import { G, GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { AnalogPeers } from "@/components/AnalogPeers";
 import { AnalogRank } from "@/components/AnalogRank";
@@ -77,6 +80,10 @@ const DEFAULT_CONFIG = (): Config => ({
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
+/** Plain-English header with a hover definition (docs/plain-english-headers-plan.md §E14). */
+const hth = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} className="py-1" hintId={`analogs-col-${col}`} />;
+/** What one bar is, for "Matching days" style headers. */
+const barWordOf = (freq: string) => (freq === "weekly" ? "weeks" : freq === "monthly" ? "months" : "days");
 
 /** Prices for a bar series: adjusted closes, on the same period ends. */
 function pricesFor(bars: OhlcBar[], dates: string[], adj: number[], freq: Freq): number[] {
@@ -370,6 +377,7 @@ export default function Analogs() {
 
   const current = result && ranKey === runKey ? result : null;
   const unit = cfg.freq === "daily" ? "bars" : cfg.freq === "weekly" ? "weeks" : "months";
+  const barWord = barWordOf(cfg.freq);
   const hLabel = horizons[hPick]?.label ?? "";
   const normal = current?.sets.find((s) => s.kind === "normal");
   const headline = current?.sets.find((s) => s.kind === "together");
@@ -434,7 +442,7 @@ export default function Analogs() {
         </label>
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           As of
-          <Hinted id="analogs-asof"><DateInput value={cfg.asOf} onChange={(v) => patch({ asOf: v })} className="h-7 text-[11px]" /></Hinted>
+          <Hinted id="analogs-asof" span><DateInput value={cfg.asOf} onChange={(v) => patch({ asOf: v })} className="h-7 text-[11px]" /></Hinted>
         </label>
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Compare with
@@ -506,12 +514,12 @@ export default function Analogs() {
             <table className="text-[11px] w-full" data-testid="analogs-table">
               <thead>
                 <tr className="text-muted-foreground text-left border-b border-border/40">
-                  <th className="py-1 pr-3 font-medium">Median return</th>
-                  <th className="py-1 px-2 text-right font-medium">Days</th>
-                  <th className="py-1 px-2 text-right font-medium">Episodes</th>
+                  {hth("setup", "Setup", { does: "Each row is a set of conditions: all of them together, each one alone, and every day (normal).", read: "The cells to the right are median forward returns; compare each row with the normal row." }, "left")}
+                  {hth("days", `Matching ${barWord}`, { does: `${barWord[0].toUpperCase()}${barWord.slice(1)} that met this row's conditions: every condition on the combined row, one on each single-indicator row, every ${barWord.slice(0, -1)} on the normal row.` })}
+                  {hth("episodes", "Episodes (all)", { does: `Separate runs of matching ${barWord}. A run counts once, at its first ${barWord.slice(0, -1)}.`, read: "Includes recent episodes whose windows haven't finished, so it can exceed the small per-horizon counts." })}
                   {horizons.map((h, i) => (
-                    <th key={h.bars} className="py-1 px-2 text-right font-medium">
-                      <Hinted id="analogs-horizon"><button onClick={() => setHIdx(i)} className={i === hPick ? "text-primary font-semibold" : "hover:text-foreground"} data-testid={`analogs-horizon-${h.label}`}>{h.label}</button></Hinted>
+                    <th key={h.bars} className="py-1 px-2 text-right align-bottom font-medium whitespace-normal" data-col={`h-${h.label}`}>
+                      <Hinted id="analogs-horizon"><button onClick={() => setHIdx(i)} className={`inline-block max-w-[6rem] leading-tight ${i === hPick ? "text-primary font-semibold" : "hover:text-foreground"}`} data-testid={`analogs-horizon-${h.label}`}>Median fwd {h.label} %</button></Hinted>
                     </th>
                   ))}
                 </tr>
@@ -544,10 +552,19 @@ export default function Analogs() {
             <table className="text-[11px] w-full" data-testid="analogs-detail">
               <thead>
                 <tr className="text-muted-foreground text-left border-b border-border/40">
-                  <th className="py-1 pr-3 font-medium">At {hLabel}</th>
-                  {["Episodes", "Median", "Mean", "Up %", "vs normal", "Typical worst drop", "Typical best rise", "Random did this well", "After all tests", "Earlier half", "Later half", "Walk-forward"].map((h) => (
-                    <th key={h} className="py-1 px-2 text-right font-medium whitespace-nowrap">{h}</th>
-                  ))}
+                  {hth("setup", `Setup (fwd ${hLabel})`, `Each row is a set of conditions; every column is measured at the ${hLabel} horizon picked above.`, "left")}
+                  {hth("n", `Episodes counted ${hLabel}`, { does: `Finished, non-overlapping episodes at ${hLabel}: the sample behind this row.`, read: `Fewer than ${THIN_N} is too few to lean on.` })}
+                  {hth("median", `Median fwd ${hLabel} %`, `Median ${hLabel} forward return after the episodes, from each one's first bar.`)}
+                  {hth("mean", `Avg fwd ${hLabel} %`, `Average ${hLabel} forward return after the episodes.`)}
+                  {hth("hit", G.pctUp(hLabel), GH.pctUp(hLabel))}
+                  {hth("vsNormal", `${G.vsNormal(hLabel)} (pp)`, { does: `Average ${hLabel} return after the episodes minus the stock's average ${hLabel} return on every day over the same years.`, read: "Positive = better than an ordinary day. This is the number the luck test checks." })}
+                  {hth("maxDrop", `Typical worst drop ${hLabel} %`, `Median, across episodes, of the deepest fall below the entry price inside the ${hLabel} window.`)}
+                  {hth("maxRise", `Typical best rise ${hLabel} %`, `Median, across episodes, of the highest rise above the entry price inside the ${hLabel} window.`)}
+                  {hth("luck", G.luckOdds, { does: "How often the same number of random dates landed at least this far from normal, on the same side.", read: "Lower is better: below 5% is unlikely to be luck; around 50% means no edge.", note: "1,000 random samples, spaced like the episodes." })}
+                  {hth("q", `Luck odds (adj. for ${current.tests} tests)`, { does: `The luck odds adjusted for multiple testing: allows for all ${current.tests} setup × horizon results checked in this run.`, read: "Testing many things always finds something by luck. Below 10% here is the stronger evidence." })}
+                  {hth("firstHalf", "1st half vs normal (pp)", "The earlier half of the episodes: average return minus normal. Compare with the 2nd half to see whether the effect has held up.")}
+                  {hth("secondHalf", "2nd half vs normal (pp)", "The later half of the episodes: average return minus normal.")}
+                  {hth("walk", "Called right (walk-fwd)", { does: "k of n: at each episode, did the earlier finished episodes (at least 5) call its direction against normal correctly?", read: "Uses only what was known then, with normal measured up to that date. Well above half = the pattern has predicted out of sample." })}
                 </tr>
               </thead>
               <tbody>
@@ -575,7 +592,7 @@ export default function Analogs() {
               </tbody>
             </table>
             <div className="text-[10px] text-muted-foreground mt-1">
-              "Random did this well": how often the same number of random dates matched this result. Lower is better. "After all tests" allows for the {current.tests} things checked in this run. Walk-forward: how often the episodes before each one called its direction against normal, using only what was known then. Earlier and later halves are relative to normal.
+              Luck odds: how often the same number of random dates did this well. Lower is better. The adjusted column allows for the {current.tests} things checked in this run. Called right (walk-fwd): how often the episodes before each one called its direction against normal, using only what was known then. The 1st and 2nd halves are relative to normal. Hover a header for its definition.
             </div>
           </div>
 
@@ -627,10 +644,10 @@ export default function Analogs() {
                 <table className="text-[11px] w-full">
                   <thead className="sticky top-0 bg-background">
                     <tr className="text-muted-foreground text-left border-b border-border/40">
-                      <th className="py-1 pr-3 font-medium">Date</th>
-                      <th className="py-1 px-2 text-right font-medium">Days</th>
+                      {hth("date", "Date", "The episode's first matching bar.", "left")}
+                      {hth("days", `Matching ${barWord} in run`, `How many ${barWord} in a row matched, starting on this date. The run counts as one episode.`)}
                       {current.readings.map((r) => <th key={r.id} className="py-1 px-2 text-right font-medium whitespace-nowrap">{r.name}</th>)}
-                      {horizons.map((h) => <th key={h.bars} className="py-1 px-2 text-right font-medium">{h.label}</th>)}
+                      {horizons.map((h) => <Fragment key={h.bars}>{hth(`fwd-${h.label}`, `Fwd ${h.label} %`, `Return over ${h.label} from this episode's first bar. Faded = overlaps an earlier episode's window, so the statistics leave it out.`)}</Fragment>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -662,9 +679,9 @@ export default function Analogs() {
                   <table className="text-[11px] w-full">
                     <thead className="sticky top-0 bg-background">
                       <tr className="text-muted-foreground text-left border-b border-border/40">
-                        <th className="py-1 pr-3 font-medium">Date</th>
-                        <th className="py-1 px-2 font-medium">Missed</th>
-                        {horizons.map((h) => <th key={h.bars} className="py-1 px-2 text-right font-medium">{h.label}</th>)}
+                        {hth("date", "Date", "A date that matched every condition but one.", "left")}
+                        {hth("missed", "Missed condition", "The one condition this date failed.", "left")}
+                        {horizons.map((h) => <Fragment key={h.bars}>{hth(`fwd-${h.label}`, `Fwd ${h.label} %`, `Return over ${h.label} from this date.`)}</Fragment>)}
                       </tr>
                     </thead>
                     <tbody>

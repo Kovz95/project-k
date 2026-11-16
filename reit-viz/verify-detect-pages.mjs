@@ -466,7 +466,8 @@ if (ONLY.includes('P')) {
   if (await has('atl-n-list')) {
     await setControl('atl-n-list', '5,10'); await settle(300);
     await click('atl-run'); await tryWait(async () => (await has('atl-stop')), 4000, 'run'); await waitUntil(async () => !(await has('atl-stop')), 180000, 'atl n-list run'); await settle(600);
-    const hdrs = await page.$$eval('table thead th', (els) => els.map((e) => e.innerText.trim().toLowerCase()));
+    // Select the pivot-period column by its stable key (data-col="n"), not its header text.
+    const hdrs = await page.$$eval('table thead th', (els) => els.map((e) => e.getAttribute('data-col') || ''));
     const nIdx = hdrs.findIndex((h) => h === 'n');
     const rows2 = await page.$$eval('table tbody tr', (els) => els.map((e) => [...e.querySelectorAll('td')].map((td) => td.innerText.trim())).filter((c) => c.length >= 6));
     const nSet = new Set(rows2.map((r) => (nIdx >= 0 ? r[nIdx] : '?')));

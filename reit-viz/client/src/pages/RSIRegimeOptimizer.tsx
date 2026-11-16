@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
 import { getHint } from "@/lib/hints/types";
-import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
+import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
@@ -1936,7 +1936,7 @@ export default function RSIRegimeOptimizer() {
                         <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-score">
                           <SortHeader label={optHeader("score")} columnKey="score" sort={sort} hint={getHint("rsi-col-score")} hintId="rsi-col-score" filter={<ColumnFilterButton cf={cfResults} columnKey="score" rows={sortedResults} />} align="center" />
                         </th>
-                        <th className="text-left px-2 py-1 font-bold">Actions</th>
+                        <th className="text-left px-2 py-1 font-bold"><Hinted id="rsi-opt-col-actions" hint={optHelp("actions")} span><span>{optHeader("actions")}</span></Hinted></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2195,14 +2195,14 @@ export default function RSIRegimeOptimizer() {
                                         <table className="w-full text-[9px] font-mono">
                                           <thead>
                                             <tr className="text-muted-foreground">
-                                              <th className="text-left px-1 py-0.5" title={optTitle("horizon")}>{optHeader("horizon")}</th>
-                                              <th className="text-center px-1 py-0.5" title={optTitle("hit")}>{optHeader("hit")}</th>
-                                              <th className="text-center px-1 py-0.5" title={optTitle("win")}>{optHeader("win")}</th>
-                                              <th className="text-center px-1 py-0.5" title={optTitle("avg")}>{optHeader("avg")}</th>
-                                              <th className="text-center px-1 py-0.5" title={optTitle("median")}>{optHeader("median")}</th>
-                                              <th className="text-center px-1 py-0.5" title={optTitle("pathHigh")}>{optHeader("pathHigh")}</th>
-                                              <th className="text-center px-1 py-0.5" title={optTitle("pathLow")}>{optHeader("pathLow")}</th>
-                                              <th className="text-center px-1 py-0.5" title={optTitle("pf")}>{optHeader("pf")}</th>
+                                              <th className="text-left px-1 py-0.5"><Hinted id="rsi-win-col-horizon" hint={optHelp("horizon")} span><span>{optHeader("horizon")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5"><Hinted id="rsi-win-col-hit" hint={optHelp("hit")} span><span>{optHeader("hit")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5"><Hinted id="rsi-win-col-win" hint={optHelp("win")} span><span>{optHeader("win")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5"><Hinted id="rsi-win-col-avg" hint={optHelp("avg")} span><span>{optHeader("avg")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5"><Hinted id="rsi-win-col-median" hint={optHelp("median")} span><span>{optHeader("median")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5"><Hinted id="rsi-win-col-pathHigh" hint={optHelp("pathHigh")} span><span>{optHeader("pathHigh")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5"><Hinted id="rsi-win-col-pathLow" hint={optHelp("pathLow")} span><span>{optHeader("pathLow")}</span></Hinted></th>
+                                              <th className="text-center px-1 py-0.5"><Hinted id="rsi-win-col-pf" hint={optHelp("pf")} span><span>{optHeader("pf")}</span></Hinted></th>
                                             </tr>
                                           </thead>
                                           <tbody>

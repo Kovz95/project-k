@@ -15,6 +15,7 @@ import { X, Plus, ChevronLeft, ExternalLink } from "lucide-react";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
+import { Hinted } from "@/components/Hinted";
 
 const STORAGE_KEY = "reit-viz:sentiment-pairs";
 
@@ -107,9 +108,11 @@ function GapValue({ value, posIsBad, digits = 2, className = "" }: {
 // ---------------------------------------------------------------------------
 
 
-function GapSection({ title, hint, stats, missing, posIsBad, digits, legA, legB, unit, onOpen }: {
+function GapSection({ kind, title, hint, stats, missing, posIsBad, digits, legA, legB, unit, onOpen }: {
+  /** Explicit gap id: testids use it (never derived from the title text). */
+  kind: "si" | "buy";
   title: string;
-  hint: string;
+  hint: { does: string; read?: string };
   stats: GapStats | null;
   missing: string[];
   posIsBad: boolean;
@@ -122,9 +125,11 @@ function GapSection({ title, hint, stats, missing, posIsBad, digits, legA, legB,
 }) {
   return (
     <div className="flex-1 min-w-[220px]">
-      <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1" title={hint}>
-        {title}
-      </div>
+      <Hinted id={`sentpair-gap-${kind}`} hint={hint} span>
+        <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1" data-testid={`sentpair-gap-title-${kind}`}>
+          {title}
+        </div>
+      </Hinted>
       {stats == null ? (
         <div className="text-xs text-muted-foreground/60">
           — {missing.length > 0
@@ -137,7 +142,7 @@ function GapSection({ title, hint, stats, missing, posIsBad, digits, legA, legB,
             className={`flex items-end gap-3 ${onOpen ? "cursor-zoom-in" : ""}`}
             onClick={onOpen}
             title={onOpen ? "Open the gap history (chart + rolling z + indicators)" : undefined}
-            data-testid={`sentpair-open-${legA}-${legB}-${posIsBad ? "si" : "buy"}`}
+            data-testid={`sentpair-open-${legA}-${legB}-${kind}`}
           >
             <GapValue value={stats.cur} posIsBad={posIsBad} digits={digits} className="text-lg leading-none" />
             <GapSparkline data={stats.spark} upIsBad={posIsBad} />
@@ -145,20 +150,27 @@ function GapSection({ title, hint, stats, missing, posIsBad, digits, legA, legB,
           <div className="flex items-center gap-3 mt-1 text-[11px]">
             {stats.d1m !== null && (
               <span className="text-muted-foreground">
-                Δ1M <GapValue value={stats.d1m} posIsBad={posIsBad} digits={digits} />
+                <Hinted id="sentpair-gap-chg-1m" hint={{ does: "Change in the gap over the last month (21 trading days), in percentage points.", read: "Today's gap minus the gap 21 trading days ago." }} span>
+                  <span>Gap chg 1M</span>
+                </Hinted>{" "}
+                <GapValue value={stats.d1m} posIsBad={posIsBad} digits={digits} />
               </span>
             )}
             <span className="text-muted-foreground">
-              Δ3M <GapValue value={stats.d3m} posIsBad={posIsBad} digits={digits} />
+              <Hinted id="sentpair-gap-chg-3m" hint={{ does: "Change in the gap over the last 3 months (63 trading days), in percentage points.", read: "Today's gap minus the gap 63 trading days ago." }} span>
+                <span>Gap chg 3M</span>
+              </Hinted>{" "}
+              <GapValue value={stats.d3m} posIsBad={posIsBad} digits={digits} />
             </span>
             {stats.pctile3Y != null && (
-              <span
-                className={`text-muted-foreground ${stats.pctile3Y >= 90 || stats.pctile3Y <= 10 ? "font-bold text-amber-400" : ""}`}
-                title="Where today's gap sits in its own trailing ~3Y history (0 = lowest)"
-                data-testid={`sentpair-pctile-${legA}-${legB}-${title.startsWith("SI") ? "si" : "buy"}`}
-              >
-                %ile 3Y {stats.pctile3Y.toFixed(0)}
-              </span>
+              <Hinted id="sentpair-gap-pctile" hint={{ does: "Where today's gap sits in its own trailing ~3Y history (756 trading days), 0–100: 0 = the lowest it has been, 100 = the highest.", read: "Bold amber at ≥ 90 or ≤ 10 (an extreme gap)." }} span>
+                <span
+                  className={`text-muted-foreground ${stats.pctile3Y >= 90 || stats.pctile3Y <= 10 ? "font-bold text-amber-400" : ""}`}
+                  data-testid={`sentpair-pctile-${legA}-${legB}-${kind}`}
+                >
+                  Gap %ile (3Y) {stats.pctile3Y.toFixed(0)}
+                </span>
+              </Hinted>
             )}
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground/70 font-mono tabular-nums">
@@ -229,8 +241,9 @@ function PairCard({ pair, onRemove, onOpenDetail }: { pair: Pair; onRemove: () =
       ) : (
         <div className="flex flex-wrap gap-x-6 gap-y-3">
           <GapSection
-            title={`SI gap (${a} − ${b})`}
-            hint="Short Interest% differential — positive = A carries more short interest (crowd is more bearish A)"
+            kind="si"
+            title={`Short interest gap (${a} − ${b}), pp`}
+            hint={{ does: `Short interest (% of float) of ${a} minus ${b}, in percentage points.`, read: `+ = ${a} is more shorted (the crowd is more bearish ${a}).` }}
             stats={data.si}
             missing={data.siMissing}
             posIsBad
@@ -238,11 +251,12 @@ function PairCard({ pair, onRemove, onOpenDetail }: { pair: Pair; onRemove: () =
             legA={a}
             legB={b}
             unit="%"
-            onOpen={data.si ? () => onOpenDetail({ a, b, kind: "si", title: `SI gap (${a} − ${b})`, posIsBad: true, digits: 2, stats: data.si! }) : undefined}
+            onOpen={data.si ? () => onOpenDetail({ a, b, kind: "si", title: `Short interest gap (${a} − ${b})`, posIsBad: true, digits: 2, stats: data.si! }) : undefined}
           />
           <GapSection
-            title={`Buy% gap (${a} − ${b})`}
-            hint="Analyst Buy% differential (buy/(buy+hold+sell)) — positive = A is more loved by the sell side"
+            kind="buy"
+            title={`Analyst Buy% gap (${a} − ${b}), pp`}
+            hint={{ does: `Analyst Buy% (buy ÷ (buy + hold + sell)) of ${a} minus ${b}, in percentage points.`, read: `+ = ${a} is more loved by the sell side.` }}
             stats={data.buy}
             missing={data.buyMissing}
             posIsBad={false}
@@ -250,7 +264,7 @@ function PairCard({ pair, onRemove, onOpenDetail }: { pair: Pair; onRemove: () =
             legA={a}
             legB={b}
             unit="%"
-            onOpen={data.buy ? () => onOpenDetail({ a, b, kind: "buy", title: `Buy% gap (${a} − ${b})`, posIsBad: false, digits: 1, stats: data.buy! }) : undefined}
+            onOpen={data.buy ? () => onOpenDetail({ a, b, kind: "buy", title: `Analyst Buy% gap (${a} − ${b})`, posIsBad: false, digits: 1, stats: data.buy! }) : undefined}
           />
         </div>
       )}

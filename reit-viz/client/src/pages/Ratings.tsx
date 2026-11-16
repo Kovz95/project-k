@@ -53,6 +53,8 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { Hinted } from "@/components/Hinted";
+import { ratingsHead } from "@/lib/ratingsSiColumns";
 
 // ── Types ──
 
@@ -390,22 +392,23 @@ export default function Ratings() {
     URL.revokeObjectURL(url);
   };
 
-  // ── Column header helper ──
+  // ── Column header helper ── (text + hover definition: lib/ratingsSiColumns, plan §D12)
   const SortHeader = ({
-    label,
     field,
     className,
   }: {
-    label: string;
     field: SortKey;
     className?: string;
-  }) => (
+  }) => {
+    const h = ratingsHead(field);
+    return (
     <th
-      className={`px-2 py-1.5 text-[10px] font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none ${className ?? ""}`}
+      className={`px-2 py-1.5 text-[10px] font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none align-bottom ${className ?? ""}`}
       onClick={() => updateSort(field)}
+      data-col={field}
     >
-      <span className="flex items-center gap-0.5">
-        {label}
+      <span className="flex items-end gap-0.5">
+        <Hinted id={h.hintId} hint={h.hint} span><span className="leading-tight">{h.label}</span></Hinted>
         {sortKey === field ? (
           sortDir === "asc" ? (
             <ArrowUp className="w-2.5 h-2.5" />
@@ -418,7 +421,8 @@ export default function Ratings() {
         <ColumnFilterButton cf={cf} columnKey={field} rows={rows} />
       </span>
     </th>
-  );
+    );
+  };
 
   // ── Group summary bar ──
   const GroupSummaryBar = ({ rows: gr }: { rows: RatingsRow[] }) => {
@@ -577,28 +581,30 @@ export default function Ratings() {
         <table className="w-full text-xs border-collapse">
           <thead className="sticky top-0 z-10 bg-card border-b border-border">
             <tr>
-              {SortHeader({ label: "Ticker", field: "ticker", className: "text-left w-16" })}
-              {SortHeader({ label: "Name", field: "name", className: "text-left w-36" })}
+              {SortHeader({ field: "ticker", className: "text-left w-16" })}
+              {SortHeader({ field: "name", className: "text-left w-36" })}
               {groupBy !== "none" && (
-                SortHeader({ label: "Group", field: "group", className: "text-left w-32" })
+                SortHeader({ field: "group", className: "text-left w-32" })
               )}
-              <th className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground text-left w-[220px]">
-                Rating Distribution
-              </th>
-              <th className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground text-center w-20" title="Trailing 1Y Buy% trend">
-                Buy% 1Y
-              </th>
-              {SortHeader({ label: "Buy%", field: "buyPct", className: "text-right w-14" })}
-              {SortHeader({ label: "Δ1M", field: "buyD1M", className: "text-right w-12" })}
-              {SortHeader({ label: "Δ3M", field: "buyD3M", className: "text-right w-12" })}
-              {SortHeader({ label: "%ile 2Y", field: "pctile2Y", className: "text-right w-14" })}
-              {SortHeader({ label: "vs Sub", field: "exSub", className: "text-right w-14" })}
-              {SortHeader({ label: "Hold%", field: "holdPct", className: "text-right w-14" })}
-              {SortHeader({ label: "Sell%", field: "sellPct", className: "text-right w-14" })}
-              {SortHeader({ label: "# An", field: "totalCount", className: "text-right w-12" })}
-              {SortHeader({ label: "ΔAn 3M", field: "anD3M", className: "text-right w-14" })}
-              {SortHeader({ label: "Bull%", field: "bullPct", className: "text-right w-14" })}
-              {SortHeader({ label: "Bear%", field: "bearPct", className: "text-right w-14" })}
+              {(["distribution", "trend"] as const).map((k) => {
+                const h = ratingsHead(k);
+                return (
+                  <th key={k} data-col={k} className={`px-2 py-1.5 text-[10px] font-medium text-muted-foreground align-bottom ${k === "trend" ? "text-center w-20" : "text-left w-[220px]"}`}>
+                    <Hinted id={h.hintId} hint={h.hint} span><span className="leading-tight">{h.label}</span></Hinted>
+                  </th>
+                );
+              })}
+              {SortHeader({ field: "buyPct", className: "text-right w-14" })}
+              {SortHeader({ field: "buyD1M", className: "text-right w-14" })}
+              {SortHeader({ field: "buyD3M", className: "text-right w-14" })}
+              {SortHeader({ field: "pctile2Y", className: "text-right w-16" })}
+              {SortHeader({ field: "exSub", className: "text-right w-16" })}
+              {SortHeader({ field: "holdPct", className: "text-right w-14" })}
+              {SortHeader({ field: "sellPct", className: "text-right w-14" })}
+              {SortHeader({ field: "totalCount", className: "text-right w-14" })}
+              {SortHeader({ field: "anD3M", className: "text-right w-14" })}
+              {SortHeader({ field: "bullPct", className: "text-right w-16" })}
+              {SortHeader({ field: "bearPct", className: "text-right w-16" })}
               <th className="px-1 py-1.5 w-14" />
             </tr>
           </thead>

@@ -17,6 +17,8 @@ import { loadFundamentalPeriods, periodOfPrint, type AllPeriods } from "@/lib/fu
 import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeries";
 import { buildGuidanceWalk, guidancePrintsFrom, type FyWalk } from "@shared/guidanceWalk";
 import { REPORTED_GUIDANCE } from "@shared/derivedMetrics";
+import { Hinted } from "@/components/Hinted";
+import type { Hint } from "@/lib/hints/types";
 
 interface Family { key: string; label: string; actual: string; mid: string; low: string; high: string; fy1: string }
 /** The guidance families (same ids as shared/derivedMetrics REPORTED_GUIDANCE) + the workbook's FY1 consensus series. */
@@ -32,7 +34,22 @@ const guided = (t: string, f: Family) => !!conceptRowFor(t, f.mid) || (!!concept
 const yyyymmdd = (iso: string): number => Number(iso.slice(0, 10).replace(/-/g, ""));
 const fyLabel = (fyEnd: number): string => `FY${String(Math.floor(fyEnd / 10000)).slice(2)}`;
 const shiftDays = (d: string, days: number): string => new Date(Date.parse(d) + days * 86400000).toISOString().slice(0, 10);
-const pctText = (v: number | null | undefined, d = 1): string => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(d)}%`);
+// Per-year table headers (docs/plain-english-headers-plan.md §D10 "Mid vs initial").
+// All "%" columns are a / |b| − 1 (shared/guidanceWalk pct); mids are the midpoints.
+const GUIDANCE_HEADS: { col: string; label: string; hint: Hint }[] = [
+  { col: "fy", label: "Fiscal year", hint: { does: "The fiscal year the guidance is for." } },
+  { col: "initial", label: "Initial guide", hint: { does: "The year's first guidance range and midpoint, and the print it came with (normally the prior Q4 print).", read: "\"first in-data print\" = the sheet starts mid-year, so this is only the first print on file." } },
+  { col: "latest", label: "Latest guide", hint: { does: "The most recent guidance range and midpoint for the year, and the print it came with. — when there has been no update yet." } },
+  { col: "midVsInitial", label: "Latest mid vs initial mid %", hint: { does: "Latest guidance midpoint ÷ initial midpoint − 1, in %.", read: "Positive = guidance has been raised on net since issuance; 0 when there has been no update." } },
+  { col: "raisesCuts", label: "Mid raises / cuts", hint: { does: "Number of updates that raised (green) / cut (red) the midpoint vs the previous print's midpoint." } },
+  { col: "street", label: "Street FY1 at issuance", hint: { does: "The Street's FY1 consensus about 30 calendar days after the initial guide was issued (after the fiscal-year roll that follows a Q4 print)." } },
+  { col: "actual", label: "FY actual", hint: { does: "The reported fiscal-year actual; \"pending\" until the year is reported." } },
+  { col: "actualVsInitial", label: "Actual vs initial mid %", hint: { does: "FY actual ÷ initial guidance midpoint − 1, in %.", read: "† = the initial is only the first print on file, so this is not part of the \"actual vs initial guidance\" metric." } },
+  { col: "actualVsLatest", label: "Actual vs latest mid %", hint: { does: "FY actual ÷ latest guidance midpoint − 1, in %." } },
+  { col: "actualVsStreet", label: "Actual vs Street at issuance %", hint: { does: "FY actual ÷ the Street's FY1 consensus at issuance − 1, in %." } },
+];
+
+const pctText =(v: number | null | undefined, d = 1): string => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(d)}%`);
 const signCls = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-green-400" : v < 0 ? "text-red-400" : "");
 
 interface Loaded {
@@ -152,7 +169,11 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
             <div className="overflow-x-auto">
               <table className="w-full text-[11px] border-collapse" data-testid="guidance-table">
                 <thead><tr className="text-left text-muted-foreground border-b border-border">
-                  <th className="py-1 pr-2">Fiscal year</th><th className="py-1 pr-2">Initial guide</th><th className="py-1 pr-2">Latest guide</th><th className="py-1 pr-2">Mid vs initial</th><th className="py-1 pr-2">Raises / cuts</th><th className="py-1 pr-2" title="The Street's FY1 consensus ~30 calendar days after the initial issuance (after the fiscal-year roll that follows a Q4 print)">Street at issuance</th><th className="py-1 pr-2">Actual</th><th className="py-1 pr-2">Actual vs initial</th><th className="py-1 pr-2">Actual vs latest</th><th className="py-1 pr-2">Actual vs Street</th>
+                  {GUIDANCE_HEADS.map((h) => (
+                    <th key={h.col} data-col={h.col} className="py-1 pr-2 font-medium align-bottom">
+                      <Hinted id={`col-guidance-${h.col}`} hint={h.hint} span><span className="leading-tight">{h.label}</span></Hinted>
+                    </th>
+                  ))}
                 </tr></thead>
                 <tbody>
                   {walkRows.map((w) => {

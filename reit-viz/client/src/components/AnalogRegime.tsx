@@ -2,6 +2,9 @@
 import { Fragment } from "react";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
+import { HintTh } from "@/components/ValidateTable";
+import { G, GH } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import type { MacroSeriesMeta } from "@/lib/macroStatic";
 import { loadExternal } from "@/lib/analogExternal";
 import { regimeNames, type PoolRegimeCell, type PoolRegimeResult, type RegimeHorizon, type RegimeMode, type RegimeResult, type RegimeSpec } from "@/lib/analogRegime";
@@ -31,6 +34,8 @@ export async function loadRegime(r: RegimeConfig, ticker: string, times: string[
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 const share = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
+/** Plain-English header with a hover definition (docs/plain-english-headers-plan.md §E14). */
+const rth = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right", prefix = "analogs-regime-col") => <HintTh col={col} label={label} hint={hint} align={align} className="py-1" hintId={`${prefix}-${col}`} />;
 
 export function AnalogRegimeControls({ value, macro, onChange }: { value: RegimeConfig; macro: MacroSeriesMeta[]; onChange: (next: RegimeConfig) => void }) {
   const sel = "h-6 bg-background border border-border rounded text-[11px]";
@@ -102,11 +107,17 @@ export function AnalogRegimeTable({ regime, seriesName, hPick, hLabel }: { regim
         <table className="text-[11px] w-full" data-testid="analogs-regime-table">
           <thead>
             <tr className="text-muted-foreground text-left border-b border-border/40">
-              <th className="py-1 pr-3 font-medium">Setup</th>
-              <th className="py-1 pr-3 font-medium">Regime</th>
-              {["Episodes", "Median", "Mean", "Up %", "Ordinary day", "vs ordinary", "Gap", "Random split did this well", "After all splits"].map((h) => (
-                <th key={h} className="py-1 px-2 text-right font-medium whitespace-nowrap">{h}</th>
-              ))}
+              {rth("setup", `Setup (fwd ${hLabel})`, `Each set of conditions takes two rows, one per regime; every column is measured at ${hLabel}.`, "left")}
+              {rth("regime", "Regime", "Which regime the episodes started in. The highlighted row is today's regime.", "left")}
+              {rth("n", `Episodes counted ${hLabel}`, { does: `Finished, non-overlapping episodes at ${hLabel} that started in this regime.`, read: `Yellow = fewer than ${THIN}.` })}
+              {rth("median", `Median fwd ${hLabel} %`, `Median ${hLabel} forward return after the episodes in this regime.`)}
+              {rth("mean", `Avg fwd ${hLabel} %`, `Average ${hLabel} forward return after the episodes in this regime.`)}
+              {rth("hit", G.pctUp(hLabel), GH.pctUp(hLabel))}
+              {rth("normal", `Avg any day in regime ${hLabel} %`, `The stock's average ${hLabel} return over every day in this regime: the baseline for this row.`)}
+              {rth("vsNormal", `${G.vsNormal(hLabel)} in regime (pp)`, { does: `Average ${hLabel} return after the episodes minus the every-day average in the same regime.`, read: "Compare this column between the two regimes, not the raw return: a regime that lifts the stock anyway doesn't count for the setup." })}
+              {rth("gap", "Regime A − B (pp)", { does: "The first regime's vs-normal minus the second's.", read: "How much better the setup did in the first regime than in the second, each against its own normal." })}
+              {rth("luck", "Luck odds (slid regimes)", { does: "Share of slid regime series (the regime dates moved along history) that gave a gap at least this wide, either way.", read: "Lower is better: below 5% is unlikely to be luck." })}
+              {rth("q", "Luck odds (adj. for splits)", { does: "The luck odds adjusted for every setup × horizon split checked in this run.", read: "Below 10% is the stronger evidence." })}
             </tr>
           </thead>
           <tbody>
@@ -148,7 +159,7 @@ export function AnalogRegimeTable({ regime, seriesName, hPick, hLabel }: { regim
         ))}
       </div>
       <div className="text-[10px] text-muted-foreground mt-1">
-        Each episode takes the regime known on its first bar. "Ordinary day" is every day in that regime, so a regime that lifts the stock anyway doesn't count for the setup. Gap is the first regime's "vs ordinary" minus the second's. "Random split" slides the regime dates along history, which keeps long regimes and bunched episodes as they are. Yellow means fewer than {THIN}.
+        Each episode takes the regime known on its first bar. "Avg any day in regime" is every day in that regime, so a regime that lifts the stock anyway doesn't count for the setup. "Regime A − B" is the first regime's "vs normal" minus the second's. The luck odds slide the regime dates along history, which keeps long regimes and bunched episodes as they are. Yellow means fewer than {THIN}.
       </div>
     </div>
   );
@@ -169,11 +180,18 @@ export function AnalogPeerRegimeTable({ regime, seriesName, horizons, hPick }: {
         <table className="text-[11px] w-full" data-testid="analogs-peers-regime-table">
           <thead>
             <tr className="text-muted-foreground text-left border-b border-border/40">
-              <th className="py-1 pr-3 font-medium">Horizon</th>
-              <th className="py-1 pr-3 font-medium">Regime</th>
-              {["Episodes", "Names", "Months", "Median", "Up %", "Ordinary day", "vs ordinary", "Gap", "Random split did this well", "After all horizons"].map((h) => (
-                <th key={h} className="py-1 px-2 text-right font-medium whitespace-nowrap">{h}</th>
-              ))}
+              {rth("h", "Fwd horizon", "Forward window for this pair of rows. The bold rows are the horizon picked above.", "left", "analogs-peers-regime-col")}
+              {rth("regime", "Regime", "Which regime the episodes started in. The highlighted row is today's regime.", "left", "analogs-peers-regime-col")}
+              {rth("n", "Episodes counted", "Finished, non-overlapping peer episodes at this horizon that started in this regime.", "right", "analogs-peers-regime-col")}
+              {rth("names", "Names with episodes", "Peers with at least one counted episode in this regime.", "right", "analogs-peers-regime-col")}
+              {rth("months", "Separate months", { does: "Distinct calendar months the episodes fall in: the real sample size, since peers move together.", read: `Yellow = fewer than ${THIN}.` }, "right", "analogs-peers-regime-col")}
+              {rth("median", "Median fwd %", "Median forward return across the peer episodes in this regime.", "right", "analogs-peers-regime-col")}
+              {rth("hit", G.pctUp(), GH.pctUp(), "right", "analogs-peers-regime-col")}
+              {rth("normal", "Avg any day in regime %", "Average return of the matched peer episodes minus their vs-normal: each name's every-day average in this regime, weighted by its episodes.", "right", "analogs-peers-regime-col")}
+              {rth("vsNormal", `${G.vsNormal()} in regime (pp)`, "Average return after the episodes minus each name's own every-day average in the same regime.", "right", "analogs-peers-regime-col")}
+              {rth("gap", "Regime A − B (pp)", "The first regime's vs-normal minus the second's: how much better the setup did in the first regime, each against its own normal.", "right", "analogs-peers-regime-col")}
+              {rth("luck", "Luck odds (slid regimes)", { does: "Share of slid regime calendars (moved by the same amount for every name) that gave a gap at least this wide.", read: "Lower is better: below 5% is unlikely to be luck." }, "right", "analogs-peers-regime-col")}
+              {rth("q", "Luck odds (adj. for horizons)", { does: "The luck odds adjusted for testing every horizon in this table.", read: "Below 10% is the stronger evidence." }, "right", "analogs-peers-regime-col")}
             </tr>
           </thead>
           <tbody>
@@ -209,7 +227,7 @@ export function AnalogPeerRegimeTable({ regime, seriesName, horizons, hPick }: {
         </table>
       </div>
       <div className="text-[10px] text-muted-foreground mt-1">
-        Every name uses the same regime dates, and each episode is judged against that name's ordinary days in the regime. "Random split" slides the regime dates by the same amount for every name. Yellow means fewer than {THIN} separate months.
+        Every name uses the same regime dates, and each episode is judged against that name's ordinary days in the regime. The luck odds slide the regime dates by the same amount for every name. Yellow means fewer than {THIN} separate months.
       </div>
     </div>
   );

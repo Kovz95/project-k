@@ -21,7 +21,7 @@ const FILTERS_NOTE =
 
 /** SortHeader titles (the headers carry no testid, so these are passed as hintText(...)). */
 export const COMBO_COL: Record<string, Hint> = {
-  ticker: { does: "Sort by ticker. One row per name shows its best combo; click the row to expand the top-N combos." },
+  ticker: { does: "The name. One row per name shows its best combo; click the row to expand the top-N combos." },
   trigger: { does: "The dated event the combo starts from (MA cross, price × MA, ROC threshold / zero cross, RSI cross).", read: TRIGGERS_NOTE },
   filters: { does: "Conditions that must also hold on the trigger bar, AND-combined; '(trigger alone)' is the unfiltered baseline.", read: FILTERS_NOTE },
   dir: { does: "Buy = trigger's bullish events scored as longs; Sell = bearish events scored as shorts. Direction comes from the trigger, never from the filters." },

@@ -942,7 +942,7 @@ function BandTable({
                 )}
                 <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-last-hit-${side}`}><SortHeader label="Last in band" columnKey="lastDate" sort={sort} hint={getHint("range-band-col-last-hit")} hintId="range-band-col-last-hit" filter={<ColumnFilterButton cf={cf} columnKey="lastDate" rows={baseRows} />} align="right" /></th>
                 <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-now-${side}`}><SortHeader label="In band now" columnKey="now" sort={sort} hint={getHint("range-band-col-now")} hintId="range-band-col-now" filter={<ColumnFilterButton cf={cf} columnKey="now" rows={baseRows} />} /></th>
-                {onPlot && <th className="text-right px-2 py-1 font-bold" title="Plot this band's indicators on Charts">{optHeader("actions")}</th>}
+                {onPlot && <th className="text-right px-2 py-1 font-bold"><Hinted id="range-col-plot-this-band-s-indicators" hint="Plot this band's indicators on Charts" span><span>{optHeader("actions")}</span></Hinted></th>}
               </tr>
             </thead>
             <tbody>

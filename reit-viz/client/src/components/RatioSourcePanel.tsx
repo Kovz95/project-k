@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Scale } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/lib/queryClient";
+import { ColHead } from "@/components/ColHead";
 import { useUpload, type RatioAgreement, type RatioReport, type RatioSource } from "@/lib/uploadContext";
 
 const OPTIONS: { value: RatioSource; label: string; hint: string }[] = [
@@ -51,10 +52,14 @@ function AgreementTable({ title, rows, testId }: { title: string; rows: Row[]; t
           <thead className="sticky top-0 bg-muted text-muted-foreground">
             <tr>
               <th className="px-1.5 py-1 text-left font-medium">Ratio</th>
-              <th className="px-1.5 py-1 text-right font-medium" title="Tickers compared">Names</th>
-              <th className="px-1.5 py-1 text-right font-medium" title="Median, across names, of each name's median |computed ÷ other − 1|">Typical gap</th>
-              <th className="px-1.5 py-1 text-right font-medium" title="Share of all compared dates where the two agree within 0.5%">Within 0.5%</th>
-              <th className="px-1.5 py-1 text-left font-medium">Largest gaps</th>
+              <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Tickers compared" col="names" align="right" hintId="ratio-agree-col-names"
+                hint={{ does: "Names that have both a computed and a reference value for this ratio." }} /></th>
+              <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Typical gap (%)" col="typical" align="right" hintId="ratio-agree-col-typical"
+                hint={{ does: "Median, across names, of each name's median |computed ÷ other − 1| over its dates.", read: "Amber above 2%." }} /></th>
+              <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Dates within 0.5% (%)" col="within" align="right" hintId="ratio-agree-col-within"
+                hint={{ does: "Share of all compared ticker-dates where the two values agree within 0.5%.", read: "Green at 90% or more, amber below." }} /></th>
+              <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Largest gaps (median %)" col="worst" hintId="ratio-agree-col-worst"
+                hint={{ does: "Up to three names with the biggest median gap (only those above 0.5%), each with its median |computed ÷ other − 1|." }} /></th>
             </tr>
           </thead>
           <tbody>

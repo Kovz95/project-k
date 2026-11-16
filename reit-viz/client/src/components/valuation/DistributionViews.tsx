@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import { formatMetricDisplay } from "@/lib/dataService";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
+import { Hinted } from "@/components/Hinted";
 import { quantile, distStats, percentileRank, zScore, computeTailStats, type TailStats, ownHistorySample } from "@/lib/valuationContext";
 
 export interface DistResult {
@@ -171,14 +172,30 @@ function Histogram({ r, h = 92 }: { r: DistResult; h?: number }) {
   );
 }
 
+// Plain-English stat labels (docs/plain-english-headers-plan.md §C12; wording from
+// lib/vrrColumns.ts). One hover definition per stat line, not per stat, so a wall of
+// small multiples doesn't mount hundreds of tooltips.
+const STATS_HINT_LEVEL = {
+  does: "Obs. = number of observations in the own-history sample. Avg = mean. Std dev = standard deviation of the level. z-score = how many std devs the current value is from the average. Percentile = where the current value ranks in its own history (0–100%).",
+  read: "Percentile is the raw rank of the value: 100% = the highest it has been, which for a yield is the cheapest. z-score colour: green below −1, red above +1.",
+};
+const STATS_HINT_RETURN = {
+  does: "Obs. = number of daily log returns. Avg = mean daily return. Annual volatility = daily std dev × √252. z-score = how many std devs the latest daily return is from the average. Percentile = where the latest daily return ranks among them (0–100%).",
+};
+const TAIL_HINT = {
+  does: "Skew = asymmetry of daily changes (below 0 = big down days are more common than big up days). Fat tails = excess kurtosis (0 = like a normal distribution; higher = more extreme days). Bad day (1 in 20) = 5% Value-at-Risk, the daily change that is worse on only 5% of days. Avg of worst 5% = expected shortfall, the average daily change on those days.",
+};
+
 function TailLine({ tail }: { tail: TailStats }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/40">
-      <span>skew={Number.isFinite(tail.skew) ? tail.skew.toFixed(2) : "—"}</span>
-      <span>exKurt={Number.isFinite(tail.exKurt) ? tail.exKurt.toFixed(2) : "—"}</span>
-      <span className="text-red-400/70">VaR5={fmtRetPct(tail.var5)}</span>
-      <span className="text-red-400/70">CVaR5={fmtRetPct(tail.cvar5)}</span>
-    </div>
+    <Hinted id="dist-stat-tails" hint={TAIL_HINT}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/40">
+        <span>Skew {Number.isFinite(tail.skew) ? tail.skew.toFixed(2) : "—"}</span>
+        <span>Fat tails {Number.isFinite(tail.exKurt) ? tail.exKurt.toFixed(2) : "—"}</span>
+        <span className="text-red-400/70">Bad day (1 in 20) {fmtRetPct(tail.var5)}</span>
+        <span className="text-red-400/70">Avg of worst 5% {fmtRetPct(tail.cvar5)}</span>
+      </div>
+    </Hinted>
   );
 }
 
@@ -198,7 +215,7 @@ export function SmallCard({ r, metric, onOpen }: { r: DistResult; metric: string
       <div className="flex items-baseline justify-between mb-1">
         <div className="flex items-baseline gap-1.5">
           <span className="font-mono font-bold text-xs text-foreground">{r.ticker}</span>
-          <span className="font-mono text-[10px] text-foreground/40">n={r.n}</span>
+          <span className="font-mono text-[10px] text-foreground/40">{r.n} obs.</span>
         </div>
         <span className={`font-mono text-xs ${zClass(r.z)}`}>
           {fmtC(r.current)}
@@ -206,19 +223,21 @@ export function SmallCard({ r, metric, onOpen }: { r: DistResult; metric: string
         </span>
       </div>
       <Histogram r={r} />
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
-        <span>μ={fmtC(r.mean)}</span>
-        <span>{isRet ? "Ann.σ" : "σ"}={isRet && tail ? fmtRetPct(tail.annVol) : fmtVal(r.stdev, metric, isRet)}</span>
-        <span className={zClass(r.z)}>z={r.z.toFixed(2)}</span>
-        <span>pct={fmtPct(r.percentile)}</span>
-      </div>
+      <Hinted id="dist-stat-line" hint={isRet ? STATS_HINT_RETURN : STATS_HINT_LEVEL}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
+          <span>Avg {fmtC(r.mean)}</span>
+          <span>{isRet && tail ? "Annual volatility" : "Std dev"} {isRet && tail ? fmtRetPct(tail.annVol) : fmtVal(r.stdev, metric, isRet)}</span>
+          <span className={zClass(r.z)}>z-score {r.z.toFixed(2)}</span>
+          <span>Percentile {fmtPct(r.percentile)}</span>
+        </div>
+      </Hinted>
       {isRet && tail && <TailLine tail={tail} />}
     </div>
   );
 }
 
 /** A pair ratio's daily log-return distribution card (the retired Distributions
- *  page's Pair Ratio card) — histogram + μ / Ann.σ / z / pct + tail stats. */
+ *  page's Pair Ratio card) — histogram + Avg / Annual volatility / z-score / Percentile + tail stats. */
 export function ReturnDistCard({ label, dist, asOf, source, crossCal, onOpen, testId, bare = false }: {
   label: string; dist: DistResult; asOf?: string; source?: string; crossCal?: boolean;
   onOpen?: () => void; testId?: string; /** no border / padding (hosted in a tile) */ bare?: boolean;
@@ -235,18 +254,24 @@ export function ReturnDistCard({ label, dist, asOf, source, crossCal, onOpen, te
       <div className="flex items-baseline justify-between mb-1">
         <div className="flex items-baseline gap-1.5">
           <span className="font-mono font-bold text-xs text-foreground">{label}</span>
-          {crossCal && <span className="font-mono text-[9px] text-amber-400/90 border border-amber-500/40 rounded px-1" title="Cross-calendar (mixed markets) — tail stats unreliable">†cal?</span>}
-          <span className="font-mono text-[10px] text-foreground/40">n={r.n}</span>
+          {crossCal && (
+            <Hinted id="dist-stat-mixed-cal" hint={{ does: "Cross-calendar pair: the two legs trade on different market calendars, so the ratio is non-synchronous.", read: "The tail stats are unreliable." }} span>
+              <span className="font-mono text-[9px] text-amber-400/90 border border-amber-500/40 rounded px-1">Mixed calendars</span>
+            </Hinted>
+          )}
+          <span className="font-mono text-[10px] text-foreground/40">{r.n} obs.</span>
         </div>
         <span className={`font-mono text-xs ${zClass(r.z)}`}>{fmtRetPct(r.current)}</span>
       </div>
       <Histogram r={r} />
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
-        <span>μ={fmtRetPct(r.mean)}</span>
-        {tail && <span>Ann.σ={fmtRetPct(tail.annVol)}</span>}
-        <span className={zClass(r.z)}>z={r.z.toFixed(2)}</span>
-        <span>pct={fmtPct(r.percentile)}</span>
-      </div>
+      <Hinted id="dist-stat-line" hint={STATS_HINT_RETURN}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
+          <span>Avg {fmtRetPct(r.mean)}</span>
+          {tail && <span>Annual volatility {fmtRetPct(tail.annVol)}</span>}
+          <span className={zClass(r.z)}>z-score {r.z.toFixed(2)}</span>
+          <span>Percentile {fmtPct(r.percentile)}</span>
+        </div>
+      </Hinted>
       {tail && <TailLine tail={tail} />}
     </div>
   );
@@ -297,8 +322,8 @@ export function LongsShorts({
       ))}
     </div>
   );
-  const longLabel = isReturn ? "Weakest (z↓)" : "Cheap · long";
-  const shortLabel = isReturn ? "Strongest (z↑)" : "Rich · short";
+  const longLabel = isReturn ? "Weakest by z" : "Cheap · long";
+  const shortLabel = isReturn ? "Strongest by z" : "Rich · short";
   void lowIsCheap;
   return (
     <div className="flex gap-1 text-[11px] font-mono">
@@ -499,14 +524,14 @@ export function BoxView({ results, metric }: { results: DistResult[]; metric: st
         >
           <div className="font-bold text-foreground mb-0.5">{tooltip.r.ticker}</div>
           <div className="grid grid-cols-2 gap-x-3 gap-y-0 text-foreground/70">
-            <span>n</span><span className="text-right text-foreground">{tooltip.r.n}</span>
+            <span>Obs.</span><span className="text-right text-foreground">{tooltip.r.n}</span>
             <span>current</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{fv(tooltip.r.current)}</span>
             <span>median</span><span className="text-right text-foreground">{fv(tooltip.r.median)}</span>
-            <span>p25–p75</span><span className="text-right text-foreground">{fv(tooltip.r.p25)} – {fv(tooltip.r.p75)}</span>
+            <span>25th–75th pctile</span><span className="text-right text-foreground">{fv(tooltip.r.p25)} – {fv(tooltip.r.p75)}</span>
             <span>min/max</span><span className="text-right text-foreground">{fv(tooltip.r.min)} – {fv(tooltip.r.max)}</span>
-            <span>μ / σ</span><span className="text-right text-foreground">{fv(tooltip.r.mean)} / {fv(tooltip.r.stdev)}</span>
-            <span>z</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{tooltip.r.z.toFixed(2)}</span>
-            <span>pct</span><span className="text-right text-foreground">{fmtPct(tooltip.r.percentile)}</span>
+            <span>Avg / std dev</span><span className="text-right text-foreground">{fv(tooltip.r.mean)} / {fv(tooltip.r.stdev)}</span>
+            <span>z-score</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{tooltip.r.z.toFixed(2)}</span>
+            <span>Percentile</span><span className="text-right text-foreground">{fmtPct(tooltip.r.percentile)}</span>
           </div>
         </div>
       )}
@@ -579,7 +604,7 @@ export function PeerView({ peer, metric, hoverTicker, setHoverTicker, onOpen }: 
       <div className="flex-1 overflow-auto p-2">
         <div className="text-[11px] font-mono text-foreground/50 mb-1">
           Cross-section of <span className="text-foreground/80">{metric}</span> across {r.n} names
-          {peer.isReturn ? " · latest daily log-return" : " · current value"} · μ={fmtC(r.mean)} · median={fmtC(r.median)}
+          {peer.isReturn ? " · latest daily log-return" : " · current value"} · Avg {fmtC(r.mean)} · Median {fmtC(r.median)}
         </div>
         <svg width="100%" viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="block">
           <line x1={L} x2={L + plotW} y1={T + plotH} y2={T + plotH} stroke="rgba(255,255,255,0.15)" />

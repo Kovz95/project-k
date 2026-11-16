@@ -13,6 +13,7 @@ import { Loader2, Shuffle } from "lucide-react";
 import { API_BASE } from "@/lib/queryClient";
 import { clearAllCaches } from "@/lib/dataService";
 import { useToast } from "@/hooks/use-toast";
+import { ColHead } from "@/components/ColHead";
 import { loadMetricCatalog, useMetricCatalog } from "@/lib/metricCatalog";
 import { CONCEPTS, CONCEPT_GROUPS, type ConceptDef, type ConceptMap } from "@shared/fundamentalConcepts";
 
@@ -132,9 +133,12 @@ export default function FundamentalsConceptEditor({ companies }: { companies: st
             <table className="w-full text-[11px]">
               <thead className="sticky top-0 bg-muted text-muted-foreground">
                 <tr>
-                  <th className="px-1.5 py-1 text-left font-medium">Concept</th>
-                  <th className="px-1.5 py-1 text-left font-medium">Row of {ticker}</th>
-                  <th className="px-1.5 py-1 text-left font-medium">From</th>
+                  <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Concept" col="concept" hintId="fund-concepts-col-concept"
+                    hint={{ does: "Cross-company line (e.g. same-store NOI growth) that peers are compared on; the unit is in brackets. Hover a concept for its definition." }} /></th>
+                  <th className="px-1.5 py-1 text-left font-medium"><ColHead label={`Line item of ${ticker}`} col="row" hintId="fund-concepts-col-row"
+                    hint={{ does: `The row on ${ticker}'s fundamentals sheet that stands for this concept. Pick one to override; pick automatic to clear your choice.` }} /></th>
+                  <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Mapped by" col="source" hintId="fund-concepts-col-source"
+                    hint={{ does: "How the row was chosen: manual (your pick), sheet (a concept tag in the workbook) or auto (name match)." }} /></th>
                 </tr>
               </thead>
               <tbody>

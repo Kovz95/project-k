@@ -23,6 +23,8 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { Hinted } from "@/components/Hinted";
+import { siHead } from "@/lib/ratingsSiColumns";
 import { Button } from "@/components/ui/button";
 import {
   TrendingDown,
@@ -304,6 +306,22 @@ export default function ShortInterest() {
       <ChevronDown className="w-3 h-3 ml-0.5 text-primary" />
     );
 
+  // Sortable header cell: text + hover definition from lib/ratingsSiColumns (plan §D12).
+  const siTh = (col: string, align: "left" | "right") => {
+    const h = siHead(col);
+    return (
+      <th className={`${align === "right" ? "text-right" : "text-left"} px-2 py-1.5 align-bottom`} data-col={col}>
+        <button
+          className={`inline-flex items-end ${align === "right" ? "justify-end text-right" : "text-left"} text-muted-foreground font-medium hover:text-foreground`}
+          onClick={() => handleSort(col)}
+        >
+          <Hinted id={h.hintId} hint={h.hint} span><span className="leading-tight">{h.label}</span></Hinted> <SortIcon col={col} />
+        </button>
+        <ColumnFilterButton cf={cf} columnKey={col} rows={baseRows} className="ml-0.5" />
+      </th>
+    );
+  };
+
   const handleExportCsv = useCallback(() => {
     const headers = ["Ticker", "Name", "SI%", "%ile 3Y", "z 3Y", "vs Sub-industry (pp)", "Δ Last Report (pp)", "Δ 2 Reports ~1M (pp)", "Δ 6 Reports ~3M (pp)", "Δ 12 Reports ~6M (pp)"];
     const rows = filteredRows.map((r) => [
@@ -417,7 +435,7 @@ export default function ShortInterest() {
             route="/short-interest"
             defaultName={`Short Interest · ${cf.active.map((f) => `${f.label}`).join(", ") || "filters"}`}
             getSpec={() => {
-              if (cf.active.length === 0) return { error: "Set at least one column filter (e.g. %ile 3Y ≥ 80) — the alert reports names that newly pass them." };
+              if (cf.active.length === 0) return { error: "Set at least one column filter (e.g. SI vs own 3Y (%ile) ≥ 80) — the alert reports names that newly pass them." };
               if (baseRows.length === 0) return { error: "Nothing in scope." };
               return {
                 spec: { tickers: baseRows.map((r) => r.ticker), colFilters: cf.filters },
@@ -455,109 +473,22 @@ export default function ShortInterest() {
             </colgroup>
             <thead className="sticky top-0 z-10 bg-card border-b border-border">
               <tr>
-                <th className="text-left px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("ticker")}
-                  >
-                    Ticker <SortIcon col="ticker" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-left px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("name")}
-                  >
-                    Name <SortIcon col="name" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("siPct")}
-                  >
-                    SI % <SortIcon col="siPct" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="siPct" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("pctile3Y")}
-                    title="Percentile of the current SI within the name's own trailing 3Y history (100 = most shorted it has been)"
-                  >
-                    %ile 3Y <SortIcon col="pctile3Y" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="pctile3Y" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("z3Y")}
-                    title="Z-score of the current SI vs the trailing 3Y mean/std"
-                  >
-                    z 3Y <SortIcon col="z3Y" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="z3Y" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("exSub")}
-                    title="SI minus the sub-industry median SI (pp) — peer-relative crowding"
-                  >
-                    vs Sub <SortIcon col="exSub" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="exSub" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-center px-2 py-1.5 whitespace-nowrap">
-                  <span className="text-muted-foreground font-medium text-[10px]">1Y Trend</span>
+                {siTh("ticker", "left")}
+                {siTh("name", "left")}
+                {siTh("siPct", "right")}
+                {siTh("pctile3Y", "right")}
+                {siTh("z3Y", "right")}
+                {siTh("exSub", "right")}
+                <th className="text-center px-2 py-1.5 align-bottom" data-col="trend">
+                  <Hinted id={siHead("trend").hintId} hint={siHead("trend").hint} span><span className="text-muted-foreground font-medium text-[10px] leading-tight">{siHead("trend").label}</span></Hinted>
                 </th>
                 <th className="text-center px-1 py-1.5 w-5">
                   <span className="text-muted-foreground text-[10px]" />
                 </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("delta1W")}
-                    title="Change vs the prior exchange report (SI is reported twice a month: the 15th and month-end)"
-                  >
-                    Δ Last Rpt <SortIcon col="delta1W" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="delta1W" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("delta1M")}
-                    title="Change over the last 2 exchange reports (~1 month)"
-                  >
-                    Δ 1M <SortIcon col="delta1M" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="delta1M" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("delta3M")}
-                    title="Change over the last 6 exchange reports (~3 months)"
-                  >
-                    Δ 3M <SortIcon col="delta3M" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="delta3M" rows={baseRows} className="ml-0.5" />
-                </th>
-                <th className="text-right px-2 py-1.5 whitespace-nowrap">
-                  <button
-                    className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
-                    onClick={() => handleSort("delta6M")}
-                    title="Change over the last 12 exchange reports (~6 months)"
-                  >
-                    Δ 6M <SortIcon col="delta6M" />
-                  </button>
-                  <ColumnFilterButton cf={cf} columnKey="delta6M" rows={baseRows} className="ml-0.5" />
-                </th>
+                {siTh("delta1W", "right")}
+                {siTh("delta1M", "right")}
+                {siTh("delta3M", "right")}
+                {siTh("delta6M", "right")}
                 <th className="px-1 py-1.5" />
               </tr>
             </thead>

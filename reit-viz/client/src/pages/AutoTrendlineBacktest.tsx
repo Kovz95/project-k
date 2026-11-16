@@ -39,7 +39,8 @@ import { S as SquareIcon } from "@/lib/square";
 import { P as PlayIcon } from "@/lib/play";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { HORIZONS, ALL_CROSS_KINDS, median, atlScanItem, atlColumns, pct100, type CrossKind, type TickerMeta, type BacktestRow } from "@/lib/autoTrendlineEngine";
+import { HORIZONS, ALL_CROSS_KINDS, median, atlScanItem, atlColumns, atlHeader, atlHelp, pct100, type CrossKind, type TickerMeta, type BacktestRow } from "@/lib/autoTrendlineEngine";
+import { ColHead } from "@/components/ColHead";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { PagePresets } from "@/components/PagePresets";
@@ -537,9 +538,6 @@ export default function AutoTrendlineBacktest() {
 
   const win = useTableWindow(displayRows.length, 25);
 
-  const sortIndicator = (key: string) =>
-    sortKey !== key ? "" : sortDir === "asc" ? " ↑" : " ↓";
-
   const scopeLabel =
     scopeMode === "single"
       ? `Single (${tickerList.length})`
@@ -566,8 +564,8 @@ export default function AutoTrendlineBacktest() {
               Port of DojiEmoji's{" "}
               <span className="font-mono">Auto Trendline</span> indicator (the Charts <span className="font-mono">Fractal Trendlines</span> indicator). Detects pivot fractals
               (period <span className="font-mono">n</span>), draws trendlines through the most
-              recent two up/down pivots, and backtests close-vs-line crosses. Hit = direction
-              matches forward-return sign. Horizons are always in{" "}
+              recent two up/down pivots, and backtests close-vs-line crosses. Right sign = the forward return
+              had the trade's sign (up for longs, down for shorts). Horizons are always in{" "}
               <span className="font-mono">daily trading bars</span> for cross-timeframe
               comparability.
             </p>
@@ -806,7 +804,7 @@ export default function AutoTrendlineBacktest() {
           <div className="flex flex-col gap-0.5">
             <label
               className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-              title="Primary horizon used to sort and color-code hit rate / avg return."
+              title="Primary horizon used to sort and color-code the right-sign % and avg return columns."
             >
               Primary Horizon
             </label>
@@ -1055,84 +1053,18 @@ export default function AutoTrendlineBacktest() {
           <table className="w-full text-[11px] font-mono border-collapse">
             <thead className="bg-muted/30 sticky top-0 z-10">
               <tr className="border-b border-border">
-                <th
-                  className="text-left px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("ticker")}
-                >
-                  <span className="inline-flex items-center gap-0.5">Ticker{sortIndicator("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-left px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("name")}
-                >
-                  <span className="inline-flex items-center gap-0.5">Name{sortIndicator("name")}<ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("n")}
-                >
-                  <span className="inline-flex items-center gap-0.5">n{sortIndicator("n")}<ColumnFilterButton cf={cf} columnKey="n" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-left px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("kind")}
-                >
-                  <span className="inline-flex items-center gap-0.5">Cross Kind{sortIndicator("kind")}<ColumnFilterButton cf={cf} columnKey="kind" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-center px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("direction")}
-                >
-                  <span className="inline-flex items-center gap-0.5">Dir{sortIndicator("direction")}<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("count")}
-                >
-                  <span className="inline-flex items-center gap-0.5">N{sortIndicator("count")}<ColumnFilterButton cf={cf} columnKey="count" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("barsSinceLast")}
-                  title="Bars since most recent signal (in the detection timeframe)."
-                >
-                  <span className="inline-flex items-center gap-0.5">Bars Ago{sortIndicator("barsSinceLast")}<ColumnFilterButton cf={cf} columnKey="barsSinceLast" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("lastSignalDate")}
-                >
-                  <span className="inline-flex items-center gap-0.5">Last Date{sortIndicator("lastSignalDate")}<ColumnFilterButton cf={cf} columnKey="lastSignalDate" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("hitRate")}
-                  title={`Hit rate at ${primaryHorizon} — long hits when fwd ret > 0; short hits when fwd ret < 0.`}
-                >
-                  <span className="inline-flex items-center gap-0.5">Hit {primaryHorizon}{sortIndicator("hitRate")}<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} /></span>
-                </th>
-                <th
-                  className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                  onClick={() => handleSort("avgReturn")}
-                  title={`Mean forward return at ${primaryHorizon}.`}
-                >
-                  <span className="inline-flex items-center gap-0.5">Avg Ret {primaryHorizon}{sortIndicator("avgReturn")}<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} /></span>
-                </th>
-                {HORIZONS.map((h) => (
-                  <th
-                    key={h.label}
-                    className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
-                    onClick={() => handleSort("horizon_" + h.label)}
-                    title={`Hit rate · avg return at ${h.label} (sorts by hit rate)`}
-                  >
-                    <span className="inline-flex items-center gap-0.5">{h.label}{sortIndicator("horizon_" + h.label)}<ColumnFilterButton cf={cf} columnKey={"horizon_" + h.label} rows={baseRows} /></span>
-                  </th>
-                ))}
-                <th
-                  className="text-center px-2 py-1.5"
-                  title="Open the name in Charts with its Fractal Trendlines (seeds + the pane indicator), replayed per 'Overlay as of'."
-                >
-                  →
+                {(["ticker", "name", "n", "kind", "direction", "count", "barsSinceLast", "lastSignalDate", "hitRate", "avgReturn", ...HORIZONS.map((h) => "horizon_" + h.label)]).map((k) => {
+                  const align = k === "direction" ? "center" : k === "ticker" || k === "name" || k === "kind" ? "left" : "right";
+                  return (
+                    <th key={k} data-col={k} className={`text-${align} px-2 py-1.5 align-bottom hover:bg-muted/50`}>
+                      <ColHead label={atlHeader(k, primaryHorizon)} col={k} hint={atlHelp(k, primaryHorizon)} align={align}
+                        active={sortKey === k} dir={sortDir} onSort={() => handleSort(k)}
+                        filter={<ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />} />
+                    </th>
+                  );
+                })}
+                <th data-col="chart" className="text-center px-2 py-1.5 align-bottom">
+                  <ColHead label={atlHeader("chart", primaryHorizon)} col="chart" hint={atlHelp("chart", primaryHorizon)} align="center" wrap={false} />
                 </th>
               </tr>
             </thead>
@@ -1199,7 +1131,7 @@ export default function AutoTrendlineBacktest() {
                     <td
                       key={h.label}
                       className="px-2 py-1 text-right"
-                      title={`hit ${formatHitRate(row.hitRate[h.label])} · avg ${formatReturn(row.avgReturn[h.label])} · med ${formatReturn(row.medReturn[h.label])}`}
+                      title={`right sign ${formatHitRate(row.hitRate[h.label])} · avg ${formatReturn(row.avgReturn[h.label])} · med ${formatReturn(row.medReturn[h.label])}`}
                     >
                       <span className={hitRateClass(row.hitRate[h.label])}>
                         {formatHitRate(row.hitRate[h.label])}

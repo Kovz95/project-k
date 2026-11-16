@@ -190,7 +190,7 @@ export function BasketMetricInspector({
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "value", type: "num", label: "Value", get: (r) => (Number.isFinite(r.value) ? r.value * metricMultiplier(metric) : null) },
       { key: "asOf", type: "date", label: "As of", get: (r) => r.asOf },
-      { key: "weight", type: "num", label: "Weight %", get: (r) => (aggregationKind === "sum" || excluded(r) ? null : r.weight * 100) },
+      { key: "weight", type: "num", label: "Weight (%)", get: (r) => (aggregationKind === "sum" || excluded(r) ? null : r.weight * 100) },
       { key: "contribution", type: "num", label: "Contribution", get: (r) => (excluded(r) ? null : r.contribution) },
     ];
   }, [aggregationKind, metric]);
@@ -562,17 +562,22 @@ export function BasketMetricInspector({
                 <thead className="bg-muted/60 text-muted-foreground">
                   <tr>
                     <th className="text-left px-2 py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
-                    <th className="text-right px-2 py-1"><SortHeader label="Value" columnKey="value" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="value" rows={rows} />} /></th>
-                    <th className="text-right px-2 py-1"><SortHeader label="As of" columnKey="asOf" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="asOf" rows={rows} />} /></th>
-                    <th className="text-right px-2 py-1"><SortHeader label="Weight" columnKey="weight" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="weight" rows={rows} />} /></th>
+                    <th className="text-right px-2 py-1"><SortHeader label="Value" columnKey="value" sort={sort} align="right" hintId="bmi-col-value"
+                      hint={{ does: `This name's ${metric}: the latest value on or before the snapshot date.`, read: "Blank when that print is stale (outside the metric's freshness window); it is then left out of the basket figure." }} filter={<ColumnFilterButton cf={cf} columnKey="value" rows={rows} />} /></th>
+                    <th className="text-right px-2 py-1"><SortHeader label="As of" columnKey="asOf" sort={sort} align="right" hintId="bmi-col-asOf"
+                      hint={{ does: "Date of the value used (the latest on or before the snapshot date)." }} filter={<ColumnFilterButton cf={cf} columnKey="asOf" rows={rows} />} /></th>
+                    <th className="text-right px-2 py-1"><SortHeader label="Weight (%)" columnKey="weight" sort={sort} align="right" hintId="bmi-col-weight"
+                      hint={{ does: "This name's basket weight on the date, renormalised over the names with data.", read: "Blank for summed metrics (no weights) and for excluded names." }} filter={<ColumnFilterButton cf={cf} columnKey="weight" rows={rows} />} /></th>
                     <th className="text-right px-2 py-1">
                       <SortHeader
-                        label={
+                        label="Contribution"
+                        hintId="bmi-col-contribution"
+                        hint={
                           aggregationKind === "sum"
-                            ? "Adds"
+                            ? { does: "This name's term in the basket figure. Summed metric: the raw value, and the terms add up to the basket value." }
                             : aggregationKind === "harmonic"
-                              ? "w·(1/value)"
-                              : "w·value"
+                              ? { does: "This name's term in the basket figure. Harmonic metric (e.g. a multiple): weight × 1/value; the basket value is 1 ÷ the sum of the terms." }
+                              : { does: "This name's term in the basket figure. Weighted-average metric: weight × value; the terms add up to the basket value." }
                         }
                         columnKey="contribution"
                         sort={sort}

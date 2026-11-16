@@ -1719,26 +1719,23 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                     className="text-right px-2 py-1 cursor-pointer hover:text-foreground"
                     onClick={() => handleSort("date")}
                     data-testid="shared-eval-sig-col-num"
-                    title={hintTitle("shared-eval-sig-col-num")}
                   >
-                    #{sortKey === "date" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                    <Hinted id="shared-eval-sig-col-num" span><span>Signal #</span></Hinted>{sortKey === "date" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                   </th>
                   <th
                     className="text-left px-2 py-1 cursor-pointer hover:text-foreground"
                     onClick={() => handleSort("date")}
                     data-testid="shared-eval-sig-col-date"
-                    title={hintTitle("shared-eval-sig-col-date")}
                   >
-                    Date{sortKey === "date" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                    <Hinted id="shared-eval-sig-col-date" span><span>Date</span></Hinted>{sortKey === "date" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                     {fb("date")}
                   </th>
                   <th
                     className="text-right px-2 py-1 cursor-pointer hover:text-foreground"
                     onClick={() => handleSort("entry")}
                     data-testid="shared-eval-sig-col-entry"
-                    title={hintTitle("shared-eval-sig-col-entry")}
                   >
-                    {optHeader("entryPrice")}{sortKey === "entry" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                    <Hinted id="shared-eval-sig-col-entry" span><span>{optHeader("entryPrice")}</span></Hinted>{sortKey === "entry" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                     {fb("entry")}
                   </th>
                   {(HORIZONS as { label: string; days: number }[]).map((h) => (
@@ -1747,9 +1744,8 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                       className="text-right px-2 py-1 cursor-pointer hover:text-foreground"
                       onClick={() => handleSort(h.label)}
                       data-testid={`shared-eval-sig-col-hz-${h.label}`}
-                      title={`${h.label} = ${h.days} bars after the signal. ${hintTitle("shared-eval-sig-col-hz") ?? ""}`}
                     >
-                      Fwd {h.label} %
+                      <Hinted id="shared-eval-sig-col-hz" hint={`${h.label} = ${h.days} bars after the signal. ${hintTitle("shared-eval-sig-col-hz") ?? ""}`} span><span>Fwd {h.label} %</span></Hinted>
                       {sortKey === h.label ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                       {fb(h.label)}
                     </th>
@@ -2116,8 +2112,8 @@ function HitConditionsTable({
               <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-q"><SortHeader label="q (FDR-adj.)" columnKey="q" sort={sort} align="center" filter={fb("q")} hint={getHint("shared-eval-hc-col-q")} hintId="shared-eval-hc-col-q" /></th>
               <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-hit"><SortHeader label="Hits (n)" columnKey="hitN" sort={sort} align="center" filter={fb("hitN")} hint={getHint("shared-eval-hc-col-n-hit")} hintId="shared-eval-hc-col-n-hit" /></th>
               <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-n-miss"><SortHeader label="Misses (n)" columnKey="missN" sort={sort} align="center" filter={fb("missN")} hint={getHint("shared-eval-hc-col-n-miss")} hintId="shared-eval-hc-col-n-miss" /></th>
-              <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-dist" title={hintTitle("shared-eval-hc-col-dist")}>Distribution (IQR + median)</th>
-              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-filter" title={hintTitle("shared-eval-hc-col-filter")}>Filter</th>
+              <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-dist"><Hinted id="shared-eval-hc-col-dist" span><span>Distribution (IQR + median)</span></Hinted></th>
+              <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-filter"><Hinted id="shared-eval-hc-col-filter" span><span>Filter</span></Hinted></th>
             </tr>
           </thead>
           <tbody>

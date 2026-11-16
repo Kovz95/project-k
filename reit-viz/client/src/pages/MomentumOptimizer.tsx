@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/MomentumOptimizer-rZsUBkFq.js on 2026-06-11
-import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
+import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -84,7 +84,6 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/momentumOptimizer";
 import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
-import { hintText } from "@/lib/hints/types";
 import { evalMomScreenTicker, firingPass, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
@@ -1471,10 +1470,10 @@ export default function MomentumOptimizer() {
                         <tr className="bg-card text-muted-foreground">
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={firingRows} /></span></th>
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Last signal<ColumnFilterButton cf={cfScreen} columnKey="last" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("barsSince")}>{optHeader("barsSince")}<ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("signals")}>{optHeader("signals")}<ColumnFilterButton cf={cfScreen} columnKey="count" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("hit", { h: "3M" })}>{optHeader("hit", { h: "3M" })}<ColumnFilterButton cf={cfScreen} columnKey="hit" rows={firingRows} /></span></th>
-                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5" title={optTitle("avg", { h: "3M" })}>{optHeader("avg", { h: "3M" })}<ColumnFilterButton cf={cfScreen} columnKey="avg" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5"><Hinted id="mom-col-barsSince" hint={optHelp("barsSince")} span><span>{optHeader("barsSince")}</span></Hinted><ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5"><Hinted id="mom-col-signals" hint={optHelp("signals")} span><span>{optHeader("signals")}</span></Hinted><ColumnFilterButton cf={cfScreen} columnKey="count" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5"><Hinted id="mom-col-hit" hint={optHelp("hit", { h: "3M" })} span><span>{optHeader("hit", { h: "3M" })}</span></Hinted><ColumnFilterButton cf={cfScreen} columnKey="hit" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5"><Hinted id="mom-col-avg" hint={optHelp("avg", { h: "3M" })} span><span>{optHeader("avg", { h: "3M" })}</span></Hinted><ColumnFilterButton cf={cfScreen} columnKey="avg" rows={firingRows} /></span></th>
                           <th className="text-right px-2 py-1 font-bold"></th>
                         </tr>
                       </thead>
@@ -1832,7 +1831,7 @@ export default function MomentumOptimizer() {
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} title={hintText(MOM_COL.ticker)} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} hint={MOM_COL.ticker} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
                         <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("signalNow")} columnKey="signal" sort={headerSort} hint={MOM_COL.signal} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
                         <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("bestSignal")} columnKey="category" sort={headerSort} hint={MOM_COL.category} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
@@ -1847,7 +1846,7 @@ export default function MomentumOptimizer() {
                           <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("pf", { h: h.label })} columnKey={`pf-${h.label}`} sort={headerSort} hint={MOM_COL.pf} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
                         ))}
                         <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("score")} columnKey="score" sort={headerSort} hint={MOM_COL.score} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold" title={hintText(MOM_COL.charts)}>{optHeader("actions")}</th>
+                        <th className="text-center px-2 py-1 font-bold"><Hinted id="mom-col-charts" hint={MOM_COL.charts} span><span>{optHeader("actions")}</span></Hinted></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1956,14 +1955,14 @@ export default function MomentumOptimizer() {
                                 <table className="w-full text-[9px] font-mono">
                                   <thead>
                                     <tr className="text-muted-foreground">
-                                      <th className="text-left px-1 py-0.5" title={optTitle("horizon")}>{optHeader("horizon")}</th>
-                                      <th className="text-center px-1 py-0.5" title={optTitle("hit")}>{optHeader("hit")}</th>
-                                      <th className="text-center px-1 py-0.5" title={optTitle("win")}>{optHeader("win")}</th>
-                                      <th className="text-center px-1 py-0.5" title={optTitle("avg")}>{optHeader("avg")}</th>
-                                      <th className="text-center px-1 py-0.5" title={optTitle("median")}>{optHeader("median")}</th>
-                                      <th className="text-center px-1 py-0.5" title={optTitle("pathHigh")}>{optHeader("pathHigh")}</th>
-                                      <th className="text-center px-1 py-0.5" title={optTitle("pathLow")}>{optHeader("pathLow")}</th>
-                                      <th className="text-center px-1 py-0.5" title={optTitle("pf")}>{optHeader("pf")}</th>
+                                      <th className="text-left px-1 py-0.5"><Hinted id="mom-col-horizon" hint={optHelp("horizon")} span><span>{optHeader("horizon")}</span></Hinted></th>
+                                      <th className="text-center px-1 py-0.5"><Hinted id="mom-col-hit" hint={optHelp("hit")} span><span>{optHeader("hit")}</span></Hinted></th>
+                                      <th className="text-center px-1 py-0.5"><Hinted id="mom-col-win" hint={optHelp("win")} span><span>{optHeader("win")}</span></Hinted></th>
+                                      <th className="text-center px-1 py-0.5"><Hinted id="mom-col-avg" hint={optHelp("avg")} span><span>{optHeader("avg")}</span></Hinted></th>
+                                      <th className="text-center px-1 py-0.5"><Hinted id="mom-col-median" hint={optHelp("median")} span><span>{optHeader("median")}</span></Hinted></th>
+                                      <th className="text-center px-1 py-0.5"><Hinted id="mom-col-pathHigh" hint={optHelp("pathHigh")} span><span>{optHeader("pathHigh")}</span></Hinted></th>
+                                      <th className="text-center px-1 py-0.5"><Hinted id="mom-col-pathLow" hint={optHelp("pathLow")} span><span>{optHeader("pathLow")}</span></Hinted></th>
+                                      <th className="text-center px-1 py-0.5"><Hinted id="mom-col-pf" hint={optHelp("pf")} span><span>{optHeader("pf")}</span></Hinted></th>
                                     </tr>
                                   </thead>
                                   <tbody>

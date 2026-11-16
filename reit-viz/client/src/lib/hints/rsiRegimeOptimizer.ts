@@ -141,18 +141,18 @@ export const RSI_HINTS: HintCatalog = {
   },
 
   // ── Table headers ─────────────────────────────────────────────────────────
-  "rsi-col-ticker": { does: "Sort by ticker. Click a row to expand its top 6 configs with every zone's forward-return table." },
+  "rsi-col-ticker": { does: "The name. Click a row to expand its top 6 configs with every zone's forward-return table." },
   "rsi-col-rsi": { does: "RSI now: the latest RSI of the row's best config (0–100). Green ≤ 40, red ≥ 60." },
   "rsi-col-current-signal": {
-    does: "Sort by the live state on the latest bar: the zone the RSI sits in, or a transition arrow (→ entering, ← exiting) when a level was crossed on that bar.",
+    does: "The live state on the latest bar: the zone the RSI sits in, or a transition arrow (→ entering, ← exiting) when a level was crossed on that bar.",
     note: "Without a Screen run the firing filter uses these arrows.",
   },
-  "rsi-col-best-config": { does: "Sort by the best config label: RSI(length) with its OS / OB levels." },
-  "rsi-col-best-signal": { does: "Sort by the zone or transition that scored best for the best config — the event the row's statistics describe." },
-  "rsi-col-hit": { does: "Sort by the share of the best signal's occurrences that were hits within this horizon (1M and longer are shown).", read: HIT_RULE },
-  "rsi-col-avg": { does: "Sort by the mean point-to-point return of the best signal's occurrences at this horizon (signed, not direction-adjusted)." },
-  "rsi-col-pf": { does: "Sort by profit factor at this horizon: winning returns ÷ losing returns in the signal's direction. ∞ = no losers." },
-  "rsi-col-score": { does: "Sort by the row score: ½ × composite + 0.4 × mean hit rate across the six horizons.", read: COMPOSITE_RULE },
+  "rsi-col-best-config": { does: "The best config label: RSI(length) with its OS / OB levels." },
+  "rsi-col-best-signal": { does: "The zone or transition that scored best for the best config — the event the row's statistics describe." },
+  "rsi-col-hit": { does: "The share of the best signal's occurrences that were hits within this horizon (1M and longer are shown).", read: HIT_RULE },
+  "rsi-col-avg": { does: "The mean point-to-point return of the best signal's occurrences at this horizon (signed, not direction-adjusted)." },
+  "rsi-col-pf": { does: "Profit factor at this horizon: winning returns ÷ losing returns in the signal's direction. ∞ = no losers." },
+  "rsi-col-score": { does: "The row score: ½ × composite + 0.4 × mean hit rate across the six horizons.", read: COMPOSITE_RULE },
   "plot-on-charts-row": PLOT_ROW_HINT,
   "screen-config-row": SCREEN_ROW_HINT,
   "rsi-hc": {

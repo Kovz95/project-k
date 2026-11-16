@@ -111,7 +111,7 @@ export function MaPairRankingPanel({ ranking, onScreen, note, configHeader = "MA
             <table className="w-full text-[11px] font-mono" data-testid={`${testIdPrefix}-table`}>
               <thead className="text-[10px] text-muted-foreground border-b border-border">
                 <tr>
-                  <th className="px-2 py-1 text-right w-8 align-bottom">{optHeader("rank")}</th>
+                  <th className="px-2 py-1 text-right w-8 align-bottom"><ColHead col="rank" label={optHeader("rank")} hint={optHelp("rank")} hintId={`${testIdPrefix}-col-rank`} align="right" wrap={false} /></th>
                   {th("label", configHeader, "Config tested by the optimizer", "left")}
                   {th("names", optHeader("namesFired"), optHelp("namesFired"))}
                   {th("signals", optHeader("totalSignals"), optHelp("totalSignals"))}

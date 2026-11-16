@@ -30,7 +30,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { AlertTriangle, ArrowUpDown, ChevronUp, ChevronDown, Loader2, ExternalLink } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Loader2, ExternalLink } from "lucide-react";
+import { ColHead } from "@/components/ColHead";
+import { catalogIndex, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
 import { S as SquareIcon } from "@/lib/square";
 import { P as PlayIcon } from "@/lib/play";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
@@ -148,17 +150,39 @@ function directionTextClass(dir: number): string {
   return dir === 1 ? "text-emerald-400" : dir === -1 ? "text-rose-400" : "text-amber-300";
 }
 
-// Column filters for the results table (Conf is a 0–1 fraction shown as % → ×100).
+// Column catalog (docs/plain-english-headers-plan.md §E10): ONE source for the
+// header text, hover definition and column-filter label. Keys are the persisted
+// sort / filter keys (sortColumn, pattern-screener) and never change.
+const PS_DEFS: ColumnDef[] = [
+  { key: "ticker", header: "Ticker", help: { does: "Symbol, pair ratio (A/B) or basket scanned." } },
+  { key: "kind", header: "Kind", help: { does: "Pattern = a chart pattern (triangle, wedge, double top, flag …). Channel = a linear-regression price channel." } },
+  { key: "type", header: "Type", help: { does: "Which pattern or channel was found." } },
+  { key: "direction", header: "Bias",
+    help: { does: "Patterns: the direction the pattern usually breaks (Bull / Bear / Neutral). Channels: the channel's slope (rising = Bull, falling = Bear, flat = Neutral).", read: "The Direction filter above works on this." } },
+  { key: "confidence", header: "Confidence %", unit: "%",
+    help: { does: "Patterns: the detector's confidence that the shape is a clean example. Channels: fit × share of closes inside the bands (R² × containment).", read: "Min confidence filters on this; the table sorts on it by default." } },
+  { key: "r2", header: "Fit (R²)",
+    help: { does: "Channels: R² of the regression line through the closes (0–1; 1 = a perfect straight line).", note: "Patterns do not report a separate fit, so on pattern rows this repeats the confidence (as 0–1)." } },
+  { key: "touches", header: "Touches",
+    help: { does: "Patterns: pivot points the detector marked on the pattern (or its line count when it marks none).", note: "Not reported for channels (—)." } },
+  { key: "ageBars", header: "Bars since end", unit: "bars",
+    help: { does: "Bars between the pattern's last bar and the latest bar.", read: "0 = it ends on the latest bar (still live). Max age filters on this." } },
+  { key: "endTime", header: "Pattern end", help: { does: "Date of the pattern's or channel's last bar." } },
+];
+const PS_COL = catalogIndex(PS_DEFS);
+const psH = (k: string) => headerOf(PS_COL[k], undefined);
+
+// Column filters for the results table (Confidence is a 0–1 fraction shown as % → ×100).
 const HIT_COLUMNS: FilterColumn<ScreenerHit>[] = [
-  { key: "ticker", type: "text", label: "Scope", get: (h) => h.scope },
-  { key: "kind", type: "cat", label: "Kind", get: (h) => (h.kind === "pattern" ? "Pattern" : "Channel") },
-  { key: "type", type: "cat", label: "Type", get: (h) => h.label },
-  { key: "direction", type: "cat", label: "Dir", get: (h) => getDirectionLabel(h.direction) },
-  { key: "confidence", type: "num", label: "Conf %", get: (h) => (Number.isFinite(h.confidence) ? Math.round(h.confidence * 100) : null) },
-  { key: "r2", type: "num", label: "R²", get: (h) => h.r2 },
-  { key: "touches", type: "num", label: "Touch", get: (h) => (h.touches ? h.touches : null) },
-  { key: "ageBars", type: "num", label: "Age (bars)", get: (h) => h.ageBars },
-  { key: "endTime", type: "date", label: "End", get: (h) => h.endTime?.slice(0, 10) || null },
+  { key: "ticker", type: "text", label: psH("ticker"), get: (h) => h.scope },
+  { key: "kind", type: "cat", label: psH("kind"), get: (h) => (h.kind === "pattern" ? "Pattern" : "Channel") },
+  { key: "type", type: "cat", label: psH("type"), get: (h) => h.label },
+  { key: "direction", type: "cat", label: psH("direction"), get: (h) => getDirectionLabel(h.direction) },
+  { key: "confidence", type: "num", label: psH("confidence"), get: (h) => (Number.isFinite(h.confidence) ? Math.round(h.confidence * 100) : null) },
+  { key: "r2", type: "num", label: psH("r2"), get: (h) => h.r2 },
+  { key: "touches", type: "num", label: psH("touches"), get: (h) => (h.touches ? h.touches : null) },
+  { key: "ageBars", type: "num", label: psH("ageBars"), get: (h) => h.ageBars },
+  { key: "endTime", type: "date", label: psH("endTime"), get: (h) => h.endTime?.slice(0, 10) || null },
 ];
 
 // ---------------------------------------------------------------------------
@@ -465,14 +489,6 @@ export default function PatternScreener() {
     }
   };
 
-  const sortIcon = (col: string) => {
-    if (sortColumn !== col) return null;
-    return sortDir === "asc" ? (
-      <ChevronUp className="inline w-3 h-3 ml-0.5" />
-    ) : (
-      <ChevronDown className="inline w-3 h-3 ml-0.5" />
-    );
-  };
 
   const stats = useMemo(() => {
     const ok = rows.filter((r) => r.status === "ok").length;
@@ -983,15 +999,16 @@ export default function PatternScreener() {
               <table className="w-full text-xs">
                 <thead className="bg-muted/50 sticky top-0">
                   <tr className="text-left">
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("ticker")}><span className="inline-flex items-center gap-0.5">Scope{sortIcon("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("kind")}><span className="inline-flex items-center gap-0.5">Kind{sortIcon("kind")}<ColumnFilterButton cf={cf} columnKey="kind" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("type")}><span className="inline-flex items-center gap-0.5">Type{sortIcon("type")}<ColumnFilterButton cf={cf} columnKey="type" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("direction")}><span className="inline-flex items-center gap-0.5">Dir{sortIcon("direction")}<ColumnFilterButton cf={cf} columnKey="direction" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("confidence")}><span className="inline-flex items-center gap-0.5">Conf{sortIcon("confidence")}<ColumnFilterButton cf={cf} columnKey="confidence" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("r2")}><span className="inline-flex items-center gap-0.5">R²{sortIcon("r2")}<ColumnFilterButton cf={cf} columnKey="r2" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("touches")}><span className="inline-flex items-center gap-0.5">Touch{sortIcon("touches")}<ColumnFilterButton cf={cf} columnKey="touches" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("ageBars")}><span className="inline-flex items-center gap-0.5">Age{sortIcon("ageBars")}<ColumnFilterButton cf={cf} columnKey="ageBars" rows={filteredHits} /></span></th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("endTime")}><span className="inline-flex items-center gap-0.5">End{sortIcon("endTime")}<ColumnFilterButton cf={cf} columnKey="endTime" rows={filteredHits} /></span></th>
+                    {(["ticker", "kind", "type", "direction", "confidence", "r2", "touches", "ageBars", "endTime"] as const).map((k) => {
+                      const right = k === "confidence" || k === "r2" || k === "touches" || k === "ageBars";
+                      return (
+                        <th key={k} data-col={k} className={`px-2 py-1.5 align-bottom ${right ? "text-right" : ""}`}>
+                          <ColHead label={psH(k)} col={k} hint={helpOf(PS_COL[k], undefined)} align={right ? "right" : "left"}
+                            active={sortColumn === k} dir={sortDir} onSort={() => handleSort(k)}
+                            filter={<ColumnFilterButton cf={cf} columnKey={k} rows={filteredHits} />} />
+                        </th>
+                      );
+                    })}
                     <th className="px-2 py-1.5" />
                   </tr>
                 </thead>

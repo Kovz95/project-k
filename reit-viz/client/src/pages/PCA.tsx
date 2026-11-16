@@ -55,6 +55,9 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ColHead } from "@/components/ColHead";
+import { G } from "@/lib/columns/glossary";
+import type { Hint } from "@/lib/hints/types";
 import {
   buildPriceMatrix,
   alignAndClean,
@@ -428,11 +431,19 @@ function LoadingsHeatmap({
           <tr>
             <th className="p-1 border border-border/30 bg-card/50 sticky left-0 z-10" />
             {Array.from({ length: comps }, (_, c) => (
-              <th key={c} className="p-1 border border-border/30 bg-card/50 text-muted-foreground whitespace-nowrap">
-                PC{c + 1}
-                <span className="block text-[8px] text-muted-foreground/60">
-                  {(varianceExplained[c] * 100).toFixed(1)}%
-                </span>
+              <th key={c} className="p-1 border border-border/30 bg-card/50 text-muted-foreground font-normal align-bottom" data-col={`pc-${c + 1}`}>
+                <ColHead
+                  col={`pc-${c + 1}`}
+                  hintId={`pca-col-pc-${c + 1}`}
+                  align="center"
+                  label={<>Factor {c + 1}<span className="block text-[8px] text-muted-foreground/60">explains {(varianceExplained[c] * 100).toFixed(1)}%</span></>}
+                  hint={{
+                    does: `Principal component ${c + 1}: a blend of the inputs that explains ${(varianceExplained[c] * 100).toFixed(1)}% of their variance. Factors are ordered by how much they explain.`,
+                    read: tickerRows
+                      ? `Cell = the name's loading on Factor ${c + 1} (−1 to +1). Same sign = moves together on this factor. For returns, Factor 1 is usually the market.`
+                      : `Cell = the metric's loading on Factor ${c + 1} (−1 to +1). Metrics with large same-sign loadings drive this factor together.`,
+                  }}
+                />
               </th>
             ))}
           </tr>
@@ -475,13 +486,33 @@ function LoadingsHeatmap({
 // Column filters — keys match the sort keys; β columns follow numFactors.
 // Resid Z filters on the signed value shown (sort uses |z|); ∞ half-life counts as blank.
 // Built (and the sort/filter state held) by the page so a workspace can capture it.
+// Plain-English headers (docs/plain-english-headers-plan.md §G8); keys unchanged.
+const RESID_LABEL = { ticker: "Ticker", z: "Idio move z (last day)", halfLife: G.halfLifeDays } as const;
+const betaLabel = (c: number) => `Beta to factor ${c + 1}`;
+const RESID_HINT: Record<"ticker" | "z" | "halfLife", Hint> = {
+  ticker: { does: "The name. Click a row to plot its cumulative residual above." },
+  z: {
+    does: "The latest day's return that the factors don't explain (actual minus factor-model fit), in standard deviations of this name's daily residual.",
+    read: "Amber when |z| ≥ 2. Sorts by |z|; the filter uses the signed value shown.",
+    note: "One day's idiosyncratic move, not the cumulative dislocation — see Residual s-score rank for that.",
+  },
+  halfLife: {
+    does: "AR(1) half-life of the daily residual returns, in trading days: how long a day's idiosyncratic move keeps echoing.",
+    read: "∞ = no positive day-to-day carry-over (the usual case for returns). Shorter = the echo fades faster.",
+  },
+};
+const betaHint = (c: number): Hint => ({
+  does: `OLS regression loading of the name's daily log return on factor ${c + 1}'s daily score (with an intercept and the other factors).`,
+  read: c === 0 ? "Factor 1 is usually the market, so this is close to a market beta." : undefined,
+});
+
 function residualFilterColumns(numFactors: number): FilterColumn<ResidualRow>[] {
   return [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "z", type: "num", label: "Resid Z", get: (r) => r.residualZ },
-    { key: "halfLife", type: "num", label: "Half-life", get: (r) => r.halfLife },
+    { key: "z", type: "num", label: RESID_LABEL.z, get: (r) => r.residualZ },
+    { key: "halfLife", type: "num", label: RESID_LABEL.halfLife, get: (r) => r.halfLife },
     ...Array.from({ length: numFactors }, (_, c): FilterColumn<ResidualRow> => ({
-      key: `beta:${c}`, type: "num", label: `β${c + 1}`, get: (r) => r.betas[c],
+      key: `beta:${c}`, type: "num", label: betaLabel(c), get: (r) => r.betas[c],
     })),
   ];
 }
@@ -514,7 +545,11 @@ function ResidualTable({
       setSortDir(key === "ticker" || key === "halfLife" ? "asc" : "desc");
     }
   };
-  const arrow = (key: string) => (sortKey === key ? (sortDir === "asc" ? " ▴" : " ▾") : "");
+  const head = (key: string, label: string, hint: Hint, align: "left" | "right" = "right") => (
+    <ColHead col={key} hintId={`pca-resid-col-${key.replace(":", "-")}`} label={label} hint={hint} align={align}
+      active={sortKey === key} dir={sortDir} onSort={() => handleSort(key)}
+      filter={<ColumnFilterButton cf={cf} columnKey={key} rows={residuals} />} />
+  );
   const filtered = useMemo(() => cf.apply(residuals), [cf.apply, residuals]);
   const sorted = useMemo(() => {
     const rows = [...filtered];
@@ -546,32 +581,11 @@ function ResidualTable({
       <table className="w-full text-[10px] font-mono">
         <thead className="sticky top-0 bg-card">
           <tr className="text-muted-foreground">
-            <th
-              className="p-1 text-left cursor-pointer hover:text-foreground"
-              onClick={() => handleSort("ticker")}
-            >
-              <span className="inline-flex items-center gap-1">Ticker{arrow("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={residuals} /></span>
-            </th>
-            <th
-              className="p-1 text-right cursor-pointer hover:text-foreground"
-              onClick={() => handleSort("z")}
-            >
-              <span className="inline-flex items-center gap-1"><ColumnFilterButton cf={cf} columnKey="z" rows={residuals} />Resid Z{arrow("z")}</span>
-            </th>
-            <th
-              className="p-1 text-right cursor-pointer hover:text-foreground"
-              onClick={() => handleSort("halfLife")}
-            >
-              <span className="inline-flex items-center gap-1"><ColumnFilterButton cf={cf} columnKey="halfLife" rows={residuals} />Half-life{arrow("halfLife")}</span>
-            </th>
+            <th className="p-1 text-left align-bottom font-normal" data-col="ticker">{head("ticker", RESID_LABEL.ticker, RESID_HINT.ticker, "left")}</th>
+            <th className="p-1 text-right align-bottom font-normal" data-col="z">{head("z", RESID_LABEL.z, RESID_HINT.z)}</th>
+            <th className="p-1 text-right align-bottom font-normal" data-col="halfLife">{head("halfLife", RESID_LABEL.halfLife, RESID_HINT.halfLife)}</th>
             {Array.from({ length: numFactors }, (_, c) => (
-              <th
-                key={c}
-                className="p-1 text-right cursor-pointer hover:text-foreground"
-                onClick={() => handleSort(`beta:${c}`)}
-              >
-                <span className="inline-flex items-center gap-1"><ColumnFilterButton cf={cf} columnKey={`beta:${c}`} rows={residuals} />β{c + 1}{arrow(`beta:${c}`)}</span>
-              </th>
+              <th key={c} className="p-1 text-right align-bottom font-normal" data-col={`beta:${c}`}>{head(`beta:${c}`, betaLabel(c), betaHint(c))}</th>
             ))}
           </tr>
         </thead>
@@ -661,15 +675,16 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
               <li><b className="text-foreground">PC1/PC2 scatter</b> — each dot is a ticker; close together = co-move. x = market exposure, y = the PC2 style split. Colored by the chosen classification level (or cluster).</li>
               <li><b className="text-foreground">Scree</b> — variance per PC + cumulative line. A big PC1 bar = strong common factor; the elbow shows how many factors matter.</li>
               <li><b className="text-foreground">Factor time series</b> — cumulative path of each PC's score (PC1 ≈ the market's move).</li>
-              <li><b className="text-foreground">Loadings heatmap</b> — each row is a ticker's exposure to PC1–PC3 (green +, red −); similar rows behave similarly.</li>
+              <li><b className="text-foreground">Loadings heatmap</b> — each row is a ticker's exposure to Factor 1, 2, 3… (the PCs; green +, red −); similar rows behave similarly.</li>
             </ul>
           </div>
 
           <div>
             <div className="text-foreground font-semibold uppercase tracking-wider text-[10px] mb-1">Residual table cheat-sheet</div>
             <ul className="space-y-0.5">
-              <li><b className="text-foreground">Resid Z</b> — how stretched a name is vs its factor-implied value. <b className="text-foreground">|Z| ≥ 2</b> is notable; negative = cheap (long), positive = rich (short).</li>
-              <li><b className="text-foreground">Half-life</b> — days to mean-revert; lower = faster. Best setups = high |Z| + short half-life. Click a row to plot its residual path.</li>
+              <li><b className="text-foreground">Idio move z (last day)</b> — the latest day's return the factors don't explain, in σ of the name's daily residual. <b className="text-foreground">|z| ≥ 2</b> is a big one-day idiosyncratic move. For the cumulative stretch (cheap / rich vs factors) use the Residual s-score rank below.</li>
+              <li><b className="text-foreground">Half-life (days)</b> — AR(1) half-life of the daily residual returns: how long a day's idio move keeps echoing; ∞ = no carry-over. Click a row to plot its cumulative residual path.</li>
+              <li><b className="text-foreground">Beta to factor n</b> — the name's regression loading on factor n.</li>
             </ul>
           </div>
 

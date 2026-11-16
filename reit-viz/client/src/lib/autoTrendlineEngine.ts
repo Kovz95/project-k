@@ -14,6 +14,8 @@ import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import type { FilterColumn } from "@/lib/columnFilters";
 import { CROSS_KIND_LABELS } from "@/lib/crossKindLabels";
+import { catalogIndex, filterLabelOf, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
+import { G, GH } from "@/lib/columns/glossary";
 
 export const HORIZONS = [
   { days: 5, label: "1W" },
@@ -68,19 +70,62 @@ export function median(arr: number[]): number {
 
 export const pct100 = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? v * 100 : null);
 
+// ── Column catalog (docs/plain-english-headers-plan.md §E8) ──────────────────
+// ONE source for the results table's header text, hover definitions and
+// column-filter labels. Keys are the persisted sort / filter keys and never
+// change. The per-horizon key is "horizon_" + h.label and primaryHorizon is
+// persisted as the label ("1M"), so the HORIZONS labels themselves must NOT be
+// renamed — only the header text built around them.
+export interface AtlCtx {
+  /** Primary horizon label ("1M"), or the column's horizon for horizon_* columns. */
+  h: string;
+}
+const fwdNote = "Measured on DAILY closes a fixed number of trading days after the cross bar (1W = 5, 2W = 10, 1M = 21, 2M = 42, 3M = 63, 6M = 126), also when detection runs on weekly or monthly bars.";
+const ATL_DEFS: ColumnDef<AtlCtx>[] = [
+  { key: "ticker", header: "Ticker", help: { does: "Symbol, pair ratio (A/B) or basket scanned. Click to open it in Charts." } },
+  { key: "name", header: "Name", help: { does: "Company, pair or basket name." } },
+  { key: "n", header: "Pivot period (bars)",
+    help: { does: "Fractal pivot period n: a pivot high must be higher than the n bars on each side (a pivot low lower). The trendlines run through the two latest pivots.", read: "Larger n = fewer, more major pivots and longer-lived lines. Counted in bars of the detection timeframe." } },
+  { key: "kind", header: "Cross type",
+    help: { does: "Which trendline price closed through, and which way.", read: "Breakout = up through the upper (resistance) line. Rejection = down through the upper line. Bounce = up through the lower (support) line. Breakdown = down through the lower line." } },
+  { key: "direction", header: "Trade (L/S)",
+    help: { does: "The trade the cross implies: L = long (an upward cross), S = short (a downward cross)." } },
+  { key: "count", header: "Signals",
+    help: { ...GH.sampleSize("crosses of this type for this name and pivot period"), note: "The right-sign and return columns use only signals with a full forward window, so a recent signal is left out of them." } },
+  { key: "barsSinceLast", header: "Bars since last signal",
+    help: { does: "Bars (in the detection timeframe) since the most recent cross of this type.", read: "0 = it crossed on the latest bar." } },
+  { key: "lastSignalDate", header: "Last signal date", help: { does: "Date of the most recent cross of this type." } },
+  { key: "hitRate", unit: "%", header: (c) => G.rightSign(c.h),
+    help: (c) => ({ ...GH.rightSign(c.h), read: `Long rows: right when the ${c.h} return is above 0. Short rows: right when it is below 0. 50% = coin flip.`, note: fwdNote }) },
+  { key: "avgReturn", unit: "%", header: (c) => `Avg return ${c.h} %`,
+    help: (c) => ({ does: `Average raw price return ${c.h} after the cross.`, read: "Not signed to the trade: on short (S) rows a negative average is the good case.", note: fwdNote }) },
+  ...HORIZONS.map((h): ColumnDef<AtlCtx> => ({
+    key: "horizon_" + h.label, unit: "%",
+    header: `${h.label}: right sign % · avg %`,
+    filterLabel: `${h.label}: right sign %`,
+    help: { does: `Right sign ${h.label} (share of signals whose ${h.label} return had the trade's sign) · average raw ${h.label} return.`, read: "Sorts and filters on the right-sign share. Hover a cell for the median return too.", note: fwdNote },
+  })),
+  { key: "chart", header: "Chart", help: { does: "Open the name in Charts with its Fractal Trendlines (seeds + the pane indicator), replayed per 'Overlay as of'." } },
+];
+export const ATL_COL = catalogIndex(ATL_DEFS);
+export const atlHeader = (key: string, h: string) => headerOf(ATL_COL[key], { h });
+export const atlHelp = (key: string, h: string) => helpOf(ATL_COL[key], { h });
+
 export function atlColumns(primaryHorizon: string): FilterColumn<BacktestRow>[] {
+  const ctx: AtlCtx = { h: primaryHorizon };
+  const L = (key: string) => filterLabelOf(ATL_COL[key], ctx);
   return [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "n", type: "num", label: "n", get: (r) => r.n },
-    { key: "kind", type: "cat", label: "Cross Kind", get: (r) => CROSS_KIND_LABELS[r.kind] ?? r.kind },
-    { key: "direction", type: "cat", label: "Dir", get: (r) => (r.direction === "long" ? "L" : "S") },
-    { key: "count", type: "num", label: "N", get: (r) => r.count },
-    { key: "barsSinceLast", type: "num", label: "Bars Ago", get: (r) => r.barsSinceLast },
-    { key: "lastSignalDate", type: "date", label: "Last Date", get: (r) => r.lastSignalDate || null },
-    { key: "hitRate", type: "num", label: `Hit ${primaryHorizon} %`, get: (r) => pct100(r.hitRate[primaryHorizon]) },
-    { key: "avgReturn", type: "num", label: `Avg Ret ${primaryHorizon} %`, get: (r) => pct100(r.avgReturn[primaryHorizon]) },
-    ...HORIZONS.map((h): FilterColumn<BacktestRow> => ({ key: "horizon_" + h.label, type: "num", label: `${h.label} hit %`, get: (r) => pct100(r.hitRate[h.label]) })),
+    { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
+    { key: "name", type: "text", label: L("name"), get: (r) => r.name },
+    { key: "n", type: "num", label: L("n"), get: (r) => r.n },
+    { key: "kind", type: "cat", label: L("kind"), get: (r) => CROSS_KIND_LABELS[r.kind] ?? r.kind },
+    { key: "direction", type: "cat", label: L("direction"), get: (r) => (r.direction === "long" ? "L" : "S") },
+    { key: "count", type: "num", label: L("count"), get: (r) => r.count },
+    { key: "barsSinceLast", type: "num", label: L("barsSinceLast"), get: (r) => r.barsSinceLast },
+    { key: "lastSignalDate", type: "date", label: L("lastSignalDate"), get: (r) => r.lastSignalDate || null },
+    { key: "hitRate", type: "num", label: L("hitRate"), get: (r) => pct100(r.hitRate[primaryHorizon]) },
+    { key: "avgReturn", type: "num", label: L("avgReturn"), get: (r) => pct100(r.avgReturn[primaryHorizon]) },
+    ...HORIZONS.map((h): FilterColumn<BacktestRow> => ({ key: "horizon_" + h.label, type: "num", label: L("horizon_" + h.label), get: (r) => pct100(r.hitRate[h.label]) })),
   ];
 }
 

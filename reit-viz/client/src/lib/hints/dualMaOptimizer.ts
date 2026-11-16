@@ -22,7 +22,7 @@ const combos = (k: string) => countGridCombos(GRID_CONFIGS[k]);
 
 /** Header titles for the sortable results table (headers carry no testid). */
 export const DUALMA_COL: Record<string, Hint> = {
-  ticker: { does: "Sort by ticker. One row per name shows its best parameter set (ranked by Sharpe); click to expand the top-K." },
+  ticker: { does: "The name. One row per name shows its best parameter set (ranked by Sharpe); click the row to expand the top-K." },
   bestParams: { does: "Bias MA type + length / trigger MA type + length · slope method (lookback[, min %]) · long-only when shorts were off.", read: STRATEGY },
   nTrades: { does: "Closed trades the parameter set produced over the date range (an open position is closed at the last bar). Sort to find busy vs sparse setups." },
   hitRate: { does: "Win rate: share of closed trades with a positive return (trade-level, not the forward-return Hit target on the other optimizers)." },

@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
-import { optHeader, optFilterLabel, optTitle } from "@/lib/optimizerColumns";
+import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -54,7 +54,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
-import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
+import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/slowStochOptimizer"; // registers the control-hint catalog
 import { Download, LineChart, Filter } from "lucide-react";
 import * as React from "react";
@@ -1232,14 +1232,14 @@ export default function SlowStochOptimizer() {
                       ...horizons.map((h: any) => [`hit-${h.label}`, optHeader("hit", { h: h.label, band: returnMode === "band" }), "text-right px-1.5"]),
                       ...horizons.map((h: any) => [`avg-${h.label}`, optHeader("avg", { h: h.label }), "text-right px-1.5"]),
                     ] as [string, string, string][]).map(([key, label, cls]) => (
-                      <th key={key} className={`${cls} py-1.5 cursor-pointer hover:bg-accent`} onClick={() => handleSort(key)} data-testid={`slowstoch-col-${key}`} title={hintTitle(`slowstoch-col-${key.replace(/-.*$/, "")}`)}>
+                      <th key={key} className={`${cls} py-1.5 cursor-pointer hover:bg-accent`} onClick={() => handleSort(key)} data-testid={`slowstoch-col-${key}`}>
                         <span className="inline-flex items-center gap-0.5">
-                          {label} {runSort.col === key && (runSort.dir === "asc" ? "▲" : "▼")}
+                          <Hinted id={`slowstoch-col-${key.replace(/-.*$/, "")}`} span><span>{label}</span></Hinted> {runSort.col === key && (runSort.dir === "asc" ? "▲" : "▼")}
                           <ColumnFilterButton cf={cfResults} columnKey={key} rows={baseResultRows} />
                         </span>
                       </th>
                     ))}
-                    <th className="text-left px-2 py-1.5">Actions</th>
+                    <th className="text-left px-2 py-1.5"><Hinted id="slowstoch-opt-col-actions" hint={optHelp("actions")} span><span>{optHeader("actions")}</span></Hinted></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1389,13 +1389,13 @@ function ExpandedDetail({ tr, horizons, useBand, priceContext, hitConditionsOpen
       <table className="w-full text-[11px]">
         <thead>
           <tr className="border-b border-border">
-            <th className="text-left px-2 py-1" title={optTitle("config")}>{optHeader("config")}</th>
-            <th className="text-left px-2 py-1" title={optTitle("side")}>{optHeader("side")}</th>
+            <th className="text-left px-2 py-1"><Hinted id="slowstoch-opt-col-config" hint={optHelp("config")} span><span>{optHeader("config")}</span></Hinted></th>
+            <th className="text-left px-2 py-1"><Hinted id="slowstoch-opt-col-side" hint={optHelp("side")} span><span>{optHeader("side")}</span></Hinted></th>
             {/* Composite (0–100) here; the results table's Rank score is the ½-composite blend. */}
-            <th className="text-right px-2 py-1" title={optTitle("score", { score: "composite" })}>Composite score</th>
-            <th className="text-right px-2 py-1" title={optTitle("signals")}>{optHeader("signals")}</th>
-            {horizons.map((h: any) => <th key={"hh" + h.label} className="text-right px-1.5 py-1" title={optTitle("hit", { h: h.label, band: useBand })}>{optHeader("hit", { h: h.label, band: useBand })}</th>)}
-            <th className="text-right px-2 py-1" title={optTitle("pfBest")}>{optHeader("pfBest")}</th>
+            <th className="text-right px-2 py-1"><Hinted id="slowstoch-opt-col-score" hint={optHelp("score", { score: "composite" })} span><span>Composite score</span></Hinted></th>
+            <th className="text-right px-2 py-1"><Hinted id="slowstoch-opt-col-signals" hint={optHelp("signals")} span><span>{optHeader("signals")}</span></Hinted></th>
+            {horizons.map((h: any) => <th key={"hh" + h.label} className="text-right px-1.5 py-1"><Hinted id="slowstoch-opt-col-hit" hint={optHelp("hit", { h: h.label, band: useBand })} span><span>{optHeader("hit", { h: h.label, band: useBand })}</span></Hinted></th>)}
+            <th className="text-right px-2 py-1"><Hinted id="slowstoch-opt-col-pfBest" hint={optHelp("pfBest")} span><span>{optHeader("pfBest")}</span></Hinted></th>
           </tr>
         </thead>
         <tbody>

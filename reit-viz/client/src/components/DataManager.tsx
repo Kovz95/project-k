@@ -1638,10 +1638,10 @@ export default function DataManager() {
 // expanded workbook gets its own column-filter state (several can be open).
 const WB_TICKER_COLUMNS: FilterColumn<{ ticker: string; info: SourceInfo }>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "dates", type: "num", label: "Dates", get: (r) => r.info.dates },
-  { key: "metrics", type: "num", label: "Metrics", get: (r) => r.info.metrics },
+  { key: "dates", type: "num", label: "# dates", get: (r) => r.info.dates },
+  { key: "metrics", type: "num", label: "# metrics", get: (r) => r.info.metrics },
   // Size cell shows B/KB/MB; filter in bytes so "> 500K" / "< 2M" read naturally.
-  { key: "size", type: "num", label: "Size (bytes)", get: (r) => r.info.fileSize },
+  { key: "size", type: "num", label: "File size (bytes)", get: (r) => r.info.fileSize },
 ];
 
 function WorkbookTickerTable({
@@ -1680,9 +1680,9 @@ function WorkbookTickerTable({
         <thead>
           <tr className="text-muted-foreground border-b border-border">
             <th className="text-left py-1 pr-2 font-medium"><SortHeader label="Ticker" columnKey="ticker" sort={tickerSort} filter={btn("ticker")} /></th>
-            <th className="text-right py-1 px-2 font-medium"><SortHeader label="Dates" columnKey="dates" sort={tickerSort} align="right" filter={btn("dates")} /></th>
-            <th className="text-right py-1 px-2 font-medium"><SortHeader label="Metrics" columnKey="metrics" sort={tickerSort} align="right" filter={btn("metrics")} /></th>
-            <th className="text-right py-1 pl-2 font-medium"><SortHeader label="Size" columnKey="size" sort={tickerSort} align="right" filter={btn("size")} /></th>
+            <th className="text-right py-1 px-2 font-medium"><SortHeader label="# dates" columnKey="dates" sort={tickerSort} align="right" hintId="datamanager-sources-col-dates" hint={{ does: "Dated rows stored for this ticker in this workbook." }} filter={btn("dates")} /></th>
+            <th className="text-right py-1 px-2 font-medium"><SortHeader label="# metrics" columnKey="metrics" sort={tickerSort} align="right" hintId="datamanager-sources-col-metrics" hint={{ does: "Metric series stored for this ticker in this workbook." }} filter={btn("metrics")} /></th>
+            <th className="text-right py-1 pl-2 font-medium"><SortHeader label="File size" columnKey="size" sort={tickerSort} align="right" hintId="datamanager-sources-col-size" hint={{ does: "Stored size of this ticker's data, shown as B / KB / MB.", read: "The column filter takes bytes." }} filter={btn("size")} /></th>
           </tr>
         </thead>
         <tbody>

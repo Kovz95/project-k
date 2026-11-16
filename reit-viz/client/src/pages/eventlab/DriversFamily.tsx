@@ -25,6 +25,8 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { fundamentalTickers } from "@/lib/fundamentalPeriods";
 import { openTearSheet } from "@/lib/dataExplorerHandoff";
 import { conceptSignalMetric } from "@/lib/fundamentalSignals";
+import { driversHead, driversObsHeads, type DriversColCtx } from "@/lib/driversColumns";
+import { Hinted } from "@/components/Hinted";
 import {
   computeDrivers, tickerRowsFor, loadDriverInputs, driverMeasureUnit,
   DRIVER_MEASURES, DRIVER_MEASURE_LABELS, DRIVER_HORIZONS, DRIVER_HORIZON_LABELS, DEFAULT_DRIVER_CFG, THIN_N,
@@ -132,25 +134,30 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   const stale = !!inputs && loadedFor !== runKey;
 
   // ── table ──
+  // Headers / filter labels / hover text: lib/driversColumns (plan §D11). Keys never change
+  // (the t-stat column sorts on `abst` but filters on the signed `t`).
+  const yLabel = `${DRIVER_HORIZON_LABELS[horizon]}${excess ? ` excess vs ${inputs?.benchmark ?? benchmark}` : ""}`;
+  const colCtx = useMemo<DriversColCtx>(() => ({ y: yLabel, pooled: view === "group" }), [yLabel, view]);
+  const dh = useCallback((k: string) => driversHead(k, colCtx), [colCtx]);
   const cols = useMemo<FilterColumn<DriverRow>[]>(() => [
-    { key: "label", type: "text", label: "KPI", get: (r) => r.label },
-    { key: "group", type: "cat", label: "Group", get: (r) => r.group },
-    { key: "measure", type: "cat", label: "Measure", get: (r) => DRIVER_MEASURE_LABELS[r.measure] },
-    { key: "names", type: "num", label: "Names", get: (r) => r.names },
-    { key: "n", type: "num", label: "n", get: (r) => r.n },
-    { key: "sign", type: "cat", label: "Sign", get: (r) => (r.slope == null ? "—" : r.slope > 0 ? "▲ up" : "▼ down") },
-    { key: "slope", type: "num", label: "Slope %/σ", get: (r) => r.slope },
-    { key: "r", type: "num", label: "r", get: (r) => r.r },
-    { key: "r2", type: "num", label: "R²", get: (r) => r.r2 },
-    { key: "t", type: "num", label: "t", get: (r) => r.t },
-    { key: "abst", type: "num", label: "|t|", get: (r) => (r.t == null ? null : Math.abs(r.t)) },
-    { key: "rho", type: "num", label: "ρ", get: (r) => r.rho },
-    { key: "hit", type: "num", label: "Hit %", get: (r) => (r.hit == null ? null : r.hit * 100) },
-    { key: "partialR", type: "num", label: "Partial r", get: (r) => r.partialR },
-    { key: "latestX", type: "num", label: "Latest", get: (r) => r.latest?.x ?? null },
-    { key: "latestZ", type: "num", label: "Latest z", get: (r) => r.latest?.z ?? null },
-    { key: "implied", type: "num", label: "Implied %", get: (r) => r.latest?.implied ?? null },
-  ], []);
+    { key: "label", type: "text", label: dh("label").filterLabel, get: (r) => r.label },
+    { key: "group", type: "cat", label: dh("group").filterLabel, get: (r) => r.group },
+    { key: "measure", type: "cat", label: dh("measure").filterLabel, get: (r) => DRIVER_MEASURE_LABELS[r.measure] },
+    { key: "names", type: "num", label: dh("names").filterLabel, get: (r) => r.names },
+    { key: "n", type: "num", label: dh("n").filterLabel, get: (r) => r.n },
+    { key: "sign", type: "cat", label: dh("sign").filterLabel, get: (r) => (r.slope == null ? "—" : r.slope > 0 ? "▲ up" : "▼ down") },
+    { key: "slope", type: "num", label: dh("slope").filterLabel, get: (r) => r.slope },
+    { key: "r", type: "num", label: dh("r").filterLabel, get: (r) => r.r },
+    { key: "r2", type: "num", label: dh("r2").filterLabel, get: (r) => r.r2 },
+    { key: "t", type: "num", label: dh("t").filterLabel, get: (r) => r.t },
+    { key: "abst", type: "num", label: dh("abst").filterLabel, get: (r) => (r.t == null ? null : Math.abs(r.t)) },
+    { key: "rho", type: "num", label: dh("rho").filterLabel, get: (r) => r.rho },
+    { key: "hit", type: "num", label: dh("hit").filterLabel, get: (r) => (r.hit == null ? null : r.hit * 100) },
+    { key: "partialR", type: "num", label: dh("partialR").filterLabel, get: (r) => r.partialR },
+    { key: "latestX", type: "num", label: dh("latestX").filterLabel, get: (r) => r.latest?.x ?? null },
+    { key: "latestZ", type: "num", label: dh("latestZ").filterLabel, get: (r) => r.latest?.z ?? null },
+    { key: "implied", type: "num", label: dh("implied").filterLabel, get: (r) => r.latest?.implied ?? null },
+  ], [dh]);
   const cf = useColumnFilters(cols, { persistKey: "drivers-rows" });
   const sort = useTableSort<DriverRow>("abst", "desc", "desc", "drivers-rows");
   const rows = result?.rows ?? [];
@@ -166,7 +173,6 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
     sendRerateToCharts(t, metric, 1260, "Event Lab · Drivers");
   }, []);
 
-  const yLabel = `${DRIVER_HORIZON_LABELS[horizon]}${excess ? ` excess vs ${inputs?.benchmark ?? benchmark}` : ""}`;
   const noBench = excess && inputs && !inputs.benchmark;
 
   return (
@@ -242,9 +248,12 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
               <table className="w-full text-xs border-collapse" data-testid="drivers-table">
                 <thead><tr className="text-left text-muted-foreground border-b border-border bg-card/60 sticky top-0">
                   {view === "group" && <th className="w-5" />}
-                  {[["label", "KPI"], ["group", "Group"], ["measure", "Measure"], ...(view === "group" ? [["names", "Names"]] : []), ["n", "n"], ["sign", "Sign"], ["slope", "Slope %/σ"], ["r", "r"], ["r2", "R²"], ["t", "t"], ["rho", "ρ"], ["hit", "Hit"], ...(view === "ticker" && control ? [["partialR", "Partial r"]] : []), ["latestX", "Latest"], ["latestZ", "z"], ["implied", "Implied"]].map(([k, l]) => (
-                    <th key={k} className="py-1 px-2 font-medium whitespace-nowrap"><SortHeader label={l} columnKey={k === "t" ? "abst" : k} sort={sort} filter={<ColumnFilterButton cf={cf} columnKey={k} rows={rows} />} /></th>
-                  ))}
+                  {["label", "group", "measure", ...(view === "group" ? ["names"] : []), "n", "sign", "slope", "r", "r2", "t", "rho", "hit", ...(view === "ticker" && control ? ["partialR"] : []), "latestX", "latestZ", "implied"].map((k) => {
+                    const h = dh(k);
+                    return (
+                      <th key={k} className="py-1 px-2 font-medium align-bottom"><SortHeader label={<span className="inline-block whitespace-normal leading-tight max-w-[7rem]">{h.label}</span>} columnKey={k === "t" ? "abst" : k} sort={sort} hint={h.hint} hintId={h.hintId} filter={<ColumnFilterButton cf={cf} columnKey={k} rows={rows} />} /></th>
+                    );
+                  })}
                   <th className="py-1 px-2" />
                 </tr></thead>
                 <tbody>
@@ -273,7 +282,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
                         <td className={`py-1 px-2 ${signCls(r.rho)}`}>{signed(r.rho, 2)}</td>
                         <td className="py-1 px-2">{pct(r.hit, 0)}</td>
                         {view === "ticker" && control && <td className={`py-1 px-2 ${signCls(r.partialR)}`} title="r after the headline surprise is taken out of both (needs ≥ 8 prints with a surprise)">{signed(r.partialR, 2)}</td>}
-                        <td className="py-1 px-2 whitespace-nowrap" title={r.latest ? `${r.latest.ticker} ${r.latest.period || r.latest.reportDate}` : ""}>{r.latest ? `${signed(r.latest.x, 2, ` ${unit}`)}${r.latest.period ? ` · ${r.latest.period}` : ""}` : "—"}</td>
+                        <td className="py-1 px-2 whitespace-nowrap" title={r.latest ? `${r.latest.ticker} ${r.latest.period || r.latest.reportDate}` : ""}>{r.latest ? `${signed(r.latest.x, 2, r.ticker == null ? "" : ` ${unit}`)}${r.latest.period ? ` · ${r.latest.period}` : ""}` : "—"}</td>
                         <td className={`py-1 px-2 ${signCls(r.latest?.z)}`}>{signed(r.latest?.z, 1)}</td>
                         <td className={`py-1 px-2 ${signCls(r.latest?.implied)}`} title="the fitted reaction a + b·x for the latest print's reading">{signed(r.latest?.implied, 2, "%")}</td>
                         <td className="py-1 px-1 whitespace-nowrap">
@@ -346,6 +355,7 @@ function Detail({ row, yLabel }: { row: DriverRow; yLabel: string }) {
   const b = row.slope == null ? null : pooled ? row.slope : (() => { const m = xs.reduce((s, v) => s + v, 0) / xs.length; const sd = Math.sqrt(xs.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, xs.length - 1)); return sd > 0 ? row.slope! / sd : null; })();
   const line = b != null && row.intercept != null ? [{ x: x0, y: row.intercept + b * x0 }, { x: x1, y: row.intercept + b * x1 }] : null;
   const latest = row.latest;
+  const obsHeads = driversObsHeads(unit, yLabel, pooled);
   const residual = (o: { x: number; z: number; y: number }) => (b == null || row.intercept == null ? null : o.y - (row.intercept + b * (pooled ? o.z : o.x)));
   return (
     <div className="border border-border rounded p-2 space-y-2 min-w-0" data-testid="drivers-detail">
@@ -375,7 +385,7 @@ function Detail({ row, yLabel }: { row: DriverRow; yLabel: string }) {
       {pooled && <div className="flex flex-wrap gap-x-2 text-[10px]">{tickers.map((t) => <span key={t}><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: colorOf(t) }} />{t}</span>)}</div>}
       <div className="overflow-auto max-h-56 border border-border rounded">
         <table className="w-full text-[11px]" data-testid="drivers-prints">
-          <thead><tr className="text-left text-muted-foreground border-b border-border bg-card/60">{pooled && <th className="py-0.5 px-1">Ticker</th>}<th className="py-0.5 px-1">Print</th><th className="py-0.5 px-1">x ({unit})</th>{pooled && <th className="py-0.5 px-1">z</th>}<th className="py-0.5 px-1">y %</th><th className="py-0.5 px-1">Residual</th></tr></thead>
+          <thead><tr className="text-left text-muted-foreground border-b border-border bg-card/60">{([...(pooled ? ["ticker"] : []), "print", "x", ...(pooled ? ["z"] : []), "y", "resid"] as (keyof typeof obsHeads)[]).map((k) => <th key={k} className="py-0.5 px-1 font-medium align-bottom" data-col={k}><Hinted id={`col-drivers-obs-${k}`} hint={obsHeads[k].hint} span><span className="leading-tight">{obsHeads[k].label}</span></Hinted></th>)}</tr></thead>
           <tbody>
             {[...row.obs].reverse().map((o, i) => (
               <tr key={i} className={`border-b border-border/30 ${latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? "bg-primary/10" : ""}`}>
