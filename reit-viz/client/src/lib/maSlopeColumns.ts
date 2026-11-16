@@ -18,6 +18,10 @@ export interface MsCtx {
 }
 
 const trainNote = (c: MsCtx) => (c.holdout ? " Uses the train window only (holdout is on)." : "");
+/** Window every ranked-row stat (events, % up, avg, edge, t, score) shares. */
+const windowNote = (c: MsCtx) => (c.holdout
+  ? " Train window only (holdout is on), the same events as vs normal, t-stat and Edge × sample."
+  : " Whole history, the same events as vs normal, t-stat and Edge × sample.");
 
 const DEFS: ColumnDef<MsCtx>[] = [
   // ── Universe Scan + Deep-dive configs ─────────────────────────────────────
@@ -27,18 +31,18 @@ const DEFS: ColumnDef<MsCtx>[] = [
   { key: "perYear", header: "Flips / yr",
     help: { does: "Slope-flip events per year (up and down flips together)." } },
   { key: "n", header: "Events (trade side)",
-    help: { ...GH.sampleSize("slope flips on the ranked (trade) side, over the whole history"), read: "Small samples are noisy; configs under the min-event bar are greyed out and not ranked." } },
+    help: (c) => ({ does: `Number of trade-side slope flips with a ${c.h} outcome: the sample behind % up, Avg return, vs normal, t-stat and Edge × sample.${windowNote(c)}`, read: "This is the n the Edge × sample shrink and the min-event bar use. Small samples are noisy; configs under the min-event bar are greyed out and not ranked." }) },
   { key: "nUp", header: "Up flips", help: { does: "Number of upward slope flips (slope turned from falling to rising)." } },
   { key: "nDown", header: "Down flips", help: { does: "Number of downward slope flips (slope turned from rising to falling)." } },
   { key: "side", header: "Trade side",
     help: { does: "Which flips the config trades: LONG↑ = buy upward flips, SHORT↓ = sell downward flips.", read: "Picked as the side with the larger edge vs normal at the primary horizon." } },
   { key: "hit", unit: "%", header: (c) => G.pctUp(c.h),
     help: (c) => ({
-      does: `Share of trade-side flips followed by a positive ${c.h} return (whole history).`,
+      does: `Share of trade-side flips followed by a positive ${c.h} return.${windowNote(c)}`,
       read: "This is % UP regardless of side: on SHORT↓ rows a high value is BAD (the stock kept rising after the down flip); low is good.",
     }) },
   { key: "mean", unit: "%", header: (c) => `Avg return ${c.h} %`,
-    help: (c) => ({ does: `Average ${c.h} forward return after a trade-side flip (whole history).`, read: "Raw return, not signed to the trade: on SHORT↓ rows negative is good." }) },
+    help: (c) => ({ does: `Average ${c.h} forward return after a trade-side flip.${windowNote(c)}`, read: "Raw return, not signed to the trade: on SHORT↓ rows negative is good." }) },
   { key: "edge", unit: "pp", header: (c) => `${G.vsNormal(c.h)} (pp)`,
     help: (c) => ({
       does: `Average ${c.h} return after the flip minus the average ${c.h} return over all bars, signed to the trade side.${trainNote(c)}`,
@@ -46,13 +50,13 @@ const DEFS: ColumnDef<MsCtx>[] = [
     }) },
   { key: "t", header: G.tStat,
     help: (c) => ({
-      does: `t‑statistic of the average ${c.h} return after trade-side flips (tested against zero, not against normal).${trainNote(c)}`,
-      read: "Not signed to the trade: on SHORT↓ rows a strongly negative t is the good case. |t| ≥ 2 ≈ probably not luck.",
+      does: `t‑statistic of the vs-normal ${c.h} edge: edge ÷ (spread of the flip returns ÷ √events), signed to the trade side like the edge.${trainNote(c)}`,
+      read: "Positive = the flips beat normal in the trade's favour (a SHORT↓ whose flips were followed by below-normal returns is positive). t ≥ 2 ≈ probably not luck; overlapping windows inflate it.",
     }) },
   { key: "score", unit: "pp", header: "Edge × sample (pp)",
     help: (c) => ({ does: `The vs-normal edge shrunk for small samples: edge × √(min(events, 40) ÷ 40).${trainNote(c)}`, read: "Ranks the configs, so a 5-event fluke can't outrank a 40-event edge." }) },
   { key: "oos", unit: "pp", header: "Holdout edge (pp)",
-    help: (c) => ({ does: `The same vs-normal ${c.h} edge measured on the unseen holdout events only.`, read: "✓ = the edge kept its sign (persisted), ✗ = it flipped. Hover a cell for the holdout event count and t." }) },
+    help: (c) => ({ does: `The same vs-normal ${c.h} edge measured on the unseen holdout events only.`, read: "✓ = the edge kept its sign (persisted), ✗ = it flipped. Hover a cell for the holdout event count and t (signed to the trade side, like the edge)." }) },
 
   // ── Per-side horizon table (display only) ─────────────────────────────────
   { key: "hz.horizon", header: "Horizon", help: { does: "Bars ahead the forward return is measured from the flip bar." } },

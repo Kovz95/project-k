@@ -419,6 +419,24 @@ export function verdictFor(reactionRet: number, s: HorizonStats | undefined, min
   return cont ? "follow" : rev ? "fade" : "noise";
 }
 
+/** One Earnings Screen row's stats at `horizon`. When peers top up the matched
+ *  set (`peerMatched` non-empty), the all-prints baseline is pooled the same way
+ *  (the name's prints + the same peers' prints), as the Playbook does, so the
+ *  "vs all prints" edge compares like with like. `dirRet` = the reaction (or,
+ *  for an upcoming row, the run-up so far); null = no direction → "noise". */
+export function screenRowStats(
+  ownMatched: PrintEvent[], peerMatched: PrintEvent[], ownAll: PrintEvent[], peerAll: PrintEvent[],
+  horizon: number, dirRet: number | null, minN = 10,
+): { s: HorizonStats | undefined; base: HorizonStats | undefined; edge: number | null; pooled: boolean; verdict: Verdict } {
+  const pooled = peerMatched.length > 0;
+  const sum = summarizePrints(pooled ? [...ownMatched, ...peerMatched] : ownMatched, pooled ? [...ownAll, ...peerAll] : ownAll, [horizon]);
+  const s = sum.stats[0];
+  const base = sum.baselinePrints[0];
+  const edge = s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null;
+  const verdict = dirRet == null || !Number.isFinite(dirRet) ? "noise" : verdictFor(dirRet, s, minN);
+  return { s, base, edge, pooled, verdict };
+}
+
 export const VERDICT_LABEL: Record<Verdict, string> = { follow: "Follow", fade: "Fade", noise: "Noise" };
 
 /** Default band around a reaction: ±`band` pp, never crossing zero when the

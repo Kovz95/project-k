@@ -14,7 +14,7 @@ import { useBaskets } from "@/lib/useBaskets";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import {
-  DECILE_HORIZONS, HARSI_DECILE_DEFAULTS, MIN_BLOCKS, trainTestCheck,
+  DECILE_HORIZONS, HARSI_DECILE_DEFAULTS, MIN_BLOCKS, trainTestCheck, todayCells,
   type CellStat, type DecileMode, type DecileResult, type DecileSplit, type DecileTickerInput,
 } from "@/lib/harsiDeciles";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -51,11 +51,11 @@ const HD_DEFS: ColumnDef<HdCtx>[] = [
   { key: "today.dRsi", header: "Daily RSI", help: { does: "Today's daily HARSI RSI." } },
   { key: "today.cell", header: "Today's cell (weekly × daily)", help: { does: "The weekly bucket × daily bucket the name sits in today, under the decile meaning picked above the table." } },
   { key: "today.n", header: "Cell sample",
-    help: (c) => ({ ...GH.sampleSize(`past ${sampleWord(c)} in today's cell, across all names and the whole date range`), note: "Uses all dates (it ignores the All / Train / Test switch)." }) },
+    help: (c) => ({ ...GH.sampleSize(`past ${sampleWord(c)} in today's cell, across all names, in the date range the All / Train / Test switch picks`), note: "All = whole range; Train = before the test start; Test = from the test start." }) },
   { key: "today.avg", unit: "%", header: (c) => `Cell avg fwd ${c.h} %`,
     help: (c) => ({ does: `Average ${c.h} forward return over the past days in today's cell.`, read: "Blank when the cell has fewer past days than the min sample." }) },
   { key: "today.excess", unit: "pp", header: (c) => `${G.vsNormal(c.h)} (pp)`,
-    help: (c) => ({ does: `Cell avg fwd ${c.h} minus the average ${c.h} forward return over all days in the run${c.entries ? " (all days, not just entries)" : ""}.`, read: "Positive = better than normal. The table is sorted on this, best first." }) },
+    help: (c) => ({ does: `Cell avg fwd ${c.h} minus the average ${c.h} forward return over all days in the same All / Train / Test range${c.entries ? " (all days, not just entries)" : ""}.`, read: "Positive = better than normal. The table is sorted on this, best first." }) },
   { key: "today.pctUp", unit: "%", header: (c) => G.pctUp(c.h),
     help: (c) => ({ does: `Share of the past days in today's cell followed by a positive ${c.h} return.` }) },
   { key: "tt.cell", header: "Train's best / worst cells", help: { does: "The 5 best (▲) and 5 worst (▼) cells by noise-adjusted vs-normal return in the TRAIN period." } },
@@ -320,18 +320,8 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
     return { rows, tickers, origins, total: rows.length };
   }, [sel, result, hi, events]);
 
-  const today = useMemo(() => {
-    if (!result || hi < 0) return [];
-    const g = gridsOf(result)[todayMode].all;
-    const base = g.baseline[hi];
-    return result.current
-      .map((c) => {
-        const pos = c[todayMode];
-        const cell = pos ? g.cells[hi][pos.w][pos.d] : null;
-        return { ...c, pos, cell, excess: cell && cell.n >= minN ? cell.mean - base.mean : NaN };
-      })
-      .sort((a, b) => (Number.isFinite(b.excess) ? b.excess : -Infinity) - (Number.isFinite(a.excess) ? a.excess : -Infinity));
-  }, [result, todayMode, hi, minN, events]);
+  // Follows the All / Train / Test switch (cell history and baseline from the same split).
+  const today = useMemo(() => (!result || hi < 0 ? [] : todayCells(result, todayMode, split, hi, minN, events)), [result, todayMode, split, hi, minN, events]);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3" data-testid="hd-root">
@@ -543,7 +533,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
           <div className="border border-border rounded p-2" data-testid="hd-today">
             <div className="flex items-center gap-2 text-[11px] font-mono mb-1">
               <span className="font-bold">Today</span>
-              <span className="text-muted-foreground">every name's current cell ({horizon} history of that cell{events === "entries" ? " — entry days only" : ""}), best first</span>
+              <span className="text-muted-foreground">every name's current cell ({horizon} history of that cell{events === "entries" ? " — entry days only" : ""} · {SPLIT_LABEL[split]}{split !== "all" ? ` ${split === "train" ? "before" : "from"} ${result.testStart}` : ""}), best first</span>
               <span className="ml-auto inline-flex rounded border border-border overflow-hidden text-[10px]">
                 {(["own", "fixed", "xs"] as DecileMode[]).map((m) => (
                   <button key={m} type="button" onClick={() => setTodayMode(m)} data-testid={`hd-today-mode-${m}`}

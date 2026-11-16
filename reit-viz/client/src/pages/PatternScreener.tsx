@@ -162,9 +162,9 @@ const PS_DEFS: ColumnDef[] = [
   { key: "confidence", header: "Confidence %", unit: "%",
     help: { does: "Patterns: the detector's confidence that the shape is a clean example. Channels: fit × share of closes inside the bands (R² × containment).", read: "Min confidence filters on this; the table sorts on it by default." } },
   { key: "r2", header: "Fit (R²)",
-    help: { does: "Channels: R² of the regression line through the closes (0–1; 1 = a perfect straight line).", note: "Patterns do not report a separate fit, so on pattern rows this repeats the confidence (as 0–1)." } },
+    help: { does: "Channels: R² of the regression line through the closes (0–1; 1 = a perfect straight line).", note: "Patterns do not report a separate fit, so pattern rows show —." } },
   { key: "touches", header: "Touches",
-    help: { does: "Patterns: pivot points the detector marked on the pattern (or its line count when it marks none).", note: "Not reported for channels (—)." } },
+    help: { does: "Patterns: pivot points the detector marked on the pattern (or its line count when it marks none). Channels: bars whose high or low came within a quarter of the band width of the upper or lower band." } },
   { key: "ageBars", header: "Bars since end", unit: "bars",
     help: { does: "Bars between the pattern's last bar and the latest bar.", read: "0 = it ends on the latest bar (still live). Max age filters on this." } },
   { key: "endTime", header: "Pattern end", help: { does: "Date of the pattern's or channel's last bar." } },
@@ -473,6 +473,9 @@ export default function PatternScreener() {
         case "endTime": va = a.endTime; vb = b.endTime; break;
         default: va = 0; vb = 0;
       }
+      // Missing values (e.g. pattern rows' R²) sort last in either direction.
+      const na = va == null, nb = vb == null;
+      if (na || nb) return na && nb ? 0 : na ? 1 : -1;
       return typeof va === "string" && typeof vb === "string"
         ? multiplier * va.localeCompare(vb)
         : multiplier * (va - vb);
@@ -1047,7 +1050,7 @@ export default function PatternScreener() {
                       <td className="px-2 py-1.5 text-right tabular-nums">
                         {(hit.confidence * 100).toFixed(0)}%
                       </td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{hit.r2.toFixed(2)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{hit.r2 != null ? hit.r2.toFixed(2) : "—"}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums">{hit.touches || "—"}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums">{hit.ageBars}</td>
                       <td className="px-2 py-1.5 tabular-nums text-muted-foreground">

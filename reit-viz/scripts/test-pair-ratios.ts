@@ -46,11 +46,21 @@ function reference(tickers: string[], data: Map<string, [number, number][]>, dat
       const std = Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length);
       const last = values[values.length - 1];
       const zScore = logStd === 0 ? 0 : (Math.log(last) - logMean) / logStd;
-      const n = values.length;
+      // 30/90-bar changes use the pair's whole history, not the lookback, and are
+      // blank (NaN; JSON null) without enough of it (§4b #13; was 0 and lookback-capped).
+      const hist: number[] = [];
+      for (const idx of sharedIndices) {
+        if (idx >= datesLen) continue;
+        const a = mapA.get(idx)!, b = mapB.get(idx)!;
+        if (!(a > 0) || !(b > 0)) continue;
+        const ratio = a / b;
+        if (isFinite(ratio)) hist.push(ratio);
+      }
+      const n = hist.length;
       results.push({
         tickerA, tickerB, currentRatio: last, zScore, mean, std,
-        pctChange30d: n > 30 ? (values[n - 1] / values[n - 31] - 1) * 100 : 0,
-        pctChange90d: n > 90 ? (values[n - 1] / values[n - 91] - 1) * 100 : 0,
+        pctChange30d: n > 30 ? (last / hist[n - 31] - 1) * 100 : NaN,
+        pctChange90d: n > 90 ? (last / hist[n - 91] - 1) * 100 : NaN,
       });
     }
   }
@@ -77,7 +87,7 @@ names.forEach((t, i) => {
 data.set("EMPTY", []);
 const all = [...names, "EMPTY"];
 
-for (const [metric, lookback, must] of [["close", "252", undefined], ["close", "all", undefined], ["close", "63", undefined], ["close", "252", ["N1", "N2"]]] as const) {
+for (const [metric, lookback, must] of [["close", "252", undefined], ["close", "all", undefined], ["close", "63", undefined], ["close", "60", undefined], ["close", "252", ["N1", "N2"]]] as const) {
   const ref = reference(all, data, T, metric, lookback, must ? new Set(must) : undefined);
   const legs = all.filter((t) => (data.get(t) ?? []).length);
   const series = legs.map((t) => legToDense(data.get(t)!, T));

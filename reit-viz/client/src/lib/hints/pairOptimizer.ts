@@ -76,7 +76,7 @@ export const PAIROPT_HINTS: HintCatalog = {
   "pairopt-cancel": { does: "Stop the scan after the pairs already dispatched finish; completed rows stay." },
   "pair-opt-run": {
     does: "Fetch the metric and price series for every pair, build the spread, and for each z window (" + WINDOWS + " bars) detect threshold crossings and measure their hedge returns; the best window becomes the row.",
-    read: "Half-life, Hurst and ADF are computed once per pair on the whole spread. Weekly / monthly runs downsample the spread first (≥ 30 weekly or 24 monthly bars needed); a pair needs ≥ 100 overlapping dates.",
+    read: "Half-life, Hurst and ADF are computed once per pair on the whole spread. Weekly / monthly runs, and the 'on daily' runs, fit them on the downsampled spread (≥ 30 weekly or 24 monthly bars needed); a pair needs ≥ 100 overlapping dates.",
     note: "Sweeps run in Web Workers. Windows longer than 80 % of the series are skipped.",
   },
 
@@ -95,11 +95,11 @@ export const PAIROPT_HINTS: HintCatalog = {
   // "bars" = weeks / months on weekly / monthly runs).
   "pairopt-col-pair": { does: "The two legs, A / B. Click a row to open the full buy and sell forward-return tables." },
   "pairopt-col-half-life": {
-    does: "Time for a deviation of the spread from its mean to decay by half, from an AR(1) fit of Δspread on spread, in bars of the spread series: trading days on Daily and the 'on daily' runs, weeks / months on Weekly / Monthly. ∞ = no mean reversion detected.",
-    read: "Green under 30, yellow under 126; shorter is a faster-reverting pair.",
+    does: "Time for a deviation of the spread from its mean to decay by half, from an AR(1) fit of Δspread on spread: trading days on Daily, weeks / months on Weekly / Monthly. The 'on daily' runs fit it on the native weekly / monthly bars and convert to trading days. ∞ = no mean reversion detected.",
+    read: "Green under 30 trading days (6 weeks, about 1.4 months), yellow under 126 days (25 weeks, 6 months); shorter is a faster-reverting pair.",
   },
   "pairopt-col-hurst": {
-    does: "Hurst exponent of the spread changes (rescaled-range estimate, 0–1).",
+    does: "Hurst exponent of the spread changes (rescaled-range estimate, 0–1). The 'on daily' runs measure it, and the ADF test, on the native weekly / monthly bars.",
     read: "Below 0.5 = mean-reverting (green), above = trending. Under 0.45 adds 15 % to the score.",
   },
   "pairopt-col-adf": {
@@ -119,8 +119,8 @@ export const PAIROPT_HINTS: HintCatalog = {
   "pairopt-dcol-horizon": { does: "Bars after the signal at the run frequency: 1W = 5, 2W = 10, 1M = 21, 2M = 42, 3M = 63, 6M = 126 daily bars." },
   "pairopt-dcol-hit": { does: "Share of this side's signals whose hedge return at the end of the horizon reached the target (favourable direction for the side).", read: "Endpoint only: the path in between is not checked." },
   "pairopt-dcol-win": { does: "Share of this side's signals with any favourable hedge return at the end of the horizon." },
-  "pairopt-dcol-avg": { does: "Mean hedge return at the end of the horizon. Green = favourable for this side (up for buys, down for sells)." },
-  "pairopt-dcol-median": { does: "Median hedge return at the end of the horizon." },
+  "pairopt-dcol-avg": { does: "Mean hedge return at the end of the horizon, signed to this side's trade (a sell's return is flipped, so a falling spread is positive).", read: "Green = profit for this side, red = loss." },
+  "pairopt-dcol-median": { does: "Median hedge return at the end of the horizon, signed to this side's trade.", read: "Green = profit for this side, red = loss." },
   "pairopt-dcol-peak": { does: "Mean of each signal's best interim hedge return within the horizon." },
   "pairopt-dcol-trough": { does: "Mean of each signal's worst interim hedge return within the horizon." },
   "pairopt-dcol-pf": { does: "Sum of winning ÷ losing hedge returns at the end of the horizon for this side.", read: "∞ = no losers." },
@@ -145,7 +145,7 @@ export const PAIROPT_EXPLAINERS: ExplainerCatalog = {
   "pairopt-score": {
     title: "Reading the pair table",
     rows: [
-      { label: "Half-life (days / bars)", does: "AR(1) fit of Δspread on lagged spread; −ln 2 / ln(1 + β) bars of the spread series (days on Daily and 'on daily' runs, weeks / months on Weekly / Monthly). ∞ when β ≥ 0.", reads: "Fast reversion < 30 bars." },
+      { label: "Half-life (days / bars)", does: "AR(1) fit of Δspread on lagged spread; −ln 2 / ln(1 + β) bars of the spread series: days on Daily, weeks / months on Weekly / Monthly; 'on daily' runs fit on the weekly / monthly bars and convert to trading days. ∞ when β ≥ 0.", reads: "Fast reversion < 30 trading days (6 weeks); the colours scale to the run's bar." },
       { label: "Hurst (< 0.5 = reverting)", does: "Rescaled-range slope over block sizes 8–128 on spread changes.", reads: "< 0.5 mean-reverting, > 0.5 trending." },
       { label: "Stationarity p (ADF)", does: "Dickey–Fuller t-stat on the spread, mapped to 0.01 / 0.05 / 0.1 / 0.2 / 0.5.", reads: "≤ 0.05 = stationary enough to trade." },
       { label: "Hit target at end / In band", does: "Signal-weighted average of buy and sell hit rates at the horizon's END on the hedge series.", reads: "Compare against ~50 % for a coin flip." },

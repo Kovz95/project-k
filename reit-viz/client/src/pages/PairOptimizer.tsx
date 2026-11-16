@@ -43,7 +43,7 @@ import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basket
 import { getCapWeightedBasketSeries, getCapWeightedPriceSeries } from "@/lib/basketAggregation";
 // Compute kernel now lives in lib/pairSweep.ts, shared with
 // workers/pairSweep.worker.ts.
-import { runPairSweep, type PairResult, type PairSweepPayload } from "@/lib/pairSweep";
+import { runPairSweep, halfLifeTier, type PairResult, type PairSweepPayload } from "@/lib/pairSweep";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -173,7 +173,8 @@ export default function PairOptimizer() {
 
   // Frequency the shown results were computed at (the selector can change after a
   // run). Half-life and z windows count bars of the spread series: trading days on
-  // Daily and the "on daily" modes (lib/pairSweep forward-fills back to daily),
+  // Daily and the "on daily" modes (z on the series forward-filled back to daily;
+  // half-life fitted on the native weekly / monthly bars, converted to days),
   // weeks / months on Weekly / Monthly — docs/plain-english-headers-plan.md §B9.
   const [resultsFreq, setResultsFreq] = useState<string>(frequency);
   const barUnit: "days" | "bars" = resultsFreq === "weekly" || resultsFreq === "monthly" ? "bars" : "days";
@@ -973,7 +974,7 @@ export default function PairOptimizer() {
                             </button></Hinted>
                           </span>
                         </td>
-                        <td className={`text-center px-2 py-1 ${row.halfLife < 30 ? "text-emerald-400 font-bold" : row.halfLife < 63 ? "text-green-400" : row.halfLife < 126 ? "text-yellow-300" : "text-muted-foreground"}`}>
+                        <td className={`text-center px-2 py-1 ${["text-emerald-400 font-bold", "text-green-400", "text-yellow-300", "text-muted-foreground"][halfLifeTier(row.halfLife, resultsFreq)]}`}>
                           {row.halfLife === Infinity ? "∞" : `${row.halfLife}${barUnit === "days" ? "d" : ""}`}
                         </td>
                         <td className={`text-center px-2 py-1 ${row.hurstExponent < 0.4 ? "text-emerald-400 font-bold" : row.hurstExponent < 0.5 ? "text-green-400" : "text-orange-400"}`}>
@@ -1048,8 +1049,9 @@ export default function PairOptimizer() {
                         <td className="px-1 py-0.5 text-foreground font-bold">{h.label}</td>
                         <td className={`text-center px-1 py-0.5 ${hitRateClass(summary.hitRate[h.label])}`}>{formatPct(summary.hitRate[h.label])}</td>
                         <td className={`text-center px-1 py-0.5 ${hitRateClass(summary.winRate[h.label])}`}>{formatPct(summary.winRate[h.label])}</td>
-                        <td className={`text-center px-1 py-0.5 ${side === "buy" ? summary.avgReturn[h.label] >= 0 ? "text-green-400" : "text-red-400" : summary.avgReturn[h.label] <= 0 ? "text-green-400" : "text-red-400"}`}>{formatPct(summary.avgReturn[h.label])}</td>
-                        <td className={`text-center px-1 py-0.5 ${side === "buy" ? summary.medianReturn[h.label] >= 0 ? "text-green-400" : "text-red-400" : summary.medianReturn[h.label] <= 0 ? "text-green-400" : "text-red-400"}`}>{formatPct(summary.medianReturn[h.label])}</td>
+                        {/* Returns are already signed to the trade (computeSignalStats flips the sell side), so positive = profit on both sides. */}
+                        <td className={`text-center px-1 py-0.5 ${summary.avgReturn[h.label] >= 0 ? "text-green-400" : "text-red-400"}`}>{formatPct(summary.avgReturn[h.label])}</td>
+                        <td className={`text-center px-1 py-0.5 ${summary.medianReturn[h.label] >= 0 ? "text-green-400" : "text-red-400"}`}>{formatPct(summary.medianReturn[h.label])}</td>
                         <td className="text-center px-1 py-0.5 text-green-400">{formatPct(summary.avgPeak[h.label])}</td>
                         <td className="text-center px-1 py-0.5 text-red-400">{formatPct(summary.avgTrough[h.label])}</td>
                         <td className={`text-center px-1 py-0.5 ${pfTextColor(summary.profitFactor[h.label])}`}>

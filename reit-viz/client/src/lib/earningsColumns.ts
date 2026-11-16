@@ -50,10 +50,10 @@ const DEFS: ColumnDef<EarnColCtx>[] = [
   { key: "pUp", unit: "%", header: (c) => G.pctUp(`${c.h}d`),
     help: (c) => ({ ...GH.pctUp(`${c.h} trading days after the reaction close`), does: `Share of the similar prints whose return ${c.h} trading days after the reaction close was positive.` }) },
   { key: "edge", unit: "pp", header: (c) => `${G.vsBaseline("all prints", `${c.h}d`)} (pp)`,
-    help: (c) => ({ does: `Similar-prints median − the median after EVERY print of the name, at ${c.h}d, in percentage points.`, read: "Positive = prints like this one did better than a typical print." }) },
+    help: (c) => ({ does: `Similar-prints median − the median after EVERY print, at ${c.h}d, in percentage points. The baseline uses the same sample as the similar prints: the name's own prints, plus the same peers' prints when the row is pooled.`, read: "Positive = prints like this one did better than a typical print." }) },
   { key: "verdict", header: "Follow / fade",
     help: (c) => ({ does: `Follow = the similar prints kept going the reaction's way at ${c.h}d (median ≥ 1% that way and ≥ 60% of them that way); Fade = they reversed by the same test; Noise = neither, or too few prints.`,
-      read: c.upcoming ? "Upcoming rows read the direction from the run-up so far." : undefined }) },
+      read: c.upcoming ? "Upcoming rows read the direction from the run-up so far; with no run-up (too little price history) the row is Noise." : undefined }) },
 ];
 
 /** Matched-prints forward column `f${h}`. */

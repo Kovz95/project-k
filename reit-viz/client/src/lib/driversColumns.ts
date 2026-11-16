@@ -45,12 +45,14 @@ const DEFS: ColumnDef<DriversColCtx>[] = [
   { key: "partialR", header: "Corr ex-headline surprise",
     help: { does: "Correlation of the KPI with the reaction after the headline surprise (FFO/share vs Street, else EPS) is regressed out of both.",
       read: "Answers: does this KPI move the stock beyond the headline beat or miss? Needs ≥ 8 prints with a surprise." } },
-  { key: "latestX", header: (c) => (c.pooled ? "Latest reading (z)" : "Latest reading"),
+  { key: "latestX", header: "Latest reading",
     help: (c) => (c.pooled
-      ? { does: "The latest print's KPI reading, as a within-name z-score (pooled rows only keep the z), and its fiscal period." }
+      ? { does: "The most recent print across the pooled names: its raw KPI reading in the measure's units, and its fiscal period (hover the cell for the ticker).", read: "The pooled fit itself uses the within-name z (next column), not this raw value." }
       : { does: "The latest print's KPI reading in the measure's units, and its fiscal period." }) },
   { key: "latestZ", header: "Latest vs history (z)",
-    help: { does: "How unusual the latest reading is: standard deviations from the mean of the readings in the fit.", read: "|z| ≥ 2 = an unusually high or low reading." } },
+    help: (c) => (c.pooled
+      ? { does: "How unusual the latest reading is for its own company: standard deviations from that company's mean reading (the within-name z the pooled fit uses).", read: "|z| ≥ 2 = an unusually high or low reading." }
+      : { does: "How unusual the latest reading is: standard deviations from the mean of the readings in the fit.", read: "|z| ≥ 2 = an unusually high or low reading." }) },
   { key: "implied", unit: "%", header: "Implied reaction %",
     help: (c) => ({ does: `The fitted ${c.y} return for the latest print's reading alone (a + b·reading from the regression).`, read: "What this KPI by itself said the stock should have done." }) },
 ];
@@ -69,10 +71,8 @@ export function driversObsHeads(unit: string, y: string, pooled: boolean): Recor
   return {
     ticker: { label: "Ticker", hint: { does: "The company of this print (pooled rows)." } },
     print: { label: "Print", hint: { does: "Fiscal period of the print and its report date." } },
-    x: pooled
-      ? { label: "KPI reading (z)", hint: { does: "The KPI reading at this print as a within-name z-score: pooled rows only keep the z, so this matches the Reading z column." } }
-      : { label: `KPI reading (${unit})`, hint: { does: `The KPI reading at this print, in ${unit}.` } },
-    z: { label: "Reading z", hint: { does: "The reading in standard deviations from its company's own mean (within-name z)." } },
+    x: { label: `KPI reading (${unit})`, hint: { does: `The raw KPI reading at this print, in ${unit}.`, ...(pooled ? { read: "The pooled fit uses the within-name z in the next column, not this raw value." } : {}) } },
+    z: { label: "Reading z", hint: { does: "The reading in standard deviations from its company's own mean (within-name z). The pooled regression uses this value." } },
     y: { label: "Reaction %", hint: { does: `The ${y} return of this print, in %.` } },
     resid: { label: "Unexplained %", hint: { does: "Reaction minus what the fitted line implied for this reading (the residual), in %.", read: "Large = the print moved for reasons other than this KPI." } },
   };

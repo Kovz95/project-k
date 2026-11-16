@@ -104,7 +104,7 @@ export const THIN_N = 10;
 
 // ── results ──────────────────────────────────────────────────────────────────
 
-export interface DriverObs { ticker: string; reportDate: string; period: string; x: number; y: number; /** x after the within-ticker z (pooled rows) */ z: number }
+export interface DriverObs { ticker: string; reportDate: string; period: string; /** the raw KPI reading, in the measure's units (pooled rows too) */ x: number; y: number; /** pooled rows: the within-ticker z (the regressor); ticker rows: z vs the row's own readings */ z: number }
 
 export interface DriverRow {
   /** per-ticker rows carry the ticker; pooled rows carry null and `names` */
@@ -123,7 +123,8 @@ export interface DriverRow {
   hit: number | null;
   /** r of the residuals after the headline surprise is taken out of both (null when < 8 prints carry a surprise, or control off) */
   partialR: number | null;
-  /** the latest print's reading: raw x, its z vs the row's history, and the fitted reaction */
+  /** the latest print's reading: raw x (measure units, pooled rows too), its z (ticker rows: vs the
+   *  row's history; pooled rows: the within-name z the fit uses), and the fitted reaction */
   latest: { ticker: string; reportDate: string; period: string; x: number; z: number; implied: number | null } | null;
   obs: DriverObs[];
 }
@@ -197,7 +198,8 @@ export function partialCorrelation(xs: number[], ys: number[], cs: number[], min
 
 const yOf = (p: DriverPrint, h: DriverHorizon, excess: boolean): number | null => (excess ? p.yExcess[h] : p.y[h]);
 
-interface Pair { ticker: string; reportDate: string; period: string; x: number; y: number; h: number | null }
+/** `x` is the regressor. Pooled rows put the within-ticker z there (`zWithin`) and keep the raw reading in `xRaw`. */
+interface Pair { ticker: string; reportDate: string; period: string; x: number; y: number; h: number | null; xRaw?: number }
 
 /** The (x, y, headline) triples of one ticker for a concept / measure / horizon, in print order. */
 function pairsOf(T: DriverTickerInputs, concept: string, measure: DriverMeasure, cfg: DriverCfg): Pair[] {
@@ -214,7 +216,7 @@ function pairsOf(T: DriverTickerInputs, concept: string, measure: DriverMeasure,
 
 function buildRow(ticker: string | null, concept: string, def: Pick<ConceptDef, "label" | "group">, measure: DriverMeasure, cfg: DriverCfg, pairs: Pair[], names: number, zMode: boolean, isControl = false): DriverRow | null {
   if (pairs.length < Math.max(3, cfg.minN)) return null;
-  // the regressor: raw x (ticker view) or, pooled, the within-ticker z `zWithin` already wrote into x
+  // the regressor: raw x (ticker view) or, pooled, the within-ticker z `zWithin` wrote into x (raw kept in xRaw)
   const xs = pairs.map((p) => p.x);
   const ys = pairs.map((p) => p.y);
   const fit = ols(xs, ys);
@@ -229,14 +231,16 @@ function buildRow(ticker: string | null, concept: string, def: Pick<ConceptDef, 
     const withH = pairs.filter((p) => p.h != null);
     partialR = partialCorrelation(withH.map((p) => p.x), withH.map((p) => p.y), withH.map((p) => p.h!), 8);
   }
-  const last = pairs[pairs.length - 1];
+  // ticker rows are in print order; pooled rows are concatenated name by name, so take the latest report date
+  let last = pairs[pairs.length - 1];
+  if (zMode) for (const p of pairs) if (p.reportDate > last.reportDate) last = p;
   const zLatest = sd > 0 ? (last.x - mx) / sd : 0;
-  const latest = { ticker: last.ticker, reportDate: last.reportDate, period: last.period, x: last.x, z: zMode ? last.x : zLatest, implied: fit.a + fit.b * last.x };
+  const latest = { ticker: last.ticker, reportDate: last.reportDate, period: last.period, x: last.xRaw ?? last.x, z: zMode ? last.x : zLatest, implied: fit.a + fit.b * last.x };
   return {
     ticker, concept, label: def.label, group: def.group, measure, horizon: cfg.horizon,
     n: fit.n, names, thin: fit.n < THIN_N,
     slope, intercept: fit.a, r: fit.r, r2: fit.r2, t: fit.t, rho, hit: hitRate(xs, ys), partialR, latest,
-    obs: pairs.map((p) => ({ ticker: p.ticker, reportDate: p.reportDate, period: p.period, x: p.x, y: p.y, z: zMode ? p.x : sd > 0 ? (p.x - mx) / sd : 0 })),
+    obs: pairs.map((p) => ({ ticker: p.ticker, reportDate: p.reportDate, period: p.period, x: p.xRaw ?? p.x, y: p.y, z: zMode ? p.x : sd > 0 ? (p.x - mx) / sd : 0 })),
   };
 }
 
@@ -246,7 +250,7 @@ function zWithin(pairs: Pair[]): Pair[] | null {
   const xs = pairs.map((p) => p.x);
   const m = mean(xs), sd = sampleSd(xs, m);
   if (!(sd > 0)) return null;
-  return pairs.map((p) => ({ ...p, x: (p.x - m) / sd }));
+  return pairs.map((p) => ({ ...p, x: (p.x - m) / sd, xRaw: p.x }));
 }
 
 const measuresFor = (cfg: DriverCfg): DriverMeasure[] => (cfg.measure === "best" ? DRIVER_MEASURES : [cfg.measure]);

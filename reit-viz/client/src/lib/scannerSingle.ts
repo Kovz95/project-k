@@ -133,7 +133,9 @@ export function computeBuckets(signal: SignalType, signalValues: (number | null)
       if (v != null && v >= low && v < high) idxs.push(i);
     }
     const midVal = low === -Infinity ? high - 5 : high === Infinity ? low + 5 : (low + high) / 2;
-    const isLong: boolean = signal === "rsi14" || signal === "pct" ? midVal > 50 : midVal > 0;
+    // Bucket sits above the signal's centre, so reverting means a FALL (below the
+    // centre: a rise). Was misnamed `isLong`.
+    const aboveCentreExpectFall: boolean = signal === "rsi14" || signal === "pct" ? midVal > 50 : midVal > 0;
     const row: BucketRow = { signal, label, low, high, n: idxs.length, avg_5d: null, hit_5d: null, avg_10d: null, hit_10d: null, avg_20d: null, hit_20d: null, avg_60d: null, hit_60d: null, quality: 0, priceLevelLow: null, priceLevelHigh: null };
     for (const days of HORIZON_DAYS) {
       const rets: number[] = [];
@@ -143,7 +145,12 @@ export function computeBuckets(signal: SignalType, signalValues: (number | null)
       }
       if (!rets.length) continue;
       const avg = rets.reduce((s, v) => s + v, 0) / rets.length;
-      const hitRate = rets.filter(v => (v < 0) === isLong).length / rets.length * 100;
+      // % reverted: a zero return is neutral on both sides (neither reverted nor
+      // kept going), so it leaves the denominator. It used to count as reverted
+      // for low buckets only. null when every return is zero.
+      const moved = rets.filter((v) => v !== 0);
+      const reverted = moved.filter((v) => (aboveCentreExpectFall ? v < 0 : v > 0)).length;
+      const hitRate = moved.length ? reverted / moved.length * 100 : null;
       (row as any)[`avg_${days}d`] = avg;
       (row as any)[`hit_${days}d`] = hitRate;
       if (days === 20) (row as any).up_20d = rets.filter((v) => v > 0).length / rets.length * 100;

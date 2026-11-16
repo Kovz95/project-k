@@ -56,7 +56,8 @@ export interface ScreenerHit {
   label: string;
   direction: 1 | -1 | 0;
   confidence: number;
-  r2: number;
+  /** Fit R² — channels only; null on pattern rows (the detector has no fit R²). */
+  r2: number | null;
   touches: number;
   startTime: string;
   endTime: string;
@@ -308,7 +309,7 @@ export function scanPatternItem(
           label: p.label || getPatternLabel(p.type),
           direction: p.direction,
           confidence: p.confidence,
-          r2: p.r2 ?? 0,
+          r2: typeof p.r2 === "number" && Number.isFinite(p.r2) ? p.r2 : null,
           touches: p.touches ?? 0,
           startTime: p.startTime,
           endTime: p.endTime,
@@ -341,8 +342,8 @@ export function scanPatternItem(
           label: ch.label,
           direction: dir,
           confidence: ch.score,
-          r2: ch.r2 ?? 0,
-          touches: 0,
+          r2: typeof ch.r2 === "number" && Number.isFinite(ch.r2) ? ch.r2 : null,
+          touches: typeof ch.touches === "number" && Number.isFinite(ch.touches) ? ch.touches : 0,
           startTime: String(bars[ch.startIdx]?.time ?? ""),
           endTime: String(bars[ch.endIdx]?.time ?? ""),
           ageBars: Math.max(0, lastIdx - ch.endIdx),

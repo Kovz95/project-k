@@ -1757,7 +1757,7 @@ export async function registerRoutes(server: Server, app: Express) {
    * Body: { tickers: string[], horizons?: number[], startDate?: string }
    *
    * Given a cohort of tickers (e.g. output of a composite-z screen), compute
-   * the forward return distribution at each horizon (default 60/126/252 trading
+   * the forward return distribution at each horizon (default 63/126/252 trading
    * days ≈ 3M/6M/12M) starting from `startDate` (default: most recent date with
    * data for all tickers).
    *
@@ -1771,7 +1771,7 @@ export async function registerRoutes(server: Server, app: Express) {
    */
   app.post("/api/cohort-backtest", (req, res) => {
     try {
-      const { tickers, horizons = [60, 126, 252], startDate } = req.body;
+      const { tickers, horizons = [63, 126, 252], startDate } = req.body;
       if (!Array.isArray(tickers) || tickers.length === 0) {
         return res.status(400).json({ error: "tickers array required" });
       }

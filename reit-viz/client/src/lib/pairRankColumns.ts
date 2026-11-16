@@ -85,6 +85,7 @@ export const PRK_RANK_CATALOG: ColumnDef<PrkRankCtx>[] = [
   { key: "agree", header: "% pairs agreeing w/ order", section: "tournament", help: {
     does: "Share of this name's decided pairs whose verdict agrees with the final order.",
     read: "Green ≥ 90%, amber ≥ 75%. Low = a contested rank: many of its own pairs say otherwise.",
+    note: "— = the name has no decided pairs, so there is nothing to agree with.",
   } },
   { key: "align", header: "Rungs agreeing", section: "rungs", help: {
     does: "Mean count of rungs (of R) that are decided and share the top rung's sign, over this name's top-decided pairs.",

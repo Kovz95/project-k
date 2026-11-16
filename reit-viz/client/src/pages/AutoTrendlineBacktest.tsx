@@ -39,7 +39,7 @@ import { S as SquareIcon } from "@/lib/square";
 import { P as PlayIcon } from "@/lib/play";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { HORIZONS, ALL_CROSS_KINDS, median, atlScanItem, atlColumns, atlHeader, atlHelp, pct100, type CrossKind, type TickerMeta, type BacktestRow } from "@/lib/autoTrendlineEngine";
+import { HORIZONS, ALL_CROSS_KINDS, median, atlScanItem, atlColumns, atlHeader, atlHelp, pct100, normalizeAtlRow, signalsUsed, type CrossKind, type TickerMeta, type BacktestRow } from "@/lib/autoTrendlineEngine";
 import { ColHead } from "@/components/ColHead";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
@@ -431,7 +431,8 @@ export default function AutoTrendlineBacktest() {
 
   // ── Filtered & sorted rows ──
   const baseRows = useMemo(() => {
-    let filtered = (rows as BacktestRow[]).filter((r: BacktestRow) => enabledKinds.has(r.kind));
+    // normalizeAtlRow: rows restored from before trade-signed returns get flipped on S rows.
+    let filtered = (rows as BacktestRow[]).filter((r: BacktestRow) => enabledKinds.has(r.kind)).map(normalizeAtlRow);
     if (liveOnly) {
       filtered = filtered.filter((r: BacktestRow) => r.barsSinceLast <= liveMaxBars);
     }
@@ -451,7 +452,7 @@ export default function AutoTrendlineBacktest() {
           bv = b.avgReturn[primaryHorizon] ?? -Infinity;
           break;
         case "count":
-          av = a.count; bv = b.count; break;
+          av = signalsUsed(a, primaryHorizon); bv = signalsUsed(b, primaryHorizon); break;
         case "n":
           av = a.n; bv = b.n; break;
         case "barsSinceLast":
@@ -804,7 +805,7 @@ export default function AutoTrendlineBacktest() {
           <div className="flex flex-col gap-0.5">
             <label
               className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
-              title="Primary horizon used to sort and color-code the right-sign % and avg return columns."
+              title="Primary horizon used to sort and color-code the right-sign % and avg return columns. Horizons are daily trading days after the cross (1M = 21) in every timeframe, including weekly and monthly detection."
             >
               Primary Horizon
             </label>
@@ -815,7 +816,7 @@ export default function AutoTrendlineBacktest() {
             >
               {HORIZONS.map((h) => (
                 <option key={h.label} value={h.label}>
-                  {h.label}
+                  {h.label} ({h.days}d)
                 </option>
               ))}
             </select>
@@ -1116,7 +1117,10 @@ export default function AutoTrendlineBacktest() {
                   >
                     {row.direction === "long" ? "L" : "S"}
                   </td>
-                  <td className="px-2 py-1 text-right">{row.count}</td>
+                  <td className="px-2 py-1 text-right" title={`${signalsUsed(row, primaryHorizon)} of ${row.count} crosses have a full ${primaryHorizon} window`}>
+                    {signalsUsed(row, primaryHorizon)}
+                    {signalsUsed(row, primaryHorizon) !== row.count && <span className="text-muted-foreground/60"> / {row.count}</span>}
+                  </td>
                   <td className="px-2 py-1 text-right">{row.barsSinceLast}</td>
                   <td className="px-2 py-1 text-right text-muted-foreground">
                     {row.lastSignalDate}
@@ -1131,7 +1135,7 @@ export default function AutoTrendlineBacktest() {
                     <td
                       key={h.label}
                       className="px-2 py-1 text-right"
-                      title={`right sign ${formatHitRate(row.hitRate[h.label])} · avg ${formatReturn(row.avgReturn[h.label])} · med ${formatReturn(row.medReturn[h.label])}`}
+                      title={`right sign ${formatHitRate(row.hitRate[h.label])} · avg ${formatReturn(row.avgReturn[h.label])} · med ${formatReturn(row.medReturn[h.label])} (trade-signed) · ${signalsUsed(row, h.label)} of ${row.count} signals, ${h.days} trading days on`}
                     >
                       <span className={hitRateClass(row.hitRate[h.label])}>
                         {formatHitRate(row.hitRate[h.label])}

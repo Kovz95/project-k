@@ -17,6 +17,9 @@ export interface FibConfig {
   holdBars: number;
   /** A level "bounced recently" if a reversing touch happened within this many bars of the end. */
   recentBounceBars: number;
+  /** Date (YYYY-MM-DD) the strength score's recency is measured from (the
+   *  screen's As of). Empty/unset = today. */
+  asOfDate?: string;
 }
 
 export const DEFAULT_FIB_CONFIG: FibConfig = {
@@ -103,6 +106,11 @@ export function computeFibAnalysis(
     bounceLookahead: cfg.bounceLookahead,
     bounceThresholdPct: cfg.bounceThresholdPct,
     holdBars: cfg.holdBars,
+    // A run of consecutive bars at the level is one touch; avg bounce counts
+    // touches that broke through (negative moves); recency from As of.
+    mergeTouchRuns: true,
+    includeNegativeBounces: true,
+    asOfDate: cfg.asOfDate || "",
   };
   const recentCutoff = n - cfg.recentBounceBars;
 

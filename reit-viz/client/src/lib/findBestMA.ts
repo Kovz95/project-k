@@ -10,12 +10,12 @@ import { getMetricSeries } from "@/lib/dataService";
 export type { MaType };
 export { MA_TYPES };
 
-// bT — rank-mode labels
+// bT — rank-mode labels (display only; match the FindBestMAPanel column headers)
 export const MODE_LABELS: Record<RankMode, string> = {
-  hug: "Hug",
-  sr: "S/R",
-  trend: "Trend",
-  composite: "Best Overall",
+  hug: "Tracks price",
+  sr: "Bounce rate",
+  trend: "Regime split",
+  composite: "Overall",
 };
 
 // kVe — rank-mode descriptions
@@ -23,7 +23,7 @@ export const MODE_DESCRIPTIONS: Record<RankMode, string> = {
   hug: "Hugs price tightly. Score = exp(-mean|price−MA|/price). Higher = MA tracks price more closely. Short periods usually win.",
   sr: "Acts as dynamic support/resistance. Score = bounce rate (price touched MA, then moved away without crossing). Medium periods usually win.",
   trend: "Splits forward returns into above-MA vs below-MA regimes. Score = standardized difference, mapped to 0..1 via logistic. Captures regime separation.",
-  composite: "Cube root of (hug × S/R × trend). Balances all three.",
+  composite: "Cube root of (tracks price × bounce rate × regime split). Balances all three.",
 };
 
 // gVe — default candidate periods

@@ -183,7 +183,9 @@ export function detectPatterns(
       label: p.label,
       direction: p.direction,
       confidence: p.confidence,
-      r2: p.confidence,
+      // detectChartPatterns reports only a blended confidence, not a fit R²,
+      // so leave r2 unset (the screener shows "—") rather than echo confidence.
+      r2: undefined,
       touches: p.markers?.length ?? p.lines.length,
       startIdx: p.startIdx,
       endIdx: p.endIdx,

@@ -18,6 +18,8 @@ import { COURSE_HEADER, COURSE_FILTER_LABEL, REST_HEADER, REST_FILTER_LABEL, cou
 export interface SwCtx {
   /** Table side; omit for mixed tables (Upcoming Windows, Forecast). */
   side?: "bull" | "bear";
+  /** Seasonal Rank's "within N days" setting (cfg.soonDays); drives the "next" column. Default 14. */
+  soonDays?: number;
 }
 
 const winHelp = (ctx: SwCtx): ColHelp => ({
@@ -63,7 +65,7 @@ export const SEASONAL_WINDOW_CATALOG: ColumnDef<SwCtx>[] = [
   { key: "spanT", header: "t‑stat (unshrunk)", help: { does: "t‑statistic of the score basis across prior years, before shrinkage (the score is this × √(n / (n + k))).", read: "|t| ≥ 2 is the usual bar." } },
   { key: "spanN", header: "Years tested", help: { does: "Prior years with a full span behind the score.", read: "Below the min-years setting there is no score." } },
   { key: "live", header: "Live windows (net)", help: { does: "Seasonal Patterns windows open on the as-of date: +1 per bullish, −1 per bearish, netted.", read: "Hover a cell for the strongest live window." } },
-  { key: "next", header: "Starting ≤14d (net)", help: { does: "Seasonal Patterns windows that start within the next 14 days: +1 per bullish, −1 per bearish, netted.", note: "Fixed at 14 days here (the Windows tab's 'within N days' setting does not apply)." } },
+  { key: "next", header: (ctx) => `Starting ≤${ctx.soonDays ?? 14}d (net)`, help: (ctx) => ({ does: `Seasonal Patterns windows that start within the next ${ctx.soonDays ?? 14} days: +1 per bullish, −1 per bearish, netted.`, note: "N is the Windows tab's 'within N days' setting (default 14)." }) },
 ];
 
 const IDX: Record<string, ColumnDef<SwCtx>> = Object.fromEntries(SEASONAL_WINDOW_CATALOG.map((d) => [d.key, d]));

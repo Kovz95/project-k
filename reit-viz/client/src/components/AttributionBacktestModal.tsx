@@ -173,9 +173,9 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
                     <th key={h} className="px-2 py-1 text-right align-bottom">
                       <ColHead label={`Fwd ${h}${unit}: median (vs all) · % up · t`} col={`fwd${h}`} align="right" hintId={`attr-bt-col-fwd${h}`}
                         hint={{
-                          does: `Forward ${h}${unit} return (log % of close) after dates in this state: the median, then in brackets the median minus the all-samples median, then the share above 0, then a plain t‑stat.`,
-                          read: "Green / red = the median's sign.",
-                          note: "The t‑stat is NOT clustered (unlike the Valuation Screener's t‑stat by month) and adjacent samples' windows overlap, so it is optimistic.",
+                          does: `Forward ${h}${unit} return (log % of close) after dates in this state: the median, then in brackets the median minus the all-samples median, then the share above 0, then the t‑stat of the state's mean return minus the all-samples mean.`,
+                          read: "Green / red = the median's sign. |t| ≥ 2 = the state's edge over a typical date is unlikely to be chance.",
+                          note: "The t‑stat is clustered by calendar month, the same way as the Valuation Screener's: returns are averaged within each month first, so overlapping samples in one month count once. Needs at least 5 months; otherwise no t is shown.",
                         }} />
                     </th>
                   ))}
@@ -246,7 +246,7 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
             <p className="text-[9px] text-muted-foreground">
               Walk-forward: each sample's state uses only its trailing {params.rollingDays}{unit} decomposition (fixed rules, no
               fitting), sampled every {params.stepDays}{unit}; samples without a full forward window are dropped. Returns are
-              log-% of close. Adjacent samples' forward windows overlap, so treat t-stats as optimistic.
+              log-% of close. Adjacent samples' forward windows overlap, so t-stats are clustered by calendar month (as on the Valuation Screener).
             </p>
           </>
         )}

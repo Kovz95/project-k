@@ -282,7 +282,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
                         <td className={`py-1 px-2 ${signCls(r.rho)}`}>{signed(r.rho, 2)}</td>
                         <td className="py-1 px-2">{pct(r.hit, 0)}</td>
                         {view === "ticker" && control && <td className={`py-1 px-2 ${signCls(r.partialR)}`} title="r after the headline surprise is taken out of both (needs ≥ 8 prints with a surprise)">{signed(r.partialR, 2)}</td>}
-                        <td className="py-1 px-2 whitespace-nowrap" title={r.latest ? `${r.latest.ticker} ${r.latest.period || r.latest.reportDate}` : ""}>{r.latest ? `${signed(r.latest.x, 2, r.ticker == null ? "" : ` ${unit}`)}${r.latest.period ? ` · ${r.latest.period}` : ""}` : "—"}</td>
+                        <td className="py-1 px-2 whitespace-nowrap" title={r.latest ? `${r.latest.ticker} ${r.latest.period || r.latest.reportDate}` : ""}>{r.latest ? `${signed(r.latest.x, 2, ` ${unit}`)}${r.latest.period ? ` · ${r.latest.period}` : ""}` : "—"}</td>
                         <td className={`py-1 px-2 ${signCls(r.latest?.z)}`}>{signed(r.latest?.z, 1)}</td>
                         <td className={`py-1 px-2 ${signCls(r.latest?.implied)}`} title="the fitted reaction a + b·x for the latest print's reading">{signed(r.latest?.implied, 2, "%")}</td>
                         <td className="py-1 px-1 whitespace-nowrap">

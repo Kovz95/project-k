@@ -95,7 +95,36 @@ export interface AttrBacktestResult {
   samples: AttrBtSample[];
 }
 
-export function summarizeForwardStats(vals: number[], minN: number): AttrStateStats | null {
+function plainT(vals: number[]): number | null {
+  const n = vals.length;
+  if (n < 3) return null;
+  const mean = vals.reduce((a, b) => a + b, 0) / n;
+  let ss = 0;
+  for (const v of vals) ss += (v - mean) ** 2;
+  const sd = Math.sqrt(ss / (n - 1));
+  return sd > 0 ? mean / (sd / Math.sqrt(n)) : null;
+}
+
+/** Month-clustered t-stat, the same rule as the Attribution Screener
+ *  (lib/attributionScreen `summarize` → tClust): average the values within each
+ *  calendar month (`months[i]` = "YYYY-MM"), subtract `offset` (the null mean),
+ *  then a plain t over the month means; null with fewer than 5 months. Not
+ *  imported from attributionScreen because that module imports this one. */
+export function monthClusteredT(vals: number[], months: string[], offset = 0): number | null {
+  if (months.length !== vals.length) return null;
+  const by = new Map<string, { s: number; c: number }>();
+  for (let i = 0; i < vals.length; i++) {
+    const e = by.get(months[i]) ?? { s: 0, c: 0 };
+    e.s += vals[i]; e.c++;
+    by.set(months[i], e);
+  }
+  const cm = [...by.values()].map((e) => e.s / e.c - offset);
+  return cm.length >= 5 ? plainT(cm) : null;
+}
+
+/** `months` (one "YYYY-MM" per value) switches `tStat` to the month-clustered t
+ *  (vs `offset`); without it `tStat` is the plain t vs 0 (SI backtest). */
+export function summarizeForwardStats(vals: number[], minN: number, months?: string[], offset = 0): AttrStateStats | null {
   const n = vals.length;
   if (n < minN) return null;
   const sorted = [...vals].sort((a, b) => a - b);
@@ -105,7 +134,7 @@ export function summarizeForwardStats(vals: number[], minN: number): AttrStateSt
   return {
     n, median, mean,
     hitRate: (vals.filter(v => v > 0).length / n) * 100,
-    tStat: std > 0 ? mean / (std / Math.sqrt(n)) : null,
+    tStat: months ? monthClusteredT(vals, months, offset) : std > 0 ? mean / (std / Math.sqrt(n)) : null,
   };
 }
 
@@ -148,23 +177,25 @@ export function runAttributionVerdictBacktest(aligned: AlignedData, params: Attr
   const counts = Object.fromEntries(ATTR_STATES.map(s => [s, 0])) as Record<AttrState, number>;
   for (const s of samples) counts[s.state]++;
 
-  const states = {} as Record<AttrState, Record<number, AttrStateStats | null>>;
-  for (const st of ATTR_STATES) {
-    states[st] = {};
-    for (const h of horizons) {
-      states[st][h] = summarizeForwardStats(
-        samples.filter(s => s.state === st).map(s => s.fwd[h]).filter((v): v is number => v != null),
-        minN,
-      );
-    }
-  }
+  // t-stats are clustered by calendar month, as on the Attribution Screener:
+  // baseline t vs 0, state t = the state's edge over the baseline mean.
   const baseline: Record<number, AttrStateStats | null> = {};
   const revFollowCorr: Record<number, { r: number; n: number } | null> = {};
   for (const h of horizons) {
     const pairs = samples.filter(s => s.fwd[h] != null);
-    baseline[h] = summarizeForwardStats(pairs.map(s => s.fwd[h] as number), minN);
+    baseline[h] = summarizeForwardStats(pairs.map(s => s.fwd[h] as number), minN, pairs.map(s => s.date.slice(0, 7)));
     const r = pearsonCorr(pairs.map(s => s.est), pairs.map(s => s.fwd[h] as number));
     revFollowCorr[h] = r == null ? null : { r, n: pairs.length };
+  }
+  const states = {} as Record<AttrState, Record<number, AttrStateStats | null>>;
+  for (const st of ATTR_STATES) {
+    states[st] = {};
+    for (const h of horizons) {
+      const sel = samples.filter(s => s.state === st && s.fwd[h] != null);
+      states[st][h] = summarizeForwardStats(
+        sel.map(s => s.fwd[h] as number), minN, sel.map(s => s.date.slice(0, 7)), baseline[h]?.mean ?? 0,
+      );
+    }
   }
 
   const todayPoint = path[path.length - 1] ?? null;

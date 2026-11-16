@@ -76,19 +76,19 @@ const FIB_DEFS: ColumnDef<FibCtx>[] = [
     help: { does: "(Last close − level) ÷ level × 100.", read: "Positive = price is above the level; negative = below." } },
   { key: "absDist", header: "Distance from level (abs) %", unit: "%",
     help: { does: "Size of the gap between the last close and the nearest level, ignoring direction.", read: "Sort ascending to find names sitting on a level." } },
-  { key: "touchCount", header: "Touches (bars)",
-    help: (c) => ({ does: `Bars in the lookback whose close, high or low came within ${c.tolPct}% of the level.`, read: "Consecutive bars near the level each count as a touch." }) },
+  { key: "touchCount", header: "Touches",
+    help: (c) => ({ does: `Visits to the level in the lookback: a bar whose close, high or low came within ${c.tolPct}% of it starts a touch.`, read: "A run of consecutive bars near the level counts as one touch, measured from its first bar." }) },
   { key: "bounceReverseRate", header: "% touches reversed", unit: "%",
     help: (c) => ({ does: `Share of touches followed, within ${c.lookahead} bars, by a close at least ${c.bouncePct}% away from the level on the side price came from (above it for support, below it for resistance).` }) },
   { key: "avgBounce", header: "Avg bounce %", unit: "%",
-    help: (c) => ({ does: `Average of the largest move away from the level (close vs level) within ${c.lookahead} bars after each touch.`, note: "Touches where price only went through the level are left out of the average, so it flatters levels that often break." }) },
+    help: (c) => ({ does: `Average of the largest move away from the level (close vs level) within ${c.lookahead} bars after each touch.`, read: "Touches where price went through the level count as negative moves, so levels that often break show a low or negative average." }) },
   { key: "holdRate", header: "% touches held", unit: "%",
     help: (c) => ({ does: `Share of touches with no close beyond the level (by more than ${c.tolPct}%) over the next ${c.holdBars} bars.` }) },
-  { key: "lastTouchDate", header: "Last touch", help: { does: "Date of the most recent bar that touched the level." } },
+  { key: "lastTouchDate", header: "Last touch", help: { does: "Date of the most recent bar that touched the level (the last bar of the latest touch)." } },
   { key: "recentBounce", header: "Bounced recently",
     help: (c) => ({ does: `The level had a touch that reversed (see % touches reversed) within the last ${c.recentBars} bars.`, read: `A reversal needs ${c.lookahead} later bars to confirm, so a touch in the last few bars may not qualify yet.` }) },
   { key: "compositeScore", header: "Level strength (0–1)",
-    help: { does: "0.3 × touches (capped at 10) + 0.3 × % touches reversed + 0.2 × % touches held + 0.2 × recency (1 = touched today, 0 = a year ago or more).", read: "Higher = a level price has respected more often and more recently.", note: "Recency counts from today's date, even when As of is set." } },
+    help: { does: "0.3 × touches (capped at 10) + 0.3 × % touches reversed + 0.2 × % touches held + 0.2 × recency (1 = last touched on the As of date, or today when As of is empty; 0 = a year or more before it).", read: "Higher = a level price has respected more often and more recently." } },
   // Expanded ladder (display only).
   { key: "ladder.level", header: "Level", help: { does: "Fib ratio: R = retracement, X = extension. ⤾ = bounced recently." } },
   { key: "ladder.price", header: "Price", help: { does: "Price of this fib level." } },
@@ -255,6 +255,8 @@ export default function FibScreener() {
       bounceLookahead,
       holdBars,
       recentBounceBars,
+      // Strength-score recency counts back from As of (empty = today).
+      ...(asOf ? { asOfDate: asOf } : {}),
     };
     let globalDates: string[] = [];
     if (mode === "pairs") {

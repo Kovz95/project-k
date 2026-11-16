@@ -77,7 +77,10 @@ export const WR_HINTS: HintCatalog = {
   "wr-col-name": { does: "Company name." },
   "wr-col-sector": { does: "Narrowest classification the data carries for the name." },
   "wr-col-lw": { does: "Rank in the comparison snapshot (by default the latest, e.g. last week); blank for names not ranked then." },
-  "wr-col-delta": { does: "Places moved since the comparison snapshot: prior rank − rank now, so + = moved up. Blank for names new since the snapshot." },
+  "wr-col-delta": {
+    does: "Places moved since the comparison snapshot (+ = moved up), counted among names ranked both times: both orders are re-ranked over just those names, then diffed, so an add or drop does not shift everyone below it. New = not in the snapshot.",
+    read: "Same number as the Changes view's movers table and its Total places moved. Can differ from Prior rank − Rank now when names were added or dropped.",
+  },
   "wr-col-move": { does: "Nudge the row one place up or down (drag-and-drop also works)." },
   "wr-col-calls": { does: "Row actions: flag = pin this name over another, ≈ = tie it with another (same tier), × = remove it from the book." },
   "wr-up": { does: "Move this name one rank up." },
@@ -111,13 +114,13 @@ export const WR_HINTS: HintCatalog = {
   "wr-mv-ticker": { does: "Ticker of a name in the current order." },
   "wr-mv-name": { does: "Company name." },
   "wr-mv-last": { does: "Rank in the comparison snapshot; blank (—) for names new since then." },
-  "wr-mv-now": { does: "Rank in the current order." },
+  "wr-mv-now": { does: "Rank in the current order; blank (—) for names dropped since the snapshot." },
   "wr-mv-delta": {
-    does: "Places moved since the snapshot (+ = moved up), counted among names ranked both times: both orders are re-ranked over just those names, so an add or drop does not shift everyone below it. NEW = not in the snapshot.",
-    read: "Can therefore differ from Prior rank − Rank now when names were added or dropped. Default order: biggest move either way first; NEW entries sort last.",
+    does: "Places moved since the snapshot (+ = moved up), counted among names ranked both times: both orders are re-ranked over just those names, then diffed, so an add or drop does not shift everyone below it. New = not in the snapshot; Dropped = in the snapshot but not ranked now.",
+    read: "Same number as the Rank view's Places moved column. Can differ from Prior rank − Rank now when names were added or dropped. Default order: biggest move either way first; New and Dropped rows sort last.",
   },
   "wr-churn": {
-    does: "Total places moved: the sum of |rank change| across names ranked both now and in the snapshot (re-ranked over just those names, as in the movers table).",
+    does: "Total places moved: the sum of |rank change| across names ranked both now and in the snapshot (re-ranked over just those names, the same Places moved used in both tables).",
     read: "0 = the same order. Adds and drops do not count.",
   },
   "wr-spearman": {

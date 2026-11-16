@@ -14,6 +14,7 @@ import { formatMetricDisplay } from "@/lib/dataService";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
 import { Hinted } from "@/components/Hinted";
+import { getRerateMetric } from "@/lib/valuationRerate";
 import { quantile, distStats, percentileRank, zScore, computeTailStats, type TailStats, ownHistorySample } from "@/lib/valuationContext";
 
 export interface DistResult {
@@ -125,8 +126,16 @@ function hashStr(s: string): number {
 export function tickerColor(ticker: string, alpha = 1): string {
   return `hsla(${hashStr(ticker) % 360}, 70%, 60%, ${alpha})`;
 }
-export function zClass(z: number): string {
-  return z < -1 ? "text-emerald-400" : z > 1 ? "text-red-400" : "text-foreground/80";
+/** z colour, direction-aware (same rule as Re-rate + Residence): green = cheap
+ *  side beyond 1σ, red = rich side. For a multiple (lowIsCheap) that is z below
+ *  −1 / above +1; for a yield or cap rate (high = cheap) it flips. */
+export function zClass(z: number, lowIsCheap = true): string {
+  const rich = lowIsCheap ? z : -z;
+  return rich < -1 ? "text-emerald-400" : rich > 1 ? "text-red-400" : "text-foreground/80";
+}
+/** Orientation of a metric key; "" (a pair ratio) is a multiple-like ratio. */
+export function distLowIsCheap(metric: string): boolean {
+  return metric ? getRerateMetric(metric).lowIsCheap : true;
 }
 /** Log returns display as signed percent. */
 export function fmtRetPct(v: number): string {
@@ -177,7 +186,7 @@ function Histogram({ r, h = 92 }: { r: DistResult; h?: number }) {
 // small multiples doesn't mount hundreds of tooltips.
 const STATS_HINT_LEVEL = {
   does: "Obs. = number of observations in the own-history sample. Avg = mean. Std dev = standard deviation of the level. z-score = how many std devs the current value is from the average. Percentile = where the current value ranks in its own history (0–100%).",
-  read: "Percentile is the raw rank of the value: 100% = the highest it has been, which for a yield is the cheapest. z-score colour: green below −1, red above +1.",
+  read: "Percentile is the raw rank of the value, not richness: 100% = the highest it has been, which for a yield is the cheapest. z-score colour follows the metric's direction: green = more than 1 std dev on the cheap side (below −1 for a multiple, above +1 for a yield or cap rate), red = more than 1 std dev on the rich side.",
 };
 const STATS_HINT_RETURN = {
   does: "Obs. = number of daily log returns. Avg = mean daily return. Annual volatility = daily std dev × √252. z-score = how many std devs the latest daily return is from the average. Percentile = where the latest daily return ranks among them (0–100%).",
@@ -199,10 +208,11 @@ function TailLine({ tail }: { tail: TailStats }) {
   );
 }
 
-export function SmallCard({ r, metric, onOpen }: { r: DistResult; metric: string; onOpen?: (t: string) => void }) {
+export function SmallCard({ r, metric, onOpen, lowIsCheap }: { r: DistResult; metric: string; onOpen?: (t: string) => void; lowIsCheap?: boolean }) {
   // Parsed fundamentals: "2Q26" chip after the current value.
   const fundPeriods = useFundamentalPeriods();
   const isRet = r.isReturn;
+  const lic = lowIsCheap ?? distLowIsCheap(metric);
   const fmtC = isRet ? fmtRetPct : (v: number) => fmtVal(v, metric);
   const tail = r.tail;
   return (
@@ -217,7 +227,7 @@ export function SmallCard({ r, metric, onOpen }: { r: DistResult; metric: string
           <span className="font-mono font-bold text-xs text-foreground">{r.ticker}</span>
           <span className="font-mono text-[10px] text-foreground/40">{r.n} obs.</span>
         </div>
-        <span className={`font-mono text-xs ${zClass(r.z)}`}>
+        <span className={`font-mono text-xs ${zClass(r.z, lic)}`}>
           {fmtC(r.current)}
           {metric && <PeriodChip period={periodLabelFor(fundPeriods, metric, null, null, r.ticker)} className="ml-1" testId={`dist-period-${r.ticker}`} />}
         </span>
@@ -227,7 +237,7 @@ export function SmallCard({ r, metric, onOpen }: { r: DistResult; metric: string
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
           <span>Avg {fmtC(r.mean)}</span>
           <span>{isRet && tail ? "Annual volatility" : "Std dev"} {isRet && tail ? fmtRetPct(tail.annVol) : fmtVal(r.stdev, metric, isRet)}</span>
-          <span className={zClass(r.z)}>z-score {r.z.toFixed(2)}</span>
+          <span className={zClass(r.z, lic)}>z-score {r.z.toFixed(2)}</span>
           <span>Percentile {fmtPct(r.percentile)}</span>
         </div>
       </Hinted>
@@ -278,10 +288,10 @@ export function ReturnDistCard({ label, dist, asOf, source, crossCal, onOpen, te
 }
 
 // ── views ────────────────────────────────────────────────────────────────────
-export function SmallMultiplesView({ results, metric, onOpen }: { results: DistResult[]; metric: string; onOpen?: (t: string) => void }) {
+export function SmallMultiplesView({ results, metric, onOpen, lowIsCheap }: { results: DistResult[]; metric: string; onOpen?: (t: string) => void; lowIsCheap?: boolean }) {
   return (
     <div className="grid gap-2 p-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }} data-testid="dist-small-multiples">
-      {results.map((r) => <SmallCard key={r.ticker} r={r} metric={metric} onOpen={onOpen} />)}
+      {results.map((r) => <SmallCard key={r.ticker} r={r} metric={metric} onOpen={onOpen} lowIsCheap={lowIsCheap} />)}
     </div>
   );
 }
@@ -316,7 +326,7 @@ export function LongsShorts({
         >
           <span className="w-1.5 h-1.5 rounded-sm flex-shrink-0" style={{ backgroundColor: tickerColor(r.ticker, 1) }} />
           <span className="text-foreground/85 truncate">{r.ticker}{r.grouped ? <span className="text-foreground/30 text-[9px]">·grp</span> : null}</span>
-          <span className={`ml-auto tabular-nums ${zClass(r.z)}`}>{(r.z >= 0 ? "+" : "") + r.z.toFixed(2)}</span>
+          <span className={`ml-auto tabular-nums ${zClass(r.z, lowIsCheap)}`}>{(r.z >= 0 ? "+" : "") + r.z.toFixed(2)}</span>
           <span className="text-foreground/35 tabular-nums w-8 text-right">{fmtPct(r.pct)}</span>
         </div>
       ))}
@@ -324,7 +334,6 @@ export function LongsShorts({
   );
   const longLabel = isReturn ? "Weakest by z" : "Cheap · long";
   const shortLabel = isReturn ? "Strongest by z" : "Rich · short";
-  void lowIsCheap;
   return (
     <div className="flex gap-1 text-[11px] font-mono">
       {col(longLabel, longs, "text-emerald-400/80", "dist-shortlist-long")}
@@ -442,8 +451,9 @@ export function OverlayView({ results, hoverTicker, setHoverTicker, metric, lowI
   );
 }
 
-export function BoxView({ results, metric }: { results: DistResult[]; metric: string }) {
+export function BoxView({ results, metric, lowIsCheap }: { results: DistResult[]; metric: string; lowIsCheap?: boolean }) {
   const [tooltip, setTooltip] = useState<{ r: DistResult; x: number; y: number } | null>(null);
+  const lic = lowIsCheap ?? distLowIsCheap(metric);
   const isRet = results[0]?.isReturn ?? false;
   const fv = (v: number) => fmtVal(v, metric, isRet);
   const allValues = useMemo(() => {
@@ -525,12 +535,12 @@ export function BoxView({ results, metric }: { results: DistResult[]; metric: st
           <div className="font-bold text-foreground mb-0.5">{tooltip.r.ticker}</div>
           <div className="grid grid-cols-2 gap-x-3 gap-y-0 text-foreground/70">
             <span>Obs.</span><span className="text-right text-foreground">{tooltip.r.n}</span>
-            <span>current</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{fv(tooltip.r.current)}</span>
+            <span>current</span><span className={`text-right ${zClass(tooltip.r.z, lic)}`}>{fv(tooltip.r.current)}</span>
             <span>median</span><span className="text-right text-foreground">{fv(tooltip.r.median)}</span>
             <span>25th–75th pctile</span><span className="text-right text-foreground">{fv(tooltip.r.p25)} – {fv(tooltip.r.p75)}</span>
             <span>min/max</span><span className="text-right text-foreground">{fv(tooltip.r.min)} – {fv(tooltip.r.max)}</span>
             <span>Avg / std dev</span><span className="text-right text-foreground">{fv(tooltip.r.mean)} / {fv(tooltip.r.stdev)}</span>
-            <span>z-score</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{tooltip.r.z.toFixed(2)}</span>
+            <span>z-score</span><span className={`text-right ${zClass(tooltip.r.z, lic)}`}>{tooltip.r.z.toFixed(2)}</span>
             <span>Percentile</span><span className="text-right text-foreground">{fmtPct(tooltip.r.percentile)}</span>
           </div>
         </div>

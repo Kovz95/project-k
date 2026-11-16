@@ -22,9 +22,21 @@ import {
 import { loadSlopeSeries, SLOPE_HORIZONS, BARS_PER_YEAR, type SlopeSeriesData } from "@/lib/maSlopeData";
 import type { MaType } from "@/lib/maEngine";
 
+/** t of the RAW mean return vs 0 (unsigned). Used by the per-side horizon
+ *  table only; config / scan rows use edgeTStat (signed to the trade side). */
 export function tStatOf(s: HorizonStats | undefined): number {
   if (!s || s.count < 2 || !Number.isFinite(s.std) || s.std <= 0) return NaN;
   return s.mean / (s.std / Math.sqrt(s.count));
+}
+
+/** t-statistic of a side's EDGE: edge ÷ (event std / √n). The edge is already
+ *  signed to the trade side (down side = baseline − event mean), so a short
+ *  whose flips are followed by below-normal returns gets a POSITIVE t, same
+ *  sign convention as Edge and Score. The baseline (all bars) is treated as
+ *  known — its sample is far larger than the event sample. */
+export function edgeTStat(s: HorizonStats | undefined, edge: number): number {
+  if (!s || s.count < 2 || !Number.isFinite(s.std) || s.std <= 0 || !Number.isFinite(edge)) return NaN;
+  return edge / (s.std / Math.sqrt(s.count));
 }
 
 export function statsAt(study: StudyResult, horizonBars: number): HorizonStats | undefined {
@@ -59,10 +71,22 @@ export interface ConfigEval {
   /** Event mean − baseline mean (%) at the primary horizon, on `side`
    *  (down-side edge is baseline − event: a good down signal predicts underperformance). */
   edge: number;
+  /** t of `edge` (signed to the trade side; positive = in the trade's favour). */
   tStat: number;
   /** Shrunk rank key: edge · √(min(n,40)/40). NaN when insufficient.
-   *  With a holdout split, side/edge/tStat/score come from the TRAIN window. */
+   *  With a holdout split, side/edge/tStat/score AND rankN/rankPUp/rankMean
+   *  come from the TRAIN window — every stat on a ranked row shares one window. */
   score: number;
+  /** Trade-side events with a primary-horizon outcome in the rank window: the
+   *  n behind edge/t/score/pUp/mean (and the min-event bar). nUp/nDown stay
+   *  whole-history counts of every detected flip. */
+  rankN: number;
+  /** Share of those events with a positive primary-horizon return (0..1, raw). */
+  rankPUp: number;
+  /** Their mean primary-horizon return (%, raw — not signed to the side). */
+  rankMean: number;
+  /** "train" when a holdout split is in force, else "full". */
+  rankWindow: "train" | "full";
   insufficient: boolean;
   /** Out-of-sample check (null when the split is off). Ranking uses train
    *  only; the holdout window reports whether the edge persisted unseen. */
@@ -164,7 +188,7 @@ export function evalConfig(
       trainN: nRank,
       hoN,
       hoEdge: ho.edge,
-      hoT: tStatOf(ho.stats),
+      hoT: edgeTStat(ho.stats, ho.edge),
       confirmed: hoN >= MIN_HOLDOUT_N && Number.isFinite(ho.edge) ? ho.edge > 0 : null,
     };
   }
@@ -191,8 +215,12 @@ export function evalConfig(
     eventsPerYear,
     side,
     edge,
-    tStat: tStatOf(sideStats),
+    tStat: edgeTStat(sideStats, edge),
     score,
+    rankN: nRank,
+    rankPUp: sideStats && sideStats.count > 0 ? sideStats.pUp : NaN,
+    rankMean: sideStats && sideStats.count > 0 ? sideStats.mean : NaN,
+    rankWindow: splitUsable ? "train" : "full",
     insufficient,
     holdout,
     lastEvent: last ? { ...last, dailyDate: data.dailyDates[last.idx] ?? "" } : null,

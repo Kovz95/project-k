@@ -233,6 +233,16 @@ function slimShootout(box: ShootoutResult[][]): unknown[] {
 }
 
 const fmtT = (t: number) => (Number.isFinite(t) ? t.toFixed(2) : "—");
+/** Trade-side events / % up / avg return on the SAME window as edge, t and
+ *  score (the train window when the holdout split is on). Rows restored from
+ *  before rankN existed fall back to the whole-history study. */
+function tradeSideStats(b: ConfigEval, primaryH: number): { n: number; pUp: number; mean: number } {
+  if (typeof b.rankN === "number") {
+    return { n: b.rankN, pUp: typeof b.rankPUp === "number" ? b.rankPUp : NaN, mean: typeof b.rankMean === "number" ? b.rankMean : NaN };
+  }
+  const s = statsAt(b.side === "up" ? b.upStudy : b.downStudy, primaryH);
+  return { n: b.side === "up" ? b.nUp : b.nDown, pUp: s?.pUp ?? NaN, mean: s?.mean ?? NaN };
+}
 const fmtPUp = (s: { pUp: number } | undefined) =>
   s && Number.isFinite(s.pUp) ? `${(s.pUp * 100).toFixed(0)}%` : "—";
 const edgeClass = (v: number) => (!Number.isFinite(v) ? "" : v > 0 ? "text-chart-2" : "text-destructive");
@@ -515,17 +525,14 @@ export default function MaSlope() {
   const msCtx = useMemo<MsCtx>(() => ({ h: horizonLabel(freq, primaryH), holdout: settings.holdoutPct > 0 }), [freq, primaryH, settings.holdoutPct]);
   const scanColumns = useMemo<FilterColumn<ScanRow>[]>(() => {
     const c = msCtx;
-    const sideStats = (r: ScanRow) => {
-      const b = r.best;
-      return b ? statsAt(b.side === "up" ? b.upStudy : b.downStudy, primaryH) : undefined;
-    };
     const ok = (r: ScanRow) => (r.status === "ok" ? r.best : null);
+    const sideStats = (r: ScanRow) => { const b = ok(r); return b ? tradeSideStats(b, primaryH) : undefined; };
     const cols: FilterColumn<ScanRow>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "config", type: "text", label: "Config", get: (r) => { const b = ok(r); return b ? `${configLabel(b.params)} ${sideLabel(b.side)}` : null; } },
       { key: "last", type: "date", label: msFilterLabel("last", c), get: (r) => ok(r)?.lastEvent?.dailyDate ?? null },
       { key: "perYear", type: "num", label: msFilterLabel("perYear", c), get: (r) => ok(r)?.eventsPerYear ?? null },
-      { key: "n", type: "num", label: msFilterLabel("n", c), get: (r) => { const b = ok(r); return b ? (b.side === "up" ? b.nUp : b.nDown) : null; } },
+      { key: "n", type: "num", label: msFilterLabel("n", c), get: (r) => sideStats(r)?.n ?? null },
       { key: "hit", type: "num", label: msFilterLabel("hit", c), get: (r) => { if (!ok(r)) return null; const st = sideStats(r); return st && Number.isFinite(st.pUp) ? st.pUp * 100 : null; } },
       { key: "mean", type: "num", label: msFilterLabel("mean", c), get: (r) => { if (!ok(r)) return null; const st = sideStats(r); return st && Number.isFinite(st.mean) ? st.mean : null; } },
       { key: "edge", type: "num", label: msFilterLabel("edge", c), get: (r) => ok(r)?.edge ?? null },
@@ -635,14 +642,14 @@ export default function MaSlope() {
         case "ticker": return r.ticker;
         case "config": return b ? `${b.maType}${String(b.period).padStart(3, "0")}` : null;
         case "last": return b?.lastEvent ? -b.barsSinceLast : null;
-        case "n": return b ? (b.side === "up" ? b.nUp : b.nDown) : null;
+        case "n": return b ? tradeSideStats(b, primaryH).n : null;
         case "perYear": return b?.eventsPerYear ?? null;
         case "hit": {
-          const s = b ? statsAt(b.side === "up" ? b.upStudy : b.downStudy, primaryH) : undefined;
+          const s = b ? tradeSideStats(b, primaryH) : undefined;
           return s && Number.isFinite(s.pUp) ? s.pUp : null;
         }
         case "mean": {
-          const s = b ? statsAt(b.side === "up" ? b.upStudy : b.downStudy, primaryH) : undefined;
+          const s = b ? tradeSideStats(b, primaryH) : undefined;
           return s && Number.isFinite(s.mean) ? s.mean : null;
         }
         case "edge": return b && Number.isFinite(b.edge) ? b.edge : null;
@@ -1343,8 +1350,7 @@ export default function MaSlope() {
                 <SpacerRow height={w.padTop} colSpan={settings.holdoutPct > 0 ? 12 : 11} />
                 {visibleScanRows.slice(w.start, w.end).map((r) => {
                   const b = r.best;
-                  const sideStudy = b ? (b.side === "up" ? b.upStudy : b.downStudy) : null;
-                  const s = sideStudy ? statsAt(sideStudy, primaryH) : undefined;
+                  const s = b ? tradeSideStats(b, primaryH) : undefined;
                   const expanded = expandedRow === r.ticker;
                   return (
                     <Fragment key={r.ticker}>
@@ -1382,9 +1388,9 @@ export default function MaSlope() {
                               ) : <span className="text-muted-foreground">—</span>}
                             </td>
                             <td className="py-1 px-2 text-right text-muted-foreground">{b.eventsPerYear.toFixed(1)}</td>
-                            <td className="py-1 px-2 text-right">{b.side === "up" ? b.nUp : b.nDown}</td>
+                            <td className="py-1 px-2 text-right">{s ? s.n : "—"}</td>
                             <td className="py-1 px-2 text-right">{fmtPUp(s)}</td>
-                            <td className={`py-1 px-2 text-right ${edgeClass(s?.mean ?? NaN)}`}>{s ? pctFmt(s.mean) : "—"}</td>
+                            <td className={`py-1 px-2 text-right ${edgeClass(s?.mean ?? NaN)}`}>{s && Number.isFinite(s.mean) ? pctFmt(s.mean) : "—"}</td>
                             <td className={`py-1 px-2 text-right font-semibold ${edgeClass(b.edge)}`}>
                               {Number.isFinite(b.edge) ? `${b.edge > 0 ? "+" : ""}${b.edge.toFixed(2)}pp` : "—"}
                             </td>

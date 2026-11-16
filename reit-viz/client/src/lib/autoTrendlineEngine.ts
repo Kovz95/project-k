@@ -48,9 +48,16 @@ export interface BacktestRow {
   n: number;
   kind: CrossKind;
   direction: "long" | "short";
+  /** Every cross of this kind (the min-signals bar uses this). */
   count: number;
+  /** Per horizon label: crosses with a full forward window, the n behind
+   *  hitRate / avgReturn / medReturn at that horizon. */
+  nUsed: Record<string, number>;
   hitRate: Record<string, number>;
+  /** Mean forward return SIGNED TO THE TRADE (short rows: -raw), so positive
+   *  is always the good case, like hitRate. */
   avgReturn: Record<string, number>;
+  /** Median forward return, signed to the trade like avgReturn. */
   medReturn: Record<string, number>;
   lastSignalBarIdx: number;
   lastSignalDate: string;
@@ -70,6 +77,25 @@ export function median(arr: number[]): number {
 
 export const pct100 = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? v * 100 : null);
 
+/** Rows persisted before 2026-11-16 (no `nUsed`) carry RAW avg/median returns:
+ *  flip them on short rows so they read trade-signed like fresh rows. Their
+ *  per-horizon sample is unknown, so `nUsed` falls back to the total count. */
+export function normalizeAtlRow(r: BacktestRow): BacktestRow {
+  if (r.nUsed && typeof r.nUsed === "object") return r;
+  const sign = r.direction === "short" ? -1 : 1;
+  const flip = (m: Record<string, number> | undefined) => {
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(m ?? {})) out[k] = typeof v === "number" ? sign * v : v;
+    return out;
+  };
+  const nUsed: Record<string, number> = {};
+  for (const h of HORIZONS) nUsed[h.label] = r.count;
+  return { ...r, nUsed, avgReturn: flip(r.avgReturn), medReturn: flip(r.medReturn) };
+}
+
+/** Signals behind the stats at horizon `h` (falls back to every cross). */
+export const signalsUsed = (r: BacktestRow, h: string): number => r.nUsed?.[h] ?? r.count;
+
 // ── Column catalog (docs/plain-english-headers-plan.md §E8) ──────────────────
 // ONE source for the results table's header text, hover definitions and
 // column-filter labels. Keys are the persisted sort / filter keys and never
@@ -80,7 +106,15 @@ export interface AtlCtx {
   /** Primary horizon label ("1M"), or the column's horizon for horizon_* columns. */
   h: string;
 }
-const fwdNote = "Measured on DAILY closes a fixed number of trading days after the cross bar (1W = 5, 2W = 10, 1M = 21, 2M = 42, 3M = 63, 6M = 126), also when detection runs on weekly or monthly bars.";
+/** Trading days per horizon label ("1M" -> 21). Horizons are DAILY trading
+ *  days in every timeframe: the entry is the daily close of the cross bar
+ *  (a weekly bar's Friday close, a monthly bar's month-end close) and the exit
+ *  is that many daily closes later, so "1M" means the same month whether the
+ *  lines were drawn on daily, weekly or monthly bars (1M as 21 weekly bars
+ *  would be about 5 months). */
+export const horizonDays = (label: string): number | undefined => HORIZONS.find((h) => h.label === label)?.days;
+const dTag = (label: string) => { const d = horizonDays(label); return d ? ` (${d}d)` : ""; };
+const fwdNote = "Horizons are DAILY trading days after the cross bar's close (1W = 5, 2W = 10, 1M = 21, 2M = 42, 3M = 63, 6M = 126) in every timeframe: on weekly or monthly detection the entry is that bar's last daily close, so 1M is still about one calendar month, not 21 weekly bars.";
 const ATL_DEFS: ColumnDef<AtlCtx>[] = [
   { key: "ticker", header: "Ticker", help: { does: "Symbol, pair ratio (A/B) or basket scanned. Click to open it in Charts." } },
   { key: "name", header: "Name", help: { does: "Company, pair or basket name." } },
@@ -90,20 +124,20 @@ const ATL_DEFS: ColumnDef<AtlCtx>[] = [
     help: { does: "Which trendline price closed through, and which way.", read: "Breakout = up through the upper (resistance) line. Rejection = down through the upper line. Bounce = up through the lower (support) line. Breakdown = down through the lower line." } },
   { key: "direction", header: "Trade (L/S)",
     help: { does: "The trade the cross implies: L = long (an upward cross), S = short (a downward cross)." } },
-  { key: "count", header: "Signals",
-    help: { ...GH.sampleSize("crosses of this type for this name and pivot period"), note: "The right-sign and return columns use only signals with a full forward window, so a recent signal is left out of them." } },
+  { key: "count", header: (c) => `Signals with ${c.h} outcome`, filterLabel: (c) => `Signals with ${c.h} outcome`,
+    help: (c) => ({ does: `Crosses of this type with a full ${c.h}${dTag(c.h)} forward window: the sample behind Right sign ${c.h} and Avg trade return ${c.h}.`, read: "When recent crosses are still inside their window the cell shows \"used / all crosses\". The minimum-signals setting counts all crosses.", note: "Each horizon column has its own sample; hover a horizon cell for its count. Horizons are trading days." }) },
   { key: "barsSinceLast", header: "Bars since last signal",
     help: { does: "Bars (in the detection timeframe) since the most recent cross of this type.", read: "0 = it crossed on the latest bar." } },
   { key: "lastSignalDate", header: "Last signal date", help: { does: "Date of the most recent cross of this type." } },
-  { key: "hitRate", unit: "%", header: (c) => G.rightSign(c.h),
+  { key: "hitRate", unit: "%", header: (c) => G.rightSign(c.h + dTag(c.h)),
     help: (c) => ({ ...GH.rightSign(c.h), read: `Long rows: right when the ${c.h} return is above 0. Short rows: right when it is below 0. 50% = coin flip.`, note: fwdNote }) },
-  { key: "avgReturn", unit: "%", header: (c) => `Avg return ${c.h} %`,
-    help: (c) => ({ does: `Average raw price return ${c.h} after the cross.`, read: "Not signed to the trade: on short (S) rows a negative average is the good case.", note: fwdNote }) },
+  { key: "avgReturn", unit: "%", header: (c) => `Avg trade return ${c.h}${dTag(c.h)} %`,
+    help: (c) => ({ does: `Average ${c.h} return after the cross, signed to the trade like Right sign: long rows show the price change, short (S) rows show minus the price change.`, read: "Positive is always good for the trade (on a short row +3% means the price fell 3%).", note: fwdNote }) },
   ...HORIZONS.map((h): ColumnDef<AtlCtx> => ({
     key: "horizon_" + h.label, unit: "%",
-    header: `${h.label}: right sign % · avg %`,
+    header: `${h.label} (${h.days}d): right sign % · avg %`,
     filterLabel: `${h.label}: right sign %`,
-    help: { does: `Right sign ${h.label} (share of signals whose ${h.label} return had the trade's sign) · average raw ${h.label} return.`, read: "Sorts and filters on the right-sign share. Hover a cell for the median return too.", note: fwdNote },
+    help: { does: `Right sign ${h.label} (share of signals whose return ${h.days} trading days on had the trade's sign) · average ${h.label} return signed to the trade (positive = good).`, read: "Sorts and filters on the right-sign share. Hover a cell for the median and the number of signals with a full window.", note: fwdNote },
   })),
   { key: "chart", header: "Chart", help: { does: "Open the name in Charts with its Fractal Trendlines (seeds + the pane indicator), replayed per 'Overlay as of'." } },
 ];
@@ -120,7 +154,7 @@ export function atlColumns(primaryHorizon: string): FilterColumn<BacktestRow>[] 
     { key: "n", type: "num", label: L("n"), get: (r) => r.n },
     { key: "kind", type: "cat", label: L("kind"), get: (r) => CROSS_KIND_LABELS[r.kind] ?? r.kind },
     { key: "direction", type: "cat", label: L("direction"), get: (r) => (r.direction === "long" ? "L" : "S") },
-    { key: "count", type: "num", label: L("count"), get: (r) => r.count },
+    { key: "count", type: "num", label: L("count"), get: (r) => signalsUsed(r, primaryHorizon) },
     { key: "barsSinceLast", type: "num", label: L("barsSinceLast"), get: (r) => r.barsSinceLast },
     { key: "lastSignalDate", type: "date", label: L("lastSignalDate"), get: (r) => r.lastSignalDate || null },
     { key: "hitRate", type: "num", label: L("hitRate"), get: (r) => pct100(r.hitRate[primaryHorizon]) },
@@ -140,11 +174,9 @@ export async function atlScanItem(
   st: AtlScanSettings,
   ctx: { globalDates: string[]; baskets: any[]; isCancelled?: () => boolean },
 ): Promise<{ rows: BacktestRow[] } | { skip: string }> {
-  const { minBars, nValues, minSignals, timeframe, scopeMode, inputSelection } = st;
-  const enabledKinds = st.enabledKinds instanceof Set ? st.enabledKinds : new Set(st.enabledKinds);
+  const { minBars, scopeMode, inputSelection } = st;
   const { globalDates, baskets } = ctx;
   const isCancelled = ctx.isCancelled ?? (() => false);
-  const out: BacktestRow[] = [];
   let dates: string[];
   let closes: number[];
   let highs: number[];
@@ -195,6 +227,22 @@ export async function atlScanItem(
     lows = ohlcv.lows;
   }
 
+  return atlRowsFromBars(row, { dates, closes, highs, lows }, st, isCancelled);
+}
+
+/** The pure half of atlScanItem: daily bars → downsample → crosses → rows.
+ *  Forward returns are always read on the DAILY closes (see horizonDays). */
+export function atlRowsFromBars(
+  row: TickerMeta,
+  bars: { dates: string[]; closes: number[]; highs: number[]; lows: number[] },
+  st: AtlScanSettings,
+  isCancelled: () => boolean = () => false,
+): { rows: BacktestRow[] } | { skip: string } {
+  const { minBars, nValues, minSignals, timeframe } = st;
+  const enabledKinds = st.enabledKinds instanceof Set ? st.enabledKinds : new Set(st.enabledKinds);
+  const { dates, closes, highs, lows } = bars;
+  const out: BacktestRow[] = [];
+
   const downsampled = weeklyDownsample(
     { dates, closes, adjCloses: closes, highs, lows },
     timeframe
@@ -232,6 +280,8 @@ export async function atlScanItem(
       const crossList = kindBuckets.get(kind)!;
       if (crossList.length < minSignals) continue;
       const direction = TRENDLINE_DIRECTION_MAP[kind];
+      const sign = direction === "short" ? -1 : 1;
+      const nUsed: Record<string, number> = {};
       const hitRates: Record<string, number> = {};
       const avgReturns: Record<string, number> = {};
       const medReturns: Record<string, number> = {};
@@ -255,14 +305,17 @@ export async function atlScanItem(
             (direction === "short" && ret < 0)
           ) hits++;
         }
+        // Same sample for all three: crosses with a full forward window.
+        nUsed[horizon.label] = returns.length;
         hitRates[horizon.label] =
           returns.length > 0 ? hits / returns.length : NaN;
+        // Signed to the trade (short: -raw) so positive = good, like hitRates.
         avgReturns[horizon.label] =
           returns.length > 0
-            ? returns.reduce((acc, r) => acc + r, 0) / returns.length
+            ? sign * (returns.reduce((acc, r) => acc + r, 0) / returns.length)
             : NaN;
         medReturns[horizon.label] =
-          returns.length > 0 ? median(returns) : NaN;
+          returns.length > 0 ? sign * median(returns) : NaN;
       }
 
       const lastBarIdx = crossList[crossList.length - 1].barIdx;
@@ -276,6 +329,7 @@ export async function atlScanItem(
         kind,
         direction: direction as "long" | "short",
         count: crossList.length,
+        nUsed,
         hitRate: hitRates,
         avgReturn: avgReturns,
         medReturn: medReturns,

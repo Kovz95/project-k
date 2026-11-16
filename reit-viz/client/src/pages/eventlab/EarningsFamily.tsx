@@ -49,7 +49,7 @@ import { splitPairKey } from "@/lib/wallPairs";
 import { pairToCharts } from "@/lib/pairToCharts";
 import { Play, Loader2, LineChart as LineChartIcon } from "lucide-react";
 import {
-  EARNINGS_HORIZONS, RUNUP_WINDOWS, SURPRISE_METRICS, REPORTED_SURPRISE_METRICS, REPORTED_SURPRISE_KIND_LABEL, SURPRISE_BARS, DEFAULT_SURPRISE, surpriseKey, surpriseLabel, loadPrintEvents, matchPrints, summarizePrints, verdictFor, reactionBand, VERDICT_LABEL,
+  EARNINGS_HORIZONS, RUNUP_WINDOWS, SURPRISE_METRICS, REPORTED_SURPRISE_METRICS, REPORTED_SURPRISE_KIND_LABEL, SURPRISE_BARS, DEFAULT_SURPRISE, surpriseKey, surpriseLabel, loadPrintEvents, matchPrints, summarizePrints, verdictFor, screenRowStats, reactionBand, VERDICT_LABEL,
   type SurpriseBasis, type SurpriseConfig,
   type LoadedPrints, type PrintEvent, type MatchFilter, type RunUpBars, type Verdict,
 } from "@/lib/earningsReaction";
@@ -446,13 +446,15 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           const f: MatchFilter = { runUp: ru10 != null ? { bars: 10, lo: ru10 >= 0 ? Math.max(0, ru10 - settings.band) : ru10 - settings.band, hi: ru10 >= 0 ? ru10 + settings.band : Math.min(0, ru10 + settings.band) } : null, years: settings.years, requireHorizon: settings.primaryH, surprise: "any" };
           const own = matchPrints(L.events, f);
           const g = poolMode === "scope" ? "*" : group;
-          const pool = poolMode !== "off" && own.length < settings.minN ? matchPrints((byGroup.get(g) ?? []).filter((e) => e.ticker !== t.ticker), f) : [];
-          const use = pool.length ? [...own, ...pool] : own;
-          const s = summarizePrints(use, L.events, EARNINGS_HORIZONS).stats.find((x) => x.horizon === settings.primaryH);
-          const base = summarizePrints(L.events, L.events, EARNINGS_HORIZONS).baselinePrints.find((x) => x.horizon === settings.primaryH);
+          // Pooled rows: the all-prints baseline is pooled with the same peers (screenRowStats);
+          // no run-up (too little history) → no direction → Noise, not a guessed "down".
+          const peerAll = poolMode !== "off" && own.length < settings.minN ? (byGroup.get(g) ?? []).filter((e) => e.ticker !== t.ticker) : [];
+          const pool = peerAll.length ? matchPrints(peerAll, f) : [];
+          const rs = screenRowStats(own, pool, L.events, peerAll, settings.primaryH, ru10, settings.minN);
+          const s = rs.s;
           out.push({ ticker: t.ticker, legA: t.legA, legB: t.legB, name, group, reportDate: nd, timing: "", reactionDate: "", reactionRet: NaN, gapRet: null, runUp10: ru10, driftSoFar: null, barsSince: 0, surprisePct: null, surpriseBars: null,
-            n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null, edge: s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null,
-            verdict: verdictFor(ru10 ?? 0, s, settings.minN), upcoming: true, nextPrintDate: nd });
+            n: s?.count ?? 0, pooled: rs.pooled, median: s?.median ?? null, pUp: s?.pUp ?? null, edge: rs.edge,
+            verdict: rs.verdict, upcoming: true, nextPrintDate: nd });
           continue;
         }
         const e = L.events[L.events.length - 1];
@@ -461,15 +463,14 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
         const f = buildFilter(settings, e.reactionRet, e.reportDate, settings.primaryH);
         const own = matchPrints(L.events, f);
         const g = poolMode === "scope" ? "*" : group;
-        const pool = poolMode !== "off" && own.length < settings.minN ? matchPrints((byGroup.get(g) ?? []).filter((x) => x.ticker !== t.ticker), f) : [];
-        const use = pool.length ? [...own, ...pool] : own;
-        const sum = summarizePrints(use, L.events, EARNINGS_HORIZONS);
-        const s = sum.stats.find((x) => x.horizon === settings.primaryH);
-        const base = sum.baselinePrints.find((x) => x.horizon === settings.primaryH);
+        const peerAll = poolMode !== "off" && own.length < settings.minN ? (byGroup.get(g) ?? []).filter((x) => x.ticker !== t.ticker) : [];
+        const pool = peerAll.length ? matchPrints(peerAll, f) : [];
+        const rs = screenRowStats(own, pool, L.events, peerAll, settings.primaryH, e.reactionRet, settings.minN);
+        const s = rs.s;
         const d = driftSoFar(e, L);
         out.push({ ticker: t.ticker, legA: t.legA, legB: t.legB, name, group, reportDate: e.reportDate, timing: e.timing + (e.timingInferred ? "*" : ""), reactionDate: e.reactionDate, reactionRet: e.reactionRet, gapRet: e.gapRet, runUp10: e.runUp[10], driftSoFar: d?.ret ?? null, barsSince,
-          surprisePct: e.surprisePct, surpriseBars: e.surpriseBars, surpriseKind: e.surpriseKind ?? null, n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null,
-          edge: s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null, verdict: verdictFor(e.reactionRet, s, settings.minN) });
+          surprisePct: e.surprisePct, surpriseBars: e.surpriseBars, surpriseKind: e.surpriseKind ?? null, n: s?.count ?? 0, pooled: rs.pooled, median: s?.median ?? null, pUp: s?.pUp ?? null,
+          edge: rs.edge, verdict: rs.verdict });
       }
       setRows(out);
     } finally { setRunning(false); setProgress(null); }

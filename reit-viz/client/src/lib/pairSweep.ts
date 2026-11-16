@@ -96,6 +96,20 @@ export function adfPValue(series: number[]): number {
   const tStat = se > 0 ? beta / (se / Math.sqrt(c)) : 0;
   return tStat < -3.43 ? 0.01 : tStat < -2.86 ? 0.05 : tStat < -2.57 ? 0.1 : tStat < -1.94 ? 0.2 : 0.5;
 }
+/** Trading days per bar of a result's half-life at a run frequency: half-life is
+ *  reported in weeks / months on Weekly / Monthly, in trading days otherwise
+ *  (Daily and the "on daily" modes). */
+export function halfLifeDaysPerBar(freq: string): number {
+  return freq === "weekly" ? 5 : freq === "monthly" ? 21 : 1;
+}
+
+/** Colour tier of a half-life, on day thresholds (under 30 / 63 / 126 trading
+ *  days) converted to the run's bar unit: 0 = fastest … 3 = slow or none. */
+export function halfLifeTier(halfLife: number, freq: string): 0 | 1 | 2 | 3 {
+  const d = halfLife * halfLifeDaysPerBar(freq);
+  return d < 30 ? 0 : d < 63 ? 1 : d < 126 ? 2 : 3;
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface PairResult {
@@ -171,6 +185,12 @@ export function runPairSweep(p: PairSweepPayload): PairResult | null {
   const overlapDates = overlapIndices.map((i) => dates[i]);
   let workingSeries: number[];
   let mapToDaily: (idx: number) => number;
+  // Series the half-life / Hurst / ADF are fitted on, and trading days per bar of
+  // it (to report half-life in days). The "on daily" modes fit on the native
+  // weekly / monthly bars: the forward-filled daily copy is flat 4 days in 5, which
+  // drags the AR(1) slope toward 0 (half-life biased long) and fakes Hurst / ADF.
+  let statSeries: number[] | null = null;
+  let statDaysPerBar = 1;
 
   if (freqMode === "weekly" || freqMode === "monthly") {
     const downsampled = weeklyDownsample(
@@ -187,6 +207,8 @@ export function runPairSweep(p: PairSweepPayload): PairResult | null {
       }
       workingSeries = mapped;
       mapToDaily = (i) => i;
+      statSeries = downsampled.closes;
+      statDaysPerBar = spreadSeries.length / downsampled.closes.length;
     } else {
       workingSeries = downsampled.closes;
       mapToDaily = (i) => getDailyIndexFromWeekly(i, downsampled);
@@ -196,9 +218,12 @@ export function runPairSweep(p: PairSweepPayload): PairResult | null {
     mapToDaily = (i) => i;
   }
 
-  const halfLife = computeHalfLife(workingSeries);
-  const hurst = computeHurst(workingSeries);
-  const adfP = adfPValue(workingSeries);
+  // z windows stay on the daily-stepped series in the "on daily" modes: that daily
+  // sliding window over weekly / monthly values is what the mode is for.
+  const stats = statSeries ?? workingSeries;
+  const halfLife = computeHalfLife(stats) * statDaysPerBar;
+  const hurst = computeHurst(stats);
+  const adfP = adfPValue(stats);
 
   let bestResult: any = null;
   let bestScore = -1;

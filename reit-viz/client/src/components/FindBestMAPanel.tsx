@@ -179,7 +179,7 @@ export function FindBestMAPanel({
                   key={m}
                   variant={mode === m ? "default" : "secondary"}
                   size="sm"
-                  className="h-6 px-1 text-[10px]"
+                  className="h-auto min-h-6 px-1 py-0.5 text-[10px] leading-tight whitespace-normal"
                   onClick={() => setMode(m)}
                   disabled={running}
                   title={MODE_DESCRIPTIONS[m]}

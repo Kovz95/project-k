@@ -73,11 +73,15 @@ const LABELS: Record<string, string> = {
 // Mkt Cap / Sales / $ ADV are stored in $ millions (shown as …M / …B) → scale 1e6
 // so "> 2B" / "500M-2B" filter in the units on screen.
 const MM_COLS = new Set(["marketCapMM", "salesMM", "dollarVolMM"]);
-const guCol = (key: string, type: FilterColumn<GlobalRecord>["type"]): FilterColumn<GlobalRecord> =>
-  ({ key, type, label: LABELS[key], get: (r) => r[key], ...(MM_COLS.has(key) ? { scale: 1e6 } : {}) });
-const GU_COLUMNS: FilterColumn<GlobalRecord>[] = [
+const guCol = (key: string, type: FilterColumn<GlobalRecord>["type"], label = LABELS[key]): FilterColumn<GlobalRecord> =>
+  ({ key, type, label, get: (r) => r[key], ...(MM_COLS.has(key) ? { scale: 1e6 } : {}) });
+// Filter columns; `classLabel` relabels the classification levels for the
+// active taxonomy (BICS mode → Bloomberg spellings), same as the headers.
+// Keys stay the FactSet field names so saved filters keep working.
+const guColumns = (classLabel?: (k: string) => string): FilterColumn<GlobalRecord>[] => [
   guCol("ticker", "text"), guCol("name", "text"),
-  ...CAT.map((k) => guCol(k, "cat")), ...NUM.map((k) => guCol(k, "num")),
+  ...CAT.map((k) => guCol(k, "cat", (classLabel && (ALL_CLASS_KEYS as readonly string[]).includes(k) ? classLabel(k) : LABELS[k]) || k)),
+  ...NUM.map((k) => guCol(k, "num")),
   guCol("nextEarnings", "date"),
   // Last report date (FMP calendar actuals, refreshed server-side every 6h) — same as Universe › Workbook.
   { key: "reported", type: "date", label: GLOBAL_COLS.reported.label, get: (r) => r.reportedDate ?? null },
@@ -170,7 +174,8 @@ export default function GlobalUniverseExplorer() {
   // keep names whose latest report falls in the last N days (0 = any report on record).
   const [reportedOnly, setReportedOnly] = useState(false);
   const [reportedWithinDays, setReportedWithinDays] = useState(14);
-  const cf = useColumnFilters(GU_COLUMNS, { persistKey: "global-universe" });
+  const guFilterColumns = useMemo(() => guColumns(classTax.isBics ? classTax.label : undefined), [classTax]);
+  const cf = useColumnFilters(guFilterColumns, { persistKey: "global-universe" });
 
   // ── Workspace save/restore. The page index is left out: it resets to 0 on
   // every filter/sort change, so a restored value would be clobbered anyway. ──

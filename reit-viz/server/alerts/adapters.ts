@@ -123,7 +123,7 @@ const maSlope: Adapter = async (spec) => {
       label: `${arrow(ev.direction)} ${ev.kind === "slope" ? "slope flip" : "curvature flip"} · ${b.maType.toUpperCase()} ${b.period}`,
       direction: ev.direction === "up" ? 1 : -1,
       date: ev.dailyDate,
-      detail: `${b.side} edge ${fmt(b.edge)}pp · t ${fmt(b.tStat, 1)} · ${b.side === "up" ? b.nUp : b.nDown} events`,
+      detail: `${b.side} edge ${fmt(b.edge)}pp · t ${fmt(b.tStat, 1)} · ${b.rankN ?? (b.side === "up" ? b.nUp : b.nDown)} events${b.rankWindow === "train" ? " (train window)" : ""}`,
     });
   }
   return hits;
@@ -205,7 +205,7 @@ const patternScreener: Adapter = async (spec) => {
         label: `${h.direction > 0 ? "▲" : h.direction < 0 ? "▼" : "•"} ${h.label}${h.kind === "channel" ? " channel" : ""}`,
         direction: h.direction,
         date: h.endTime,
-        detail: `conf ${Math.round(h.confidence * 100)}% · R² ${h.r2.toFixed(2)}${h.touches ? ` · ${h.touches} touches` : ""} · since ${h.startTime}`,
+        detail: `conf ${Math.round(h.confidence * 100)}% ${h.r2 != null ? ` · R² ${h.r2.toFixed(2)}` : ""}${h.touches ? ` · ${h.touches} touches` : ""} · since ${h.startTime}`,
       });
     }
     return hits;

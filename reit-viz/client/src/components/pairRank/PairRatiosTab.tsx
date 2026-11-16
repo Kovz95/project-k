@@ -56,8 +56,8 @@ function ratioColumns(ctx: RatioColCtx): Array<FilterColumn<RatioPair> & { hint:
     { key: "zscore", type: "num", label: PS.z("logRatio", ctx.lb), hint: { ...PSH.z("logRatio", ctx.lbLong), note: "The Avg ratio / Ratio std dev columns are the plain ratio's, so they won't reproduce this z exactly." }, get: (p) => p.zScore },
     { key: "mean", type: "num", label: PS.avgRatio(ctx.lb), hint: PSH.avgRatio(ctx.lbLong), get: (p) => p.mean },
     { key: "std", type: "num", label: PS.ratioSd(ctx.lb), hint: PSH.ratioSd(ctx.lbLong), get: (p) => p.std },
-    { key: "chg30", type: "num", label: "Ratio chg %, 30 trading days", hint: { does: "% change of the ratio A ÷ B over the last 30 bars (trading days, not calendar days)." }, get: (p) => p.pctChange30d },
-    { key: "chg90", type: "num", label: "Ratio chg %, 90 trading days", hint: { does: "% change of the ratio A ÷ B over the last 90 bars (trading days, not calendar days).", note: "Needs more than 90 bars inside the lookback; shows 0 when the lookback is shorter." }, get: (p) => p.pctChange90d },
+    { key: "chg30", type: "num", label: "Ratio chg %, 30 trading days", hint: { does: "% change of the ratio A ÷ B over the last 30 bars (trading days, not calendar days).", note: "Uses the pair's own history, whatever the lookback. Blank when the pair has 30 or fewer joint prints." }, get: (p) => p.pctChange30d },
+    { key: "chg90", type: "num", label: "Ratio chg %, 90 trading days", hint: { does: "% change of the ratio A ÷ B over the last 90 bars (trading days, not calendar days).", note: "Uses the pair's own history, so it is filled on the 60d lookback too. Blank when the pair has 90 or fewer joint prints." }, get: (p) => p.pctChange90d },
   ];
 }
 
@@ -72,9 +72,14 @@ interface RatioPair {
   zScore: number;
   mean: number;
   std: number;
-  pctChange30d: number;
-  pctChange90d: number;
+  /** null = the pair has 30 / 90 or fewer usable joint prints (shown blank). */
+  pctChange30d: number | null;
+  pctChange90d: number | null;
 }
+
+const nanToNull = (v: number): number | null => (v === v ? v : null);
+const fmtChg = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`);
+const chgColor = (v: number | null) => (v == null ? "#94a3b8" : v > 0 ? "#22c55e" : v < 0 ? "#ef4444" : "#94a3b8");
 
 /** "A/B" as shown to the user — basket legs by name. */
 function pairLabel(p: RatioPair): string {
@@ -551,7 +556,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
       const rows: RatioPair[] = new Array(c.count);
       for (let k = 0; k < c.count; k++) {
         const o = k * RATIO_FIELDS, tickerA = legs[c.a[k]], tickerB = legs[c.b[k]];
-        rows[k] = { tickerA, tickerB, currentRatio: c.vals[o], zScore: c.vals[o + 1], mean: c.vals[o + 2], std: c.vals[o + 3], pctChange30d: c.vals[o + 4], pctChange90d: c.vals[o + 5], ...(legKeys.length ? { labelA: labelOf(tickerA), labelB: labelOf(tickerB) } : {}) };
+        rows[k] = { tickerA, tickerB, currentRatio: c.vals[o], zScore: c.vals[o + 1], mean: c.vals[o + 2], std: c.vals[o + 3], pctChange30d: nanToNull(c.vals[o + 4]), pctChange90d: nanToNull(c.vals[o + 5]), ...(legKeys.length ? { labelA: labelOf(tickerA), labelB: labelOf(tickerB) } : {}) };
       }
       setAllPairs(rows);
     }).finally(() => { if (live) setRatioBusy(false); pool.terminate(); });
@@ -573,13 +578,15 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
     const applyFilter = (
       arr: RatioPair[],
       vf: ValueFilter,
-      getter: (p: RatioPair) => number
+      getter: (p: RatioPair) => number | null
     ) => {
       const min = vf.min.trim() !== "" ? parseFloat(vf.min) : null;
       const max = vf.max.trim() !== "" ? parseFloat(vf.max) : null;
       if (min === null && max === null) return arr;
       return arr.filter((p) => {
         const val = getter(p);
+        // A blank value can't satisfy a range (null would coerce to 0).
+        if (val == null) return !((min !== null && !isNaN(min)) || (max !== null && !isNaN(max)));
         return !(
           (min !== null && !isNaN(min) && val < min) ||
           (max !== null && !isNaN(max) && val > max)
@@ -602,10 +609,10 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
         list.sort((a, b) => pairLabel(a).localeCompare(pairLabel(b)));
         break;
       case "change30":
-        list.sort((a, b) => Math.abs(b.pctChange30d) - Math.abs(a.pctChange30d));
+        list.sort((a, b) => (b.pctChange30d == null ? -1 : Math.abs(b.pctChange30d)) - (a.pctChange30d == null ? -1 : Math.abs(a.pctChange30d)));
         break;
       case "change90":
-        list.sort((a, b) => Math.abs(b.pctChange90d) - Math.abs(a.pctChange90d));
+        list.sort((a, b) => (b.pctChange90d == null ? -1 : Math.abs(b.pctChange90d)) - (a.pctChange90d == null ? -1 : Math.abs(a.pctChange90d)));
         break;
     }
     return list;
@@ -688,7 +695,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
     const header = "Pair,Current Ratio,Z-Score (log ratio),Mean (ratio),Std Dev (ratio),30d Chg%,90d Chg%";
     const rows = cf.apply(filteredPairs).map(
       (p) =>
-        `"${pairLabel(p)}",${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d.toFixed(2)},${p.pctChange90d.toFixed(2)}`
+        `"${pairLabel(p)}",${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d == null ? "" : p.pctChange30d.toFixed(2)},${p.pctChange90d == null ? "" : p.pctChange90d.toFixed(2)}`
     );
     const csv = [header, ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -1211,32 +1218,10 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                       <td className="text-right px-2 py-1.5 text-muted-foreground">{pair.mean.toFixed(3)}</td>
                       <td className="text-right px-2 py-1.5 text-muted-foreground">{pair.std.toFixed(3)}</td>
                       <td className="text-right px-2 py-1.5">
-                        <span
-                          style={{
-                            color:
-                              pair.pctChange30d > 0
-                                ? "#22c55e"
-                                : pair.pctChange30d < 0
-                                ? "#ef4444"
-                                : "#94a3b8",
-                          }}
-                        >
-                          {pair.pctChange30d >= 0 ? "+" : ""}{pair.pctChange30d.toFixed(1)}%
-                        </span>
+                        <span style={{ color: chgColor(pair.pctChange30d) }}>{fmtChg(pair.pctChange30d)}</span>
                       </td>
                       <td className="text-right px-2 py-1.5">
-                        <span
-                          style={{
-                            color:
-                              pair.pctChange90d > 0
-                                ? "#22c55e"
-                                : pair.pctChange90d < 0
-                                ? "#ef4444"
-                                : "#94a3b8",
-                          }}
-                        >
-                          {pair.pctChange90d >= 0 ? "+" : ""}{pair.pctChange90d.toFixed(1)}%
-                        </span>
+                        <span style={{ color: chgColor(pair.pctChange90d) }}>{fmtChg(pair.pctChange90d)}</span>
                       </td>
                       <td
                         className="px-2 py-0.5 w-[180px] min-w-[180px] max-w-[180px] cursor-zoom-in"

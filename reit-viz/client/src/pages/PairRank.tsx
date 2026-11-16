@@ -1332,7 +1332,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         ...(judgeRanks ? Object.fromEntries(judgeRanks.rank.map((arr, k) => [`j${k}`, arr[idx] || null])) : {}),
         ...(rungRanks ? { ...Object.fromEntries(rungRanks.rank.map((arr, k) => [`rung${k}`, arr[idx] || null])), align: rungRanks.align[idx] } : {}),
         // Within mode: cross-group cells are "no pair", so neutral = group-mates not decided.
-        score: st.score, wins: st.wins, losses: st.losses, neutral: grouped ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral, margin: st.avgMargin, agree: st.agreement,
+        score: st.score, wins: st.wins, losses: st.losses, neutral: grouped ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral, margin: st.avgMargin, agree: st.decided ? st.agreement : null, // no decided pairs = nothing to agree (engine reports 1)
         best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - rank,
         bestT: st.bestPair === null ? null : result.legs[st.bestPair], worstT: st.worstPair === null ? null : result.legs[st.worstPair],
         // Course: the name's live seasonal window on the favoured side (top half of its group / the run → bullish).
@@ -1576,7 +1576,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       ...(judgeRanks ? judgeRanks.labels.map((l, k) => JSON.stringify(`rank_judge${k + 1}_${l.label}${l.series ? ` @ ${l.series}` : ""}`)) : []),
     ];
     const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead, "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct"];
-    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : []), ...(r.course ? [JSON.stringify(r.course.label), r.course.bull ? "bull" : "bear", r.course.c.against ? 1 : 0, r.course.c.against ? r.course.c.recovered : r.course.c.held, r.course.c.against ? r.course.c.nAgainst : r.course.c.nOnTrack, r.course.c.restMean == null ? "" : r.course.c.restMean.toFixed(4)] : ["", "", "", "", "", ""])].join(","));
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree == null ? "" : r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : []), ...(r.course ? [JSON.stringify(r.course.label), r.course.bull ? "bull" : "bear", r.course.c.against ? 1 : 0, r.course.c.against ? r.course.c.recovered : r.course.c.held, r.course.c.against ? r.course.c.nAgainst : r.course.c.nOnTrack, r.course.c.restMean == null ? "" : r.course.c.restMean.toFixed(4)] : ["", "", "", "", "", ""])].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
   };
@@ -2274,7 +2274,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <td className="text-right pr-2 font-mono text-rose-400/90">{r.losses}</td>
                           <td className="text-right pr-2 font-mono text-muted-foreground">{r.neutral}</td>
                           <td className="text-right pr-2 font-mono">{fmtS(r.margin)}</td>
-                          <td className={`text-right pr-2 font-mono ${r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{Math.round(r.agree * 100)}%</td>
+                          <td className={`text-right pr-2 font-mono ${r.agree == null ? "text-muted-foreground" : r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{r.agree == null ? "—" : `${Math.round(r.agree * 100)}%`}</td>
                           <td className="text-right pr-2 whitespace-nowrap" data-testid={`prk-course-${r.ticker}`} title={r.course ? `Live ${r.course.bull ? "bullish" : "bearish"} window ${r.course.label} (t ${r.course.t.toFixed(2)})` : "No live seasonal window with a reading on the side this ranking favours"}>
                             {r.course ? <CourseBadge course={r.course.c} bull={r.course.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
                           </td>

@@ -623,3 +623,18 @@ export function trainTestCheck(res: DecileResult, mode: DecileMode, hi: number, 
   const avg = (xs: { test: number }[]) => (xs.length ? xs.reduce((s, x) => s + x.test, 0) / xs.length : NaN);
   return { rho, nCells: pairs.length, top, bottom, topTestAvg: avg(top), bottomTestAvg: avg(bottom) };
 }
+
+/** The Today table: every name's current cell under `mode`, with that cell's history from the
+ *  chosen split (All / Train / Test — the page's switch) and excess vs the same split's baseline.
+ *  Sorted best excess first; cells under `minN` get excess NaN (sink to the bottom). */
+export function todayCells(res: DecileResult, mode: DecileMode, split: DecileSplit, hi: number, minN: number, events: DecileEvents = "all") {
+  const g = (events === "entries" ? res.entryGrids : res.grids)[mode][split];
+  const base = g.baseline[hi];
+  return res.current
+    .map((c) => {
+      const pos = c[mode];
+      const cell = pos ? g.cells[hi][pos.w][pos.d] : null;
+      return { ...c, pos, cell, excess: cell && cell.n >= minN ? cell.mean - base.mean : NaN };
+    })
+    .sort((a, b) => (Number.isFinite(b.excess) ? b.excess : -Infinity) - (Number.isFinite(a.excess) ? a.excess : -Infinity));
+}

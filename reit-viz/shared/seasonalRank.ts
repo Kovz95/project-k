@@ -56,6 +56,28 @@ export function spanStart(y: number, doy: number): string {
   return mmdd === "02-29" && !isLeap(y) ? `${y}-02-28` : `${y}-${mmdd}`;
 }
 
+/** Default for Seasonal Rank's "starting within N days" (the Windows tab's soonDays). */
+export const SR_SOON_DAYS_DEFAULT = 14;
+export interface SRScanWindowLite { startMMDD: string; calendarDays?: number; avgReturn: number; tStat: number; startLabel?: string; endLabel?: string }
+/** Seasonal Rank › Forecast "Live windows (net)" / "Starting ≤N d (net)": per scan row, windows
+ *  open on asOf (+1 bullish, −1 bearish) and windows starting within `soonDays` calendar days
+ *  (same netting). `soonDays` is the Windows tab's "within N days" setting (default 14). */
+export function liveAndUpcomingNet(
+  windows: SRScanWindowLite[], asOf: string, soonDays: number = SR_SOON_DAYS_DEFAULT,
+): { live: number; liveT: number; liveLabel: string; next: number } {
+  const asDoy = doyIndex(asOf);
+  const N = Number.isFinite(soonDays) && soonDays >= 0 ? soonDays : SR_SOON_DAYS_DEFAULT;
+  let live = 0, liveT = 0, liveLabel = "", next = 0;
+  for (const w of windows) {
+    const sd = doyIndex(`2000-${w.startMMDD}`);
+    const into = (asDoy - sd + 366) % 366;
+    const len = w.calendarDays ?? 30;
+    if (into < len) { live += Math.sign(w.avgReturn); if (Math.abs(w.tStat) > Math.abs(liveT)) { liveT = w.tStat; liveLabel = `${w.startLabel} → ${w.endLabel}`; } }
+    else if ((sd - asDoy + 366) % 366 <= N) next += Math.sign(w.avgReturn);
+  }
+  return { live, liveT, liveLabel, next };
+}
+
 function firstAtOrAfter(dates: string[], iso: string): number {
   let lo = 0, hi = dates.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (dates[mid] < iso) lo = mid + 1; else hi = mid; }

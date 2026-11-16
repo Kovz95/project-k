@@ -968,9 +968,14 @@ export default function ZScoreOptimizer() {
       ...longH.map((h): FilterColumn<WindowResult> => ({ key: `ba-${h.label}`, type: "num", label: `Buy: ${optFilterLabel("avg", { h: h.label })}`, get: (r) => avg(r.buySummary, h.label) })),
       ...FORWARD_HORIZONS.map((h): FilterColumn<WindowResult> => ({ key: `sh-${h.label}`, type: "num", label: `Sell: ${optFilterLabel("hit", { h: h.label, band })}`, get: (r) => hit(r.sellSummary, h.label) })),
       ...longH.map((h): FilterColumn<WindowResult> => ({ key: `sa-${h.label}`, type: "num", label: `Sell: ${optFilterLabel("avg", { h: h.label })}`, get: (r) => avg(r.sellSummary, h.label) })),
+      // `pf-*` (kept for saved filters) is the BUY side; `pfs-*` is the SELL side.
       ...longH.map((h): FilterColumn<WindowResult> => ({
-        key: `pf-${h.label}`, type: "num", label: `${optFilterLabel("pf", { h: h.label })} (buy, else sell)`,
-        get: (r) => (r.buySummary?.count > 0 ? (r.buySummary.profitFactor as any)[h.label] : r.sellSummary?.count > 0 ? (r.sellSummary.profitFactor as any)[h.label] : null),
+        key: `pf-${h.label}`, type: "num", label: `Buy: ${optFilterLabel("pf", { h: h.label })}`,
+        get: (r) => (r.buySummary?.count > 0 ? (r.buySummary.profitFactor as any)[h.label] : null),
+      })),
+      ...longH.map((h): FilterColumn<WindowResult> => ({
+        key: `pfs-${h.label}`, type: "num", label: `Sell: ${optFilterLabel("pf", { h: h.label })}`,
+        get: (r) => (r.sellSummary?.count > 0 ? (r.sellSummary.profitFactor as any)[h.label] : null),
       })),
       { key: "score", type: "num", label: optFilterLabel("score"), get: (r) => r.compositeScore },
     ];
@@ -1729,13 +1734,14 @@ export default function ZScoreOptimizer() {
                                 {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`ba-${r.label}`, `Buy: ${optHeader("avg", { h: r.label })}`, undefined, optHelp("avg", { h: r.label })))}
                                 {FORWARD_HORIZONS.map((r) => winTh(`sh-${r.label}`, `Sell: ${optHeader("hit", { h: r.label, band: isBand })}`, undefined, optHelp("hit", { h: r.label, band: isBand })))}
                                 {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`sa-${r.label}`, `Sell: ${optHeader("avg", { h: r.label })}`, undefined, optHelp("avg", { h: r.label })))}
-                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`pf-${r.label}`, `${optHeader("pf", { h: r.label })} (buy, else sell)`, undefined, { ...optHelp("pf", { h: r.label }), note: "Shows the BUY side's profit factor when the window has buy signals, otherwise the SELL side's." }))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`pf-${r.label}`, `Buy: ${optHeader("pf", { h: r.label })}`, undefined, { ...optHelp("pf", { h: r.label }), note: "Buy signals only. – when the window has no buy signals." }))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`pfs-${r.label}`, `Sell: ${optHeader("pf", { h: r.label })}`, undefined, { ...optHelp("pf", { h: r.label }), note: "Sell signals only (a fall counts as a win). – when the window has no sell signals." }))}
                                 {winTh("score", optHeader("score"), undefined, optHelp("score", { score: "zscore" }))}
                               </tr>
                             </thead>
                             <tbody>
                               {winRows.length === 0 && winBase.length > 0 && (
-                                <tr><td colSpan={4 + (signalType === "both" ? 1 : 0) + FORWARD_HORIZONS.length * 2 + FORWARD_HORIZONS.filter((_, d) => d >= 2).length * 3} className="px-2 py-2 text-center text-muted-foreground italic">No rows match the column filters.</td></tr>
+                                <tr><td colSpan={4 + (signalType === "both" ? 1 : 0) + FORWARD_HORIZONS.length * 2 + FORWARD_HORIZONS.filter((_, d) => d >= 2).length * 4} className="px-2 py-2 text-center text-muted-foreground italic">No rows match the column filters.</td></tr>
                               )}
                               {winRows.flatMap((r) => {
                                 const isBest = r.window === e.bestWindow;
@@ -1770,11 +1776,11 @@ export default function ZScoreOptimizer() {
                                     {FORWARD_HORIZONS.filter((_, u) => u >= 2).map((i) => (
                                       <td key={`sa-${i.label}`} className={`text-center px-2 py-1 ${s.ss.count > 0 ? (s.ss.avgReturn[i.label] <= 0 ? "text-green-400" : "text-red-400") : ""}`}>{s.ss.count > 0 ? pctSigned(s.ss.avgReturn[i.label]) : "–"}</td>
                                     ))}
-                                    {FORWARD_HORIZONS.filter((_, u) => u >= 2).map((i) => {
-                                      const v = s.bs.count > 0 ? s.bs.profitFactor[i.label] : s.ss.profitFactor[i.label];
-                                      const has = s.bs.count > 0 || s.ss.count > 0;
-                                      return <td key={`pf-${i.label}`} className={`text-center px-2 py-1 ${has ? profitFactorColor(v) : ""}`}>{has ? (v >= 99 ? "∞" : v.toFixed(2)) : "–"}</td>;
-                                    })}
+                                    {([["pf", s.bs], ["pfs", s.ss]] as const).flatMap(([kp, side]) => FORWARD_HORIZONS.filter((_, u) => u >= 2).map((i) => {
+                                      const v = side.profitFactor[i.label];
+                                      const has = side.count > 0 && typeof v === "number" && !Number.isNaN(v);
+                                      return <td key={`${kp}-${i.label}`} className={`text-center px-2 py-1 ${has ? profitFactorColor(v) : ""}`}>{has ? (v >= 99 ? "∞" : v.toFixed(2)) : "–"}</td>;
+                                    }))}
                                     {x === 0 ? (
                                       <td className="text-center px-2 py-1" rowSpan={signalType === "both" ? subRows.length : 1}>
                                         <span className="inline-block px-1.5 py-0.5 rounded font-bold" style={{ backgroundColor: scoreColor(r.compositeScore), color: scoreTextColor(r.compositeScore) }}>{r.compositeScore}</span>

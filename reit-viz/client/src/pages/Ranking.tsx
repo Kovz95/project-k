@@ -1168,7 +1168,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       }
       const res = await apiRequest("POST", "/api/cohort-backtest", {
         tickers,
-        horizons: [60, 126, 252],
+        horizons: [63, 126, 252], // 3M / 6M / 12M = 63 / 126 / 252 trading days (21 per month)
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
@@ -2266,7 +2266,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                     const pct1 = (c: number) => `${(c * 100).toFixed(1)}%`;
                     const pct2 = (c: number) => `${(c * 100).toFixed(2)}%`;
                     const edgeColor = (c: number) => c > 0 ? "text-emerald-400" : c < 0 ? "text-rose-400" : "text-muted-foreground";
-                    const label = h === 60 ? "3M" : h === 126 ? "6M" : h === 252 ? "12M" : `${h}d`;
+                    const label = h === 63 ? "3M" : h === 126 ? "6M" : h === 252 ? "12M" : `${h}d`;
                     return (
                       <tr key={h} className="border-b border-border/30">
                         <td className="py-1.5 px-2 font-mono">{label}</td>

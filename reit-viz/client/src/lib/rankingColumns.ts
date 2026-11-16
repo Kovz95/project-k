@@ -130,7 +130,7 @@ export const RANK_GROUP_HELP = {
 export interface CohortColCtx { topN: number }
 
 export const COHORT_COLUMNS: ColumnDef<CohortColCtx>[] = [
-  { key: "horizon", header: "Horizon", help: { does: "Forward horizon the returns are measured over, from the anchor date (3M ≈ 60, 6M = 126, 12M = 252 trading days)." } },
+  { key: "horizon", header: "Horizon", help: { does: "Forward horizon the returns are measured over, from the anchor date (3M = 63, 6M = 126, 12M = 252 trading days)." } },
   { key: "n", header: (c) => `Top ${c.topN}: names`, help: GH.sampleSize("names in today's top-N that have forward data at this horizon") },
   { key: "mean", header: (c) => `Top ${c.topN} avg (log %)`, help: { does: "Mean forward log return of the cohort at this horizon." } },
   { key: "median", header: (c) => `Top ${c.topN} median (log %)`, help: { does: "Median forward log return of the cohort at this horizon." } },

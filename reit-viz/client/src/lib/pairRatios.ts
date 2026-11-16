@@ -10,7 +10,9 @@ export interface RatioStats {
   zScore: number;
   mean: number;
   std: number;
+  /** NaN when the pair has 30 or fewer usable joint prints. */
   pctChange30d: number;
+  /** NaN when the pair has 90 or fewer usable joint prints. */
   pctChange90d: number;
 }
 
@@ -29,7 +31,7 @@ export interface RatioScreen {
 export interface RatioColumns {
   a: Int32Array;
   b: Int32Array;
-  /** currentRatio, zScore, mean, std, pctChange30d, pctChange90d per row. */
+  /** currentRatio, zScore, mean, std, pctChange30d, pctChange90d per row (changes NaN = not enough history). */
   vals: Float64Array;
   count: number;
 }
@@ -41,8 +43,9 @@ export function screenRatios(scr: RatioScreen, onRow?: (done: number, total: num
   const T = series.reduce((m, s) => Math.max(m, s.length), 0);
   const must = mustInclude ? new Set(mustInclude) : null;
   const win = lookback === "all" ? Infinity : parseInt(lookback);
-  // Only the newest bars matter: enough for the window, and the 30 a pair must share.
-  const need = Math.max(win, 30);
+  // Only the newest bars matter: enough for the window and for the 90-bar change
+  // (a pair must still share at least 30).
+  const need = Math.max(win, 91);
   const shared = new Int32Array(T);
   const values = new Float64Array(T);
   const logs = new Float64Array(T);
@@ -100,8 +103,27 @@ export function screenRatios(scr: RatioScreen, onRow?: (done: number, total: num
       vals[o + 1] = logStd === 0 ? 0 : (Math.log(last) - logMean) / logStd;
       vals[o + 2] = mean;
       vals[o + 3] = std;
-      vals[o + 4] = L > 30 ? (values[L - 1] / values[L - 31] - 1) * 100 : 0;
-      vals[o + 5] = L > 90 ? (values[L - 1] / values[L - 91] - 1) * 100 : 0;
+      // 30/90-bar changes come from the pair's own history, not the z lookback: a
+      // 90-bar change is still a 90-bar change on the 60d lookback. NaN (blank)
+      // when the pair has too few usable joint prints. Reuse the window when it
+      // already holds every usable print back to 90 bars.
+      let r30 = NaN, r90 = NaN;
+      if (L > 90 && L === Math.min(found, win)) { r30 = values[L - 31]; r90 = values[L - 91]; }
+      else if (L > 30 && L === Math.min(found, win) && found < need) { r30 = values[L - 31]; }
+      else {
+        let c = 0;
+        for (let t = Math.min(T, datesLen) - 1; t >= 0 && c <= 90; t--) {
+          const x = sa[t], y = sb[t];
+          if (!(x > 0) || !(y > 0)) continue;
+          const ratio = x / y;
+          if (!isFinite(ratio)) continue;
+          if (c === 30) r30 = ratio;
+          if (c === 90) r90 = ratio;
+          c++;
+        }
+      }
+      vals[o + 4] = r30 === r30 ? (last / r30 - 1) * 100 : NaN;
+      vals[o + 5] = r90 === r90 ? (last / r90 - 1) * 100 : NaN;
       count++;
     }
     if ((i & 15) === 0) onRow?.(i, n);

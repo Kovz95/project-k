@@ -342,6 +342,14 @@ export default function WeeklyRanks() {
 
   // Week-over-week diff for the Changes view.
   const cmp = useMemo(() => (compareSnap ? compareRankings(order, compareSnap.order) : null), [order, compareSnap]);
+  // ONE "Places moved" definition everywhere (main table, movers table, Total places moved):
+  // compareRankings re-ranks both orders over the names they share, then diffs. New names
+  // have no number (shown as "New"); dropped names show as "Dropped" in the movers table.
+  const movedBy = useMemo(() => {
+    const m = new Map<string, number | null>();
+    for (const mv of cmp?.movers ?? []) m.set(mv.ticker, mv.delta);
+    return m;
+  }, [cmp]);
 
   // Per-column filters on the rank view. Rows are tickers in hand-ranked order;
   // filtering only hides rows (ranks / order are never changed by a filter).
@@ -362,9 +370,9 @@ export default function WeeklyRanks() {
       { key: "name", type: "text", label: "Name", get: (t) => metaMap.get(t)?.name ?? "" },
       { key: "sector", type: "cat", label: getClassTaxonomy().label("subindustry"), get: (t) => sectorLabel(t) },
       { key: "lw", type: "num", label: "Prior rank", get: (t) => lastWeekRank.get(t) ?? null },
-      { key: "delta", type: "num", label: "Places moved", get: (t) => { const lw = lastWeekRank.get(t); return lw != null ? lw - (pos.get(t) ?? 0) : null; } },
+      { key: "delta", type: "num", label: "Places moved", get: (t) => movedBy.get(t) ?? null },
     ];
-  }, [order, metaMap, lastWeekRank, courseOf]);
+  }, [order, metaMap, lastWeekRank, courseOf, movedBy]);
   const cf = useColumnFilters(rankFilterCols, { persistKey: "weekly-ranks" });
   const filteredOrder = useMemo(() => cf.apply(order), [cf.apply, order]);
 
@@ -372,11 +380,12 @@ export default function WeeklyRanks() {
     { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
     { key: "name", type: "text", label: "Name", get: (m) => metaMap.get(m.ticker)?.name ?? "" },
     { key: "from", type: "num", label: "Prior rank", get: (m) => m.from ?? null },
-    { key: "to", type: "num", label: "Rank now", get: (m) => m.to },
+    { key: "to", type: "num", label: "Rank now", get: (m) => m.to ?? null },
     { key: "delta", type: "num", label: "Places moved", get: (m) => m.delta ?? null },
   ], [metaMap]);
   const cfMovers = useColumnFilters(moverFilterCols, { persistKey: "weekly-ranks-changes" });
-  const moverBase = useMemo(() => cmp?.movers ?? [], [cmp]);
+  // Current names (compareRankings' movers) plus the names dropped since the snapshot.
+  const moverBase = useMemo<any[]>(() => (cmp ? [...cmp.movers, ...cmp.dropped.map((t) => ({ ticker: t, from: lastWeekRank.get(t) ?? null, to: null, delta: null, dropped: true }))] : []), [cmp, lastWeekRank]);
   const filteredMovers = useMemo(() => cfMovers.apply(moverBase), [cfMovers.apply, moverBase]);
 
   // Movers table sort — empty key keeps compareRankings' |Δ|-desc default.
@@ -436,8 +445,8 @@ export default function WeeklyRanks() {
         case "ticker": return m.ticker;
         case "name": return metaMap.get(m.ticker)?.name ?? "";
         case "from": return m.from ?? null;
-        case "to": return m.to;
-        case "delta": return m.delta ?? null; // NEW entries (no delta) sort last
+        case "to": return m.to ?? null;
+        case "delta": return m.delta ?? null; // New / Dropped entries (no number) sort last
         default: return null;
       }
     });
@@ -617,7 +626,7 @@ export default function WeeklyRanks() {
     filteredOrder.forEach((t) => {
       const i = order.indexOf(t);
       const lw = lastWeekRank.get(t);
-      const delta = lw != null ? lw - (i + 1) : "";
+      const delta = movedBy.get(t) ?? "";
       const lc = courseOf(t);
       const courseCsv = lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""];
       lines.push([i + 1, t, `"${(metaMap.get(t)?.name ?? t).replace(/"/g, '""')}"`, lw ?? "", delta, ...courseCsv].join(","));
@@ -639,7 +648,8 @@ export default function WeeklyRanks() {
     const i = order.indexOf(t);
     const meta = metaMap.get(t);
     const lw = lastWeekRank.get(t);
-    const delta = lw != null ? lw - (i + 1) : null;
+    const delta = movedBy.get(t) ?? null;
+    const isNew = !!compareSnap && lw == null;
     const inCycle = cycleSet.has(t);
     const inConflict = !inCycle && conflictSet.has(t);
     const armed = pinFrom === t;
@@ -667,7 +677,7 @@ export default function WeeklyRanks() {
         <td className="text-[10px] text-muted-foreground">{sectorLabel(t)}</td>
         <td className="text-right pr-2 font-mono text-muted-foreground">{lw ?? "—"}</td>
         <td className={`text-right pr-2 font-mono ${delta == null ? "text-muted-foreground" : delta > 0 ? "text-emerald-400" : delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`wr-delta-${t}`}>
-          {delta == null ? "—" : delta > 0 ? `+${delta}` : delta}
+          {delta == null ? (isNew ? <span className="text-cyan-300">New</span> : "—") : delta > 0 ? `+${delta}` : delta}
         </td>
         {(() => {
           const lc = courseOf(t);
@@ -1063,9 +1073,9 @@ export default function WeeklyRanks() {
                         </td>
                         <td className="p-1.5 text-muted-foreground truncate max-w-[240px]">{metaMap.get(m.ticker)?.name ?? ""}</td>
                         <td className="p-1.5 text-right font-mono text-muted-foreground">{m.from ?? "—"}</td>
-                        <td className="p-1.5 text-right font-mono">{m.to}</td>
-                        <td className={`p-1.5 pr-3 text-right font-mono ${m.delta == null ? "text-cyan-300" : m.delta > 0 ? "text-emerald-400" : m.delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`wr-mover-delta-${m.ticker}`}>
-                          {m.delta == null ? "NEW" : m.delta > 0 ? `+${m.delta}` : m.delta}
+                        <td className="p-1.5 text-right font-mono">{m.to ?? "—"}</td>
+                        <td className={`p-1.5 pr-3 text-right font-mono ${m.dropped ? "text-amber-400" : m.delta == null ? "text-cyan-300" : m.delta > 0 ? "text-emerald-400" : m.delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`wr-mover-delta-${m.ticker}`}>
+                          {m.dropped ? "Dropped" : m.delta == null ? "New" : m.delta > 0 ? `+${m.delta}` : m.delta}
                         </td>
                       </tr>
                     ))}

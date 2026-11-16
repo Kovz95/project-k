@@ -18,6 +18,15 @@ const DEFAULT_SR_CONFIG = {
   maPeriods: [20, 50, 100, 200],
   fibLookbackBars: 252,
   minTouches: 3,
+  // Opt-in touch-counting fixes used by evaluateTouches (horizontal + fib
+  // levels, and Fib Analysis). Off by default so Levels & Trendlines, Charts
+  // S/R, Level Proximity, walls, etc. keep their existing numbers.
+  /** Count a run of consecutive near-level bars as ONE touch (the run's first bar). */
+  mergeTouchRuns: false,
+  /** Include touches whose best move went through the level (negative) in avgBounceMagnitudePct. */
+  includeNegativeBounces: false,
+  /** Date (YYYY-MM-DD) recency / daysSinceLastTouch are measured from; "" = today. */
+  asOfDate: "" as string,
 };
 
 // ── Math helpers ───────────────────────────────────────────────────────────────
@@ -50,14 +59,24 @@ function evaluateTouches(levelPrice: number, ohlc: { closes: number[]; highs: nu
   const { closes, highs, lows, dates } = ohlc;
   const n = closes.length;
   const { tolerancePct, bounceLookahead, bounceThresholdPct, holdBars } = cfg;
+  const mergeRuns = !!cfg.mergeTouchRuns;
   const events: TouchEvent[] = [];
+  let lastTouchedIdx = -1;   // last bar near the level (any run)
+  let prevNear = false;
 
   for (let i = 0; i < n; i++) {
     const c = closes[i], h = highs[i], lo = lows[i];
     const closeTol = Math.abs(c - levelPrice) / c <= tolerancePct;
     const highTol = Math.abs(h - levelPrice) / levelPrice <= tolerancePct;
     const lowTol = Math.abs(lo - levelPrice) / levelPrice <= tolerancePct;
-    if (!closeTol && !highTol && !lowTol) continue;
+    const near = closeTol || highTol || lowTol;
+    const continuesRun = near && prevNear;
+    prevNear = near;
+    if (!near) continue;
+    lastTouchedIdx = i;
+    // Merged mode: a run of consecutive near-level bars is one touch, anchored
+    // (date, side, bounce/hold windows) on the run's first bar.
+    if (mergeRuns && continuesRun) continue;
     const side: "support" | "resistance" = c >= levelPrice ? "support" : "resistance";
     let bounced = false, bounceMag: number | null = null;
     const lookEnd = Math.min(n - 1, i + bounceLookahead);
@@ -96,14 +115,22 @@ function evaluateTouches(levelPrice: number, ohlc: { closes: number[]; highs: nu
   if (tc === 0) return { touches: events, touchCount: 0, bounceReverseCount: 0, bounceReverseRate: 0, avgBounceMagnitudePct: 0, holdCount: 0, holdRate: 0, lastTouchDate: null, daysSinceLastTouch: null, compositeScore: 0 };
   const brc = events.filter(e => e.bouncedReverse).length;
   const brr = brc / tc;
-  const mags = events.map(e => e.bounceMagnitudePct).filter((v): v is number => v !== null && v >= 0);
+  const keepNeg = !!cfg.includeNegativeBounces;
+  const mags = events.map(e => e.bounceMagnitudePct).filter((v): v is number => v !== null && Number.isFinite(v) && (keepNeg || v >= 0));
   const avgBounce = mags.length > 0 ? mags.reduce((s, v) => s + v, 0) / mags.length : 0;
   const holdCount = events.filter(e => e.heldWithoutBreak).length;
   const holdRate = holdCount / tc;
-  const sortedDates = [...events.map(e => e.date)].sort();
-  const lastDate = sortedDates[sortedDates.length - 1] ?? null;
-  const today = todayStr();
-  const daysSince = lastDate !== null ? daysBetween(lastDate, today) : null;
+  // Last bar that touched the level (in merged mode, the end of the latest run).
+  let lastDate: string | null;
+  if (mergeRuns) {
+    lastDate = lastTouchedIdx >= 0 ? (dates[lastTouchedIdx] ?? null) : null;
+  } else {
+    const sortedDates = [...events.map(e => e.date)].sort();
+    lastDate = sortedDates[sortedDates.length - 1] ?? null;
+  }
+  const anchor = cfg.asOfDate ? cfg.asOfDate : todayStr();
+  // Clamp at 0: with an as-of anchor a touch can't be "in the future".
+  const daysSince = lastDate !== null ? (cfg.asOfDate && lastDate > anchor ? 0 : daysBetween(lastDate, anchor)) : null;
   const touchScore = Math.min(tc / 10, 1);
   const recency = daysSince !== null ? Math.max(0, 1 - daysSince / 365) : 0;
   const composite = 0.3 * touchScore + 0.3 * brr + 0.2 * holdRate + 0.2 * recency;

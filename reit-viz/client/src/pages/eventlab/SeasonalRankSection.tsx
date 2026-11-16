@@ -32,7 +32,7 @@ import { Sparkline } from "@/components/perf/Sparkline";
 import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { checkWindowRelevance, seasonalStrength, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
-import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
+import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, liveAndUpcomingNet, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
 import {
   rankSeasonal, validateSeasonal, packBars, SR_VALIDATE_DEFAULTS,
   type SRInput, type SRRankResult, type SRRow, type SRValidateCfg, type SRValidateResult,
@@ -454,20 +454,12 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
   const liveBy = useMemo(() => {
     const m = new Map<string, { live: number; liveT: number; liveLabel: string; next: number }>();
     if (!scanRows || !res) return m;
-    const asDoy = doyIndex(res.asOf);
+    // "Starting ≤N d" uses the Windows tab's "within N days" setting (cfg.soonDays, default 14).
     for (const r of scanRows) {
-      let live = 0, liveT = 0, liveLabel = "", next = 0;
-      for (const w of [...(r.bullish ?? []), ...(r.bearish ?? [])] as SeasonalWindow[]) {
-        const sd = doyIndex(`2000-${w.startMMDD}`);
-        const into = (asDoy - sd + 366) % 366;
-        const len = w.calendarDays ?? 30;
-        if (into < len) { live += Math.sign(w.avgReturn); if (Math.abs(w.tStat) > Math.abs(liveT)) { liveT = w.tStat; liveLabel = `${w.startLabel} → ${w.endLabel}`; } }
-        else if ((sd - asDoy + 366) % 366 <= 14) next += Math.sign(w.avgReturn);
-      }
-      m.set(r.ticker, { live, liveT, liveLabel, next });
+      m.set(r.ticker, liveAndUpcomingNet([...(r.bullish ?? []), ...(r.bearish ?? [])] as SeasonalWindow[], res.asOf, cfg.soonDays));
     }
     return m;
-  }, [scanRows, res]);
+  }, [scanRows, res, cfg.soonDays]);
 
   // Course of each name's strongest live window per side (shared/seasonalScan courseStats, attached by the
   // scan). Only meaningful at the latest date: the scan's live windows are today's.
@@ -523,10 +515,10 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
     { key: "t", type: "num", label: swFilterLabel("spanT"), get: (v) => v.chosen.t },
     { key: "n", type: "num", label: swFilterLabel("spanN"), get: (v) => v.chosen.n },
     { key: "live", type: "num", label: swFilterLabel("live"), get: (v) => liveBy.get(v.ticker)?.live ?? null },
-    { key: "next", type: "num", label: swFilterLabel("next"), get: (v) => liveBy.get(v.ticker)?.next ?? null },
+    { key: "next", type: "num", label: swFilterLabel("next", { soonDays: cfg.soonDays }), get: (v) => liveBy.get(v.ticker)?.next ?? null },
     { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (v) => courseShare(courseFor(v)?.c) },
     { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (v) => courseFor(v)?.c.restMean ?? null },
-  ], [liveBy, courseBy, atLatest, expHeader]); // eslint-disable-line react-hooks/exhaustive-deps
+  ], [liveBy, courseBy, atLatest, expHeader, cfg.soonDays]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-seasonal-rank" });
 
   const [sortKey, setSortKey] = useState<SortKey>("rank");
@@ -678,7 +670,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars }: {
             {th("t", swHeader("spanT"), "text-right", undefined, swHint("spanT"))}
             {th("n", swHeader("spanN"), "text-right", undefined, swHint("spanN"))}
             {th("live", swHeader("live"), "text-right", undefined, swHint("live"))}
-            {th("next", swHeader("next"), "text-right", undefined, swHint("next"))}
+            {th("next", swHeader("next", { soonDays: cfg.soonDays }), "text-right", undefined, swHint("next", { soonDays: cfg.soonDays }))}
             {th("course", COURSE_HEADER, "text-right", undefined, FORECAST_COURSE_HINT)}
             {th("rest", REST_HEADER, "text-right", undefined, restHint())}
             <th />
