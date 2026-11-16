@@ -48,12 +48,22 @@ export function liveTrack(w: Pick<SeasonalWindow, "current">, bullish: boolean):
   if (c.ret == null || c.ret === 0) return "live";
   return (bullish ? c.ret > 0 : c.ret < 0) ? "with" : "against";
 }
-/** Row tint for a live window: green-ish with the pattern, yellow against it. */
+/** Row tint for a live window: green-ish with the pattern, yellow against it.
+ *  The hover state keeps the SAME hue (just a touch stronger) — a tinted row
+ *  must never fall back to the generic gray hover, or its color reads as lost.
+ *  Callers apply their gray hover / open background ONLY to untinted rows
+ *  (see rowHoverClass). */
 export const LIVE_ROW_CLASS: Record<Exclude<LiveTrack, null>, string> = {
-  with: "bg-emerald-500/[0.08]",
-  against: "bg-yellow-400/[0.16]",
-  live: "bg-amber-500/[0.06]",
+  with: "bg-emerald-500/[0.08] hover:bg-emerald-500/[0.14]",
+  against: "bg-yellow-400/[0.16] hover:bg-yellow-400/[0.24]",
+  live: "bg-amber-500/[0.06] hover:bg-amber-500/[0.12]",
 };
+/** Row background for a seasonal window row: the live tint (hover keeps its
+ *  color) when the window is live, else the caller's neutral hover/open/base. */
+export function rowHoverClass(track: LiveTrack, neutral: { hover: string; open: string; base?: string }, isOpen: boolean): string {
+  if (track) return LIVE_ROW_CLASS[track];
+  return `${neutral.hover} ${isOpen ? neutral.open : neutral.base ?? ""}`;
+}
 export const LIVE_TITLE: Record<Exclude<LiveTrack, null>, string> = {
   with: "Live now and moving the pattern's way so far",
   against: "Live now but moving AGAINST the pattern so far",

@@ -26,7 +26,7 @@ import {
   seasonalStat,
   seasonalStrength,
   liveTrack,
-  LIVE_ROW_CLASS,
+  rowHoverClass,
   LIVE_TITLE,
   type SeasonalPatternRow,
   type SeasonalRankBy,
@@ -452,7 +452,7 @@ export function WindowsSection({
     );
   };
 
-  const liveRow = (w: SeasonalWindow) => { const t = liveTrack(w, bull); return t ? LIVE_ROW_CLASS[t] : null; };
+  const liveRow = (w: SeasonalWindow, isOpen: boolean, base = "") => rowHoverClass(liveTrack(w, bull), { hover: "hover:bg-accent/30", open: "bg-accent/40", base }, isOpen);
   const liveTitle = (w: SeasonalWindow) => { const t = liveTrack(w, bull); return t ? LIVE_TITLE[t] : null; };
   const symOf = (row: SeasonalPatternRow) => {
     const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
@@ -612,7 +612,7 @@ export function WindowsSection({
                           return (
                             <tr
                               key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}`}
-                              className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${liveRow(w) ?? (gi % 2 ? "bg-muted/10" : "")} ${isOpen ? "bg-accent/40" : ""}`}
+                              className={`border-b border-border/20 transition-colors cursor-pointer ${liveRow(w, isOpen, gi % 2 ? "bg-muted/10" : "")}`}
                               onClick={() => togglePath(row, w)}
                               title={liveTitle(w) ?? (isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day")}
                               data-live={liveTrack(w, bull) ?? undefined}
@@ -639,7 +639,7 @@ export function WindowsSection({
                     return (
                       <Fragment key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}-${i}`}>
                         <tr
-                          className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${liveRow(w) ?? ""} ${isOpen ? "bg-accent/40" : ""}`}
+                          className={`border-b border-border/20 transition-colors cursor-pointer ${liveRow(w, isOpen)}`}
                           onClick={() => togglePath(row, w)}
                           title={liveTitle(w) ?? (isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day")}
                           data-live={liveTrack(w, bull) ?? undefined}

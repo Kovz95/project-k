@@ -30,7 +30,7 @@ import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
 import { Sparkline } from "@/components/perf/Sparkline";
 import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
-import { checkWindowRelevance, seasonalStrength, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
+import { checkWindowRelevance, seasonalStrength, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
 import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, liveAndUpcomingNet, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
 import {
@@ -312,7 +312,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
               const track = p.status?.live ? liveTrack(p.w, bull) ?? "live" : null;
               return (
                 <Fragment key={key}>
-                  <tr className={`border-b border-border/40 hover:bg-muted/40 cursor-pointer ${track ? LIVE_ROW_CLASS[track] : ""} ${isOpen ? "bg-muted/40" : ""}`} onClick={() => setOpen(isOpen ? null : key)} title={track ? LIVE_TITLE[track] : undefined} data-live={track ?? undefined} data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
+                  <tr className={`border-b border-border/40 cursor-pointer ${rowHoverClass(track, { hover: "hover:bg-muted/40", open: "bg-muted/40" }, isOpen)}`} onClick={() => setOpen(isOpen ? null : key)} title={track ? LIVE_TITLE[track] : undefined} data-live={track ?? undefined} data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
                     <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{p.rank}</td>
                     <td className="px-1.5 font-mono font-medium" title={p.row.name}>{p.row.ticker}</td>
                     <td className="px-1.5 whitespace-nowrap">{p.w.startLabel} → {p.w.endLabel} <span className="text-muted-foreground">({p.w.calendarDays ?? "?"}d)</span></td>

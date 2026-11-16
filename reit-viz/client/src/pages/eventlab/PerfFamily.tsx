@@ -73,7 +73,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { swHeader, swHint, swFilterLabel, type SwConcept } from "@/lib/seasonalWindowColumns";
 import { periodCol, quarterCol, monthCol, eventCol, YEARS_COL, LAST_CLOSE_COL, EVENTS_COL, PATH_COL_HEADER, pathColHint } from "@/lib/perfGridColumns";
 import type { Hint } from "@/lib/hints/types";
-import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, liveTrack, LIVE_ROW_CLASS, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
+import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
@@ -618,7 +618,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                     return (
                     <Fragment key={`${row.ticker}-${row.direction}-${row.window.startMMDD}-${row.window.endMMDD}-${idx}`}>
                     <tr
-                      className={`border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer ${track ? LIVE_ROW_CLASS[track] : ""} ${isOpen ? "bg-accent/40" : ""}`}
+                      className={`border-b border-border/20 transition-colors cursor-pointer ${rowHoverClass(track, { hover: "hover:bg-accent/30", open: "bg-accent/40" }, isOpen)}`}
                       onClick={() => setOpenPath(isOpen ? null : pathKey)}
                       title={track ? LIVE_TITLE[track] : isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
                       data-live={track ?? undefined}
