@@ -8,14 +8,21 @@ import { ResponsiveContainer, ComposedChart, Line, Area, XAxis, YAxis, Tooltip, 
 import { CalendarRange, Loader2, X } from "lucide-react";
 import type { PathSet } from "@shared/perfPaths";
 import { Hinted } from "@/components/Hinted";
+import { fmtChange } from "@/lib/metricView";
 
-const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+const pctFmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+type PathUnit = "%" | "bp" | "pp" | "";
+/** "+1.23%" on price (unchanged); a metric's level unit: "+12.3bp" / "+0.12pp" / "+0.12". */
+const fmtU = (unit: PathUnit) => (v: number | null | undefined, d = 2) => (unit === "%" ? pctFmt(v, d) : fmtChange(v, unit, d));
 const quant = (s: number[], q: number) => { if (!s.length) return NaN; const p = (s.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p); return s[lo] + (s[hi] - s[lo]) * (p - lo); };
 const COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#fb923c", "#facc15", "#4ade80", "#22d3ee", "#e879f9", "#f87171", "#94a3b8"];
 
-export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys, activeKey, onKey, onClose, tableNote, onOpenPeriod }: {
+export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys, activeKey, onKey, onClose, tableNote, onOpenPeriod, unit = "%", metric }: {
   /** "Period in Charts" (docs/live-window-course-plan.md C2): open Charts with this period shaded in every year. */
   onOpenPeriod?: (data: PathSet) => void;
+  /** Metric runs (docs/metric-expansion-plan.md M2): the path's change unit ("%" = price) and the metric's name. */
+  unit?: PathUnit;
+  metric?: string;
   ticker: string;
   name?: string;
   title: string;
@@ -31,6 +38,9 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
   tableNote?: string;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const pct = fmtU(unit);
+  const uh = unit === "%" ? "%" : `(${unit || "chg"})`;
+  const what = metric ? `change in ${metric}` : "return";
   const { data, isLoading, error } = useQuery({ queryKey, queryFn: load, staleTime: 10 * 60 * 1000 });
   const done = useMemo(() => data?.instances.filter((i) => !i.live) ?? [], [data]);
   const live = data?.instances.find((i) => i.live);
@@ -80,25 +90,25 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
       </div>
       {isLoading && <div className="flex items-center gap-2 text-[11px] text-muted-foreground py-6 justify-center"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Building the path…</div>}
       {error && <div className="text-[11px] text-red-400 py-4 text-center">{(error as Error).message}</div>}
-      {!isLoading && !error && !data && <div className="text-[11px] text-muted-foreground py-4 text-center">No price data for this period.</div>}
+      {!isLoading && !error && !data && <div className="text-[11px] text-muted-foreground py-4 text-center">{metric ? `No ${metric} data for this period.` : "No price data for this period."}</div>}
       {data && (
         <div className="grid gap-3" style={{ gridTemplateColumns: "minmax(0, 1.7fr) minmax(240px, 1fr)" }}>
           <div className="min-w-0">
             <div className="text-[10px] text-muted-foreground mb-0.5">
-              {single ? "Cumulative return through the period" : <>Cumulative return — <span className="text-emerald-400">average</span> (ends on the table's number) · median (dashed) · middle half (band) · best / worst (faint){live ? <> · <span className="text-amber-400">in progress</span></> : null}</>}
+              {single ? `Cumulative ${what} through the period` : <>Cumulative {what} — <span className="text-emerald-400">average</span> (ends on the table's number) · median (dashed) · middle half (band) · best / worst (faint){live ? <> · <span className="text-amber-400">in progress</span></> : null}</>}
             </div>
             <div className="h-[220px]" data-testid="perf-path-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={rows} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
                   <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
                   <XAxis dataKey="k" type="number" domain={[0, Math.max(1, rows.length - 1)]} tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(k) => data.xLabels[k] ?? ""} tickCount={6} />
-                  <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(v) => `${Number(v).toFixed(0)}%`} width={44} />
+                  <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(v) => (unit === "%" ? `${Number(v).toFixed(0)}%` : unit === "bp" ? `${Number(v).toFixed(0)}bp` : `${Number(v).toFixed(2)}${unit}`)} width={44} />
                   <ReferenceLine y={0} stroke="#71717a" />
                   {data.zeroIndex !== undefined && <ReferenceLine x={data.zeroIndex} stroke="#fbbf24" strokeDasharray="3 3" label={{ value: "event", fontSize: 9, fill: "#fbbf24", position: "top" }} />}
                   {data.marks?.map((m, i) => <ReferenceLine key={i} x={m.index} stroke="#a1a1aa" strokeDasharray="2 3" label={{ value: m.label, fontSize: 9, fill: "#a1a1aa", position: "top" }} />)}
                   <Tooltip contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", fontSize: 11 }} labelFormatter={(k) => data.xLabels[Number(k)] ?? ""}
                     formatter={(v: any, key: any) => {
-                      const lbl: Record<string, string> = { mean: single ? "Return" : "Average", median: "Median", band: "Middle half", range: "Worst–best", live: "In progress" };
+                      const lbl: Record<string, string> = { mean: single ? (metric ? "Change" : "Return") : "Average", median: "Median", band: "Middle half", range: "Worst–best", live: "In progress" };
                       if (Array.isArray(v)) return [`${pct(v[0], 1)} … ${pct(v[1], 1)}`, lbl[key] ?? key];
                       return [pct(v), lbl[key] ?? String(key).replace(/^i_/, "")];
                     }} />
@@ -115,7 +125,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
           </div>
           <div className="min-w-0 flex flex-col gap-2 text-[11px]">
             <div className="grid grid-cols-2 gap-x-3 gap-y-1" data-testid="perf-path-stats">
-              <div><div className="text-[10px] text-muted-foreground">{single ? "Return" : "Average at end"}</div><div className="font-mono" data-testid="perf-path-end">{pct(endMean)}</div></div>
+              <div><div className="text-[10px] text-muted-foreground">{single ? (metric ? "Change" : "Return") : "Average at end"}</div><div className="font-mono" data-testid="perf-path-end">{pct(endMean)}</div></div>
               {!single && <div><div className="text-[10px] text-muted-foreground">Median at end</div><div className="font-mono" data-testid="perf-path-median">{done.length ? pct(quant(done.map((i) => i.final).sort((a, b) => a - b), 0.5)) : "—"}</div></div>}
               {!single && <div><div className="text-[10px] text-muted-foreground">Finished</div><div className="font-mono">{done.length}{live ? " + 1 in progress" : ""}</div></div>}
               {!single && <div><div className="text-[10px] text-muted-foreground">Up</div><div className="font-mono">{done.length ? `${up} of ${done.length} (${Math.round((up / done.length) * 100)}%)` : "—"}</div></div>}
@@ -130,7 +140,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
             {!single && (
               <div className="max-h-[170px] overflow-y-auto rounded border border-border/50">
                 <table className="w-full text-[10px]" data-testid="perf-path-instances">
-                  <thead className="sticky top-0 bg-card"><tr className="text-muted-foreground"><th className="text-left px-1.5 py-0.5 font-medium">{data.zeroIndex !== undefined ? "Event" : "Year"}</th><th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="ppath-col-final" span hint={{ does: `Return at the end of the ${data.zeroIndex !== undefined ? "event window" : "period"} for this ${data.zeroIndex !== undefined ? "event" : "year"}.` }}><span>Final %</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="low"><Hinted id="ppath-col-low" span hint={{ does: "Lowest running return reached during the instance (vs its start).", read: "The worst drawdown along the way." }}><span>Lowest %</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="high"><Hinted id="ppath-col-high" span hint={{ does: "Highest running return reached during the instance (vs its start)." }}><span>Highest %</span></Hinted></th></tr></thead>
+                  <thead className="sticky top-0 bg-card"><tr className="text-muted-foreground"><th className="text-left px-1.5 py-0.5 font-medium">{data.zeroIndex !== undefined ? "Event" : "Year"}</th><th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="ppath-col-final" span hint={{ does: `${metric ? `Change in ${metric}` : "Return"} at the end of the ${data.zeroIndex !== undefined ? "event window" : "period"} for this ${data.zeroIndex !== undefined ? "event" : "year"}.` }}><span>Final {uh}</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="low"><Hinted id="ppath-col-low" span hint={{ does: `Lowest running ${what} reached during the instance (vs its start).`, read: "The worst drawdown along the way." }}><span>Lowest {uh}</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="high"><Hinted id="ppath-col-high" span hint={{ does: `Highest running ${what} reached during the instance (vs its start).` }}><span>Highest {uh}</span></Hinted></th></tr></thead>
                   <tbody>
                     {[...data.instances].reverse().map((i) => {
                       const fin = i.points.filter(Number.isFinite);

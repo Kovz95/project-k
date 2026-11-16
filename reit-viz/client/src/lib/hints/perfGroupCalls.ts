@@ -62,22 +62,19 @@ export const PERF_GROUP_EXPLAINERS: ExplainerCatalog = {
 // (its change toggle and density chip use the shared-metric-* hints).
 export const PERF_METRIC_HINTS: HintCatalog = {
   "perf-metric": {
-    does: "Run Seasonal Patterns, Upcoming Windows, the in-window paths, Seasonal Rank and their group calls on any metric instead of price: a multiple (P/FFO, EV/EBITDA), a yield or cap rate, an estimate, short interest or a macro series.",
-    read: "Price is the default. On a metric, a change is measured as a % change (multiples) or a level change (bp for yields and other percent metrics, the metric's own units otherwise); the toggle next to the picker overrides it. Bullish / Bearish become Cheapening / Richening on valuation metrics (a falling multiple or a rising yield is cheapening) and Rising / Falling on other metrics, with green on the cheapening side.",
-    note: "Periods, Quarterly, Monthly, Event Returns and Regimes stay on price for now. Basket and pair rows are price only for now and are left out of a metric run. Series that update quarterly or less often are blocked (a calendar study would mostly reflect the reporting calendar).",
-  },
-  "perf-metric-price-only": {
-    does: "This view still runs on price: the metric picked for the Seasonal views applies only to Seasonal Patterns and Seasonal Rank for now.",
+    does: "Run every Performance view on any metric instead of price: Periods, Quarterly, Monthly, Event Returns, Seasonal Patterns / Upcoming Windows, Seasonal Rank, Regimes (the outcome side), their path sparklines and group calls. Pick a multiple (P/FFO, EV/EBITDA), a yield or cap rate, an estimate, short interest or a macro series.",
+    read: "Price is the default and one choice applies to every view. On a metric, a change is measured as a % change (multiples) or a level change (bp for yields and other percent metrics, the metric's own units otherwise); the toggle next to the picker overrides it. Bullish / Bearish become Cheapening / Richening on valuation metrics (a falling multiple or a rising yield is cheapening) and Rising / Falling on other metrics, with green on the cheapening side.",
+    note: "Basket rows use each basket's weighted-average metric; pair rows are price only for now and are left out of a metric run. Series that update quarterly or less often are blocked on the Seasonal views and on Monthly (monthly series are fine there); Periods, Quarterly, Event Returns and Regimes only warn. Monthly's \"touched +X\" threshold is in the change unit (bp on a yield).",
   },
   "perf-metric-summary": {
-    does: "What the Seasonal views are measuring: the metric, how its change is measured (% or level, with the unit) and what the two directions are called.",
+    does: "What the view is measuring: the metric, how its change is measured (% or level, with the unit) and what the two directions are called.",
   },
   "perf-metric-gate": {
     does: "How often the chosen metric changes value, checked on a sample of the scope's own series of it.",
-    read: "Quarterly or sparser series are blocked for seasonal studies; semi-monthly series (short interest) and series that rarely change get a warning.",
+    read: "Quarterly or sparser series are blocked for seasonal studies and Monthly; semi-monthly series (short interest) and series that rarely change get a warning. Periods, Quarterly, Event Returns and Regimes warn instead of blocking.",
   },
   "perf-metric-composites": {
-    does: "Basket and pair rows run on price only for now, so they are left out while a metric is picked. Switch the picker back to Price to see them.",
+    does: "Pair rows run on price only for now, so they are left out while a metric is picked (basket rows use each basket's weighted-average metric). Switch the picker back to Price to see the pairs.",
   },
   "perf-metric-missing": {
     does: "Names in scope that have no series for the chosen metric (for example names outside the workbook, which have price only). They are left out, never filled in with price.",

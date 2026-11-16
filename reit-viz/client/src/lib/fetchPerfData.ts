@@ -40,19 +40,26 @@ export async function fetchPerfData(
     for (const [k, v] of Object.entries(opts)) params.set(k, String(v));
   }
   const qs = params.toString();
+  // A metric run (docs/metric-expansion-plan.md M2) never reads the price-only static file.
+  const isMetric = !!opts?.metric && opts.metric !== "close";
   return (
-    (await fetchJsonArray("/data/performance.json")) ??
+    (isMetric ? null : await fetchJsonArray("/data/performance.json")) ??
     (await fetchJsonArray(`/api/performance${qs ? `?${qs}` : ""}`)) ??
     []
   );
 }
 
-// Accepts the intra-month touch threshold (%). Legacy call sites passed a
-// string id here which was always ignored — keep tolerating (and ignoring) it.
-export async function fetchMonthlySeasonality(touchPct?: number | string): Promise<any[]> {
-  const qs = typeof touchPct === "number" && Number.isFinite(touchPct) ? `?touch=${touchPct}` : "";
+// Accepts the intra-month touch threshold (%; in the change unit — bp … — on a level metric).
+// Legacy call sites passed a string id here which was always ignored — keep tolerating (and ignoring) it.
+// `metricParams` (docs/metric-expansion-plan.md M2): { metric, change } — absent = price.
+export async function fetchMonthlySeasonality(touchPct?: number | string, metricParams?: Record<string, string>): Promise<any[]> {
+  const params = new URLSearchParams();
+  if (typeof touchPct === "number" && Number.isFinite(touchPct)) params.set("touch", String(touchPct));
+  const isMetric = !!metricParams?.metric && metricParams.metric !== "close";
+  if (isMetric) for (const [k, v] of Object.entries(metricParams!)) params.set(k, v);
+  const qs = params.toString() ? `?${params.toString()}` : "";
   return (
-    (await fetchJsonArray("/data/performance-monthly-seasonality.json")) ??
+    (isMetric ? null : await fetchJsonArray("/data/performance-monthly-seasonality.json")) ??
     (await fetchJsonArray(`/api/performance/monthly-seasonality${qs}`)) ??
     []
   );

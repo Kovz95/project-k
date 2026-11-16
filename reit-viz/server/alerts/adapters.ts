@@ -1158,7 +1158,11 @@ const macroRegimeFlip: Adapter = async (spec) => {
   const mr = await import("@shared/macroRegimes");
   const s1 = mr.normalizeSpec(spec?.spec);
   const s2 = spec?.spec2 ? mr.normalizeSpec(spec.spec2) : null;
-  const res = await fetch(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(s1))}${s2 ? `&spec2=${encodeURIComponent(JSON.stringify(s2))}` : ""}`);
+  // Optional outcome metric (docs/metric-expansion-plan.md M2): the flip is the driver's, the
+  // "best before" ranking is on the metric. Absent = price (every alert saved before M2).
+  const isMetric = typeof spec?.metric === "string" && spec.metric && spec.metric !== "close";
+  const mq = isMetric ? `&metric=${encodeURIComponent(spec.metric)}${spec.change === "pct" || spec.change === "level" ? `&change=${spec.change}` : ""}` : "";
+  const res = await fetch(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(s1))}${s2 ? `&spec2=${encodeURIComponent(JSON.stringify(s2))}` : ""}${mq}`);
   const j = await res.json().catch(() => null);
   if (!res.ok || !j?.summary) throw new Error(j?.error ?? `regimes ${res.status}`);
   const today = j.summary.today as number;
@@ -1173,7 +1177,7 @@ const macroRegimeFlip: Adapter = async (spec) => {
     subject: name,
     label: `${label} → ${name} since ${j.summary.since}`,
     date: j.summary.since,
-    detail: best.length ? `Best in this state before${f ? " (vs Subind)" : ""}: ${best.map((r) => `${r.ticker} ${fmt(r[`rankScore${f}`], 1)}`).join(", ")} · weakest: ${worst.map((r) => r.ticker).join(", ")}` : undefined,
+    detail: best.length ? `Best in this state before${isMetric ? ` on ${spec.metric}` : ""}${f ? " (vs Subind)" : ""}:${best.map((r) => `${r.ticker} ${fmt(r[`rankScore${f}`], 1)}`).join(", ")} · weakest: ${worst.map((r) => r.ticker).join(", ")}` : undefined,
   }];
 };
 

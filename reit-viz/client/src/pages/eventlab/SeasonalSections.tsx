@@ -451,7 +451,7 @@ export function WindowsSection({
     const list = layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems.slice(0, FLAT_RENDER_CAP);
     return list.slice(0, 600).map(({ row, w }) => ({ key: `${row.ticker}|${w.startMMDD}|${w.calendarDays}`, row: row as any, startMMDD: w.startMMDD, days: w.calendarDays ?? 30 }));
   }, [showPaths, layout, tickerGroups, flatItems]);
-  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths, mv.metric);
+  const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale });
   const sparkCell = (row: SeasonalPatternRow, w: SeasonalWindow) => {
     if (!showPaths) return null;
     const v = sparks.get(`${row.ticker}|${w.startMMDD}|${w.calendarDays}`);

@@ -33,8 +33,10 @@ import { regimeScores, stateAt, regimeGroupRange } from "@/lib/perfGroupScores";
 import type { Hint } from "@/lib/hints/types";
 import {
   regimeStatHeader, regimeStatHint, regimeStatFilterLabel, gapHeader, gapHint, gapFilterLabel, LUCK_HEADER, LUCK_HINT, LUCK_FILTER_LABEL,
-  RANK_POS, RANK_SCORE, RANK_AVG, RANK_BLOCKS, MATRIX_CORNER, sensCorner, type RegimeColCtx,
+  RANK_POS, RANK_SCORE, RANK_BLOCKS, MATRIX_CORNER, sensCorner, rankAvgCol, rankScoreHint, type RegimeColCtx,
 } from "@/lib/regimeColumns";
+// Outcome metric (docs/metric-expansion-plan.md §3.4, M2): the page's metric + change mode.
+import { PRICE_VIEW, fmtChange, groupWords, type MetricView } from "@/lib/metricView";
 
 /** Default range widening for the Regimes group calls: nearest option to the prod walk-forward fit
  *  (10Y 91d preset, 2026-11-13: ×1.30 / ×1.26). Validate re-fits for other regimes. */
@@ -90,6 +92,9 @@ interface Props {
   setCfg: (p: Partial<RegimeCfg>) => void;
   /** Group calls (docs/perf-group-calls-plan.md P5): scope names' vs-rest-of-scope bars from the page. */
   groupCalls?: { bars: Record<string, { date: string; close: number }[]> | null; scope: string[]; busy: boolean; busyText?: string } | null;
+  /** The OUTCOME series (docs/metric-expansion-plan.md §3.4): price (default) or a metric with its
+   *  change mode. The driver side is unchanged. */
+  mv?: MetricView;
 }
 
 const STATE_COLORS = ["#f59e0b", "#38bdf8", "#71717a"];
@@ -98,6 +103,11 @@ const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFin
 const fmt = (v: number | null | undefined, d = 0) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 const today = () => new Date().toISOString().slice(0, 10);
+/** A change in the outcome's unit: price = the old "+1.2%"; a level metric "+12.3bp" / "+0.12pp" / "+0.12". */
+type OutU = MetricView["unit"];
+const pctU = (unit: OutU) => (v: number | null | undefined, d = 1) => (unit === "%" ? pct(v, d) : fmtChange(v, unit, d));
+/** Tone with the outcome's favourable side: a multiple rising is red (upGreen = false). */
+const toneU = (upGreen: boolean) => (v: number | null | undefined) => (upGreen ? tone(v) : tone(v == null ? v : -v));
 
 // While-in stats (R1) and after-start stats (R3).
 const DUR = ["Ann", "Avg", "Med", "Win", "Ep"] as const;
@@ -130,7 +140,8 @@ function runRegimeWorker<T>(type: "stats" | "sens", payload: any): Promise<T> {
   const inline = async (): Promise<T> => {
     const m = await import("@/lib/macroRegimesClient");
     if (type === "stats") return m.computeRegimeRows(payload) as T;
-    return m.sensitivityGrid(payload.known, payload.spec, payload.end, [{ dates: payload.item.dates, ret: m.dailyReturns(payload.item.closes), excess: null }], 0) as T;
+    const oc = payload.change?.mode === "level" ? payload.change : undefined;
+    return m.sensitivityGrid(payload.known, payload.spec, payload.end, [{ dates: payload.item.dates, ret: m.dailyReturns(payload.item.closes, oc), excess: null }], 0, oc) as T;
   };
   return new Promise<T>((resolve, reject) => {
     let w: Worker;
@@ -170,7 +181,16 @@ function useKnown(spec: RegimeSpec | null) {
 /** The resolved spec's metadata with the page's current parameters. */
 const withMeta = (spec: RegimeSpec, resolved: RegimeSpec | undefined): RegimeSpec => (spec.driver === "CUSTOM" && resolved?.custom ? { ...spec, custom: resolved.custom } : spec);
 
-export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, groupCalls }: Props) {
+export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, groupCalls, mv: mvIn }: Props) {
+  // Outcome metric (M2). Price = every request, header and number exactly as before.
+  const mv = mvIn ?? PRICE_VIEW;
+  const onMetric = !mv.isPrice;
+  const mKey = onMetric ? `${mv.metric}|${mv.mode}` : "";
+  const mQuery = onMetric ? `&${new URLSearchParams(mv.params).toString()}` : "";
+  /** Client-side change rule (getMetricSeries units); undefined on price. */
+  const cChange = useMemo(() => (onMetric ? { mode: mv.mode, scale: mv.spec.scale } : undefined), [onMetric, mv.mode, mv.spec.scale]);
+  const fv = useMemo(() => pctU(mv.unit), [mv.unit]);
+  const tv = useMemo(() => toneU(mv.upGreen), [mv.upGreen]);
   const spec = useMemo(() => normalizeSpec(cfg.spec), [cfg.spec]);
   const spec2 = useMemo(() => (cfg.spec2 ? normalizeSpec(cfg.spec2) : null), [cfg.spec2]);
   const cross = !!spec2;
@@ -194,10 +214,11 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
 
   // ── Data ──
   const serverQ = useQuery({
-    queryKey: ["/perf-regimes", dSpecKey, dSpec2Key],
+    queryKey: ["/perf-regimes", dSpecKey, dSpec2Key, ...(onMetric ? [mKey] : [])],
     staleTime: 10 * 60 * 1000,
-    placeholderData: (prev: any) => prev,
-    queryFn: () => getJson(`/api/performance/regimes?spec=${encodeURIComponent(dSpecKey)}${dSpec2Key ? `&spec2=${encodeURIComponent(dSpec2Key)}` : ""}`),
+    // Keep the old rows only while re-running the SAME outcome (never price rows under a metric's headers).
+    placeholderData: (prev: any, prevQuery: any) => ((prevQuery?.queryKey?.[3] ?? "") === mKey ? prev : undefined),
+    queryFn: () => getJson(`/api/performance/regimes?spec=${encodeURIComponent(dSpecKey)}${dSpec2Key ? `&spec2=${encodeURIComponent(dSpec2Key)}` : ""}${mQuery}`),
   });
   const k1 = useKnown(dSpec), k2 = useKnown(dSpec2);
   const rSpec = useMemo(() => withMeta(dSpec, k1.data?.resolved), [dSpec, k1.data]);
@@ -206,16 +227,17 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const tl2 = useMemo(() => (rSpec2 && k2.data ? regimeTimeline(k2.data.known, rSpec2, end) : null), [k2.data, rSpec2, end]);
   const tl = useMemo<Timeline | null>(() => (k1.data && (!dSpec2 || k2.data) ? buildTimeline(k1.data.known, rSpec, end, k2.data?.known ?? null, rSpec2) : null), [k1.data, k2.data, rSpec, rSpec2, dSpec2, end]);
   const gcState = useMemo(() => (tl ? stateAt({ start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, end) : -1), [tl, end]);
-  const gcRangeFor = useCallback((mem: string[]) => (groupCalls?.bars && tl && gcState >= 0 ? regimeGroupRange(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, mem, gcState) : null), [groupCalls?.bars, tl, gcState]);
-  const gcScores = useMemo(() => (groupCalls?.bars && tl && gcState >= 0 ? regimeScores(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, gcState) : null), [groupCalls?.bars, tl, gcState]);
+  const gcRangeFor = useCallback((mem: string[]) => (groupCalls?.bars && tl && gcState >= 0 ? regimeGroupRange(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, mem, gcState, 21, cChange) : null), [groupCalls?.bars, tl, gcState, cChange]);
+  const gcScores = useMemo(() => (groupCalls?.bars && tl && gcState >= 0 ? regimeScores(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, gcState, undefined, 126, cChange) : null), [groupCalls?.bars, tl, gcState, cChange]);
   const summary = useMemo(() => (tl ? timelineSummary(tl) : null), [tl]);
   const names: string[] = tl?.names ?? serverQ.data?.names ?? driverOf(spec).dirNames;
 
   // Price-only scope names (outside the workbook): closes from the leg loader.
   const priceOnly = useMemo(() => rows.filter((r) => r.priceOnly).map((r) => String(r.ticker)), [rows]);
+  // Names outside the workbook have price only: a metric run leaves them out (listed in the note).
   const poQ = useQuery({
     queryKey: ["/perf-regimes-po", priceOnly.join(",")],
-    enabled: priceOnly.length > 0,
+    enabled: priceOnly.length > 0 && !onMetric,
     staleTime: 30 * 60 * 1000,
     queryFn: async () => {
       const out: { key: string; dates: string[]; closes: number[] }[] = [];
@@ -227,27 +249,36 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     },
   });
   const items = useMemo(() => [
-    ...(poQ.data ?? []),
+    ...(onMetric ? [] : poQ.data ?? []),
     ...composites.filter((c) => c.bars.length > 250).map((c) => ({ key: c.key, dates: c.bars.map((b) => b.date), closes: c.bars.map((b) => b.close) })),
-  ], [poQ.data, composites]);
+  ], [poQ.data, composites, onMetric]);
   const itemsKey = useMemo(() => items.map((i) => `${i.key}:${i.dates.length}`).join("|"), [items]);
   const workerQ = useQuery({
-    queryKey: ["/perf-regimes-w", dSpecKey, dSpec2Key, itemsKey],
+    queryKey: ["/perf-regimes-w", dSpecKey, dSpec2Key, itemsKey, ...(onMetric ? [mKey] : [])],
     enabled: !!k1.data && (!dSpec2 || !!k2.data) && items.length > 0,
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev: any) => prev,
-    queryFn: () => runRegimeWorker<Record<string, Record<string, number | null>>>("stats", { known: k1.data!.known, spec: rSpec, known2: k2.data?.known ?? null, spec2: rSpec2, end, items }),
+    // Composite (basket) bars on a metric run are the basket's metric: the same change rule.
+    queryFn: () => runRegimeWorker<Record<string, Record<string, number | null>>>("stats", { known: k1.data!.known, spec: rSpec, known2: k2.data?.known ?? null, spec2: rSpec2, end, items, ...(cChange ? { change: cChange } : {}) }),
   });
 
   // ── Rows ──
+  // A metric run: workbook names without the metric and names outside the workbook are left
+  // out (listed in the caveat line), never filled in with price.
+  const noMetricRows = useMemo(() => {
+    if (!onMetric) return [] as string[];
+    const scope = new Set(rows.filter((r) => !r.priceOnly).map((r) => String(r.ticker)));
+    const wbNo = ((serverQ.data?.rows ?? []) as any[]).filter((r) => r.noMetric && scope.has(r.ticker)).map((r) => String(r.ticker));
+    return [...wbNo, ...rows.filter((r) => r.priceOnly).map((r) => String(r.ticker))].sort();
+  }, [onMetric, rows, serverQ.data]);
   const allRows = useMemo(() => {
     const scope = new Set(rows.filter((r) => !r.priceOnly).map((r) => String(r.ticker)));
-    const wb = ((serverQ.data?.rows ?? []) as any[]).filter((r) => scope.has(r.ticker));
+    const wb = ((serverQ.data?.rows ?? []) as any[]).filter((r) => scope.has(r.ticker) && !(onMetric && r.noMetric));
     const w = workerQ.data ?? {};
-    const po = rows.filter((r) => r.priceOnly && w[r.ticker]).map((r) => ({ ticker: r.ticker, name: r.name || r.ticker, priceOnly: true, ...w[r.ticker] }));
+    const po = onMetric ? [] : rows.filter((r) => r.priceOnly && w[r.ticker]).map((r) => ({ ticker: r.ticker, name: r.name || r.ticker, priceOnly: true, ...w[r.ticker] }));
     const comp = composites.filter((c) => w[c.key]).map((c) => ({ ticker: c.key, name: c.isPair ? "Pair · ratio" : "Basket", isBasket: c.isBasket, isPair: c.isPair, ...w[c.key] }));
     return [...wb, ...po, ...comp];
-  }, [rows, serverQ.data, workerQ.data, composites]);
+  }, [rows, serverQ.data, workerQ.data, composites, onMetric]);
 
   // Visible states: those that can occur and have days; the flat / middle ones optionally hidden.
   const visible = useMemo(() => {
@@ -267,7 +298,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const spreadField = after ? `asp${H}${rel ? "Rel" : ""}` : rel ? "spreadRel" : "spread";
   const luckField = rel ? "luckRel" : "luck";
   const basisLbl = rel ? " vs Subind" : "";
-  const colCtx: RegimeColCtx = { after, h: AFTER_LABEL[H], rel };
+  const colCtx: RegimeColCtx = { after, h: AFTER_LABEL[H], rel, ...(onMetric ? { metric: mv.metric, unit: mv.unit } : {}) };
+  const rankAvgDef = rankAvgCol(onMetric ? { metric: mv.metric, unit: mv.unit } : undefined);
   const statLbl = (s: string) => regimeStatHeader(s, colCtx);
   const thinField = (k: number) => (after ? `a${k}h${H}N` : `s${k}Ep`);
 
@@ -282,7 +314,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
       const sf = rel ? "Rel" : "";
       const bl = rel ? " (vs subind)" : "";
       cols.push({ key: "rankScore", type: "num", label: `${RANK_SCORE.header}${bl}`, get: (r) => r[`rankScore${sf}`] ?? null });
-      cols.push({ key: "rankAvg", type: "num", label: `${RANK_AVG.header}${bl}`, get: (r) => r[`rankAvg${sf}`] ?? null });
+      cols.push({ key: "rankAvg", type: "num", label: `${rankAvgDef.header}${bl}`, get: (r) => r[`rankAvg${sf}`] ?? null });
       cols.push({ key: "rankBlocks", type: "num", label: RANK_BLOCKS.header, get: (r) => r[`rankBlocks${sf}`] ?? null });
       return cols;
     }
@@ -296,7 +328,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
       if (!after) cols.push({ key: "luck", type: "num", label: LUCK_FILTER_LABEL, get: (r) => r[luckField] ?? null });
     }
     return cols;
-  }, [visible, statsList, cross, crossStat, names, rel, after, rank, H, basisLbl, spreadField, luckField]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, statsList, cross, crossStat, names, rel, after, rank, H, basisLbl, spreadField, luckField, mKey, mv.unit]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-regimes" });
   const [sortKey, setSortKey] = useState("spread");
   const [sortAsc, setSortAsc] = useState(false);
@@ -341,17 +373,17 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const scopeTickers = useMemo(() => rows.filter((r) => !r.priceOnly).map((r) => String(r.ticker)), [rows]);
   const showSens = cfg.showSens && !cross;
   const sensQ = useQuery({
-    queryKey: ["/perf-regimes-sens", dSpecKey, scopeTickers.join(","), selItem ? "" : sel],
+    queryKey: ["/perf-regimes-sens", dSpecKey, scopeTickers.join(","), selItem ? "" : sel, ...(onMetric ? [mKey] : [])],
     enabled: showSens,
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev: any) => prev,
-    queryFn: () => getJson("/api/performance/regimes/sensitivity", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, tickers: scopeTickers, ticker: selItem ? undefined : sel || undefined }) }) as Promise<{ axes: SensAxes; cells: SensCell[]; names: number; ticker: string | null }>,
+    queryFn: () => getJson("/api/performance/regimes/sensitivity", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, tickers: scopeTickers, ticker: selItem ? undefined : sel || undefined, ...mv.params }) }) as Promise<{ axes: SensAxes; cells: SensCell[]; names: number; ticker: string | null }>,
   });
   const sensOneQ = useQuery({
-    queryKey: ["/perf-regimes-sens-one", dSpecKey, selItem?.key ?? ""],
+    queryKey: ["/perf-regimes-sens-one", dSpecKey, selItem?.key ?? "", ...(onMetric ? [mKey] : [])],
     enabled: showSens && !!selItem && !!k1.data,
     staleTime: 10 * 60 * 1000,
-    queryFn: () => runRegimeWorker<{ axes: SensAxes; cells: SensCell[] }>("sens", { known: k1.data!.known, spec: rSpec, end, item: selItem }),
+    queryFn: () => runRegimeWorker<{ axes: SensAxes; cells: SensCell[] }>("sens", { known: k1.data!.known, spec: rSpec, end, item: selItem, ...(cChange ? { change: cChange } : {}) }),
   });
 
   const loadPath = async (r: any, k: number) => {
@@ -359,17 +391,17 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     const it = items.find((i) => i.key === r.ticker);
     let dates: string[], closes: number[];
     if (it) { dates = it.dates; closes = it.closes; }
-    else { const pts = await loadLegCloses(r.ticker); dates = pts.map((p) => p.time); closes = pts.map((p) => p.value); }
+    else { const pts = await loadLegCloses(r.ticker, mv.metric); dates = pts.map((p) => p.time); closes = pts.map((p) => p.value); }
     if (!dates.length) return null;
-    return episodePaths(dates, closes, labelDates(dates, tl), k, names[k]);
+    return episodePaths(dates, closes, labelDates(dates, tl), k, names[k], 21, 126, cChange?.mode === "level" ? cChange : undefined);
   };
 
   usePublishRankSettings("regime", { spec, spec2, basis: cfg.basis }, "Regimes");
   const [valYears, setValYears] = useState(10);
   const valQ = useQuery({
-    queryKey: ["/perf-regimes-validate", dSpecKey, dSpec2Key, scopeTickers.join(","), valYears, cfg.basis],
+    queryKey: ["/perf-regimes-validate", dSpecKey, dSpec2Key, scopeTickers.join(","), valYears, cfg.basis, ...(onMetric ? [mKey] : [])],
     enabled: false,
-    queryFn: () => getJson("/api/performance/regimes/validate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, spec2: dSpec2, tickers: scopeTickers, years: valYears, basis: cfg.basis }) }) as Promise<RankValidateResult & { basis: string; ms: number }>,
+    queryFn: () => getJson("/api/performance/regimes/validate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, spec2: dSpec2, tickers: scopeTickers, years: valYears, basis: cfg.basis, ...mv.params }) }) as Promise<RankValidateResult & { basis: string; ms: number }>,
   });
 
   const csv = () => {
@@ -404,9 +436,9 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     return (
       <>
         <td className="px-1.5 text-right whitespace-nowrap border-l border-border" data-testid={`rg-course-${r.ticker}`}>
-          {c ? <CourseBadge course={c} bull={c.dir > 0} compact ctx="regime" /> : <span className="text-muted-foreground/50" title={summary && summary.daysIn ? `Today's spell is ${summary.daysIn} calendar days old — past the +${AFTER_LABEL[H]} horizon, or this name has no finished past spells${rel && (r.isBasket || r.isPair || r.priceOnly) ? " (no subindustry peers: switch to Absolute)" : ""}` : "No current spell"}>—</span>}
+          {c ? <CourseBadge course={c} bull={c.dir > 0} compact ctx="regime" unit={mv.unit} /> :<span className="text-muted-foreground/50" title={summary && summary.daysIn ? `Today's spell is ${summary.daysIn} calendar days old — past the +${AFTER_LABEL[H]} horizon, or this name has no finished past spells${rel && (r.isBasket || r.isPair || r.priceOnly) ? " (no subindustry peers: switch to Absolute)" : ""}` : "No current spell"}>—</span>}
         </td>
-        <td className="px-1.5 text-right" data-testid={`rg-rest-${r.ticker}`}>{c ? <CourseRest course={c} bull={c.dir > 0} ctx="regime" /> : <span className="text-muted-foreground/50">—</span>}</td>
+        <td className="px-1.5 text-right" data-testid={`rg-rest-${r.ticker}`}>{c ? <CourseRest course={c} bull={c.dir > 0} ctx="regime" unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}</td>
       </>
     );
   };
@@ -415,18 +447,20 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     <div data-testid="regimes-view" className="text-xs">
       {groupCalls && (
         <PerfGroupCalls
-          title={tl && gcState >= 0 ? `in the current regime: ${tl.names[gcState] ?? gcState}` : "— no current regime reading"}
+          title={tl && gcState >= 0 ? `in the current regime: ${tl.names[gcState] ?? gcState}${onMetric ? ` · ${mv.metric}` : ""}` : "— no current regime reading"}
           scores={gcScores}
           busy={groupCalls.busy || !tl}
           busyText={groupCalls.busy ? groupCalls.busyText : "Building the regime timeline…"}
           scope={groupCalls.scope}
-          fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`}
-          scoreNote={`Score = each name's annualised excess return vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ 126 days in the state.`}
-          validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid } } : null}
-          outcomeLabel="the group's excess return over the next month"
+          fmtScore={(x) => fv(x, 1)}
+          scoreNote={`Score = each name's ${onMetric ? `${mv.mode === "level" ? "per-year" : "annualised"} excess change in ${mv.metric}` : "annualised excess return"} vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ 126 days in the state.`}
+          validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, ...(cChange ? { change: cChange } : {}) } : null}
+          outcomeLabel={onMetric ? `the group's excess change in ${mv.metric} over the next month` : "the group's excess return over the next month"}
           rangeFor={gcRangeFor}
           widenDefaults={REGIME_WIDEN_DEFAULTS}
-          finding={cfg.preset === REGIME_PRESETS[0].key && !cfg.spec2 ? "Validated 2026-11-13 on prod (10Y yield 91d change, 166 monthly checks 2013–2026): 311 calls came true 51% of the time with a mean excess of −0.70% (t −0.6) — no edge. Read the calls as how groups have behaved in this state, not a forecast." : undefined}
+          unit={mv.unit}
+          words={groupWords(mv)}
+          finding={!onMetric && cfg.preset === REGIME_PRESETS[0].key && !cfg.spec2 ?"Validated 2026-11-13 on prod (10Y yield 91d change, 166 monthly checks 2013–2026): 311 calls came true 51% of the time with a mean excess of −0.70% (t −0.6) — no edge. Read the calls as how groups have behaved in this state, not a forecast." : undefined}
         />
       )}
       {/* Presets */}
@@ -435,8 +469,9 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
         <span className="order-last ml-auto flex items-center gap-2 text-[10px] text-muted-foreground" data-testid="rg-links">
           <a href="#/macro-sensitivity" className="inline-flex items-center gap-0.5 hover:text-foreground" title="Beta of each name to a macro factor (per 100bp) — the sensitivity view of the same question">Macro Sensitivity<ExternalLink className="w-2.5 h-2.5" /></a>
           <a href="#/macro-regime" className="inline-flex items-center gap-0.5 hover:text-foreground" title="The macro tape itself: growth × inflation quadrants">Macro Regime<ExternalLink className="w-2.5 h-2.5" /></a>
-          <AlertMeButton screenId="macro-regime-flip" route="/performance" defaultName={`Regime flip · ${specLabel(spec)}${spec2 ? ` × ${specLabel(spec2)}` : ""}`}
-            getSpec={() => ({ spec: { spec, spec2, basis: cfg.basis }, summary: `Every night: label ${specLabel(spec)}${spec2 ? ` crossed with ${specLabel(spec2)}` : ""}; alert when it enters a new state, with the names that ranked best in that state before.` })}
+          <AlertMeButton screenId="macro-regime-flip" route="/performance" defaultName={`Regime flip · ${specLabel(spec)}${spec2 ? ` × ${specLabel(spec2)}` : ""}${onMetric ? ` (${mv.metric})` : ""}`}
+            // Optional outcome metric (absent = price): the "best before" list ranks on it.
+            getSpec={() => ({ spec: { spec, spec2, basis: cfg.basis, ...(onMetric ? { metric: mv.metric, change: mv.mode } : {}) }, summary: `Every night: label ${specLabel(spec)}${spec2 ? ` crossed with ${specLabel(spec2)}` : ""}; alert when it enters a new state, with the names that ranked best in that state before${onMetric ? ` on ${mv.label}` : ""}.` })}
             testIdPrefix="rg-alert" />
         </span>
         {REGIME_PRESETS.map((p) => (
@@ -518,9 +553,20 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
         {cross && <span> Crossing splits history into up to 9 cells, so each has fewer spells — faded cells have fewer than {MIN_EPISODES}.</span>}
         {noRelRows && <span className="text-muted-foreground"> Baskets, pairs and names outside the workbook have no subindustry peers — switch to Absolute for their numbers.</span>}
       </div>
+      {onMetric && (
+        <div className="px-3 py-1 text-[10px] border-b border-border text-muted-foreground" data-testid="rg-metric-note">
+          <b className="text-foreground">Outcome: {mv.label}.</b>{" "}
+          {mv.mode === "level"
+            ? `Level changes are added up, not compounded: "Per year" = the average daily change × 252, months and after-start figures are sums of changes, all in ${mv.unit || "the metric's own units"}.`
+            : `% changes of ${mv.metric}, compounded like price.`}
+          {" "}Up = {mv.words.up.toLowerCase()}, down = {mv.words.down.toLowerCase()}{mv.words.upGood === false ? " (a rise shows red)" : ""}. The regime itself (the driver) is unchanged.
+          {noMetricRows.length > 0 && <span title={noMetricRows.join(", ")}> {noMetricRows.length} name{noMetricRows.length === 1 ? "" : "s"} with no {mv.metric} left out: {noMetricRows.slice(0, 10).join(", ")}{noMetricRows.length > 10 ? ` … +${noMetricRows.length - 10}` : ""}.</span>}
+          {composites.length === 0 ? null : <span> Basket rows use each basket's weighted-average {mv.metric}; pair rows are price only for now and are left out.</span>}
+        </div>
+      )}
 
       {cross && !rank && tl?.cross && summary && (
-        <CrossMatrix tl={tl} summary={summary} rows={shown} sel={selRow} field={(k) => field(k, crossStat)} stat={crossStat} statLbl={statLbl(crossStat)} basisLbl={isCount(crossStat) ? "" : basisLbl} hideFlat={cfg.hideFlat} />
+        <CrossMatrix tl={tl} summary={summary} rows={shown} sel={selRow} field={(k) => field(k, crossStat)} stat={crossStat} statLbl={statLbl(crossStat)} basisLbl={isCount(crossStat) ? "" : basisLbl} hideFlat={cfg.hideFlat} fv={fv} tv={tv} upGreen={mv.upGreen} />
       )}
 
       {showSens && (
@@ -528,6 +574,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           q={selItem ? sensOneQ : sensQ} rel={rel && !selItem} names={names} target={sel} setTarget={setSel}
           options={allRows.map((r) => r.ticker)} isComposite={!!selItem}
           onPick={(patch) => setCfg({ spec: normalizeSpec({ ...spec, ...patch }), preset: null })}
+          fv={fv} upGreen={mv.upGreen} unitLbl={mv.unit === "%" ? "%/yr" : `${mv.unit || "chg"}/yr`}
         />
       )}
 
@@ -536,7 +583,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
 
       {!loading && !err && (
         <>
-          {rank && <ValidatePanel q={valQ} years={valYears} setYears={setValYears} rel={rel} todayName={summary && summary.today >= 0 ? names[summary.today] : null} />}
+          {rank && <ValidatePanel q={valQ} years={valYears} setYears={setValYears} rel={rel} todayName={summary && summary.today >= 0 ? names[summary.today] : null} unit={mv.unit} metric={onMetric ? mv.metric : undefined} />}
           <ColumnFilterBar cf={cf} shown={shown.length} total={allRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
           <div className="overflow-x-auto">
             {rank ? (
@@ -546,8 +593,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                     <th className="px-1.5 py-1 text-right font-medium align-bottom" data-col="rank"><Hinted id="rg-col-rank" hint={RANK_POS.hint} span><span>{RANK_POS.header}</span></Hinted></th>
                     {th("ticker", "Ticker", "text-left")}
                     {th("name", "Name", "text-left")}
-                    {th("rankScore", RANK_SCORE.header, "text-right", { ...RANK_SCORE.hint, note: regimeStatHint("Avg", { after: false, h: "", rel }).note })}
-                    {th("rankAvg", RANK_AVG.header, "text-right", { ...RANK_AVG.hint, note: regimeStatHint("Avg", { after: false, h: "", rel }).note })}
+                    {th("rankScore", RANK_SCORE.header, "text-right", { ...rankScoreHint(onMetric ? { metric: mv.metric } : undefined), note: regimeStatHint("Avg", { ...colCtx, after: false, h: "" }).note })}
+                    {th("rankAvg", rankAvgDef.header, "text-right", { ...rankAvgDef.hint, note: regimeStatHint("Avg", { ...colCtx, after: false, h: "" }).note })}
                     {th("rankBlocks", RANK_BLOCKS.header, "text-right", RANK_BLOCKS.hint)}
                     {th("course", courseHead(AFTER_LABEL[H]), "text-right border-l border-border")}
                     {th("rest", restHead(AFTER_LABEL[H]), "text-right")}
@@ -563,8 +610,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                         <td className="px-1.5 py-1 text-right font-mono text-muted-foreground">{i + 1}</td>
                         <td className={`px-1.5 font-mono font-semibold whitespace-nowrap ${r.isBasket ? "text-amber-300" : ""}`}>{r.ticker}<OpenInChartsButton ticker={sym} label={comp?.label} source="Event Lab · Regime Rank" testId={`rg-rank-chart-${r.ticker}`} className="ml-1.5" /></td>
                         <td className="px-1.5 text-muted-foreground max-w-[220px] truncate" title={r.name}>{r.name}</td>
-                        <td className={`px-1.5 text-right font-mono tabular-nums font-semibold ${tone(r[`rankScore${f}`])}`} data-testid={`rg-rank-score-${r.ticker}`}>{fmt(r[`rankScore${f}`], 2)}</td>
-                        <td className={`px-1.5 text-right font-mono tabular-nums ${tone(r[`rankAvg${f}`])}`}>{pct(r[`rankAvg${f}`], 2)}</td>
+                        <td className={`px-1.5 text-right font-mono tabular-nums font-semibold ${tv(r[`rankScore${f}`])}`} data-testid={`rg-rank-score-${r.ticker}`}>{fmt(r[`rankScore${f}`], 2)}</td>
+                        <td className={`px-1.5 text-right font-mono tabular-nums ${tv(r[`rankAvg${f}`])}`}>{fv(r[`rankAvg${f}`], 2)}</td>
                         <td className="px-1.5 text-right font-mono tabular-nums text-muted-foreground">{fmt(r[`rankBlocks${f}`])}</td>
                         {courseCells(r)}
                       </tr>
@@ -642,15 +689,15 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                           const thin = (r[thinField(k)] ?? 0) < MIN_EPISODES;
                           const days = r[`s${k}Days`];
                           return (
-                            <td key={`${k}${s}`} className={`px-1.5 text-right font-mono tabular-nums ${si === 0 ? "border-l border-border" : ""} ${isCount(s) || s === "Win" ? "text-muted-foreground" : tone(v)} ${thin ? "opacity-40" : ""}`}
+                            <td key={`${k}${s}`} className={`px-1.5 text-right font-mono tabular-nums ${si === 0 ? "border-l border-border" : ""} ${isCount(s) || s === "Win" ? "text-muted-foreground" : tv(v)} ${thin ? "opacity-40" : ""}`}
                               title={after ? `${names[k]}: ${fmt(r[`a${k}Starts`])} starts, ${fmt(r[`a${k}h${H}N`])} with +${AFTER_LABEL[H]} finished${thin ? ` — thin: fewer than ${MIN_EPISODES}` : ""}`
-                                : `${fmt(days)} return days in ${names[k]} across ${fmt(r[`s${k}Ep`])} spells${thin ? ` — thin: fewer than ${MIN_EPISODES} spells` : ""}${(days ?? 0) < MIN_DAYS ? ` — under ${MIN_DAYS} days, no annualised figure` : ""}`}
+                                : `${fmt(days)} ${onMetric ? "change" : "return"} days in ${names[k]} across ${fmt(r[`s${k}Ep`])} spells${thin ? ` — thin: fewer than ${MIN_EPISODES} spells` : ""}${(days ?? 0) < MIN_DAYS ? ` — under ${MIN_DAYS} days, no annualised figure` : ""}`}
                               data-testid={`rg-cell-${r.ticker}-c${k}${s}`}>
-                              {isCount(s) || s === "Win" ? fmt(v) : pct(v, s === "Ann" ? 1 : 2)}
+                              {isCount(s) || s === "Win" ? fmt(v) : fv(v, s === "Ann" ? 1 : 2)}
                             </td>
                           );
                         }))}
-                        {!cross && <td className={`px-1.5 text-right font-mono tabular-nums font-semibold border-l border-border ${tone(r[spreadField])} ${(r[thinField(0)] ?? 0) < MIN_EPISODES || (r[thinField(1)] ?? 0) < MIN_EPISODES ? "opacity-40" : ""}`} data-testid={`rg-cell-${r.ticker}-spread`}>{pct(r[spreadField], after ? 2 : 1)}</td>}
+                        {!cross && <td className={`px-1.5 text-right font-mono tabular-nums font-semibold border-l border-border ${tv(r[spreadField])} ${(r[thinField(0)] ?? 0) < MIN_EPISODES || (r[thinField(1)] ?? 0) < MIN_EPISODES ? "opacity-40" : ""}`} data-testid={`rg-cell-${r.ticker}-spread`}>{fv(r[spreadField], after ? 2 : 1)}</td>}
                         {!cross && !after && <td className={`px-1.5 text-right font-mono tabular-nums ${luck != null && luck < 0.05 ? "text-emerald-400 font-semibold" : "text-muted-foreground"}`} data-testid={`rg-cell-${r.ticker}-luck`}>{luck == null ? "—" : luck.toFixed(2)}</td>}
                         {courseCells(r)}
                       </tr>
@@ -660,8 +707,10 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                             <PathPanel
                               ticker={r.ticker} name={r.name}
                               title={`After ${names[pathState ?? visible[0] ?? 0]} starts`}
-                              subtitle="each start, −1M … +6M trading days, rebased at the start close"
-                              queryKey={["/perf-regimes-path", dSpecKey, dSpec2Key, r.ticker, pathState ?? visible[0] ?? 0]}
+                              subtitle={`each start, −1M … +6M trading days, rebased at the start ${onMetric ? "value" : "close"}`}
+                              queryKey={["/perf-regimes-path", dSpecKey, dSpec2Key, r.ticker, pathState ?? visible[0] ?? 0, ...(onMetric ? [mKey, mv.spec.scale] : [])]}
+                              unit={mv.unit}
+                              metric={onMetric ? mv.metric : undefined}
                               load={() => loadPath(r, pathState ?? visible[0] ?? 0)}
                               keys={visible.map((k) => names[k])}
                               activeKey={names[pathState ?? visible[0] ?? 0]}
@@ -688,9 +737,11 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
 
 // ─── Regime Rank Validate (R4) ───────────────────────────────────────────────
 
-function ValidatePanel({ q, years, setYears, rel, todayName }: {
+function ValidatePanel({ q, years, setYears, rel, todayName, unit = "%", metric }: {
   q: { data?: RankValidateResult & { basis: string; ms: number }; isFetching: boolean; error: unknown; refetch: () => unknown };
   years: number; setYears: (y: number) => void; rel: boolean; todayName: string | null;
+  /** Outcome metric (M2): the top − bottom spread is in its unit. */
+  unit?: OutU; metric?: string;
 }) {
   const v = q.data;
   const r1 = v?.real[0];
@@ -702,7 +753,7 @@ function ValidatePanel({ q, years, setYears, rel, todayName }: {
     <div className="px-3 py-2 border-b border-border bg-card/30 space-y-1.5" data-testid="rg-validate">
       <div className="flex items-center gap-2 flex-wrap text-[11px]">
         <b>Validate</b>
-        <span className="text-muted-foreground">walk the rank forward: at each month-end, take the state then, score every name on blocks completed by then{rel ? " (vs Subind)" : ""}, and measure the next 1M / 3M. Placebo = the same walk with the regime series shifted in time (5 shifts).</span>
+        <span className="text-muted-foreground">walk the rank forward: at each month-end, take the state then, score every name on blocks completed by then{rel ? " (vs Subind)" : ""}, and measure the next 1M / 3M{metric ? ` change in ${metric}` : ""}. Placebo = the same walk with the regime series shifted in time (5 shifts).</span>
         <label className="flex items-center gap-1 ml-auto">last
           <select value={years} onChange={(e) => setYears(+e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="rg-val-years">
             {[5, 8, 10, 0].map((y) => <option key={y} value={y}>{y ? `${y} yrs` : "all history"}</option>)}
@@ -717,7 +768,7 @@ function ValidatePanel({ q, years, setYears, rel, todayName }: {
         <>
           <div className="text-[11px]" data-testid="rg-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">· {v.names} names · {v.rebalances} month-ends {v.from} → {v.to} · {(v.ms / 1000).toFixed(1)}s{todayName ? ` · today's state: ${todayName}` : ""}</span></div>
           <RankCorrTable testId="rg-val-table" rowHeader={{ label: "Horizon", hint: "Forward horizon tested, with the number of month-end dates behind it." }}
-            horizons={[""]} stats={["ic", "icT", "icPos", "spread", "spreadT"]} bucket="fifth" periods="dates"
+            horizons={[""]} stats={["ic", "icT", "icPos", "spread", "spreadT"]} bucket="fifth" periods="dates" spreadUnit={unit}
             extra={[{ col: "chance-t", label: G.chanceAbsT, hint: { ...GH.chanceAbsT(), does: "Median |rank corr. t| across the 5 time-shifted regime series: what chance looks like here." } }]}
             rows={v.real.map((h, hi) => ({
               testId: `rg-val-h${h.h}`,
@@ -884,9 +935,11 @@ function RegimeStrip({ tl, end, spec, label, testId }: { tl: Timeline; end: stri
 
 // ─── Cross matrix (R2) ───────────────────────────────────────────────────────
 
-function CrossMatrix({ tl, summary, rows, sel, field, stat, statLbl, basisLbl, hideFlat }: {
+function CrossMatrix({ tl, summary, rows, sel, field, stat, statLbl, basisLbl, hideFlat, fv = pct, tv = tone, upGreen = true }: {
   tl: Timeline; summary: ReturnType<typeof timelineSummary>; rows: any[]; sel: any | null; field: (k: number) => string;
   stat: string; statLbl: string; basisLbl: string; hideFlat: boolean;
+  /** Outcome formatting / tone (M2); defaults = price. */
+  fv?: (v: number | null | undefined, d?: number) => string; tv?: (v: number | null | undefined) => string; upGreen?: boolean;
 }) {
   const c = tl.cross!;
   const r1 = [0, 1, 2].slice(0, c.n1).filter((i) => !(hideFlat && i === 2));
@@ -901,7 +954,7 @@ function CrossMatrix({ tl, summary, rows, sel, field, stat, statLbl, basisLbl, h
   const vals = r1.flatMap((i) => r2.map((j) => val(i * 3 + j))).filter((v): v is number => v != null);
   const maxAbs = Math.max(1e-9, ...vals.map(Math.abs));
   const count = isCount(stat) || stat === "Win";
-  const bg = (v: number | null) => (v == null || count ? "transparent" : v >= 0 ? `rgba(52,211,153,${0.1 + 0.5 * Math.min(1, v / maxAbs)})` : `rgba(248,113,113,${0.1 + 0.5 * Math.min(1, -v / maxAbs)})`);
+  const bg = (v0: number | null) => { const v = v0 == null || upGreen ? v0 : -v0; return v == null || count ? "transparent" : v >= 0 ? `rgba(52,211,153,${0.1 + 0.5 * Math.min(1, v / maxAbs)})` : `rgba(248,113,113,${0.1 + 0.5 * Math.min(1, -v / maxAbs)})`; };
   return (
     <div className="px-3 py-2 border-b border-border bg-card/30" data-testid="rg-matrix">
       <div className="text-[11px] mb-1"><b>{sel ? sel.ticker : "Median of the names shown"}</b> <span className="text-muted-foreground">· {statLbl}{basisLbl} in each combination{sel ? " (click the row again in the table to change)" : " — click a row to see that name"}</span></div>
@@ -921,7 +974,7 @@ function CrossMatrix({ tl, summary, rows, sel, field, stat, statLbl, basisLbl, h
                   <td key={j} className={`px-3 py-0.5 text-right font-mono tabular-nums ${summary.today === k ? "outline outline-2 outline-primary" : ""} ${thin ? "opacity-40" : ""}`} style={{ background: bg(v) }}
                     title={`${tl.names[k]}: ${(summary.share[k] * 100).toFixed(0)}% of days, ${summary.episodes[k]} spells${summary.today === k ? " — today" : ""}${thin ? ` — thin: fewer than ${MIN_EPISODES} spells` : ""}`}
                     data-testid={`rg-matrix-${k}`}>
-                    <div className={count ? "" : tone(v)}>{v == null ? "—" : count ? v.toFixed(0) : pct(v, stat === "Ann" ? 1 : 2)}</div>
+                    <div className={count ? "" : tv(v)}>{v == null ? "—" : count ? v.toFixed(0) : fv(v, stat === "Ann" ? 1 : 2)}</div>
                     <div className="text-[9px] text-muted-foreground">{(summary.share[k] * 100).toFixed(0)}% · {summary.episodes[k]} sp</div>
                   </td>
                 );
@@ -937,10 +990,12 @@ function CrossMatrix({ tl, summary, rows, sel, field, stat, statLbl, basisLbl, h
 
 // ─── Sensitivity panel ───────────────────────────────────────────────────────
 
-function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposite, onPick }: {
+function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposite, onPick, fv = pct, upGreen = true, unitLbl = "%/yr" }: {
   q: { data?: { axes: SensAxes; cells: SensCell[]; names?: number }; isFetching: boolean; error: unknown };
   rel: boolean; names: string[]; target: string; setTarget: (t: string) => void; options: string[]; isComposite: boolean;
   onPick: (patch: Partial<RegimeSpec>) => void;
+  /** Outcome formatting (M2); defaults = price. */
+  fv?: (v: number | null | undefined, d?: number) => string; upGreen?: boolean; unitLbl?: string;
 }) {
   const g = q.data;
   // From the data, not the picker: while a name's grid loads, the previous (scope) grid stays on screen.
@@ -948,12 +1003,12 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
   const val = (c: SensCell) => (one ? (rel ? c.one?.spreadRel : c.one?.spread) : rel ? c.medSpreadRel : c.medSpread) ?? null;
   const vals = g ? g.cells.map(val).filter((v): v is number => v !== null) : [];
   const maxAbs = Math.max(1, ...vals.map(Math.abs));
-  const bg = (v: number | null) => (v === null ? "transparent" : v >= 0 ? `rgba(52,211,153,${0.12 + 0.5 * Math.min(1, v / maxAbs)})` : `rgba(248,113,113,${0.12 + 0.5 * Math.min(1, -v / maxAbs)})`);
+  const bg = (v0: number | null) => { const v = v0 === null || upGreen ? v0 : -v0; return v === null ? "transparent" : v >= 0 ? `rgba(52,211,153,${0.12 + 0.5 * Math.min(1, v / maxAbs)})` : `rgba(248,113,113,${0.12 + 0.5 * Math.min(1, -v / maxAbs)})`; };
   return (
     <div className="px-3 py-2 border-b border-border bg-card/30" data-testid="rg-sens">
       <div className="flex items-center gap-2 flex-wrap mb-1.5 text-[11px]">
         <b>Sensitivity</b>
-        <span className="text-muted-foreground">{names[0]} − {names[1]} spread{rel ? " vs Subind" : ""} (%/yr, while in regime) as the two main parameters move. Click a cell to use its settings.</span>
+        <span className="text-muted-foreground">{names[0]} − {names[1]} spread{rel ? " vs Subind" : ""} ({unitLbl}, while in regime) as the two main parameters move. Click a cell to use its settings.</span>
         <label className="flex items-center gap-1 ml-auto">for
           <select value={target} onChange={(e) => setTarget(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="rg-sens-target">
             <option value="">median of the names in scope</option>
@@ -988,7 +1043,7 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
                   return (
                     <td key={c.label} className={`px-2 py-0.5 text-right font-mono tabular-nums ${cell.ok ? "cursor-pointer hover:outline hover:outline-1 hover:outline-foreground/40" : "text-muted-foreground/40"} ${cell.current ? "outline outline-2 outline-primary" : ""} ${thin ? "opacity-40" : ""}`}
                       style={{ background: bg(v) }} title={title} onClick={() => cell.ok && onPick({ ...r.patch, ...c.patch })} data-testid={`rg-sens-${i}-${j}`}>
-                      {cell.ok ? pct(v) : "·"}{one && luck != null && luck < 0.05 ? "*" : ""}
+                      {cell.ok ? fv(v) : "·"}{one && luck != null && luck < 0.05 ? "*" : ""}
                     </td>
                   );
                 })}

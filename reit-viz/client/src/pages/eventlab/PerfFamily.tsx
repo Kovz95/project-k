@@ -71,7 +71,7 @@ import { getBasketOhlc } from "@/lib/basketOhlc";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { swHeader, swHint, swFilterLabel, type SwConcept } from "@/lib/seasonalWindowColumns";
-import { periodCol, quarterCol, monthCol, eventCol, YEARS_COL, LAST_CLOSE_COL, EVENTS_COL, PATH_COL_HEADER, pathColHint } from "@/lib/perfGridColumns";
+import { periodCol, quarterCol, monthCol, eventCol, EVENTS_COL, PATH_COL_HEADER, pathColHint } from "@/lib/perfGridColumns";
 import type { Hint } from "@/lib/hints/types";
 import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
@@ -96,10 +96,26 @@ import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 // Metric runs (docs/metric-expansion-plan.md M1): Seasonal Patterns / Upcoming / path /
 // Seasonal Rank / their group calls run on any metric; the other views stay on price (M2).
 import MetricChangeControl from "@/components/MetricChangeControl";
-import { metricView, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, type MetricView } from "@/lib/metricView";
+import { metricView, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, heatSpan, type MetricView } from "@/lib/metricView";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
-import { densityGate, type GateResult } from "@shared/metricDensity";
+import { classifyDensity, densityGate, type DensityInfo, type GateResult } from "@shared/metricDensity";
 import { excessVsOthersLevelBars } from "@/lib/excessBars";
+// M2: Periods / Quarterly / Monthly / Event Returns / Regimes on any metric too.
+import { touchLabel, yearsCol, lastCloseCol, type PerfColCtx } from "@/lib/perfGridColumns";
+import { basketWeightedMetricSeries } from "@/lib/basketMetricSeries";
+
+/** Default "touched +X" threshold per change unit (Monthly › Hit): 3% / 25bp / 0.25pp / 1 own unit. */
+const TOUCH_DEFAULT: Record<MetricView["unit"], string> = { "%": "3", bp: "25", pp: "0.25", "": "1" };
+/** Smallest threshold the box accepts, per unit (price keeps its old 0.5% floor). */
+const TOUCH_MIN: Record<MetricView["unit"], number> = { "%": 0.5, bp: 1, pp: 0.01, "": 0 };
+/** Majority verdict over a sample of density gates (ties → the stricter), as M1. */
+function majorityGate(gates: GateResult[]): GateResult | null {
+  if (!gates.length) return null;
+  const rank = { block: 2, warn: 1, allow: 0 } as const;
+  const count = (v: GateResult["verdict"]) => gates.filter((g) => g.verdict === v).length;
+  const best = (["block", "warn", "allow"] as const).reduce((a, v) => (count(v) > count(a) || (count(v) === count(a) && rank[v] > rank[a]) ? v : a), "allow" as GateResult["verdict"]);
+  return gates.find((g) => g.verdict === best) ?? gates[0];
+}
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
 /** Windows the server keeps per side for the page's filters to pick from. */
 const SEASONAL_POOL = 30;
@@ -174,7 +190,8 @@ function barReturn(bars: BasketBar[], fromIdx: number, toIdx: number, mv: Metric
 }
 
 /** Periods + seasonality row for a basket composite. */
-function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, customEnd?: string): any {
+function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, customEnd?: string, mv: MetricView = PRICE_VIEW): any {
+  const lvl = mv.mode === "level" ? mv.spec.scale : null;
   const row: any = {
     ticker: basket.name,
     name: `Basket · ${basket.tickers.length} members`,
@@ -191,10 +208,11 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
   const excursion = (fromIdx: number, toIdx: number): { max: number; min: number } | null => {
     if (fromIdx < 0 || toIdx <= fromIdx || toIdx >= bars.length) return null;
     const base = bars[fromIdx].close;
-    if (!(base > 0)) return null;
+    if (lvl !== null ? !Number.isFinite(base) : !(base > 0)) return null;
     let max = -Infinity, min = Infinity;
     for (let k = fromIdx + 1; k <= toIdx; k++) {
-      const r = (bars[k].close / base - 1) * 100;
+      const r = lvl !== null ? (bars[k].close - base) * lvl : (bars[k].close / base - 1) * 100;
+      if (!Number.isFinite(r)) continue;
       if (r > max) max = r;
       if (r < min) min = r;
     }
@@ -202,7 +220,7 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
   };
   for (const [key, days] of Object.entries(periodOffsets)) {
     const fromIdx = firstBarAtOrAfter(bars, isoSubtractDays(lastDate, days));
-    row[key] = barReturn(bars, fromIdx, lastIdx);
+    row[key] = barReturn(bars, fromIdx, lastIdx, mv);
     const exc = excursion(fromIdx, lastIdx);
     row[`${key}Max`] = exc ? exc.max : null;
     row[`${key}Min`] = exc ? exc.min : null;
@@ -212,7 +230,7 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
     let toIdx = firstBarAtOrAfter(bars, customEnd);
     if (toIdx < 0) toIdx = lastIdx;
     else if (bars[toIdx].date > customEnd) toIdx--;
-    row.custom = barReturn(bars, fromIdx, toIdx);
+    row.custom = barReturn(bars, fromIdx, toIdx, mv);
     const exc = excursion(fromIdx, toIdx);
     row.customMax = exc ? exc.max : null;
     row.customMin = exc ? exc.min : null;
@@ -227,7 +245,7 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
     while (j + 1 < bars.length &&
       bars[j + 1].date.slice(0, 4) === y &&
       Math.floor((Number(bars[j + 1].date.slice(5, 7)) - 1) / 3) + 1 === q) j++;
-    const ret = barReturn(bars, i, j);
+    const ret = barReturn(bars, i, j, mv);
     if (ret !== null) qReturns[q].push(ret);
     i = j + 1;
   }
@@ -240,7 +258,9 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
 }
 
 /** Monthly-seasonality row for a basket composite (avg return per calendar month). */
-function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3): any {
+/** `touchPct` is in the view's change unit (bp … on a level metric). */
+function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3, mv: MetricView = PRICE_VIEW): any {
+  const lvl = mv.mode === "level" ? mv.spec.scale : null;
   const row: any = { ticker: basket.name, name: `Basket · ${basket.tickers.length} members`, isBasket: true, yearsOfData: 0 };
   for (const m of MONTHLY_LABELS) row[m] = null;
   if (bars.length < 2) return row;
@@ -252,14 +272,14 @@ function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3): any 
     const ym = bars[i].date.slice(0, 7);
     let j = i;
     while (j + 1 < bars.length && bars[j + 1].date.slice(0, 7) === ym) j++;
-    const ret = barReturn(bars, i, j);
+    const ret = barReturn(bars, i, j, mv);
     if (ret !== null) {
       const m = Number(ym.slice(5, 7)) - 1;
       (byMonth[m] ??= []).push(ret);
       // Intra-month peak vs the month's first bar.
       let hi = -Infinity;
       for (let k = i + 1; k <= j; k++) {
-        const r = (bars[k].close / bars[i].close - 1) * 100;
+        const r = lvl !== null ? (bars[k].close - bars[i].close) * lvl : (bars[k].close / bars[i].close - 1) * 100;
         if (r > hi) hi = r;
       }
       if (hi !== -Infinity) (maxByMonth[m] ??= []).push(hi);
@@ -328,7 +348,7 @@ async function loadSeasonalPaths(
   if (row.isBasket || row.isPair) {
     const bars = barsByName?.[row.ticker];
     if (!bars?.length) throw new Error("This composite's bars aren't loaded yet");
-    const { years, asOf, returnFor } = barsSeasonalPricing(bars);
+    const { years, asOf, returnFor } = barsSeasonalPricing(bars, mv);
     return seasonalWindowPaths(years, returnFor, w.startMMDD, days, asOf);
   }
   const res = await fetch(`/api/performance/seasonal-path?${new URLSearchParams({ ticker: row.ticker, start: w.startMMDD, days: String(days), ...mv.params })}`);
@@ -461,7 +481,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
     });
   }, [baseWindows, cfUp.apply, sortKey, sortAsc]);
   const upSparkItems = useMemo(() => (showPaths ? windows.slice(0, 400).map((r: any) => ({ key: `${r.ticker}|${r.window.startMMDD}|${r.window.calendarDays}`, row: r, startMMDD: r.window.startMMDD, days: r.window.calendarDays ?? 30 })) : []), [showPaths, windows]);
-  const upSparks = useSeasonalSparksLive(upSparkItems, barsByName, showPaths, mv.metric);
+  const upSparks = useSeasonalSparksLive(upSparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale });
 
   const activeCount = windows.filter((w) => w.isActive).length;
   const upcomingCount = windows.filter((w) => !w.isActive && w.daysUntilStart > 0).length;
@@ -810,19 +830,29 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
 
 // ─── Cell helpers ─────────────────────────────────────────────────────────────
 
-function ReturnCell({ value, suffix = "%" }: { value: number | null; suffix?: string }) {
+// Metric runs (docs/metric-expansion-plan.md M2): `unit` = the change unit ("%" = price,
+// unchanged output) and `upGreen` = a rise is the favourable (green) side (false for multiples).
+function ReturnCell({ value, suffix = "%", unit = "%", upGreen = true }: { value: number | null; suffix?: string; unit?: MetricView["unit"]; upGreen?: boolean }) {
   if (value === null) return <span className="text-muted-foreground">-</span>;
-  const colorClass = value > 0 ? "text-emerald-500" : value < 0 ? "text-red-500" : "text-foreground";
+  const colorClass = value > 0 ? (upGreen ? "text-emerald-500" : "text-red-500") : value < 0 ? (upGreen ? "text-red-500" : "text-emerald-500") : "text-foreground";
   return (
     <span className={`font-mono text-xs tabular-nums ${colorClass}`}>
-      {value > 0 ? "+" : ""}{value.toFixed(2)}{suffix}
+      {unit === "%" ? <>{value > 0 ? "+" : ""}{value.toFixed(2)}{suffix}</> : fmtChange(value, unit, 2)}
     </span>
   );
 }
 
-/** Win-rate cell: 0–100%, colored by distance from a coin flip. */
-function WinRateCell({ value }: { value: number | null }) {
+/** Win-rate cell: 0–100%, colored by distance from a coin flip (a metric whose rise is
+ *  unfavourable — a multiple — colours a high "% up" red). */
+function WinRateCell({ value, upGreen = true }: { value: number | null; upGreen?: boolean }) {
   if (value === null) return <span className="text-muted-foreground">-</span>;
+  if (!upGreen) {
+    const e = (value - 50) / 50;
+    const k = Math.min(1, Math.abs(e) * 1.6) * 0.25;
+    const bgI = e > 0 ? `rgba(239, 68, 68, ${k})` : e < 0 ? `rgba(34, 197, 94, ${k})` : "transparent";
+    const cls = value >= 65 ? "text-red-400" : value <= 35 ? "text-emerald-400" : "text-foreground";
+    return <span className={`font-mono text-xs tabular-nums ${cls} px-1.5 py-0.5 rounded`} style={{ backgroundColor: bgI }}>{Math.round(value)}%</span>;
+  }
   const edge = (value - 50) / 50; // -1..1
   const intensity = Math.min(1, Math.abs(edge) * 1.6) * 0.25;
   const bg = edge > 0 ? `rgba(34, 197, 94, ${intensity})` : edge < 0 ? `rgba(239, 68, 68, ${intensity})` : "transparent";
@@ -834,23 +864,24 @@ function WinRateCell({ value }: { value: number | null }) {
   );
 }
 
-function HeatCell({ value }: { value: number | null }) {
+function HeatCell({ value, unit = "%", upGreen = true }: { value: number | null; unit?: MetricView["unit"]; upGreen?: boolean }) {
   if (value === null) return <span className="text-muted-foreground">-</span>;
-  const clamped = Math.max(-5, Math.min(5, value)) / 5;
+  // Saturates at 5% on price (unchanged); 50bp / 0.5pp / 5 own units on a level metric.
+  const span = unit === "%" ? 5 : heatSpan(unit);
+  const clamped = Math.max(-span, Math.min(span, value)) / span;
   const intensity = Math.abs(clamped) * 0.25;
+  const good = (clamped > 0) === upGreen;
   const bg =
-    clamped > 0
-      ? `rgba(34, 197, 94, ${intensity})`
-      : clamped < 0
-      ? `rgba(239, 68, 68, ${intensity})`
+    clamped > 0 || clamped < 0
+      ? good ? `rgba(34, 197, 94, ${intensity})` : `rgba(239, 68, 68, ${intensity})`
       : "transparent";
-  const colorClass = value > 0 ? "text-emerald-400" : value < 0 ? "text-red-400" : "text-foreground";
+  const colorClass = value > 0 || value < 0 ? ((value > 0) === upGreen ? "text-emerald-400" : "text-red-400") : "text-foreground";
   return (
     <span
       className={`font-mono text-xs tabular-nums ${colorClass} px-1.5 py-0.5 rounded`}
       style={{ backgroundColor: bg }}
     >
-      {value > 0 ? "+" : ""}{value.toFixed(2)}%
+      {unit === "%" ? <>{value > 0 ? "+" : ""}{value.toFixed(2)}%</> : fmtChange(value, unit, 2)}
     </span>
   );
 }
@@ -927,16 +958,22 @@ export default function PerfFamily() {
   // Periods view statistic: period-end return / highest / lowest point
   // touched within the period vs its start ("did it hit X% intra-period?").
   const [periodStat, setPeriodStat] = useState<"end" | "max" | "min">("end");
-  // Metric runs (docs/metric-expansion-plan.md M1): "close" = price (default); changeMode
-  // undefined = the metric's default (% for multiples, bp level for yields …). Only the
-  // Seasonal views use it in this phase — the others stay on price until M2.
+  // Metric runs (docs/metric-expansion-plan.md M1 + M2): "close" = price (default); changeMode
+  // undefined = the metric's default (% for multiples, bp level for yields …). One shared state
+  // for every view: Periods, Quarterly, Monthly, Event Returns, Seasonal Patterns / Rank and Regimes.
   const [metric, setMetric] = useState("close");
   const [changeMode, setChangeMode] = useState<ChangeMode | undefined>(undefined);
   const metricMv = useMemo(() => metricView(metric, changeMode), [metric, changeMode]);
   const seasonalViewOn = viewMode === "seasonal-patterns" || viewMode === "seasonal-rank";
-  /** What the seasonal data runs on: the picked metric on the Seasonal views, price elsewhere. */
-  const mv = seasonalViewOn ? metricMv : PRICE_VIEW;
+  /** What every view's data runs on (price = PRICE_VIEW, exactly the old requests). */
+  const mv = metricMv;
   const mvKey = mv.isPrice ? "" : `${mv.metric}|${mv.mode}`;
+  /** Column-catalog context: nothing on price, so price headers are unchanged. */
+  const pcx = useMemo<PerfColCtx | undefined>(() => (mv.isPrice ? undefined : swCtxOf(mv)), [mv]);
+  /** The change rule for client-side pricing (scale in client-loaded units); undefined on price. */
+  const mvChange = useMemo(() => (mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale }), [mv]);
+  /** Header unit suffix for the stat toggles: "%" / "bp" / "pp" / "chg". */
+  const uSfx = mv.unit === "%" ? "%" : mv.unit || "chg";
 
   // ── Column filters ──
   // Main grid (periods / quarterly / monthly / events): columns follow the
@@ -949,24 +986,24 @@ export default function PerfFamily() {
     // Labels come from lib/perfGridColumns (same text as the headers); keys unchanged.
     if (viewMode === "periods") {
       const suf = periodStat === "max" ? "Max" : periodStat === "min" ? "Min" : "";
-      cols.push({ key: "lastClose", type: "num", label: LAST_CLOSE_COL.header, get: (r) => r.lastClose });
-      for (const c of PERIOD_COLUMNS) cols.push({ key: c, type: "num", label: periodCol(c, periodStat).header, get: (r) => r[`${c}${suf}`] });
-      if (customStart && customEnd) cols.push({ key: "custom", type: "num", label: periodCol(null, periodStat).header, get: (r) => r[`custom${suf}`] });
+      cols.push({ key: "lastClose", type: "num", label: lastCloseCol(pcx).header, get: (r) => r.lastClose });
+      for (const c of PERIOD_COLUMNS) cols.push({ key: c, type: "num", label: periodCol(c, periodStat, pcx).header, get: (r) => r[`${c}${suf}`] });
+      if (customStart && customEnd) cols.push({ key: "custom", type: "num", label: periodCol(null, periodStat, pcx).header, get: (r) => r[`custom${suf}`] });
     } else if (viewMode === "seasonality") {
-      cols.push({ key: "lastClose", type: "num", label: LAST_CLOSE_COL.header, get: (r) => r.lastClose });
-      for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: quarterCol(c, quarterStat).header, get: (r) => r[`${c}${QUARTER_STAT_SUFFIX[quarterStat]}`] });
+      cols.push({ key: "lastClose", type: "num", label: lastCloseCol(pcx).header, get: (r) => r.lastClose });
+      for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: quarterCol(c, quarterStat, pcx).header, get: (r) => r[`${c}${QUARTER_STAT_SUFFIX[quarterStat]}`] });
     } else if (viewMode === "monthly") {
       const suf = MONTHLY_STAT_SUFFIX[monthlyStat];
-      const tp = Math.max(0.5, parseFloat(touchPct) || 3);
-      for (const m of MONTHLY_LABELS as string[]) cols.push({ key: m, type: "num", label: monthCol(m, monthlyStat, tp).header, get: (r) => r[`${m}${suf}`] });
-      cols.push({ key: "yearsOfData", type: "num", label: YEARS_COL.header, get: (r) => r.yearsOfData });
+      const tp = Math.max(TOUCH_MIN[mv.unit], parseFloat(touchPct) || +TOUCH_DEFAULT[mv.unit]);
+      for (const m of MONTHLY_LABELS as string[]) cols.push({ key: m, type: "num", label: monthCol(m, monthlyStat, tp, pcx).header, get: (r) => r[`${m}${suf}`] });
+      cols.push({ key: "yearsOfData", type: "num", label: yearsCol(pcx).header, get: (r) => r.yearsOfData });
     } else if (viewMode === "events") {
       cols.push({ key: "eventCount", type: "num", label: EVENTS_COL.header, get: (r) => r.eventCount });
       const wins = eventHasPreWindows(eventType as EventType) ? [...EVENT_WINDOWS_PRE, ...EVENT_WINDOWS_POST] : [...EVENT_WINDOWS_POST];
-      for (const w of wins) cols.push({ key: `w_${w}`, type: "num", label: eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate").header, get: (r) => r[eventStat]?.[w] });
+      for (const w of wins) cols.push({ key: `w_${w}`, type: "num", label: eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate", pcx).header, get: (r) => r[eventStat]?.[w] });
     }
     return cols;
-  }, [viewMode, periodStat, monthlyStat, quarterStat, eventStat, eventType, customStart, customEnd, touchPct]);
+  }, [viewMode, periodStat, monthlyStat, quarterStat, eventStat, eventType, customStart, customEnd, touchPct, pcx, mv.unit]);
   const cfMain = useColumnFilters(mainFilterCols, { persistKey: "perf-main" });
 
   // Seasonal Patterns: ticker-level columns here; window stats filter per side
@@ -1077,7 +1114,8 @@ export default function PerfFamily() {
     queryKey: ["/perf-data", customStart, customEnd],
     queryFn: () => fetchPerfData(customStart || undefined, customEnd || undefined),
   });
-  const touchNum = Math.max(0.5, parseFloat(touchPct) || 3);
+  // In the view's change unit (bp / pp / own units on a level metric); price = the old 0.5% floor, 3% default.
+  const touchNum = Math.max(TOUCH_MIN[mv.unit], parseFloat(touchPct) || +TOUCH_DEFAULT[mv.unit]);
   // Group scope: workbook names come from the rows above, the rest from Yahoo.
   const groupWorkbook = useMemo(
     () => (perfData ?? []).filter((r: any) => !universeTickers || universeTickers.has(r.ticker)),
@@ -1112,8 +1150,10 @@ export default function PerfFamily() {
       : basketOutsiders(basketScope.members, perfData ?? []).map((t) => ({ ticker: t, name: t }));
   }, [group.source, group.members, group.pool, basketScope.members, perfData, universePin.set]);
   const groupAbort = useRef<AbortController | null>(null);
+  // Seasonal Rank / Regimes read these rows for scope only: they stay on price there.
+  const groupOnMetric = groupView !== null && viewMode !== "seasonal-rank" && viewMode !== "regimes";
   const { data: groupRows, isFetching: groupFetching } = useQuery({
-    queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalScanKey, groupView === "seasonal" ? mvKey : ""],
+    queryKey: ["/perf-group", groupView, groupPriceOnly.map((m) => m.ticker).join(","), customStart, customEnd, touchNum, seasonalScanKey, groupOnMetric ? mvKey : ""],
     enabled: !!groupView && groupPriceOnly.length > 0,
     staleTime: 10 * 60 * 1000,
     gcTime: 60 * 1000,
@@ -1123,49 +1163,66 @@ export default function PerfFamily() {
       return loadPerfGroupRows(
         groupView!,
         groupPriceOnly,
-        // Seasonal Patterns rows follow the page's metric (names without it come back in noMetric).
-        { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, ...seasonalScan, ...(groupView === "seasonal" ? mv.params : {}) },
+        // Rows follow the page's metric (names outside the workbook have price only → noMetric).
+        { start: customStart || undefined, end: customEnd || undefined, touch: touchNum, ...seasonalScan, ...(groupOnMetric ? mv.params : {}) },
         (d, t) => setGroupProgress([d, t]),
         groupAbort.current.signal,
       );
     },
   });
 
-  const { data: monthlyData, isLoading: monthlyLoading } = useQuery<any[]>({
-    queryKey: ["/monthly-seasonality", touchNum],
-    queryFn: () => fetchMonthlySeasonality(touchNum),
-    enabled: viewMode === "monthly",
-  });
-  const { data: eventData, isLoading: eventLoading } = useQuery({
-    queryKey: ["/event-returns-local", eventType],
-    queryFn: () => getEventReturns(eventType as EventType),
-    enabled: viewMode === "events",
-  });
   // Density guard (docs/metric-expansion-plan.md §1.5, decision §5.1 = block): runs on the
   // CLIENT from a sample of the scope's own series of the metric — up to 5 workbook names that
   // have it (getMetricSeries, cached) — each classified by shared/metricDensity on the dates its
   // value changes; the majority verdict wins (ties → the stricter). Price never gates.
+  // Per view (M2): Seasonal views gate "seasonal" (quarterly blocked); Monthly gates
+  // "monthly-view" (anything but quarterly); Periods / Quarterly / Events / Regimes only WARN
+  // (a sparse series still has a period-end change, the warning says how sparse it is).
   const gateSample = useMemo(() => groupWorkbook.slice(0, 12).map((r: any) => String(r.ticker)), [groupWorkbook]);
-  const { data: densityGateRes, isFetching: gateBusy } = useQuery<GateResult | null>({
-    queryKey: ["/perf-metric-density", metricMv.metric, gateSample.join(",")],
-    enabled: seasonalViewOn && !metricMv.isPrice && gateSample.length > 0,
+  const { data: densityInfos, isFetching: gateBusy } = useQuery<DensityInfo[]>({
+    queryKey: ["/perf-metric-density-info", metricMv.metric, gateSample.join(",")],
+    enabled: !metricMv.isPrice && gateSample.length > 0,
     staleTime: 30 * 60_000,
     queryFn: async () => {
-      const gates: GateResult[] = [];
+      const out: DensityInfo[] = [];
       for (const t of gateSample) {
-        if (gates.length >= 5) break;
+        if (out.length >= 5) break;
         const pts = await getMetricSeries(t, metricMv.metric, { slim: true }).catch(() => []);
-        if (pts.length >= 30) gates.push(densityGate("seasonal", pts));
+        if (pts.length >= 30) out.push(classifyDensity(pts));
       }
-      if (!gates.length) return null;
-      const rank = { block: 2, warn: 1, allow: 0 } as const;
-      const count = (v: GateResult["verdict"]) => gates.filter((g) => g.verdict === v).length;
-      const best = (["block", "warn", "allow"] as const).reduce((a, v) => (count(v) > count(a) || (count(v) === count(a) && rank[v] > rank[a]) ? v : a), "allow" as GateResult["verdict"]);
-      return gates.find((g) => g.verdict === best) ?? gates[0];
+      return out;
     },
   });
-  const metricGate: GateResult | null = seasonalViewOn && !metricMv.isPrice ? densityGateRes ?? null : null;
+  const metricGate: GateResult | null = useMemo(() => {
+    if (metricMv.isPrice || !densityInfos?.length) return null;
+    if (seasonalViewOn) return majorityGate(densityInfos.map((d) => densityGate("seasonal", d)));
+    if (viewMode === "monthly") return majorityGate(densityInfos.map((d) => densityGate("monthly-view", d)));
+    const g = majorityGate(densityInfos.map((d) => densityGate("seasonal", d)));
+    // Warn, never block, outside the calendar studies.
+    return g && g.verdict === "block" ? { ...g, verdict: "warn", reason: `${g.reason.replace(/ so (a calendar or σ study would mostly reflect the reporting calendar|it can only be studied in monthly views)\./, ".")} Short periods will often show no change.` } : g;
+  }, [metricMv.isPrice, densityInfos, seasonalViewOn, viewMode]);
   const metricBlocked = metricGate?.verdict === "block";
+  /** Waiting for the density verdict before running a view that can be blocked. */
+  const gatePending = !mv.isPrice && gateBusy && (seasonalViewOn || viewMode === "monthly");
+
+  const { data: monthlyData, isLoading: monthlyLoading } = useQuery<any[]>({
+    // Only a rescan of the SAME metric keeps old rows (never price rows under a metric's labels).
+    queryKey: ["/monthly-seasonality", touchNum, mvKey],
+    queryFn: () => fetchMonthlySeasonality(touchNum, mv.params),
+    enabled: viewMode === "monthly" && !metricBlocked && !gatePending,
+  });
+  const { data: eventData, isLoading: eventLoading } = useQuery({
+    queryKey: ["/event-returns-local", eventType, mvKey, mvChange?.scale ?? 1],
+    queryFn: () => getEventReturns(eventType as EventType, mvChange ? { metric: mv.metric, change: mvChange } : null),
+    enabled: viewMode === "events",
+  });
+  // Periods / Quarterly on a metric (the price feed above keeps serving scope, classification
+  // and the Seasonal Rank / Regimes rows).
+  const { data: perfMetricData, isLoading: perfMetricLoading } = useQuery({
+    queryKey: ["/perf-data-metric", customStart, customEnd, mvKey],
+    queryFn: () => fetchPerfData(customStart || undefined, customEnd || undefined, mv.params),
+    enabled: !mv.isPrice && (viewMode === "periods" || viewMode === "seasonality"),
+  });
 
   // Keeps the last scan on screen while a new one runs, so changing a setting
   // doesn't blank the page (and the settings panel) behind the loader.
@@ -1185,8 +1242,10 @@ export default function PerfFamily() {
     () => baskets.map((b) => `${b.id}:${b.tickers.join(",")}`).join("|"),
     [baskets]
   );
+  // A metric run prices each basket's weighted-average metric (lib/basketMetricSeries: the same
+  // series Charts plots for BASKET:<id>, weights as of each date); price = the basket index.
   const { data: basketRowData, isFetching: basketsComputing } = useQuery({
-    queryKey: ["/perf-basket-rows", basketsKey, customStart, customEnd, seasonalScanKey, touchNum],
+    queryKey: ["/perf-basket-rows", basketsKey, customStart, customEnd, seasonalScanKey, touchNum, mvKey],
     enabled: showBaskets && baskets.length > 0,
     queryFn: async () => {
       const perf: any[] = [];
@@ -1204,12 +1263,19 @@ export default function PerfFamily() {
           if (idx >= list.length) return;
           const b = list[idx];
           try {
-            const ohlc = await getBasketOhlc(b);
-            if (!ohlc || !ohlc.closes.length) continue;
-            const bars: BasketBar[] = ohlc.priceDates.map((d: string, i: number) => ({ date: d, close: ohlc.closes[i] }));
-            perf.push(basketPerfRow(b, bars, customStart || undefined, customEnd || undefined));
-            monthly.push(basketMonthlyRow(b, bars, touchNum));
-            seasonal.push(basketSeasonalRow(b, bars, seasonalScan));
+            let bars: BasketBar[];
+            if (mv.isPrice) {
+              const ohlc = await getBasketOhlc(b);
+              if (!ohlc || !ohlc.closes.length) continue;
+              bars = ohlc.priceDates.map((d: string, i: number) => ({ date: d, close: ohlc.closes[i] }));
+            } else {
+              const pts = await basketWeightedMetricSeries(b, mv.metric).catch(() => []);
+              bars = pts.filter((p) => Number.isFinite(p.value) && (mv.mode === "level" || p.value > 0)).map((p) => ({ date: p.time.slice(0, 10), close: p.value }));
+              if (bars.length < 30) continue;
+            }
+            perf.push(basketPerfRow(b, bars, customStart || undefined, customEnd || undefined, mv));
+            monthly.push(basketMonthlyRow(b, bars, touchNum, mv));
+            seasonal.push(basketSeasonalRow(b, bars, seasonalScan, mv));
             barsByName[b.name] = bars;
           } catch { /* skip basket */ }
         }
@@ -1275,11 +1341,14 @@ export default function PerfFamily() {
     },
   });
 
+  const periodsOnMetric = !mv.isPrice && (viewMode === "periods" || viewMode === "seasonality");
   const isLoading =
-    viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" || viewMode === "regimes"
+    periodsOnMetric
+      ? perfMetricLoading || perfLoading
+      : viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" || viewMode === "regimes"
       ? perfLoading
       : viewMode === "monthly"
-      ? monthlyLoading
+      ? monthlyLoading || gatePending
       : viewMode === "seasonal-patterns"
       ? seasonalLoading || (!mv.isPrice && gateBusy)
       : eventLoading;
@@ -1287,11 +1356,12 @@ export default function PerfFamily() {
   // ── Filtered & sorted rows ──
   // Base (pre-filter) pool for the current view — feeds Country/Exchange options.
   const geoBasePool = useMemo<any[]>(() => {
+    if (periodsOnMetric) return perfMetricData || [];
     if (viewMode === "periods" || viewMode === "seasonality" || viewMode === "seasonal-rank" || viewMode === "regimes") return perfData || [];
-    if (viewMode === "monthly") return monthlyData || [];
+    if (viewMode === "monthly") return metricBlocked ? [] : monthlyData || [];
     if (viewMode === "seasonal-patterns") return seasonalData || [];
     return eventData || [];
-  }, [perfData, monthlyData, seasonalData, eventData, viewMode]);
+  }, [perfData, perfMetricData, periodsOnMetric, monthlyData, seasonalData, eventData, viewMode, metricBlocked]);
   const geo = useGeoFilter(geoBasePool, "perf-geo");
 
   // ── Named-workspace save/restore: the session snapshot (serializeState) plus
@@ -1378,18 +1448,19 @@ export default function PerfFamily() {
     // Basket composite rows: bypass universe/classification/geo filters
     // (baskets aren't tickers), but respect the free-text search.
     let basketExtras: any[] = [];
+    // Basket rows follow the metric (their weighted-average metric, M2); pair rows are price
+    // only for now, so a metric run leaves them out (note shown in the metric strip).
     if (showBaskets && basketRowData) {
       if (viewMode === "periods" || viewMode === "seasonality") basketExtras = basketRowData.perf;
-      else if (viewMode === "monthly") basketExtras = basketRowData.monthly;
-      // Basket / pair composites are price only for now: a metric run leaves them out (note shown).
-      else if (viewMode === "seasonal-patterns" && mv.isPrice) basketExtras = basketRowData.seasonal ?? [];
+      else if (viewMode === "monthly") basketExtras = metricBlocked ? [] : basketRowData.monthly;
+      else if (viewMode === "seasonal-patterns") basketExtras = basketRowData.seasonal ?? [];
     }
-    if (pairDefs.length && pairRowData) {
+    if (pairDefs.length && pairRowData && mv.isPrice) {
       if (viewMode === "periods" || viewMode === "seasonality") basketExtras = [...basketExtras, ...pairRowData.perf];
       else if (viewMode === "monthly") basketExtras = [...basketExtras, ...pairRowData.monthly];
-      else if (viewMode === "seasonal-patterns" && mv.isPrice) basketExtras = [...basketExtras, ...(pairRowData.seasonal ?? [])];
+      else if (viewMode === "seasonal-patterns") basketExtras = [...basketExtras, ...(pairRowData.seasonal ?? [])];
     }
-    if (pairDefs.length && viewMode === "events" && pairEventRows) basketExtras = [...basketExtras, ...pairEventRows];
+    if (pairDefs.length && viewMode === "events" && pairEventRows && mv.isPrice) basketExtras = [...basketExtras, ...pairEventRows];
     {
       const q = searchText.trim().toLowerCase();
       if (q) {
@@ -1401,7 +1472,7 @@ export default function PerfFamily() {
 
     if (pairsOnly && pairDefs.length) return basketExtras.filter((r: any) => r.isPair);
     return [...tickerRows, ...basketExtras];
-  }, [tickerRows, viewMode, searchText, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly, group.source, mv.isPrice]);
+  }, [tickerRows, viewMode, searchText, showBaskets, basketRowData, pairDefs, pairRowData, pairEventRows, pairsOnly, group.source, mv.isPrice, metricBlocked]);
 
   const activeCf = viewMode === "seasonal-patterns" ? cfSeasonal : cfMain;
   const displayRows = useMemo(() => {
@@ -1478,9 +1549,9 @@ export default function PerfFamily() {
   // Scope closes + each name ÷ the equal-weight rest of scope, loaded ONCE for every view that
   // needs group calls (Seasonal Patterns vs-scope windows, Monthly, …). Query cache only.
   const needScopeBars = group.source !== "global" && sgcScope.length >= 6 && ((viewMode === "seasonal-patterns" && sgcEx) || viewMode === "monthly" || viewMode === "seasonal-rank" || viewMode === "periods" || viewMode === "seasonality" || viewMode === "events" || viewMode === "regimes");
-  // On the Seasonal views the scope series are the page's METRIC (docs/metric-expansion-plan.md
-  // §3.5): each name ÷ the rest (% change) or minus the rest's average level change (level mode),
-  // so group calls answer "which groups cheapen / rise more than the rest then". Price elsewhere.
+  // The scope series are the page's METRIC on every view (docs/metric-expansion-plan.md §3.5,
+  // M2): each name ÷ the rest (% change) or minus the rest's average level change (level mode),
+  // so group calls answer "which groups cheapen / rise more than the rest then".
   const { data: scopeBars, isFetching: scopeBarsLoading } = useQuery({
     queryKey: ["/perf-scope-bars", sgcScope.join("|"), mvKey],
     enabled: needScopeBars && !metricBlocked,
@@ -1505,7 +1576,7 @@ export default function PerfFamily() {
   const srGroupScores = useMemo(() => (viewMode === "seasonal-rank" && exBarsObj ? seasonalRankScores(exBarsObj, new Date().toISOString().slice(0, 10), srOpts) : null), [viewMode, exBarsObj, srOpts]);
   // Periods / Quarterly group calls (P3): trailing excess return = relative momentum.
   const [pgcLookback, setPgcLookback] = useState<21 | 63 | 126 | 252>(63);
-  const momentumGroupScores = useMemo(() => ((viewMode === "periods" || viewMode === "seasonality") && exBarsObj ? momentumScores(exBarsObj, pgcLookback) : null), [viewMode, exBarsObj, pgcLookback]);
+  const momentumGroupScores = useMemo(() => ((viewMode === "periods" || viewMode === "seasonality") && exBarsObj ? momentumScores(exBarsObj, pgcLookback, undefined, mvChange) : null), [viewMode, exBarsObj, pgcLookback, mvChange]);
   // Event Returns group calls (P4): average excess reaction to the selected event type.
   const [pgcEventWin, setPgcEventWin] = useState<1 | 5 | 21>(5);
   const { data: allEventsData } = useQuery({ queryKey: ["pgc-events"], queryFn: getEvents, enabled: viewMode === "events", staleTime: 30 * 60_000 });
@@ -1523,13 +1594,19 @@ export default function PerfFamily() {
     }
     return { by, macro };
   }, [allEventsData, eventType, sgcScope]);
-  const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcEventWin) : null), [viewMode, exBarsObj, pgcEventsBy, pgcEventWin]);
+  const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcEventWin, undefined, undefined, mvChange) : null), [viewMode, exBarsObj, pgcEventsBy, pgcEventWin, mvChange]);
   // Ranges per view (docs/perf-group-calls-plan.md: "Ranges"): the group's own past outcomes.
-  const pgcRangeMonthly = useCallback((mem: string[]) => (exBarsObj ? monthlyGroupRange(exBarsObj, mem, pgcMonth) : null), [exBarsObj, pgcMonth]);
+  const pgcRangeMonthly = useCallback((mem: string[]) => (exBarsObj ? monthlyGroupRange(exBarsObj, mem, pgcMonth, mvChange) : null), [exBarsObj, pgcMonth, mvChange]);
   const pgcRangeSR = useCallback((mem: string[]) => (exBarsObj ? seasonalRankGroupRange(exBarsObj, mem, new Date().toISOString().slice(0, 10), srOpts.horizonDays, srOpts.change) : null), [exBarsObj, srOpts.horizonDays, srOpts.change]);
-  const pgcRangeMomentum = useCallback((mem: string[]) => (exBarsObj ? momentumGroupRange(exBarsObj, mem, pgcLookback) : null), [exBarsObj, pgcLookback]);
-  const pgcRangeEvents = useCallback((mem: string[]) => (exBarsObj && pgcEventsBy ? eventGroupRange(exBarsObj, pgcEventsBy.by, mem, pgcEventWin, pgcEventsBy.macro) : null), [exBarsObj, pgcEventsBy, pgcEventWin]);
-  const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth) : null), [viewMode, exBarsObj, pgcMonth]);
+  const pgcRangeMomentum = useCallback((mem: string[]) => (exBarsObj ? momentumGroupRange(exBarsObj, mem, pgcLookback, mvChange) : null), [exBarsObj, pgcLookback, mvChange]);
+  const pgcRangeEvents = useCallback((mem: string[]) => (exBarsObj && pgcEventsBy ? eventGroupRange(exBarsObj, pgcEventsBy.by, mem, pgcEventWin, pgcEventsBy.macro, mvChange) : null), [exBarsObj, pgcEventsBy, pgcEventWin, mvChange]);
+  const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth, undefined, undefined, mvChange) : null), [viewMode, exBarsObj, pgcMonth, mvChange]);
+  /** Group-call text per view: price keeps its old wording; a metric says what it measures. */
+  const gcWhat = mv.isPrice ? "excess return" : `excess change in ${mv.metric}`;
+  const gcFmt = useCallback((d: number) => (x: number) => (mv.isPrice ? `${x >= 0 ? "+" : ""}${x.toFixed(d)}%` : fmtChange(x, mv.unit, d)), [mv.isPrice, mv.unit]);
+  const gcLoading = `Loading ${mv.isPrice ? "closes" : mv.metric}${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`;
+  /** Validate messages carry the change rule only on a metric (price messages are unchanged). */
+  const gcChangeMsg = mvChange ? { change: mvChange } : {};
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
     queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars, mvKey],
     enabled: viewMode === "seasonal-patterns" && sgcEx && !!scopeBars,
@@ -1609,26 +1686,27 @@ export default function PerfFamily() {
     () => (viewMode === "seasonal-rank" && mv.isPrice && pairRowData?.seasonal ? visibleSeasonalRows(pairRowData.seasonal as SeasonalPatternRow[], seasonalView) : []),
     [viewMode, pairRowData, seasonalView, mv.isPrice],
   );
-  // Composite bars (baskets + pairs) for the in-window path charts.
+  // Composite bars (baskets + pairs) for the in-window path charts. A metric run: basket bars
+  // are the basket's metric; pairs (price only for now) are left out.
   const seasonalBarsByName = useMemo(
-    () => ({ ...(basketRowData?.barsByName ?? {}), ...(pairRowData?.barsByName ?? {}) }),
-    [basketRowData, pairRowData],
+    () => ({ ...(basketRowData?.barsByName ?? {}), ...(mv.isPrice ? pairRowData?.barsByName ?? {} : {}) }),
+    [basketRowData, pairRowData, mv.isPrice],
   );
-  // Regimes: basket composites (when shown) and the pair set's ratio bars.
+  // Regimes: basket composites (when shown) and the pair set's ratio bars (price runs only).
   const regimeComposites = useMemo<RegimeComposite[]>(() => {
     if (viewMode !== "regimes") return [];
     const out: RegimeComposite[] = [];
     if (showBaskets && !pairsOnly) for (const [k, bars] of Object.entries(basketRowData?.barsByName ?? {})) out.push({ key: k, isBasket: true, bars });
-    for (const [k, bars] of Object.entries(pairRowData?.barsByName ?? {})) out.push({ key: k, isPair: true, bars });
+    if (mv.isPrice) for (const [k, bars] of Object.entries(pairRowData?.barsByName ?? {})) out.push({ key: k, isPair: true, bars });
     return out;
-  }, [viewMode, showBaskets, pairsOnly, basketRowData, pairRowData]);
+  }, [viewMode, showBaskets, pairsOnly, basketRowData, pairRowData, mv.isPrice]);
   const regimeRows = useMemo(() => (viewMode === "regimes" && pairsOnly && pairDefs.length ? [] : baseRows), [viewMode, pairsOnly, pairDefs.length, baseRows]);
   const pathView: PerfPathView | null = viewMode === "periods" || viewMode === "seasonality" || viewMode === "monthly" || viewMode === "events" ? viewMode : null;
-  const pathOpts = useMemo(() => ({ customStart: customStart || undefined, customEnd: customEnd || undefined, eventType: eventType as EventType, barsByName: seasonalBarsByName }), [customStart, customEnd, eventType, seasonalBarsByName]);
+  const pathOpts = useMemo(() => ({ customStart: customStart || undefined, customEnd: customEnd || undefined, eventType: eventType as EventType, barsByName: seasonalBarsByName, ...(mv.isPrice ? {} : { metric: mv.metric, change: mvChange }) }), [customStart, customEnd, eventType, seasonalBarsByName, mv.isPrice, mv.metric, mvChange]);
   // The first 400 rows in the current order (the table windows past 200).
   const sparkRows = useMemo(() => (pathView ? (displayRows as any[]).slice(0, 400) : []), [pathView, displayRows]);
   const sparks = usePerfSparks(viewMode, sparkRows, pathOpts, showPaths && !!pathView);
-  useEffect(() => { setPathOpen(null); }, [viewMode, eventType, customStart, customEnd]);
+  useEffect(() => { setPathOpen(null); }, [viewMode, eventType, customStart, customEnd, mvKey]);
   /** The cell key a row's sparkline opens on: the 12M (or custom) period, this quarter / month, or the event path. */
   const defaultPathKey = (): string =>
     viewMode === "periods" ? (customStart && customEnd ? "custom" : "12M")
@@ -1642,13 +1720,16 @@ export default function PerfFamily() {
   );
   // Rows the metric scan flagged: names that have no such metric (never a silent price fallback).
   const noMetricNames = useMemo(() => {
-    if (mv.isPrice || !seasonalViewOn) return [] as string[];
+    if (mv.isPrice || viewMode === "regimes") return [] as string[];
     const scope = new Set(liveTickerRows.map((r: any) => String(r.ticker)));
-    const fromScan = (seasonalData ?? []).filter((r: any) => r.noMetric && scope.has(String(r.ticker))).map((r: any) => String(r.ticker));
-    return [...new Set([...fromScan, ...(groupRows?.noMetric ?? []), ...(rankGroupSeasonal?.noMetric ?? [])])].sort();
-  }, [mv.isPrice, seasonalViewOn, liveTickerRows, seasonalData, groupRows, rankGroupSeasonal]);
-  // Path sparklines run on the metric's % path only: hidden on a level-change metric for now.
-  const showSeasonalPaths = showPaths && (mv.isPrice || mv.mode === "pct");
+    // The view's own feed flags names without the metric (Seasonal: the scan; Periods / Quarterly:
+    // the metric feed; Monthly / Events: theirs); group (Yahoo) rows answer in noMetric.
+    const feed: any[] = seasonalViewOn ? seasonalData ?? [] : periodsOnMetric ? perfMetricData ?? [] : viewMode === "monthly" ? monthlyData ?? [] : viewMode === "events" ? eventData ?? [] : [];
+    const fromFeed = feed.filter((r: any) => r.noMetric && scope.has(String(r.ticker))).map((r: any) => String(r.ticker));
+    return [...new Set([...fromFeed, ...(groupOnMetric ? groupRows?.noMetric ?? [] : []), ...(viewMode === "seasonal-rank" ? rankGroupSeasonal?.noMetric ?? [] : [])])].sort();
+  }, [mv.isPrice, viewMode, seasonalViewOn, periodsOnMetric, liveTickerRows, seasonalData, perfMetricData, monthlyData, eventData, groupRows, groupOnMetric, rankGroupSeasonal]);
+  // Path sparklines follow the metric in % or level mode (shared/perfPaths takes a change rule).
+  const showSeasonalPaths = showPaths;
   // Every pooled window per side (before window filters) — funnel facets / ranges.
   const seasonalPools = useMemo(() => {
     if (viewMode !== "seasonal-patterns") return { bull: [] as SeasonalWindow[], bear: [] as SeasonalWindow[] };
@@ -1832,14 +1913,15 @@ export default function PerfFamily() {
     { key: "regimes", label: "Regimes" },
   ];
 
-  // Metric run summary (Seasonal views): what is measured, the density warning, which rows are
-  // left out (basket / pair composites are price only; names without the metric).
-  const compositesHidden = (showBaskets && baskets.length > 0) || pairDefs.length > 0;
+  // Metric run summary (every view): what is measured, the density warning, which rows are
+  // left out (pair rows are price only for now; names without the metric).
+  const compositesHidden = pairDefs.length > 0;
+  const VIEW_TITLE: Record<string, string> = { periods: "Periods", seasonality: "Quarterly", monthly: "Monthly", events: "Event returns", "seasonal-patterns": "Seasonal windows", "seasonal-rank": "Seasonal rank", regimes: "Regimes (outcome)" };
   const metricStrip = (
     <div className="px-3 py-1 border-b border-border bg-card/40 flex flex-col gap-0.5 text-[11px]" data-testid="perf-metric-strip">
       <Hinted id="perf-metric-summary" span>
         <span data-testid="perf-metric-summary">
-          <b className="text-foreground">{viewMode === "seasonal-rank" ? "Seasonal rank" : "Seasonal windows"} — {mv.label}</b>
+          <b className="text-foreground">{VIEW_TITLE[viewMode] ?? "Performance"} — {mv.label}</b>
           <span className="text-muted-foreground"> · up = <span className={mv.upGreen ? "text-emerald-400" : "text-red-400"}>{mv.words.up}</span>, down = <span className={mv.upGreen ? "text-red-400" : "text-emerald-400"}>{mv.words.down}</span></span>
         </span>
       </Hinted>
@@ -1847,7 +1929,7 @@ export default function PerfFamily() {
         <Hinted id="perf-metric-gate" span><span className="text-amber-400" data-testid="perf-metric-gate-warn">{metricGate.reason}</span></Hinted>
       )}
       {compositesHidden && (
-        <Hinted id="perf-metric-composites" span><span className="text-amber-400/90" data-testid="perf-metric-composites">Basket and pair rows: price only for now, so they are left out of this {mv.metric} run.</span></Hinted>
+        <Hinted id="perf-metric-composites" span><span className="text-amber-400/90" data-testid="perf-metric-composites">Pair rows: price only for now, so they are left out of this {mv.metric} run (basket rows use each basket's weighted-average {mv.metric}).</span></Hinted>
       )}
       {noMetricNames.length > 0 && (
         <Hinted id="perf-metric-missing" span>
@@ -1861,7 +1943,7 @@ export default function PerfFamily() {
 
   const totalRowCount =
     (viewMode === "periods" || viewMode === "seasonality"
-      ? perfData
+      ? periodsOnMetric ? perfMetricData : perfData
       : viewMode === "monthly"
       ? monthlyData
       : viewMode === "seasonal-patterns"
@@ -1919,32 +2001,32 @@ export default function PerfFamily() {
             ))}
           </div>
 
-          {/* Metric + change mode (docs/metric-expansion-plan.md M1): Seasonal views only for now. */}
-          {seasonalViewOn ? (
-            <div className="flex items-center gap-1.5" data-testid="perf-metric-wrap">
-              <Hinted id="perf-metric" span><span className="text-[11px] text-muted-foreground">Run on</span></Hinted>
-              <MetricChangeControl
-                metric={metric}
-                changeMode={changeMode}
-                onChange={(v) => { setMetric(normalizeMetricParam(v.metric)); setChangeMode(v.changeMode); }}
-                testIdPrefix="perf"
-                density={metricGate}
-              />
-              {!metricMv.isPrice && gateBusy && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
-            </div>
-          ) : !metricMv.isPrice ? (
-            <Hinted id="perf-metric-price-only" span>
-              <span className="text-[10px] text-amber-400 whitespace-nowrap" data-testid="perf-metric-price-only">Price only for now · {metricMv.metric} applies to the Seasonal views</span>
-            </Hinted>
-          ) : null}
+          {/* Metric + change mode (docs/metric-expansion-plan.md M1 + M2): one shared choice for every view. */}
+          <div className="flex items-center gap-1.5" data-testid="perf-metric-wrap">
+            <Hinted id="perf-metric" span><span className="text-[11px] text-muted-foreground">Run on</span></Hinted>
+            <MetricChangeControl
+              metric={metric}
+              changeMode={changeMode}
+              onChange={(v) => {
+                const next = normalizeMetricParam(v.metric);
+                // The Monthly "touched +X" threshold is in the change unit: a new unit starts at its default.
+                const nu = metricView(next, v.changeMode).unit;
+                if (nu !== metricMv.unit) setTouchPct(TOUCH_DEFAULT[nu]);
+                setMetric(next); setChangeMode(v.changeMode);
+              }}
+              testIdPrefix="perf"
+              density={metricGate}
+            />
+            {!metricMv.isPrice && gateBusy && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
+          </div>
 
           {/* Period statistic toggle */}
           {viewMode === "periods" && (
             <div className="flex items-center bg-muted rounded p-0.5">
               {([
-                { key: "end", label: "End %", title: "Return from period start to period end" },
-                { key: "max", label: "Max %", title: "Highest point TOUCHED within the period vs its start — did it hit +X% at some point, even if it faded?" },
-                { key: "min", label: "Min %", title: "Lowest point touched within the period vs its start — worst drawdown from the period start" },
+                { key: "end", label: `End ${uSfx}`, title: mv.isPrice ? "Return from period start to period end" : `Change in ${mv.metric} from period start to period end` },
+                { key: "max", label: `Max ${uSfx}`, title: mv.isPrice ? "Highest point TOUCHED within the period vs its start — did it hit +X% at some point, even if it faded?" : `Highest ${mv.metric} touched within the period, as a change from its start` },
+                { key: "min", label: `Min ${uSfx}`, title: mv.isPrice ? "Lowest point touched within the period vs its start — worst drawdown from the period start" : `Lowest ${mv.metric} touched within the period, as a change from its start` },
               ] as const).map((s) => (
                 <button
                   key={s.key}
@@ -1985,8 +2067,8 @@ export default function PerfFamily() {
           {viewMode === "seasonality" && (
             <div className="flex items-center bg-muted rounded p-0.5">
               {([
-                { key: "avg", label: "Avg %", title: "Average return per calendar quarter across years" },
-                { key: "med", label: "Median %", title: "Median return per calendar quarter across years — the typical year, not dragged around by one huge quarter" },
+                { key: "avg", label: `Avg ${uSfx}`, title: "Average return per calendar quarter across years" },
+                { key: "med", label: `Median ${uSfx}`, title: "Median return per calendar quarter across years — the typical year, not dragged around by one huge quarter" },
                 { key: "rel", label: "vs Subind", title: "Average quarter return minus the same quarter's subindustry peer mean (self excluded, needs 2+ peers) — the seasonal alpha a long/short trade captures" },
                 { key: "relMed", label: "Med vs Subind", title: "Median year of (quarter return minus that quarter's subindustry peer mean) — the typical year's seasonal alpha" },
               ] as const).map((s) => (
@@ -2010,12 +2092,12 @@ export default function PerfFamily() {
             <div className="flex items-center gap-1.5">
               <div className="flex items-center bg-muted rounded p-0.5">
                 {([
-                  { key: "avg", label: "Avg %", title: "Average return per calendar month" },
-                  { key: "med", label: "Median %", title: "Median return per calendar month across years — the typical year, not dragged around by one huge month" },
+                  { key: "avg", label: `Avg ${uSfx}`, title: "Average return per calendar month" },
+                  { key: "med", label: `Median ${uSfx}`, title: "Median return per calendar month across years — the typical year, not dragged around by one huge month" },
                   { key: "win", label: "Win %", title: "Share of years the month closed positive — consistency check on the average" },
                   { key: "rel", label: "vs Subind", title: "Average return minus the same-month subindustry peer mean — the seasonal alpha a long/short trade captures" },
                   { key: "relMed", label: "Med vs Subind", title: "Median year of (month return minus that month's subindustry peer mean) — the typical year's seasonal alpha, not dragged around by one outlier year" },
-                  { key: "hit", label: `Hit ≥%`, title: "Share of years the month TOUCHED the threshold at ANY point intra-month (vs the prior month-end close) — not just where the month ended. Set the threshold in the box." },
+                  { key: "hit", label: `Hit ≥${mv.unit === "%" ? "%" : ` ${uSfx}`}`, title: mv.isPrice ? "Share of years the month TOUCHED the threshold at ANY point intra-month (vs the prior month-end close) — not just where the month ended. Set the threshold in the box." : `Share of years ${mv.metric} TOUCHED the threshold (in ${uSfx}) above its prior month-end value at ANY point intra-month. Set the threshold in the box.` },
                 ] as const).map((s) => (
                   <button
                     key={s.key}
@@ -2034,15 +2116,15 @@ export default function PerfFamily() {
                 <div className="flex items-center gap-1">
                   <Input
                     type="number"
-                    min={0.5}
-                    step={0.5}
+                    min={TOUCH_MIN[mv.unit]}
+                    step={mv.unit === "%" ? 0.5 : mv.unit === "bp" ? 5 : mv.unit === "pp" ? 0.05 : 0.1}
                     value={touchPct}
                     onChange={(e) => setTouchPct(e.target.value)}
                     className="h-6 w-14 text-[11px] text-center"
-                    title="Intra-month touch threshold (%)"
+                    title={mv.isPrice ? "Intra-month touch threshold (%)" : `Intra-month touch threshold, as a change in ${mv.metric} (${uSfx})`}
                     data-testid="monthly-touch-pct"
                   />
-                  <span className="text-[11px] text-muted-foreground">%</span>
+                  <span className="text-[11px] text-muted-foreground" data-testid="monthly-touch-unit">{mv.unit === "%" ? "%" : uSfx}</span>
                 </div>
               )}
             </div>
@@ -2216,7 +2298,7 @@ export default function PerfFamily() {
             stopped={groupRows?.stopped}
             onCancel={() => groupAbort.current?.abort()}
             testId="perf-group-report"
-            basis="Price return in local currency, the same basis as workbook rows."
+            basis={mv.isPrice || !groupOnMetric ? "Price return in local currency, the same basis as workbook rows." : `Names outside the workbook have price only, so they show "no ${mv.metric}" in this run.`}
           />
         ) : groupPriceOnly.length > 0 && (
           <div className="text-[10px] text-yellow-400" data-testid="perf-group-events-note">
@@ -2230,13 +2312,13 @@ export default function PerfFamily() {
 
       {/* ── Content ── */}
       <div className="flex-1 overflow-auto">
-        {seasonalViewOn && !mv.isPrice && metricStrip}
+        {!mv.isPrice && metricStrip}
         {group.source === "global" && group.isBlank ? (
           <GroupBlankNote scope={group} />
-        ) : seasonalViewOn && metricBlocked ? (
+        ) : metricBlocked ? (
           <div className="px-4 py-8 text-center text-xs text-muted-foreground" data-testid="perf-metric-blocked">
-            <div className="text-sm text-foreground mb-1">Seasonal windows can't run on {mv.metric}</div>
-            <div>{metricGate?.reason} Pick a metric that updates daily (a multiple, a yield, an estimate) or switch back to Price.</div>
+            <div className="text-sm text-foreground mb-1">{viewMode === "monthly" ? "Monthly stats" : "Seasonal windows"} can't run on {mv.metric}</div>
+            <div>{metricGate?.reason} Pick a metric that updates {viewMode === "monthly" ? "at least monthly" : "daily (a multiple, a yield, an estimate)"} or switch back to Price.</div>
           </div>
         ) : isLoading ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
@@ -2245,8 +2327,8 @@ export default function PerfFamily() {
               : "Loading..."}
           </div>
         ) : viewMode === "regimes" ? (
-          <RegimesSection rows={regimeRows} composites={regimeComposites} basketIdByName={basketIdByName} cfg={regimeCfg} setCfg={patchRegime}
-            groupCalls={group.source !== "global" ? { bars: exBarsObj, scope: sgcScope, busy: scopeBarsLoading, busyText: `Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…` } : null} />
+          <RegimesSection rows={regimeRows} composites={regimeComposites} basketIdByName={basketIdByName} cfg={regimeCfg} setCfg={patchRegime} mv={mv}
+            groupCalls={group.source !== "global" ? { bars: exBarsObj, scope: sgcScope, busy: scopeBarsLoading, busyText: gcLoading } : null} />
         ) : viewMode === "seasonal-rank" ? (
           <>
           {group.source !== "global" && (
@@ -2322,13 +2404,15 @@ export default function PerfFamily() {
           <>
           {(viewMode === "periods" || viewMode === "seasonality") && group.source !== "global" && (
             <PerfGroupCalls
-              title={`over the last ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
+              title={`over the last ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}${mv.isPrice ? "" : ` · ${mv.metric}`}`}
               scores={momentumGroupScores}
               busy={scopeBarsLoading}
-              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              busyText={gcLoading}
               scope={sgcScope}
-              fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`}
-              scoreNote={`Momentum, not seasonality: score = each name's excess return vs the equal-weight rest of the scope over the last ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}. Validate asks whether the leaders kept leading over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}.`}
+              fmtScore={gcFmt(1)}
+              scoreNote={`Momentum, not seasonality: score = each name's ${gcWhat} vs the equal-weight rest of the scope over the last ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}. Validate asks whether the leaders kept leading over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}.`}
+              unit={mv.unit}
+              words={groupWords(mv)}
               controls={
                 <div className="flex border border-border rounded">
                   {PGC_LOOKBACKS.map((l) => (
@@ -2337,22 +2421,24 @@ export default function PerfFamily() {
                   ))}
                 </div>
               }
-              validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcLookback } : null}
-              outcomeLabel={`the group's mean excess return over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
+              validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcLookback, ...gcChangeMsg } : null}
+              outcomeLabel={`the group's mean ${gcWhat} over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
               rangeFor={pgcRangeMomentum}
               widenDefaults={PGC_WIDEN_DEFAULTS.momentum}
-              finding="Validated 2026-11-13 on prod (3M, 62 non-overlapping checks 2011–2026): 145 calls came true 52% of the time with a mean excess of −0.22% (t −0.2) — group leadership has not persisted. Read the calls as who has led, not who will."
+              finding={mv.isPrice ? "Validated 2026-11-13 on prod (3M, 62 non-overlapping checks 2011–2026): 145 calls came true 52% of the time with a mean excess of −0.22% (t −0.2) — group leadership has not persisted. Read the calls as who has led, not who will." : undefined}
             />
           )}
           {viewMode === "events" && group.source !== "global" && (
             <PerfGroupCalls
-              title={`around ${eventType === "ex_div" ? "ex-dividend dates" : eventType === "earnings" ? "earnings" : eventType} (${PGC_EVENT_WINS.find((w) => w.bars === pgcEventWin)!.label})`}
+              title={`around ${eventType === "ex_div" ? "ex-dividend dates" : eventType === "earnings" ? "earnings" : eventType} (${PGC_EVENT_WINS.find((w) => w.bars === pgcEventWin)!.label})${mv.isPrice ? "" : ` · ${mv.metric}`}`}
               scores={eventGroupScores}
               busy={scopeBarsLoading || !pgcEventsBy}
-              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              busyText={gcLoading}
               scope={sgcScope}
-              fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`}
-              scoreNote={`Score = each name's average excess return vs the equal-weight rest of the scope from the event-day close to ${PGC_EVENT_WINS.find((w) => w.bars === pgcEventWin)!.label} later, over every past ${eventType === "ex_div" ? "ex-dividend date" : eventType === "earnings" ? "earnings report" : eventType + " release"} (≥ 4 events).`}
+              fmtScore={gcFmt(2)}
+              scoreNote={`Score = each name's average ${gcWhat} vs the equal-weight rest of the scope from the event-day ${mv.isPrice ? "close" : "value"} to ${PGC_EVENT_WINS.find((w) => w.bars === pgcEventWin)!.label} later, over every past ${eventType === "ex_div" ? "ex-dividend date" : eventType === "earnings" ? "earnings report" : eventType + " release"} (≥ 4 events).`}
+              unit={mv.unit}
+              words={groupWords(mv)}
               controls={
                 <div className="flex border border-border rounded">
                   {PGC_EVENT_WINS.map((w) => (
@@ -2361,22 +2447,24 @@ export default function PerfFamily() {
                   ))}
                 </div>
               }
-              validateMsg={exBarsObj && pgcEventsBy ? { view: "events", bars: exBarsObj, eventsBy: pgcEventsBy.by, macro: pgcEventsBy.macro, windowBars: pgcEventWin } : null}
-              outcomeLabel="the group's mean excess reaction at the next event"
+              validateMsg={exBarsObj && pgcEventsBy ? { view: "events", bars: exBarsObj, eventsBy: pgcEventsBy.by, macro: pgcEventsBy.macro, windowBars: pgcEventWin, ...gcChangeMsg } : null}
+              outcomeLabel={mv.isPrice ? "the group's mean excess reaction at the next event" : `the group's mean excess change in ${mv.metric} at the next event`}
               rangeFor={pgcRangeEvents}
               widenDefaults={PGC_WIDEN_DEFAULTS.events}
-              finding={eventType === "earnings" && pgcEventWin === 5 ? "Validated 2026-11-13 on prod (earnings, +1W, quarterly checks): 31 calls came true only 35% of the time (mean −1.16%, t −1.6) — no edge. Read the calls as how groups have reacted, not how they will." : undefined}
+              finding={mv.isPrice && eventType === "earnings" && pgcEventWin === 5 ?"Validated 2026-11-13 on prod (earnings, +1W, quarterly checks): 31 calls came true only 35% of the time (mean −1.16%, t −1.6) — no edge. Read the calls as how groups have reacted, not how they will." : undefined}
             />
           )}
           {viewMode === "monthly" && group.source !== "global" && (
             <PerfGroupCalls
-              title={`in ${PGC_MONTHS[pgcMonth - 1]}`}
+              title={`in ${PGC_MONTHS[pgcMonth - 1]}${mv.isPrice ? "" : ` · ${mv.metric}`}`}
               scores={monthlyGroupScores}
               busy={scopeBarsLoading}
-              busyText={`Loading closes${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              busyText={gcLoading}
               scope={sgcScope}
-              fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`}
-              scoreNote={`Score = each name's average excess return vs the equal-weight rest of the scope in ${PGC_MONTHS[pgcMonth - 1]}, over every complete prior year (≥ 5 years).`}
+              fmtScore={gcFmt(2)}
+              scoreNote={`Score = each name's average ${gcWhat} vs the equal-weight rest of the scope in ${PGC_MONTHS[pgcMonth - 1]}, over every complete prior year (≥ 5 years).`}
+              unit={mv.unit}
+              words={groupWords(mv)}
               controls={
                 <div className="flex border border-border rounded">
                   {([0, 1] as const).map((o) => (
@@ -2385,11 +2473,11 @@ export default function PerfFamily() {
                   ))}
                 </div>
               }
-              validateMsg={exBarsObj ? { view: "monthly", bars: exBarsObj, minYears: 5 } : null}
-              outcomeLabel="the group's mean excess return in that month of that year"
+              validateMsg={exBarsObj ? { view: "monthly", bars: exBarsObj, minYears: 5, ...gcChangeMsg } : null}
+              outcomeLabel={`the group's mean ${gcWhat} in that month of that year`}
               rangeFor={pgcRangeMonthly}
               widenDefaults={PGC_WIDEN_DEFAULTS.monthly}
-              finding="Validated 2026-11-13 on prod (142 monthly checks 2015–2026): 233 calls came true 55% of the time with a mean excess of +0.02% (t 0.0) — no edge. Read the calls as where month-of-year history clusters, not a forecast."
+              finding={mv.isPrice ? "Validated 2026-11-13 on prod (142 monthly checks 2015–2026): 233 calls came true 55% of the time with a mean excess of +0.02% (t 0.0) — no edge. Read the calls as where month-of-year history clusters, not a forecast." : undefined}
             />
           )}
           <ColumnFilterBar cf={cfMain} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
@@ -2401,30 +2489,30 @@ export default function PerfFamily() {
                 {colHeader("ticker", "Ticker", "text-left sticky left-0 bg-card z-20")}
                 {showPaths && pathView && (
                   <th className="px-1 py-1.5 text-left text-[10px] font-medium text-muted-foreground whitespace-nowrap" data-testid="perf-path-col">
-                    <Hinted id="perf-col-path" hint={pathColHint(viewMode as "periods" | "seasonality" | "monthly" | "events")} span><span>{PATH_COL_HEADER}</span></Hinted>
+                    <Hinted id="perf-col-path" hint={pathColHint(viewMode as "periods" | "seasonality" | "monthly" | "events", pcx)} span><span>{PATH_COL_HEADER}</span></Hinted>
                   </th>
                 )}
                 {colHeader("name", "Name", "text-left")}
                 {viewMode === "periods" && (
                   <>
-                    {colHeader("lastClose", LAST_CLOSE_COL.header, "text-right", LAST_CLOSE_COL.hint)}
-                    {PERIOD_COLUMNS.map((col) => { const d = periodCol(col, periodStat); return colHeader(col, d.header, "text-right", d.hint); })}
-                    {customStart && customEnd && (() => { const d = periodCol(null, periodStat); return colHeader("custom", d.header, "text-right", d.hint); })()}
+                    {(() => { const d = lastCloseCol(pcx); return colHeader("lastClose", d.header, "text-right", d.hint); })()}
+                    {PERIOD_COLUMNS.map((col) => { const d = periodCol(col, periodStat, pcx); return colHeader(col, d.header, "text-right", d.hint); })}
+                    {customStart && customEnd && (() => { const d = periodCol(null, periodStat, pcx); return colHeader("custom", d.header, "text-right", d.hint); })()}
                   </>
                 )}
                 {viewMode === "seasonality" && (
                   <>
-                    {colHeader("lastClose", LAST_CLOSE_COL.header, "text-right", LAST_CLOSE_COL.hint)}
-                    {QUARTER_COLUMNS.map((col) => { const d = quarterCol(col, quarterStat); return colHeader(col, d.header, "text-right", d.hint); })}
+                    {(() => { const d = lastCloseCol(pcx); return colHeader("lastClose", d.header, "text-right", d.hint); })()}
+                    {QUARTER_COLUMNS.map((col) => { const d = quarterCol(col, quarterStat, pcx); return colHeader(col, d.header, "text-right", d.hint); })}
                   </>
                 )}
                 {viewMode === "monthly" && (
                   <>
                     {MONTHLY_LABELS.map((col: string, mi: number) => {
-                      const d = monthCol(col, monthlyStat, touchNum);
+                      const d = monthCol(col, monthlyStat, touchNum, pcx);
                       return colHeader(col, d.header, `text-right ${mi === new Date().getMonth() ? "!text-primary" : ""}`, d.hint);
                     })}
-                    {colHeader("yearsOfData", YEARS_COL.header, "text-right", YEARS_COL.hint)}
+                    {(() => { const d = yearsCol(pcx); return colHeader("yearsOfData", d.header, "text-right", d.hint); })()}
                   </>
                 )}
                 {viewMode === "events" && (
@@ -2432,11 +2520,11 @@ export default function PerfFamily() {
                     {colHeader("eventCount", EVENTS_COL.header, "text-right", EVENTS_COL.hint)}
                     {eventHasPreWindows(eventType as EventType) && (
                       <>
-                        {EVENT_WINDOWS_PRE.map((w: number) => { const d = eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate"); return colHeader(`w_${w}`, d.header, "text-right", d.hint); })}
+                        {EVENT_WINDOWS_PRE.map((w: number) => { const d = eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate", pcx); return colHeader(`w_${w}`, d.header, "text-right", d.hint); })}
                         <th className="px-0.5 py-1.5 w-[1px] bg-border/50" />
                       </>
                     )}
-                    {EVENT_WINDOWS_POST.map((w: number) => { const d = eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate"); return colHeader(`w_${w}`, d.header, "text-right", d.hint); })}
+                    {EVENT_WINDOWS_POST.map((w: number) => { const d = eventCol(EVENT_WINDOW_LABELS[w], w, eventStat as "avg" | "median" | "winRate", pcx); return colHeader(`w_${w}`, d.header, "text-right", d.hint); })}
                   </>
                 )}
               </tr>
@@ -2480,7 +2568,7 @@ export default function PerfFamily() {
                       {sp === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" />
                         : sp === null ? <span className="inline-block w-[84px] text-[9px] text-muted-foreground">—</span>
                         : sp.kind === "periods" ? <Sparkline values={sp.data.path} marks={sp.data.ticks.map((t) => ({ frac: t.frac, label: t.key }))} onClick={() => openPath(row.ticker, defaultPathKey())} testId={`perf-spark-${row.ticker}`}
-                            title={`12M ${sp.data.finals["12M"] != null ? sp.data.finals["12M"]!.toFixed(1) + "%" : "—"} · ticks: 6M · 3M · 1M · 1W starts`} />
+                            title={`12M ${sp.data.finals["12M"] != null ? (mv.isPrice ? sp.data.finals["12M"]!.toFixed(1) + "%" : fmtChange(sp.data.finals["12M"], mv.unit, 1)) : "—"} · ticks: 6M · 3M · 1M · 1W starts`} />
                         : sp.kind === "calendar" ? (() => {
                             const cur = viewMode === "seasonality" ? Math.floor(new Date().getMonth() / 3) : new Date().getMonth();
                             const seg = sp.data.segments[cur];
@@ -2493,19 +2581,23 @@ export default function PerfFamily() {
                     </td>
                   )}
                   <td className="px-2 py-1.5 text-xs text-muted-foreground max-w-[200px] truncate" title={row.name}>{row.name}</td>
+                  {/* A metric run: names without the metric say so (never a price fallback). */}
+                  {!mv.isPrice && row.noMetric ? (
+                    <td colSpan={98} className="px-2 py-1.5 text-[11px] text-muted-foreground italic" data-testid={`perf-nometric-${row.ticker}`}>no {mv.metric}</td>
+                  ) : (<>
                   {viewMode === "periods" && (
                     <>
                       <td className="px-2 py-1.5 text-right font-mono text-xs tabular-nums">
-                        {row.lastClose !== null ? `$${row.lastClose.toFixed(2)}` : "-"}
+                        {row.lastClose !== null ? (mv.isPrice ? `$${row.lastClose.toFixed(2)}` : Number(row.lastClose).toFixed(2)) : "-"}
                       </td>
                       {PERIOD_COLUMNS.map((col) => (
                         <td key={col} className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, col)} data-testid={`perf-cell-${row.ticker}-${col}`}>
-                          <ReturnCell value={periodStat === "end" ? row[col] : row[`${col}${periodStat === "max" ? "Max" : "Min"}`] ?? null} />
+                          <ReturnCell value={periodStat === "end" ? row[col] : row[`${col}${periodStat === "max" ? "Max" : "Min"}`] ?? null} unit={mv.unit} upGreen={mv.upGreen} />
                         </td>
                       ))}
                       {customStart && customEnd && (
                         <td className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, "custom")}>
-                          <ReturnCell value={periodStat === "end" ? row.custom : row[`custom${periodStat === "max" ? "Max" : "Min"}`] ?? null} />
+                          <ReturnCell value={periodStat === "end" ? row.custom : row[`custom${periodStat === "max" ? "Max" : "Min"}`] ?? null} unit={mv.unit} upGreen={mv.upGreen} />
                         </td>
                       )}
                     </>
@@ -2513,11 +2605,11 @@ export default function PerfFamily() {
                   {viewMode === "seasonality" && (
                     <>
                       <td className="px-2 py-1.5 text-right font-mono text-xs tabular-nums">
-                        {row.lastClose !== null ? `$${row.lastClose.toFixed(2)}` : "-"}
+                        {row.lastClose !== null ? (mv.isPrice ? `$${row.lastClose.toFixed(2)}` : Number(row.lastClose).toFixed(2)) : "-"}
                       </td>
                       {QUARTER_COLUMNS.map((col) => (
                         <td key={col} className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, col)} data-testid={`perf-cell-${row.ticker}-${col}`}>
-                          <HeatCell value={row[`${col}${QUARTER_STAT_SUFFIX[quarterStat]}`] ?? null} />
+                          <HeatCell value={row[`${col}${QUARTER_STAT_SUFFIX[quarterStat]}`] ?? null} unit={mv.unit} upGreen={mv.upGreen} />
                         </td>
                       ))}
                     </>
@@ -2527,9 +2619,9 @@ export default function PerfFamily() {
                       {MONTHLY_LABELS.map((col: string, mi: number) => (
                         <td key={col} className={`px-2 py-1.5 text-right cursor-pointer ${mi === new Date().getMonth() ? "bg-primary/5" : ""}`} onClick={() => openPath(row.ticker, col)} data-testid={`perf-cell-${row.ticker}-${col}`}>
                           {monthlyStat === "win" || monthlyStat === "hit" ? (
-                            <WinRateCell value={row[`${col}${monthlyStat === "win" ? "Win" : "Hit"}`] ?? null} />
+                            <WinRateCell value={row[`${col}${monthlyStat === "win" ? "Win" : "Hit"}`] ?? null} upGreen={mv.upGreen} />
                           ) : (
-                            <HeatCell value={row[`${col}${MONTHLY_STAT_SUFFIX[monthlyStat]}`] ?? null} />
+                            <HeatCell value={row[`${col}${MONTHLY_STAT_SUFFIX[monthlyStat]}`] ?? null} unit={mv.unit} upGreen={mv.upGreen} />
                           )}
                         </td>
                       ))}
@@ -2547,7 +2639,7 @@ export default function PerfFamily() {
                             const val = row[eventStat]?.[w] ?? null;
                             return (
                               <td key={w} className="px-2 py-1.5 text-right">
-                                {eventStat === "winRate" ? <ReturnCell value={val} suffix="%" /> : <HeatCell value={val} />}
+                                {eventStat === "winRate" ? <ReturnCell value={val} suffix="%" /> : <HeatCell value={val} unit={mv.unit} upGreen={mv.upGreen} />}
                               </td>
                             );
                           })}
@@ -2558,12 +2650,13 @@ export default function PerfFamily() {
                         const val = row[eventStat]?.[w] ?? null;
                         return (
                           <td key={w} className="px-2 py-1.5 text-right cursor-pointer" onClick={() => openPath(row.ticker, "events")} data-testid={`perf-cell-${row.ticker}-${w}`}>
-                            {eventStat === "winRate" ? <ReturnCell value={val} suffix="%" /> : <HeatCell value={val} />}
+                            {eventStat === "winRate" ? <ReturnCell value={val} suffix="%" /> : <HeatCell value={val} unit={mv.unit} upGreen={mv.upGreen} />}
                           </td>
                         );
                       })}
                     </>
                   )}
+                  </>)}
                 </tr>
                 {pathOpen && pathOpen.ticker === row.ticker && pathView && (
                   <tr className="border-b border-border" data-testid={`perf-path-row-${row.ticker}`}>
@@ -2573,8 +2666,10 @@ export default function PerfFamily() {
                         name={row.name}
                         title={viewMode === "periods" ? (pathOpen.key === "custom" ? "Custom range" : `Last ${pathOpen.key}`) : viewMode === "events" ? `Around ${String(eventType).replace("_", "-")}` : pathOpen.key}
                         subtitle={viewMode === "periods" ? "daily path, highest / lowest close marked" : viewMode === "events" ? "−1M … +3M trading days, rebased at the event close" : "every year's path through it"}
-                        queryKey={["/perf-path", viewMode, row.ticker, pathOpen.key, customStart, customEnd, eventType, row.isBasket || row.isPair ? "c" : row.priceOnly ? "y" : "w"]}
+                        queryKey={["/perf-path", viewMode, row.ticker, pathOpen.key, customStart, customEnd, eventType, row.isBasket || row.isPair ? "c" : row.priceOnly ? "y" : "w", ...(mv.isPrice ? [] : [mvKey, mv.spec.scale])]}
                         load={() => pathDetailFor(pathView, row, pathOpen.key, pathOpts)}
+                        unit={mv.unit}
+                        metric={mv.isPrice ? undefined : mv.metric}
                         keys={viewMode === "events" ? undefined : pathKeys}
                         activeKey={pathOpen.key}
                         onKey={(k) => setPathOpen({ ticker: row.ticker, key: k })}

@@ -3,7 +3,7 @@
 // names, single or crossed regimes, while-in and after-start stats.
 import {
   regimeTimeline, crossTimeline, labelDates, statesForReturns, regimeStats, afterStats, flattenStats, flattenAfter,
-  dailyReturns, sensitivityGrid, timelineSummary, rankToday, regimeCourseAll, type KnownPoint, type RegimeSpec, type Timeline,
+  dailyReturns, sensitivityGrid, timelineSummary, rankToday, regimeCourseAll, type KnownPoint, type RegimeSpec, type Timeline, type OutcomeChange,
 } from "@shared/macroRegimes";
 
 export { sensitivityGrid, dailyReturns };
@@ -14,22 +14,25 @@ export function buildTimeline(known: KnownPoint[], spec: RegimeSpec, end: string
   return spec2 && known2 ? crossTimeline(t1, regimeTimeline(known2, spec2, end)) : t1;
 }
 
-export function computeRegimeRows(p: { known: KnownPoint[]; spec: RegimeSpec; known2?: KnownPoint[] | null; spec2?: RegimeSpec | null; end: string; items: { key: string; dates: string[]; closes: number[] }[] }) {
+/** `change` (docs/metric-expansion-plan.md M2): a level-change outcome metric (basket metric
+ *  bars); omitted = % (price, unchanged). */
+export function computeRegimeRows(p: { known: KnownPoint[]; spec: RegimeSpec; known2?: KnownPoint[] | null; spec2?: RegimeSpec | null; end: string; items: { key: string; dates: string[]; closes: number[] }[]; change?: OutcomeChange | null }) {
   const tl = buildTimeline(p.known, p.spec, p.end, p.known2, p.spec2);
   const single = !p.spec2;
   const sum = timelineSummary(tl);
   const today = sum.today;
+  const oc = p.change?.mode === "level" ? p.change : undefined;
   const out: Record<string, Record<string, any>> = {};
   for (const it of p.items) {
     const lab = labelDates(it.dates, tl);
-    const ret = dailyReturns(it.closes);
+    const ret = dailyReturns(it.closes, oc);
     const rk = rankToday(ret, lab, today, tl.nStates);
     out[it.key] = {
       // Only when the series reaches into today's spell (a stale one would measure an older spell).
-      course: sum.since && it.dates[it.dates.length - 1] >= sum.since ? regimeCourseAll(it.closes, null, lab, today) : {},
+      course: sum.since && it.dates[it.dates.length - 1] >= sum.since ? regimeCourseAll(it.closes, null, lab, today, oc) : {},
       rankScore: rk.score, rankAvg: rk.avg, rankBlocks: rk.n,
-      ...flattenStats(regimeStats(dailyReturns(it.closes), statesForReturns(lab), null, { nStates: tl.nStates, luck: single })),
-      ...flattenAfter(afterStats(it.closes, lab, null, tl.nStates), single),
+      ...flattenStats(regimeStats(dailyReturns(it.closes, oc), statesForReturns(lab), null, { nStates: tl.nStates, luck: single, change: oc })),
+      ...flattenAfter(afterStats(it.closes, lab, null, tl.nStates, oc), single),
     };
   }
   return out;

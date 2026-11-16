@@ -11,7 +11,7 @@ import {
   periodsSpark, quarterSpark, monthSpark, eventDetail, seasonalSpark, periodDetail, quarterDetail, monthDetail, resample,
   periodsSparkComposite, periodDetailComposite, calendarDetailComposite, quarterSparkComposite, monthSparkComposite, seasonalSparkComposite, seasonalSparkLive, seasonalSparkCompositeLive, type SparkWithLive,
   QUARTER_POINTS, MONTH_POINTS,
-  type PeriodsSpark, type CalendarSpark, type PathSet,
+  type PeriodsSpark, type CalendarSpark, type PathSet, type PathChange,
 } from "@shared/perfPaths";
 
 /** Closes on a date axis + which table's pricing rules apply ("composite" = basket / pair rows, priced client-side). */
@@ -20,15 +20,15 @@ export interface PathRowLike { ticker: string; isBasket?: boolean; isPair?: bool
 export type BarsByName = Record<string, Array<{ date: string; close: number }>> | undefined;
 
 const srcCache = new Map<string, Promise<PathSource | null>>();
-function fromBars(bars: Array<{ date: string; close: number }>, rules: PathSource["rules"]): PathSource {
-  return { dates: bars.map((b) => b.date), c: Float64Array.from(bars, (b) => (b.close > 0 ? b.close : NaN)), rules, bars };
+function fromBars(bars: Array<{ date: string; close: number }>, rules: PathSource["rules"], keepNonPositive = false): PathSource {
+  return { dates: bars.map((b) => b.date), c: Float64Array.from(bars, (b) => (keepNonPositive ? (Number.isFinite(b.close) ? b.close : NaN) : b.close > 0 ? b.close : NaN)), rules, bars };
 }
 /** Composite bars on the global date axis — how getPairEventReturns prices pair events. */
-async function onGlobalAxis(bars: Array<{ date: string; close: number }>): Promise<{ dates: string[]; c: Float64Array }> {
+async function onGlobalAxis(bars: Array<{ date: string; close: number }>, keepNonPositive = false): Promise<{ dates: string[]; c: Float64Array }> {
   const dates = await getDates();
   const idx = new Map(dates.map((d, i) => [d, i] as [string, number]));
   const c = new Float64Array(dates.length).fill(NaN);
-  for (const b of bars) { const i = idx.get(b.date); if (i !== undefined && b.close > 0) c[i] = b.close; }
+  for (const b of bars) { const i = idx.get(b.date); if (i !== undefined && (keepNonPositive ? Number.isFinite(b.close) : b.close > 0)) c[i] = b.close; }
   return { dates, c };
 }
 /** The closes a row's table cells were priced from. */
@@ -36,11 +36,12 @@ async function onGlobalAxis(bars: Array<{ date: string; close: number }>): Promi
  *  whatever bars the caller priced (barsByName). A price-only (Yahoo) name has no
  *  other metric → null, never a silent fallback to price. */
 export function pathSource(row: PathRowLike, barsByName?: BarsByName, metric = "close"): Promise<PathSource | null> {
-  if (row.isBasket || row.isPair) {
-    const bars = barsByName?.[row.ticker];
-    return Promise.resolve(bars && bars.length > 2 ? fromBars(bars, "composite") : null);
-  }
   const isPrice = metric === "close";
+  if (row.isBasket || row.isPair) {
+    // On a metric run the caller's composite bars are the metric's (values can be ≤ 0).
+    const bars = barsByName?.[row.ticker];
+    return Promise.resolve(bars && bars.length > 2 ? fromBars(bars, "composite", !isPrice) : null);
+  }
   if (!isPrice && row.priceOnly) return Promise.resolve(null);
   const key = `${row.priceOnly ? "y" : "w"}|${row.ticker.toUpperCase()}${isPrice ? "" : `|${metric}`}`;
   let p = srcCache.get(key);
@@ -77,23 +78,26 @@ export type Spark =
   | { kind: "calendar"; data: CalendarSpark }
   | { kind: "events"; mean: number[]; zero: number; n: number };
 
-export interface SparkOpts { customStart?: string; customEnd?: string; eventType?: EventType; barsByName?: BarsByName }
+/** `metric` / `change` (docs/metric-expansion-plan.md M2): the path of that metric, priced with
+ *  its change rule (level = (b − a) × scale; calendar sparklines add segments). Omitted = price. */
+export interface SparkOpts { customStart?: string; customEnd?: string; eventType?: EventType; barsByName?: BarsByName; metric?: string; change?: PathChange }
 
 async function sparkFor(view: PerfPathView, row: PathRowLike, o: SparkOpts): Promise<Spark | null> {
-  const src = await pathSource(row, o.barsByName);
+  const src = await pathSource(row, o.barsByName, o.metric);
   if (!src) return null;
+  const ch = o.change;
   const comp = src.rules === "composite";
   const custom = o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined;
   if (view === "periods") {
-    const d = comp ? periodsSparkComposite(src.dates, src.c, 64, custom) : periodsSpark(src.dates, src.c, 64, custom);
+    const d = comp ? periodsSparkComposite(src.dates, src.c, 64, custom, ch) : periodsSpark(src.dates, src.c, 64, custom, ch);
     return d ? { kind: "periods", data: d } : null;
   }
-  if (view === "seasonality") return { kind: "calendar", data: comp ? quarterSparkComposite(src.dates, src.c) : quarterSpark(src.dates, src.c) };
-  if (view === "monthly") return { kind: "calendar", data: comp ? monthSparkComposite(src.dates, src.c) : monthSpark(src.dates, src.c) };
+  if (view === "seasonality") return { kind: "calendar", data: comp ? quarterSparkComposite(src.dates, src.c, ch) : quarterSpark(src.dates, src.c, ch) };
+  if (view === "monthly") return { kind: "calendar", data: comp ? monthSparkComposite(src.dates, src.c, ch) : monthSpark(src.dates, src.c, ch) };
   if (!o.eventType) return null;
   const evDates = await getEventDatesFor((row.isPair ? row.ticker.split("/")[0] : row.ticker), o.eventType);
-  const ax = comp && src.bars ? await onGlobalAxis(src.bars) : src;
-  const d = eventDetail(ax.dates, ax.c, evDates);
+  const ax = comp && src.bars ? await onGlobalAxis(src.bars, !!o.metric && o.metric !== "close") : src;
+  const d = eventDetail(ax.dates, ax.c, evDates, undefined, undefined, ch);
   if (!d) return null;
   // 85 bars → 43 points (day 0 stays a point: index 21 → 21 · 42 / 84 = 10.5 → kept as the zero marker fraction).
   return { kind: "events", mean: resample(d.mean.map((v) => (Number.isFinite(v) ? v : 0)), 43), zero: d.zeroIndex! / (d.mean.length - 1), n: d.instances.length };
@@ -106,7 +110,7 @@ export function usePerfSparks(view: string, rows: PathRowLike[], o: SparkOpts, e
   const cache = useRef(new Map<string, Spark | null>());
   const [, bump] = useState(0);
   const v = (["periods", "seasonality", "monthly", "events"] as const).includes(view as PerfPathView) ? (view as PerfPathView) : null;
-  const optKey = `${v}|${o.customStart ?? ""}|${o.customEnd ?? ""}|${o.eventType ?? ""}`;
+  const optKey = `${v}|${o.customStart ?? ""}|${o.customEnd ?? ""}|${o.eventType ?? ""}${o.metric && o.metric !== "close" ? `|${o.metric}|${o.change?.mode ?? ""}|${o.change?.scale ?? ""}` : ""}`;
   const tickKey = rows.map((r) => r.ticker).join(",");
   useEffect(() => {
     if (!enabled || !v) return;
@@ -133,27 +137,28 @@ export function usePerfSparks(view: string, rows: PathRowLike[], o: SparkOpts, e
 
 /** The detail PathSet for one cell (key = "1M" / "Q2" / "Mar" / "events"). */
 export async function pathDetailFor(view: PerfPathView, row: PathRowLike, key: string, o: SparkOpts): Promise<PathSet | null> {
-  const src = await pathSource(row, o.barsByName);
+  const src = await pathSource(row, o.barsByName, o.metric);
   if (!src) return null;
+  const ch = o.change;
   const comp = src.rules === "composite";
   const custom = o.customStart && o.customEnd ? { from: o.customStart, to: o.customEnd } : undefined;
-  if (view === "periods") return comp ? periodDetailComposite(src.dates, src.c, key, custom) : periodDetail(src.dates, src.c, key, custom);
-  if (view === "seasonality") { const q = +key.replace("Q", ""); return comp ? calendarDetailComposite(src.dates, src.c, "quarter", q, QUARTER_POINTS) : quarterDetail(src.dates, src.c, q); }
-  if (view === "monthly") { const m = MONTH_INDEX[key] ?? 1; return comp ? calendarDetailComposite(src.dates, src.c, "month", m, MONTH_POINTS) : monthDetail(src.dates, src.c, m); }
+  if (view === "periods") return comp ? periodDetailComposite(src.dates, src.c, key, custom, ch) : periodDetail(src.dates, src.c, key, custom, ch);
+  if (view === "seasonality") { const q = +key.replace("Q", ""); return comp ? calendarDetailComposite(src.dates, src.c, "quarter", q, QUARTER_POINTS, ch) : quarterDetail(src.dates, src.c, q, undefined, ch); }
+  if (view === "monthly") { const m = MONTH_INDEX[key] ?? 1; return comp ? calendarDetailComposite(src.dates, src.c, "month", m, MONTH_POINTS, ch) : monthDetail(src.dates, src.c, m, undefined, ch); }
   if (!o.eventType) return null;
-  const ax = comp && src.bars ? await onGlobalAxis(src.bars) : src;
-  return eventDetail(ax.dates, ax.c, await getEventDatesFor(row.isPair ? row.ticker.split("/")[0] : row.ticker, o.eventType));
+  const ax = comp && src.bars ? await onGlobalAxis(src.bars, !!o.metric && o.metric !== "close") : src;
+  return eventDetail(ax.dates, ax.c, await getEventDatesFor(row.isPair ? row.ticker.split("/")[0] : row.ticker, o.eventType), undefined, undefined, ch);
 }
 const MONTH_INDEX: Record<string, number> = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 
 /** Average-path sparklines for seasonal windows (Seasonal Patterns / Upcoming / Seasonal Rank rows). */
 /** Seasonal sparklines with this year's live path (C3): Map key → { mean, live } (null = no history). */
-export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true, metric = "close"): Map<string, SparkWithLive | null> {
+export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true, metric = "close", change?: PathChange): Map<string, SparkWithLive | null> {
   const cache = useRef(new Map<string, SparkWithLive | null>());
   const [, bump] = useState(0);
-  // Metric runs (docs/metric-expansion-plan.md M1): the path is the metric's % path (hosts
-  // only enable this on price or % change); the cache key carries the metric.
-  const mk = metric === "close" ? "" : `|${metric}`;
+  // Metric runs (docs/metric-expansion-plan.md M1 / M2): the metric's path with its change rule
+  // (% or level); the cache key carries the metric and the rule.
+  const mk = metric === "close" ? "" : `|${metric}|${change?.mode ?? "pct"}|${change?.scale ?? 1}`;
   const sig = items.map((i) => i.key).join(",") + mk;
   useEffect(() => {
     if (!enabled) return;
@@ -164,7 +169,7 @@ export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLi
         if (cancelled) return;
         if (cache.current.has(it.key + mk)) continue;
         const src = await pathSource(it.row, barsByName, metric);
-        cache.current.set(it.key + mk, src ? (src.rules === "composite" ? seasonalSparkCompositeLive : seasonalSparkLive)(src.dates, src.c, it.startMMDD, it.days) : null);
+        cache.current.set(it.key + mk, src ? (src.rules === "composite" ? seasonalSparkCompositeLive : seasonalSparkLive)(src.dates, src.c, it.startMMDD, it.days, 40, metric === "close" ? undefined : change) : null);
         if (++since % 10 === 0) { bump((n) => n + 1); await yieldMain(); }
       }
       if (!cancelled) bump((n) => n + 1);

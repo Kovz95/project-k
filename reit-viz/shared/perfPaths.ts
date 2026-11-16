@@ -14,6 +14,12 @@
 import { periodStartDate } from "./periodStart";
 import { seasonalWindowPaths, isoAddDays } from "./seasonalScan";
 
+// Metric runs (docs/metric-expansion-plan.md M2): every builder takes an optional change
+// rule. Absent / pct = price (the exact old arithmetic); level = (b − a) × scale in the
+// metric's unit, values ≤ 0 allowed, and calendar sparklines chain by ADDING segments.
+export interface PathChange { mode: "pct" | "level"; scale: number }
+const lvlOf = (ch?: PathChange | null): number | null => (ch && ch.mode === "level" ? ch.scale : null);
+
 export interface PathInstance {
   /** "2019", "2024-07-30", … */
   label: string;
@@ -46,19 +52,23 @@ const fwd = (c: Float64Array, i: number, n = 20) => { for (let k = Math.max(0, i
 const back = (c: Float64Array, i: number, n = 20) => { for (let k = Math.min(c.length - 1, i); k >= Math.max(0, i - n); k--) if (Number.isFinite(c[k])) return k; return -1; };
 
 /** Server perfReturn(fromIdx, toIdx) in %, or null. */
-export function perfReturnIdx(c: Float64Array, fromIdx: number, toIdx: number): number | null {
+export function perfReturnIdx(c: Float64Array, fromIdx: number, toIdx: number, ch?: PathChange | null): number | null {
   const s = fwd(c, fromIdx), e = back(c, toIdx);
+  const lv = lvlOf(ch);
+  if (lv !== null) return s < 0 || e < 0 ? null : (c[e] - c[s]) * lv;
   if (s < 0 || e < 0 || c[s] === 0) return null;
   return ((c[e] - c[s]) / c[s]) * 100;
 }
 
 /** Cumulative % from the perfReturn start close through toIdx (one point per
  *  bar, last close carried over gaps). Last point = perfReturnIdx(from, to). */
-export function cumPath(c: Float64Array, fromIdx: number, toIdx: number): number[] | null {
-  const s = fwd(c, fromIdx), fin = perfReturnIdx(c, fromIdx, toIdx);
+export function cumPath(c: Float64Array, fromIdx: number, toIdx: number, ch?: PathChange | null): number[] | null {
+  const s = fwd(c, fromIdx), fin = perfReturnIdx(c, fromIdx, toIdx, ch);
   if (s < 0 || fin === null || toIdx < s) return null;
   const out: number[] = []; let last = c[s];
-  for (let i = s; i <= toIdx; i++) { if (Number.isFinite(c[i])) last = c[i]; out.push(((last - c[s]) / c[s]) * 100); }
+  const lv = lvlOf(ch);
+  if (lv !== null) for (let i = s; i <= toIdx; i++) { if (Number.isFinite(c[i])) last = c[i]; out.push((last - c[s]) * lv); }
+  else for (let i = s; i <= toIdx; i++) { if (Number.isFinite(c[i])) last = c[i]; out.push(((last - c[s]) / c[s]) * 100); }
   out[out.length - 1] = fin;
   return out;
 }
@@ -103,25 +113,25 @@ function periodStartIdx(dates: readonly string[], lastIdx: number, key: string):
   return Math.max(0, findIdx(dates, periodStartDate(dates[lastIdx], key)));
 }
 
-export function periodsSpark(dates: readonly string[], c: Float64Array, n = 64, custom?: { from: string; to: string }): PeriodsSpark | null {
+export function periodsSpark(dates: readonly string[], c: Float64Array, n = 64, custom?: { from: string; to: string }, ch?: PathChange | null): PeriodsSpark | null {
   const last = lastCloseIdx(c); if (last < 0) return null;
   const finals: Record<string, number | null> = {};
-  for (const k of PERIOD_KEYS) finals[k] = perfReturnIdx(c, periodStartIdx(dates, last, k), last);
+  for (const k of PERIOD_KEYS) finals[k] = perfReturnIdx(c, periodStartIdx(dates, last, k), last, ch);
   let from = periodStartIdx(dates, last, "12M"), to = last;
-  if (custom) { const fi = findIdx(dates, custom.from), ti = findIdx(dates, custom.to); if (fi >= 0 && ti > fi) { from = fi; to = ti; finals.custom = perfReturnIdx(c, fi, ti); } }
-  const p = cumPath(c, from, to); if (!p) return null;
+  if (custom) { const fi = findIdx(dates, custom.from), ti = findIdx(dates, custom.to); if (fi >= 0 && ti > fi) { from = fi; to = ti; finals.custom = perfReturnIdx(c, fi, ti, ch); } }
+  const p = cumPath(c, from, to, ch); if (!p) return null;
   const s = fwd(c, from);
   const ticks = custom ? [] : PERIOD_KEYS.slice(0, 4).map((k) => ({ key: k, frac: Math.max(0, (fwd(c, periodStartIdx(dates, last, k)) - s) / Math.max(1, to - s)) }));
   return { path: resample(p, n), ticks, finals };
 }
 
 /** One period's daily path (the cell's detail): its max / min touch marked. */
-export function periodDetail(dates: readonly string[], c: Float64Array, key: string, custom?: { from: string; to: string }): PathSet | null {
+export function periodDetail(dates: readonly string[], c: Float64Array, key: string, custom?: { from: string; to: string }, ch?: PathChange | null): PathSet | null {
   const last = lastCloseIdx(c); if (last < 0) return null;
   let from: number, to = last;
   if (key === "custom" && custom) { from = findIdx(dates, custom.from); to = findIdx(dates, custom.to); if (from < 0 || to <= from) return null; }
   else from = periodStartIdx(dates, last, key);
-  const p = cumPath(c, from, to); if (!p) return null;
+  const p = cumPath(c, from, to, ch); if (!p) return null;
   const s = fwd(c, from);
   const xLabels = p.map((_, i) => dates[s + i]);
   let iMax = 0, iMin = 0; for (let i = 1; i < p.length; i++) { if (p[i] > p[iMax]) iMax = i; if (p[i] < p[iMin]) iMin = i; }
@@ -134,7 +144,7 @@ export const QUARTER_POINTS = 32;
 
 /** Every year's path through quarter q (server ranges: last bar ≤ the quarter's
  *  first day → last bar ≤ its last day), resampled to a common length. */
-export function quarterDetail(dates: readonly string[], c: Float64Array, q: number, n = QUARTER_POINTS): PathSet | null {
+export function quarterDetail(dates: readonly string[], c: Float64Array, q: number, n = QUARTER_POINTS, ch?: PathChange | null): PathSet | null {
   if (!dates.length) return null;
   const [, a, b] = Q_RANGES[q - 1];
   const y0 = +dates[0].slice(0, 4), y1 = +dates[dates.length - 1].slice(0, 4);
@@ -142,7 +152,7 @@ export function quarterDetail(dates: readonly string[], c: Float64Array, q: numb
   for (let y = y0; y <= y1; y++) {
     const fi = findIdx(dates, `${y}-${a}`), ti = findIdx(dates, `${y}-${b}`);
     if (fi < 0 || ti <= fi) continue;
-    const p = cumPath(c, fi, ti); if (!p) continue;
+    const p = cumPath(c, fi, ti, ch); if (!p) continue;
     inst.push({ label: String(y), points: resample(p, n), final: p[p.length - 1], live: dates[dates.length - 1] < `${y}-${b}` });
   }
   if (!inst.length) return null;
@@ -167,13 +177,13 @@ function monthEnds(dates: readonly string[], c: Float64Array): Array<{ ym: strin
 
 /** Every year's path through month m (previous month-end close → this month-end
  *  close, the server's monthly return), resampled. */
-export function monthDetail(dates: readonly string[], c: Float64Array, m: number, n = MONTH_POINTS): PathSet | null {
+export function monthDetail(dates: readonly string[], c: Float64Array, m: number, n = MONTH_POINTS, ch?: PathChange | null): PathSet | null {
   const ends = monthEnds(dates, c);
   const inst: PathInstance[] = [];
   const lastYm = dates[lastCloseIdx(c)]?.slice(0, 7);
   for (let i = 1; i < ends.length; i++) {
     if (+ends[i].ym.slice(5, 7) !== m) continue;
-    const p = cumPath(c, ends[i - 1].idx, ends[i].idx); if (!p) continue;
+    const p = cumPath(c, ends[i - 1].idx, ends[i].idx, ch); if (!p) continue;
     inst.push({ label: ends[i].ym.slice(0, 4), points: resample(p, n), final: p[p.length - 1], live: ends[i].ym === lastYm });
   }
   if (!inst.length) return null;
@@ -188,13 +198,18 @@ export interface CalendarSpark {
   /** Per segment: its average path's final (= the table cell) and its position along `path`. */
   segments: Array<{ key: string; final: number | null; from: number; to: number }>;
 }
-function chain(segs: Array<{ key: string; mean: number[] | null }>, n: number): CalendarSpark {
-  // Each segment's average path is compounded onto the level the previous ones reached.
+function chain(segs: Array<{ key: string; mean: number[] | null }>, n: number, additive = false): CalendarSpark {
+  // Each segment's average path is compounded onto the level the previous ones reached
+  // (a level-change metric: added to it).
   const path: number[] = [0]; const raw: Array<{ key: string; final: number | null; from: number; to: number }> = [];
   let level = 1;
   for (const s of segs) {
     const from = path.length - 1;
-    if (s.mean) {
+    if (additive) {
+      const base = path[path.length - 1];
+      if (s.mean) for (let k = 1; k < s.mean.length; k++) path.push(base + s.mean[k]);
+      else for (let k = 1; k < n; k++) path.push(base);
+    } else if (s.mean) {
       for (let k = 1; k < s.mean.length; k++) path.push((level * (1 + s.mean[k] / 100) - 1) * 100);
       level *= 1 + s.mean[s.mean.length - 1] / 100;
     } else {
@@ -205,11 +220,11 @@ function chain(segs: Array<{ key: string; mean: number[] | null }>, n: number): 
   const L = Math.max(1, path.length - 1);
   return { path, segments: raw.map((g) => ({ ...g, from: g.from / L, to: g.to / L })) };
 }
-export function quarterSpark(dates: readonly string[], c: Float64Array): CalendarSpark {
-  return chain([1, 2, 3, 4].map((q) => ({ key: `Q${q}`, mean: quarterDetail(dates, c, q, 12)?.mean ?? null })), 12);
+export function quarterSpark(dates: readonly string[], c: Float64Array, ch?: PathChange | null): CalendarSpark {
+  return chain([1, 2, 3, 4].map((q) => ({ key: `Q${q}`, mean: quarterDetail(dates, c, q, 12, ch)?.mean ?? null })), 12, lvlOf(ch) !== null);
 }
-export function monthSpark(dates: readonly string[], c: Float64Array): CalendarSpark {
-  return chain(MONTHS.map((k, i) => ({ key: k, mean: monthDetail(dates, c, i + 1, 6)?.mean ?? null })), 6);
+export function monthSpark(dates: readonly string[], c: Float64Array, ch?: PathChange | null): CalendarSpark {
+  return chain(MONTHS.map((k, i) => ({ key: k, mean: monthDetail(dates, c, i + 1, 6, ch)?.mean ?? null })), 6, lvlOf(ch) !== null);
 }
 
 // ── Event returns (client fillEventStats rules) ─────────────────────────────
@@ -228,22 +243,25 @@ function eventIndex(dates: readonly string[], dateToIdx: Map<string, number>, c:
  *  Post-event point k = the table's +k window return for that event exactly; a
  *  pre-event point is the move FROM the event back to that day (the table's −k
  *  window, past → event, is 100 / (1 + v/100) − 100 of it). */
-export function eventDetail(dates: readonly string[], c: Float64Array, eventDates: readonly string[], pre = EVENT_PRE, post = EVENT_POST): PathSet | null {
+export function eventDetail(dates: readonly string[], c: Float64Array, eventDates: readonly string[], pre = EVENT_PRE, post = EVENT_POST, ch?: PathChange | null): PathSet | null {
   const dateToIdx = new Map(dates.map((d, i) => [d, i] as [string, number]));
   const inst: PathInstance[] = [];
+  const lv = lvlOf(ch);
+  // Level: (value − event value) × scale on both sides (the table's −k window, past → event, is minus it).
+  const at = (i: number, base: number) => (lv !== null ? (c[i] - base) * lv : (c[i] / base - 1) * 100);
   for (const ed of eventDates) {
     const ei = eventIndex(dates, dateToIdx, c, ed); if (ei < 0) continue;
-    const base = c[ei]; if (!base) continue;
+    const base = c[ei]; if (lv === null ? !base : !Number.isFinite(base)) continue;
     const pts: number[] = [];
     for (let k = -pre; k <= post; k++) {
       if (k === 0) { pts.push(0); continue; }
       let v = NaN;
       if (k > 0) {
         const fi = ei + k;
-        if (fi < dates.length) for (let i = fi; i >= Math.max(fi - 3, ei + 1); i--) if (Number.isFinite(c[i])) { v = (c[i] / base - 1) * 100; break; }
+        if (fi < dates.length) for (let i = fi; i >= Math.max(fi - 3, ei + 1); i--) if (Number.isFinite(c[i])) { v = at(i, base); break; }
       } else {
         const pi = ei + k;
-        if (pi >= 0) for (let i = pi; i <= Math.min(pi + 3, ei - 1); i++) if (Number.isFinite(c[i])) { v = (c[i] / base - 1) * 100; break; }
+        if (pi >= 0) for (let i = pi; i <= Math.min(pi + 3, ei - 1); i++) if (Number.isFinite(c[i])) { v = at(i, base); break; }
       }
       pts.push(v);
     }
@@ -256,7 +274,7 @@ export function eventDetail(dates: readonly string[], c: Float64Array, eventDate
 
 // ── Seasonal windows (server seasonal pricing) ──────────────────────────────
 /** The server's seasonal returnFor on an index axis (seasonalPricing in routes.ts). */
-export function serverSeasonalPricing(dates: readonly string[], c: Float64Array): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
+export function serverSeasonalPricing(dates: readonly string[], c: Float64Array, ch?: PathChange | null): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
   const last = lastCloseIdx(c);
   const years = [...new Set(dates.filter((_, i) => Number.isFinite(c[i])).map((d) => +d.slice(0, 4)))].sort((a, b) => a - b);
   const asOf = last >= 0 ? dates[last] : "";
@@ -264,7 +282,7 @@ export function serverSeasonalPricing(dates: readonly string[], c: Float64Array)
     if (e > asOf) return null;
     const si = findIdx(dates, s), ei = findIdx(dates, e);
     if (si < 0 || ei <= si) return null;
-    return perfReturnIdx(c, si, ei);
+    return perfReturnIdx(c, si, ei, ch);
   };
   return { years, asOf, returnFor };
 }
@@ -292,7 +310,14 @@ function firstAtOrAfter(dates: readonly string[], iso: string): number {
   return ans;
 }
 const subDays = (iso: string, d: number) => isoAddDays(iso, -d);
-function denseCum(c: Float64Array, from: number, to: number): number[] | null {
+function denseCum(c: Float64Array, from: number, to: number, ch?: PathChange | null): number[] | null {
+  const lv = lvlOf(ch);
+  if (lv !== null) {
+    if (from < 0 || to <= from || to >= c.length || !Number.isFinite(c[from]) || !Number.isFinite(c[to])) return null;
+    const out: number[] = []; let last = c[from];
+    for (let i = from; i <= to; i++) { if (Number.isFinite(c[i])) last = c[i]; out.push((last - c[from]) * lv); }
+    return out;
+  }
   if (from < 0 || to <= from || to >= c.length || !(c[from] > 0) || !(c[to] > 0)) return null;
   const out: number[] = []; let last = c[from];
   for (let i = from; i <= to; i++) { if (Number.isFinite(c[i]) && c[i] > 0) last = c[i]; out.push((last / c[from] - 1) * 100); }
@@ -308,20 +333,20 @@ function compositeRange(dates: readonly string[], key: string, custom?: { from: 
   }
   return [firstAtOrAfter(dates, subDays(dates[last], COMPOSITE_DAYS[key] ?? 365)), last];
 }
-export function periodsSparkComposite(dates: readonly string[], c: Float64Array, n = 64, custom?: { from: string; to: string }): PeriodsSpark | null {
+export function periodsSparkComposite(dates: readonly string[], c: Float64Array, n = 64, custom?: { from: string; to: string }, ch?: PathChange | null): PeriodsSpark | null {
   const finals: Record<string, number | null> = {};
-  for (const k of PERIOD_KEYS) { const r = compositeRange(dates, k); const p = r ? denseCum(c, r[0], r[1]) : null; finals[k] = p ? p[p.length - 1] : null; }
+  for (const k of PERIOD_KEYS) { const r = compositeRange(dates, k); const p = r ? denseCum(c, r[0], r[1], ch) : null; finals[k] = p ? p[p.length - 1] : null; }
   const main = custom ? compositeRange(dates, "custom", custom) : compositeRange(dates, "12M");
   if (!main) return null;
-  const p = denseCum(c, main[0], main[1]); if (!p) return null;
+  const p = denseCum(c, main[0], main[1], ch); if (!p) return null;
   if (custom) finals.custom = p[p.length - 1];
   const span = Math.max(1, main[1] - main[0]);
   const ticks = custom ? [] : PERIOD_KEYS.slice(0, 4).map((k) => ({ key: k, frac: Math.max(0, ((compositeRange(dates, k)?.[0] ?? main[0]) - main[0]) / span) }));
   return { path: resample(p, n), ticks, finals };
 }
-export function periodDetailComposite(dates: readonly string[], c: Float64Array, key: string, custom?: { from: string; to: string }): PathSet | null {
+export function periodDetailComposite(dates: readonly string[], c: Float64Array, key: string, custom?: { from: string; to: string }, ch?: PathChange | null): PathSet | null {
   const r = compositeRange(dates, key, custom); if (!r) return null;
-  const p = denseCum(c, r[0], r[1]); if (!p) return null;
+  const p = denseCum(c, r[0], r[1], ch); if (!p) return null;
   let iMax = 0, iMin = 0; for (let i = 1; i < p.length; i++) { if (p[i] > p[iMax]) iMax = i; if (p[i] < p[iMin]) iMin = i; }
   return { title: key === "custom" ? "Custom range" : `Last ${key}`, xLabels: p.map((_, i) => dates[r[0] + i]), instances: [{ label: key, points: p, final: p[p.length - 1] }], mean: p, marks: [{ index: iMax, label: "max" }, { index: iMin, label: "min" }] };
 }
@@ -332,33 +357,35 @@ function runs(dates: readonly string[], keyOf: (d: string) => string): Array<{ k
   return out;
 }
 const qKey = (d: string) => `${d.slice(0, 4)}-Q${Math.floor((+d.slice(5, 7) - 1) / 3) + 1}`;
-export function calendarDetailComposite(dates: readonly string[], c: Float64Array, unit: "quarter" | "month", which: number, n: number): PathSet | null {
+export function calendarDetailComposite(dates: readonly string[], c: Float64Array, unit: "quarter" | "month", which: number, n: number, ch?: PathChange | null): PathSet | null {
   const keyOf = unit === "quarter" ? qKey : (d: string) => d.slice(0, 7);
   const want = (k: string) => (unit === "quarter" ? k.endsWith(`Q${which}`) : +k.slice(5, 7) === which);
   const all = runs(dates, keyOf); const lastKey = all[all.length - 1]?.key;
   const inst: PathInstance[] = [];
   for (const r of all) {
     if (!want(r.key)) continue;
-    const p = denseCum(c, r.i, r.j); if (!p) continue;
+    const p = denseCum(c, r.i, r.j, ch); if (!p) continue;
     inst.push({ label: r.key.slice(0, 4), points: resample(p, n), final: p[p.length - 1], live: r.key === lastKey });
   }
   if (!inst.length) return null;
   const label = unit === "quarter" ? `Q${which}` : MONTHS[which - 1];
   return { title: label, xLabels: Array.from({ length: n }, (_, k) => `${Math.round((k / (n - 1)) * 100)}% of ${label}`), instances: inst, mean: meanPath(inst.map((i) => i.points)) };
 }
-export function quarterSparkComposite(dates: readonly string[], c: Float64Array): CalendarSpark {
-  return chain([1, 2, 3, 4].map((q) => ({ key: `Q${q}`, mean: calendarDetailComposite(dates, c, "quarter", q, 12)?.mean ?? null })), 12);
+export function quarterSparkComposite(dates: readonly string[], c: Float64Array, ch?: PathChange | null): CalendarSpark {
+  return chain([1, 2, 3, 4].map((q) => ({ key: `Q${q}`, mean: calendarDetailComposite(dates, c, "quarter", q, 12, ch)?.mean ?? null })), 12, lvlOf(ch) !== null);
 }
-export function monthSparkComposite(dates: readonly string[], c: Float64Array): CalendarSpark {
-  return chain(MONTHS.map((k, i) => ({ key: k, mean: calendarDetailComposite(dates, c, "month", i + 1, 6)?.mean ?? null })), 6);
+export function monthSparkComposite(dates: readonly string[], c: Float64Array, ch?: PathChange | null): CalendarSpark {
+  return chain(MONTHS.map((k, i) => ({ key: k, mean: calendarDetailComposite(dates, c, "month", i + 1, 6, ch)?.mean ?? null })), 6, lvlOf(ch) !== null);
 }
 /** Composite seasonal pricing (PerfFamily barsSeasonalPricing). */
-export function compositeSeasonalPricing(dates: readonly string[], c: Float64Array): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
+export function compositeSeasonalPricing(dates: readonly string[], c: Float64Array, ch?: PathChange | null): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
   const years = [...new Set(dates.map((d) => +d.slice(0, 4)))].sort((a, b) => a - b);
+  const lv = lvlOf(ch);
   const returnFor = (s: string, e: string): number | null => {
     const si = firstAtOrAfter(dates, s), ei = firstAtOrAfter(dates, e);
     if (si < 0 || ei < 0 || ei <= si || dates[si] > isoAddDays(s, 7)) return null;
     const a = c[si], b = c[ei];
+    if (lv !== null) return Number.isFinite(a) && Number.isFinite(b) ? (b - a) * lv : null;
     return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
   };
   return { years, asOf: dates[dates.length - 1] ?? "", returnFor };
@@ -393,11 +420,11 @@ function sparkWithLive(paths: ReturnType<typeof seasonalWindowPaths>, n: number)
   }
   return { mean, live };
 }
-export function seasonalSparkLive(dates: readonly string[], c: Float64Array, startMMDD: string, days: number, n = 40): SparkWithLive | null {
-  const { years, asOf, returnFor } = serverSeasonalPricing(dates, c);
+export function seasonalSparkLive(dates: readonly string[], c: Float64Array, startMMDD: string, days: number, n = 40, ch?: PathChange | null): SparkWithLive | null {
+  const { years, asOf, returnFor } = serverSeasonalPricing(dates, c, ch);
   return sparkWithLive(seasonalWindowPaths(years, returnFor, startMMDD, days, asOf), n);
 }
-export function seasonalSparkCompositeLive(dates: readonly string[], c: Float64Array, startMMDD: string, days: number, n = 40): SparkWithLive | null {
-  const { years, asOf, returnFor } = compositeSeasonalPricing(dates, c);
+export function seasonalSparkCompositeLive(dates: readonly string[], c: Float64Array, startMMDD: string, days: number, n = 40, ch?: PathChange | null): SparkWithLive | null {
+  const { years, asOf, returnFor } = compositeSeasonalPricing(dates, c, ch);
   return sparkWithLive(seasonalWindowPaths(years, returnFor, startMMDD, days, asOf), n);
 }

@@ -6194,19 +6194,23 @@ export async function registerRoutes(server: Server, app: Express) {
   }
   // Workbook closes as daily returns + subindustry excess, built once per data version.
   // `metric` (docs/metric-expansion-plan.md §1.1): another stored series in place of the
-  // close, one cached universe per metric (price + a few). The regime engine compounds
-  // % changes, so a metric runs in % change only (level-change outcomes arrive in M2).
-  type RegimeUniverse = { sig: string; dates: string[]; rows: any[]; closes: Float64Array[]; ret: Float64Array[]; excess: (Float64Array | null)[] };
+  // close, one cached universe per metric + change rule (price + a few). M2: % change
+  // compounds as for price; LEVEL change (yields in bp, spreads …) sums (b − a) × scale
+  // (shared/macroRegimes OutcomeChange), keeping values ≤ 0.
+  type RegimeUniverse = { sig: string; dates: string[]; rows: any[]; closes: Float64Array[]; ret: Float64Array[]; excess: (Float64Array | null)[]; change: ChangeSpec };
   const regimeUniverses = new Map<string, RegimeUniverse>();
   const REGIME_UNIVERSE_MAX = 4;
-  async function loadRegimeUniverse(metric = "close"): Promise<RegimeUniverse> {
+  async function loadRegimeUniverse(metric = "close", cs: ChangeSpec = PRICE_CHANGE): Promise<RegimeUniverse> {
     const tickerDir = path.join(modeDataDir(), "tickers");
     const files = fs.existsSync(tickerDir) ? fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json")) : [];
     const dates = getDates();
     const sig = `${modeDataDir()}|${dates.length}|${tickerDataSignature(tickerDir, files)}`;
-    const cached = regimeUniverses.get(metric);
-    if (cached?.sig === sig) return cached;
     const isPrice = metric === "close";
+    const level = !isPrice && cs.mode === "level";
+    // Price keeps its old cache key ("close").
+    const ukey = isPrice ? metric : `${metric}|${cs.mode}|${cs.scale}`;
+    const cached = regimeUniverses.get(ukey);
+    if (cached?.sig === sig) return cached;
     const tickersMeta: any[] = (() => { try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; } })();
     const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
     const rows: any[] = [], ret: Float64Array[] = [], allCloses: Float64Array[] = [];
@@ -6221,7 +6225,7 @@ export async function registerRoutes(server: Server, app: Express) {
       try {
         const raw = readJSON(path.join(tickerDir, file));
         const enc = seriesFor(raw, metric, ticker);
-        if (enc) { has = true; for (const [i, c] of decodeMetricToMap(enc)) if (i < dates.length && c > 0) { closes[i] = c; lastClose = c; } }
+        if (enc) { has = true; for (const [i, c] of decodeMetricToMap(enc)) if (i < dates.length && (level ? Number.isFinite(c) : c > 0)) { closes[i] = c; lastClose = c; } }
       } catch { /* no closes */ }
       rows.push({
         ticker, name: meta.name || "",
@@ -6230,27 +6234,26 @@ export async function registerRoutes(server: Server, app: Express) {
         lastClose,
         ...(isPrice || has ? {} : { noMetric: true }),
       });
-      ret.push(dailyReturns(closes));
+      ret.push(dailyReturns(closes, level ? cs : null));
       allCloses.push(closes);
     }
     const excess = peerExcess(ret, rows.map((r) => r.subindustry || null));
-    const u: RegimeUniverse = { sig, dates, rows, closes: allCloses, ret, excess };
-    regimeUniverses.delete(metric);
-    regimeUniverses.set(metric, u);
+    const u: RegimeUniverse = { sig, dates, rows, closes: allCloses, ret, excess, change: isPrice ? PRICE_CHANGE : cs };
+    regimeUniverses.delete(ukey);
+    regimeUniverses.set(ukey, u);
     while (regimeUniverses.size > REGIME_UNIVERSE_MAX) regimeUniverses.delete(regimeUniverses.keys().next().value!);
     return u;
   }
-  /** Regime routes' `metric` / `change`: the engine compounds % changes, so until M2
-   *  a metric runs in % change — an EXPLICIT change=level is refused; an omitted
-   *  change defaults to pct here (not to the metric's usual level mode). */
-  function regimeMetricOf(src: Record<string, unknown> | null | undefined): string {
-    const explicitChange = src && typeof (src as any).change === "string" && (src as any).change !== "" ? String((src as any).change) : null;
-    const pm = perfMetricParams(explicitChange ? src : { ...(src ?? {}), change: "pct" });
-    if (!pm.isPrice && pm.cs.mode !== "pct") {
-      throw new RegimeInputError(`Regimes measure % change only for now; ${pm.metric} defaults to a level change, so send change=pct`);
-    }
-    return pm.metric;
+  /** Regime routes' `metric` / `change` (M2): the same rule as the other Performance
+   *  routes — an omitted change = the metric's default (level in bp for yields, % for
+   *  multiples); price is always % change. */
+  function regimeMetricOf(src: Record<string, unknown> | null | undefined): { metric: string; cs: ChangeSpec } {
+    const pm = perfMetricParams(src);
+    return { metric: pm.metric, cs: pm.cs };
   }
+  const regimeUniverseFor = (src: Record<string, unknown> | null | undefined) => { const m = regimeMetricOf(src); return loadRegimeUniverse(m.metric, m.cs); };
+  /** The engine's outcome rule for a universe: undefined for % (price → byte-identical calls). */
+  const regimeOutcome = (u: RegimeUniverse) => (u.change.mode === "level" ? u.change : undefined);
 
   app.get("/api/performance/regimes/known", async (req, res) => {
     try {
@@ -6266,12 +6269,14 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const spec = await resolveRegimeSpec(parseRegimeSpec(req.query.spec));
       const spec2 = req.query.spec2 ? await resolveRegimeSpec(parseRegimeSpec(req.query.spec2)) : null;
-      const metric = regimeMetricOf(req.query as Record<string, unknown>);
+      const { metric, cs } = regimeMetricOf(req.query as Record<string, unknown>);
       const known = await regimeKnownFor(spec);
       if (!known.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec).label} data on the server yet` });
       const known2 = spec2 ? await regimeKnownFor(spec2) : null;
       if (spec2 && !known2?.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec2).label} data on the server yet` });
-      const u = await loadRegimeUniverse(metric);
+      const u = await loadRegimeUniverse(metric, cs);
+      const oc = regimeOutcome(u);
+      const last = u.dates.length - 1;
       const tl1 = regimeTimeline(known, spec, regimeToday());
       const tl = spec2 ? crossTimeline(tl1, regimeTimeline(known2!, spec2, regimeToday())) : tl1;
       const single = !spec2;
@@ -6286,16 +6291,16 @@ export async function registerRoutes(server: Server, app: Express) {
         const rr = u.excess[k] ? rankToday(u.excess[k]!, lab, summary.today, tl.nStates) : null;
         rows.push({
           ...u.rows[k],
-          ...flattenStats(regimeStats(u.ret[k], st, u.excess[k], { nStates: tl.nStates, luck: single })),
-          ...flattenAfter(afterStats(u.closes[k], lab, u.excess[k], tl.nStates), single),
+          ...flattenStats(regimeStats(u.ret[k], st, u.excess[k], { nStates: tl.nStates, luck: single, change: oc })),
+          ...flattenAfter(afterStats(u.closes[k], lab, u.excess[k], tl.nStates, oc), single),
           // Course of the current spell (does it keep its usual direction?), per horizon × basis.
           // Only when the name's prices reach into today's spell (a stale name would measure an older one).
-          course: summary.since && u.dates[u.dates.length - 1] >= summary.since && u.closes[k][u.dates.length - 1] > 0 ? regimeCourseAll(u.closes[k], u.excess[k], lab, summary.today) : {},
+          course: summary.since && u.dates[last] >= summary.since && (oc ? Number.isFinite(u.closes[k][last]) : u.closes[k][last] > 0) ? regimeCourseAll(u.closes[k], u.excess[k], lab, summary.today, oc) : {},
           rankScore: ra.score, rankAvg: ra.avg, rankBlocks: ra.n,
           rankScoreRel: rr?.score ?? null, rankAvgRel: rr?.avg ?? null, rankBlocksRel: rr?.n ?? null,
         });
       }
-      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary, asOf: u.dates[u.dates.length - 1] ?? null, rows, ...(metric === "close" ? {} : { metric, change: "pct" }) });
+      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary, asOf: u.dates[u.dates.length - 1] ?? null, rows, ...(metric === "close" ? {} : { metric, change: cs.mode, unit: cs.unit }) });
     } catch (e: any) {
       regimeErr(res, e, "regimes failed");
     }
@@ -6309,7 +6314,9 @@ export async function registerRoutes(server: Server, app: Express) {
       const known = await regimeKnownFor(spec);
       const known2 = spec2 ? await regimeKnownFor(spec2) : null;
       if (!known.length || (spec2 && !known2?.length)) return res.status(503).json({ error: "No regime data on the server yet" });
-      const u = await loadRegimeUniverse(regimeMetricOf(req.body));
+      // Level metrics: `ret` / `excess` already hold level changes (unit / 100), so the
+      // walk-forward's forward sums × 100 are in the metric's unit.
+      const u = await regimeUniverseFor(req.body);
       const tl1 = regimeTimeline(known, spec, regimeToday());
       const tl = spec2 ? crossTimeline(tl1, regimeTimeline(known2!, spec2, regimeToday())) : tl1;
       const lab = labelRegimeDates(u.dates, tl);
@@ -6322,7 +6329,7 @@ export async function registerRoutes(server: Server, app: Express) {
       await yieldToLoop();
       const t0 = Date.now();
       const result = validateRegimeRank(u.dates, series, series, lab, tl.nStates, { years, horizons: [21, 63], shifts: 5 });
-      res.json({ ...result, basis: rel ? "rel" : "abs", ms: Date.now() - t0 });
+      res.json({ ...result, basis: rel ? "rel" : "abs", ms: Date.now() - t0, ...(u.change.mode === "level" || u.change.unit !== "%" ? { unit: u.change.unit } : {}) });
     } catch (e: any) {
       regimeErr(res, e, "regime validate failed");
     }
@@ -6333,14 +6340,14 @@ export async function registerRoutes(server: Server, app: Express) {
       const spec = await resolveRegimeSpec(parseRegimeSpec(req.body?.spec));
       const known = await regimeKnownFor(spec);
       if (!known.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec).label} data on the server yet` });
-      const u = await loadRegimeUniverse(regimeMetricOf(req.body));
+      const u = await regimeUniverseFor(req.body);
       const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
       const idx = u.rows.map((r, k) => k).filter((k) => !want || want.has(u.rows[k].ticker));
       const series = idx.map((k) => ({ dates: u.dates, ret: u.ret[k], excess: u.excess[k] }));
       const oneT = typeof req.body?.ticker === "string" ? req.body.ticker : null;
       const one = oneT ? idx.findIndex((k) => u.rows[k].ticker === oneT) : -1;
       await yieldToLoop();
-      res.json({ spec, ...sensitivityGrid(known, spec, regimeToday(), series, one >= 0 ? one : null), names: series.length, ticker: one >= 0 ? oneT : null });
+      res.json({ spec, ...sensitivityGrid(known, spec, regimeToday(), series, one >= 0 ? one : null, regimeOutcome(u)), names: series.length, ticker: one >= 0 ? oneT : null });
     } catch (e: any) {
       regimeErr(res, e, "regime sensitivity failed");
     }

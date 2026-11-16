@@ -476,6 +476,22 @@ function median(a: number[]): number | null {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
+// ─── Outcome change (docs/metric-expansion-plan.md §3.4) ─────────────────────
+// The outcome series is price by default: % changes, compounded. A metric can run in
+// LEVEL mode (a yield in bp, a spread in its own units): changes are (b − a) × scale,
+// SUMMED, never compounded. Internally a level-mode "daily return" is the level change
+// in unit / 100, so every "× 100" the engine applies to returns (blocks, annualised,
+// after-start, rank averages, Validate outcomes) yields the metric's unit (bp / pp / own).
+export interface OutcomeChange { mode: "pct" | "level"; scale: number }
+export const isLevelOutcome = (oc?: OutcomeChange | null): oc is OutcomeChange => !!oc && oc.mode === "level";
+/** A value the outcome series can use: price > 0 (unchanged); a level metric any finite value. */
+export const outcomeOk = (v: number, oc?: OutcomeChange | null): boolean => (isLevelOutcome(oc) ? Number.isFinite(v) : v > 0);
+/** Change from a to b in the outcome's unit (% for price), NaN when undefined. */
+function outChange(a: number, b: number, oc?: OutcomeChange | null): number {
+  if (isLevelOutcome(oc)) return Number.isFinite(a) && Number.isFinite(b) ? (b - a) * oc.scale : NaN;
+  return a > 0 && b > 0 ? (b / a - 1) * 100 : NaN;
+}
+
 /** Per-state stats. `ret[i]` = return close i−1 → i (NaN if missing); `st[i]` =
  *  state at close i−1, i.e. the state that return is credited to. */
 function statsFor(ret: Float64Array, st: Int8Array, compound: boolean, nStates: number): StateStats[] {
@@ -536,9 +552,18 @@ export function shiftLuck(ret: Float64Array, st: Int8Array, shifts = 100): numbe
   return used >= 20 ? (wider + 1) / (used + 1) : null;
 }
 
-/** Daily returns from closes (NaN where either close is missing). */
-export function dailyReturns(closes: ArrayLike<number>): Float64Array {
+/** Daily returns from closes (NaN where either close is missing). Level outcome:
+ *  (b − a) × scale / 100 (the level change in unit / 100, see OutcomeChange). */
+export function dailyReturns(closes: ArrayLike<number>, oc?: OutcomeChange | null): Float64Array {
   const out = new Float64Array(closes.length).fill(NaN);
+  if (isLevelOutcome(oc)) {
+    const k = oc.scale / 100;
+    for (let i = 1; i < closes.length; i++) {
+      const a = closes[i - 1], b = closes[i];
+      if (Number.isFinite(a) && Number.isFinite(b)) out[i] = (b - a) * k;
+    }
+    return out;
+  }
   for (let i = 1; i < closes.length; i++) {
     const a = closes[i - 1], b = closes[i];
     if (a > 0 && b > 0) out[i] = b / a - 1;
@@ -553,9 +578,11 @@ export function statesForReturns(labelsAtClose: Int8Array): Int8Array {
   return out;
 }
 
-export function regimeStats(ret: Float64Array, st: Int8Array, excess: Float64Array | null, opts: { shifts?: number; luck?: boolean; nStates?: number } = {}): RegimeStats {
+/** `change` = the outcome's change rule: level → the absolute stats are SUMS of level
+ *  changes (annualised = mean daily change × 252), like the relative basis always is. */
+export function regimeStats(ret: Float64Array, st: Int8Array, excess: Float64Array | null, opts: { shifts?: number; luck?: boolean; nStates?: number; change?: OutcomeChange | null } = {}): RegimeStats {
   const nStates = opts.nStates ?? 3;
-  const abs = statsFor(ret, st, true, nStates);
+  const abs = statsFor(ret, st, !isLevelOutcome(opts.change), nStates);
   const rel = excess ? statsFor(excess, st, false, nStates) : null;
   const diff = (a: StateStats[] | null) => (a && a[0].ann !== null && a[1].ann !== null ? a[0].ann - a[1].ann : null);
   // Luck and spread compare the first two states: meaningful for a single regime only.
@@ -606,9 +633,9 @@ export function flattenStats(st: RegimeStats): Record<string, number | null> {
 }
 
 /** One name's stats for a timeline: dates + closes on any calendar. */
-export function seriesRegimeStats(dates: string[], closes: ArrayLike<number>, tl: Timeline, excess: Float64Array | null = null, opts: { shifts?: number; luck?: boolean } = {}): RegimeStats {
+export function seriesRegimeStats(dates: string[], closes: ArrayLike<number>, tl: Timeline, excess: Float64Array | null = null, opts: { shifts?: number; luck?: boolean; change?: OutcomeChange | null } = {}): RegimeStats {
   const st = statesForReturns(labelDates(dates, tl));
-  return regimeStats(dailyReturns(closes), st, excess, { ...opts, nStates: tl.nStates });
+  return regimeStats(dailyReturns(closes, opts.change), st, excess, { ...opts, nStates: tl.nStates });
 }
 
 // ─── Returns after a state starts (R3) ───────────────────────────────────────
@@ -659,17 +686,19 @@ function afterCells(fwd: (i: number, h: number) => number, n: number, starts: nu
 
 /** Forward returns from each start of each state. `lab` = state at each close;
  *  `excess[i]` = daily excess return close i−1 → i. */
-export function afterStats(closes: ArrayLike<number>, lab: Int8Array, excess: Float64Array | null, nStates: number): AfterStats {
+export function afterStats(closes: ArrayLike<number>, lab: Int8Array, excess: Float64Array | null, nStates: number, change?: OutcomeChange | null): AfterStats {
   const starts = Array.from({ length: nStates }, (_, s) => stateStarts(lab, s));
+  const lvl = isLevelOutcome(change);
+  const fA = lvl ? (i: number, h: number) => (i + h < closes.length ? outChange(closes[i], closes[i + h], change) : NaN) : (i: number, h: number) => fwdAbs(closes, i, h);
   return {
     starts: starts.map((x) => x.length),
-    abs: afterCells((i, h) => fwdAbs(closes, i, h), closes.length, starts),
+    abs: afterCells(fA, closes.length, starts),
     rel: excess ? afterCells((i, h) => fwdRel(excess, i, h), excess.length, starts) : null,
   };
 }
 
-export function seriesAfterStats(dates: string[], closes: ArrayLike<number>, tl: Timeline, excess: Float64Array | null = null): AfterStats {
-  return afterStats(closes, labelDates(dates, tl), excess, tl.nStates);
+export function seriesAfterStats(dates: string[], closes: ArrayLike<number>, tl: Timeline, excess: Float64Array | null = null, change?: OutcomeChange | null): AfterStats {
+  return afterStats(closes, labelDates(dates, tl), excess, tl.nStates, change);
 }
 
 /** Flat fields: a{s}h{H}Avg / Med / Win / N / Edge (+ Rel), a{s}Starts; asp{H} / asp{H}Rel = state 0 − state 1 average. */
@@ -692,13 +721,15 @@ export function flattenAfter(a: AfterStats, single = true): Record<string, numbe
 
 /** Each start of a state as a path from `pre` closes before to `post` after, rebased
  *  at the start close (%). The mean uses finished starts only. Shape = PathPanel's PathSet. */
-export function episodePaths(dates: string[], closes: ArrayLike<number>, lab: Int8Array, s: number, title: string, pre = 21, post = 126) {
+export function episodePaths(dates: string[], closes: ArrayLike<number>, lab: Int8Array, s: number, title: string, pre = 21, post = 126, change?: OutcomeChange | null) {
   const idx = stateStarts(lab, s);
   const last = closes.length - 1;
+  const lvl = isLevelOutcome(change);
   const instances = idx.map((i) => {
     const pts: number[] = [];
     for (let k = -pre; k <= post; k++) {
       const j = i + k;
+      if (lvl) { pts.push(j >= 0 && j <= last ? outChange(closes[i], closes[j], change) : NaN); continue; }
       pts.push(j >= 0 && j <= last && closes[i] > 0 && closes[j] > 0 ? (closes[j] / closes[i] - 1) * 100 : NaN);
     }
     const live = i + post > last;
@@ -774,6 +805,8 @@ export function sensitivityGrid(
   known: KnownPoint[], spec: RegimeSpec, end: string,
   series: { dates: string[]; ret: Float64Array; excess: Float64Array | null }[],
   one: number | null,
+  /** The outcome's change rule (`ret` already built with it); level → summed absolute stats. */
+  change?: OutcomeChange | null,
 ): { axes: SensAxes; cells: SensCell[] } {
   const axes = sensitivityAxes(spec);
   const cells: SensCell[] = [];
@@ -791,7 +824,7 @@ export function sensitivityGrid(
         const sa: number[] = [], sr: number[] = [];
         series.forEach((s, k) => {
           const st = statesForReturns(labelDates(s.dates, tl));
-          const r = regimeStats(s.ret, st, s.excess, { luck: k === one });
+          const r = regimeStats(s.ret, st, s.excess, { luck: k === one, change });
           if (r.spread !== null) sa.push(r.spread);
           if (r.spreadRel !== null) sr.push(r.spreadRel);
           if (k === one) cell.one = { spread: r.spread, spreadRel: r.spreadRel, luck: r.luck, luckRel: r.luckRel };
@@ -987,7 +1020,7 @@ export interface RegimeCourse extends SeasonalCourse { dir: 1 | -1 }
 
 /** Per horizon (AFTER_H), absolute and vs-subindustry; null where the current spell is
  *  past the horizon, too young (day 0), or this name has no finished past spells. */
-export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array | null, lab: Int8Array, state: number): Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> {
+export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array | null, lab: Int8Array, state: number, change?: OutcomeChange | null): Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> {
   const out: Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> = {};
   const last = lab.length - 1;
   if (state < 0 || last < 1 || lab[last] !== state) return out;
@@ -996,7 +1029,10 @@ export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array 
   if (i0 === 0 || lab[i0 - 1] < 0) return out; // the spell's start isn't known
   const d = last - i0;
   const starts = stateStarts(lab, state).filter((j) => j !== i0);
-  const fAbs = (j: number, k: number) => (j + k <= last && closes[j] > 0 && closes[j + k] > 0 ? (closes[j + k] / closes[j] - 1) * 100 : NaN);
+  const lvl = isLevelOutcome(change);
+  const fAbs = lvl
+    ? (j: number, k: number) => (j + k <= last ? outChange(closes[j], closes[j + k], change) : NaN)
+    : (j: number, k: number) => (j + k <= last && closes[j] > 0 && closes[j + k] > 0 ? (closes[j + k] / closes[j] - 1) * 100 : NaN);
   const fRel = (j: number, k: number) => {
     if (!excess || j + k > last) return NaN;
     let s = 0, c = 0;
@@ -1026,6 +1062,6 @@ export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array 
       nDeep: deep.length, deepFinished: deep.filter(fin).length, deepRestMean: mean(deep.map(restOf)),
     };
   };
-  for (const H of AFTER_H) out[H] = { abs: build(fAbs, H, true), rel: excess ? build(fRel, H, false) : null };
+  for (const H of AFTER_H) out[H] = { abs: build(fAbs, H, !lvl), rel: excess ? build(fRel, H, false) : null };
   return out;
 }

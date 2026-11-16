@@ -3,7 +3,7 @@
 // Price is the default and resolves to exactly the old behaviour: % change, "%" units,
 // Bullish / Bearish, green = up.
 import { isPriceMetric, type ChangeMode, type ChangeSpec, type ChangeUnitLabel } from "@shared/metricChange";
-import { clientChangeSpec, clientDefaultChangeMode } from "@/lib/metricChangeClient";
+import { clientSeriesChangeSpec, clientDefaultChangeMode } from "@/lib/metricChangeClient";
 import { directionWords, type DirectionWords } from "@/lib/metricDirection";
 
 export interface MetricView {
@@ -11,6 +11,7 @@ export interface MetricView {
   metric: string;
   isPrice: boolean;
   mode: ChangeMode;
+  /** For CLIENT-loaded series (scale in getMetricSeries units: a decimal-percent metric's bp scale is 100). */
   spec: ChangeSpec;
   unit: ChangeUnitLabel;
   words: DirectionWords;
@@ -27,7 +28,9 @@ export function metricView(metric: string | null | undefined, changeMode?: Chang
   const isPrice = isPriceMetric(metric);
   const m = isPrice ? "close" : String(metric);
   const mode: ChangeMode = isPrice ? "pct" : changeMode ?? clientDefaultChangeMode(m);
-  const spec = clientChangeSpec(m, mode);
+  // Client-loaded units (decimal-percent metrics arrive ×100): every client computation that
+  // reads `spec.scale` prices getMetricSeries values. The server applies its own spec.
+  const spec = clientSeriesChangeSpec(m, mode);
   const words = directionWords(m);
   const label = isPrice ? "price" : `${m} (${mode === "pct" ? "% change" : `level change${spec.unit ? `, ${spec.unit}` : ""}`})`;
   return {

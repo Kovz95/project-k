@@ -20,6 +20,7 @@ import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalo
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 import { SEASONAL_METRIC_NAMES, isSeasonalMetric, parseSeasonalMetric } from "@shared/seasonalRank";
 import { REGIME_METRIC_NAMES, isRegimeMetric } from "@shared/macroRegimes";
+import { fillEventStats } from "@/lib/eventWindowStats";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -2702,6 +2703,8 @@ export interface EventReturnRow {
   winRate: Record<number, number | null>;
   /** Median return for each window */
   median: Record<number, number | null>;
+  /** Metric run: this name has no series of the metric (no stats, never a price fallback). */
+  noMetric?: boolean;
 }
 
 /** Convert MM/DD/YYYY to YYYY-MM-DD */
@@ -2728,81 +2731,7 @@ export async function getEventDatesFor(ticker: string, eventType: EventType): Pr
   return (ev[jsonKey] || ev[eventType] || []).map(convertEventDate);
 }
 
-/** Fills a row's event count and per-window avg / win rate / median from a close
- *  series keyed by global date index. */
-function fillEventStats(
-  row: EventReturnRow,
-  closeMap: Map<number, number>,
-  eventDates: string[],
-  dates: string[],
-  dateToIdx: Map<string, number>,
-  windowsToUse: readonly number[],
-): void {
-  // For each event date, find the date index, then compute return for each window
-  const windowReturns: Record<number, number[]> = {};
-  for (const w of windowsToUse) windowReturns[w] = [];
-
-  let counted = 0;
-  for (const ed of eventDates) {
-    // Find the event date index (or closest trading day on/after)
-    let eventIdx = dateToIdx.get(ed);
-    if (eventIdx === undefined) {
-      // Find next trading day
-      const found = findDateIdx(dates, ed);
-      if (found < 0) continue;
-      // findDateIdx returns last date <= target; we want on or after
-      eventIdx = found;
-      if (dates[found] < ed && found + 1 < dates.length) eventIdx = found + 1;
-    }
-
-    // Check we have close data at this point
-    let eventClose: number | undefined;
-    for (let i = eventIdx; i <= Math.min(eventIdx + 3, dates.length - 1); i++) {
-      if (closeMap.has(i)) { eventClose = closeMap.get(i)!; eventIdx = i; break; }
-    }
-    if (eventClose === undefined) continue;
-
-    counted++;
-    for (const w of windowsToUse) {
-      if (w > 0) {
-        // Post-event: return from event close to future close
-        const futureIdx = eventIdx + w;
-        if (futureIdx >= dates.length) continue;
-        let futureClose: number | undefined;
-        for (let i = futureIdx; i >= Math.max(futureIdx - 3, eventIdx + 1); i--) {
-          if (closeMap.has(i)) { futureClose = closeMap.get(i)!; break; }
-        }
-        if (futureClose !== undefined && eventClose !== 0) {
-          windowReturns[w].push(((futureClose - eventClose) / eventClose) * 100);
-        }
-      } else {
-        // Pre-event: return from past close to event close
-        const pastIdx = eventIdx + w; // w is negative
-        if (pastIdx < 0) continue;
-        let pastClose: number | undefined;
-        for (let i = pastIdx; i <= Math.min(pastIdx + 3, eventIdx - 1); i++) {
-          if (closeMap.has(i)) { pastClose = closeMap.get(i)!; break; }
-        }
-        if (pastClose !== undefined && pastClose !== 0) {
-          windowReturns[w].push(((eventClose - pastClose) / pastClose) * 100);
-        }
-      }
-    }
-  }
-
-  row.eventCount = counted;
-
-  for (const w of windowsToUse) {
-    const arr = windowReturns[w];
-    if (arr.length === 0) continue;
-    row.avg[w] = arr.reduce((s, v) => s + v, 0) / arr.length;
-    row.winRate[w] = (arr.filter(v => v > 0).length / arr.length) * 100;
-    const sorted = [...arr].sort((a, b) => a - b);
-    row.median[w] = sorted.length % 2 === 0
-      ? (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
-      : sorted[Math.floor(sorted.length / 2)];
-  }
-}
+// fillEventStats: lib/eventWindowStats (pure; metric runs pass a change rule).
 
 /** Event returns of ratio series. Macro events share one calendar; a company
  *  event (earnings, ex-div) is leg A's. */
@@ -2842,10 +2771,29 @@ export async function getPairEventReturns(
   });
 }
 
-export async function getEventReturns(eventType: EventType): Promise<EventReturnRow[]> {
+/** `metricRun` (docs/metric-expansion-plan.md M2): the windows measure the change in that
+ *  metric (its own dates, on the global axis) with the change rule given; a name without the
+ *  metric comes back with `noMetric: true` and no stats (never a price fallback). Omitted =
+ *  price, exactly as before. */
+export async function getEventReturns(eventType: EventType, metricRun?: { metric: string; change: { mode: "pct" | "level"; scale: number } } | null): Promise<EventReturnRow[]> {
   const tickersMeta = await getTickers();
   const dates = await getDates();
   const allEvents = await getEvents();
+  // A metric run: every name's series in one batch request (per-ticker for derived metrics).
+  let metricMaps: Map<string, Map<number, number>> | null = null;
+  if (metricRun && metricRun.metric !== "close") {
+    const dIdx = new Map<string, number>();
+    dates.forEach((d, i) => dIdx.set(d, i));
+    const batch = await getMetricSeriesForTickers(tickersMeta.map((t) => t.ticker), [metricRun.metric]).catch(() => ({} as Record<string, Record<string, TimeValue[]>>));
+    metricMaps = new Map();
+    const key = canonicalMetric(metricRun.metric);
+    for (const t of tickersMeta) {
+      const pts = batch[t.ticker]?.[key] ?? batch[t.ticker]?.[metricRun.metric] ?? [];
+      const m = new Map<number, number>();
+      for (const p of pts) { const i = dIdx.get(p.time.slice(0, 10)); if (i !== undefined && Number.isFinite(p.value)) m.set(i, p.value); }
+      if (m.size) metricMaps.set(t.ticker, m);
+    }
+  }
 
   // Build a date->index map for fast lookup
   const dateToIdx = new Map<string, number>();
@@ -2886,9 +2834,16 @@ export async function getEventReturns(eventType: EventType): Promise<EventReturn
         }
 
         try {
-          const rawData = await getTickerRaw(t.ticker);
-          if (!rawData.close) return row;
-          const closeMap = toIndexMap(rawData.close);
+          let closeMap: Map<number, number>;
+          if (metricMaps) {
+            const m = metricMaps.get(t.ticker);
+            if (!m) return Object.assign(row, { noMetric: true });
+            closeMap = m;
+          } else {
+            const rawData = await getTickerRaw(t.ticker);
+            if (!rawData.close) return row;
+            closeMap = toIndexMap(rawData.close);
+          }
 
           // For macro events use the shared dates; for ticker events use per-ticker dates
           let eventDates: string[];
@@ -2903,7 +2858,7 @@ export async function getEventReturns(eventType: EventType): Promise<EventReturn
 
           if (eventDates.length === 0) return row;
 
-          fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse);
+          fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse, metricMaps ? metricRun!.change : undefined);
         } catch { /* skip */ }
         return row;
       })
