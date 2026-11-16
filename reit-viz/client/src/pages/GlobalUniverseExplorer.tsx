@@ -18,6 +18,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useEarningsNow } from "@/lib/earningsNow";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
+import { useLastReported, lastReportedFor, reportedCell, shortDay } from "@/lib/lastReported";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { basketSymbolOf } from "@/lib/basketMembers";
 import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
@@ -75,8 +76,8 @@ const GU_COLUMNS: FilterColumn<GlobalRecord>[] = [
   guCol("ticker", "text"), guCol("name", "text"),
   ...CAT.map((k) => guCol(k, "cat")), ...NUM.map((k) => guCol(k, "num")),
   guCol("nextEarnings", "date"),
-  // Same meaning as Universe › Workbook's Reported column: uploaded fundamentals on file.
-  { key: "reported", type: "cat", label: "Reported", get: (r) => (r.reported ? "on file" : "none") },
+  // Last report date (FMP calendar actuals, refreshed server-side every 6h) — same as Universe › Workbook.
+  { key: "reported", type: "date", label: "Reported", get: (r) => r.reportedDate ?? null },
 ];
 
 function fmtNum(val: number | null | undefined, decimals = 2): string {
@@ -199,26 +200,29 @@ export default function GlobalUniverseExplorer() {
   // Next earnings date (FMP forward calendar) + days-until, per row, plus
   // FMP's `confirmed` flag (company-confirmed vs FMP's projected date).
   const earnings = useEarningsNow(!loading && records.length > 0);
-  // Reported: the last print of the company's uploaded fundamentals (stored under
-  // the workbook ticker), live from /api/fundamentals/periods like the Workbook tab.
+  // Reported: the latest actual earnings report (FMP, /api/earnings-last), with the
+  // uploaded fundamentals' last print (stored under the workbook ticker) in the tooltip.
   const fundPeriods = useFundamentalPeriods();
+  const lastRep = useLastReported();
   const recordsWithEarnings = useMemo(
     () =>
       (records as any[]).map((r) => {
         const st = earnings.statusFor(String(r.ticker ?? ""));
         const earnStatus = st ? (st.confirmed === true ? "Confirmed" : st.confirmed === false ? "Projected" : "") : "";
+        const wbT = overrideKeyFor(r, wbIndex).workbookTicker;
         let lp = null as ReturnType<typeof latestPrint>;
         if (fundPeriods && Object.keys(fundPeriods).length) {
-          for (const k of [overrideKeyFor(r, wbIndex).workbookTicker, r.ticker, r.fdsTicker]) {
+          for (const k of [wbT, r.ticker, r.fdsTicker]) {
             if (k && (lp = latestPrint(fundPeriods, String(k)))) break;
           }
         }
-        const rep = lp ? { reported: lp.label, reportedDate: lp.print.slice(0, 10), reportedFull: lp.full } : { reported: null, reportedDate: null, reportedFull: null };
+        const c = reportedCell(lastReportedFor(lastRep, wbT, r.ticker, r.fdsTicker), lp);
+        const rep = { reported: c.label, reportedDate: c.date, reportedTitle: c.title, reportedUploadBehind: c.uploadBehind };
         return st
           ? { ...r, nextEarnings: st.date, earnDays: st.days, earnTime: st.time, earnStatus, ...rep }
           : { ...r, nextEarnings: null, earnDays: null, earnTime: "", earnStatus, ...rep };
       }),
-    [records, earnings, fundPeriods, wbIndex],
+    [records, earnings, fundPeriods, lastRep, wbIndex],
   );
 
   // Page-level filters first; column filters on top (baseRows feed the popovers' value lists).
@@ -708,9 +712,15 @@ ${orphans.join(", ")}
                   <td
                     className="px-2 py-1 font-mono"
                     data-testid={`global-universe-fund-${row.ticker}`}
-                    title={row.reported ? `Uploaded fundamentals on file — last print ${row.reportedFull} (${row.reportedDate})` : "No uploaded fundamentals for this name"}
+                    title={row.reportedTitle ?? ""}
                   >
-                    {row.reported ? <span className="px-1 rounded bg-primary/10 text-primary">{row.reported}</span> : <span className="opacity-50 italic">—</span>}
+                    {row.reported ? (
+                      <span className="whitespace-nowrap">
+                        <span className="px-1 rounded bg-primary/10 text-primary">{row.reported}</span>
+                        {row.reportedDate && <span className="ml-1 text-[10px] text-muted-foreground">{shortDay(row.reportedDate)}</span>}
+                        {row.reportedUploadBehind && <span className="ml-1 text-[10px] text-amber-400" title="Uploaded fundamentals are behind this report">●</span>}
+                      </span>
+                    ) : <span className="opacity-50 italic">—</span>}
                   </td>
                   <td className="px-2 py-1 text-center">
                     <button

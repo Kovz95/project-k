@@ -40,6 +40,7 @@ import { fmtUsdMM, parseNumericFilter } from "@/lib/numericFilter";
 import { Undo2 } from "lucide-react";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useLastReported, lastReportedFor, reportedCell, shortDay } from "@/lib/lastReported";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -240,6 +241,12 @@ export default function Universe() {
   // $ ADV live outside the row, so the column set is rebuilt with those maps.
   // Classification levels the loaded data distinguishes (4 for Bloomberg BICS).
   const tax = useClassTaxonomy();
+  // Reported: the latest actual earnings report (FMP calendar actuals, kept current
+  // server-side every 6h — lib/lastReported), uploaded fundamentals in the tooltip.
+  const fundPeriods = useFundamentalPeriods();
+  const lastPrintOf = useCallback((t: string) => latestPrint(fundPeriods, t), [fundPeriods]);
+  const lastRep = useLastReported();
+  const reportedOf = useCallback((t: string) => reportedCell(lastReportedFor(lastRep, t), lastPrintOf(t)), [lastRep, lastPrintOf]);
   const universeFilterColumns = useMemo<FilterColumn<any>[]>(() => {
     const cls = (key: string, _label: string): FilterColumn<any> => ({ key, type: "cat", label: tax.label(key), get: (r: any) => r[key] || null });
     return [
@@ -249,13 +256,10 @@ export default function Universe() {
       { key: "exchange", type: "cat", label: "Exchange", get: (r: any) => exchangeOf(r.ticker) || null },
       { key: "advUsd", type: "num", label: "$ ADV 90d", scale: 1e6, get: (r: any) => advMap.get(String(r.ticker).toUpperCase())?.dollarVolMM ?? null },
       { key: "advUsd30", type: "num", label: "$ ADV 30d", scale: 1e6, get: (r: any) => adv30Map.get(String(r.ticker).toUpperCase())?.advUsdMM ?? null },
-      { key: "fundamentals", type: "cat", label: "Reported", get: (r: any) => (coveredTickers.has(String(r.ticker).toUpperCase()) ? "on file" : "none") },
+      { key: "reported", type: "date", label: "Reported", get: (r: any) => reportedOf(r.ticker).date },
       ...ALL_CLASS_KEYS.filter((k) => tax.isVisible(k)).map((k) => cls(k, k)),
     ];
-  }, [nationOf, exchangeOf, advMap, adv30Map, tax, coveredTickers]);
-  // Uploaded fundamentals: the last print per company ("2Q26") for the Reported column.
-  const fundPeriods = useFundamentalPeriods();
-  const lastPrintOf = useCallback((t: string) => latestPrint(fundPeriods, t), [fundPeriods]);
+  }, [nationOf, exchangeOf, advMap, adv30Map, tax, reportedOf]);
   const cf = useColumnFilters(universeFilterColumns, { persistKey: "universe" });
 
   // ── Workspace save/restore: this page's OWN view state only. The master
@@ -299,8 +303,8 @@ export default function Universe() {
         ? (r: any) => nationOf(r.ticker) || ""
         : sortCol === "exchange"
           ? (r: any) => exchangeOf(r.ticker) || ""
-          : sortCol === "fundamentals"
-            ? (r: any) => lastPrintOf(r.ticker)?.print || ""
+          : sortCol === "reported"
+            ? (r: any) => reportedOf(r.ticker).date || ""
             : (r: any) => r[sortCol] || "";
     rows.sort((a: any, b: any) => {
       const aVal = strOf(a).toLowerCase();
@@ -309,7 +313,7 @@ export default function Universe() {
       return sortDir === "asc" ? cmp : -cmp;
     });
     return rows;
-  }, [colFilteredRows, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf, lastPrintOf]);
+  }, [colFilteredRows, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf, reportedOf]);
 
   const filteredSet = useMemo(
     () => new Set(filteredTickersList.map((t: any) => t.ticker)),
@@ -775,7 +779,7 @@ export default function Universe() {
                   </span>
                 </span>
               </th>
-              {SortableHeader({ col: "fundamentals", label: "Reported", className: "w-20" })}
+              {SortableHeader({ col: "reported", label: "Reported", className: "w-28" })}
               {classColumns.map(({ key, label }) => (
                 SortableHeader({ col: key, label })
               ))}
@@ -914,10 +918,16 @@ export default function Universe() {
                     );
                   })()}
                   {(() => {
-                    const lp = lastPrintOf(ticker.ticker);
+                    const rc = reportedOf(ticker.ticker);
                     return (
-                      <td className="py-1 px-2 font-mono" data-testid={`universe-fund-${ticker.ticker}`} title={lp ? `Uploaded fundamentals on file — last print ${lp.full} (${lp.print.slice(0, 10)})` : "No uploaded fundamentals for this name"}>
-                        {lp ? <span className="px-1 rounded bg-primary/10 text-primary">{lp.label}</span> : <span className="opacity-50 italic">—</span>}
+                      <td className="py-1 px-2 font-mono" data-testid={`universe-fund-${ticker.ticker}`} title={rc.title}>
+                        {rc.label ? (
+                          <span className="whitespace-nowrap">
+                            <span className="px-1 rounded bg-primary/10 text-primary">{rc.label}</span>
+                            {rc.date && <span className="ml-1 text-[10px] text-muted-foreground">{shortDay(rc.date)}</span>}
+                            {rc.uploadBehind && <span className="ml-1 text-[10px] text-amber-400" title="Uploaded fundamentals are behind this report">●</span>}
+                          </span>
+                        ) : <span className="opacity-50 italic">—</span>}
                       </td>
                     );
                   })()}

@@ -1,3 +1,4 @@
+import { startEarningsLastSchedule, refreshEarningsLast, earningsLastResponse } from "./earningsLast";
 import { initScanPrewarm, recordScanRequests, schedulePrewarm, getPrewarmStatus } from "./scanPrewarm";
 import type { Express, Request, Response } from "express";
 import type { Server } from "http";
@@ -2609,6 +2610,20 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json(skipFilter ? rows : filterToUniverse(rows));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "earnings-calendar failed" });
+    }
+  });
+
+  // ── GET /api/earnings-last — every universe name's latest actual print ─
+  // { updatedAt, backfilledFrom, stale, lastError, rows: [{ symbol, date, time,
+  //   epsActual, epsEstimated, revenueActual, revenueEstimated, tickers }] }
+  // Kept current in the background (server/earningsLast.ts); ?refresh=1 forces a pass.
+  startEarningsLastSchedule();
+  app.get("/api/earnings-last", async (req, res) => {
+    try {
+      if (req.query.refresh === "1") await refreshEarningsLast();
+      res.json(earningsLastResponse(modeDataDir()));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "earnings-last failed" });
     }
   });
 
