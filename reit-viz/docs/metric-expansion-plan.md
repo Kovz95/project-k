@@ -15,6 +15,8 @@
 
 ## 1. Shared foundation (phase M0: build first, ship with no visible change)
 
+> **M0 SHIPPED 67ebdeb (2026-11-16).** Prod price responses for /api/performance, monthly-seasonality, event-returns, seasonal-patterns and regimes are byte-identical to the pre-M0 baseline; `?metric=` works on prod (P/FFO FY2, Dividend Yield; names without the metric are flagged `noMetric`). Built: shared/metricChange.ts, shared/metricDensity.ts, server/perfCore.ts (perf helpers + ChangeSpec), client metricDirection / metricChangeClient / MetricChangeControl (unmounted), MetricPicker `includePrice`, fetchDailyMetric. Notes for later phases: Regimes metric runs default to % change (level mode is M2); the startup pre-warm records price runs only; units are derived client-side with the shared rules (workbook routes return bare arrays); SCAN_CACHE_MAX = 24 is worth watching once pages send metric runs.
+
 ### 1.1 Server: a metric-aware series in place of `raw.close`
 - `server/routes.ts:1208` `encodedMetric(raw, metric)` already reads any stored metric, including derived and "Reported ·" series. Add a helper `seriesFor(raw, metric = "close")` that returns `raw.close` for price and `encodedMetric` otherwise.
 - Use it in the five `/api/performance*` routes (periods ~6561, monthly ~6609, events ~6723, seasonal-patterns ~6789, seasonal-path ~6248, course study ~6820), in `/api/performance/group` (~6272) and in `loadRegimeUniverse` (~6404).
