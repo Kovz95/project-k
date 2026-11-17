@@ -27,6 +27,9 @@ export interface SigmaAnalogQuery {
   /** Consecutive qualifying days within this many bars count once (first day). */
   minGap: number;
   horizons: number[];
+  /** A metric in level mode (docs/metric-expansion-plan.md M3): moves and forward changes
+   *  are level changes × this scale (bp for a yield). Absent = % returns (price). */
+  level?: number;
 }
 
 export const DEFAULT_ANALOG_QUERY: Omit<SigmaAnalogQuery, "z" | "window"> = {
@@ -70,6 +73,7 @@ export function runSigmaAnalogs(bundle: EventBundle, q: SigmaAnalogQuery, earnin
   const direction: "up" | "down" | "either" = q.direction === "either" || q.z === 0 ? "either" : q.z > 0 ? "up" : "down";
   const det = detectSigmaMoves(bundle.closes, {
     sigma: lo, sigmaMax: hi ?? undefined, sigmaWindow: q.window, sigmaDirection: direction, sigmaBasis: "rolling",
+    ...(q.level != null ? { level: q.level } : {}),
   });
 
   // Earnings bars (±1) to strike / drop.
@@ -95,7 +99,7 @@ export function runSigmaAnalogs(bundle: EventBundle, q: SigmaAnalogQuery, earnin
   }
   const nAll = flags.length;
 
-  const study = runEventStudy(bundle, hits, { horizons: q.horizons });
+  const study = runEventStudy(bundle, hits, q.level != null ? { horizons: q.horizons, level: q.level } : { horizons: q.horizons });
   const events = study.events.map((e) => ({ ...e, z: det.z[e.dateIdx] ?? 0, earnings: earningsBars.has(e.dateIdx) }));
 
   const sign = Math.sign(q.z);
@@ -130,5 +134,5 @@ export function runSigmaAnalogBatch(batch: SigmaAnalogBatch): SigmaAnalogBatchRe
 export function analogQueryKey(ticker: string, q: SigmaAnalogQuery): string {
   const zb = Math.round(Math.abs(q.z) * 10);
   const dir = q.direction === "either" ? "e" : q.z >= 0 ? "u" : "d";
-  return `${ticker}|${q.window}|${q.match}|${q.bandWidth}|${dir}|${q.excludeEarnings}|${q.minGap}|${zb}|${q.horizons.join(",")}`;
+  return `${ticker}|${q.window}|${q.match}|${q.bandWidth}|${dir}|${q.excludeEarnings}|${q.minGap}|${zb}|${q.horizons.join(",")}${q.level != null ? `|L${q.level}` : ""}`;
 }

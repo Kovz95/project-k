@@ -23,6 +23,13 @@ import {
 } from "@/lib/sigmaAnalogs";
 import { useAppStatus } from "@/lib/appStatus";
 import fetchMetricSeriesBatch from "@/lib/fetchMetricSeriesBatch";
+import { getMetricSeriesForTickers } from "@/lib/dataService";
+import {
+  EWMA_LAMBDA, sigmaStep, empiricalPercentile, computeVolAndDistribution, sigmaGateFor, gateTag, periodMoveFields,
+} from "@/lib/sigmaMetric";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { metricView, fmtChange } from "@/lib/metricView";
+import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { apiRequest } from "@/lib/apiRequest";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
@@ -66,9 +73,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 // Constants
 // ---------------------------------------------------------------------------
 
-const EWMA_LAMBDA = 0.94;
-/** The series the Live and Earnings modes measure moves on (docs/metric-expansion-plan.md
- *  §1.4). Price for now; M3 turns it into page state behind a metric picker. */
+/** The price series the Live and Earnings modes measure moves on. A metric run
+ *  (docs/metric-expansion-plan.md M3, the "Run on" picker) swaps in the chosen metric. */
 const SIGMA_SERIES_METRIC: string = "close";
 /** Past-moves analogs are only matched for |σ-move| at or above this (a 0.4σ day is not a move). */
 const ANALOG_MIN_SIGMA = 1;
@@ -235,97 +241,7 @@ async function fetchYahooPrices(ticker: string): Promise<{ dates: string[]; clos
 // Math helpers
 // ---------------------------------------------------------------------------
 
-function sampleStd(arr: number[]): number | null {
-  if (arr.length < 2) return null;
-  const mean = arr.reduce((acc, v) => acc + v, 0) / arr.length;
-  const sumSq = arr.reduce((acc, v) => acc + (v - mean) * (v - mean), 0);
-  return Math.sqrt(sumSq / (arr.length - 1));
-}
-
-function logReturns(closes: number[]): number[] {
-  const rets: number[] = [];
-  for (let i = 1; i < closes.length; i++) {
-    const prev = closes[i - 1];
-    const curr = closes[i];
-    if (prev != null && curr != null && Number.isFinite(prev) && Number.isFinite(curr) && prev > 0 && curr > 0) {
-      rets.push(Math.log(curr / prev));
-    }
-  }
-  return rets;
-}
-
-function rollingSum(arr: number[], windowSize: number): number[] {
-  if (windowSize <= 1) return arr.slice();
-  if (arr.length < windowSize) return [];
-  const result = new Array(arr.length - windowSize + 1);
-  let sum = 0;
-  for (let i = 0; i < windowSize; i++) sum += arr[i];
-  result[0] = sum;
-  for (let i = windowSize; i < arr.length; i++) {
-    sum += arr[i] - arr[i - windowSize];
-    result[i - windowSize + 1] = sum;
-  }
-  return result;
-}
-
-function ewmaVol(returns: number[], lambda: number = EWMA_LAMBDA): number | null {
-  if (returns.length < 5) return null;
-  const warmupLen = Math.max(5, Math.min(20, Math.floor(returns.length / 4)));
-  const warmup = returns.slice(0, warmupLen);
-  const warmupMean = warmup.reduce((acc, v) => acc + v, 0) / warmupLen;
-  let variance = warmup.reduce((acc, v) => acc + (v - warmupMean) * (v - warmupMean), 0) / warmupLen;
-  for (let i = warmupLen; i < returns.length; i++) {
-    const r = returns[i - 1];
-    variance = lambda * variance + (1 - lambda) * r * r;
-  }
-  return !Number.isFinite(variance) || variance <= 0 ? null : Math.sqrt(variance);
-}
-
-function empiricalPercentile(distribution: number[], value: number): number | null {
-  if (!Number.isFinite(value) || distribution.length === 0) return null;
-  let below = 0;
-  let equal = 0;
-  for (const v of distribution) {
-    if (Number.isFinite(v)) {
-      if (v < value) below++;
-      else if (v === value) equal++;
-    }
-  }
-  return (below + 0.5 * equal) / distribution.length * 100;
-}
-
-interface VolAndDistribution {
-  sigmaDaily: number | null;
-  sigmaEwmaDaily: number | null;
-  hvWindow: number;
-  nDayReturnDistribution: number[];
-}
-
-function computeVolAndDistribution(
-  closes: number[],
-  endIdx: number,
-  lookbackDays: number,
-  horizonN: number,
-): VolAndDistribution {
-  if (endIdx < 1) {
-    return { sigmaDaily: null, sigmaEwmaDaily: null, hvWindow: 0, nDayReturnDistribution: [] };
-  }
-  const startIdx = Math.max(1, endIdx - lookbackDays + 1);
-  const window = closes.slice(Math.max(0, startIdx - 1), endIdx + 1);
-  const rets = logReturns(window);
-  if (rets.length < 5) {
-    return { sigmaDaily: null, sigmaEwmaDaily: null, hvWindow: rets.length, nDayReturnDistribution: [] };
-  }
-  const sigmaDaily = sampleStd(rets);
-  const sigmaEwmaDaily = ewmaVol(rets);
-  const nDayDist = rollingSum(rets, Math.max(1, horizonN));
-  return {
-    sigmaDaily,
-    sigmaEwmaDaily,
-    hvWindow: rets.length,
-    nDayReturnDistribution: nDayDist,
-  };
-}
+// σ math (log / level change, vol, distribution) lives in lib/sigmaMetric.ts.
 
 // ---------------------------------------------------------------------------
 // Formatters
@@ -428,6 +344,9 @@ interface LiveRow {
   analog?: SigmaAnalogResult | null;
   /** analogQueryKey the `analog` field was computed under (skip recompute when unchanged). */
   analogKey?: string;
+  /** Metric run: why σ is "—" (no series for the metric / density gate), short + full text. */
+  note?: string;
+  noteTitle?: string;
 }
 
 /** Sort / filter accessors over a row's analog result (null when thin or absent). */
@@ -459,6 +378,9 @@ interface EarningsRow {
   sigmaMoveEwma: number | null;
   percentile: number | null;
   percentileN: number;
+  /** Metric run: the density gate refused σ for the window before this print. */
+  note?: string;
+  noteTitle?: string;
 }
 
 interface IndexLiveRow {
@@ -504,6 +426,21 @@ interface ProgressState {
   total: number;
 }
 
+/** A row's latest trailing `w`-bar move (Period mode, and Live mode on a metric): lib/sigmaMetric. */
+const periodFields = (row: LiveRow, w: number, lookbackDays: number, lvl?: number): LiveRow => periodMoveFields(row, w, lookbackDays, lvl);
+
+/** A row with no σ (metric run: no series for the metric, or the density gate refused it). */
+function blankRow(ticker: string, name: string, sector: string, subindustry: string, note: string, noteTitle: string, closes: number[] = []): LiveRow {
+  return {
+    ticker, name, sector, subindustry, closes,
+    last: null, previousClose: null, quoteTime: null, marketState: null,
+    dollarChange: null, pctChange: null, logReturnToday: null, logReturnN: null, pctChangeN: null,
+    sigmaDaily: null, sigmaAnnualized: null, sigmaEwmaDaily: null, sigmaEwmaAnnualized: null,
+    hvWindow: 0, sigmaMove: null, sigmaMoveEwma: null, percentile: null, percentileN: 0,
+    note, noteTitle,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Column filters (header funnels). Values in DISPLAYED units: % columns are
 // stored as fractions → ×100; σ moves and percentiles (0–100) stay raw; the
@@ -517,12 +454,15 @@ type SigmaFilterRow = Pick<
   | "sigmaAnnualized" | "sigmaEwmaAnnualized" | "sigmaMove" | "sigmaMoveEwma" | "percentile" | "analog"
 >;
 
-const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+const pct100Raw = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
 const sigmaBucket = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : sigmaLabel(v).label);
 
 /** Live / Period filter columns; labels come from the table's catalog (lib/sigmaColumns). */
+/** Level-mode metric runs store moves and vols in the change unit already (no ×100). */
+const ctxLevel = (ctx: SigmaColCtx) => ctx.metric != null && ctx.unit != null && ctx.unit !== "%";
 function sigmaLiveFilterColumns(defs: SigmaColDef[], ctx: SigmaColCtx): FilterColumn<SigmaFilterRow>[] {
   const L = (key: string) => sigmaFilterLabel(defs, key, ctx);
+  const pct100 = ctxLevel(ctx) ? (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v) : pct100Raw;
   return [
     { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
     { key: "name", type: "text", label: L("name"), get: (r) => r.name },
@@ -550,6 +490,7 @@ const SIGMA_PERIOD_FILTER_DEFS = [...SIGMA_PERIOD_COLUMNS, ...SIGMA_ANALOG_COLUM
 
 function sigmaEarningsBaseFilterColumns(ctx: SigmaColCtx): FilterColumn<EarningsRow>[] {
   const L = (key: string) => sigmaFilterLabel(SIGMA_EARNINGS_COLUMNS, key, ctx);
+  const pct100 = ctxLevel(ctx) ? (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v) : pct100Raw;
   return [
     { key: "earningsDate", type: "date", label: L("earningsDate"), get: (r) => r.earningsDate },
     { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
@@ -839,6 +780,28 @@ export default function SigmaFamily({ onOpenStudy }: {
   // computed where the rows are built).
   const barUnit = freq === "monthly" ? "month" : freq === "weekly" ? "week" : "day";
 
+  // Metric run (docs/metric-expansion-plan.md §3.6, M3): "close" = price (default). σ is σ of
+  // the chosen change: log return on price and in % mode, the level change in the metric's
+  // unit (bp for a yield) in level mode. Benchmarks (SPY / VNQ, index rows) stay on price.
+  const [metric, setMetric] = React.useState("close");
+  const [changeMode, setChangeMode] = React.useState<ChangeMode | undefined>(undefined);
+  const mv = React.useMemo(() => metricView(metric, changeMode), [metric, changeMode]);
+  const isMetric = !mv.isPrice;
+  /** Level-change scale in CLIENT units (getMetricSeries ×100 decimals → bp scale 100); undefined = log. */
+  const lvl: number | undefined = isMetric && mv.mode === "level" ? mv.spec.scale : undefined;
+  const seriesMetric = isMetric ? mv.metric : SIGMA_SERIES_METRIC;
+  const noMetricNote = `no ${mv.metric}`;
+  /** Colour sign: a rise is green unless the metric's rise is the unfavourable side (a multiple richening). */
+  const tn = React.useCallback((v: number | null | undefined) => (v == null || mv.upGreen ? v : -v), [mv.upGreen]);
+  /** A move as shown: a % on price / % mode, the change unit in level mode. */
+  const fmtMove = React.useCallback((v: number | null | undefined) => (lvl != null ? fmtChange(v, mv.unit, 2) : formatPct(v)), [lvl, mv.unit]);
+  /** Annualised vol: "23.4%" on price / % mode, "85bp" (annualised bp vol) in level mode. */
+  const fmtVol = React.useCallback((v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—"
+    : lvl != null ? `${v.toFixed(mv.unit === "bp" ? 0 : 2)}${mv.unit}` : `${(v * 100).toFixed(1)}%`), [lvl, mv.unit]);
+  const fmtVolBar = React.useCallback((v: number) => (lvl != null ? `${v.toFixed(mv.unit === "bp" ? 1 : 3)}${mv.unit}` : `${(v * 100).toFixed(2)}%`), [lvl, mv.unit]);
+  const upWord = isMetric ? mv.words.up.toLowerCase() : "up";
+  const downWord = isMetric ? mv.words.down.toLowerCase() : "down";
+
   // Period window (trading days) — persisted
   const [periodWindow, setPeriodWindow] = React.useState<number>(() => {
     try {
@@ -1092,11 +1055,26 @@ export default function SigmaFamily({ onOpenStudy }: {
       const dailyFactor = effFreq === "monthly" ? 21 : effFreq === "weekly" ? 5 : 1;
       const neededBars = Math.max(lookbackDays + window + 5, distLookback + window + 5, effFreq === "daily" ? 504 : 60);
       const minBars = Math.min(neededBars * dailyFactor, 2520);
-      const batchData = await fetchMetricSeriesBatch(SIGMA_SERIES_METRIC, minBars);
+      // A metric keeps short / sparse series (the density gate below says why σ is "—").
+      const batchData = await fetchMetricSeriesBatch(seriesMetric, isMetric ? 0 : minBars);
       const tickerSet = new Set(tickerList.map((t: any) => t.ticker));
       const rows: LiveRow[] = [];
       for (const item of batchData) {
         if (!tickerSet.has(item.ticker)) continue;
+        if (isMetric) {
+          const vals = (item.values || []).map((v: number | null) => (v == null ? NaN : v));
+          if (vals.filter((v) => Number.isFinite(v)).length < 2) {
+            rows.push(blankRow(item.ticker, item.name, item.sector || "", item.subindustry || "", noMetricNote, `${item.ticker} has no ${mv.metric} series.`));
+            continue;
+          }
+          // σ needs real moves: quarterly-or-sparser series and < 60 non-zero changes in the
+          // lookback (counted on the stored points it spans) give "—" with the reason.
+          const gate = sigmaGateFor(item.dates || [], vals, lookbackDays * dailyFactor);
+          if (gate.verdict === "block") {
+            rows.push(blankRow(item.ticker, item.name, item.sector || "", item.subindustry || "", gateTag(gate), gate.reason));
+            continue;
+          }
+        }
         // Full daily history for the past-moves analogs (the row keeps only a slice).
         analogHistoryRef.current.set(item.ticker, {
           dates: item.dates || [],
@@ -1112,8 +1090,9 @@ export default function SigmaFamily({ onOpenStudy }: {
           closes.length - 1,
           lookbackDays,
           horizonN,
+          lvl,
         );
-        rows.push({
+        const built: LiveRow = {
           ticker: item.ticker,
           name: item.name,
           sector: item.sector || "",
@@ -1137,11 +1116,31 @@ export default function SigmaFamily({ onOpenStudy }: {
           sigmaMoveEwma: null,
           percentile: null,
           percentileN: 0,
-        });
+        };
+        // A metric has no live quote: Live measures the latest stored value vs `horizonN` bars back.
+        rows.push(isMetric ? periodFields(built, Math.max(1, horizonN), lookbackDays, lvl) : built);
       }
       // Custom (non-workbook) tickers: Yahoo daily closes, same math.
       const have = new Set(rows.map((r) => r.ticker));
       const failed: string[] = [];
+      // Yahoo-only names (custom tickers, pair ratios, group / basket names outside the
+      // workbook) have price only: on a metric run they show "no {metric}", never price.
+      if (isMetric) {
+        const seen = new Set(have);
+        const add = (t: string, name: string, sector: string, sub: string) => {
+          if (!t || seen.has(t)) return;
+          seen.add(t);
+          rows.push(blankRow(t, name, sector, sub, noMetricNote, `${t} is outside the workbook (price only), so it has no ${mv.metric}.`));
+        };
+        for (const t of customTickers) add(t.toUpperCase(), t.toUpperCase(), "Custom", "");
+        for (const p of customPairs) add(p, "Pair ratio", "Pair", "");
+        for (const g of groupPriceOnly) add(g.sym, g.name, g.sector, g.subindustry);
+        setGroupLoad(null);
+        rows.sort((a, b) => a.ticker.localeCompare(b.ticker));
+        needQuoteRefreshRef.current = false;
+        setLiveRows(rows);
+        return;
+      }
       await Promise.all(
         customTickers
           .map((t) => t.toUpperCase())
@@ -1324,7 +1323,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     } finally {
       setLoadingHistory(false);
     }
-  }, [tickerList, customTickers, customPairs, lookbackDays, horizonN, distLookback, isPeriodMode, isEarningsMode, periodWindow, freq, groupPriceOnly]);
+  }, [tickerList, customTickers, customPairs, lookbackDays, horizonN, distLookback, isPeriodMode, isEarningsMode, periodWindow, freq, groupPriceOnly, isMetric, seriesMetric, lvl, noMetricNote, mv.metric]);
 
   React.useEffect(() => {
     loadHistoricalData();
@@ -1334,7 +1333,8 @@ export default function SigmaFamily({ onOpenStudy }: {
   // fetchLiveQuotes
   // ---------------------------------------------------------------------------
   const fetchLiveQuotes = React.useCallback(async () => {
-    if (!liveRows.length) return;
+    // A metric run has no live quotes (rows carry the latest stored move).
+    if (!liveRows.length || isMetric) return;
     setFetchingQuotes(true);
     setGlobalError(null);
     try {
@@ -1451,24 +1451,24 @@ export default function SigmaFamily({ onOpenStudy }: {
     } finally {
       setFetchingQuotes(false);
     }
-  }, [liveRows, lookbackDays, horizonN]);
+  }, [liveRows, lookbackDays, horizonN, isMetric]);
 
   // Auto-fetch quotes once history is loaded (live mode only)
   React.useEffect(() => {
-    if (mode === "live" && liveRows.length > 0 && !fetchedAt && !fetchingQuotes) {
+    if (mode === "live" && !isMetric && liveRows.length > 0 && !fetchedAt && !fetchingQuotes) {
       fetchLiveQuotes();
     }
-  }, [liveRows.length, mode]);
+  }, [liveRows.length, mode, isMetric]);
 
   // History rebuilds (added custom ticker, changed lookback/frequency) reset
   // every row's quote fields to null — re-pull quotes so the table doesn't sit
   // on dashes until a manual refresh. The ref gates it to one fetch per rebuild.
   React.useEffect(() => {
-    if (mode !== "live" || !needQuoteRefreshRef.current) return;
+    if (mode !== "live" || isMetric || !needQuoteRefreshRef.current) return;
     if (!liveRows.length || fetchingQuotes || !fetchedAt) return;
     needQuoteRefreshRef.current = false;
     fetchLiveQuotes();
-  }, [liveRows, mode, fetchingQuotes, fetchedAt, fetchLiveQuotes]);
+  }, [liveRows, mode, fetchingQuotes, fetchedAt, fetchLiveQuotes, isMetric]);
 
   // ---------------------------------------------------------------------------
   // loadIndexData (live mode)
@@ -1575,6 +1575,8 @@ export default function SigmaFamily({ onOpenStudy }: {
     setEarningsProgress({ done: 0, total: tickerList.length });
     try {
       const cutoffDate = `${new Date().getFullYear() - earningsYears}-01-01`;
+      // Metric run: one batch load in client units (getMetricSeries: decimal-percent ×100).
+      const metricAll = isMetric ? await getMetricSeriesForTickers(tickerList.map((t: any) => t.ticker), [seriesMetric]) : null;
       const allRows: EarningsRow[] = [];
       const batchSize = 8;
       for (let i = 0; i < tickerList.length; i += batchSize) {
@@ -1583,7 +1585,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           batch.map(async (t: any) => {
             try {
               const [closeSeries, earningsDates] = await Promise.all([
-                fetchMetricSeries(t.ticker, SIGMA_SERIES_METRIC),
+                metricAll ? Promise.resolve(metricAll[t.ticker]?.[seriesMetric] ?? []) : fetchMetricSeries(t.ticker, SIGMA_SERIES_METRIC),
                 fetchEarningsDates(t.ticker),
               ]);
               const filteredDates = ((earningsDates as any).earnings || [])
@@ -1614,15 +1616,30 @@ export default function SigmaFamily({ onOpenStudy }: {
                 const priorIdx = reactionIdx - 1;
                 const closeOnDate = closes[closeIdx];
                 const priorClose = closes[priorIdx];
-                if (closeOnDate == null || priorClose == null || priorClose <= 0 || closeOnDate <= 0) continue;
-                const dollarChange = closeOnDate - priorClose;
-                const pctChange = dollarChange / priorClose;
-                const logReturn = Math.log(closeOnDate / priorClose);
-                const { sigmaDaily, sigmaEwmaDaily, hvWindow, nDayReturnDistribution } = computeVolAndDistribution(
+                let dollarChange: number, pctChange: number, logReturn: number;
+                if (lvl == null) {
+                  if (closeOnDate == null || priorClose == null || priorClose <= 0 || closeOnDate <= 0) continue;
+                  dollarChange = closeOnDate - priorClose;
+                  pctChange = dollarChange / priorClose;
+                  logReturn = Math.log(closeOnDate / priorClose);
+                } else {
+                  // Level mode: how far the metric moved on the print, in its unit.
+                  if (closeOnDate == null || priorClose == null || !Number.isFinite(closeOnDate) || !Number.isFinite(priorClose)) continue;
+                  dollarChange = closeOnDate - priorClose;
+                  logReturn = dollarChange * lvl;
+                  pctChange = logReturn;
+                }
+                // Metric run: the σ window before the print must hold real moves.
+                const gate = isMetric ? sigmaGateFor(dates, closes, lookbackDays, priorIdx) : null;
+                const blocked = gate?.verdict === "block";
+                const { sigmaDaily, sigmaEwmaDaily, hvWindow, nDayReturnDistribution } = blocked
+                  ? { sigmaDaily: null, sigmaEwmaDaily: null, hvWindow: 0, nDayReturnDistribution: [] as number[] }
+                  : computeVolAndDistribution(
                   closes,
                   priorIdx,
                   lookbackDays,
                   horizonN,
+                  lvl,
                 );
                 const sigmaMove = sigmaDaily != null && sigmaDaily > 0 ? logReturn / (sigmaDaily * sqrtN) : null;
                 const sigmaMoveEwma =
@@ -1649,6 +1666,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                   sigmaMoveEwma,
                   percentile,
                   percentileN: nDayReturnDistribution.length,
+                  ...(blocked && gate ? { note: gateTag(gate), noteTitle: gate.reason } : {}),
                 });
               }
               return rows;
@@ -1740,11 +1758,11 @@ export default function SigmaFamily({ onOpenStudy }: {
       setLoadingEarnings(false);
       setEarningsProgress(null);
     }
-  }, [tickerList, earningsYears, filteredIndexEntries, lookbackDays, horizonN]);
+  }, [tickerList, earningsYears, filteredIndexEntries, lookbackDays, horizonN, isMetric, seriesMetric, lvl]);
 
   React.useEffect(() => {
     if (isEarningsMode) computeEarningsMode();
-  }, [isEarningsMode, earningsYears, tickerList, activeIndexGroups]);
+  }, [isEarningsMode, earningsYears, tickerList, activeIndexGroups, mv.metric, mv.mode]);
 
   // ---------------------------------------------------------------------------
   // Sorted / filtered data
@@ -1892,36 +1910,8 @@ export default function SigmaFamily({ onOpenStudy }: {
   // historical closes already loaded for the live rows (no live quotes needed).
   const periodRows = React.useMemo<LiveRow[]>(() => {
     const w = Math.max(1, Math.floor(periodWindow));
-    const sqrtW = Math.sqrt(w);
-    return liveRows.map((row) => {
-      const closes = row.closes;
-      const nlen = closes.length;
-      if (nlen <= w) {
-        return { ...row, last: null, previousClose: null, dollarChange: null, pctChange: null, logReturnToday: null, logReturnN: null, pctChangeN: null, sigmaMove: null, sigmaMoveEwma: null, percentile: null, percentileN: 0 };
-      }
-      const lastClose = closes[nlen - 1];
-      const prevClose = closes[nlen - 1 - w];
-      let logRet: number | null = null;
-      let sigmaMove: number | null = null;
-      let sigmaMoveEwma: number | null = null;
-      let pctChangeN: number | null = null;
-      let percentile: number | null = null;
-      let percentileN = 0;
-      if (Number.isFinite(lastClose) && Number.isFinite(prevClose) && lastClose > 0 && prevClose > 0) {
-        logRet = Math.log(lastClose / prevClose);
-        pctChangeN = Math.exp(logRet) - 1;
-        if (row.sigmaDaily != null && row.sigmaDaily > 0) sigmaMove = logRet / (row.sigmaDaily * sqrtW);
-        if (row.sigmaEwmaDaily != null && row.sigmaEwmaDaily > 0) sigmaMoveEwma = logRet / (row.sigmaEwmaDaily * sqrtW);
-        const dist = computeVolAndDistribution(closes, nlen - 1, lookbackDays, w).nDayReturnDistribution;
-        if (dist.length > 0) {
-          percentile = empiricalPercentile(dist, logRet);
-          percentileN = dist.length;
-        }
-      }
-      const dollarChange = Number.isFinite(lastClose) && Number.isFinite(prevClose) ? lastClose - prevClose : null;
-      return { ...row, last: lastClose, previousClose: prevClose, dollarChange, pctChange: pctChangeN, logReturnToday: null, logReturnN: logRet, pctChangeN, sigmaMove, sigmaMoveEwma, percentile, percentileN };
-    });
-  }, [liveRows, periodWindow, lookbackDays]);
+    return liveRows.map((row) => periodFields(row, w, lookbackDays, lvl));
+  }, [liveRows, periodWindow, lookbackDays, lvl]);
 
   const sortedPeriodRows = React.useMemo(() => {
     const rows = periodRows.slice();
@@ -1964,7 +1954,10 @@ export default function SigmaFamily({ onOpenStudy }: {
   const vnqEarnByDate = React.useMemo(() => indexEarningsData.find((r) => r.ticker === "VNQ")?.byDate, [indexEarningsData]);
   // Header / filter-label context for lib/sigmaColumns. Lookback and window count BARS of
   // the chosen frequency; Earnings forces daily bars.
-  const colCtx = React.useMemo<SigmaColCtx>(() => ({ lookback: lookbackDays, freq, window: Math.max(1, Math.floor(periodWindow)) }), [lookbackDays, freq, periodWindow]);
+  const colCtx = React.useMemo<SigmaColCtx>(() => ({
+    lookback: lookbackDays, freq, window: Math.max(1, Math.floor(periodWindow)),
+    ...(isMetric ? { metric: mv.metric, unit: lvl != null ? mv.unit : "%" } : {}),
+  }), [lookbackDays, freq, periodWindow, isMetric, mv.metric, mv.unit, lvl]);
   const earnColCtx = React.useMemo<SigmaColCtx>(() => ({ ...colCtx, freq: "daily" }), [colCtx]);
   const earningsFilterColumns = React.useMemo<FilterColumn<EarningsRow>[]>(() => {
     const base = sigmaEarningsBaseFilterColumns(earnColCtx);
@@ -2008,7 +2001,9 @@ export default function SigmaFamily({ onOpenStudy }: {
     earningsColFilters: earningsCf.filters,
     analogCfg,
     universePin: universePin.serialize(),
-  }), [mode, freq, lookbackDays, horizonN, periodWindow, classFilters, manualTickers, geo.state.nations, geo.state.exchanges,
+    // Metric run: saved only when not price (absent = price).
+    ...(metric !== "close" ? { metric, ...(changeMode ? { changeMode } : {}) } : {}),
+  }), [metric, changeMode, mode, freq, lookbackDays, horizonN, periodWindow, classFilters, manualTickers, geo.state.nations, geo.state.exchanges,
     basketScope.basketId, group.serialize, customTickers, pairSet.state, selectedTicker, distLookback, showDistributions, showIndices,
     activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters, analogCfg, universePin.serialize]);
   const { setNations: setSigmaGeoNations, setExchanges: setSigmaGeoExchanges } = geo;
@@ -2053,6 +2048,8 @@ export default function SigmaFamily({ onOpenStudy }: {
       }));
     }
     if ("universePin" in s) universePin.hydrate(s.universePin);
+    setMetric(normalizeMetricParam(s.metric));
+    setChangeMode(parseChangeParam(s.changeMode));
   }, [setSigmaGeoNations, setSigmaGeoExchanges, setSigmaBasketId, liveCf.setAll, periodCf.setAll, earningsCf.setAll, universePin.hydrate]);
   useWorkspaceTab("event-lab:sigma", serializeSigma, restoreSigma);
 
@@ -2065,14 +2062,18 @@ export default function SigmaFamily({ onOpenStudy }: {
   React.useEffect(() => {
     if (!analogDailyOk || mode !== "live") return;
     const todayIso = new Date().toLocaleDateString("en-CA");
-    const base = { ...DEFAULT_ANALOG_QUERY, match: analogCfg.match, direction: analogCfg.direction, excludeEarnings: analogCfg.excludeEarnings };
+    const base = {
+      ...DEFAULT_ANALOG_QUERY, match: analogCfg.match, direction: analogCfg.direction, excludeEarnings: analogCfg.excludeEarnings,
+      ...(lvl != null ? { level: lvl } : {}),
+    };
     const todo: Array<{ ticker: string; key: string; query: SigmaAnalogQuery }> = [];
     for (const r of liveRows) {
       if (r.sigmaMove == null || !Number.isFinite(r.sigmaMove)) continue;
       // A sub-1σ day is not "a move": nothing to match (the cell says so).
       if (Math.abs(r.sigmaMove) < ANALOG_MIN_SIGMA) continue;
       const query: SigmaAnalogQuery = { ...base, z: r.sigmaMove, window: lookbackDays };
-      const key = analogQueryKey(r.ticker, query);
+      // The metric is part of the cache key (a % mode metric and price share every other knob).
+      const key = analogQueryKey(isMetric ? `${r.ticker}@${mv.metric}` : r.ticker, query);
       if (r.analogKey === key) continue;
       todo.push({ ticker: r.ticker, key, query });
     }
@@ -2094,6 +2095,8 @@ export default function SigmaFamily({ onOpenStudy }: {
           // Today's live bar must never be an analog: cut the series at the last completed close.
           let end = hist.dates.length;
           while (end > 0 && hist.dates[end - 1] >= todayIso) end--;
+          // A metric's latest stored bar IS the move being matched: never its own analog.
+          if (isMetric) end = Math.min(end, hist.dates.length - 1);
           const bundle = { dates: hist.dates.slice(0, end), closes: hist.closes.slice(0, end) };
           let earnings: string[] | undefined;
           if (t.query.excludeEarnings !== "none" && !t.ticker.includes("/")) {
@@ -2138,7 +2141,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     })();
     return () => { cancelled = true; };
     // liveRows is intentionally the trigger: a quote merge changes σ-moves.
-  }, [liveRows, analogCfg, lookbackDays, mode, analogDailyOk]);
+  }, [liveRows, analogCfg, lookbackDays, mode, analogDailyOk, lvl, isMetric, mv.metric]);
   React.useEffect(() => () => { analogPoolRef.current?.terminate(); analogPoolRef.current = null; }, []);
 
   /** Study hand-off for a live row's move with the analog band / floor semantics. */
@@ -2205,7 +2208,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     const closes = row.closes;
     const nlen = closes.length;
     const w = distWindow;
-    const vd = computeVolAndDistribution(closes, nlen - 1, distLookback, w);
+    const vd = computeVolAndDistribution(closes, nlen - 1, distLookback, w, lvl);
     const sd = vd.sigmaDaily;
     if (sd == null || sd <= 0 || vd.nDayReturnDistribution.length === 0) {
       return { ticker: selectedTicker, values: [] as number[], current: null as number | null, window: w };
@@ -2218,23 +2221,15 @@ export default function SigmaFamily({ onOpenStudy }: {
       const er = earningsRows.find((r) => r.ticker === selectedTicker);
       currentLogRet = er?.logReturn ?? null;
     } else if (isPeriodMode) {
-      if (nlen > w) {
-        const lc = closes[nlen - 1];
-        const pc = closes[nlen - 1 - w];
-        if (Number.isFinite(lc) && Number.isFinite(pc) && lc > 0 && pc > 0) currentLogRet = Math.log(lc / pc);
-      }
+      if (nlen > w) currentLogRet = sigmaStep(closes[nlen - 1 - w], closes[nlen - 1], lvl);
     } else {
       const lr = liveRows.find((r) => r.ticker === selectedTicker);
       currentLogRet = lr?.logReturnN ?? null;
-      if (currentLogRet == null && nlen > w) {
-        const lc = closes[nlen - 1];
-        const pc = closes[nlen - 1 - w];
-        if (Number.isFinite(lc) && Number.isFinite(pc) && lc > 0 && pc > 0) currentLogRet = Math.log(lc / pc);
-      }
+      if (currentLogRet == null && nlen > w) currentLogRet = sigmaStep(closes[nlen - 1 - w], closes[nlen - 1], lvl);
     }
     const current = currentLogRet != null ? currentLogRet / denom : null;
     return { ticker: selectedTicker, values, current, window: w };
-  }, [selectedTicker, rowByTicker, distLookback, distWindow, isEarningsMode, isPeriodMode, earningsRows, liveRows]);
+  }, [selectedTicker, rowByTicker, distLookback, distWindow, isEarningsMode, isPeriodMode, earningsRows, liveRows, lvl]);
 
   // ---------------------------------------------------------------------------
   // Export CSV
@@ -2272,6 +2267,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         `# Lookback (years of prints): ${earningsYears >= 999 ? "all" : earningsYears + "Y"}`,
         `# Vol lookback: ${lookbackDays}d  |  Horizon: ${horizonN}d  |  Bars: daily (earnings mode)`,
         `# Universe: ${tickerList.length} tickers / ${earningsRows.length} prints`,
+        ...(isMetric ? [`# Run on: ${mv.label} (σ of the ${lvl != null ? `level change in ${mv.unit || "units"}` : "log change"}; SPY / VNQ benchmarks on price)`] : []),
       ];
       const csv = [...comments, headers.join(","), ...dataRows.map((r) => r.join(","))].join("\n");
       const blob = new Blob([csv], { type: "text/csv" });
@@ -2311,6 +2307,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         "# Sigma Move — Period mode (trailing-window move, historical closes only)",
         `# Window: ${periodWindow} bar${periodWindow === 1 ? "" : "s"}  |  Vol lookback: ${lookbackDays} bars  |  Bars: ${freq}`,
         `# Universe: ${periodRows.length} tickers`,
+        ...(isMetric ? [`# Run on: ${mv.label} (σ of the ${lvl != null ? `level change in ${mv.unit || "units"}` : "log change"}; SPY / VNQ benchmarks on price)`] : []),
       ];
       const csv = [...comments, headers.join(","), ...dataRows.map((r) => r.join(","))].join("\n");
       const blob = new Blob([csv], { type: "text/csv" });
@@ -2354,6 +2351,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       `# Market state: ${marketState || "unknown"}`,
       `# Vol lookback: ${lookbackDays} bars  |  Horizon: ${horizonN} bars  |  Bars: ${freq}`,
       `# Universe: ${liveRows.length} tickers`,
+      ...(isMetric ? [`# Run on: ${mv.label} (σ of the ${lvl != null ? `level change in ${mv.unit || "units"}` : "log change"}; SPY / VNQ benchmarks on price)`] : []),
     ];
     const csv = [...comments, headers.join(","), ...dataRows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -2380,6 +2378,10 @@ export default function SigmaFamily({ onOpenStudy }: {
     tickerList.length,
     lookbackDays,
     horizonN,
+    isMetric,
+    mv.label,
+    mv.unit,
+    lvl,
   ]);
 
   // ---------------------------------------------------------------------------
@@ -2401,6 +2403,7 @@ export default function SigmaFamily({ onOpenStudy }: {
               manualTickers: [...manualTickers],
               basketId: basketScope.basketId,
               groupScope: group.serialize(),
+              ...(metric !== "close" ? { metric, ...(changeMode ? { changeMode } : {}) } : {}),
             })}
             apply={(cfg) => {
               if (typeof cfg?.lookbackDays === "number") setLookbackDays(cfg.lookbackDays);
@@ -2415,6 +2418,9 @@ export default function SigmaFamily({ onOpenStudy }: {
               if (Array.isArray(cfg?.manualTickers)) setManualTickers(new Set(cfg.manualTickers));
               if (typeof cfg?.basketId === "string") setSigmaBasketId(cfg.basketId);
               if (cfg?.groupScope) hydrateGroup(cfg.groupScope);
+              // Templates without a metric are price templates.
+              setMetric(normalizeMetricParam(cfg?.metric));
+              setChangeMode(parseChangeParam(cfg?.changeMode));
               if (cfg?.colFilters && typeof cfg.colFilters === "object") {
                 if (cfg.colFilters.live) liveCf.setAll(cfg.colFilters.live);
                 if (cfg.colFilters.period) periodCf.setAll(cfg.colFilters.period);
@@ -2434,6 +2440,13 @@ export default function SigmaFamily({ onOpenStudy }: {
                 ? `Trailing ${periodWindow}-${barUnit} move scaled by ${lookbackDays}-${barUnit} log-return vol (RV / EWMA λ=${EWMA_LAMBDA}) + empirical percentile rank. Historical closes only — no live quotes.${freq !== "daily" ? ` Bars = ${freq}.` : ""}`
                 : `${horizonN === 1 ? "Today's move" : `${horizonN}-${barUnit} move`} scaled by ${lookbackDays}-${barUnit} log-return vol (RV / EWMA λ=${EWMA_LAMBDA}) + empirical percentile rank. Live quotes via Yahoo Finance (~15-min delayed).${freq !== "daily" ? ` Bars = ${freq} (today's live move in ${freq}-bar σ units).` : ""}`}
             </span>
+            {isMetric && (
+              <Hinted id="sigma-metric-summary" span><span className="text-[10px] text-amber-300/90" data-testid="sigma-metric-summary">
+                On {mv.label}: σ of the {lvl != null ? `level change (${mv.unit || "own units"}; vol annualised in ${mv.unit || "units"})` : "log change"}.
+                {mode === "live" ? " Live = the latest stored value vs the bar before (no live quotes)." : ""}
+                {" "}Moves up read {mv.words.up.toLowerCase()}, down {mv.words.down.toLowerCase()}. SPY / VNQ and index rows stay on price.
+              </span></Hinted>
+            )}
           </div>
 
           {/* Mode toggle */}
@@ -2471,6 +2484,17 @@ export default function SigmaFamily({ onOpenStudy }: {
             </button></Hinted>
           </div>
           <HintExplainer id="sigma-mode" />
+
+          {/* Metric + change mode (docs/metric-expansion-plan.md §3.6): price is the default. */}
+          <div className="flex items-center gap-1.5" data-testid="sigma-metric-wrap">
+            <Hinted id="sigma-metric" span><span className="text-[10px] text-muted-foreground">Run on</span></Hinted>
+            <MetricChangeControl
+              metric={metric}
+              changeMode={changeMode}
+              onChange={(v) => { setMetric(normalizeMetricParam(v.metric)); setChangeMode(v.changeMode); }}
+              testIdPrefix="sigma"
+            />
+          </div>
 
           {/* Period window picker (period mode only) */}
           {isPeriodMode && (
@@ -2716,8 +2740,8 @@ export default function SigmaFamily({ onOpenStudy }: {
             />
           )}
 
-          {/* Refresh quotes (live mode) */}
-          {!isEarningsMode && (
+          {/* Refresh quotes (live mode; a metric run has no quotes) */}
+          {!isEarningsMode && !isMetric && (
             <Hinted id="refresh-quotes"><Button
               variant="outline"
               size="sm"
@@ -2751,7 +2775,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 excl. earnings
               </label></Hinted>
               {analogBusy > 0 && <Hinted id="sigma-analog-busy"><span className="flex items-center gap-1" data-testid="sigma-analog-busy"><Loader2 className="w-3 h-3 animate-spin" /> past moves…</span></Hinted>}
-              {marketState && marketState !== "CLOSED" && (
+              {!isMetric && marketState && marketState !== "CLOSED" && (
                 <Hinted id="sigma-analog-live-note"><span className="italic" data-testid="sigma-analog-live-note">live σ — "if it closes here"</span></Hinted>
               )}
             </div>
@@ -2786,6 +2810,21 @@ export default function SigmaFamily({ onOpenStudy }: {
           </Button></Hinted>
         </div>
 
+        {/* Metric run: names without the metric / refused by the density gate */}
+        {isMetric && !isEarningsMode && liveRows.length > 0 && (() => {
+          const noted = liveRows.filter((r) => r.note && allowedTickers.has(r.ticker));
+          if (!noted.length) return null;
+          const missing = noted.filter((r) => r.note === noMetricNote).length;
+          const gated = noted.filter((r) => r.note !== noMetricNote);
+          const reason = gated.length ? (gated.find((r) => r.noteTitle)?.noteTitle ?? "") : "";
+          return (
+            <Hinted id="sigma-metric-gate" span><div className="mt-1 text-[10px] text-amber-400" data-testid="sigma-metric-gate">
+              {gated.length > 0 && <span>σ is "—" for {gated.length} name{gated.length === 1 ? "" : "s"}: {reason} </span>}
+              {missing > 0 && <span>{missing} name{missing === 1 ? "" : "s"} have no {mv.metric} (outside the workbook or not reported).</span>}
+            </div></Hinted>
+          );
+        })()}
+
         {/* Live summary stats */}
         {mode === "live" && liveRows.length > 0 && (
           <div className="flex items-center gap-3 mt-2 text-[10px] font-mono">
@@ -2793,8 +2832,8 @@ export default function SigmaFamily({ onOpenStudy }: {
             <Hinted id="sigma-stat-ge2" span><StatChip label="Moves ≥ 2 std dev" value={liveSummaryStats.twoSig} total={liveSummaryStats.total} color="text-orange-400" /></Hinted>
             <Hinted id="sigma-stat-ge3" span><StatChip label="Moves ≥ 3 std dev" value={liveSummaryStats.threeSig} total={liveSummaryStats.total} color="text-red-400" /></Hinted>
             <span className="text-muted-foreground">|</span>
-            <Hinted id="sigma-stat-up" span><StatChip label="up" value={liveSummaryStats.winners} total={liveSummaryStats.total} color="text-emerald-400" /></Hinted>
-            <Hinted id="sigma-stat-down" span><StatChip label="down" value={liveSummaryStats.losers} total={liveSummaryStats.total} color="text-red-400" /></Hinted>
+            <Hinted id="sigma-stat-up" span><StatChip label={upWord} value={liveSummaryStats.winners} total={liveSummaryStats.total} color={mv.upGreen ? "text-emerald-400" : "text-red-400"} /></Hinted>
+            <Hinted id="sigma-stat-down" span><StatChip label={downWord} value={liveSummaryStats.losers} total={liveSummaryStats.total} color={mv.upGreen ? "text-red-400" : "text-emerald-400"} /></Hinted>
           </div>
         )}
 
@@ -2813,8 +2852,8 @@ export default function SigmaFamily({ onOpenStudy }: {
               <Hinted id="sigma-stat-ge2" span><StatChip label="Moves ≥ 2 std dev" value={twoSig} total={total} color="text-orange-400" /></Hinted>
               <Hinted id="sigma-stat-ge3" span><StatChip label="Moves ≥ 3 std dev" value={threeSig} total={total} color="text-red-400" /></Hinted>
               <span className="text-muted-foreground">|</span>
-              <Hinted id="sigma-stat-up" span><StatChip label="up" value={winners} total={total} color="text-emerald-400" /></Hinted>
-              <Hinted id="sigma-stat-down" span><StatChip label="down" value={losers} total={total} color="text-red-400" /></Hinted>
+              <Hinted id="sigma-stat-up" span><StatChip label={upWord} value={winners} total={total} color={mv.upGreen ? "text-emerald-400" : "text-red-400"} /></Hinted>
+              <Hinted id="sigma-stat-down" span><StatChip label={downWord} value={losers} total={total} color={mv.upGreen ? "text-red-400" : "text-emerald-400"} /></Hinted>
             </div>
           );
         })()}
@@ -2826,8 +2865,8 @@ export default function SigmaFamily({ onOpenStudy }: {
             <Hinted id="sigma-stat-ge2" span><StatChip label="Moves ≥ 2 std dev" value={earningsSummaryStats.twoSig} total={earningsSummaryStats.total} color="text-orange-400" /></Hinted>
             <Hinted id="sigma-stat-ge3" span><StatChip label="Moves ≥ 3 std dev" value={earningsSummaryStats.threeSig} total={earningsSummaryStats.total} color="text-red-400" /></Hinted>
             <span className="text-muted-foreground">|</span>
-            <Hinted id="sigma-stat-up" span><StatChip label="up" value={earningsSummaryStats.winners} total={earningsSummaryStats.total} color="text-emerald-400" /></Hinted>
-            <Hinted id="sigma-stat-down" span><StatChip label="down" value={earningsSummaryStats.losers} total={earningsSummaryStats.total} color="text-red-400" /></Hinted>
+            <Hinted id="sigma-stat-up" span><StatChip label={upWord} value={earningsSummaryStats.winners} total={earningsSummaryStats.total} color={mv.upGreen ? "text-emerald-400" : "text-red-400"} /></Hinted>
+            <Hinted id="sigma-stat-down" span><StatChip label={downWord} value={earningsSummaryStats.losers} total={earningsSummaryStats.total} color={mv.upGreen ? "text-red-400" : "text-emerald-400"} /></Hinted>
             {earningsSummaryStats.avgAbs != null && (
               <>
                 <span className="text-muted-foreground">|</span>
@@ -2846,7 +2885,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
               <Hinted id="sigma-index-label"><span className="inline-flex items-center gap-1 text-muted-foreground uppercase tracking-wider" data-testid="sigma-index-label">
                 <GridIcon className="w-3 h-3" />
-                {isEarningsMode ? "Index avg |σ| on these dates" : "Index σ today"}:
+                {isEarningsMode ? "Index avg |σ| on these dates" : "Index σ today"}{isMetric ? " (price)" : ""}:
               </span></Hinted>
               <HintExplainer id="sigma-index" className="mr-1" />
               {INDEX_GROUP_ORDER.map((group) => {
@@ -3153,37 +3192,37 @@ export default function SigmaFamily({ onOpenStudy }: {
                       </td>
                       <td className="px-3 py-1.5 text-right">{formatNum(row.closeOnDate)}</td>
                       <td className="px-3 py-1.5 text-right text-muted-foreground">{formatNum(row.priorClose)}</td>
-                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(row.dollarChange)}`}>
+                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.dollarChange))}`}>
                         {formatNumSigned(row.dollarChange)}
                       </td>
-                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(row.pctChange)}`}>
-                        {formatPct(row.pctChange)}
+                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.pctChange))}`}>
+                        {fmtMove(row.pctChange)}
                       </td>
                       <td
                         className="px-3 py-1.5 text-right text-muted-foreground"
                         title={
                           row.sigmaDaily != null
-                            ? `daily: ${(row.sigmaDaily * 100).toFixed(2)}% · window: ${row.hvWindow} returns ending ${row.priorDate}`
+                            ? `per bar: ${fmtVolBar(row.sigmaDaily)} · window: ${row.hvWindow} returns ending ${row.priorDate}`
                             : undefined
                         }
                       >
-                        {row.sigmaAnnualized != null ? `${(row.sigmaAnnualized * 100).toFixed(1)}%` : "—"}
+                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground/60" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
                       </td>
                       <td
                         className="px-3 py-1.5 text-right text-muted-foreground"
                         title={
                           row.sigmaEwmaDaily != null
-                            ? `EWMA daily (λ=${EWMA_LAMBDA}): ${(row.sigmaEwmaDaily * 100).toFixed(2)}% · ending ${row.priorDate}`
+                            ? `EWMA per bar (λ=${EWMA_LAMBDA}): ${fmtVolBar(row.sigmaEwmaDaily)} · ending ${row.priorDate}`
                             : undefined
                         }
                       >
-                        {row.sigmaEwmaAnnualized != null ? `${(row.sigmaEwmaAnnualized * 100).toFixed(1)}%` : "—"}
+                        {fmtVol(row.sigmaEwmaAnnualized)}
                       </td>
-                      <td className={`px-3 py-1.5 text-right ${sigmaColor(row.sigmaMove)}`}>
-                        {formatSigma(row.sigmaMove)}
+                      <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMove))}`} data-testid={row.note ? `sigma-note-${row.ticker}` : undefined}>
+                        {row.note && row.sigmaMove == null ? <span className="text-muted-foreground/70 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}
                       </td>
                       <td
-                        className={`px-3 py-1.5 text-right ${sigmaColor(row.sigmaMoveEwma)}`}
+                        className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMoveEwma))}`}
                         title={row.sigmaMoveEwma != null ? `Log return / (σ_EWMA · √${horizonN})` : undefined}
                       >
                         {formatSigma(row.sigmaMoveEwma)}
@@ -3288,9 +3327,9 @@ export default function SigmaFamily({ onOpenStudy }: {
                         </td>
                         <td
                           className="px-3 py-1.5 text-muted-foreground truncate max-w-[280px] italic"
-                          title={entry.name}
+                          title={isMetric ? `${entry.name} — benchmark, on price` : entry.name}
                         >
-                          {entry.name}
+                          {entry.name}{isMetric ? " · price" : ""}
                         </td>
                         <td className="px-3 py-1.5 text-right">{formatNum(entry.last)}</td>
                         <td className="px-3 py-1.5 text-right text-muted-foreground">
@@ -3360,7 +3399,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                       <td className={`px-2 py-1 text-right leading-tight ${dim ? "text-muted-foreground/60" : ""}`} data-testid={`sigma-analog-${h}-${row.ticker}`}>
                         {subSigma || row.sigmaMove == null ? "" : an && an.n > 0 ? (
                           <>
-                            <div className={dim ? "" : pctChangeColor(med)}>{med == null ? "—" : `${med >= 0 ? "+" : ""}${med.toFixed(1)}%`}</div>
+                            <div className={dim ? "" : pctChangeColor(tn(med))}>{med == null ? "—" : lvl != null ? fmtChange(med, mv.unit, 2) : `${med >= 0 ? "+" : ""}${med.toFixed(1)}%`}</div>
                             <div className="text-[9px] text-muted-foreground">{cont == null ? "" : `${Math.round(cont * 100)}% on`}</div>
                           </>
                         ) : an === undefined ? <span className="text-muted-foreground/40">…</span> : "—"}
@@ -3389,37 +3428,37 @@ export default function SigmaFamily({ onOpenStudy }: {
                       <td className="px-3 py-1.5 text-right text-muted-foreground">
                         {formatNum(row.previousClose)}
                       </td>
-                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(row.dollarChange)}`}>
+                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.dollarChange))}`}>
                         {formatNumSigned(row.dollarChange)}
                       </td>
-                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(row.pctChange)}`}>
-                        {formatPct(row.pctChange)}
+                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.pctChange))}`}>
+                        {fmtMove(row.pctChange)}
                       </td>
                       <td
                         className="px-3 py-1.5 text-right text-muted-foreground"
                         title={
                           row.sigmaDaily != null
-                            ? `daily: ${(row.sigmaDaily * 100).toFixed(2)}% · window: ${row.hvWindow} returns`
+                            ? `per bar: ${fmtVolBar(row.sigmaDaily)} · window: ${row.hvWindow} returns`
                             : undefined
                         }
                       >
-                        {row.sigmaAnnualized != null ? `${(row.sigmaAnnualized * 100).toFixed(1)}%` : "—"}
+                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground/60" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
                       </td>
                       <td
                         className="px-3 py-1.5 text-right text-muted-foreground"
                         title={
                           row.sigmaEwmaDaily != null
-                            ? `EWMA daily (λ=${EWMA_LAMBDA}): ${(row.sigmaEwmaDaily * 100).toFixed(2)}%`
+                            ? `EWMA per bar (λ=${EWMA_LAMBDA}): ${fmtVolBar(row.sigmaEwmaDaily)}`
                             : undefined
                         }
                       >
-                        {row.sigmaEwmaAnnualized != null ? `${(row.sigmaEwmaAnnualized * 100).toFixed(1)}%` : "—"}
+                        {fmtVol(row.sigmaEwmaAnnualized)}
                       </td>
-                      <td className={`px-3 py-1.5 text-right ${sigmaColor(row.sigmaMove)}`}>
-                        {formatSigma(row.sigmaMove)}
+                      <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMove))}`} data-testid={row.note ? `sigma-note-${row.ticker}` : undefined}>
+                        {row.note && row.sigmaMove == null ? <span className="text-muted-foreground/70 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}
                       </td>
                       <td
-                        className={`px-3 py-1.5 text-right ${sigmaColor(row.sigmaMoveEwma)}`}
+                        className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMoveEwma))}`}
                         title={row.sigmaMoveEwma != null ? `Log return / (σ_EWMA · √${horizonN})` : undefined}
                       >
                         {formatSigma(row.sigmaMoveEwma)}
@@ -3450,7 +3489,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                       {anCell(20)}
                       {onOpenStudy && (
                         <td className="px-1 py-1.5 text-center">
-                          {row.sigmaMove != null && (
+                          {row.sigmaMove != null && !isMetric && (
                             <Hinted id="sigma-study"><button
                               className="p-0.5 rounded text-muted-foreground/60 hover:text-primary hover:bg-accent"
                               onClick={(e) => {
@@ -3474,8 +3513,10 @@ export default function SigmaFamily({ onOpenStudy }: {
                             window={lookbackDays}
                             result={an}
                             excludeEarnings={analogCfg.excludeEarnings === "pm1d"}
-                            live={!!marketState && marketState !== "CLOSED"}
-                            onStudy={onOpenStudy ? () => openStudyFor(row) : undefined}
+                            live={!isMetric && !!marketState && marketState !== "CLOSED"}
+                            onStudy={onOpenStudy && !isMetric ? () => openStudyFor(row) : undefined}
+                            unit={lvl != null ? mv.unit : "%"}
+                            metric={isMetric ? mv.metric : undefined}
                           />
                         </td>
                       </tr>
@@ -3537,16 +3578,16 @@ export default function SigmaFamily({ onOpenStudy }: {
                       <td className="px-3 py-1.5 text-muted-foreground truncate max-w-[280px]" title={row.name}>{row.name}</td>
                       <td className="px-3 py-1.5 text-right">{formatNum(row.last)}</td>
                       <td className="px-3 py-1.5 text-right text-muted-foreground">{formatNum(row.previousClose)}</td>
-                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(row.dollarChange)}`}>{formatNumSigned(row.dollarChange)}</td>
-                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(row.pctChange)}`}>{formatPct(row.pctChange)}</td>
-                      <td className="px-3 py-1.5 text-right text-muted-foreground" title={row.sigmaDaily != null ? `daily: ${(row.sigmaDaily * 100).toFixed(2)}% · window: ${row.hvWindow} returns` : undefined}>
-                        {row.sigmaAnnualized != null ? `${(row.sigmaAnnualized * 100).toFixed(1)}%` : "—"}
+                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.dollarChange))}`}>{formatNumSigned(row.dollarChange)}</td>
+                      <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.pctChange))}`}>{fmtMove(row.pctChange)}</td>
+                      <td className="px-3 py-1.5 text-right text-muted-foreground" title={row.sigmaDaily != null ? `per bar: ${fmtVolBar(row.sigmaDaily)} · window: ${row.hvWindow} returns` : undefined}>
+                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground/60" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
                       </td>
-                      <td className="px-3 py-1.5 text-right text-muted-foreground" title={row.sigmaEwmaDaily != null ? `EWMA daily (λ=${EWMA_LAMBDA}): ${(row.sigmaEwmaDaily * 100).toFixed(2)}%` : undefined}>
-                        {row.sigmaEwmaAnnualized != null ? `${(row.sigmaEwmaAnnualized * 100).toFixed(1)}%` : "—"}
+                      <td className="px-3 py-1.5 text-right text-muted-foreground" title={row.sigmaEwmaDaily != null ? `EWMA per bar (λ=${EWMA_LAMBDA}): ${fmtVolBar(row.sigmaEwmaDaily)}` : undefined}>
+                        {fmtVol(row.sigmaEwmaAnnualized)}
                       </td>
-                      <td className={`px-3 py-1.5 text-right ${sigmaColor(row.sigmaMove)}`}>{formatSigma(row.sigmaMove)}</td>
-                      <td className={`px-3 py-1.5 text-right ${sigmaColor(row.sigmaMoveEwma)}`} title={row.sigmaMoveEwma != null ? `Log return / (σ_EWMA · √${periodWindow})` : undefined}>
+                      <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMove))}`} data-testid={row.note ? `sigma-period-note-${row.ticker}` : undefined}>{row.note && row.sigmaMove == null ? <span className="text-muted-foreground/70 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}</td>
+                      <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMoveEwma))}`} title={row.sigmaMoveEwma != null ? `Log return / (σ_EWMA · √${periodWindow})` : undefined}>
                         {formatSigma(row.sigmaMoveEwma)}
                       </td>
                       <td className={`px-3 py-1.5 text-right text-[10px] uppercase tracking-wider ${lbl.color}`}>{lbl.label}</td>

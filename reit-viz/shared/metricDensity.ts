@@ -93,7 +93,13 @@ export function classifyDensity(series: ReadonlyArray<{ time: string; value: num
  *   < 50% non-zero changes (seasonal / sigma)            → warn
  *   otherwise                                            → allow
  */
-export function densityGate(kind: GateKind, series: ReadonlyArray<{ time: string; value: number }> | DensityInfo): GateResult {
+/** Sigma's non-zero-change floor for a window of `bars` steps: 60% of the window, at least 15,
+ *  at most SIGMA_MIN_NONZERO (60). A fixed 60 refused every metric on the 30/60-day lookbacks. */
+export function sigmaMinChanges(bars: number): number {
+  return Math.max(15, Math.min(SIGMA_MIN_NONZERO, Math.floor(0.6 * Math.max(0, bars))));
+}
+
+export function densityGate(kind: GateKind, series: ReadonlyArray<{ time: string; value: number }> | DensityInfo, opts: { minNonZero?: number } = {}): GateResult {
   const info: DensityInfo = Array.isArray(series) ? classifyDensity(series) : (series as DensityInfo);
   const pct = Math.round(info.nonZeroShare * 100);
   if (info.nonZeroChanges < 2) return { verdict: "block", reason: "The series barely changes in this window, so there is nothing to measure.", info };
@@ -106,8 +112,9 @@ export function densityGate(kind: GateKind, series: ReadonlyArray<{ time: string
   // A monthly view samples month-ends, so a daily / semi-monthly / monthly series is
   // fine there however step-held it is day to day.
   if (kind === "monthly-view") return { verdict: "allow", reason: "", info };
-  if (kind === "sigma" && info.nonZeroChanges < SIGMA_MIN_NONZERO) {
-    return { verdict: "block", reason: `Only ${info.nonZeroChanges} non-zero changes in the lookback (need ${SIGMA_MIN_NONZERO}); σ of a step-held series is near zero and then spikes.`, info };
+  const sigmaMin = opts.minNonZero ?? SIGMA_MIN_NONZERO;
+  if (kind === "sigma" && info.nonZeroChanges < sigmaMin) {
+    return { verdict: "block", reason: `Only ${info.nonZeroChanges} non-zero changes in the lookback (need ${sigmaMin}); σ of a step-held series is near zero and then spikes.`, info };
   }
   if (info.freq === "semi-monthly") {
     return { verdict: "warn", reason: "This series updates about twice a month (like short interest), so short windows see few real changes.", info };

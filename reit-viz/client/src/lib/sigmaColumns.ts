@@ -26,6 +26,11 @@ export interface SigmaColCtx {
   freq: BarFreq;
   /** Period window in bars. */
   window: number;
+  /** Metric run (docs/metric-expansion-plan.md M3): absent on price, so every price
+   *  header is unchanged. */
+  metric?: string;
+  /** Change unit of a metric run: "%" (log / % mode), "bp" / "pp" / "" (level mode). */
+  unit?: "%" | "bp" | "pp" | "";
 }
 
 export interface SigmaColDef extends ColumnDef<SigmaColCtx> {
@@ -45,16 +50,24 @@ const def = (d: Omit<SigmaColDef, "help">): SigmaColDef => ({ ...d, help: () => 
 
 const lb = (c: SigmaColCtx) => barHorizon(c.lookback, c.freq);
 const win = (c: SigmaColCtx) => barHorizon(c.window, c.freq);
+/** True on a metric run measured as a level change. */
+const lvl = (c: SigmaColCtx) => c.metric != null && c.unit != null && c.unit !== "%";
+/** "Change %" on price / % mode, "Change (bp)" in level mode ("(units)" for a raw-unit level). */
+const chg = (base: string) => (c: SigmaColCtx) => (lvl(c) ? `${base} (${c.unit || "units"})` : `${base} %`);
+/** "(ann. %)" / "(ann. bp)": annualised vol in the change unit. */
+const ann = (c: SigmaColCtx) => `(ann. ${lvl(c) ? c.unit || "units" : "%"})`;
+/** Price label on price, the metric word on a metric run. */
+const pv = (price: string, metric: string) => (c: SigmaColCtx) => (c.metric != null ? metric : price);
 
 export const SIGMA_LIVE_COLUMNS: SigmaColDef[] = [
   def({ key: "ticker", header: "Ticker", hintId: "sigma-live-head-ticker", testId: "sigma-live-head-ticker", align: "left" }),
   def({ key: "name", header: "Name", hintId: "sigma-live-head-name", testId: "sigma-live-head-name", align: "left", sortable: false }),
-  def({ key: "last", header: "Last", hintId: "sigma-live-head-last", testId: "sigma-live-head-last", align: "right" }),
-  def({ key: "previousClose", header: "Prev close", hintId: "sigma-live-head-prev", testId: "sigma-live-head-prev", align: "right", sortable: false }),
-  def({ key: "dollarChange", header: "Change $", hintId: "sigma-live-head-dollar", testId: "sigma-live-head-dollar", align: "right" }),
-  def({ key: "pctChange", header: "Change %", hintId: "sigma-live-head-pct", testId: "sigma-live-head-pct", align: "right" }),
-  def({ key: "sigmaAnnualized", header: (c) => `Realised vol ${lb(c)} (ann. %)`, hintId: "sigma-live-head-hv", testId: "sigma-live-head-hv", align: "right", unit: "%" }),
-  def({ key: "sigmaEwmaAnnualized", header: "Recent-weighted vol (ann. %)", hintId: "sigma-live-head-ewma-hv", testId: "sigma-live-head-ewma-hv", align: "right", unit: "%" }),
+  def({ key: "last", header: pv("Last", "Latest value"), hintId: "sigma-live-head-last", testId: "sigma-live-head-last", align: "right" }),
+  def({ key: "previousClose", header: pv("Prev close", "Previous value"), hintId: "sigma-live-head-prev", testId: "sigma-live-head-prev", align: "right", sortable: false }),
+  def({ key: "dollarChange", header: pv("Change $", "Change in value"), hintId: "sigma-live-head-dollar", testId: "sigma-live-head-dollar", align: "right" }),
+  def({ key: "pctChange", header: chg("Change"), hintId: "sigma-live-head-pct", testId: "sigma-live-head-pct", align: "right" }),
+  def({ key: "sigmaAnnualized", header: (c) => `Realised vol ${lb(c)} ${ann(c)}`, hintId: "sigma-live-head-hv", testId: "sigma-live-head-hv", align: "right", unit: "%" }),
+  def({ key: "sigmaEwmaAnnualized", header: (c) => `Recent-weighted vol ${ann(c)}`, hintId: "sigma-live-head-ewma-hv", testId: "sigma-live-head-ewma-hv", align: "right", unit: "%" }),
   def({ key: "sigmaMove", header: "Move in σ", hintId: "sigma-live-head-sigma", testId: "sigma-live-head-sigma", align: "right", unit: "σ" }),
   def({ key: "sigmaMoveEwma", header: "Move in σ (recent vol)", hintId: "sigma-live-head-sigma-ewma", testId: "sigma-live-head-sigma-ewma", align: "right", unit: "σ" }),
   def({ key: "absSigmaMove", header: "Move size bucket", hintId: "sigma-live-head-abs", testId: "sigma-live-head-abs", align: "right" }),
@@ -65,24 +78,24 @@ export const SIGMA_LIVE_COLUMNS: SigmaColDef[] = [
 export const SIGMA_ANALOG_SECTION = "Past similar moves";
 export const SIGMA_ANALOG_COLUMNS: SigmaColDef[] = [
   def({ key: "analogN", header: "Similar past days", hintId: "sigma-analog-n", testId: "sigma-analog-head-n", align: "right", section: SIGMA_ANALOG_SECTION }),
-  def({ key: "analog1", header: "Next day median %", hintId: "sigma-analog-1", testId: "sigma-analog-head-1", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
+  def({ key: "analog1", header: chg("Next day median"), hintId: "sigma-analog-1", testId: "sigma-analog-head-1", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
   def({ key: "analogC1", header: "Next day % kept going", hintId: "sigma-analog-1", testId: "sigma-analog-head-c1", align: "right", unit: "%", filterOnly: true }),
-  def({ key: "analog5", header: "Fwd 5d median %", hintId: "sigma-analog-5", testId: "sigma-analog-head-5", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
+  def({ key: "analog5", header: chg("Fwd 5d median"), hintId: "sigma-analog-5", testId: "sigma-analog-head-5", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
   def({ key: "analogC5", header: "Fwd 5d % kept going", hintId: "sigma-analog-5", testId: "sigma-analog-head-c5", align: "right", unit: "%", filterOnly: true }),
-  def({ key: "analog20", header: "Fwd 20d median %", hintId: "sigma-analog-20", testId: "sigma-analog-head-20", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
+  def({ key: "analog20", header: chg("Fwd 20d median"), hintId: "sigma-analog-20", testId: "sigma-analog-head-20", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
   def({ key: "analogC20", header: "Fwd 20d % kept going", hintId: "sigma-analog-20", testId: "sigma-analog-head-c20", align: "right", unit: "%", filterOnly: true }),
 ];
 
 export const SIGMA_PERIOD_COLUMNS: SigmaColDef[] = [
   def({ key: "ticker", header: "Ticker", hintId: "sigma-period-head-ticker", testId: "sigma-period-head-ticker", align: "left" }),
   def({ key: "name", header: "Name", hintId: "sigma-period-head-name", testId: "sigma-period-head-name", align: "left", sortable: false }),
-  def({ key: "last", header: "Last close", hintId: "sigma-period-head-last", testId: "sigma-period-head-last", align: "right" }),
+  def({ key: "last", header: pv("Last close", "Latest value"), hintId: "sigma-period-head-last", testId: "sigma-period-head-last", align: "right" }),
   // Was "{W}d ago": W counts BARS, so under W / M it read days when it meant weeks / months.
-  def({ key: "previousClose", header: (c) => `Close ${barSpan(c.window, c.freq)} ago`, hintId: "sigma-period-head-ago", testId: "sigma-period-head-ago", align: "right", sortable: false }),
-  def({ key: "dollarChange", header: (c) => `${win(c)} change $`, hintId: "sigma-period-head-dollar", testId: "sigma-period-head-dollar", align: "right" }),
-  def({ key: "pctChange", header: (c) => `${win(c)} change %`, hintId: "sigma-period-head-pct", testId: "sigma-period-head-pct", align: "right", unit: "%" }),
-  def({ key: "sigmaAnnualized", header: (c) => `Realised vol ${lb(c)} (ann. %)`, hintId: "sigma-period-head-hv", testId: "sigma-period-head-hv", align: "right", unit: "%" }),
-  def({ key: "sigmaEwmaAnnualized", header: "Recent-weighted vol (ann. %)", hintId: "sigma-period-head-ewma-hv", testId: "sigma-period-head-ewma-hv", align: "right", unit: "%" }),
+  def({ key: "previousClose", header: (c) => `${c.metric != null ? "Value" : "Close"} ${barSpan(c.window, c.freq)} ago`, hintId: "sigma-period-head-ago", testId: "sigma-period-head-ago", align: "right", sortable: false }),
+  def({ key: "dollarChange", header: (c) => `${win(c)} change ${c.metric != null ? "in value" : "$"}`, hintId: "sigma-period-head-dollar", testId: "sigma-period-head-dollar", align: "right" }),
+  def({ key: "pctChange", header: (c) => chg(`${win(c)} change`)(c), hintId: "sigma-period-head-pct", testId: "sigma-period-head-pct", align: "right", unit: "%" }),
+  def({ key: "sigmaAnnualized", header: (c) => `Realised vol ${lb(c)} ${ann(c)}`, hintId: "sigma-period-head-hv", testId: "sigma-period-head-hv", align: "right", unit: "%" }),
+  def({ key: "sigmaEwmaAnnualized", header: (c) => `Recent-weighted vol ${ann(c)}`, hintId: "sigma-period-head-ewma-hv", testId: "sigma-period-head-ewma-hv", align: "right", unit: "%" }),
   def({ key: "sigmaMove", header: "Move in σ", hintId: "sigma-period-head-sigma", testId: "sigma-period-head-sigma", align: "right", unit: "σ" }),
   def({ key: "sigmaMoveEwma", header: "Move in σ (recent vol)", hintId: "sigma-period-head-sigma-ewma", testId: "sigma-period-head-sigma-ewma", align: "right", unit: "σ" }),
   def({ key: "absSigmaMove", header: "Move size bucket", hintId: "sigma-period-head-abs", testId: "sigma-period-head-abs", align: "right" }),
@@ -93,12 +106,12 @@ export const SIGMA_EARNINGS_COLUMNS: SigmaColDef[] = [
   def({ key: "earningsDate", header: "Earnings date", hintId: "sigma-earnings-head-date", testId: "sigma-earnings-head-date", align: "left" }),
   def({ key: "ticker", header: "Ticker", hintId: "sigma-earnings-head-ticker", testId: "sigma-earnings-head-ticker", align: "left" }),
   def({ key: "name", header: "Name", hintId: "sigma-earnings-head-name", testId: "sigma-earnings-head-name", align: "left", sortable: false }),
-  def({ key: "closeOnDate", header: "Reaction-day close", hintId: "sigma-earnings-head-close", testId: "sigma-earnings-head-close", align: "right" }),
-  def({ key: "priorClose", header: "Prior close", hintId: "sigma-earnings-head-prior", testId: "sigma-earnings-head-prior", align: "right", sortable: false }),
-  def({ key: "dollarChange", header: "Reaction $", hintId: "sigma-earnings-head-dollar", testId: "sigma-earnings-head-dollar", align: "right" }),
-  def({ key: "pctChange", header: "Reaction %", hintId: "sigma-earnings-head-pct", testId: "sigma-earnings-head-pct", align: "right", unit: "%" }),
-  def({ key: "sigmaAnnualized", header: (c) => `Pre-print vol ${lb(c)} (ann. %)`, hintId: "sigma-earnings-head-hv", testId: "sigma-earnings-head-hv", align: "right", unit: "%" }),
-  def({ key: "sigmaEwmaAnnualized", header: "Pre-print recent vol (ann. %)", hintId: "sigma-earnings-head-ewma-hv", testId: "sigma-earnings-head-ewma-hv", align: "right", unit: "%" }),
+  def({ key: "closeOnDate", header: pv("Reaction-day close", "Reaction-day value"), hintId: "sigma-earnings-head-close", testId: "sigma-earnings-head-close", align: "right" }),
+  def({ key: "priorClose", header: pv("Prior close", "Prior value"), hintId: "sigma-earnings-head-prior", testId: "sigma-earnings-head-prior", align: "right", sortable: false }),
+  def({ key: "dollarChange", header: pv("Reaction $", "Reaction in value"), hintId: "sigma-earnings-head-dollar", testId: "sigma-earnings-head-dollar", align: "right" }),
+  def({ key: "pctChange", header: chg("Reaction"), hintId: "sigma-earnings-head-pct", testId: "sigma-earnings-head-pct", align: "right", unit: "%" }),
+  def({ key: "sigmaAnnualized", header: (c) => `Pre-print vol ${lb(c)} ${ann(c)}`, hintId: "sigma-earnings-head-hv", testId: "sigma-earnings-head-hv", align: "right", unit: "%" }),
+  def({ key: "sigmaEwmaAnnualized", header: (c) => `Pre-print recent vol ${ann(c)}`, hintId: "sigma-earnings-head-ewma-hv", testId: "sigma-earnings-head-ewma-hv", align: "right", unit: "%" }),
   def({ key: "sigmaMove", header: "Reaction in σ", hintId: "sigma-earnings-head-sigma", testId: "sigma-earnings-head-sigma", align: "right", unit: "σ" }),
   def({ key: "sigmaMoveEwma", header: "Reaction in σ (recent vol)", hintId: "sigma-earnings-head-sigma-ewma", testId: "sigma-earnings-head-sigma-ewma", align: "right", unit: "σ" }),
   def({ key: "absSigmaMove", header: "Reaction size bucket", hintId: "sigma-earnings-head-abs", testId: "sigma-earnings-head-abs", align: "right" }),
@@ -107,9 +120,9 @@ export const SIGMA_EARNINGS_COLUMNS: SigmaColDef[] = [
 
 /** Earnings benchmark columns (shown with the index groups on). */
 export const SIGMA_EARNINGS_INDEX_COLUMNS: SigmaColDef[] = [
-  def({ key: "spySigma", header: "SPY move in σ", hintId: "sigma-earnings-head-spy", testId: "sigma-earnings-head-spy", align: "right", sortable: false, tone: "index", unit: "σ" }),
-  def({ key: "vnqSigma", header: "VNQ move in σ", hintId: "sigma-earnings-head-vnq", testId: "sigma-earnings-head-vnq", align: "right", sortable: false, tone: "index", unit: "σ" }),
-  def({ key: "deltaSigmaVsSpy", header: "Stock − SPY (σ)", hintId: "sigma-earnings-head-delta-spy", testId: "sigma-earnings-head-delta-spy", align: "right", sortable: false, tone: "index", unit: "σ" }),
+  def({ key: "spySigma", header: pv("SPY move in σ", "SPY move in σ (price)"), hintId: "sigma-earnings-head-spy", testId: "sigma-earnings-head-spy", align: "right", sortable: false, tone: "index", unit: "σ" }),
+  def({ key: "vnqSigma", header: pv("VNQ move in σ", "VNQ move in σ (price)"), hintId: "sigma-earnings-head-vnq", testId: "sigma-earnings-head-vnq", align: "right", sortable: false, tone: "index", unit: "σ" }),
+  def({ key: "deltaSigmaVsSpy", header: pv("Stock − SPY (σ)", "Metric σ − SPY price σ"), hintId: "sigma-earnings-head-delta-spy", testId: "sigma-earnings-head-delta-spy", align: "right", sortable: false, tone: "index", unit: "σ" }),
 ];
 
 /** Filter-popover label for a key in one table's catalog (falls back to the key). */
@@ -122,5 +135,7 @@ export function sigmaFilterLabel(defs: SigmaColDef[], key: string, ctx: SigmaCol
 export const SIGMA_PANEL_EVENT_HEADS = {
   date: { label: "Date", hint: { does: "A past day whose σ-move matched today's band and direction. Struck through (ⓔ) = within ±1 trading day of an earnings date." } as Hint },
   z: { label: "Move in σ", hint: { does: "That day's move in σ: log return ÷ the name's trailing σ (same window as today)." } as Hint },
-  fwd: (h: number) => ({ label: `Fwd ${h}d %`, hint: { does: `Return over the ${h} trading day${h === 1 ? "" : "s"} after that day's close.` } as Hint }),
+  fwd: (h: number, unit?: string) => (unit && unit !== "%"
+    ? { label: `Fwd ${h}d (${unit})`, hint: { does: `Level change over the ${h} trading day${h === 1 ? "" : "s"} after that day's value, in ${unit}.` } as Hint }
+    : { label: `Fwd ${h}d %`, hint: { does: `Return over the ${h} trading day${h === 1 ? "" : "s"} after that day's close.` } as Hint }),
 };

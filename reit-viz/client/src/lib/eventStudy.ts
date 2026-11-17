@@ -162,8 +162,11 @@ export function emptyStudyResult(horizons: number[] = DEFAULT_HORIZONS): StudyRe
 export function runEventStudy(
   bundle: EventBundle,
   hits: Array<{ idx: number; val: number }>,
-  opts?: { horizons?: number[] },
+  opts?: { horizons?: number[]; level?: number },
 ): StudyResult {
+  // Level mode (a metric, docs/metric-expansion-plan.md M3): forward changes are
+  // (fv − p) × level in the metric's unit and need no positive start. Absent = % returns.
+  if (opts?.level != null) return runEventStudyLevel(bundle, hits, opts.horizons ?? DEFAULT_HORIZONS, opts.level);
   const horizons = opts?.horizons ?? DEFAULT_HORIZONS;
   const close = bundle.closes;
   const dates = bundle.dates;
@@ -212,6 +215,53 @@ export function runEventStudy(
     avgPath.push({ day: d, cumret: cnt > 0 ? sum / cnt : 0, n: cnt });
   }
 
+  return { events, stats, distribution: dist, avgPath, baseline };
+}
+
+/** runEventStudy's level-change twin: the same events / stats / baseline / avgPath with
+ *  (fv − p) × scale in place of (fv / p − 1) × 100. */
+function runEventStudyLevel(
+  bundle: EventBundle,
+  hits: Array<{ idx: number; val: number }>,
+  horizons: number[],
+  scale: number,
+): StudyResult {
+  const close = bundle.closes;
+  const dates = bundle.dates;
+  const n = close.length;
+  const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+  const events: EventEntry[] = [];
+  const dist: Record<number, number[]> = {};
+  for (const h of horizons) dist[h] = [];
+  for (const { idx, val } of hits) {
+    const base = close[idx];
+    if (!ok(base)) continue;
+    const fwd: Record<number, number | null> = {};
+    for (const h of horizons) {
+      const fv = idx + h < n ? close[idx + h] : null;
+      if (ok(fv)) { const r = (fv - base) * scale; fwd[h] = r; dist[h].push(r); } else fwd[h] = null;
+    }
+    events.push({ dateIdx: idx, date: dates[idx] ?? "", triggerValue: val, fwd });
+  }
+  const stats = horizons.map(h => computeHorizonStats(dist[h], h));
+  const maxH = Math.max(...horizons);
+  const baselineDist: Record<number, number[]> = {};
+  for (const h of horizons) baselineDist[h] = [];
+  for (let i = 0; i + maxH < n; i++) {
+    const p = close[i]; if (!ok(p)) continue;
+    for (const h of horizons) { const fv = close[i + h]; if (ok(fv)) baselineDist[h].push((fv - p) * scale); }
+  }
+  const baseline = horizons.map(h => computeHorizonStats(baselineDist[h], h));
+  const avgPath: Array<{ day: number; cumret: number; n: number }> = [];
+  for (let d = 0; d <= maxH; d++) {
+    let sum = 0, cnt = 0;
+    for (const ev of events) {
+      const p = close[ev.dateIdx]; if (!ok(p)) continue;
+      const fi = ev.dateIdx + d; if (fi >= n) continue;
+      const fv = close[fi]; if (ok(fv)) { sum += (fv - p) * scale; cnt++; }
+    }
+    avgPath.push({ day: d, cumret: cnt > 0 ? sum / cnt : 0, n: cnt });
+  }
   return { events, stats, distribution: dist, avgPath, baseline };
 }
 

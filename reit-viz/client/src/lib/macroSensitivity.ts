@@ -10,6 +10,11 @@
 // bp for rate-type factors ("diff") or log change in % for level-type factors
 // ("pct"). Reported β is scaled to "% return per +100bp" (diff) or "% return
 // per +1% factor move" (pct, i.e. an elasticity). t-stats are plain OLS.
+//
+// Y on a metric (docs/metric-expansion-plan.md §3.7): cfg.yKind "level" makes r the level
+// change of the metric × cfg.yScale (bp for a yield, client units) and β "bp of Y per bp of
+// the factor" (diff) or "bp of Y per +1% factor move" (pct). yKind absent / "log" = the log
+// change in %, exactly the price model (a multiple in % mode is priced like a stock).
 
 export type SensFreq = "daily" | "weekly" | "monthly" | "quarterly";
 export type FactorKind = "diff" | "pct";
@@ -38,6 +43,17 @@ export interface SensConfig {
   minObs: number;
   /** Rolling-beta sparkline points. */
   sparkPoints: number;
+  /** Y change rule: "log" (default: log change in %, price) or "level" (Δ × yScale). */
+  yKind?: "log" | "level";
+  /** Level-change scale for Y in level mode (bp of a points series = 100). */
+  yScale?: number;
+}
+
+/** β multiplier: per +100bp for a rate factor on a log Y (the price convention), per bp for a
+ *  level Y on a rate factor ("bp per bp"), per +1% for a level-type factor. */
+export function betaScaleOf(cfg: Pick<SensConfig, "factorKind" | "yKind">): number {
+  if (cfg.yKind === "level") return 1;
+  return cfg.factorKind === "diff" ? 100 : 1;
 }
 
 export interface SensPayload {
@@ -160,6 +176,8 @@ function fit(s: Sums, withMkt: boolean): Fit | null {
 
 export function computeMacroSensitivity(p: SensPayload): SensRow | { ticker: string; skip: string } {
   const { stock, factor, market, cfg } = p;
+  const yLevel = cfg.yKind === "level";
+  const yScale = cfg.yScale ?? 1;
   const fMap = new Map<string, number>();
   for (let i = 0; i < factor.keys.length; i++) fMap.set(factor.keys[i], factor.values[i]);
   const mMap = market ? new Map<string, number>() : null;
@@ -182,7 +200,7 @@ export function computeMacroSensitivity(p: SensPayload): SensRow | { ticker: str
       m = mm;
     }
     const s = stock.values[i];
-    if (!(s > 0)) continue;
+    if (yLevel ? !Number.isFinite(s) : !(s > 0)) continue;
     if (cfg.factorKind === "pct" && !(f > 0)) continue;
     dates.push(stock.dates[i]); sv.push(s); fv.push(f); mv.push(m);
   }
@@ -195,7 +213,7 @@ export function computeMacroSensitivity(p: SensPayload): SensRow | { ticker: str
   const ry: number[] = new Array(N).fill(NaN);
   const rm: number[] = new Array(N).fill(NaN);
   for (let i = 1; i < N; i++) {
-    ry[i] = Math.log(sv[i] / sv[i - 1]) * 100;
+    ry[i] = yLevel ? (sv[i] - sv[i - 1]) * yScale : Math.log(sv[i] / sv[i - 1]) * 100;
     rm[i] = withMkt ? Math.log(mv[i] / mv[i - 1]) * 100 : 0;
     dx[i] = cfg.factorKind === "diff" ? (fv[i] - fv[i - 1]) * cfg.factorToBp : Math.log(fv[i] / fv[i - 1]) * 100;
   }
@@ -204,7 +222,7 @@ export function computeMacroSensitivity(p: SensPayload): SensRow | { ticker: str
   for (let i = 1 + lag; i < N; i++) {
     if (Number.isFinite(ry[i]) && Number.isFinite(dx[i - lag]) && Number.isFinite(rm[i])) obsIdx.push(i);
   }
-  const scale = cfg.factorKind === "diff" ? 100 : 1; // β per +100bp, or per +1%
+  const scale = betaScaleOf(cfg); // β per +100bp, or per +1% (per bp for a level Y on a rate factor)
 
   // Full-sample (lookback) fits
   const inWin = obsIdx.filter((i) => !cfg.startDate || dates[i] >= cfg.startDate);
@@ -214,7 +232,7 @@ export function computeMacroSensitivity(p: SensPayload): SensRow | { ticker: str
   const sAll = zeroSums();
   for (const i of inWin) addObs(sAll, dx[i - lag], ry[i], rm[i], 1);
   const raw = fit(sAll, false);
-  if (!raw) return { ticker: p.ticker, skip: "flat factor or price series in range" };
+  if (!raw) return { ticker: p.ticker, skip: yLevel || cfg.yKind === "log" ? "flat factor or metric series in range" : "flat factor or price series in range" };
   const ctrl = withMkt ? fit(sAll, true) : null;
 
   // Regimes: factor's trailing change over regimeWindow periods (on the common grid).

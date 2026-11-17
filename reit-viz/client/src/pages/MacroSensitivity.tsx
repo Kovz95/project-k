@@ -29,7 +29,11 @@ import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { createSweepPool } from "@/lib/sweepPool";
-import { LOOKBACKS, loadMacroSensInputs, loadMacroSensStock, type MacroSensRunMeta } from "@/lib/macroSensEngine";
+import { LOOKBACKS, loadMacroSensInputs, loadMacroSensY, betaUnitLabel, type MacroSensRunMeta } from "@/lib/macroSensEngine";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { metricView } from "@/lib/metricView";
+import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
+import "@/lib/hints/macroSensitivity"; // registers the msens-y-* hints
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
@@ -119,20 +123,23 @@ function Spark({ values, now }: { values: number[]; now: number | null }) {
 // Column catalog (docs/plain-english-headers-plan.md §G6): header, filter label and hover
 // definition per column. Keys are the persisted `macro-sens` sort/filter keys; the CSV
 // keeps its machine headers. `unit` = "% per +100bp" (rate factors) or "% per +1%".
-interface MsCtx { unit: string; market: string | null; roll: number | null; regime: number | null }
+interface MsCtx { unit: string; market: string | null; roll: number | null; regime: number | null; /** Y metric of a metric run (absent = price). */ y?: string | null }
+/** "Stock return" on price, "Change in <metric>" on a metric run. */
+const yWhat = (c: MsCtx) => (c.y ? `Change in ${c.y}` : "Stock return");
+const yOf = (c: MsCtx) => (c.y ? `the ${c.y} change` : "the stock's return");
 interface MsCol { label: string; header?: (c: MsCtx) => string; hint?: (c: MsCtx) => Hint }
 const withUnit = (label: string) => (c: MsCtx) => (c.unit ? `${label} (${c.unit})` : label);
 const MS_COLS: Record<string, MsCol> = {
   ticker: { label: "Ticker", hint: () => ({ does: "Stock symbol; hover a cell for the name. An amber \"to <date>\" tag = price data ends early, so every value on the row is as of that date." }) },
   group: { label: "Group", hint: () => ({ does: "The name's classification group at the level picked in Group by." }) },
-  beta: { label: "Beta to factor", header: withUnit("Beta to factor"), hint: (c) => ({ does: `Stock return per factor move${c.unit ? ` (${c.unit})` : ""}, from a factor-only regression over the lookback.`, read: "Negative = the stock falls when the factor rises. Green = positive, red = negative; bold when |t| ≥ 2." }) },
+  beta: { label: "Beta to factor", header: withUnit("Beta to factor"), hint: (c) => ({ does: `${yWhat(c)} per factor move${c.unit ? ` (${c.unit})` : ""}, from a factor-only regression over the lookback.`, read: `Negative = ${c.y ? `${c.y} falls` : "the stock falls"} when the factor rises. Green = positive, red = negative; bold when |t| ≥ 2.` }) },
   t: { label: "t-stat", hint: () => ({ does: "OLS t-statistic of Beta to factor.", read: "|t| ≥ 2 is the usual bar for 'probably not luck'." }) },
-  r2: { label: "R² factor only (%)", hint: () => ({ does: "Share of the stock's return variance the factor alone explains, in %." }) },
-  corr: { label: "Corr to factor", hint: () => ({ does: "Correlation of the stock's returns with the factor's changes over the lookback.", read: "−1 to +1; same sign as Beta to factor." }) },
+  r2: { label: "R² factor only (%)", hint: (c) => ({ does: `Share of the variance of ${yOf(c)} the factor alone explains, in %.` }) },
+  corr: { label: "Corr to factor", hint: (c) => ({ does: `Correlation of ${yOf(c)} with the factor's changes over the lookback.`, read: "−1 to +1; same sign as Beta to factor." }) },
   betaCtrl: { label: "Beta ex-market", header: withUnit("Beta ex-market"), hint: (c) => ({ does: `Factor beta with the ${c.market ?? "market"} return held constant (two-factor regression)${c.unit ? `, ${c.unit}` : ""}.`, read: "What the factor does to the stock beyond moving the whole market." }) },
   tCtrl: { label: "t-stat ex-market", hint: () => ({ does: "OLS t-statistic of Beta ex-market.", read: "|t| ≥ 2 ≈ probably not luck." }) },
   betaMkt: { label: "Market beta", hint: (c) => ({ does: `Beta to the ${c.market ?? "market"} return in the same two-factor regression (return per return).` }) },
-  r2Ctrl: { label: "R² factor + market (%)", hint: () => ({ does: "Share of return variance explained by the factor and the market together, in %." }) },
+  r2Ctrl: { label: "R² factor + market (%)", hint: (c) => ({ does: `Share of the variance of ${yOf(c)} explained by the factor and the market together, in %.` }) },
   rollNow: {
     label: "Beta now (rolling)",
     header: (c) => `Beta now (${c.roll ?? "rolling"}-period)${c.unit ? ` (${c.unit})` : ""}`,
@@ -244,6 +251,12 @@ export default function MacroSensitivity() {
   const [regimeWindow, setRegimeWindow] = useState<number | null>(null);
   const classTax = useClassTaxonomy();
   const [groupField, setGroupField] = useState<GroupField>("subindustry");
+  // Y on any metric (docs/metric-expansion-plan.md §3.7): "close" = the stock's price (default).
+  const [yMetric, setYMetric] = useState("close");
+  const [yChange, setYChange] = useState<ChangeMode | undefined>(undefined);
+  const yMv = useMemo(() => metricView(yMetric, yChange), [yMetric, yChange]);
+  /** Settings fields for the engine / alert: nothing on price (absent = price). */
+  const ySettings = useMemo(() => (yMv.isPrice ? {} : { yMetric: yMv.metric, ...(yChange ? { yChange } : {}) }), [yMv, yChange]);
 
   const factorMeta = useMemo(() => catalog.find((c) => c.id === macroId), [catalog, macroId]);
   const nativeFreq: SensFreq = factorSource === "macro" ? (NATIVE_FREQ[factorMeta?.freq ?? "D"] ?? "daily") : "daily";
@@ -282,6 +295,7 @@ export default function MacroSensitivity() {
       extraSymbols,
       factorSource, macroId, factorTicker, freq, lookback, marketCtrl, customMarket,
       lag, rollWindow, regimeWindow, groupField,
+      ...(yMetric !== "close" ? { yMetric, ...(yChange ? { yChange } : {}) } : {}),
       colFilters: cf.filters,
       groupScope: group.serialize(),
       universePin: universePin.serialize(),
@@ -291,7 +305,7 @@ export default function MacroSensitivity() {
       runMeta,
     }),
     [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
-     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, results, skipped, runMeta, group.serialize, global, universePin.serialize],
+     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, results, skipped, runMeta, group.serialize, global, universePin.serialize, yMetric, yChange],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -311,6 +325,9 @@ export default function MacroSensitivity() {
     if (state.rollWindow === null || (num(state.rollWindow) && state.rollWindow >= 10)) setRollWindow(state.rollWindow);
     if (state.regimeWindow === null || (num(state.regimeWindow) && state.regimeWindow >= 1)) setRegimeWindow(state.regimeWindow);
     if (isPeerGroupKey(state.groupField)) setGroupField(state.groupField);
+    // Absent = price (older states and presets).
+    setYMetric(normalizeMetricParam(state.yMetric));
+    setYChange(parseChangeParam(state.yChange));
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (state.runMeta && typeof state.runMeta === "object") setRunMeta(state.runMeta);
@@ -330,6 +347,7 @@ export default function MacroSensitivity() {
       extraSymbols,
       factorSource, macroId, factorTicker, freq, lookback, marketCtrl, customMarket,
       lag, rollWindow, regimeWindow, groupField,
+      ...(yMetric !== "close" ? { yMetric, ...(yChange ? { yChange } : {}) } : {}),
       colFilters: cf.filters,
       groupScope: group.serialize(),
       basketId: basketScope.basketId,
@@ -339,7 +357,7 @@ export default function MacroSensitivity() {
     }),
     [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
      marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, basketScope.basketId, group.serialize,
-     geo.state.nations, geo.state.exchanges, universePin.serialize],
+     geo.state.nations, geo.state.exchanges, universePin.serialize, yMetric, yChange],
   );
   const restoreWorkspace = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -363,7 +381,7 @@ export default function MacroSensitivity() {
     setResults([]);
     setSkipped([]);
     setProgress({ current: 0, total: targets.length });
-    const inputs = await loadMacroSensInputs({ factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime });
+    const inputs = await loadMacroSensInputs({ factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime, ...ySettings });
     if ("error" in inputs) {
       setRunError(inputs.error);
       setRunning(false);
@@ -380,8 +398,10 @@ export default function MacroSensitivity() {
     const queue = [...targets];
     const runItem = async (ticker: string) => {
       try {
-        const stock = await loadMacroSensStock(ticker, effFreq);
-        if (!stock) { skip.push({ ticker, reason: "no price data" }); return; }
+        // Price, or the Y metric (refused when it updates too rarely for the sampling).
+        const y = await loadMacroSensY(ticker, meta);
+        if ("skip" in y) { skip.push({ ticker, reason: y.skip }); return; }
+        const stock = y;
         const payload = { ticker, stock, factor, market, cfg };
         const res = await pool.run<any>({ type: "run", payload }, async () => computeMacroSensitivity(payload));
         if (!res) { skip.push({ ticker, reason: "no result" }); return; }
@@ -407,7 +427,7 @@ export default function MacroSensitivity() {
     setSkipped(skip);
     setRunMeta(meta);
     setRunning(false);
-  }, [targets, factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime, metaByTicker, groupField]);
+  }, [targets, factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime, metaByTicker, groupField, ySettings]);
 
   // ── Table
   const sort = useTableSort<Row>(runMeta?.market ? "betaCtrl" : "beta", "asc", "desc", "macro-sens");
@@ -481,7 +501,7 @@ export default function MacroSensitivity() {
       v(r.rollNow), v(r.rollPctile), v(r.rollMin), v(r.rollMed), v(r.rollMax),
       v(r.betaRising), r.nRising, v(r.betaFalling), r.nFalling,
     ].join(","));
-    const csv = [`# factor: ${runMeta.factorLabel}; freq: ${runMeta.freq}; beta unit: ${runMeta.factorKind === "diff" ? "% per +100bp" : "% per +1%"}; market control: ${runMeta.market ?? "none"}; lag: ${runMeta.lag}`, headers.join(","), ...lines].join("\n");
+    const csv = [`# factor: ${runMeta.factorLabel}; freq: ${runMeta.freq}; beta unit: ${betaUnitLabel(runMeta)}; market control: ${runMeta.market ?? "none"}; lag: ${runMeta.lag}${runMeta.yMetric ? `; y: ${runMeta.yMetric} (${runMeta.yMode === "level" ? `level change, ${runMeta.yUnit || "units"}` : "% change"})` : ""}`, headers.join(","), ...lines].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -494,9 +514,9 @@ export default function MacroSensitivity() {
   const inputCls = "text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground";
   const lblCls = "text-[9px] uppercase text-muted-foreground tracking-wider";
   const segBtn = (on: boolean) => `px-2.5 py-1 text-[11px] ${on ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:bg-muted/40"}`;
-  const unitLabel = runMeta ? (runMeta.factorKind === "diff" ? "% per +100bp" : "% per +1%") : "";
+  const unitLabel = runMeta ? betaUnitLabel(runMeta) : "";
   const hasCtrl = !!runMeta?.market;
-  const msCtx: MsCtx = { unit: unitLabel, market: runMeta?.market ?? null, roll: runMeta?.rollWindow ?? null, regime: runMeta?.regimeWindow ?? null };
+  const msCtx: MsCtx = { unit: unitLabel, market: runMeta?.market ?? null, roll: runMeta?.rollWindow ?? null, regime: runMeta?.regimeWindow ?? null, y: runMeta?.yMetric ?? null };
 
   return (
     <div className="h-full overflow-y-auto" data-testid="macro-sens-page">
@@ -511,6 +531,12 @@ export default function MacroSensitivity() {
               Other factors (oil, VIX, CPI, any ticker) use the % change, and β is the % return per +1% factor move.
               With a market control, the controlled β (β ctrl) is the factor's effect with the market's move held constant.
             </p>
+            {!yMv.isPrice && (
+              <Hinted id="msens-y-summary" span><p className="text-[10px] text-amber-300/90 max-w-4xl" data-testid="msens-y-summary">
+                Y = the change in {yMv.label}{yMv.mode === "level" ? ` — β is ${yMv.unit || "units"} of ${yMv.metric} per bp of a rate factor (per +1% of other factors)` : ` — β is the % change in ${yMv.metric} per +100bp (per +1% of other factors)`}.
+                Series that update quarterly only run at Quarterly sampling, monthly ones at Monthly or Quarterly; names without {yMv.metric} are skipped.
+              </p></Hinted>
+            )}
           </div>
           <PagePresets
             storageKey="reit-viz:macro-sens:presets"
@@ -548,6 +574,16 @@ export default function MacroSensitivity() {
 
         {/* Factor + model config */}
         <div className="flex flex-wrap items-end gap-3 border border-border rounded p-2 bg-card/40">
+          <div className="flex flex-col" data-testid="msens-y-wrap">
+            <Hinted id="msens-y-metric" span><label className={lblCls}>Y (what moves)</label></Hinted>
+            <MetricChangeControl
+              metric={yMetric}
+              changeMode={yChange}
+              onChange={(v) => { setYMetric(normalizeMetricParam(v.metric)); setYChange(v.changeMode); }}
+              testIdPrefix="msens-y"
+              className="mt-0.5"
+            />
+          </div>
           <div className="flex flex-col">
             <label className={lblCls}>Factor</label>
             <div className="flex items-center gap-1 mt-0.5">
@@ -655,10 +691,10 @@ export default function MacroSensitivity() {
               return {
                 spec: {
                   targets,
-                  settings: { factorSource, macroId, factorTicker, factorMeta: factorMeta ?? null, effFreq, marketSym, lag, lookback, effRoll, effRegime },
+                  settings: { factorSource, macroId, factorTicker, factorMeta: factorMeta ?? null, effFreq, marketSym, lag, lookback, effRoll, effRegime, ...ySettings },
                   factorName, hiPctile: 90, loPctile: 10,
                 },
-                summary: `Every night: re-run this regression on ${targets.length} symbols and report names whose rolling β to ${factorName}${marketSym ? ` (controlling for ${marketSym})` : ""} enters the top or bottom 10% of its own history.`,
+                summary: `Every night: re-run this regression on ${targets.length} symbols${yMv.isPrice ? "" : ` (Y = change in ${yMv.label})`} and report names whose rolling β to ${factorName}${marketSym ? ` (controlling for ${marketSym})` : ""} enters the top or bottom 10% of its own history.`,
               };
             }}
             getConfig={() => { const { rows, skipped: sk, runMeta: rm, ...c } = serializeState() as any; return c; }}
@@ -686,7 +722,8 @@ export default function MacroSensitivity() {
         {runMeta && results.length > 0 && !running && (() => {
           const spec = factorSource === "macro" ? `MACRO:${macroId}` : `${factorTicker.trim().toUpperCase()}:close`;
           const changed = runMeta.factorSpec !== spec || runMeta.freq !== effFreq || (runMeta.market ?? null) !== (marketSym ?? null) ||
-            runMeta.lag !== lag || runMeta.lookback !== lookback || runMeta.rollWindow !== effRoll || runMeta.regimeWindow !== effRegime;
+            runMeta.lag !== lag || runMeta.lookback !== lookback || runMeta.rollWindow !== effRoll || runMeta.regimeWindow !== effRegime ||
+            (runMeta.yMetric ?? "close") !== (yMv.isPrice ? "close" : yMv.metric) || (!yMv.isPrice && runMeta.yMode !== yMv.mode);
           return changed ? (
             <div className="text-[11px] text-amber-300" data-testid="msens-settings-changed">
               Settings changed since this run — the table below still shows the previous settings. Press Run to update.
@@ -696,7 +733,8 @@ export default function MacroSensitivity() {
 
         {runMeta && results.length > 0 && (
           <div className="text-[10px] text-muted-foreground" data-testid="msens-run-meta">
-            Factor <span className="text-foreground">{runMeta.factorLabel}</span> · {runMeta.freq} returns ·
+            {runMeta.yMetric && <>Y <span className="text-foreground" data-testid="msens-run-y">{runMeta.yMetric} ({runMeta.yMode === "level" ? `level change, ${runMeta.yUnit || "units"}` : "% change"})</span> · </>}
+            Factor <span className="text-foreground">{runMeta.factorLabel}</span> · {runMeta.freq} {runMeta.yMetric ? "changes" : "returns"} ·
             {" "}β in <span className="text-foreground">{unitLabel}</span> · market control {runMeta.market ?? "none"}
             {runMeta.lag ? ` · lag ${runMeta.lag}` : ""} · lookback {LOOKBACKS.find((l) => l.key === runMeta.lookback)?.label}
             {" "}· rolling {runMeta.rollWindow} / regime {runMeta.regimeWindow} periods · median {hasCtrl ? "β ctrl" : "β"}{" "}

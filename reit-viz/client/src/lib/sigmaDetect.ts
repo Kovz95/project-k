@@ -19,6 +19,9 @@ export interface SigmaDetectParams {
   sigmaWindow: number;
   sigmaDirection: SigmaDirection;
   sigmaBasis: SigmaBasis;
+  /** Level-change scale (docs/metric-expansion-plan.md M3): when set, a day's move is
+   *  (c − p) × level in the metric's unit instead of a % return. Absent = % returns. */
+  level?: number;
 }
 
 export interface SigmaDetectResult {
@@ -44,11 +47,16 @@ export function stdDev(arr: number[], mu?: number): number {
 }
 
 /** Trailing daily % returns aligned to the closes (index 0 = null). */
-export function dailyReturns(closes: (number | null)[]): (number | null)[] {
+export function dailyReturns(closes: (number | null)[], level?: number): (number | null)[] {
   const n = closes.length;
   const rets: (number | null)[] = new Array(n).fill(null);
   for (let i = 1; i < n; i++) {
     const p = closes[i - 1], c = closes[i];
+    // Level mode (a metric): level change × scale, no sign requirement.
+    if (level != null) {
+      if (p != null && c != null && Number.isFinite(p) && Number.isFinite(c)) rets[i] = (c - p) * level;
+      continue;
+    }
     if (p != null && c != null && Number.isFinite(p) && Number.isFinite(c) && p > 0) rets[i] = (c / p - 1) * 100;
   }
   return rets;
@@ -67,7 +75,7 @@ export function detectSigmaMoves(closes: (number | null)[], p: SigmaDetectParams
   const mask = new Array<boolean>(n).fill(false);
   const value = new Array<number | null>(n).fill(null);
   const z = new Array<number | null>(n).fill(null);
-  const dailyRets = dailyReturns(closes);
+  const dailyRets = dailyReturns(closes, p.level);
   if (p.sigmaBasis === "full") {
     const finite = dailyRets.filter((v): v is number => v != null && Number.isFinite(v));
     if (finite.length < 30) return { mask, value, z };

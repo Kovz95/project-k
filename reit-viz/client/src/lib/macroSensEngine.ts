@@ -3,6 +3,10 @@
 // the page and its nightly alert (server/alerts/adapters.ts) run the same code.
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchMacroSeries, type MacroSeriesMeta } from "@/lib/macroStatic";
+import { getMetricSeries } from "@/lib/dataService";
+import { metricView } from "@/lib/metricView";
+import { isPriceMetric, type ChangeMode } from "@shared/metricChange";
+import { classifyDensity, FREQ_LABEL } from "@shared/metricDensity";
 import {
   computeMacroSensitivity,
   samplePeriods,
@@ -63,6 +67,10 @@ export interface MacroSensSettings {
   lookback: string;
   effRoll: number;
   effRegime: number;
+  /** Y metric (docs/metric-expansion-plan.md §3.7): absent / "close" = the stock's price. */
+  yMetric?: string;
+  /** Y change mode; undefined = the metric's default (% for multiples, bp level for yields). */
+  yChange?: ChangeMode;
 }
 
 export interface MacroSensRunMeta {
@@ -75,13 +83,45 @@ export interface MacroSensRunMeta {
   rollWindow: number;
   regimeWindow: number;
   factorSpec: string;
+  /** Y metric run: the metric, its change mode and unit ("%" / "bp" / "pp" / ""). Absent = price. */
+  yMetric?: string;
+  yMode?: ChangeMode;
+  yUnit?: string;
 }
+
+/** Beta unit label for a run: price "% per +100bp" / "% per +1%"; a metric Y names both units
+ *  ("bp of Dividend Yield per bp", "% of P/FFO FY2 per +100bp"). */
+export function betaUnitLabel(meta: Pick<MacroSensRunMeta, "factorKind" | "yMetric" | "yMode" | "yUnit">): string {
+  if (!meta.yMetric) return meta.factorKind === "diff" ? "% per +100bp" : "% per +1%";
+  if (meta.yMode === "level") {
+    const u = meta.yUnit || "units";
+    return meta.factorKind === "diff" ? `${u} of ${meta.yMetric} per bp` : `${u} of ${meta.yMetric} per +1%`;
+  }
+  return meta.factorKind === "diff" ? `% of ${meta.yMetric} per +100bp` : `% of ${meta.yMetric} per +1%`;
+}
+
+/**
+ * Can a Y metric series be sampled at `freq`? Sparse series only run at a sampling at least as
+ * coarse as their own updates: quarterly series → quarterly sampling only; monthly series →
+ * monthly or quarterly; daily / semi-monthly series → any. null = OK, else the reason.
+ */
+export function sensDensityReason(series: ReadonlyArray<{ time: string; value: number }>, freq: SensFreq, metric = "this metric"): string | null {
+  const info = classifyDensity(series);
+  if (info.nonZeroChanges < 2) return `${metric} barely changes, so there is nothing to regress`;
+  if (info.freq === "quarterly" && freq !== "quarterly") return `${metric} updates quarterly or less often: use Quarterly sampling`;
+  if (info.freq === "monthly" && (freq === "daily" || freq === "weekly")) return `${metric} updates monthly: use Monthly or Quarterly sampling`;
+  return null;
+}
+export { FREQ_LABEL as SENS_FREQ_LABEL };
 
 export interface MacroSensInputs { factor: PeriodSeries; market: PeriodSeries | null; cfg: SensConfig; meta: MacroSensRunMeta }
 
 /** Validate + load the factor and market control once per run. `error` is the page's message. */
 export async function loadMacroSensInputs(st: MacroSensSettings): Promise<MacroSensInputs | { error: string }> {
   const { factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime } = st;
+  const yIsMetric = !isPriceMetric(st.yMetric);
+  // Client units (getMetricSeries: decimal-percent metrics ×100), so the CLIENT spec's scale.
+  const yView = yIsMetric ? metricView(st.yMetric, st.yChange) : null;
   const minObs = minObsFor(effFreq, lookback);
   if (minObs == null) {
     return { error: `A ${LOOKBACKS.find((l) => l.key === lookback)?.label} lookback holds too few ${effFreq} periods for a regression. Choose a longer lookback.` };
@@ -143,10 +183,12 @@ export async function loadMacroSensInputs(st: MacroSensSettings): Promise<MacroS
     regimeWindow: effRegime,
     minObs,
     sparkPoints: 60,
+    ...(yView ? { yKind: yView.mode === "level" ? "level" as const : "log" as const, yScale: yView.spec.scale } : {}),
   };
   const meta: MacroSensRunMeta = {
     factorLabel, factorKind: kind, freq: effFreq, market: marketSym, lag,
     lookback, rollWindow: effRoll, regimeWindow: effRegime, factorSpec,
+    ...(yView ? { yMetric: yView.metric, yMode: yView.mode, yUnit: yView.unit } : {}),
   };
   return { factor, market, cfg, meta };
 }
@@ -158,9 +200,25 @@ export async function loadMacroSensStock(ticker: string, freq: SensFreq): Promis
   return samplePeriods(o.dates, o.adjCloses, freq);
 }
 
+/** One ticker's Y series for a run: price (loadMacroSensStock) or, on a metric run, the
+ *  metric in client units, refused when it updates too rarely for the sampling. Names with
+ *  no series for the metric (outside the workbook) are skipped as "no <metric>", never priced. */
+export async function loadMacroSensY(ticker: string, meta: Pick<MacroSensRunMeta, "freq" | "yMetric">): Promise<PeriodSeries | { skip: string }> {
+  if (!meta.yMetric) {
+    const s = await loadMacroSensStock(ticker, meta.freq);
+    return s ?? { skip: "no price data" };
+  }
+  const pts = (await getMetricSeries(ticker, meta.yMetric).catch(() => [])).filter((p) => p && Number.isFinite(p.value));
+  if (pts.length < 30) return { skip: `no ${meta.yMetric}` };
+  const why = sensDensityReason(pts, meta.freq, meta.yMetric);
+  if (why) return { skip: why };
+  return samplePeriods(pts.map((p) => p.time.slice(0, 10)), pts.map((p) => p.value), meta.freq);
+}
+
 /** Inline (no worker) per-ticker row — what the page's worker computes. */
 export async function macroSensRow(ticker: string, inp: MacroSensInputs): Promise<SensRow | { skip: string } | null> {
-  const stock = await loadMacroSensStock(ticker, inp.meta.freq);
-  if (!stock) return { skip: "no price data" };
+  const y = await loadMacroSensY(ticker, inp.meta);
+  if ("skip" in y) return y;
+  const stock = y;
   return computeMacroSensitivity({ ticker, stock, factor: inp.factor, market: inp.market, cfg: inp.cfg }) as any;
 }

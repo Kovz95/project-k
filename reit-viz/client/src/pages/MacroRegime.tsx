@@ -33,8 +33,14 @@ import { basketSymbolOf } from "@/lib/basketMembers";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { loadBars } from "@/lib/yahooBars";
 import { mapPool } from "@/lib/pairLegSeries";
-import { getTickers } from "@/lib/dataService";
+import { getTickers, getMetricSeries } from "@/lib/dataService";
 import { useQuery } from "@tanstack/react-query";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { metricView, fmtChange, changeTone, type MetricView } from "@/lib/metricView";
+import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
+import { densityGate } from "@shared/metricDensity";
+import { computeTickerRegimeStats, type CoarseRegime, type TickerRegimeStat } from "@/lib/macroRegimeStats";
+import "@/lib/hints/macroRegime"; // registers the mreg-* hints
 
 // ── Regime Constants ──────────────────────────────────────────────────────────
 
@@ -50,7 +56,6 @@ const GRANULAR_REGIMES = [
 ] as const;
 
 type GranularRegime = (typeof GRANULAR_REGIMES)[number];
-type CoarseRegime = "GOLDILOCKS" | "REFLATION" | "STAGFLATION" | "DEFLATION";
 
 function toCoarseRegime(regime: GranularRegime): CoarseRegime {
   if (regime.endsWith("GOLDILOCKS")) return "GOLDILOCKS";
@@ -151,16 +156,6 @@ interface RegimeResult {
   intensityCutoff: number;
   lastOfficialGDPDate?: string;
   nowcast?: NowcastInfo;
-}
-
-interface TickerRegimeStat {
-  ticker: string;
-  regime: CoarseRegime;
-  monthsObserved: number;
-  annualizedReturn: number;
-  hitRate: number;
-  sharpe: number;
-  totalReturn: number;
 }
 
 interface AggregateRegimeStat {
@@ -393,57 +388,19 @@ function computeRegimes(
 }
 
 /** Each workbook name's series for the quadrant stats: one batch request, per-name
- *  fallback for misses. `metric` (docs/metric-expansion-plan.md §1.4) defaults to price;
- *  the page passes nothing yet (M3 adds the picker). */
+ *  fallback for misses. `metric` (docs/metric-expansion-plan.md §3.8) defaults to price; a
+ *  metric's fallback reads getMetricSeries so every series is in the same client units
+ *  (decimal-percent metrics ×100) the change spec prices. */
 async function loadRegimeTickerSeries(
   tickers: readonly string[],
   metric = "close",
 ): Promise<{ batch: Record<string, Record<string, { time: string; value: number }[]>>; one: (ticker: string) => Promise<Array<{ time: string; value: number }>> }> {
   let batch: Record<string, Record<string, { time: string; value: number }[]>> = {};
   try { if (tickers.length) batch = await getMetricSeriesForTickers([...tickers], [metric]); } catch { /* per-name fallback */ }
-  return { batch, one: async (t) => batch[t]?.[metric] ?? await fetchMetricSeries(t, metric) };
+  return { batch, one: async (t) => batch[t]?.[metric] ?? (metric === "close" ? await fetchMetricSeries(t, metric) : await getMetricSeries(t, metric)) };
 }
 
-function computeTickerRegimeStats(
-  ticker: string,
-  closeSeries: Array<{ time: string; value: number }>,
-  classifications: RegimeClassification[],
-  minObs = 6
-): TickerRegimeStat[] {
-  const monthToClose = new Map<string, number>();
-  for (const pt of closeSeries) {
-    if (Number.isFinite(pt.value) && pt.value > 0) monthToClose.set(pt.time.slice(0, 7), pt.value);
-  }
-  const prev = (m: Map<string, number>, k: string) => {
-    const arr = [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    const idx = arr.findIndex(([key]) => key === k);
-    return idx > 0 ? arr[idx - 1][1] : undefined;
-  };
-  const byRegime: Record<CoarseRegime, number[]> = { GOLDILOCKS: [], REFLATION: [], STAGFLATION: [], DEFLATION: [] };
-  for (const cls of classifications) {
-    const mo = cls.month.slice(0, 7);
-    const cur = monthToClose.get(mo);
-    if (cur !== undefined && Number.isFinite(cur)) {
-      const pv = prev(monthToClose, mo);
-      if (pv && pv > 0) byRegime[cls.smoothedRegime].push((cur / pv - 1) * 100);
-    }
-  }
-  const stats: TickerRegimeStat[] = [];
-  for (const [regime, returns] of Object.entries(byRegime) as [CoarseRegime, number[]][]) {
-    if (returns.length < minObs) continue;
-    const avg = returns.reduce((s, v) => s + v, 0) / returns.length;
-    const variance = returns.reduce((s, v) => s + (v - avg) ** 2, 0) / returns.length;
-    const stdDev = Math.sqrt(variance);
-    const totalReturn = (returns.reduce((s, v) => s * (1 + v / 100), 1) - 1) * 100;
-    const geoMonthly = Math.pow(1 + totalReturn / 100, 1 / returns.length) - 1;
-    const annualizedReturn = (Math.pow(1 + geoMonthly, 12) - 1) * 100;
-    const annVol = stdDev * Math.sqrt(12);
-    const sharpe = annVol > 0 ? (annualizedReturn - 2) / annVol : 0;
-    const hitRate = returns.filter(v => v >= 0).length / returns.length * 100;
-    stats.push({ ticker, regime, monthsObserved: returns.length, annualizedReturn, hitRate, sharpe, totalReturn });
-  }
-  return stats;
-}
+// computeTickerRegimeStats lives in lib/macroRegimeStats.ts (price + metric change rules).
 
 function aggregateByRegime(stats: TickerRegimeStat[]): Record<CoarseRegime, AggregateRegimeStat> {
   const byRegime: Record<string, TickerRegimeStat[]> = { GOLDILOCKS: [], REFLATION: [], STAGFLATION: [], DEFLATION: [] };
@@ -953,7 +910,8 @@ type PerTickerRow = { ticker: string; byR: Record<string, TickerRegimeStat | und
 // Plain-English headers + hover definitions (docs/plain-english-headers-plan.md §G7).
 // Shared by the per-ticker table, its filters and the aggregate cards.
 const REGIME_STAT_LABEL = { annReturn: "Ann. return in regime %", hitRate: "% up months", sharpe: "Sharpe" } as const;
-const REGIME_STAT_HINT: Record<keyof typeof REGIME_STAT_LABEL, Hint> = {
+type RegimeStatKey = keyof typeof REGIME_STAT_LABEL;
+const REGIME_STAT_HINT: Record<RegimeStatKey, Hint> = {
   annReturn: {
     does: "Geometric annualised return using only the months the economy spent in this regime (smoothed classification), chained together.",
     read: "Months in other regimes are skipped, so this is what holding the name only during this regime would have earned.",
@@ -965,16 +923,48 @@ const REGIME_STAT_HINT: Record<keyof typeof REGIME_STAT_LABEL, Hint> = {
   },
 };
 
+/** Headers + hover text for a run (docs/metric-expansion-plan.md §3.8): price is exactly the
+ *  constants above; a metric in % mode reads "Ann. change in regime %"; level mode reads
+ *  "Avg monthly change (bp)" and has no Sharpe. Keys (sort / filter) never change. */
+interface RegimeStatText { label: Record<RegimeStatKey, string>; hint: Record<RegimeStatKey, Hint>; sharpe: boolean }
+function regimeStatText(mv: MetricView): RegimeStatText {
+  if (mv.isPrice) return { label: { ...REGIME_STAT_LABEL }, hint: REGIME_STAT_HINT, sharpe: true };
+  const hitRate: Hint = { does: `Share of this regime's months in which ${mv.metric} rose (month-end vs the month-end before; a flat month does not count as up).` };
+  if (mv.mode === "level") {
+    const u = mv.unit || "units";
+    return {
+      label: { annReturn: `Avg monthly change (${u})`, hitRate: REGIME_STAT_LABEL.hitRate, sharpe: REGIME_STAT_LABEL.sharpe },
+      hint: {
+        annReturn: { does: `Average month-end to month-end level change in ${mv.metric}, in ${u}, over the months the economy spent in this regime (smoothed classification).`, read: `Positive = ${mv.metric} tended to rise in this regime (${mv.words.up.toLowerCase()}).` },
+        hitRate,
+        sharpe: { does: "Not shown for a level change: a return-over-volatility ratio needs returns." },
+      },
+      sharpe: false,
+    };
+  }
+  return {
+    label: { annReturn: "Ann. change in regime %", hitRate: REGIME_STAT_LABEL.hitRate, sharpe: REGIME_STAT_LABEL.sharpe },
+    hint: {
+      annReturn: { does: `Geometric annualised % change in ${mv.metric} using only the months the economy spent in this regime, chained together.`, read: `Positive = ${mv.metric} tended to rise in this regime (${mv.words.up.toLowerCase()}).` },
+      hitRate,
+      sharpe: { does: `(Ann. change in regime − 2%) ÷ annualised monthly volatility of ${mv.metric}'s % change, regime months only.`, read: "Kept for comparison with price runs; it is not a tradable Sharpe ratio for a metric." },
+    },
+    sharpe: true,
+  };
+}
+
 // Column filters for the per-ticker table — keys match the sort keys
-// (`${regime}:annReturn` etc.). annualizedReturn / hitRate are already in % units.
-const PER_TICKER_FILTER_COLUMNS: FilterColumn<PerTickerRow>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  ...COARSE_ORDER.flatMap((reg): FilterColumn<PerTickerRow>[] => [
-    { key: `${reg}:annReturn`, type: "num", label: `${COARSE_META[reg].label} · ${REGIME_STAT_LABEL.annReturn}`, get: (r) => r.byR[reg]?.annualizedReturn },
-    { key: `${reg}:hitRate`, type: "num", label: `${COARSE_META[reg].label} · ${REGIME_STAT_LABEL.hitRate}`, get: (r) => r.byR[reg]?.hitRate },
-    { key: `${reg}:sharpe`, type: "num", label: `${COARSE_META[reg].label} · ${REGIME_STAT_LABEL.sharpe}`, get: (r) => r.byR[reg]?.sharpe },
-  ]),
-];
+// (`${regime}:annReturn` etc.). annualizedReturn / hitRate are already in display units.
+function perTickerFilterColumns(t: RegimeStatText): FilterColumn<PerTickerRow>[] {
+  return [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    ...COARSE_ORDER.flatMap((reg): FilterColumn<PerTickerRow>[] => [
+      { key: `${reg}:annReturn`, type: "num", label: `${COARSE_META[reg].label} · ${t.label.annReturn}`, get: (r) => r.byR[reg]?.annualizedReturn },
+      { key: `${reg}:hitRate`, type: "num", label: `${COARSE_META[reg].label} · ${t.label.hitRate}`, get: (r) => r.byR[reg]?.hitRate },
+      ...(t.sharpe ? [{ key: `${reg}:sharpe`, type: "num" as const, label: `${COARSE_META[reg].label} · ${t.label.sharpe}`, get: (r: PerTickerRow) => r.byR[reg]?.sharpe }] : []),
+    ]),
+  ];
+}
 
 interface PerTickerTableProps {
   rows: PerTickerRow[];
@@ -984,6 +974,9 @@ interface PerTickerTableProps {
   sortColumn: string;
   sortDir: "asc" | "desc";
   onSort: (col: string) => void;
+  /** Headers / hover text / Sharpe visibility for the run (price = the original constants). */
+  text: RegimeStatText;
+  mv: MetricView;
 }
 
 interface SortableHeaderProps {
@@ -1019,7 +1012,11 @@ function SortableHeader({ label, column, sortColumn, sortDir, onSort, className 
   );
 }
 
-function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: PerTickerTableProps) {
+function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort, text, mv }: PerTickerTableProps) {
+  const nCols = text.sharpe ? 3 : 2;
+  /** Price: the original +x.x% cell and green/red; a metric: its unit, green on the favourable side. */
+  const annCell = (v: number) => (mv.isPrice || mv.mode === "pct" ? fmtPct(v) : fmtChange(v, mv.unit, 2));
+  const annColor = (v: number) => (mv.isPrice ? (v >= 0 ? "#34d399" : "#f87171") : changeTone(v, mv.upGreen, "text-emerald-400", "text-red-400", "text-foreground"));
   if (baseRows.length === 0) {
     return (
       <div className="text-xs text-muted-foreground py-6 text-center border border-dashed border-border rounded-md">
@@ -1040,7 +1037,7 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: Per
                 </span>
               </th>
               {COARSE_ORDER.map(r => (
-                <th key={r} colSpan={3} className="text-center px-2 py-1.5 border-l border-border" style={{ color: COARSE_META[r].color }}>{COARSE_META[r].label}</th>
+                <th key={r} colSpan={nCols} className="text-center px-2 py-1.5 border-l border-border" style={{ color: COARSE_META[r].color }}>{COARSE_META[r].label}</th>
               ))}
             </tr>
             <tr className="border-b border-border bg-card text-[10px]">
@@ -1048,22 +1045,22 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: Per
                 <Fragment key={r + "-headers"}>
                   <th className="px-1.5 py-1 border-l border-border">
                     <span className="flex items-center justify-end gap-1">
-                      <SortableHeader label={REGIME_STAT_LABEL.annReturn} hint={REGIME_STAT_HINT.annReturn} column={`${r}:annReturn`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-annreturn`} />
+                      <SortableHeader label={text.label.annReturn} hint={text.hint.annReturn} column={`${r}:annReturn`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-annreturn`} />
                       <ColumnFilterButton cf={cf} columnKey={`${r}:annReturn`} rows={baseRows} />
                     </span>
                   </th>
                   <th className="px-1.5 py-1">
                     <span className="flex items-center justify-end gap-1">
-                      <SortableHeader label={REGIME_STAT_LABEL.hitRate} hint={REGIME_STAT_HINT.hitRate} column={`${r}:hitRate`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-hitrate`} />
+                      <SortableHeader label={text.label.hitRate} hint={text.hint.hitRate} column={`${r}:hitRate`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-hitrate`} />
                       <ColumnFilterButton cf={cf} columnKey={`${r}:hitRate`} rows={baseRows} />
                     </span>
                   </th>
-                  <th className="px-1.5 py-1">
+                  {text.sharpe && <th className="px-1.5 py-1">
                     <span className="flex items-center justify-end gap-1">
-                      <SortableHeader label={REGIME_STAT_LABEL.sharpe} hint={REGIME_STAT_HINT.sharpe} column={`${r}:sharpe`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-sharpe`} />
+                      <SortableHeader label={text.label.sharpe} hint={text.hint.sharpe} column={`${r}:sharpe`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-sharpe`} />
                       <ColumnFilterButton cf={cf} columnKey={`${r}:sharpe`} rows={baseRows} />
                     </span>
-                  </th>
+                  </th>}
                 </Fragment>
               ))}
             </tr>
@@ -1076,9 +1073,11 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: Per
                   const s = byR[r];
                   return (
                     <Fragment key={r}>
-                      <td className="px-1.5 py-1 text-right border-l border-border" style={{ color: s ? (s.annualizedReturn >= 0 ? "#34d399" : "#f87171") : "#475569" }}>{s ? fmtPct(s.annualizedReturn) : "—"}</td>
+                      {mv.isPrice
+                        ? <td className="px-1.5 py-1 text-right border-l border-border" style={{ color: s ? (s.annualizedReturn >= 0 ? "#34d399" : "#f87171") : "#475569" }}>{s ? fmtPct(s.annualizedReturn) : "—"}</td>
+                        : <td className={`px-1.5 py-1 text-right border-l border-border ${s ? annColor(s.annualizedReturn) : "text-muted-foreground"}`}>{s ? annCell(s.annualizedReturn) : "—"}</td>}
                       <td className="px-1.5 py-1 text-right text-muted-foreground">{s ? `${s.hitRate.toFixed(0)}%` : "—"}</td>
-                      <td className="px-1.5 py-1 text-right text-muted-foreground">{s ? fmtNum(s.sharpe) : "—"}</td>
+                      {text.sharpe && <td className="px-1.5 py-1 text-right text-muted-foreground">{s ? fmtNum(s.sharpe) : "—"}</td>}
                     </Fragment>
                   );
                 })}
@@ -1116,6 +1115,13 @@ export default function MacroRegime() {
   const [shading, setShading] = useState<"coarse" | "granular">("granular");
   const [sortColumn, setSortColumn] = useState("GOLDILOCKS:annReturn");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  // Metric run (docs/metric-expansion-plan.md §3.8): "close" = price (default).
+  const [metric, setMetric] = useState("close");
+  const [changeMode, setChangeMode] = useState<ChangeMode | undefined>(undefined);
+  const mv = useMemo(() => metricView(metric, changeMode), [metric, changeMode]);
+  const statText = useMemo(() => regimeStatText(mv), [mv]);
+  /** Names left out of a metric run: no series for the metric, or too sparse for monthly changes. */
+  const [metricSkips, setMetricSkips] = useState<{ missing: string[]; sparse: Array<{ ticker: string; reason: string }> } | null>(null);
 
   function handleSort(col: string) {
     if (sortColumn === col) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -1199,19 +1205,40 @@ export default function MacroRegime() {
     (async () => {
       // One batch request for every name's closes (was a full /api/ticker
       // download per name: ~75 requests, 3–5 s each, for one column).
-      const closes = await loadRegimeTickerSeries(tickers);
+      const closes = await loadRegimeTickerSeries(tickers, mv.metric);
       if (cancelled) return;
+      // Metric run: monthly changes in CLIENT units (metricView().spec, bp scale 100 for a
+      // decimal-percent yield). Price passes no rule — the original code path.
+      const change = mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale };
+      const missing: string[] = [];
+      const sparse: Array<{ ticker: string; reason: string }> = [];
       // Misses load in parallel; rows keep the ticker order either way.
       const perName: TickerRegimeStat[][] = new Array(tickers.length);
       await mapPool(tickers.map((_, i) => i), 8, async (i) => {
         if (cancelled) return;
         try {
           const series = await closes.one(tickers[i]);
-          perName[i] = computeTickerRegimeStats(tickers[i], series, classifications);
+          if (change) {
+            if (series.length < 2) { missing.push(tickers[i]); return; }
+            // Monthly changes need a series that updates at least monthly (quarterly is blocked).
+            const g = densityGate("monthly-view", series);
+            if (g.verdict === "block") { sparse.push({ ticker: tickers[i], reason: g.reason }); return; }
+          }
+          perName[i] = computeTickerRegimeStats(tickers[i], series, classifications, 6, change);
         } catch { /* skip the name */ }
       });
       if (cancelled) return;
       const results: TickerRegimeStat[] = perName.flatMap((r) => r ?? []);
+      // Names outside the workbook have price only: a metric run leaves them out (never priced).
+      if (change) {
+        missing.push(...yahooTickers);
+        setGroupLoad(null);
+        setMetricSkips(missing.length || sparse.length ? { missing, sparse } : null);
+        setTickerStats(results);
+        setLoadingTickers(false);
+        return;
+      }
+      setMetricSkips(null);
       if (yahooTickers.length) {
         let loaded = 0;
         setGroupLoad({ loaded: 0, missing: [], loading: true });
@@ -1236,7 +1263,7 @@ export default function MacroRegime() {
       setLoadingTickers(false);
     })();
     return () => { cancelled = true; };
-  }, [tickers, yahooTickers, classifications]);
+  }, [tickers, yahooTickers, classifications, mv]);
 
   const aggregated = useMemo(() => aggregateByRegime(tickerStats), [tickerStats]);
 
@@ -1266,7 +1293,8 @@ export default function MacroRegime() {
     }
     return [...byTicker.entries()].map(([ticker, byR]) => ({ ticker, byR }));
   }, [tickerStats]);
-  const perTickerCf = useColumnFilters(PER_TICKER_FILTER_COLUMNS, { persistKey: "macro-regime" });
+  const perTickerFilterCols = useMemo(() => perTickerFilterColumns(statText), [statText]);
+  const perTickerCf = useColumnFilters(perTickerFilterCols, { persistKey: "macro-regime" });
   const tickerFilteredRows = useMemo(() => perTickerCf.apply(tickerBaseRows), [perTickerCf.apply, tickerBaseRows]);
 
   // ── Workspace save/restore ──
@@ -1280,7 +1308,9 @@ export default function MacroRegime() {
     basketId: basketScope.basketId,
     groupScope: group.serialize(),
     colFilters: perTickerCf.filters,
-  }), [confirmMonths, shading, sortColumn, sortDir, timelineIndicators, showIndicators, basketScope.basketId, perTickerCf.filters, group.serialize]);
+    // Metric run: saved only when not price (absent = price).
+    ...(metric !== "close" ? { metric, ...(changeMode ? { changeMode } : {}) } : {}),
+  }), [confirmMonths, shading, sortColumn, sortDir, timelineIndicators, showIndicators, basketScope.basketId, perTickerCf.filters, group.serialize, metric, changeMode]);
 
   const restoreMacroRegime = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -1293,6 +1323,8 @@ export default function MacroRegime() {
     if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
     hydrateGroup(state.groupScope);
     if (state.colFilters !== undefined) perTickerCf.setAll(state.colFilters);
+    setMetric(normalizeMetricParam(state.metric));
+    setChangeMode(parseChangeParam(state.changeMode));
   }, [basketScope.setBasketId, perTickerCf.setAll, hydrateGroup]);
 
   useWorkspaceTab("macro-regime", serializeMacroRegime, restoreMacroRegime);
@@ -1340,6 +1372,20 @@ export default function MacroRegime() {
               {n}m
             </button>
           ))}
+        </div>
+        <div className="flex items-center gap-1.5 text-xs" data-testid="mreg-metric-wrap">
+          <Hinted id="mreg-metric" span><span className="text-muted-foreground">Stats on:</span></Hinted>
+          <MetricChangeControl
+            metric={metric}
+            changeMode={changeMode}
+            onChange={(v) => {
+              const next = normalizeMetricParam(v.metric);
+              // Level mode has no Sharpe column: a Sharpe sort falls back to the first column.
+              if (next !== "close" && metricView(next, v.changeMode).mode === "level" && sortColumn.endsWith(":sharpe")) setSortColumn("GOLDILOCKS:annReturn");
+              setMetric(next); setChangeMode(v.changeMode);
+            }}
+            testIdPrefix="mreg"
+          />
         </div>
         <Button
           variant={showIndicators ? "default" : "ghost"}
@@ -1501,7 +1547,19 @@ export default function MacroRegime() {
             <div className="px-3 pb-3">
               <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1.5">
                 Average performance — {isFiltered ? `${tickers.length + yahooTickers.length} tickers from Universe` : `${tickers.length + yahooTickers.length} of ${totalCount} tickers (no filter active)`}
+                {!mv.isPrice && <span className="normal-case tracking-normal" data-testid="mreg-metric-label"> · on {mv.label}</span>}
               </div>
+              {!mv.isPrice && !statText.sharpe && (
+                <Hinted id="mreg-sharpe-note" span><div className="text-[10px] text-muted-foreground mb-1" data-testid="mreg-sharpe-note">
+                  Level change: Sharpe is hidden (a return-over-volatility ratio needs returns). "% up months" counts the months {mv.metric} rose.
+                </div></Hinted>
+              )}
+              {metricSkips && (
+                <Hinted id="mreg-metric-skips" span><div className="text-[10px] text-amber-400 mb-1" data-testid="mreg-metric-skips">
+                  {metricSkips.missing.length > 0 && <span>{metricSkips.missing.length} name{metricSkips.missing.length === 1 ? "" : "s"} have no {mv.metric} and are left out. </span>}
+                  {metricSkips.sparse.length > 0 && <span title={metricSkips.sparse.map((x) => x.ticker).join(", ")}>{metricSkips.sparse.length} left out: {metricSkips.sparse[0].reason}</span>}
+                </div></Hinted>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
                 {COARSE_ORDER.map(r => {
                   const agg = aggregated[r];
@@ -1509,9 +1567,9 @@ export default function MacroRegime() {
                     <div key={r} className="rounded-md p-3 border bg-card" style={{ borderColor: COARSE_META[r].color + "55" }} data-testid={`agg-${r.toLowerCase()}`}>
                       <div className="text-xs font-semibold" style={{ color: COARSE_META[r].color }}>{COARSE_META[r].label}</div>
                       <div className="grid grid-cols-3 gap-1.5 mt-2 text-xs font-mono">
-                        <StatCell label="Ann. return" value={fmtPct(agg?.avgAnnReturn ?? NaN)} />
+                        <StatCell label={mv.isPrice ? "Ann. return" : mv.mode === "level" ? `Avg monthly chg (${mv.unit || "units"})` : "Ann. change"} value={mv.isPrice || mv.mode === "pct" ? fmtPct(agg?.avgAnnReturn ?? NaN) : fmtChange(agg?.avgAnnReturn ?? NaN, mv.unit, 2)} />
                         <StatCell label={REGIME_STAT_LABEL.hitRate} value={fmtPct(agg?.avgHitRate ?? NaN)} />
-                        <StatCell label="Sharpe" value={fmtNum(agg?.avgSharpe ?? NaN)} />
+                        {statText.sharpe && <StatCell label="Sharpe" value={fmtNum(agg?.avgSharpe ?? NaN)} />}
                       </div>
                       <div className="text-[10px] text-muted-foreground mt-1.5">n={agg?.nTickers ?? 0} tickers</div>
                     </div>
@@ -1540,7 +1598,7 @@ export default function MacroRegime() {
               </div>
               {groupLoad && <GroupRunNote loaded={groupLoad.loaded} total={yahooTickers.length} missing={groupLoad.missing} loading={groupLoad.loading} stopped={groupLoad.stopped} onCancel={() => { groupStop.current = true; }} testId="regime-group-report" />}
               <ColumnFilterBar cf={perTickerCf} shown={tickerFilteredRows.length} total={tickerBaseRows.length} className="mb-1.5" />
-              <PerTickerTable rows={sortedRows} baseRows={tickerBaseRows} cf={perTickerCf} sortColumn={sortColumn} sortDir={sortDir} onSort={handleSort} />
+              <PerTickerTable rows={sortedRows} baseRows={tickerBaseRows} cf={perTickerCf} sortColumn={sortColumn} sortDir={sortDir} onSort={handleSort} text={statText} mv={mv} />
             </div>
           </>
         )}

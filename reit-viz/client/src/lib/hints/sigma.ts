@@ -13,7 +13,7 @@ export const HINT_PAGE: HintPageSpec = {
   prefix: [
     "sigma-analog", "sigma-study",
     "sigma-mode", "sigma-freq", "sigma-window", "sigma-lookback", "sigma-horizon", "sigma-status", "sigma-stat",
-    "sigma-index", "sigma-dist", "sigma-live", "sigma-period", "sigma-earnings",
+    "sigma-index", "sigma-dist", "sigma-live", "sigma-period", "sigma-earnings", "sigma-metric",
     "btn-lookback", "btn-sigma-lookback", "btn-horizon",
     "input-ticker-search", "btn-clear-ticker-search", "input-custom-ticker", "btn-add-custom-ticker", "btn-remove-custom",
     "refresh-quotes", "reload-earnings", "export-csv",
@@ -344,6 +344,17 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   "sigma-earnings-head-spy": { does: "SPY's own σ-move on the same reaction date (daily bars, same σ lookback and horizon) — market context for the print.", note: "Needs the Broad benchmark group on; otherwise dashes." },
   "sigma-earnings-head-vnq": { does: "VNQ's σ-move on the same reaction date — REIT-sector context.", note: "Needs the REITs benchmark group on; otherwise dashes." },
   "sigma-earnings-head-delta-spy": { does: "Stock σ-move − SPY σ-move on the reaction date: the idiosyncratic part. Positive = the stock moved more than the market in σ terms (or against it)." },
+  // ── Metric run (docs/metric-expansion-plan.md §3.6) ─────────────────────────
+  "sigma-metric": {
+    does: "Run the Sigma tab on any metric instead of price: a multiple (P/FFO, EV/EBITDA), a yield or cap rate, an estimate, short interest. σ is the σ of that metric's change; Live, Period, Earnings and Past moves all follow it.",
+    read: "Price is the default. Multiples use the log change (like price); yields and other percent metrics use the level change in bp, so vol is annualised bp vol (the toggle next to the picker overrides it). On a metric, Live is the latest stored value vs the bar before (no live quotes) and Earnings shows how far the metric moved on each print. A rise reads Cheapening / Richening on valuation metrics (green on the cheapening side) and Rising / Falling otherwise.",
+    note: "σ needs real moves: a series that updates quarterly or less often, or has fewer than 60 non-zero changes in the σ lookback, shows \"—\" with the reason (try a longer lookback). Names outside the workbook (added tickers, pairs, group names) have price only and show \"no <metric>\". SPY / VNQ and the index rows stay on price, and the Study flask is price only.",
+  },
+  "sigma-metric-summary": { does: "What the table measures on this metric run: the metric, how its change is measured and what an up / down move is called." },
+  "sigma-metric-gate": {
+    does: "Names whose σ cannot be measured on this metric: no series for it (price-only names), or a series too step-held for σ in the lookback (quarterly updates, or fewer than 60 non-zero changes).",
+    read: "Their σ cells read \"—\" with a short reason; hover the cell for the full one.",
+  },
 };
 
 export const SIGMA_TAB_EXPLAINERS: ExplainerCatalog = {
