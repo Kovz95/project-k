@@ -144,7 +144,7 @@ export default function Alerts() {
   const openHit = async (h: AlertInboxHit) => {
     const a = byId.get(h.alertId);
     if (!h.readAt) await markRead({ ids: [h.id] }).catch(() => {});
-    stashAlertApply(a?.presetKey, a?.config, h.subject);
+    stashAlertApply(a?.presetKey, a?.config, h.subject, a?.spec);
     setLocation(h.route);
   };
   const runNow = async (ids?: number[]) => {
@@ -214,7 +214,7 @@ export default function Alerts() {
                 onBlur={(e) => { const n = parseInt(e.target.value, 10); if (Number.isFinite(n) && n !== a.cooldownDays) void updateAlert(a.id, { cooldownDays: n }); }} />d
             </label>
             <button className={historyFor === a.id ? "text-foreground" : "text-muted-foreground hover:text-foreground"} onClick={() => setHistoryFor((h) => (h === a.id ? null : a.id))} title="Run history" data-testid={`alert-history-${a.id}`}><History className="w-3 h-3" /></button>
-            <button className="text-muted-foreground hover:text-foreground" onClick={() => { stashAlertApply(a.presetKey, a.config); setLocation(a.route); }} title="Open the screen with these settings" data-testid={`alert-open-${a.id}`}>open</button>
+            <button className="text-muted-foreground hover:text-foreground" onClick={() => { stashAlertApply(a.presetKey, a.config, undefined, a.spec); setLocation(a.route); }} title="Open the screen with these settings" data-testid={`alert-open-${a.id}`}>open</button>
             <button className="text-muted-foreground hover:text-foreground disabled:opacity-40" disabled={!!run?.running} onClick={() => void runNow([a.id])} title="Run this alert now" data-testid={`alert-run-${a.id}`}><Play className="w-3 h-3" /></button>
             <button className="text-muted-foreground hover:text-destructive" onClick={() => { if (window.confirm(`Delete alert "${a.name}" and its history?`)) void deleteAlert(a.id); }} title="Delete" data-testid={`alert-delete-${a.id}`}><Trash2 className="w-3 h-3" /></button>
           </div>

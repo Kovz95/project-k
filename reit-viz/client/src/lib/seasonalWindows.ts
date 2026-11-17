@@ -5,7 +5,7 @@
 
 import type { SeasonalCourse } from "@shared/seasonalScan";
 import { applyColumnFilterState, type ColumnFilterState, type FilterColumn } from "@/lib/columnFilters";
-import { swFilterLabel } from "@/lib/seasonalWindowColumns";
+import { swFilterLabel, type SwCtx } from "@/lib/seasonalWindowColumns";
 
 export interface SeasonalWindow {
   startMMDD: string;
@@ -87,18 +87,24 @@ const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep
 
 /** Window-level filter columns, one set per side (keys are side-free). Labels come from
  *  the seasonal-window column catalog (lib/seasonalWindowColumns) so they match the headers. */
-export const SEASONAL_WINDOW_COLUMNS: FilterColumn<SeasonalWindow>[] = [
-  { key: "window", type: "text", label: swFilterLabel("window"), get: (w) => `${w.startLabel} → ${w.endLabel}` },
-  { key: "month", type: "cat", label: "Start month", get: (w) => MONTH_ABBR[parseInt(w.startMMDD.slice(0, 2)) - 1] },
-  { key: "days", type: "num", label: swFilterLabel("days"), get: (w) => w.calendarDays },
-  { key: "avg", type: "num", label: swFilterLabel("avg"), get: (w) => w.avgReturn },
-  { key: "med", type: "num", label: swFilterLabel("med"), get: (w) => w.medianReturn },
-  { key: "win", type: "num", label: swFilterLabel("win"), get: (w) => w.winRate },
-  { key: "n", type: "num", label: swFilterLabel("n"), get: (w) => w.years },
-  { key: "t", type: "num", label: swFilterLabel("t"), get: (w) => w.tStat },
-  { key: "course", type: "num", label: swFilterLabel("course"), get: (w) => courseSharePct(w) },
-  { key: "rest", type: "num", label: swFilterLabel("rest"), get: (w) => w.course?.restMean ?? null },
-];
+/** Window filter columns with labels in a run's unit (ctx = swCtxOf(metricView); omit / {} =
+ *  price, exactly SEASONAL_WINDOW_COLUMNS). Keys and getters never change with ctx, so saved
+ *  filter state applies the same on price and metric runs. */
+export function seasonalWindowColumns(ctx: SwCtx = {}): FilterColumn<SeasonalWindow>[] {
+  return [
+    { key: "window", type: "text", label: swFilterLabel("window", ctx), get: (w) => `${w.startLabel} → ${w.endLabel}` },
+    { key: "month", type: "cat", label: "Start month", get: (w) => MONTH_ABBR[parseInt(w.startMMDD.slice(0, 2)) - 1] },
+    { key: "days", type: "num", label: swFilterLabel("days", ctx), get: (w) => w.calendarDays },
+    { key: "avg", type: "num", label: swFilterLabel("avg", ctx), get: (w) => w.avgReturn },
+    { key: "med", type: "num", label: swFilterLabel("med", ctx), get: (w) => w.medianReturn },
+    { key: "win", type: "num", label: swFilterLabel("win", ctx), get: (w) => w.winRate },
+    { key: "n", type: "num", label: swFilterLabel("n", ctx), get: (w) => w.years },
+    { key: "t", type: "num", label: swFilterLabel("t", ctx), get: (w) => w.tStat },
+    { key: "course", type: "num", label: swFilterLabel("course", ctx), get: (w) => courseSharePct(w) },
+    { key: "rest", type: "num", label: swFilterLabel("rest", ctx), get: (w) => w.course?.restMean ?? null },
+  ];
+}
+export const SEASONAL_WINDOW_COLUMNS: FilterColumn<SeasonalWindow>[] = seasonalWindowColumns();
 
 /** Live windows: % of comparable past years (against or on track by the same day, like this
  *  year) that finished the pattern's way; null when not live / no comparable years. */

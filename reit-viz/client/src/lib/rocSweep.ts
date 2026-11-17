@@ -218,8 +218,12 @@ export async function runRocSweep(pl: RocSweepPayload): Promise<RocSweepResult |
 
         for (const sigIdx of detected[cat]) {
           if (minHold > 0 && lastSignalIdx >= 0 && sigIdx < lastSignalIdx + minHold) continue;
+          // Weekly AND monthly bars map back to the daily index of the bar's last day, so the
+          // forward returns (on the daily rawCloses / priceCloses axis) start at the signal bar's
+          // own close. Monthly used the monthly bar index as a daily index until 2026-11 (it read
+          // a date years earlier); the Grid path below always mapped both.
           const dailyIdx =
-            effectiveFreq === "weekly"
+            effectiveFreq === "weekly" || effectiveFreq === "monthly"
               ? mapWeeklyIndexToDaily(downsampled, sigIdx)
               : sigIdx;
           if (dailyIdx < 0) continue;

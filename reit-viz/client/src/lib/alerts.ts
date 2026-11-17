@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import type { AlertDefinition, AlertInboxHit } from "@shared/alerts";
+import { alertSpecMetricHint } from "@/lib/alertApplyMetric";
 
 export type { AlertDefinition, AlertInboxHit };
 export interface AlertRunState { running: boolean; startedAt: string | null; done: number; total: number; lastSummary: string | null; lastFinishedAt: string | null; nextScheduledAt?: string | null }
@@ -73,12 +74,15 @@ export function useUnreadAlerts(): { unread: number; latest: string | null } {
 
 // ── open a screen with an alert's settings ──
 const APPLY_KEY = "reit-viz:alert-apply";
-interface PendingApply { presetKey: string; config: unknown; highlight?: string; at: number }
+interface PendingApply { presetKey: string; config: unknown; highlight?: string; at: number; specMetric?: { metric: string; change?: string } }
 
-/** Stash the alert's config for the screen's PagePresets to apply on mount. */
-export function stashAlertApply(presetKey: string | null | undefined, config: unknown, highlight?: string): void {
+/** Stash the alert's config for the screen's PagePresets to apply on mount. `spec` (optional,
+ *  the alert's nightly spec) contributes only its metric / change (lib/alertApplyMetric), so a
+ *  metric alert whose config predates config.metric still reopens on its metric. */
+export function stashAlertApply(presetKey: string | null | undefined, config: unknown, highlight?: string, spec?: unknown): void {
   if (!presetKey) return;
-  try { sessionStorage.setItem(APPLY_KEY, JSON.stringify({ presetKey, config, highlight, at: Date.now() } satisfies PendingApply)); } catch {}
+  const specMetric = alertSpecMetricHint(spec);
+  try { sessionStorage.setItem(APPLY_KEY, JSON.stringify({ presetKey, config, highlight, at: Date.now(), ...(specMetric ? { specMetric } : {}) } satisfies PendingApply)); } catch {}
 }
 
 /** presetKey of an optimizer page (PresetBar kind) — PresetBar applies it on open. */
@@ -111,10 +115,17 @@ export function peekAlertApply(presetKey: string): boolean {
  *  stashed under `presetKey`, call `apply(config)` once after mount (after the
  *  page's own restore). The alert must store the same presetKey. */
 export function useAlertApply(presetKey: string, apply: (config: any) => void): void {
+  // Exactly one argument: some pages pass handlers with their own optional 2nd parameter.
+  useAlertApplyWithSpec(presetKey, (config) => apply(config));
+}
+
+/** useAlertApply that also hands over the alert spec's metric hint, for pages that run on a
+ *  metric: alertMetricOf(config, specMetric) (lib/alertApplyMetric) picks the run's metric. */
+export function useAlertApplyWithSpec(presetKey: string, apply: (config: any, specMetric: { metric: string; change?: string } | undefined) => void): void {
   useEffect(() => {
     const pending = takeAlertApply(presetKey);
     if (!pending) return;
-    const t = setTimeout(() => { try { apply(pending.config); } catch { /* page rejected it */ } }, 400);
+    const t = setTimeout(() => { try { apply(pending.config, pending.specMetric); } catch { /* page rejected it */ } }, 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetKey]);

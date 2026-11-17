@@ -288,7 +288,7 @@ Commits: pilot 32985f4 · P0 24fa7a7 · P1 bef99fa · P2 825c9c8 · P3 f23ac70 �
 
 **Scale or statistics**
 19. Optimizer blended Score is about ½ × composite, so the 0.4 × hit-rate term adds at most 0.4 points. HARSI, SlowStoch and TVA show two score scales on one page.
-20. **Attribution part FIXED 1b12b01** (month-clustered t). STILL OPEN: Attribution backtest t-stat is unclustered (optimistic) — fixed; the Ratings/SI verdict modals' t-stats use overlapping windows.
+20. **FIXED.** Attribution part 1b12b01 (month-clustered t). Ratings/SI verdict modals: t is now Newey–West (lib/attributionBacktest `nwOverlapT` via `summarizeForwardStats(…, nwLag)`; lag = `overlapLag(h, step)` = ceil(h/step)−1 samples, i.e. the h−1-bar overlap), state rows and baseline, null below 5 non-overlapping windows; header "t‑stat {h} (adj. for overlap)". Verdicts unaffected (they use median + % up, not t). Test: scripts/test-backtest-nw-t.ts.
 21. **FIXED 1b12b01.** Fib: every consecutive bar near a level counts as a separate touch. Avg bounce leaves out negative moves. Recency is measured from today even when As of is set.
 22. **FIXED 1b12b01.** Pattern Screener: the "R²" on pattern rows is just the confidence again. Channel touches are hard-coded to 0.
 23. **FIXED 1b12b01.** Z-Score PF column shows the buy side if there are buys, otherwise the sell side.
@@ -1604,7 +1604,7 @@ Ratings: 16 headers, 9 cryptic. Short Interest: 11 headers, 7 cryptic.
 | Current | file:line | Proposed header | Hover definition |
 |---|---|---|---|
 | Samples | RatingsBacktestModal.tsx:209; SIBacktestModal.tsx:180 | **Dates in state** | Sample dates (stepped; windows overlap). |
-| fwd {h}d — med · hit · t | RatingsBacktestModal.tsx:211; SIBacktestModal.tsx:182 | **Fwd {h}{d\|mo}: median · % up · t** (better: 3 columns) | Median forward log-% return (vs unconditional median in brackets), share positive, t (optimistic because of overlap). |
+| fwd {h}d — med · hit · t | RatingsBacktestModal.tsx:211; SIBacktestModal.tsx:182 | **Fwd {h}{d\|mo}: median · % up · t** (better: 3 columns) | Median forward log-% return (vs unconditional median in brackets), share positive, t adjusted for overlap (Newey–West; §4b #20). |
 | # | ResponseLegsPanel.tsx:288 | **Leg** | ★ = current leg; A1, A2… = past comparable legs. |
 | Ind move | ResponseLegsPanel.tsx:291 | **Indicator move** | How far the indicator travelled in the leg. |
 | Bars to match | ResponseLegsPanel.tsx:292 | **Bars to reach ★ size** | |

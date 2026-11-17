@@ -73,7 +73,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { swHeader, swHint, swFilterLabel, type SwConcept } from "@/lib/seasonalWindowColumns";
 import { periodCol, quarterCol, monthCol, eventCol, EVENTS_COL, PATH_COL_HEADER, pathColHint } from "@/lib/perfGridColumns";
 import type { Hint } from "@/lib/hints/types";
-import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
+import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, seasonalWindowColumns, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalWindow, type SeasonalPatternRow, type SeasonalView } from "@/lib/seasonalWindows";
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
@@ -82,13 +82,14 @@ import { calendarBands, openPeriodInCharts, rangeForYears } from "@/lib/periodCh
 import { usePersistedState } from "@/lib/persistedState";
 import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, compositeChartSymbol, type SeasonalSettings } from "./SeasonalSections";
 import { SeasonalRankSection, SEASONAL_RANK_DEFAULTS, type SeasonalRankCfg } from "./SeasonalRankSection";
-import { RegimesSection, REGIME_CFG_DEFAULTS, hydrateRegimeCfg, type RegimeCfg, type RegimeComposite } from "./RegimesSection";
+import { RegimesSection, REGIME_CFG_DEFAULTS, REGIME_ALERT_KEY, hydrateRegimeCfg, type RegimeCfg, type RegimeComposite } from "./RegimesSection";
 import { usePerfSparks, pathDetailFor, useSeasonalSparksLive, type Spark, type PerfPathView } from "@/lib/perfPathsData";
 import { Sparkline } from "@/components/perf/Sparkline";
 import { PathPanel } from "./PathPanel";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { useAlertApply, peekAlertApply } from "@/lib/alerts";
+import { useAlertApplyWithSpec, peekAlertApply } from "@/lib/alerts";
+import { alertMetricOf } from "@/lib/alertApplyMetric";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { GroupBlankNote, GroupRunNote, GroupScopeSlot } from "@/components/GroupScopeSlot";
 import { loadPerfGroupRows, type PerfGroupView } from "@/lib/perfGroupRows";
@@ -365,8 +366,13 @@ const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret
 
 /** `data` = the visible rows (filters / rank / Show N applied); `scan` + `view`
  *  go into an alert's spec so the nightly run sees the same windows. */
-function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, showPaths = false, mv = PRICE_VIEW }: {
+function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, showPaths = false, mv = PRICE_VIEW, alertRestore, onAlertRestored }: {
   data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView;
+  /** A Seasonality alert's panel config, held by the page until this panel applies it (the
+   *  page consumes the alert because the metric lives there, and a metric switch reloads —
+   *  unmounting this panel — before it can apply). */
+  alertRestore?: unknown;
+  onAlertRestored?: () => void;
   /** The page's metric + change mode (docs/metric-expansion-plan.md M1): units, words, colours. */
   mv?: MetricView;
   /** Path sparkline column (each window's average path). */
@@ -432,7 +438,14 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
     if (s.colFilters !== undefined) cfUp.setAll(s.colFilters);
   }, [cfUp.setAll]);
   useWorkspaceTab("event-lab:perf:upcoming", serializeUpcoming, restoreUpcoming);
-  useAlertApply(SEASONAL_ALERT_KEY, restoreUpcoming);
+  // Opened from a Seasonality alert: the page took the alert (useAlertApply there) and set the
+  // metric; apply the panel's own settings once this panel is mounted on the reloaded data.
+  useEffect(() => {
+    if (alertRestore == null) return;
+    restoreUpcoming(alertRestore);
+    onAlertRestored?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertRestore]);
 
   // Pre-column-filter pool (lookahead + direction + search applied).
   const baseWindows = useMemo(() => {
@@ -543,7 +556,8 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
               };
             }}
             presetKey={SEASONAL_ALERT_KEY}
-            getConfig={() => serializeUpcoming()}
+            // The run's metric too (absent = price), so the alert reopens the page on it.
+            getConfig={() => ({ ...serializeUpcoming(), ...(mv.isPrice ? {} : { metric: mv.metric, changeMode: mv.mode }) })}
             testIdPrefix="seasonal-alert"
           />
         }
@@ -898,7 +912,8 @@ export default function PerfFamily() {
 
   // Opened from a Seasonality alert: land on the view whose panel applies it.
   const openedFromAlertRef = useRef(peekAlertApply(SEASONAL_ALERT_KEY));
-  const [viewMode, setViewMode] = useState(() => (openedFromAlertRef.current ? "seasonal-patterns" : "periods"));
+  const openedFromRegimeAlertRef = useRef(peekAlertApply(REGIME_ALERT_KEY));
+  const [viewMode, setViewMode] = useState(() => (openedFromAlertRef.current ? "seasonal-patterns" : openedFromRegimeAlertRef.current ? "regimes" : "periods"));
   const [filters, setFilters] = useState(getDefaultFilters);
   const [manualTickers, setManualTickers] = useState(new Set<string>());
   const [searchText, setSearchText] = useState("");
@@ -964,6 +979,30 @@ export default function PerfFamily() {
   const [metric, setMetric] = useState("close");
   const [changeMode, setChangeMode] = useState<ChangeMode | undefined>(undefined);
   const metricMv = useMemo(() => metricView(metric, changeMode), [metric, changeMode]);
+  // Opened from a Seasonality alert: run on the alert's metric (config.metric, else the spec's;
+  // absent = price) and hand the Upcoming panel its settings (it applies them once mounted).
+  const [upcomingAlertCfg, setUpcomingAlertCfg] = useState<unknown>(null);
+  const metricUnitRef = useRef(metricMv.unit);
+  metricUnitRef.current = metricMv.unit;
+  const applyAlertMetric = (cfg: unknown, specMetric?: unknown) => {
+    const am = alertMetricOf(cfg, specMetric);
+    const nu = metricView(am.metric, am.changeMode).unit;
+    if (nu !== metricUnitRef.current) setTouchPct(TOUCH_DEFAULT[nu]); // same rule as the Run-on control
+    setMetric(am.metric);
+    setChangeMode(am.changeMode);
+  };
+  useAlertApplyWithSpec(SEASONAL_ALERT_KEY, (cfg, specMetric) => {
+    applyAlertMetric(cfg, specMetric);
+    setUpcomingAlertCfg(cfg ?? {});
+  });
+  // Regime-flip alerts (made after 2026-11-17 carry a presetKey + config): Regimes view, its
+  // settings and the outcome metric (absent = price).
+  useAlertApplyWithSpec(REGIME_ALERT_KEY, (cfg, specMetric) => {
+    applyAlertMetric(cfg, specMetric);
+    if (cfg?.regimes && typeof cfg.regimes === "object") setRegimeCfg(hydrateRegimeCfg(cfg.regimes));
+    setViewMode("regimes");
+  });
+  const clearUpcomingAlertCfg = useCallback(() => setUpcomingAlertCfg(null), []);
   const seasonalViewOn = viewMode === "seasonal-patterns" || viewMode === "seasonal-rank";
   /** What every view's data runs on (price = PRICE_VIEW, exactly the old requests). */
   const mv = metricMv;
@@ -1014,8 +1053,10 @@ export default function PerfFamily() {
     { key: "yearsOfData", type: "num", label: swFilterLabel("yrs"), get: (r) => r.yearsOfData },
   ], []);
   const cfSeasonal = useColumnFilters(seasonalFilterCols, { persistKey: "perf-seasonal" });
-  const cfBull = useColumnFilters(SEASONAL_WINDOW_COLUMNS, { persistKey: "perf-seasonal-bull" });
-  const cfBear = useColumnFilters(SEASONAL_WINDOW_COLUMNS, { persistKey: "perf-seasonal-bear" });
+  // Labels follow the run's unit like the headers ("Avg window (bp)"); price = SEASONAL_WINDOW_COLUMNS.
+  const seasonalWinCols = useMemo(() => (pcx ? seasonalWindowColumns(pcx) : SEASONAL_WINDOW_COLUMNS), [pcx]);
+  const cfBull = useColumnFilters(seasonalWinCols, { persistKey: "perf-seasonal-bull" });
+  const cfBear = useColumnFilters(seasonalWinCols, { persistKey: "perf-seasonal-bear" });
   const cfBullSetAll = cfBull.setAll;
   const cfBearSetAll = cfBear.setAll;
   const cfMainSetAll = cfMain.setAll;
@@ -2390,7 +2431,7 @@ export default function PerfFamily() {
                 onToggle={() => setSettingsCollapsed((c) => !c)}
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} mv={mv} />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} mv={mv} alertRestore={upcomingAlertCfg ?? undefined} onAlertRestored={clearUpcomingAlertCfg} />
               <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} />
               <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} />
               {displayRows.length === 0 && !isLoading && (

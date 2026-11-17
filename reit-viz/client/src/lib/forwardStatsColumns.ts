@@ -94,9 +94,11 @@ const DEFS: ColumnDef<FsCtx>[] = [
   { key: "median_vsAll", unit: "%", header: (c) => `Median${hz(c)} % (vs all)`,
     help: (c) => ({ does: `Median forward log-% return over ${c.h ?? "the horizon"} from dates in this state.`,
       read: "In brackets: the same median minus the median over ALL sample dates (the unconditional baseline), in pp." }) },
-  { key: "tStat", header: (c) => `${G.tStat}${hz(c)}`,
-    help: (c) => ({ ...GH.tStat(), does: `t‑statistic of the mean forward return${c.h ? ` over ${c.h}` : ""}.`,
-      read: "|t| ≥ 2 is the usual bar for 'probably not luck'. Overlapping forward windows make it optimistic here." }) },
+  // Ratings / SI verdict backtests: Newey–West t (lib/siBacktest overlapLag).
+  { key: "tStat", header: (c) => `${G.tStat}${hz(c)} (adj. for overlap)`,
+    help: (c) => ({ ...GH.tStat(), does: `t‑statistic of the mean forward return${c.h ? ` over ${c.h}` : ""} (is the average really different from zero?), adjusted for overlap.`,
+      read: "|t| ≥ 2 is the usual bar for 'probably not luck'.",
+      note: "Dates a few bars apart share most of the same forward window, so they are not independent observations. A plain t would count them as if they were and look far more significant than it should. This t (Newey–West) widens the error band for that sharing, roughly as if only non-overlapping windows were counted. It can still run a little high, so treat values just over 2 with caution. — = fewer than 5 non-overlapping windows' worth of dates: too few to judge." }) },
   // Sigma past-moves panel.
   { key: "keptGoing", unit: "%", header: (c) => G.pctKeptGoing(c.h), help: (c) => ({ ...GH.pctKeptGoing(c.h), note: "/n = past moves with this horizon available." }) },
   { key: "anyDaySameWay", unit: "%", header: "Any-day % same way",

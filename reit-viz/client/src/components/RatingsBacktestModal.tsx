@@ -292,7 +292,8 @@ export default function RatingsBacktestModal({ ticker, name, onClose }: { ticker
               Walk-forward: each sample's state uses only trailing data — Buy% percentile vs the prior {params.pctileWindow} obs
               (as-of, no lookahead) and the trailing {hl(params.trendLookback)} change — with fixed rules, sampled every{" "}
               {hl(params.stepDays)}; samples without a full forward window are dropped. Returns are log-% of close. Buy% is
-              step-held between rating changes, and adjacent samples' forward windows overlap — treat t-stats as optimistic.
+              step-held between rating changes. Adjacent samples' forward windows overlap, so the t-stats are adjusted for
+              that overlap (Newey–West) rather than treating every sample as independent.
             </p>
           </>
         )}

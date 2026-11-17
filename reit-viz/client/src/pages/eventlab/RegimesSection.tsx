@@ -65,6 +65,9 @@ export interface RegimeCfg {
   /** Cross mode: the statistic each cell column shows. */
   crossStat: string;
 }
+/** presetKey of the macro-regime-flip alert: Performance reopens on Regimes with the alert's
+ *  settings and outcome metric (PerfFamily useAlertApply). */
+export const REGIME_ALERT_KEY = "page:macro-regime-flip";
 export const REGIME_CFG_DEFAULTS: RegimeCfg = { spec: DEFAULT_REGIME_SPEC, spec2: null, preset: REGIME_PRESETS[0].key, basis: "rel", hideFlat: false, showSens: false, measure: "during", horizon: 21, crossStat: "Ann" };
 export function hydrateRegimeCfg(x: any): RegimeCfg {
   if (!x || typeof x !== "object") return REGIME_CFG_DEFAULTS;
@@ -472,6 +475,9 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           <AlertMeButton screenId="macro-regime-flip" route="/performance" defaultName={`Regime flip · ${specLabel(spec)}${spec2 ? ` × ${specLabel(spec2)}` : ""}${onMetric ? ` (${mv.metric})` : ""}`}
             // Optional outcome metric (absent = price): the "best before" list ranks on it.
             getSpec={() => ({ spec: { spec, spec2, basis: cfg.basis, ...(onMetric ? { metric: mv.metric, change: mv.mode } : {}) }, summary: `Every night: label ${specLabel(spec)}${spec2 ? ` crossed with ${specLabel(spec2)}` : ""}; alert when it enters a new state, with the names that ranked best in that state before${onMetric ? ` on ${mv.label}` : ""}.` })}
+            // Reopen: Regimes view with these settings and the outcome metric (absent = price).
+            presetKey={REGIME_ALERT_KEY}
+            getConfig={() => ({ regimes: cfg, ...(onMetric ? { metric: mv.metric, changeMode: mv.mode } : {}) })}
             testIdPrefix="rg-alert" />
         </span>
         {REGIME_PRESETS.map((p) => (

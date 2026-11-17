@@ -10,6 +10,7 @@
 // All returns are log-% (×100), matching the rest of the attribution suite.
 
 import { buildRollingPath, type AlignedData, type RollingPoint } from "./attribution";
+import { neweyWestT } from "./pairRank";
 
 export type AttrState =
   | "rev-rally" | "rerate-rally" | "compression"
@@ -122,9 +123,22 @@ export function monthClusteredT(vals: number[], months: string[], offset = 0): n
   return cm.length >= 5 ? plainT(cm) : null;
 }
 
+/** Newey–West t vs 0 for a date-ordered sample of overlapping forward returns
+ *  (`lag` = the overlap in samples). Null with fewer than 5 non-overlapping
+ *  windows' worth of samples (n < 5·(lag+1)) — same floor as the 5-month rule
+ *  of monthClusteredT; below it even the NW t badly overstates significance. */
+export function nwOverlapT(vals: number[], lag: number): number | null {
+  const L = Math.max(0, Math.floor(lag));
+  return vals.length >= 5 * (L + 1) ? neweyWestT(vals, L) : null;
+}
+
 /** `months` (one "YYYY-MM" per value) switches `tStat` to the month-clustered t
- *  (vs `offset`); without it `tStat` is the plain t vs 0 (SI backtest). */
-export function summarizeForwardStats(vals: number[], minN: number, months?: string[], offset = 0): AttrStateStats | null {
+ *  (vs `offset`) — the Attribution backtest. `nwLag` (SI / Ratings backtests,
+ *  ignored when `months` is given) switches it to the Newey–West t vs 0 with
+ *  that many lags, `vals` in chronological order: the samples' forward windows
+ *  overlap, so neighbours are correlated and a plain t would overstate
+ *  significance. With neither, `tStat` is the plain t vs 0. */
+export function summarizeForwardStats(vals: number[], minN: number, months?: string[], offset = 0, nwLag?: number): AttrStateStats | null {
   const n = vals.length;
   if (n < minN) return null;
   const sorted = [...vals].sort((a, b) => a - b);
@@ -134,7 +148,9 @@ export function summarizeForwardStats(vals: number[], minN: number, months?: str
   return {
     n, median, mean,
     hitRate: (vals.filter(v => v > 0).length / n) * 100,
-    tStat: months ? monthClusteredT(vals, months, offset) : std > 0 ? mean / (std / Math.sqrt(n)) : null,
+    tStat: months ? monthClusteredT(vals, months, offset)
+      : nwLag != null ? nwOverlapT(vals, nwLag)
+      : std > 0 ? mean / (std / Math.sqrt(n)) : null,
   };
 }
 

@@ -263,7 +263,8 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
               Walk-forward: each sample's state uses only trailing data — SI percentile vs the prior {params.pctileWindow} obs
               (as-of, no lookahead) and the trailing {hl(params.trendLookback)} change — with fixed rules, sampled every{" "}
               {hl(params.stepDays)}; samples without a full forward window are dropped. Returns are log-% of close. SI is
-              step-held between exchange reports, and adjacent samples' forward windows overlap — treat t-stats as optimistic.
+              step-held between exchange reports. Adjacent samples' forward windows overlap, so the t-stats are adjusted for
+              that overlap (Newey–West) rather than treating every sample as independent.
             </p>
           </>
         )}

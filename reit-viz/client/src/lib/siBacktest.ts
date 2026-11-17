@@ -84,6 +84,13 @@ export interface SIBacktestResult {
   samples: SIBtSample[];
 }
 
+/** Newey–West lag (in samples) covering the overlap of h-bar forward windows
+ *  sampled every `step` bars: h − 1 bars of overlap = ceil(h / step) − 1
+ *  samples (h − 1 when step = 1; 0 when step ≥ h, i.e. no overlap). */
+export function overlapLag(h: number, step: number): number {
+  return Math.max(0, Math.ceil(h / Math.max(1, step)) - 1);
+}
+
 export function runSIVerdictBacktest(si: TV[], close: TV[], params: SIBtParams): SIBacktestResult | null {
   const { pctileWindow, trendLookback, horizons, stepDays, minN, primaryHorizon, minBars, warmupBars } = params;
   if (!horizons.length || trendLookback < 1) return null;
@@ -118,13 +125,20 @@ export function runSIVerdictBacktest(si: TV[], close: TV[], params: SIBtParams):
   const counts = Object.fromEntries(SI_STATES.map(s => [s, 0])) as Record<SIState, number>;
   for (const s of samples) counts[s.state]++;
 
+  // t-stats are Newey–West (vs 0), not plain: samples sit `step` bars apart but
+  // each carries an h-bar forward return, so consecutive samples share up to
+  // h − 1 bars of the same price path. In sample units that overlap reaches
+  // ceil(h / step) − 1 neighbours, which is the lag. Samples stay in date
+  // order (state rows are date-ordered subsets, so every overlapping pair is
+  // still within the lag window).
+  const nwLagFor = (h: number) => overlapLag(h, stepDays);
   const states = {} as Record<SIState, Record<number, AttrStateStats | null>>;
   for (const st of SI_STATES) {
     states[st] = {};
     for (const h of horizons) {
       states[st][h] = summarizeForwardStats(
         samples.filter(s => s.state === st).map(s => s.fwd[h]).filter((v): v is number => v != null),
-        minN,
+        minN, undefined, 0, nwLagFor(h),
       );
     }
   }
@@ -132,7 +146,7 @@ export function runSIVerdictBacktest(si: TV[], close: TV[], params: SIBtParams):
   const deltaFollowCorr: Record<number, { r: number; n: number } | null> = {};
   for (const h of horizons) {
     const pairs = samples.filter(s => s.fwd[h] != null);
-    baseline[h] = summarizeForwardStats(pairs.map(s => s.fwd[h] as number), minN);
+    baseline[h] = summarizeForwardStats(pairs.map(s => s.fwd[h] as number), minN, undefined, 0, nwLagFor(h));
     const r = pearsonCorr(pairs.map(s => s.trend), pairs.map(s => s.fwd[h] as number));
     deltaFollowCorr[h] = r == null ? null : { r, n: pairs.length };
   }
