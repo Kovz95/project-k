@@ -1323,7 +1323,7 @@ export default function SlowStochOptimizer() {
                 </div>
               )}
               <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-card border-b border-border">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
                   <tr>
                     {([
                       ["ticker", "Ticker", "text-left px-3"], ["currentSignal", optHeader("signalNow"), "text-left px-2"],

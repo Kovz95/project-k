@@ -3155,7 +3155,7 @@ export default function ROCOptimizer() {
                 <ColumnFilterBar cf={cfMain} shown={mainRows.length} total={mainBaseRows.length} className="mb-1" />
                 <div className="border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
-                    <thead className="sticky top-0 z-20">
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))]">
                         {(() => {
                           const thCls = (col: string, base: string) =>

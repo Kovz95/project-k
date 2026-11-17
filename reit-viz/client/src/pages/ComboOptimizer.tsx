@@ -1479,7 +1479,7 @@ export default function ComboOptimizer() {
                 {/* Results table */}
                 <div className="border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono" data-testid="combo-results-table">
-                    <thead className="sticky top-0 z-20">
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))]">
                         <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={resultSort} hint={COMBO_COL.ticker} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={comboFilterBaseRows} />} /></th>
                         <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Trigger" columnKey="trigger" sort={resultSort} hint={COMBO_COL.trigger} filter={<ColumnFilterButton cf={cfResults} columnKey="trigger" rows={comboFilterBaseRows} />} /></th>

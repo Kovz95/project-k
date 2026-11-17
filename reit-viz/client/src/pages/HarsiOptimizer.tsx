@@ -2688,7 +2688,7 @@ export default function HarsiOptimizer() {
                   </div>
                 )}
                 <table className="w-full text-xs" data-testid="harsi-results-table">
-                  <thead className="sticky top-0 bg-card border-b border-border">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
                     <tr>
                       <th
                         className="text-left px-3 py-1.5 cursor-pointer hover:bg-accent"

@@ -1958,11 +1958,11 @@ export default function RSIRegimeOptimizer() {
                     configHeader="RSI setup" what="RSI config" testIdPrefix="rsi-rank" />
                 )}
                 <ColumnFilterBar cf={cfResults} shown={displayRows.length} total={sortedResults.length} className="mb-1" />
-                <div className="overflow-x-auto border border-border rounded mb-4">
+                <div data-scroll-table="" className="overflow-auto max-h-[70vh] border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
-                    <thead>
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="rsi-col-ticker">
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border" data-testid="rsi-col-ticker">
                           <SortHeader label="Ticker" columnKey="ticker" sort={sort} hint={getHint("rsi-col-ticker")} hintId="rsi-col-ticker" filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={sortedResults} />} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="rsi-col-rsi">

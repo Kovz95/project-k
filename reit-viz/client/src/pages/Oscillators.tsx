@@ -2275,11 +2275,11 @@ export default function Oscillators() {
                     configHeader="Oscillator setup" what="oscillator config" testIdPrefix="osc-rank" />
                 )}
                 <ColumnFilterBar cf={cf} shown={cfResults.length} total={filteredSortedResults.length} className="mb-1" />
-                <div className="overflow-x-auto border border-border rounded mb-4">
+                <div data-scroll-table="" className="overflow-auto max-h-[70vh] border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
-                    <thead>
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="osc-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} hint={getHint("osc-col-ticker")} hintId="osc-col-ticker" filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredSortedResults} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border" data-testid="osc-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} hint={getHint("osc-col-ticker")} hintId="osc-col-ticker" filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredSortedResults} />} /></th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-value"><SortHeader label={valueColLabel} columnKey="value" sort={headerSort} align="center" hint={getHint("osc-col-value")} hintId="osc-col-value" filter={<ColumnFilterButton cf={cf} columnKey="value" rows={filteredSortedResults} />} /></th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-signal"><SortHeader label={optHeader("signalNow")} columnKey="signal" sort={headerSort} align="center" hint={getHint("osc-col-signal")} hintId="osc-col-signal" filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={filteredSortedResults} />} /></th>
                         <th className="text-center px-2 py-1 font-bold" data-testid="osc-col-config"><SortHeader label={optHeader("bestConfig")} columnKey="config" sort={headerSort} align="center" hint={getHint("osc-col-config")} hintId="osc-col-config" filter={<ColumnFilterButton cf={cf} columnKey="config" rows={filteredSortedResults} />} /></th>

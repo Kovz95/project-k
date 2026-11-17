@@ -2930,7 +2930,7 @@ export default function MACrossoverOptimizer() {
                 <ColumnFilterBar cf={cf} shown={visibleSubRows.length} total={baseSubRows.length} className="mb-1.5" />
                 <div className="border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
-                    <thead className="sticky top-0 z-20">
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))]">
                         {(() => {
                           const hcls = (col: string, base: string) => `${base} cursor-pointer select-none hover:text-foreground ${runSort.col === col ? "text-foreground" : ""}`;

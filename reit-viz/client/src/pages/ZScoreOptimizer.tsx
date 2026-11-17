@@ -1588,11 +1588,11 @@ export default function ZScoreOptimizer() {
                   </div>
                 </div>
                 <ColumnFilterBar cf={cfHeatmap} shown={sortedMatrix?.length ?? 0} total={heatmapData.matrix.length} className="py-1" />
-                <div className="overflow-x-auto border border-border rounded">
+                <div data-scroll-table="" className="overflow-auto max-h-[70vh] border border-border rounded">
                   <table className="w-full text-[10px] font-mono" data-testid="z-heatmap-table">
-                    <thead>
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card">
-                        <th className="text-left px-2 py-1 text-muted-foreground font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer hover:text-foreground select-none"
+                        <th className="text-left px-2 py-1 text-muted-foreground font-bold sticky left-0 bg-card z-30 border-r border-border cursor-pointer hover:text-foreground select-none"
                           onClick={() => toggleMatrixSort("ticker")}>
                           <span className="inline-flex items-center gap-0.5">
                             <Hinted id="z-heat-col-ticker" hint={Z_COL.heatTicker} span><span>Ticker</span></Hinted>{matrixSort?.key === "ticker" ? (matrixSort.asc ? " ▲" : " ▼") : ""}

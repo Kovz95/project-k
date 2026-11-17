@@ -64,6 +64,12 @@ const TARGETS = [
   { name: "yc-ranking", route: "yield-correlation", root: '[data-testid="yc-ranking-table"]', setup: [clickId("yc-tab-ranking"), waitRows('[data-testid="yc-ranking-table"]', 30, 240000)] },
   { name: "corr-disloc-pairs", route: "correlation", root: '[data-testid="disloc-results"]', setup: [clickId("disloc-mode-crosstf"), clickId("run-disloc-scan"), waitRows('[data-testid="disloc-results"]', 30, 300000)] },
   { name: "corr-disloc-idio", route: "correlation", root: '[data-testid="disloc-idio-results"]', setup: [clickId("disloc-mode-idio"), clickId("run-disloc-scan"), waitRows('[data-testid="disloc-idio-results"]', 30, 300000)] },
+  // S3: optimizer results — frozen header AND frozen ticker column. Narrow window forces sideways scroll.
+  { name: "opt-dualma", route: "dual-ma-optimizer", width: 1100, frozenCol: true, root: '[data-testid="dualma-results-table"]', setup: [clickId("dualma-run"), waitRows('[data-testid="dualma-results-table"]', 30, 480000)] },
+  { name: "opt-zscore", route: "z-optimizer", width: 1100, frozenCol: true, root: '[data-testid="z-heatmap-table"]', setup: [clickId("optimizer-run"), waitRows('[data-testid="z-heatmap-table"]', 30, 480000)] },
+  { name: "opt-oscillators", route: "oscillators", width: 1100, frozenCol: true, root: 'table:has([data-testid="osc-col-ticker"])', setup: [clickId("oscillators-run"), waitRows('table:has([data-testid="osc-col-ticker"])', 30, 480000)] },
+  { name: "opt-rsi", route: "rsi-regime", width: 1100, frozenCol: true, root: 'table:has([data-testid="rsi-col-ticker"])', setup: [clickId("rsi-run"), waitRows('table:has([data-testid="rsi-col-ticker"])', 30, 480000)] },
+  { name: "opt-pair", route: "pair-optimizer", width: 1100, frozenCol: true, root: 'table:has([data-testid="pairopt-col-pair"])', setup: [clickId("pair-opt-run"), waitRows('table:has([data-testid="pairopt-col-pair"])', 30, 480000)] },
 ];
 
 function probe(rootSel) {
@@ -146,7 +152,7 @@ const browser = await puppeteer.launch({ executablePath: "C:/Program Files/Googl
 const results = [];
 for (const T of TARGETS.filter((t) => t.name.includes(FILTER))) {
   const page = await browser.newPage();
-  await page.setViewport({ width: 1900, height: 1100 });
+  await page.setViewport({ width: T.width ?? 1900, height: 1100 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)));
   let out = { name: T.name };

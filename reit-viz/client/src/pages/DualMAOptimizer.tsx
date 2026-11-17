@@ -1070,11 +1070,11 @@ export default function DualMAOptimizer() {
                   </div>
                 </div>
                 <ColumnFilterBar cf={cfResults} shown={sortedResults.length} total={results.length} className="mb-1" />
-                <div className="overflow-x-auto border border-border rounded mb-4">
+                <div data-scroll-table="" className="overflow-auto max-h-[70vh] border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono" data-testid="dualma-results-table">
-                    <thead>
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer" onClick={() => handleSortClick("ticker")}>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border cursor-pointer" onClick={() => handleSortClick("ticker")}>
                           <FH hint={DUALMA_COL.ticker} label={<>Ticker {sortIcon("ticker")}</>} cf={cfResults} k="ticker" rows={results} />
                         </th>
                         <th className="text-left px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("bestParams")}>

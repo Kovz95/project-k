@@ -903,11 +903,11 @@ export default function PairOptimizer() {
             </div>
 
             <ColumnFilterBar cf={cf} shown={filteredResults.length} total={sortedResults.length} className="mb-1.5" />
-            <div className="overflow-x-auto border border-border rounded">
+            <div data-scroll-table="" className="overflow-auto max-h-[70vh] border border-border rounded">
               <table className="w-full text-[10px] font-mono">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr className="bg-card text-muted-foreground">
-                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border" data-testid="pairopt-col-pair"><SortHeader label={colLabel.pair} columnKey="pair" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-pair"]} hintId="pairopt-col-pair" filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={sortedResults} />} /></th>
+                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border" data-testid="pairopt-col-pair"><SortHeader label={colLabel.pair} columnKey="pair" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-pair"]} hintId="pairopt-col-pair" filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={sortedResults} />} /></th>
                     <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-half-life"><SortHeader label={colLabel.halfLife} columnKey="halfLife" sort={headerSort} hint={halfLifeHint} hintId="pairopt-col-half-life" filter={<ColumnFilterButton cf={cf} columnKey="halfLife" rows={sortedResults} />} align="center" /></th>
                     <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-hurst"><SortHeader label={colLabel.hurst} columnKey="hurst" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-hurst"]} hintId="pairopt-col-hurst" filter={<ColumnFilterButton cf={cf} columnKey="hurst" rows={sortedResults} />} align="center" /></th>
                     <th className="text-center px-2 py-1 font-bold" data-testid="pairopt-col-adf"><SortHeader label={colLabel.adf} columnKey="adf" sort={headerSort} hint={PAIROPT_HINTS["pairopt-col-adf"]} hintId="pairopt-col-adf" filter={<ColumnFilterButton cf={cf} columnKey="adf" rows={sortedResults} />} align="center" /></th>

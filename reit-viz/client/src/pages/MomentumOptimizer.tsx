@@ -1888,11 +1888,11 @@ export default function MomentumOptimizer() {
 
                 {rank.view && <MaPairRankingPanel ranking={rank.view.ranking} note={metricNoteFull ? [rank.view.note, metricNoteFull].filter(Boolean).join(" · ") : rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="Momentum setup" what="momentum config" testIdPrefix="mom-rank" />}
                 <ColumnFilterBar cf={cf} shown={filteredResults.length} total={sortedResults.length} className="mb-1.5" />
-                <div className="overflow-x-auto border border-border rounded mb-4">
+                <div data-scroll-table="" className="overflow-auto max-h-[70vh] border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
-                    <thead>
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} hint={MOM_COL.ticker} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} hint={MOM_COL.ticker} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
                         <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("signalNow")} columnKey="signal" sort={headerSort} hint={MOM_COL.signal} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
                         <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("bestSignal")} columnKey="category" sort={headerSort} hint={MOM_COL.category} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
