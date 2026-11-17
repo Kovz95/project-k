@@ -79,6 +79,8 @@ Also make every see-through header from the audit opaque: Attribution Lens (`bg-
 
 ### S2 — High-value lists with no frozen header
 
+> **SHIPPED 5e9a995 (2026-11-17), prod-verified 20/20.** All tables below converted (same wrapper + header pattern as S1). Correlation matrix: corner `z-30`, body column now opaque `bg-card` (was `/50`, see-through on sideways scroll). Checked by scrolling on prod: Seasonal Rank windows bull (519 rows) + bear (589), Yield Corr ranking (73), Correlation dislocation pairs (50). Short under defaults: Earnings Screen (3 recent prints), Dislocation by-name (3). Not exercised by the checker (need long runs or two saved lists): driver scan, matrix, Matched prints, HARSI Deciles, Weekly movers. Checker gotchas: Yield Corr tabs are Radix (use a real click on `yc-tab-ranking`); Earnings Screen needs `earnings-run`.
+
 | Table | File | Notes |
 |---|---|---|
 | **Seasonal Rank › windows mode** bull + bear (your example) | `pages/eventlab/SeasonalRankSection.tsx:333-336` | Each table gets its own `ScrollTable`, so side by side (≥1680px) both headers freeze; stacked, each freezes while on screen |
