@@ -1445,8 +1445,9 @@ export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, t
       ) : (
         <>
         <ColumnFilterBar cf={cf} shown={rows.length} total={baseRows.length} className="mb-1.5" />
+        <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
         <table className="w-full border-collapse text-[10px]">
-          <thead className="bg-muted/30 border-b border-border sticky top-0">
+          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
             <tr>
               {SortableHeader({ k: "ticker", label: "Ticker", align: "left" })}
               {SortableHeader({ k: "basis", label: "Basis", align: "left" })}
@@ -1482,6 +1483,7 @@ export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, t
             ))}
           </tbody>
         </table>
+        </div>
         </>
       )}
     </div>

@@ -49,6 +49,14 @@ const TARGETS = [
   { name: "ma-slope-scan", route: "ma-slope", root: '[data-testid="ma-slope-scan-window"]', setup: [clickText(/^Universe Scan$/), clickId("run-scan"), waitRows('[data-testid="ma-slope-scan-window"]')] },
   { name: "gapan-log", route: "gap-analysis", root: '[data-testid="gapan-log-window"]', setup: [clickText(/^Universe$/), clickId("gapan-run"), async (p) => { await sleep(4000); }, clickText(/^Gap log$/), waitRows('[data-testid="gapan-log-window"]')] },
   { name: "gapan-names", route: "gap-analysis", root: '[data-testid="gapan-names-window"]', setup: [clickText(/^Universe$/), clickId("gapan-run"), async (p) => { await sleep(4000); }, clickText(/^By name$/), waitRows('[data-testid="gapan-names-window"]')] },
+  // S1: "sticky" headers that were broken by an overflow-x wrapper, plus see-through headers.
+  { name: "liquidity-names", route: "liquidity-capacity", root: "table", setup: [waitRows("table", 30, 150000)] },
+  { name: "liquidity-pairs", route: "liquidity-capacity", root: '[data-testid="liqcap-pairs-table"]', setup: [clickId("liqcap-view-pairs"), waitRows('[data-testid="liqcap-pairs-table"]', 30, 150000)] },
+  { name: "macro-sensitivity", route: "macro-sensitivity", root: '[data-testid="msens-table"]', setup: [clickId("msens-run"), waitRows('[data-testid="msens-table"]', 30, 240000)] },
+  { name: "trend-template", route: "trend-template", root: '[data-testid="tt-table"]', setup: [clickId("tt-run"), waitRows('[data-testid="tt-table"]', 30, 240000)] },
+  { name: "attribution-screen", route: "attribution-screener", root: '[data-testid="ascr-table"]', setup: [clickId("ascr-load"), waitRows('[data-testid="ascr-table"]', 30, 240000)] },
+  { name: "regimes", route: "event-lab", root: '[data-testid="rg-rank-table"],[data-testid="rg-table"]', setup: [clickText(/^Performance$/), clickText(/^Regimes$/), waitRows('[data-testid="rg-rank-table"],[data-testid="rg-table"]', 30, 240000)] },
+  { name: "scanner-singles", route: "scanner", root: '[data-testid="scanner-singles-window"]', setup: [waitRows('[data-testid="scanner-singles-window"]', 30, 150000)] },
 ];
 
 function probe(rootSel) {

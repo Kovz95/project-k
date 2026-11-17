@@ -303,7 +303,7 @@ export function ResponseLegsPanel({
               {n > 0 && (
                 <div className={`overflow-auto rounded border border-border ${isMax ? "" : "max-h-56"}`}>
                   <table className="w-full text-[10px] font-mono">
-                    <thead className="bg-background/80 sticky top-0">
+                    <thead className="sticky top-0 z-20 bg-background [&_th]:bg-background">
                       <tr className="text-left text-muted-foreground">
                         {legHeads.map((h) => (
                           <th key={h.col} data-col={h.col} className={`px-2 py-1 font-normal align-bottom ${h.right ? "text-right" : ""}`}>

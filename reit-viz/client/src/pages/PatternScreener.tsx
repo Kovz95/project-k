@@ -1000,7 +1000,7 @@ export default function PatternScreener() {
             <ColumnFilterBar cf={cf} shown={sortedHits.length} total={filteredHits.length} className="px-3 py-1 border-b border-border" />
             <ScrollArea className="h-[68vh]">
               <table className="w-full text-xs">
-                <thead className="bg-muted/50 sticky top-0">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr className="text-left">
                     {(["ticker", "kind", "type", "direction", "confidence", "r2", "touches", "ageBars", "endTime"] as const).map((k) => {
                       const right = k === "confidence" || k === "r2" || k === "touches" || k === "ageBars";

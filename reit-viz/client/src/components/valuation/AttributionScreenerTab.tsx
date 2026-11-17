@@ -768,10 +768,10 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
                   {loading ? `Loading ${progress.done}/${progress.total}…` : "Pick a scope and basis, then click Load."}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
                   <ColumnFilterBar cf={cf} shown={cfRows.length} total={baseRows.length} className="px-2 py-1 border-b border-border" />
                   <table className="w-full text-[11px]" data-testid="ascr-table">
-                    <thead className="bg-card/40 sticky top-0">
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="text-[9px] text-muted-foreground">
                         <th colSpan={3} />
                         <th colSpan={5} className="border-l border-border/40 font-normal">Decomposition ({winLabel(windowDays)} window)</th>

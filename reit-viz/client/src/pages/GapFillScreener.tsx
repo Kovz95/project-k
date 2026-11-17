@@ -462,7 +462,7 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
             <TableWindow count={sortedResults.length} testId="gapfill-table-window">{(w) => (<>
               <ColumnFilterBar cf={cf} shown={cfResults.length} total={results.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
-                <thead className="bg-card sticky top-0 z-20">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr>
                     <th className="px-2 py-1">
                       <input

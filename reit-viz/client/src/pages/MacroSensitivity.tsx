@@ -789,10 +789,10 @@ export default function MacroSensitivity() {
           {results.length === 0 && !running ? (
             <div className="p-3 text-[11px] text-muted-foreground">No results yet. Pick a factor and scope, then click Run.</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
               <ColumnFilterBar cf={cf} shown={cfRows.length} total={results.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]" data-testid="msens-table">
-                <thead className="bg-card/40 sticky top-0">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr>
                     {(["ticker", "group", "beta", "t", "r2", "corr",
                       ...(hasCtrl ? ["betaCtrl", "tCtrl", "betaMkt", "r2Ctrl"] : []),

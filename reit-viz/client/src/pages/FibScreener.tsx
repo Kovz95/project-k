@@ -698,7 +698,7 @@ export default function FibScreener() {
             <TableWindow count={sortedRows.length} testId="fib-table-window">{(w) => (<>
               <ColumnFilterBar cf={cf} shown={cfRows.length} total={displayRows.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
-                <thead className="bg-card sticky top-0 z-20">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr>
                     <th className="px-2 py-1">
                       <input type="checkbox"

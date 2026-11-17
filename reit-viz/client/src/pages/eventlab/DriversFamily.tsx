@@ -287,7 +287,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
             <ColumnFilterBar cf={cf} shown={shown.length} total={rows.length} />
             <div className="overflow-auto border border-border rounded max-h-[70vh]">
               <table className="w-full text-xs border-collapse" data-testid="drivers-table">
-                <thead><tr className="text-left text-muted-foreground border-b border-border bg-card/60 sticky top-0">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-left text-muted-foreground border-b border-border">
                   {view === "group" && <th className="w-5" />}
                   {["label", "group", "measure", ...(view === "group" ? ["names"] : []), "n", "sign", "slope", "r", "r2", "t", "rho", "hit", ...(view === "ticker" && control ? ["partialR"] : []), "latestX", "latestZ", "implied"].map((k) => {
                     const h = dh(k);

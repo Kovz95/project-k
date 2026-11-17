@@ -351,9 +351,9 @@ export default function TrendTemplate() {
             </div>
             <ColumnFilterBar cf={cf} shown={filtered.length} total={quickRows.length} />
           </div>
-          <div className="overflow-x-auto rounded border border-border">
+          <div className="overflow-auto max-h-[70vh] rounded border border-border" data-scroll-table="">
             <table className="w-full text-xs" data-testid="tt-table">
-              <thead className="bg-card border-b border-border sticky top-0">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
                 <tr className="text-muted-foreground">
                   {th("ticker")}
                   {th("name")}

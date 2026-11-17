@@ -174,7 +174,7 @@ export function AnalogRank({
           </div>
           <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
             <table className="text-[11px] w-full" data-testid="analogs-rank-table">
-              <thead className="sticky top-0 bg-card text-muted-foreground"><tr>
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground"><tr>
                 {th("rank", "Rank", { does: "Position by the rank-by stat.", read: "— = not scored (fewer usable matches than the minimum)." })}
                 {th("ticker", "Ticker", "The name; click to open its full analog study above.", "left")}
                 {condNames.map((n, i) => <Fragment key={i}>{th(`cond-${i}`, `${n} today`, "Today's reading of this condition — past matches are found around it per the condition's settings.")}</Fragment>)}

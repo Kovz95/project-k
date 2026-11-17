@@ -378,7 +378,7 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
       <TableWindow count={rows.length} testId="gapan-log-window">{(w) => (<>
         <ColumnFilterBar cf={cf} shown={rows.length} total={events.length} className="px-2 py-1 border-b border-border" />
         <table className="w-full text-[11px]">
-          <thead className="bg-card sticky top-0 z-20">
+          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
             <tr>{columns.map((c, k) => th(c, k > 2))}<th className="px-2 py-1" /></tr>
           </thead>
           <tbody>
@@ -446,7 +446,7 @@ export function ByNameView({ events, freq, horizons, metas, onPick }: ViewProps 
       <TableWindow count={rows.length} testId="gapan-names-window">{(w) => (<>
         <ColumnFilterBar cf={cf} shown={rows.length} total={rows0.length} className="px-2 py-1 border-b border-border" />
         <table className="w-full text-[11px]">
-          <thead className="bg-card sticky top-0 z-20">
+          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
             <tr>{columns.map((c, k) => (
               <th key={c.key} className={`${k < 2 ? "text-left" : "text-right"} px-2 py-1 align-bottom`}>
                 <ColHead label={c.label} col={c.key} hint={c.hint} sort={sort} align={k < 2 ? "left" : "right"} filter={<ColumnFilterButton cf={cf} columnKey={c.key} rows={rows0} />} />

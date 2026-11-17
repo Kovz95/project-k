@@ -177,7 +177,7 @@ export function AnalogPeers({
           <TableWindow count={current.byName.length} rowHeight={22} testId="analogs-peers-names">
             {(w) => (
               <table className="text-[11px] w-full">
-                <thead className="sticky top-0 bg-background">
+                <thead className="sticky top-0 z-20 bg-background [&_th]:bg-background">
                   <tr className="text-muted-foreground text-left border-b border-border/40">
                     {pth("name", "Name", "Peer ticker; the chart button opens it on Charts.", "left")}
                     {pth("now", "In setup today", { does: `"In" = this peer's readings today sit inside ${ticker}'s match ranges.` })}

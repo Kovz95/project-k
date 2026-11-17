@@ -642,7 +642,7 @@ export default function Analogs() {
             <TableWindow count={current.episodes.length} rowHeight={22} testId="analogs-episodes">
               {(w) => (
                 <table className="text-[11px] w-full">
-                  <thead className="sticky top-0 bg-background">
+                  <thead className="sticky top-0 z-20 bg-background [&_th]:bg-background">
                     <tr className="text-muted-foreground text-left border-b border-border/40">
                       {hth("date", "Date", "The episode's first matching bar.", "left")}
                       {hth("days", `Matching ${barWord} in run`, `How many ${barWord} in a row matched, starting on this date. The run counts as one episode.`)}
@@ -677,7 +677,7 @@ export default function Analogs() {
               <TableWindow count={current.nearMisses.length} rowHeight={22}>
                 {(w) => (
                   <table className="text-[11px] w-full">
-                    <thead className="sticky top-0 bg-background">
+                    <thead className="sticky top-0 z-20 bg-background [&_th]:bg-background">
                       <tr className="text-muted-foreground text-left border-b border-border/40">
                         {hth("date", "Date", "A date that matched every condition but one.", "left")}
                         {hth("missed", "Missed condition", "The one condition this date failed.", "left")}

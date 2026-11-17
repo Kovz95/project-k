@@ -591,10 +591,10 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
         <>
           {rank && <ValidatePanel q={valQ} years={valYears} setYears={setValYears} rel={rel} todayName={summary && summary.today >= 0 ? names[summary.today] : null} unit={mv.unit} metric={onMetric ? mv.metric : undefined} />}
           <ColumnFilterBar cf={cf} shown={shown.length} total={allRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
             {rank ? (
               <table className="w-full text-xs" data-testid="rg-rank-table">
-                <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border text-muted-foreground">
                   <tr>
                     <th className="px-1.5 py-1 text-right font-medium align-bottom" data-col="rank"><Hinted id="rg-col-rank" hint={RANK_POS.hint} span><span>{RANK_POS.header}</span></Hinted></th>
                     {th("ticker", "Ticker", "text-left")}
@@ -627,7 +627,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
               </table>
             ) : (
             <table className="w-full text-xs" data-testid="rg-table">
-              <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border text-muted-foreground">
                 {!cross && (
                   <tr>
                     <th colSpan={2} className="px-1.5 py-0.5 text-left text-[10px] font-normal">{busy && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" />updating…</span>}</th>

@@ -581,7 +581,7 @@ function ResidualTable({
       <ColumnFilterBar cf={cf} shown={filtered.length} total={residuals.length} className="px-1 py-1" />
       <PagedRowsBar pager={rowsPager} testId="pca-residual-pager" />
       <table className="w-full text-[10px] font-mono">
-        <thead className="sticky top-0 bg-card">
+        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
           <tr className="text-muted-foreground">
             <th className="p-1 text-left align-bottom font-normal" data-col="ticker">{head("ticker", RESID_LABEL.ticker, RESID_HINT.ticker, "left")}</th>
             <th className="p-1 text-right align-bottom font-normal" data-col="z">{head("z", RESID_LABEL.z, RESID_HINT.z)}</th>

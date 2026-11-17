@@ -473,7 +473,7 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w, mo = null
   const SINGLE_COLS = singleColsFor(mo);
   return (
     <table className="w-full text-[10px] font-mono">
-      <thead className="bg-card/40 text-muted-foreground sticky top-0">
+      <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground">
         <tr>
           <SortableHeader k="ticker" text={SINGLE_COLS.ticker} sort={sort} setSort={setSort} filter={fb("ticker")} />
           <SortableHeader k="classification" text={SINGLE_COLS.classification} sort={sort} setSort={setSort} filter={fb("classification")} />
@@ -532,7 +532,7 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { r
   const fb = (k: string) => <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />;
   return (
     <table className="w-full text-[10px] font-mono">
-      <thead className="bg-card/40 text-muted-foreground sticky top-0">
+      <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground">
         <tr>
           <SortableHeader k="tickerA" text={PAIR_COLS.tickerA} sort={sort} setSort={setSort} filter={fb("tickerA")} />
           <SortableHeader k="tickerB" text={PAIR_COLS.tickerB} sort={sort} setSort={setSort} filter={fb("tickerB")} />

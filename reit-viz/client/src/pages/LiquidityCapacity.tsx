@@ -1039,9 +1039,9 @@ export default function LiquidityCapacity() {
           {rows.length === 0 ? (
             <div className="p-3 text-[11px] text-muted-foreground">No tickers in scope — loosen the filters above.</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
               <table className="w-full text-[11px]">
-                <thead className="bg-card/40 sticky top-0">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr>
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label="Name" columnKey="name" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="name" rows={rows} />} /></th>
@@ -1106,9 +1106,9 @@ export default function LiquidityCapacity() {
               No pairs at these settings — loosen the ADV ratio floor, allow cross-bucket pairs, or widen the classification level.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
               <table className="w-full text-[11px]">
-                <thead className="bg-card/40 sticky top-0">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr>
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label="Pair" columnKey="pair" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pair" rows={pairBaseRows} />} /></th>
                     <th className="text-left px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_PAIR_COLS.bucket.label} hint={LIQ_PAIR_COLS.bucket.hint} columnKey="bucket" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="bucket" rows={pairBaseRows} />} /></th>
