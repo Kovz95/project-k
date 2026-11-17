@@ -59,6 +59,8 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 ## 3. Per-item specs
 
 ### P1. Earnings reaction: post-print path on a metric (R1)
+
+> **R1 SHIPPED ad1e32b (2026-11-17)** with P2. Metric change measured from the last value before the reaction bar (so the print jump counts). Earnings: Follow/Fade hidden on a metric, the alert refuses to save on a metric, run-up and reaction/gap stay price. Drivers: Open gap / Excess vs disabled on a metric. Prod: price perf responses byte-identical; Earnings on FFO FY2 (14d median +1.23%, 78% rose) and Drivers re-rate on P/FFO FY2 verified. Known: step-held estimates are carried flat past the workbook end, so a print in the last day or two reads "no revision yet".
 - **Now:** lib/earningsReaction.ts loads price via fetchDailyAnySymbol (~574) and adjusted closes (~588). Matched prints, the Screen and the Playbook all measure price.
 - **Change:**
   - Add a "Measure" control (MetricChangeControl, Price default). On a metric:
