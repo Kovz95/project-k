@@ -27,6 +27,10 @@ import { openTearSheet } from "@/lib/dataExplorerHandoff";
 import { conceptSignalMetric } from "@/lib/fundamentalSignals";
 import { driversHead, driversObsHeads, type DriversColCtx } from "@/lib/driversColumns";
 import { Hinted } from "@/components/Hinted";
+import "@/lib/hints/fundamentalDrivers"; // registers the drivers-ymetric-* hints
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { metricView, fmtChange } from "@/lib/metricView";
+import { normalizeMetricParam, parseChangeParam, type ChangeMode, type ChangeUnitLabel } from "@shared/metricChange";
 import {
   computeDrivers, tickerRowsFor, loadDriverInputs, driverMeasureUnit,
   DRIVER_MEASURES, DRIVER_MEASURE_LABELS, DRIVER_HORIZONS, DRIVER_HORIZON_LABELS, DEFAULT_DRIVER_CFG, THIN_N,
@@ -48,7 +52,12 @@ const rowKey = (r: DriverRow) => `${r.ticker ?? "*"}|${r.concept}|${r.measure}`;
 interface Saved {
   view: View; ticker: string; classFilters: ReturnType<typeof serializeClassFilters>; search: string; manualTickers: string[];
   measure: DriverMeasure | "best"; horizon: DriverHorizon; excess: boolean; benchmark: string; control: boolean; minN: number;
+  /** "Reaction measured on" metric (docs/metric-expansion-partial-plan.md P2): saved only off price. */
+  metric?: string; changeMode?: ChangeMode;
 }
+
+/** y formatter: the old "+1.23%" on price, the metric's unit otherwise. */
+const yFmtOf = (unit: ChangeUnitLabel | null) => (v: number | null | undefined, d = 2): string => (unit == null ? signed(v, d, "%") : fmtChange(v, unit, d));
 
 export default function DriversFamily({ initialTicker, onOpenEarnings }: { initialTicker?: string; onOpenEarnings?: (ticker: string) => void }) {
   const { data: allTickers = [] } = useQuery({ queryKey: ["/api/tickers"], queryFn: () => getTickers() });
@@ -70,6 +79,12 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   const [benchmark, setBenchmark] = useState("SPY");
   const [control, setControl] = useState(true);
   const [minN, setMinN] = useState(DEFAULT_DRIVER_CFG.minN);
+  // Reaction measured on (P2): price by default; a metric makes y its change across the print.
+  const [yMetric, setYMetric] = useState("close");
+  const [yChange, setYChange] = useState<ChangeMode | undefined>(undefined);
+  const yView = useMemo(() => metricView(yMetric, yChange), [yMetric, yChange]);
+  const yIsM = !yView.isPrice;
+  const yKey = yIsM ? `${yView.metric}|${yView.mode}` : "";
   useEffect(() => { if (initialTicker) { setTicker(initialTicker); setView("ticker"); } }, [initialTicker]);
   // Tear-sheet hand-off (sessionStorage, consumed once): the hash router keeps no query string.
   // Declared before useWorkspaceTab so it runs first; the restore below then leaves the ticker alone.
@@ -90,7 +105,8 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   const targets = useMemo(() => (view === "ticker" ? (ticker ? [ticker] : []) : scopedCovered.map((t) => t.ticker)), [view, ticker, scopedCovered]);
 
   // ── workspace (config only — never the result) ──
-  const serialize = useCallback((): Saved => ({ view, ticker, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], measure, horizon, excess, benchmark, control, minN }), [view, ticker, classFilters, search, manualTickers, measure, horizon, excess, benchmark, control, minN]);
+  const serialize = useCallback((): Saved => ({ view, ticker, classFilters: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], measure, horizon, excess, benchmark, control, minN,
+    ...(yMetric !== "close" ? { metric: yMetric, ...(yChange ? { changeMode: yChange } : {}) } : {}) }), [view, ticker, classFilters, search, manualTickers, measure, horizon, excess, benchmark, control, minN, yMetric, yChange]);
   const restore = useCallback((s: Partial<Saved> | null) => {
     if (!s) return;
     if ((s.view === "ticker" || s.view === "group") && !handoffRef.current) setView(s.view);
@@ -104,6 +120,8 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
     if (typeof s.benchmark === "string" && s.benchmark) setBenchmark(s.benchmark);
     if (typeof s.control === "boolean") setControl(s.control);
     if (typeof s.minN === "number" && s.minN >= 3) setMinN(s.minN);
+    setYMetric(normalizeMetricParam(s.metric));
+    setYChange(parseChangeParam(s.changeMode));
   }, [initialTicker]);
   useWorkspaceTab("event-lab-drivers", serialize, restore);
 
@@ -114,30 +132,38 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   const [progress, setProgress] = useState<[number, number] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const cancelRef = useRef({ current: false });
-  const runKey = `${targets.join(",")}|${benchmark}`;
+  // The run is tagged by this key (a metric measure adds a suffix; price keys are unchanged), so a
+  // measure switch hides the old result at once and an in-flight run for the old measure is dropped.
+  const runKey = `${targets.join(",")}|${benchmark}${yKey ? `|m:${yKey}` : ""}`;
   const run = useCallback(async () => {
     if (!targets.length) { setErr(view === "ticker" ? "Pick a company with uploaded fundamentals." : "No covered company in the scope."); return; }
     cancelRef.current = { current: false };
     setLoading(true); setErr(null); setProgress([0, targets.length]);
     try {
-      const r = await loadDriverInputs(targets, { benchmark, onProgress: (d, t) => setProgress([d, t]), cancel: cancelRef.current });
+      const r = await loadDriverInputs(targets, { benchmark, onProgress: (d, t) => setProgress([d, t]), cancel: cancelRef.current, ...(yIsM ? { measure: { metric: yView.metric, mode: yView.mode } } : {}) });
       setInputs(r); setLoadedFor(runKey);
       if (!r.tickers.length) setErr(r.skipped.map((s) => `${s.ticker}: ${s.reason}`).join(" · ") || "Nothing to analyse.");
     } catch (e: any) { setErr(String(e?.message ?? e)); }
     finally { setLoading(false); setProgress(null); }
-  }, [targets, benchmark, runKey, view]);
+  }, [targets, benchmark, runKey, view, yIsM, yView]);
   // A single-name view runs itself on pick (one company is cheap); the group view waits for Run.
   useEffect(() => { if (view === "ticker" && ticker && covered?.has(ticker.toUpperCase()) && loadedFor !== runKey && !loading) void run(); }, [view, ticker, covered, runKey, loadedFor, loading, run]);
 
-  const cfg = useMemo<DriverCfg>(() => ({ measure, horizon, excess, control, minN, pooled: view === "group" }), [measure, horizon, excess, control, minN, view]);
+  // On a metric the open gap (price opens) and the excess vs a benchmark (a price move) don't apply.
+  const effHorizon: DriverHorizon = yIsM && horizon === "gap" ? "react" : horizon;
+  const effExcess = excess && !yIsM;
+  const cfg = useMemo<DriverCfg>(() => ({ measure, horizon: effHorizon, excess: effExcess, control, minN, pooled: view === "group" }), [measure, effHorizon, effExcess, control, minN, view]);
   const result = useMemo(() => (inputs && loadedFor === runKey ? computeDrivers(inputs, cfg) : null), [inputs, loadedFor, runKey, cfg]);
   const stale = !!inputs && loadedFor !== runKey;
+  // The RUN's measure (headers / units): shown results always match runKey, so this is the control's metric.
+  const runM = result ? inputs?.measure ?? null : null;
+  const yFmt = useMemo(() => yFmtOf(runM ? runM.unit : null), [runM]);
 
   // ── table ──
   // Headers / filter labels / hover text: lib/driversColumns (plan §D11). Keys never change
   // (the t-stat column sorts on `abst` but filters on the signed `t`).
-  const yLabel = `${DRIVER_HORIZON_LABELS[horizon]}${excess ? ` excess vs ${inputs?.benchmark ?? benchmark}` : ""}`;
-  const colCtx = useMemo<DriversColCtx>(() => ({ y: yLabel, pooled: view === "group" }), [yLabel, view]);
+  const yLabel = runM ? `${runM.metric} change to ${DRIVER_HORIZON_LABELS[effHorizon]}` : `${DRIVER_HORIZON_LABELS[effHorizon]}${effExcess ? ` excess vs ${inputs?.benchmark ?? benchmark}` : ""}`;
+  const colCtx = useMemo<DriversColCtx>(() => ({ y: yLabel, pooled: view === "group", ...(runM ? { metric: runM.metric, unit: runM.unit } : {}) }), [yLabel, view, runM]);
   const dh = useCallback((k: string) => driversHead(k, colCtx), [colCtx]);
   const cols = useMemo<FilterColumn<DriverRow>[]>(() => [
     { key: "label", type: "text", label: dh("label").filterLabel, get: (r) => r.label },
@@ -204,12 +230,27 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
         </Select>
         <Select value={horizon} onValueChange={(v) => setHorizon(v as DriverHorizon)}>
           <SelectTrigger className="h-7 w-36 text-xs" data-testid="drivers-horizon"><SelectValue /></SelectTrigger>
-          <SelectContent>{DRIVER_HORIZONS.map((h) => <SelectItem key={h} value={h} className="text-xs">{DRIVER_HORIZON_LABELS[h]}</SelectItem>)}</SelectContent>
+          <SelectContent>{DRIVER_HORIZONS.map((h) => <SelectItem key={h} value={h} className="text-xs" disabled={yIsM && h === "gap"}>{DRIVER_HORIZON_LABELS[h]}{yIsM && h === "gap" ? " (price only)" : ""}</SelectItem>)}</SelectContent>
         </Select>
-        <label className="flex items-center gap-1 cursor-pointer" title="Reaction net of the benchmark's move over the same bars">
-          <input type="checkbox" checked={excess} onChange={(e) => setExcess(e.target.checked)} data-testid="drivers-excess" /> Excess vs
+        {/* Reaction measured on (docs/metric-expansion-partial-plan.md P2): price by default. */}
+        <span className="flex items-center gap-1" data-testid="drivers-ymetric-wrap">
+          <Hinted id="drivers-ymetric" span><span className="text-muted-foreground">Reaction measured on</span></Hinted>
+          <MetricChangeControl
+            metric={yMetric}
+            changeMode={yChange}
+            onChange={(v) => {
+              const m = normalizeMetricParam(v.metric);
+              if (m === yMetric && v.changeMode === yChange) return;
+              setYMetric(m); setYChange(v.changeMode);
+              if (m !== "close" && horizon === "gap") setHorizon("react");
+            }}
+            testIdPrefix="drivers-ymetric"
+          />
+        </span>
+        <label className={`flex items-center gap-1 ${yIsM ? "opacity-50" : "cursor-pointer"}`} title={yIsM ? "Off on a metric: a metric's change minus a benchmark's price move is not meaningful." : "Reaction net of the benchmark's move over the same bars"}>
+          <input type="checkbox" checked={effExcess} disabled={yIsM} onChange={(e) => setExcess(e.target.checked)} data-testid="drivers-excess" /> Excess vs
         </label>
-        <Select value={benchmark} onValueChange={setBenchmark}>
+        <Select value={benchmark} onValueChange={setBenchmark} disabled={yIsM}>
           <SelectTrigger className="h-7 w-24 text-xs" data-testid="drivers-benchmark"><SelectValue /></SelectTrigger>
           <SelectContent>{BENCHMARKS.map((b) => <SelectItem key={b} value={b} className="text-xs">{b}</SelectItem>)}</SelectContent>
         </Select>
@@ -231,7 +272,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
         <div className="text-[11px] text-muted-foreground flex flex-wrap gap-x-3" data-testid="drivers-note">
           <span><Gauge className="inline w-3 h-3 mr-1" />{view === "ticker" ? inputs!.tickers.map((t) => t.ticker).join(", ") : `${inputs!.tickers.length} names pooled (within-ticker z)`}</span>
           <span>{result.prints} prints {result.firstPrint?.slice(0, 7)} → {result.lastPrint?.slice(0, 7)}</span>
-          <span>y = {yLabel}</span>
+          <span data-testid="drivers-y-label">y = {yLabel}{runM ? ` (${runM.unit === "%" ? "% change" : runM.unit ? `level change, ${runM.unit}` : "level change"}; value before the print → after)` : ""}</span>
           <span title="At |t| ≥ 2 a null world still produces about 5 % of rows">{result.rows.length} rows · ~{result.expectedFalse.toFixed(1)} expected at |t| ≥ 2 by chance</span>
           {inputs!.skipped.length > 0 && <span className="text-amber-400" title={inputs!.skipped.map((s) => `${s.ticker}: ${s.reason}`).join("\n")}>{inputs!.skipped.length} skipped</span>}
           {noBench && <span className="text-amber-400">benchmark {benchmark} has no prices — showing raw reactions</span>}
@@ -275,7 +316,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
                         {view === "group" && <td className="py-1 px-2">{r.names}</td>}
                         <td className="py-1 px-2">{r.n}{r.thin && <span className="ml-1 text-[9px] text-amber-400" title={`fewer than ${THIN_N} prints`}>thin</span>}</td>
                         <td className={`py-1 px-2 ${signCls(r.slope)}`} title={r.slope == null ? "" : r.slope > 0 ? "a higher reading went with a higher reaction" : "a higher reading went with a lower reaction"}>{r.slope == null ? "—" : r.slope > 0 ? "▲" : "▼"}</td>
-                        <td className={`py-1 px-2 ${signCls(r.slope)}`} title={`reaction % per +1σ of ${r.label} ${DRIVER_MEASURE_LABELS[r.measure]}`}>{signed(r.slope, 2)}</td>
+                        <td className={`py-1 px-2 ${signCls(r.slope)}`} title={runM ? `${runM.metric} change (${runM.unit || "units"}) per +1σ of ${r.label} ${DRIVER_MEASURE_LABELS[r.measure]}` : `reaction % per +1σ of ${r.label} ${DRIVER_MEASURE_LABELS[r.measure]}`} data-testid={`drivers-slope-${r.concept}-${r.measure}`}>{signed(r.slope, 2)}</td>
                         <td className={`py-1 px-2 ${signCls(r.r)}`}>{signed(r.r, 2)}</td>
                         <td className="py-1 px-2">{num(r.r2, 2)}</td>
                         <td className={`py-1 px-2 ${tCls(r.t)} ${signCls(r.t)}`}>{signed(r.t, 2)}</td>
@@ -284,7 +325,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
                         {view === "ticker" && control && <td className={`py-1 px-2 ${signCls(r.partialR)}`} title="r after the headline surprise is taken out of both (needs ≥ 8 prints with a surprise)">{signed(r.partialR, 2)}</td>}
                         <td className="py-1 px-2 whitespace-nowrap" title={r.latest ? `${r.latest.ticker} ${r.latest.period || r.latest.reportDate}` : ""}>{r.latest ? `${signed(r.latest.x, 2, ` ${unit}`)}${r.latest.period ? ` · ${r.latest.period}` : ""}` : "—"}</td>
                         <td className={`py-1 px-2 ${signCls(r.latest?.z)}`}>{signed(r.latest?.z, 1)}</td>
-                        <td className={`py-1 px-2 ${signCls(r.latest?.implied)}`} title="the fitted reaction a + b·x for the latest print's reading">{signed(r.latest?.implied, 2, "%")}</td>
+                        <td className={`py-1 px-2 ${signCls(r.latest?.implied)}`} title="the fitted reaction a + b·x for the latest print's reading">{yFmt(r.latest?.implied)}</td>
                         <td className="py-1 px-1 whitespace-nowrap">
                           {r.ticker && (
                             <>
@@ -315,7 +356,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
                           <td className="py-0.5 px-2">{pct(s.hit, 0)}</td>
                           <td className="py-0.5 px-2 whitespace-nowrap">{s.latest ? `${signed(s.latest.x, 2, ` ${unit}`)}${s.latest.period ? ` · ${s.latest.period}` : ""}` : "—"}</td>
                           <td className={`py-0.5 px-2 ${signCls(s.latest?.z)}`}>{signed(s.latest?.z, 1)}</td>
-                          <td className={`py-0.5 px-2 ${signCls(s.latest?.implied)}`}>{signed(s.latest?.implied, 2, "%")}</td>
+                          <td className={`py-0.5 px-2 ${signCls(s.latest?.implied)}`}>{yFmt(s.latest?.implied)}</td>
                           <td className="py-0.5 px-1 whitespace-nowrap">
                             <button type="button" className="text-muted-foreground hover:text-foreground mr-1" title="Open in Data Explorer" onClick={(e) => { e.stopPropagation(); openTearSheet(s.ticker!); window.location.hash = "#/data-explorer"; }}><ExternalLink className="w-3 h-3" /></button>
                             {onOpenEarnings && <button type="button" className="text-muted-foreground hover:text-foreground" title="Open in the Earnings tab" onClick={(e) => { e.stopPropagation(); onOpenEarnings(s.ticker!); }}><Megaphone className="w-3 h-3" /></button>}
@@ -330,7 +371,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
               </table>
             </div>
           </div>
-          {selected && <Detail row={selected} yLabel={yLabel} />}
+          {selected && <Detail row={selected} yLabel={yLabel} m={runM} />}
         </div>
       )}
       {!result && !loading && !err && (
@@ -344,7 +385,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
 
 // ── detail: scatter + prints ─────────────────────────────────────────────────
 
-function Detail({ row, yLabel }: { row: DriverRow; yLabel: string }) {
+function Detail({ row, yLabel, m }: { row: DriverRow; yLabel: string; m?: { metric: string; unit: ChangeUnitLabel } | null }) {
   const unit = driverMeasureUnit(row.concept, row.measure);
   const pooled = row.ticker == null;
   const xKey = pooled ? "z" : "x";
@@ -355,12 +396,12 @@ function Detail({ row, yLabel }: { row: DriverRow; yLabel: string }) {
   const b = row.slope == null ? null : pooled ? row.slope : (() => { const m = xs.reduce((s, v) => s + v, 0) / xs.length; const sd = Math.sqrt(xs.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, xs.length - 1)); return sd > 0 ? row.slope! / sd : null; })();
   const line = b != null && row.intercept != null ? [{ x: x0, y: row.intercept + b * x0 }, { x: x1, y: row.intercept + b * x1 }] : null;
   const latest = row.latest;
-  const obsHeads = driversObsHeads(unit, yLabel, pooled);
+  const obsHeads = driversObsHeads(unit, yLabel, pooled, m ?? null);
   const residual = (o: { x: number; z: number; y: number }) => (b == null || row.intercept == null ? null : o.y - (row.intercept + b * (pooled ? o.z : o.x)));
   return (
     <div className="border border-border rounded p-2 space-y-2 min-w-0" data-testid="drivers-detail">
       <div className="text-xs font-semibold">{row.label} · {DRIVER_MEASURE_LABELS[row.measure]}{row.ticker ? ` · ${row.ticker}` : ` · ${row.names} names`}</div>
-      <div className="text-[10px] text-muted-foreground">x = {pooled ? `within-ticker z of ${row.label} ${DRIVER_MEASURE_LABELS[row.measure]}` : `${row.label} ${DRIVER_MEASURE_LABELS[row.measure]} (${unit})`} · y = {yLabel} % · n {row.n} · R² {num(row.r2, 2)} · t {signed(row.t, 2)}</div>
+      <div className="text-[10px] text-muted-foreground">x = {pooled ? `within-ticker z of ${row.label} ${DRIVER_MEASURE_LABELS[row.measure]}` : `${row.label} ${DRIVER_MEASURE_LABELS[row.measure]} (${unit})`} · y = {yLabel} {m ? (m.unit === "%" ? "%" : `(${m.unit || "units"})`) : "%"} · n {row.n} · R² {num(row.r2, 2)} · t {signed(row.t, 2)}</div>
       <div className="h-56" data-testid="drivers-scatter">
         <ResponsiveContainer width="100%" height="100%">
           <ScatterChart margin={{ top: 8, right: 12, bottom: 8, left: -8 }}>
@@ -374,7 +415,7 @@ function Detail({ row, yLabel }: { row: DriverRow; yLabel: string }) {
             <Tooltip cursor={{ strokeDasharray: "3 3" }} content={({ payload }) => {
               const p = payload?.[0]?.payload as (typeof row.obs)[number] | undefined;
               if (!p) return null;
-              return <div className="rounded border border-border bg-popover px-2 py-1 text-[11px]"><div className="font-semibold">{p.ticker} {p.period || p.reportDate}</div><div>x {signed(p.x, 2, ` ${unit}`)}{pooled ? ` (z ${signed(p.z, 2)})` : ""}</div><div>y {signed(p.y, 2, "%")}</div></div>;
+              return <div className="rounded border border-border bg-popover px-2 py-1 text-[11px]"><div className="font-semibold">{p.ticker} {p.period || p.reportDate}</div><div>x {signed(p.x, 2, ` ${unit}`)}{pooled ? ` (z ${signed(p.z, 2)})` : ""}</div><div>y {yFmtOf(m ? m.unit : null)(p.y)}</div></div>;
             }} />
             <Scatter data={row.obs} isAnimationActive={false}>
               {row.obs.map((o, i) => <Cell key={i} fill={pooled ? colorOf(o.ticker) : "#60a5fa"} fillOpacity={latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? 1 : 0.65} stroke={latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? "#fff" : "none"} />)}

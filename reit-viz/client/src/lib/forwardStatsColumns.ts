@@ -83,14 +83,18 @@ const DEFS: ColumnDef<FsCtx>[] = [
     help: (c) => (isM(c)
       ? { does: `Share of ALL bars (event or not) after which ${c.metric} ${upV(c)} over the same horizon.`, read: `Compare with % ${upV(c)}: the gap is what the event adds.` }
       : { does: "Share of ALL bars (event or not) followed by a positive return over the same horizon.", read: "Compare with % up: the gap is what the event adds." }) },
-  { key: "anyDayMedian", unit: "%", header: "Any-day median %",
-    help: { does: "Median forward return over the same horizon starting from every trading day of the name." } },
-  { key: "allPrintsMedian", unit: "%", header: "All-prints median %",
-    help: { does: "Median forward return over the same horizon after EVERY print of the name (not just the matched ones); (n) = prints." } },
+  { key: "anyDayMedian", unit: "%", header: (c) => (isM(c) ? `Any-day median ${mu(c)}` : "Any-day median %"),
+    help: (c) => (isM(c)
+      ? { does: `Median ${chgOf(c)} over the same span starting from every trading day of the name (the unconditional baseline).` }
+      : { does: "Median forward return over the same horizon starting from every trading day of the name." }) },
+  { key: "allPrintsMedian", unit: "%", header: (c) => (isM(c) ? `All-prints median ${mu(c)}` : "All-prints median %"),
+    help: (c) => (isM(c)
+      ? { does: `Median ${chgOf(c)} over the same horizon after EVERY print of the name (not just the matched ones); (n) = prints.` }
+      : { does: "Median forward return over the same horizon after EVERY print of the name (not just the matched ones); (n) = prints." }) },
   { key: "vsAnyDay", unit: "pp", header: (c) => `${G.vsBaseline("any day", c.h)} (${du(c)})`,
     help: (c) => ({ ...GH.vsNormal("all bars (average)", c.h), does: `Event average − any-day average${c.h ? ` (${c.h})` : ""}, in ${du(c) === "pp" ? "percentage points" : du(c) === "bp" ? "basis points" : du(c)}.` }) },
-  { key: "vsAllPrints", unit: "pp", header: (c) => `${G.vsBaseline("all prints", c.h)} (pp)`,
-    help: (c) => ({ does: `Matched-prints median − all-prints median${c.h ? ` (${c.h})` : ""}, in percentage points.`, read: "Positive = prints like this one did better than a typical print." }) },
+  { key: "vsAllPrints", unit: "pp", header: (c) => `${G.vsBaseline("all prints", c.h)} (${du(c)})`,
+    help: (c) => ({ does: `Matched-prints median − all-prints median${c.h ? ` (${c.h})` : ""}, in ${du(c) === "pp" ? "percentage points" : du(c) === "bp" ? "basis points" : du(c)}.`, read: "Positive = prints like this one did better than a typical print." }) },
   { key: "median_vsAll", unit: "%", header: (c) => `Median${hz(c)} % (vs all)`,
     help: (c) => ({ does: `Median forward log-% return over ${c.h ?? "the horizon"} from dates in this state.`,
       read: "In brackets: the same median minus the median over ALL sample dates (the unconditional baseline), in pp." }) },

@@ -23,11 +23,13 @@
 import { CONCEPTS, CONCEPT_BY_ID, type ConceptDef } from "@shared/fundamentalConcepts";
 import { spearman } from "./pairRank";
 import { conceptSignalMetric, type FundMeasure } from "./fundamentalSignals";
-import { loadPrintEvents, loadReportedSurprise, REPORTED_SURPRISE_METRICS, type PrintEvent } from "./earningsReaction";
+import { loadPrintEvents, loadReportedSurprise, metricChangeAt, REPORTED_SURPRISE_METRICS, type PrintEvent, type PrintMeasure } from "./earningsReaction";
 import { loadMetricCatalog, conceptRowFor } from "./metricCatalog";
 import { loadFundamentalPeriods, periodOfPrint, type AllPeriods } from "./fundamentalPeriods";
-import { getMetricSeries, getTickerEvents, type TimeValue } from "./dataService";
+import { getMetricSeries, getMetricSeriesForTickers, getTickerEvents, type TimeValue } from "./dataService";
 import { fetchDailyAnySymbol } from "./mtfData";
+import { isPriceMetric, type ChangeMode, type ChangeUnitLabel } from "@shared/metricChange";
+import { clientSeriesChangeSpec } from "./metricChangeClient";
 
 // ── vocabulary ───────────────────────────────────────────────────────────────
 
@@ -84,6 +86,9 @@ export interface DriverInputs {
   tickers: DriverTickerInputs[];
   benchmark: string | null;
   skipped: Array<{ ticker: string; reason: string }>;
+  /** Y measured on a metric (docs/metric-expansion-partial-plan.md P2): y = the metric's change
+   *  across the print, in `unit`. Absent = the price reaction. */
+  measure?: { metric: string; mode: ChangeMode; unit: ChangeUnitLabel } | null;
 }
 
 export interface DriverCfg {
@@ -343,7 +348,7 @@ function benchReturn(bench: { dates: string[]; closes: number[] } | null, reacti
   return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
 }
 
-function reactionsOf(ev: PrintEvent, bench: { dates: string[]; closes: number[] } | null): { y: DriverPrint["y"]; yExcess: DriverPrint["yExcess"] } {
+export function reactionsOf(ev: PrintEvent, bench: { dates: string[]; closes: number[] } | null): { y: DriverPrint["y"]; yExcess: DriverPrint["yExcess"] } {
   const chain = (h: number): number | null => { const f = ev.fwd[h]; return f == null || !Number.isFinite(f) ? null : ((1 + ev.reactionRet / 100) * (1 + f / 100) - 1) * 100; };
   const y: DriverPrint["y"] = { react: ev.reactionRet, gap: ev.gapRet, d5: chain(5), d20: chain(20), d60: chain(60) };
   const yExcess = {} as DriverPrint["yExcess"];
@@ -354,21 +359,35 @@ function reactionsOf(ev: PrintEvent, bench: { dates: string[]; closes: number[] 
   return { y, yExcess };
 }
 
+/** No excess reaction: a metric's change minus a benchmark's PRICE move is meaningless. */
+const NO_Y: DriverPrint["y"] = { react: null, gap: null, d5: null, d20: null, d60: null };
+
+/** Y on a metric (P2): the metric's value on the bar BEFORE the reaction bar `r` (its last value
+ *  before the market saw the print) vs its value on the reaction bar (react) or h bars after it,
+ *  per the change rule. The open gap needs price opens, so it is null. Values are as of each
+ *  bar's own date (PrintMeasure), so nothing after a bar is read. */
+export function metricReactionsOf(ms: PrintMeasure, r: number): DriverPrint["y"] {
+  return { react: metricChangeAt(ms, r - 1, r), gap: null, d5: metricChangeAt(ms, r - 1, r + 5), d20: metricChangeAt(ms, r - 1, r + 20), d60: metricChangeAt(ms, r - 1, r + 60) };
+}
+
 export interface LoadDriverOpts {
   asOf?: string;
-  /** benchmark symbol for the excess reaction (null = none) */
+  /** benchmark symbol for the excess reaction (null = none; ignored on a metric measure) */
   benchmark?: string | null;
+  /** Y on a metric's change across the print instead of the price reaction (absent / "close" = price). */
+  measure?: { metric: string; mode?: ChangeMode } | null;
   onProgress?: (done: number, total: number) => void;
   cancel?: { current: boolean };
 }
 
-async function loadTicker(ticker: string, periods: AllPeriods | null, bench: { dates: string[]; closes: number[] } | null, asOf?: string): Promise<DriverTickerInputs | { reason: string }> {
+async function loadTicker(ticker: string, periods: AllPeriods | null, bench: { dates: string[]; closes: number[] } | null, asOf?: string, measure?: { metric: string; mode?: ChangeMode; pts: ReadonlyArray<{ time: string; value: number }> } | null): Promise<DriverTickerInputs | { reason: string }> {
   const t = ticker.toUpperCase();
   const mapped = CONCEPTS.filter((c) => c.kind !== "guidance" && conceptRowFor(t, c.id));
   if (!mapped.length) return { reason: "no reported fundamentals on file" };
-  const L = await loadPrintEvents(t, { asOf, surprise: { basis: "reported", metric: "auto", bars: 3 } }).catch(() => null);
+  const L = await loadPrintEvents(t, { asOf, surprise: { basis: "reported", metric: "auto", bars: 3 }, ...(measure ? { measure } : {}) }).catch(() => null);
   if (!L) return { reason: "no price history" };
   if (!L.events.length) return { reason: "no earnings prints (workbook dates + FMP)" };
+  if (measure && !L.measure?.available) return { reason: `no ${measure.metric} series` };
   const headline = conceptRowFor(t, "ffo_ps") ? "ffo_ps" : conceptRowFor(t, "eps") ? "eps" : null;
   // every measure of every mapped concept (the virtual names resolve per company through the concept map)
   const series = new Map<string, TimeValue[]>();
@@ -405,7 +424,7 @@ async function loadTicker(ticker: string, periods: AllPeriods | null, bench: { d
     }
     if (!any) continue; // a print before the sheet starts
     const period = periodOfPrint(periods, t, "Q", e.reportDate)?.label ?? "";
-    prints.push({ reportDate: e.reportDate, reactionDate: e.reactionDate, period, ...reactionsOf(e, bench), x });
+    prints.push({ reportDate: e.reportDate, reactionDate: e.reactionDate, period, ...(L.measure ? { y: metricReactionsOf(L.measure, e.reactionIdx), yExcess: { ...NO_Y } } : reactionsOf(e, bench)), x });
   }
   if (!prints.length) return { reason: "no print carries a reported value" };
   return { ticker: t, concepts: Object.fromEntries(mapped.map((c) => [c.id, { id: c.id, label: c.label, group: c.group }])), headline, prints };
@@ -414,17 +433,22 @@ async function loadTicker(ticker: string, periods: AllPeriods | null, bench: { d
 /** Assemble the inputs for a set of names (bounded concurrency; names without fundamentals / prints are listed in `skipped`). */
 export async function loadDriverInputs(tickers: string[], opts: LoadDriverOpts = {}): Promise<DriverInputs> {
   await loadMetricCatalog().catch(() => null);
-  const [periods, benchDaily] = await Promise.all([
+  const mCfg = opts.measure && !isPriceMetric(opts.measure.metric) ? opts.measure : null;
+  const [periods, benchDaily, mBatch] = await Promise.all([
     loadFundamentalPeriods().catch(() => null),
-    opts.benchmark ? fetchDailyAnySymbol(opts.benchmark).catch(() => null) : Promise.resolve(null),
+    opts.benchmark && !mCfg ? fetchDailyAnySymbol(opts.benchmark).catch(() => null) : Promise.resolve(null),
+    // The metric is BATCH-loaded for every name in one request, never fetched name by name.
+    mCfg && tickers.length ? getMetricSeriesForTickers(tickers, [mCfg.metric]).catch(() => ({} as Record<string, Record<string, TimeValue[]>>)) : Promise.resolve(null),
   ]);
   const bench = benchDaily && benchDaily.dates.length ? { dates: benchDaily.dates, closes: benchDaily.adjCloses.length === benchDaily.dates.length ? benchDaily.adjCloses : benchDaily.closes } : null;
   const out: DriverInputs = { tickers: [], benchmark: bench ? opts.benchmark!.toUpperCase() : null, skipped: [] };
+  if (mCfg) { const spec = clientSeriesChangeSpec(mCfg.metric, mCfg.mode); out.measure = { metric: mCfg.metric, mode: spec.mode, unit: spec.unit }; }
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (next < tickers.length && !opts.cancel?.current) {
       const t = tickers[next++];
-      const r = await loadTicker(t, periods, bench, opts.asOf).catch((e) => ({ reason: String(e?.message ?? e) }));
+      const mt = mCfg ? { metric: mCfg.metric, mode: mCfg.mode, pts: Object.values(mBatch?.[t] ?? {})[0] ?? [] } : null;
+      const r = await loadTicker(t, periods, bench, opts.asOf, mt).catch((e) => ({ reason: String(e?.message ?? e) }));
       if ("reason" in r) out.skipped.push({ ticker: t.toUpperCase(), reason: r.reason });
       else out.tickers.push(r);
       done++; opts.onProgress?.(done, tickers.length);

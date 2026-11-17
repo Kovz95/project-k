@@ -22,6 +22,25 @@ import { shiftPeriodEnd } from "@shared/fundamentalTransforms";
 import { API_BASE } from "@/lib/queryClient";
 import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeries";
 import { detectFyRolls, fyRollsFromDates, type RollInfo } from "@/lib/attribution";
+import { changeBy, carryForwardOntoDates, isPriceMetric, type ChangeMode, type ChangeSpec, type ChangeUnitLabel } from "@shared/metricChange";
+import { clientSeriesChangeSpec } from "@/lib/metricChangeClient";
+
+// ── Measure (docs/metric-expansion-partial-plan.md P1) ───────────────────────
+// What the forward stats and the post-print path measure: price (default, every
+// number unchanged) or a metric's change ACROSS the print — from the bar before
+// the reaction bar to reaction bar + h — per the change rule (% for multiples,
+// bp for yields, level for series that can go ≤ 0). The reaction day, open gap,
+// run-up, BMO / AMC timing and which prints exist stay on price.
+export interface PrintMeasure {
+  /** Metric values on the price axis, as of their own dates (null = unknown that day). */
+  values: Array<number | null>;
+  /** Client-unit change spec (clientSeriesChangeSpec: the ×100 yield rule). */
+  spec: ChangeSpec;
+}
+/** A metric measure request: absent / "close" = price. `pts` = already-loaded points (a batch). */
+export interface MeasureCfg { metric: string; mode?: ChangeMode; pts?: ReadonlyArray<{ time: string; value: number }> | null }
+/** Cache key fragment: "" on price, so price keys are unchanged. */
+export const measureKey = (m?: MeasureCfg | null): string => (!m || isPriceMetric(m.metric) ? "" : `${m.metric}|${m.mode ?? ""}`);
 
 export const EARNINGS_HORIZONS = [1, 3, 5, 7, 10, 14, 20, 30, 60] as const;
 
@@ -154,6 +173,8 @@ export interface PrintInputs {
   surpriseBasis?: SurpriseBasis;
   /** Reported basis: the surprise of the print reported on `reportDate` whose reaction bar is `r` (null = unknown). */
   reported?: ((reportDate: string, r: number) => ReportedSurprise | null) | null;
+  /** Metric measure: fwd / path read the metric's change across the print instead of price. */
+  measure?: PrintMeasure | null;
 }
 
 export interface ReportedSurprise { pct: number; kind: ReportedSurpriseKind; actual: number; base: number }
@@ -216,6 +237,19 @@ export function reactionBarIndex(date: string, timing: "bmo" | "amc", dates: str
 
 const pct = (a: number, b: number) => (b > 0 && a > 0 ? (a / b - 1) * 100 : NaN);
 
+/** The metric's change from bar `a` to bar `b` in the measure's unit (null when either is unknown). */
+export function metricChangeAt(ms: PrintMeasure, a: number, b: number): number | null {
+  if (a < 0 || b < 0 || a >= ms.values.length || b >= ms.values.length) return null;
+  const v = changeBy(ms.values[a], ms.values[b], ms.spec);
+  return v != null && Number.isFinite(v) ? v : null;
+}
+
+/** The metric's points onto the price axis AS OF their own dates (a value stamped on day d is
+ *  first usable on the first bar ≥ d, never earlier), so no future value leaks backwards. */
+export function alignMeasure(dates: string[], pts: ReadonlyArray<{ time: string; value: number }>): Array<number | null> {
+  return carryForwardOntoDates(pts.filter((p) => Number.isFinite(p.value)).map((p) => ({ time: p.time.slice(0, 10), value: p.value })), dates);
+}
+
 /** Every print as a PrintEvent (sorted by date; prints without a reaction bar
  *  or a prior bar are dropped). */
 export function buildPrintEvents(input: PrintInputs): PrintEvent[] {
@@ -225,6 +259,7 @@ export function buildPrintEvents(input: PrintInputs): PrintEvent[] {
   const n = dates.length;
   const rawCloses = input.rawCloses && input.rawCloses.length === n ? input.rawCloses : null;
   const opens = input.opens && input.opens.length === n ? input.opens : null;
+  const ms = input.measure && input.measure.values.length === n ? input.measure : null;
   // Majority timing among known rows (fallback for unknown ones).
   let bmo = 0, amc = 0;
   for (const p of input.prints) { if (p.time === "bmo") bmo++; else if (p.time === "amc") amc++; }
@@ -254,9 +289,16 @@ export function buildPrintEvents(input: PrintInputs): PrintEvent[] {
     const runUp = {} as Record<RunUpBars, number | null>;
     for (const k of RUNUP_WINDOWS) { const v = r - 1 - k >= 0 ? pct(closes[r - 1], closes[r - 1 - k]) : NaN; runUp[k] = Number.isFinite(v) ? v : null; }
     const fwd: Record<number, number | null> = {};
-    for (const h of horizons) { const v = r + h < n ? pct(closes[r + h], closes[r]) : NaN; fwd[h] = Number.isFinite(v) ? v : null; }
     const path: number[] = [];
+    if (ms) {
+      // Metric measure: the metric's change from the bar BEFORE the reaction bar (its last
+      // value before the market saw the print) to reaction bar + h, per the change rule.
+      for (const h of horizons) fwd[h] = r + h < n ? metricChangeAt(ms, r - 1, r + h) : null;
+      for (let d = 0; d <= maxH; d++) { const v = r + d < n ? metricChangeAt(ms, r - 1, r + d) : null; path.push(v ?? NaN); }
+    } else {
+    for (const h of horizons) { const v = r + h < n ? pct(closes[r + h], closes[r]) : NaN; fwd[h] = Number.isFinite(v) ? v : null; }
     for (let d = 0; d <= maxH; d++) path.push(r + d < n ? pct(closes[r + d], closes[r]) : NaN);
+    }
     const sp = (act: number | null | undefined, est: number | null | undefined) =>
       act != null && est != null && Number.isFinite(act) && Number.isFinite(est) && est !== 0 ? ((act - est) / Math.abs(est)) * 100 : null;
     const epsSurprisePct = sp(p.epsActual, p.epsEstimated);
@@ -384,13 +426,23 @@ export function summarizePrints(
   allPrints: PrintEvent[],
   horizons: readonly number[] = EARNINGS_HORIZONS,
   allDays?: { closes: number[] } | null,
+  /** Metric measure: the every-bar baseline reads the metric's change the same way the
+   *  prints do (bar i−1 → bar i+h), not price. */
+  measure?: PrintMeasure | null,
 ): PrintSummary {
   const hs = [...horizons];
   const col = (evs: PrintEvent[], h: number) => evs.map((e) => e.fwd[h]).filter((v): v is number => v != null && Number.isFinite(v));
   const stats = hs.map((h) => computeHorizonStats(col(matched, h), h));
   const baselinePrints = hs.map((h) => computeHorizonStats(col(allPrints, h), h));
   let baselineAllDays: HorizonStats[];
-  if (allDays && allDays.closes.length) {
+  if (measure && measure.values.length) {
+    const L = measure.values.length;
+    baselineAllDays = hs.map((h) => {
+      const arr: number[] = [];
+      for (let i = 1; i + h < L; i++) { const v = metricChangeAt(measure, i - 1, i + h); if (v != null) arr.push(v); }
+      return computeHorizonStats(arr, h);
+    });
+  } else if (allDays && allDays.closes.length) {
     const c = allDays.closes;
     baselineAllDays = hs.map((h) => {
       const arr: number[] = [];
@@ -417,6 +469,12 @@ export function verdictFor(reactionRet: number, s: HorizonStats | undefined, min
   const cont = dirUp ? s.median >= 1 && s.pUp >= 0.6 : s.median <= -1 && s.pUp <= 0.4;
   const rev = dirUp ? s.median <= -1 && s.pUp <= 0.4 : s.median >= 1 && s.pUp >= 0.6;
   return cont ? "follow" : rev ? "fade" : "noise";
+}
+
+/** Follow / Fade under a measure: its thresholds (median ≥ 1 pp, 60% that way) are tuned for
+ *  price %, so on a metric measure there is NO verdict (null = hidden). Price = verdictFor. */
+export function measureVerdict(isMetric: boolean, reactionRet: number, s: HorizonStats | undefined, minN = 10): Verdict | null {
+  return isMetric ? null : verdictFor(reactionRet, s, minN);
 }
 
 /** One Earnings Screen row's stats at `horizon`. When peers top up the matched
@@ -555,6 +613,9 @@ export interface LoadedPrints {
   relativeTo?: string | null;
   /** The surprise basis the events carry + whether the consensus series existed. */
   surprise: SurpriseConfig & { available: boolean; /** last date the consensus series is known (the workbook date) */ consensusTo: string | null };
+  /** Metric measure of this load (absent = price): fwd / path are the metric's change. `available`
+   *  false = the name has no series for the metric (its fwd / path are then all unknown, never price). */
+  measure?: PrintMeasure & { metric: string; mode: ChangeMode; unit: ChangeUnitLabel; available: boolean; key: string };
 }
 
 /** Workbook earnings dates (authoritative for existence) + FMP rows (timing +
@@ -564,9 +625,13 @@ export interface LoadedPrints {
  *  after that day. `relativeTo` swaps the prices for the ratio ticker ÷ relativeTo,
  *  so reactions and forward returns read relative to that name; which prints
  *  exist, their timing and their surprise stay the ticker's. */
-export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; horizons?: readonly number[]; surprise?: SurpriseConfig | null; relativeTo?: string | null }): Promise<LoadedPrints | null> {
+export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; horizons?: readonly number[]; surprise?: SurpriseConfig | null; relativeTo?: string | null; measure?: MeasureCfg | null }): Promise<LoadedPrints | null> {
   const t = ticker.toUpperCase();
   const rel = opts?.relativeTo ? opts.relativeTo.toUpperCase() : null;
+  // A metric measure applies to a name's own prints; a ratio (relativeTo) stays on price.
+  const mCfg = opts?.measure && !isPriceMetric(opts.measure.metric) && !rel ? opts.measure : null;
+  const mPtsP: Promise<ReadonlyArray<{ time: string; value: number }>> = !mCfg ? Promise.resolve([])
+    : mCfg.pts ? Promise.resolve(mCfg.pts) : getMetricSeries(t, mCfg.metric, { slim: true }).catch(() => []);
   const sc: SurpriseConfig = { ...DEFAULT_SURPRISE, ...(opts?.surprise ?? {}) };
   const sDef = sc.basis === "revision" ? surpriseMetricDef(sc.metric) : undefined;
   const rDef = sc.basis === "reported" ? surpriseMetricDef(sc.metric) ?? surpriseMetricDef("auto")! : undefined;
@@ -622,11 +687,19 @@ export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; ho
   const printsInRange = prints.filter((p) => p.date <= asOfCut);
   const consensus = sc.basis === "revision" && consSeries.length ? { values: alignConsensus(dates, consSeries), bars: sc.bars } : null;
   const reported = rDef ? await loadReportedSurprise(t, rDef, dates, knownRolls).catch(() => null) : null;
-  const events = buildPrintEvents({ ticker: t, dates, closes, rawCloses: daily.closes.slice(0, n), opens: daily.opens.slice(0, n), prints: printsInRange, horizons: opts?.horizons, consensus, surpriseBasis: sc.basis, reported: reported?.lookup ?? null });
+  let measure: LoadedPrints["measure"];
+  if (mCfg) {
+    const pts = await mPtsP;
+    // Aligned onto the as-of-cut dates only, so nothing after `asOf` (or after a bar) is read.
+    const values = alignMeasure(dates, pts);
+    const spec = clientSeriesChangeSpec(mCfg.metric, mCfg.mode);
+    measure = { values, spec, metric: mCfg.metric, mode: spec.mode, unit: spec.unit, available: values.some((v) => v != null), key: measureKey(mCfg) };
+  }
+  const events = buildPrintEvents({ ticker: t, dates, closes, rawCloses: daily.closes.slice(0, n), opens: daily.opens.slice(0, n), prints: printsInRange, horizons: opts?.horizons, consensus, surpriseBasis: sc.basis, reported: reported?.lookup ?? null, ...(measure ? { measure } : {}) });
   const seriesEnd = dates[dates.length - 1];
   const past = printsInRange.map((p) => p.date).filter((d) => d <= seriesEnd).sort();
   const future = prints.map((p) => p.date).filter((d) => d > seriesEnd).sort();
-  return { ticker: t, relativeTo: rel, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed }, surprise: { ...sc, available: sc.basis === "fmp" ? fmp.length > 0 : sc.basis === "reported" ? !!reported?.available : consSeries.length > 0, consensusTo: consSeries.length ? consSeries[consSeries.length - 1].time.slice(0, 10) : null } };
+  return { ticker: t, relativeTo: rel, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed }, surprise: { ...sc, available: sc.basis === "fmp" ? fmp.length > 0 : sc.basis === "reported" ? !!reported?.available : consSeries.length > 0, consensusTo: consSeries.length ? consSeries[consSeries.length - 1].time.slice(0, 10) : null }, ...(measure ? { measure } : {}) };
 }
 
 /** a ÷ b on the dates both legs share, in the shape the print builder reads. */

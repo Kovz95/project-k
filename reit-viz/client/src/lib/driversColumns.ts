@@ -15,9 +15,19 @@ export interface DriversColCtx {
   y: string;
   /** Group view: the names are pooled after a within-name z of each KPI. */
   pooled: boolean;
+  /** Y measured on a metric (docs/metric-expansion-partial-plan.md P2): the metric whose change
+   *  across the print is y. Absent on price, so price headers are unchanged. */
+  metric?: string;
+  /** Change unit of y on a metric: "%" or "bp" / "pp" / "" (level change). */
+  unit?: "%" | "bp" | "pp" | "";
 }
 
-const yTxt = (c: DriversColCtx) => `the ${c.y} return`;
+/** Y on a metric? */
+const isM = (c: Pick<DriversColCtx, "metric">) => c.metric != null;
+/** Unit tag of y on a metric: "(%)" / "(bp)" / "(pp)" / "(units)". */
+const mu = (c: Pick<DriversColCtx, "unit">) => `(${c.unit == null || c.unit === "%" ? "%" : c.unit === "" ? "units" : c.unit})`;
+const unitWord = (c: Pick<DriversColCtx, "unit">) => (c.unit == null || c.unit === "%" ? "% change" : c.unit === "bp" ? "basis points" : c.unit === "pp" ? "percentage points" : "the metric's own units");
+const yTxt = (c: DriversColCtx) => (isM(c) ? `the ${c.y} (${unitWord(c)})` : `the ${c.y} return`);
 
 const DEFS: ColumnDef<DriversColCtx>[] = [
   { key: "label", header: "KPI", help: { does: "The reported KPI (from the uploaded fundamentals, through the concept map)." } },
@@ -29,8 +39,8 @@ const DEFS: ColumnDef<DriversColCtx>[] = [
     help: (c) => ({ ...GH.sampleSize(`prints in the fit (each with a KPI reading and ${yTxt(c)})`), note: "\"thin\" = fewer prints than the reliability floor." }) },
   { key: "sign", header: "Direction",
     help: { does: "▲ = a higher reading went with a higher reaction; ▼ = a higher reading went with a lower reaction (the sign of the slope)." } },
-  { key: "slope", unit: "%", header: "Reaction per +1σ %",
-    help: (c) => ({ does: `Change in ${yTxt(c)}, in %, for a reading one standard deviation higher (the regression slope scaled to 1σ of the KPI${c.pooled ? "; pooled rows use the within-name z, so 1σ is each name's own" : ""}).` }) },
+  { key: "slope", unit: "%", header: (c) => (isM(c) ? `Re-rate per +1σ ${mu(c)}` : "Reaction per +1σ %"),
+    help: (c) => ({ does: `Change in ${yTxt(c)}, in ${isM(c) ? unitWord(c) : "%"}, for a reading one standard deviation higher (the regression slope scaled to 1σ of the KPI${c.pooled ? "; pooled rows use the within-name z, so 1σ is each name's own" : ""}).` }) },
   { key: "r", header: "Correlation", help: (c) => ({ does: `Pearson correlation between the KPI reading and ${yTxt(c)} across the prints.`, read: "−1 to +1; 0 = no straight-line relation." }) },
   { key: "r2", header: "R²", help: { does: "Share of the variation in the reaction that the KPI reading explains in a straight-line fit (0–1).", read: "Square of the correlation." } },
   { key: "t", header: `${G.tStat} (by |t|)`, filterLabel: `${G.tStat} (signed)`,
@@ -40,7 +50,9 @@ const DEFS: ColumnDef<DriversColCtx>[] = [
   { key: "rho", header: "Rank correlation",
     help: (c) => ({ does: `Spearman rank correlation between the KPI reading and ${yTxt(c)}.`, read: "Like Correlation but on ranks, so one extreme print can't dominate it." }) },
   { key: "hit", unit: "%", header: "% same direction",
-    help: (c) => ({ does: `Share of prints where an above-median reading went with a positive ${c.y} return and a below-median reading with a negative one (ties skipped).`,
+    help: (c) => ({ does: isM(c)
+        ? `Share of prints where an above-median reading went with a rise in ${c.metric} (${c.y}) and a below-median reading with a fall (ties skipped).`
+        : `Share of prints where an above-median reading went with a positive ${c.y} return and a below-median reading with a negative one (ties skipped).`,
       read: "50% = coin flip. It assumes higher reading = better, so for a ▼ driver a LOW value is the consistent one." }) },
   { key: "partialR", header: "Corr ex-headline surprise",
     help: { does: "Correlation of the KPI with the reaction after the headline surprise (FFO/share vs Street, else EPS) is regressed out of both.",
@@ -53,8 +65,10 @@ const DEFS: ColumnDef<DriversColCtx>[] = [
     help: (c) => (c.pooled
       ? { does: "How unusual the latest reading is for its own company: standard deviations from that company's mean reading (the within-name z the pooled fit uses).", read: "|z| ≥ 2 = an unusually high or low reading." }
       : { does: "How unusual the latest reading is: standard deviations from the mean of the readings in the fit.", read: "|z| ≥ 2 = an unusually high or low reading." }) },
-  { key: "implied", unit: "%", header: "Implied reaction %",
-    help: (c) => ({ does: `The fitted ${c.y} return for the latest print's reading alone (a + b·reading from the regression).`, read: "What this KPI by itself said the stock should have done." }) },
+  { key: "implied", unit: "%", header: (c) => (isM(c) ? `Implied re-rate ${mu(c)}` : "Implied reaction %"),
+    help: (c) => (isM(c)
+      ? { does: `The fitted ${c.y}, in ${unitWord(c)}, for the latest print's reading alone (a + b·reading from the regression).`, read: `What this KPI by itself said ${c.metric} should have done across the print.` }
+      : { does: `The fitted ${c.y} return for the latest print's reading alone (a + b·reading from the regression).`, read: "What this KPI by itself said the stock should have done." }) },
 ];
 
 export const DRIVERS_COLS = catalogIndex(DEFS);
@@ -67,7 +81,17 @@ export function driversHead(key: string, ctx: DriversColCtx): { label: string; f
 }
 
 /** Observations (per-print) table headers in the detail panel. */
-export function driversObsHeads(unit: string, y: string, pooled: boolean): Record<"ticker" | "print" | "x" | "z" | "y" | "resid", { label: string; hint: Hint }> {
+export function driversObsHeads(unit: string, y: string, pooled: boolean, m?: Pick<DriversColCtx, "metric" | "unit"> | null): Record<"ticker" | "print" | "x" | "z" | "y" | "resid", { label: string; hint: Hint }> {
+  const base = driversObsHeadsPrice(unit, y, pooled);
+  if (!m || !isM(m)) return base;
+  return {
+    ...base,
+    y: { label: `Re-rate ${mu(m)}`, hint: { does: `The ${y} of this print, in ${unitWord(m)}.` } },
+    resid: { label: `Unexplained ${mu(m)}`, hint: { does: `The ${m.metric} change minus what the fitted line implied for this reading (the residual), in ${unitWord(m)}.`, read: "Large = the metric moved for reasons other than this KPI." } },
+  };
+}
+
+function driversObsHeadsPrice(unit: string, y: string, pooled: boolean): Record<"ticker" | "print" | "x" | "z" | "y" | "resid", { label: string; hint: Hint }> {
   return {
     ticker: { label: "Ticker", hint: { does: "The company of this print (pooled rows)." } },
     print: { label: "Print", hint: { does: "Fiscal period of the print and its report date." } },
