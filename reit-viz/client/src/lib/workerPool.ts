@@ -39,6 +39,10 @@ export interface EwoTask {
   closes: number[];
   highs: number[];
   lows: number[];
+  /** Metric runs (docs/metric-expansion-partial-plan.md P4): closes / highs / lows hold the
+   *  metric the EWO is computed on; this is the traded PRICE on the same bars, which every
+   *  forward profile reads. Absent = price run, unchanged. */
+  priceCloses?: number[] | null;
   params: {
     ewoFast: number[];
     ewoSlow: number[];
@@ -85,6 +89,10 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
   const { ticker, name, closes, highs, lows, params } = task;
   const n = closes.length;
   if (!Array.isArray(closes) || n < 252) return null;
+  // Outcomes on PRICE (metric runs); the signal-side series stay `closes` / `highs` / `lows`.
+  const px = task.priceCloses ?? closes;
+  // |MA| as the threshold base: a metric can be ≤ 0 (spreads); a price MA is > 0 (unchanged).
+  const abs = task.priceCloses ? Math.abs : (v: number) => v;
 
   // 252-day MA of closes — daily analog of the weekly path's 52-week MA,
   // used as the base for percent thresholds.
@@ -118,7 +126,7 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
       const warmup = Math.max(slow, 21) + 126;
 
       for (const thr of params.ewoThresholdPct) {
-        const thrLine = ma.map((v) => (v === null ? null : (thr / 100) * v));
+        const thrLine = ma.map((v) => (v === null ? null : (thr / 100) * abs(v)));
         const signals = detect(ewoVals, thrLine, warmup);
         const buyProfiles: any[] = [];
         const sellProfiles: any[] = [];
@@ -127,7 +135,7 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
           if (params.minHold > 0 && sig.index < lastIdx) continue;
           if (sig.index < 0 || sig.index >= n) continue;
           const profile = computeForwardProfile(
-            closes, sig.index, params.targetReturn as any, sig.direction, bandObj as any, params.minHold
+            px, sig.index, params.targetReturn as any, sig.direction, bandObj as any, params.minHold
           );
           sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
           if (params.minHold > 0) lastIdx = sig.index + params.minHold;
@@ -174,10 +182,10 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
   let currentValuePct: number | null = null;
   if (lastVal != null) {
     const slice = closes.slice(-bSlow);
-    const avg = slice.reduce((a, b) => a + b, 0) / Math.max(slice.length, 1);
+    const avg = abs(slice.reduce((a, b) => a + b, 0) / Math.max(slice.length, 1));
     if (avg > 0) currentValuePct = Math.round((lastVal / avg) * 1000) / 10;
   }
-  const thrAbs = (bThr / 100) * avgRecent;
+  const thrAbs = (bThr / 100) * abs(avgRecent);
   let currentSignal = "None";
   if (lastVal != null) {
     if (lastVal > thrAbs) currentSignal = thrAbs > 0 ? "Above +Thr" : "Above 0";
@@ -219,6 +227,8 @@ export interface EwoCoarseTask {
   highs: number[];
   lows: number[];
   dates: string[];
+  /** Metric runs: the traded price on the daily bars (see EwoTask.priceCloses). */
+  priceCloses?: number[] | null;
   params: EwoTask["params"];
 }
 
@@ -229,6 +239,9 @@ export interface EwoCoarseTask {
  */
 export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => boolean): Promise<any | null> {
   const { ticker, name, closes, highs, lows, dates, params, variant, mode } = task;
+  // Metric runs: forward profiles on PRICE (daily bars); thresholds on |metric MA|.
+  const px = task.priceCloses ?? closes;
+  const abs = task.priceCloses ? Math.abs : (v: number) => v;
   const isBand = params.returnMode === "band";
   const bandObj = isBand ? { minReturn: params.bandMin, maxReturn: params.bandMax } : null;
   const configs: any[] = [];
@@ -280,10 +293,10 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
     let currentValuePct: number | null = null;
     if (lastVal != null) {
       const slice = coarseCloses.slice(-bSlow);
-      const avg = slice.reduce((a, b) => a + b, 0) / Math.max(slice.length, 1);
+      const avg = abs(slice.reduce((a, b) => a + b, 0) / Math.max(slice.length, 1));
       if (avg > 0) currentValuePct = Math.round((lastVal / avg) * 1000) / 10;
     }
-    const thrAbs = (bThr / 100) * avgWk;
+    const thrAbs = (bThr / 100) * abs(avgWk);
     let currentSignal = "None";
     if (lastVal != null) {
       if (lastVal > thrAbs) currentSignal = thrAbs > 0 ? "Above +Thr" : "Above 0";
@@ -345,7 +358,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
         ).map((v: number) => (Number.isFinite(v) ? v : null));
         const warmup = Math.max(slow * (mode === "monthly" ? 21 : 5), 21) + 126;
         for (const thr of params.ewoThresholdPct) {
-          const thrLine = maDaily.map((v: number | null) => (v === null ? null : (thr / 100) * v));
+          const thrLine = maDaily.map((v: number | null) => (v === null ? null : (thr / 100) * abs(v)));
           const signals = detect(ewoDaily, thrLine, warmup);
           const buyProfiles: any[] = [];
           const sellProfiles: any[] = [];
@@ -353,7 +366,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
           for (const sig of signals) {
             if (params.minHold > 0 && sig.index < lastIdx) continue;
             if (sig.index < 0 || sig.index >= dailyLen) continue;
-            const profile = computeForwardProfile(closes, sig.index, params.targetReturn as any, sig.direction, bandObj as any, params.minHold);
+            const profile = computeForwardProfile(px, sig.index, params.targetReturn as any, sig.direction, bandObj as any, params.minHold);
             sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
             if (params.minHold > 0) lastIdx = sig.index + params.minHold;
           }
@@ -371,6 +384,14 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
     mode,
   );
   if (weekly.adjCloses.length < (mode === "monthly" ? 24 : 52)) return null;
+  // Metric runs: the EWO runs on the metric's own weekly / monthly CLOSES (a metric has no
+  // intrabar range), and the coarse bars carry the traded price for the page's price context.
+  let weeklyPrice: number[] | undefined;
+  if (task.priceCloses) {
+    weekly.highs = weekly.closes;
+    weekly.lows = weekly.closes;
+    weeklyPrice = (weeklyDownsample as any)({ dates, closes: px, adjCloses: px, highs: px, lows: px }, mode).closes;
+  }
   const MA_LEN = mode === "monthly" ? 12 : 52;
   const maWeekly: (number | null)[] = new Array(weekly.closes.length).fill(null);
   let sum = 0, cnt = 0;
@@ -390,7 +411,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
       const warmup = slow + 26;
       const ewoVals = ewo(weekly.highs, weekly.lows, fast, slow);
       for (const thr of params.ewoThresholdPct) {
-        const thrLine = maWeekly.map((v) => (v === null ? null : (thr / 100) * v));
+        const thrLine = maWeekly.map((v) => (v === null ? null : (thr / 100) * abs(v)));
         const signals = detect(ewoVals, thrLine, warmup);
         const buyProfiles: any[] = [];
         const sellProfiles: any[] = [];
@@ -399,7 +420,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
           if (params.minHold > 0 && sig.index < lastIdx) continue;
           const dailyIdx = (getDailyIndexFromWeekly as any)(sig.index, weekly);
           if (dailyIdx < 0) continue;
-          const profile = computeForwardProfile(closes, dailyIdx, params.targetReturn as any, sig.direction, bandObj as any, params.minHold);
+          const profile = computeForwardProfile(px, dailyIdx, params.targetReturn as any, sig.direction, bandObj as any, params.minHold);
           sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
           if (params.minHold > 0) lastIdx = sig.index + params.minHold;
         }
@@ -415,6 +436,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
       volumes: weekly.volumes,
       dates: weekly.dates,
       dailyIndexMap: weekly.dailyIndexMap,
+      ...(weeklyPrice ? { priceCloses: weeklyPrice } : {}),
     },
   });
 }

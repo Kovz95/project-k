@@ -12,6 +12,7 @@ import { filterByDateRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
+import { loadSignalSeries } from "@/lib/signalSeries";
 
 const at = stochOscillator as any;
 const Ft = detectSignals as any;
@@ -71,16 +72,41 @@ export interface OscPriceData {
   volumes: number[];
   priceDates: string[];
   globalIndices: number[];
+  /** Metric runs (docs/metric-expansion-partial-plan.md P4): `closes` / `highs` / `lows` all
+   *  hold the METRIC (carried onto price dates, no lookahead) the oscillator is computed on;
+   *  this is the traded price on the same bars — every forward return / P&L reads it.
+   *  Absent = price run (closes are the price, exactly as before). */
+  priceCloses?: number[];
 }
+
+/** The traded price of a run's series: the price array on a metric run, else the closes. */
+export const tradePricesOf = (d: { closes: number[]; priceCloses?: number[] | null }): number[] => d.priceCloses ?? d.closes;
 
 /** The page's per-ticker fetch (pairs as "__PAIR__" / "__PAIR__:A:B"). */
 export async function fetchOscTickerData(
   ticker: string,
   allDates: string[],
-  p: { pairTickerA: string; pairTickerB: string; dateRange: any },
+  p: { pairTickerA: string; pairTickerB: string; dateRange: any; metric?: string | null },
 ): Promise<OscPriceData | null> {
   const { pairTickerA, pairTickerB, dateRange } = p;
-  if (ticker === "__PAIR__" || ticker.startsWith("__PAIR__:")) {
+  const isPairTicker = ticker === "__PAIR__" || ticker.startsWith("__PAIR__:");
+  if (p.metric && !isPairTicker && !ticker.startsWith("BASKET:")) {
+    // Signal on the metric (H = L = C = the metric), outcomes on PRICE. Pairs / baskets stay on price.
+    const ss = await loadSignalSeries(ticker, { kind: "workbook", metric: p.metric }, { dateRange, minBars: 252 }).catch(() => null);
+    if (!ss) return null;
+    const globalMap = new Map<string, number>();
+    for (let i = 0; i < allDates.length; i++) globalMap.set(allDates[i], i);
+    return {
+      closes: ss.signal,
+      highs: ss.signal,
+      lows: ss.signal,
+      volumes: ss.volumes,
+      priceDates: ss.dates,
+      globalIndices: ss.dates.map((d) => globalMap.get(d) ?? -1),
+      priceCloses: ss.price,
+    };
+  }
+  if (isPairTicker) {
     const [legA, legB] = ticker.startsWith("__PAIR__:")
       ? ticker.slice(9).split(":")
       : [pairTickerA, pairTickerB];
@@ -148,7 +174,8 @@ export function ewoFiringOn(
     warmup = Math.max(Math.max(screen.fast, screen.slow) * expand.mult, 21) + 126;
   }
   const lastPrice = closesArr[closesArr.length - 1] ?? 0;
-  const thrAbs = (screen.thr / 100) * lastPrice;
+  // |level|: a metric can sit at or below zero (spreads); prices are > 0, so unchanged there.
+  const thrAbs = (screen.thr / 100) * Math.abs(lastPrice);
   return buildFiringInfo(Ft(vals, thrAbs, warmup), datesArr);
 }
 
@@ -157,9 +184,12 @@ export function ewoFiringOn(
 export function oscScreenFiring(
   screen: ScreenSpec,
   priceData: OscPriceData,
-  p: { frequency: string; stochSignalMode: string },
+  p: { frequency: string; stochSignalMode: string; closeOnly?: boolean },
 ): FiringInfo | null {
   const { frequency, stochSignalMode } = p;
+  // Metric runs are close-only by construction; price runs only when asked (Stochastic (close-only)).
+  const isMetric = !!priceData.priceCloses;
+  const closeOnly = !!p.closeOnly || isMetric;
   const ht = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   if (screen.family === "ewo") {
     if (frequency === "daily") {
@@ -182,6 +212,8 @@ export function oscScreenFiring(
       coarseMode,
     );
     if (weekly.adjCloses.length < (coarseMode === "monthly" ? 24 : 52)) return null;
+    // A metric's EWO runs on its (weekly / monthly) closes, as the worker's period kernel.
+    if (isMetric) return ewoFiringOn(screen, weekly.closes, weekly.closes, weekly.closes, weekly.dates);
     return ewoFiringOn(screen, weekly.highs, weekly.lows, weekly.closes, weekly.dates);
   }
 
@@ -204,6 +236,7 @@ export function oscScreenFiring(
     if (weeklyObj.closes.length < minLen) return null;
     wkCloses_ = weeklyObj.closes; wkHighs = weeklyObj.highs; wkLows = weeklyObj.lows;
   }
+  if (closeOnly) { wkHighs = wkCloses_; wkLows = wkCloses_; }
   const { kLen, sk, sd, os, ob } = screen;
   if (os >= ob) return null;
   const { k: kLine, d: dLine } = Kt(wkHighs, wkLows, wkCloses_, kLen, sk, sd);

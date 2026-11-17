@@ -316,9 +316,29 @@ export const OSC_HINTS: HintCatalog = {
   "osc-cfg-col-peak": { does: "Avg path high: average highest running return reached inside the horizon (raw sign: the typical maximum favourable excursion for buys, the heat taken for sells)." },
   "osc-cfg-col-trough": { does: "Avg path low: average lowest running return reached inside the horizon (raw sign: the typical drawdown a buy sat through, the favourable run for sells)." },
   "osc-cfg-col-pf": { does: "Profit factor: sum of winning returns ÷ absolute sum of losing returns; ∞ when nothing lost." },
+
+  // ── Input Series / close-only stochastic (docs/metric-expansion-partial-plan.md P4) ──
+  "osc-stoch-range-hl": {
+    does: "Classic slow stochastic: %K = where the close sits between the lowest LOW and highest HIGH of the last K bars. The default for price runs.",
+    note: "Not available on a metric run: a metric has no intrabar high or low.",
+  },
+  "osc-stoch-range-close": {
+    does: "Stochastic (close-only): %K = where the close sits between the lowest and highest CLOSE of the last K bars (no highs or lows). Same smoothing, %D and signals as the classic one.",
+    read: "Equals the classic stochastic on a series whose high = low = close. Config labels read 'Stoch close-only(…)' so it's never mistaken for the classic one.",
+    note: "Opt-in on price (default off). A metric run always uses it — picked automatically, the classic button disabled.",
+  },
 };
 
 export const OSC_EXPLAINERS: ExplainerCatalog = {
+  "osc-stoch-range": {
+    title: "Stochastic range: High/Low vs close-only",
+    intro: "Both compute raw %K over K bars, smooth it by SMA(smooth K) and take %D = SMA(smooth D); they differ only in the range the close is placed in.",
+    rows: [
+      { label: "High/Low (classic)", does: "%K = 100 × (close − lowest low) / (highest high − lowest low).", reads: "Where the close sits inside the bars' full trading range." },
+      { label: "Stochastic (close-only)", does: "%K = 100 × (close − lowest close) / (highest close − lowest close).", reads: "Where the close sits among its own recent closes; less noisy wicks, slightly larger swings." },
+    ],
+    finding: "Input Series 'Metric…' runs the oscillator on a metric (P/FFO, a yield, short interest…) carried onto trading days with no lookahead; it is always close-only, EWO uses the metric itself, and every hit rate / return stays on the stock's price. Pairs and combined baskets stay on price.",
+  },
   "osc-indicator": {
     title: "Slow Stochastic vs Elliott Wave Oscillator",
     intro: "Both families detect crossings on the oscillator and score the same forward-return table; they differ in what is swept and how fast the sweep runs.",

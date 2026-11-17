@@ -23,8 +23,20 @@ import { catalogIndex, headerOf, helpOf, type ColumnDef } from "@/lib/columns/ty
 import { G, GH } from "@/lib/columns/glossary";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { HARSI_DECILES_ALERT_KIND, HARSI_DECILES_ALERT_ROUTE, buildHarsiDecilesAlertSpec, harsiDecilesAlertLabel, normalizeHarsiDecilesAlert } from "@/lib/harsiDecilesAlert";
+import MetricPicker from "@/components/MetricPicker";
+import { Hinted } from "@/components/Hinted";
+import { getMetricSeriesForTickers } from "@/lib/dataService";
+import { splitOntoPrice } from "@/lib/signalSeries";
+import { metricPointsUpTo } from "@/lib/metricOnPrice";
+import { densityGate } from "@shared/metricDensity";
 
 type Metric = "excess" | "shrunk" | "mean" | "median" | "hit" | "n";
+/** Hover hint for the "signal on" picker (docs/metric-expansion-partial-plan.md P6). */
+const SIGNAL_METRIC_HINT = {
+  does: "What the weekly and daily HARSI RSIs are computed on: Price (default) or a metric such as P/FFO FY2, a yield or short interest. Forward returns always stay on the stock's price.",
+  read: "The metric is carried onto trading days as of its own date (no lookahead), with high = low = close since a metric has no intrabar range. Re-run to apply; switching clears the grid.",
+  note: "The daily grid needs a series that changes daily: monthly or quarterly metrics are refused, and names without enough metric history are skipped (counted under the controls).",
+};
 const SPLIT_LABEL: Record<DecileSplit, string> = { all: "All", train: "Train", test: "Test" };
 /** Significance marks from the BH q-value. */
 const sigMark = (c: CellStat) => (c.q < 0.05 ? "••" : c.q < 0.1 ? "•" : "");
@@ -111,6 +123,23 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DecileResult | null>(null);
   const dataRef = useRef<Inputs | null>(null);
+  // Signal metric (docs/metric-expansion-partial-plan.md P6): the HARSI RSIs run on the metric,
+  // forward returns on price. undefined = price.
+  const signalMetric = cfg.signalMetric;
+  /** The metric the shown result was computed on ("" = price) — the caption follows the RESULT. */
+  const [resultMetric, setResultMetric] = useState<string>("");
+  /** Names a metric run left out (no metric / too sparse for a daily grid). */
+  const [skipNote, setSkipNote] = useState<string | null>(null);
+  // Runs tag themselves; a metric switch bumps the token so a run in flight can't land under it.
+  const runTokenRef = useRef(0);
+  const setSignalMetric = (m: string) => {
+    const next = !m || m === "close" ? undefined : m;
+    if ((next ?? "") === (signalMetric ?? "")) return;
+    runTokenRef.current++;
+    setResult(null); setSel(null); setSkipNote(null); setError(null);
+    setRunning(false); setProgress(null);
+    patch({ signalMetric: next });
+  };
   const horizon = cfg.horizon;
   const setHorizon = (v: string) => patch({ horizon: v });
   const metric = cfg.metric as Metric;
@@ -178,20 +207,43 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
   const lastScopeRef = useRef("app universe");
   const run = async () => {
     lastScopeRef.current = scopeLabel;
-    setRunning(true); setError(null); setResult(null); setSel(null);
+    const token = ++runTokenRef.current;
+    const live = () => token === runTokenRef.current;
+    const metric = signalMetric ?? null;
+    setRunning(true); setError(null); setResult(null); setSel(null); setSkipNote(null);
     try {
       const list = runList.slice();
       setProgress({ done: 0, total: list.length });
       const inputs: DecileTickerInput[] = [];
       const names = new Map<string, string>();
+      // Metric runs: the metric for every name in ONE batch request; names whose metric is
+      // monthly / quarterly are refused (the daily grid needs a daily-changing series).
+      const metricAll = metric ? await getMetricSeriesForTickers(list.map((t) => t.ticker), [metric]).catch(() => ({} as Record<string, Record<string, { time: string; value: number }[]>>)) : null;
+      if (!live()) return;
+      let noMetric = 0;
+      const blocked: string[] = [];
+      let blockReason = "";
       let done = 0, next = 0;
       const lane = async () => {
-        while (next < list.length) {
+        while (next < list.length && live()) {
           const t = list[next++];
           try {
             const raw = await fetchTickerOHLCV(t.ticker);
             const n = raw.adjCloses.length;
-            if (n >= 300) {
+            if (metric && n >= 300) {
+              // HARSI on the metric (carried onto price dates, no lookahead; H = L = C), returns on price.
+              const pts = metricPointsUpTo(Object.values(metricAll?.[t.ticker] ?? {})[0] ?? [], raw.dates[n - 1]);
+              const ss = pts.length ? splitOntoPrice(pts, raw.dates, raw.adjCloses, { metric }) : null;
+              if (!ss || ss.dates.length < 300) { noMetric++; }
+              else {
+                const gate = densityGate("seasonal", pts.filter((p) => p.time >= ss.dates[0]));
+                if (gate.verdict === "block") { blocked.push(t.ticker); blockReason = gate.reason; }
+                else {
+                  inputs.push({ ticker: t.ticker, dates: ss.dates, closes: ss.signal, highs: ss.signal, lows: ss.signal, priceCloses: ss.price });
+                  names.set(t.ticker, t.name ?? t.ticker);
+                }
+              }
+            } else if (n >= 300) {
               const highs = new Array(n), lows = new Array(n);
               for (let i = 0; i < n; i++) {
                 const c = raw.closes[i], ac = raw.adjCloses[i];
@@ -203,10 +255,21 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             }
           } catch { /* skip name */ }
           done++;
-          setProgress({ done, total: list.length });
+          if (live()) setProgress({ done, total: list.length });
         }
       };
       await Promise.all(Array.from({ length: Math.min(6, list.length) }, lane));
+      if (!live()) return;
+      if (metric) {
+        const parts: string[] = [];
+        if (blocked.length) parts.push(`${blocked.length} name${blocked.length === 1 ? "" : "s"} blocked: ${blockReason}`);
+        if (noMetric) parts.push(`${noMetric} name${noMetric === 1 ? "" : "s"} without enough ${metric} history`);
+        setSkipNote(parts.length ? parts.join(" · ") : null);
+        if (!inputs.length) {
+          setError(blocked.length ? `${metric} can't drive the daily grid: ${blockReason}` : `No name has enough ${metric} history (300 days where both the metric and the price exist).`);
+          return;
+        }
+      }
       inputs.sort((a, b) => a.ticker.localeCompare(b.ticker));
       dataRef.current = { inputs, names };
       const worker = new Worker(new URL("../../workers/harsiDeciles.worker.ts", import.meta.url), { type: "module" });
@@ -215,11 +278,13 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
         worker.onerror = (e) => reject(new Error(e.message));
         worker.postMessage({ type: "run", inputs, params: { startDate: startIso || undefined, endDate: endIso || undefined, testStart: testStartIn || undefined, weeklyMode: cfg.weeklyMode } });
       }).finally(() => worker.terminate());
+      if (!live()) return; // signal metric switched mid-run: drop the stale result
       setResult(res);
+      setResultMetric(metric ?? "");
     } catch (e: any) {
-      setError(String(e?.message ?? e));
+      if (live()) setError(String(e?.message ?? e));
     } finally {
-      setRunning(false); setProgress(null);
+      if (live()) { setRunning(false); setProgress(null); }
     }
   };
 
@@ -307,7 +372,8 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
       if (!inp) continue;
       if (events === "entries" && origin < 0) continue;
       const j = i + days;
-      const ret = j < inp.closes.length ? inp.closes[j] / inp.closes[i] - 1 : null;
+      const px = inp.priceCloses ?? inp.closes; // forward returns on price (metric runs)
+      const ret = j < px.length ? px[j] / px[i] - 1 : null;
       rows.push({ ticker: inp.ticker, date: inp.dates[i], ret, origin });
       if (ret != null) {
         const p = perTicker.get(inp.ticker) ?? { n: 0, sum: 0 }; p.n++; p.sum += ret; perTicker.set(inp.ticker, p);
@@ -342,6 +408,18 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             {basketList.map((b: any) => <option key={b.id} value={b.id}>{b.name} ({b.tickers.length})</option>)}
           </select>
         )}
+        <span className="text-muted-foreground">signal on</span>
+        <Hinted id="hd-signal-metric" hint={SIGNAL_METRIC_HINT}><span>
+          <MetricPicker
+            value={signalMetric ?? "close"}
+            onChange={setSignalMetric}
+            includePrice
+            dense
+            testId="hd-signal-metric"
+            disabled={running}
+            triggerClassName="text-[11px] font-mono h-[22px] max-w-[200px]"
+          />
+        </span></Hinted>
         <button type="button" onClick={run} disabled={running || runList.length === 0}
           className="inline-flex items-center gap-1 px-3 py-1 rounded bg-primary text-primary-foreground font-bold disabled:opacity-50" data-testid="hd-run">
           {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />} Run on {runList.length} names
@@ -417,6 +495,12 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
         </div>
       )}
       {error && <div className="text-rose-400 text-xs" data-testid="hd-error">{error}</div>}
+      {skipNote && !error && <div className="text-amber-400 text-[10px] font-mono" data-testid="hd-density-note">{skipNote}</div>}
+      {result && resultMetric && (
+        <div className="text-[10px] font-mono text-amber-300" data-testid="hd-signal-note">
+          Signal on {resultMetric} · returns on price — the weekly × daily HARSI RSIs are computed on {resultMetric} (carried onto trading days, no lookahead); every forward return is the stock's price move.
+        </div>
+      )}
       {!result && !running && (
         <div className="text-xs text-muted-foreground max-w-3xl">
           For every name and day: the weekly HARSI RSI (last completed week, so no lookahead) and the daily HARSI RSI, each bucketed into deciles,
@@ -463,6 +547,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                   const alertCfg = {
                     tickers: dataRef.current?.inputs.map((i) => i.ticker) ?? runList.map((t) => t.ticker),
                     mode: sel.mode as "own" | "fixed", cells: [{ w: sel.w, d: sel.d }], fireOn: "entered" as const, weeklyMode: cfg.weeklyMode,
+                    ...(resultMetric ? { metric: resultMetric } : {}), // the cells were found on this metric
                   };
                   const n = normalizeHarsiDecilesAlert(alertCfg);
                   return (

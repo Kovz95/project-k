@@ -10,6 +10,7 @@ import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { computeSlowStoch, kdCrossSignals, kThresholdSignals, kdCrossInZoneSignals, type SignalKind, type StochParams } from "@/lib/slowStochSweep";
 import { buildFiringInfo, type FiringInfo } from "@/lib/screenFiring";
+import { loadSignalSeries, inputMetricOf, closeOnlyBars } from "@/lib/signalSeries";
 
 export interface SeriesData {
   closes: number[];
@@ -18,6 +19,58 @@ export interface SeriesData {
   volumes: number[];
   priceDates: string[];
   globalIndices: number[];
+  /** Metric runs (docs/metric-expansion-partial-plan.md P5): closes = highs = lows hold the
+   *  METRIC (carried onto price dates, no lookahead, resampled like price); this is the traded
+   *  price on the same bars, which every forward return / P&L reads. Absent = price run. */
+  priceCloses?: number[];
+}
+
+/** One name's metric-run series on the run's bars (daily / weekly / monthly / W·M on daily):
+ *  the close-only stochastic input (H = L = C = metric) plus the traded price. */
+export async function fetchMetricSeries(
+  ticker: string,
+  metric: string,
+  frequency: string,
+  globalDates: string[],
+  dateRange: any,
+): Promise<SeriesData | null> {
+  const ss = await loadSignalSeries(ticker, { kind: "workbook", metric }, { dateRange, minBars: 1 }).catch(() => null);
+  if (!ss) return null;
+  const dateMap = new Map<string, number>();
+  for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
+  const globalIdx = ss.dates.map((d) => dateMap.get(d) ?? -1);
+  if (frequency.endsWith("_on_daily")) {
+    // Coarse closes on the coarse bars, as the price W/D path (weeklyDownsamplePrices = last bar of each week / month).
+    const wodMode = frequency === "monthly_on_daily" ? "monthly" : undefined;
+    const wk = weeklyDownsamplePrices(ss.signal as any, ss.dates as any, wodMode) as any;
+    const wkP = weeklyDownsamplePrices(ss.price as any, ss.dates as any, wodMode) as any;
+    if (wk.prices.length < (wodMode ? 24 : 52)) return null;
+    const weekIdx: number[] = wk.weekIndex;
+    const vols: number[] = new Array(weekIdx.length);
+    let prev = -1;
+    for (let i = 0; i < weekIdx.length; i++) {
+      let sum = 0;
+      for (let j = prev + 1; j <= weekIdx[i]; j++) sum += ss.volumes[j] || 0;
+      vols[i] = sum; prev = weekIdx[i];
+    }
+    return {
+      closes: wk.prices, highs: wk.prices, lows: wk.prices, volumes: vols,
+      priceDates: weekIdx.map((i) => ss.dates[i] ?? ""),
+      globalIndices: weekIdx.map((i) => globalIdx[i] ?? -1),
+      priceCloses: wkP.prices,
+    };
+  }
+  const sig: any = (resampleWeekly as any)({ dates: ss.dates, opens: ss.signal, highs: ss.signal, lows: ss.signal, closes: ss.signal, adjCloses: ss.signal, volumes: ss.volumes }, frequency);
+  const px: any = (resampleWeekly as any)({ dates: ss.dates, opens: ss.price, highs: ss.price, lows: ss.price, closes: ss.price, adjCloses: ss.price, volumes: ss.volumes }, frequency);
+  const minLength = frequency === "weekly" ? 52 : frequency === "monthly" ? 24 : 252;
+  if (sig.closes.length < minLength) return null;
+  return {
+    // Close-only: a metric has no intrabar high / low.
+    closes: sig.closes, highs: sig.closes, lows: sig.closes, volumes: sig.volumes,
+    priceDates: sig.dates,
+    globalIndices: sig.dailyIndexMap.map((idx: number) => (idx >= 0 ? globalIdx[idx] ?? -1 : -1)),
+    priceCloses: px.closes,
+  };
 }
 
 export async function fetchTickerSeries(
@@ -101,10 +154,34 @@ export async function fetchPairSeries(
 
 export interface SlowStochRunSettings {
   mode: string; frequency: string; freqKey: string; dateRange: any; pairTickerA: string; pairTickerB: string; variant: PriceVariant | null;
+  /** Input Series selection: a `{ kind: "workbook", metric }` runs the close-only stochastic on
+   *  the metric, outcomes on price (single / universe / basket names; pairs and combined baskets
+   *  stay on price). Absent / price = the old path. */
+  inputSelection?: { kind?: string; series?: string; metric?: string } | null;
+  /** Stochastic (close-only) on PRICE: highs / lows replaced by the closes. Default off. */
+  closeOnly?: boolean;
+}
+
+/** The metric a run's signal uses (null = price): pairs / combined baskets stay on price. */
+export function slowStochRunMetric(s: Pick<SlowStochRunSettings, "mode" | "inputSelection">, combinedBasket: boolean): string | null {
+  if (s.mode === "pair" || s.mode === "pairCombo" || combinedBasket) return null;
+  return inputMetricOf(s.inputSelection);
 }
 
 /** One name's series exactly as handleRun's runItem builds it (null = skipped). */
 export async function loadSlowStochSeries(
+  item: { ticker: string; name?: string; pairA?: string; pairB?: string },
+  s: SlowStochRunSettings,
+  ctx: { globalDates: string[]; basketObj: any },
+): Promise<SeriesData | null> {
+  const { mode, frequency, freqKey, dateRange } = s;
+  const metric = slowStochRunMetric(s, !!(ctx.basketObj && mode === "basket"));
+  if (metric) return fetchMetricSeries(item.ticker, metric, frequency.endsWith("_on_daily") ? frequency : freqKey, ctx.globalDates, dateRange);
+  const series = await loadPriceSeries(item, s, ctx);
+  return series && s.closeOnly ? closeOnlyBars(series) : series;
+}
+
+async function loadPriceSeries(
   item: { ticker: string; name?: string; pairA?: string; pairB?: string },
   s: SlowStochRunSettings,
   ctx: { globalDates: string[]; basketObj: any },

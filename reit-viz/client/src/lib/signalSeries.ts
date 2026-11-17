@@ -87,6 +87,43 @@ export function splitOntoPrice(
 }
 
 /**
+ * Close-only bars (docs/metric-expansion-partial-plan.md P4/P5): highs and lows replaced by
+ * the closes, so a stochastic's %K is the close's position within its own N-bar CLOSE range
+ * (and an H/L midpoint is the close). A metric has no intrabar high / low, so every metric
+ * run is close-only; on price it's an opt-in variant of the classic H/L stochastic.
+ */
+export function closeOnlyBars<T extends { closes: number[]; highs: number[]; lows: number[] }>(s: T): T {
+  return { ...s, highs: s.closes, lows: s.closes };
+}
+
+// Universe runs load the metric for every name in ONE /api/batch-series request
+// (getMetricSeriesForTickers) instead of one record request per name. Holds one metric at
+// a time and expires, so a later single-name run never reads a stale batch.
+const PRIMED_TTL_MS = 10 * 60_000;
+let primed: { metric: string; at: number; series: Map<string, { time: string; value: number }[]> } | null = null;
+/** Batch-load `metric` for `tickers` before a universe run; loadSignalSeries reads it. */
+export async function primeSignalMetric(tickers: string[], metric: string | null | undefined): Promise<void> {
+  primed = null;
+  if (!metric || isPriceMetric(metric) || tickers.length < 2) return;
+  try {
+    const { getMetricSeriesForTickers } = await import("@/lib/dataService");
+    const all = await getMetricSeriesForTickers(tickers, [metric]);
+    const series = new Map<string, { time: string; value: number }[]>();
+    for (const t of tickers) {
+      const s = Object.values(all[t] ?? {})[0];
+      if (s) series.set(t, s);
+    }
+    primed = { metric, at: Date.now(), series };
+  } catch {
+    primed = null; // per-name fallback
+  }
+}
+function primedSeries(ticker: string, metric: string): { time: string; value: number }[] | null {
+  if (!primed || primed.metric !== metric || Date.now() - primed.at > PRIMED_TTL_MS) return null;
+  return primed.series.get(ticker) ?? null;
+}
+
+/**
  * Load one name's split series for a METRIC selection: price = the adjusted close (date
  * range applied), signal = the metric carried onto those dates. Null for a price
  * selection (callers keep their price path) or when the name has no such metric / too
@@ -102,9 +139,10 @@ export async function loadSignalSeries(
   const [{ fetchTickerOHLCV }, { filterByDateRange }, { getMetricSeries }] = await Promise.all([
     import("@/lib/fetchTickerOHLCV"), import("@/lib/optimizerInputSeries"), import("@/lib/dataService"),
   ]);
+  const batch = primedSeries(ticker, metric);
   const [raw, pts] = await Promise.all([
     fetchTickerOHLCV(ticker).catch(() => null),
-    getMetricSeries(ticker, metric).catch(() => [] as { time: string; value: number }[]),
+    batch ? Promise.resolve(batch) : getMetricSeries(ticker, metric).catch(() => [] as { time: string; value: number }[]),
   ]);
   if (!raw || !raw.adjCloses?.length || !pts.length) return null;
   const f = filterByDateRange(raw, opts?.dateRange ?? null);

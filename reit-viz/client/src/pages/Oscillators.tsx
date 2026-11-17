@@ -58,9 +58,12 @@ import {
 } from "@/components/EvaluatorPanel";
 import { WorkerPool } from "@/lib/workerPool";
 import {
-  buildFiringInfo, firingMatches, parseOscConfig, fetchOscTickerData, ewoFiringOn,
+  buildFiringInfo, firingMatches, parseOscConfig, fetchOscTickerData, ewoFiringOn, tradePricesOf,
   type FiringInfo, type FiringFilter, type ScreenSpec,
 } from "@/lib/oscillatorsEngine";
+import { InputSeriesPicker } from "@/components/InputSeriesPicker";
+import { parseInputSelection, type InputSelection } from "@/lib/inputSeriesSelector";
+import { inputMetricOf, persistableInput, primeSignalMetric, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -234,6 +237,14 @@ const EWO_SLOW_PARAMS: number[] = (() => {
 
 const EWO_THRESH_PCT = [0, 0.25, 0.5, 1, 1.5, 2];
 
+// Input Series (docs/metric-expansion-partial-plan.md P4): the oscillators run on the price
+// close (this page never offered HL/2 etc.) or on a metric ("Metric…"), outcomes on price.
+const PRICE_INPUT: InputSelection = { kind: "close", series: "close" };
+const OSC_INPUT_OPTIONS: Array<{ label: string; value: InputSelection }> = [{ label: "Close", value: PRICE_INPUT }];
+/** Config label for a stochastic run: close-only gets its own name so it's never read as the classic H/L one. */
+const stochCfgLabel = (closeOnly: boolean, kLen: number, sk: number, sd: number, os: number, ob: number) =>
+  `${closeOnly ? "Stoch close-only" : "Stoch"}(${kLen},${sk},${sd}) ${os}/${ob}`;
+
 export default function Oscillators() {
   const [allTickers, setAllTickers] = useState<any[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
@@ -322,6 +333,21 @@ export default function Oscillators() {
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
   const [firingBars, setFiringBars] = useState(5);
+  // Input Series: price close (default) or a metric. Pairs / combined baskets stay on price.
+  const [inputSelection, setInputSelection] = useState<InputSelection>(PRICE_INPUT);
+  // "Stochastic (close-only)" on PRICE runs (opt-in, default off: classic H/L stays the default).
+  // Metric runs are always close-only (a metric has no intrabar high / low).
+  const [stochCloseOnly, setStochCloseOnly] = useState(false);
+  const pickedMetric = inputMetricOf(inputSelection);
+  const priceOnlyMode = mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketRunMode === "combined");
+  /** The metric this run's signal is computed on (null = price). */
+  const runMetric = priceOnlyMode ? null : pickedMetric;
+  const closeOnlyRun = stochCloseOnly || !!runMetric;
+  /** "Signal on {metric} · returns on price" caption (or why the mode ignores the metric). */
+  const runSignalNote = !pickedMetric ? null : priceOnlyMode ? "Pairs and combined baskets run on price" : `Signal on ${pickedMetric} · returns on price`;
+  // Metric switch: runs tag themselves; a switch bumps the token so a run / evaluate in
+  // flight on the old series can't land under the new one.
+  const runTokenRef = useRef(0);
 
   const cancelRef = useRef(false);
   const wasInitializedRef = useRef(false);
@@ -386,7 +412,25 @@ export default function Oscillators() {
   }, [filteredAllTickers, selectedTicker, allTickers]);
 
   const fetchTickerData = (ticker: string, allDates: string[]) =>
-    fetchOscTickerData(ticker, allDates, { pairTickerA, pairTickerB, dateRange });
+    fetchOscTickerData(ticker, allDates, { pairTickerA, pairTickerB, dateRange, metric: runMetric });
+
+  /** Input Series change: switching to / from / between metrics clears the results (and the
+   *  Evaluate result) and invalidates any run in flight. A handler, not an effect, so preset /
+   *  workspace hydration keeps its restored rows. */
+  const onInputSelection = (next: InputSelection) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      // In-flight names drain (terminating a pool with a task in flight never settles it)
+      // and are dropped by their run token; the run then ends itself.
+      runTokenRef.current++;
+      cancelRef.current = true;
+      setResults([]);
+      rank.clear();
+      setEvalResult(null);
+      setEvalPriceContext(null);
+      setScreenFiring(new Map());
+    }
+    setInputSelection(next);
+  };
 
   // The run's name list (also what a nightly alert stores). Empty = nothing to run.
   const buildRunList = (): { tickerList: any[]; combinedBasket: any } => {
@@ -455,6 +499,9 @@ export default function Oscillators() {
     setResults([]);
     if (!screen) rank.clear();
     cancelRef.current = false;
+    const runToken = ++runTokenRef.current;
+    /** This run was superseded (Input Series switched) — drop whatever it produces. */
+    const stale = () => runToken !== runTokenRef.current;
 
     const allDates = await xo();
     const { tickerList, combinedBasket } = buildRunList();
@@ -465,6 +512,9 @@ export default function Oscillators() {
     }
 
     setProgress({ current: 0, total: tickerList.length });
+    // Universe / basket runs on a metric: load it for every name in ONE batch request.
+    if (runMetric && tickerList.length > 1) await primeSignalMetric(tickerList.map((t: any) => t.ticker), runMetric);
+    if (stale()) { setIsRunning(false); return; }
 
     // EWO mode — daily with worker pool
     if (runSubMode === "ewo") {
@@ -507,7 +557,7 @@ export default function Oscillators() {
                 )
               : await fetchTickerData(ticker.ticker, allDates);
 
-            if (!priceData || priceData.closes.length < 252 || cancelRef.current) return;
+            if (!priceData || priceData.closes.length < 252 || cancelRef.current || stale()) return;
 
             const label =
               ticker.ticker === "__PAIR__"
@@ -521,19 +571,22 @@ export default function Oscillators() {
               closes: priceData.closes,
               highs: priceData.highs,
               lows: priceData.lows,
+              ...(priceData.priceCloses ? { priceCloses: priceData.priceCloses } : {}),
               params: ewoParams,
             });
 
-            if (!workerResult) return;
+            if (!workerResult || stale()) return;
             if (screen) {
               const info = ewoFiring(priceData.highs, priceData.lows, priceData.closes, priceData.priceDates);
               if (info) firingMap.set(workerResult.ticker, info);
             }
 
+            // Price features (hit conditions) read the traded price: on a metric run, price for all three.
+            const px = tradePricesOf(priceData);
             const priceContext = {
-              prices: priceData.closes,
-              highs: priceData.highs,
-              lows: priceData.lows,
+              prices: px,
+              highs: priceData.priceCloses ? px : priceData.highs,
+              lows: priceData.priceCloses ? px : priceData.lows,
               volumes: priceData.volumes,
               dates: priceData.priceDates,
               globalIndices: priceData.globalIndices,
@@ -560,7 +613,7 @@ export default function Oscillators() {
           } finally {
             doneCount++;
             setProgress({ current: doneCount, total: tickerList.length });
-            if (doneCount % 3 === 0 || doneCount === tickerList.length) {
+            if ((doneCount % 3 === 0 || doneCount === tickerList.length) && !stale()) {
               setResults([...accumulated]);
               if (screen) setScreenFiring(new Map(firingMap));
             }
@@ -568,6 +621,7 @@ export default function Oscillators() {
         };
 
         await runLanes(tickerList, concurrency, runOne);
+        if (stale()) { pool.terminate(); if (workerPoolRef.current === pool) workerPoolRef.current = null; setIsRunning(false); return; }
         setResults([...accumulated]);
         // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
         if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
@@ -615,7 +669,7 @@ export default function Oscillators() {
                     : null
                 )
               : await fetchTickerData(ticker.ticker, allDates);
-            if (!priceData || cancelRef.current) return;
+            if (!priceData || cancelRef.current || stale()) return;
 
             const label =
               ticker.ticker === "__PAIR__"
@@ -632,9 +686,12 @@ export default function Oscillators() {
               highs: priceData.highs,
               lows: priceData.lows,
               dates: priceData.priceDates,
+              ...(priceData.priceCloses ? { priceCloses: priceData.priceCloses } : {}),
               params: ewoParams,
             });
-            if (!workerResult) return;
+            if (!workerResult || stale()) return;
+            const px = tradePricesOf(priceData);
+            const isMetricRow = !!priceData.priceCloses;
             if (screen) {
               // W/M: detect on the worker's weekly bars; W/D, M/D: weekly EWO expanded onto the daily axis.
               const info = variant === "wod"
@@ -658,18 +715,19 @@ export default function Oscillators() {
             const priceContext =
               variant === "wod"
                 ? {
-                    prices: priceData.closes,
-                    highs: priceData.highs,
-                    lows: priceData.lows,
+                    prices: px,
+                    highs: isMetricRow ? px : priceData.highs,
+                    lows: isMetricRow ? px : priceData.lows,
                     volumes: priceData.volumes,
                     dates: priceData.priceDates,
                     globalIndices: priceData.globalIndices,
                     ...pairMeta,
                   }
                 : {
-                    prices: workerResult.weekly.closes,
-                    highs: workerResult.weekly.highs,
-                    lows: workerResult.weekly.lows,
+                    // Metric rows: the coarse bars' traded price (the worker's weekly.priceCloses).
+                    prices: workerResult.weekly.priceCloses ?? workerResult.weekly.closes,
+                    highs: workerResult.weekly.priceCloses ?? workerResult.weekly.highs,
+                    lows: workerResult.weekly.priceCloses ?? workerResult.weekly.lows,
                     volumes: workerResult.weekly.volumes,
                     dates: workerResult.weekly.dates,
                     globalIndices: workerResult.weekly.dailyIndexMap.map((x: number) => priceData.globalIndices[x] ?? -1),
@@ -693,7 +751,7 @@ export default function Oscillators() {
           } finally {
             doneCount++;
             setProgress({ current: doneCount, total: tickerList.length });
-            if (doneCount % 3 === 0 || doneCount === tickerList.length) {
+            if ((doneCount % 3 === 0 || doneCount === tickerList.length) && !stale()) {
               setResults([...accumulated]);
               if (screen) setScreenFiring(new Map(firingMap));
             }
@@ -701,6 +759,7 @@ export default function Oscillators() {
         };
 
         await runLanes(tickerList, concurrency, runOne);
+        if (stale()) { pool.terminate(); if (workerPoolRef.current === pool) workerPoolRef.current = null; setIsRunning(false); return; }
         setResults([...accumulated]);
         // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
         if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
@@ -726,8 +785,9 @@ export default function Oscillators() {
             )
           : await fetchTickerData(ticker.ticker, allDates);
 
-        if (!priceData) continue;
-        const dailyCloses = priceData.closes;
+        if (!priceData || stale()) continue;
+        // Forward profiles on the traded PRICE (a metric run's `closes` are the metric).
+        const dailyCloses = tradePricesOf(priceData);
         const dailyLen = priceData.closes.length;
 
         let wkHighs: number[], wkLows: number[], wkCloses_: number[], weeklyObj: any | null = null;
@@ -748,6 +808,8 @@ export default function Oscillators() {
           if (weeklyObj.closes.length < minLen) continue;
           wkCloses_ = weeklyObj.closes; wkHighs = weeklyObj.highs; wkLows = weeklyObj.lows;
         }
+        // Stochastic (close-only): %K = the close's position in its own N-bar CLOSE range.
+        if (closeOnlyRun) { wkHighs = wkCloses_; wkLows = wkCloses_; }
 
         const configs: any[] = [];
         const isBand = returnMode === "band";
@@ -818,7 +880,7 @@ export default function Oscillators() {
                   ];
                   const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
                   configs.push({
-                    configLabel: `Stoch(${kLen},${sk},${sd}) ${os}/${ob}`,
+                    configLabel: stochCfgLabel(closeOnlyRun, kLen, sk, sd, os, ob),
                     configKey: `${kLen}_${sk}_${sd}_${os}_${ob}`,
                     categories: cats,
                     bestCategory: best.category,
@@ -872,11 +934,15 @@ export default function Oscillators() {
             ? `${pairTickerA}/${pairTickerB}`
             : (ticker.ticker.startsWith("__PAIR__:") && ticker.name) || ticker.ticker;
 
+        // Metric rows: hit conditions read the traded price (weekly bars resampled the same way).
+        const pxWeekly: number[] | null = weeklyObj && priceData.priceCloses
+          ? mo({ dates: priceData.priceDates, closes: dailyCloses, adjCloses: dailyCloses, highs: dailyCloses, lows: dailyCloses }, ht).closes
+          : null;
         const priceCtx = weeklyObj
           ? {
-              prices: weeklyObj.closes,
-              highs: weeklyObj.highs,
-              lows: weeklyObj.lows,
+              prices: pxWeekly ?? weeklyObj.closes,
+              highs: pxWeekly ?? weeklyObj.highs,
+              lows: pxWeekly ?? weeklyObj.lows,
               volumes: weeklyObj.volumes,
               dates: weeklyObj.dates,
               globalIndices: weeklyObj.dailyIndexMap.map((x: number) => priceData.globalIndices[x] ?? -1),
@@ -886,9 +952,9 @@ export default function Oscillators() {
               pairLegB: mode === "pairCombo" ? ticker.pairB : mode === "pair" ? pairTickerB : undefined,
             }
           : {
-              prices: priceData.closes,
-              highs: priceData.highs,
-              lows: priceData.lows,
+              prices: dailyCloses,
+              highs: priceData.priceCloses ? dailyCloses : priceData.highs,
+              lows: priceData.priceCloses ? dailyCloses : priceData.lows,
               volumes: priceData.volumes,
               dates: priceData.priceDates,
               globalIndices: priceData.globalIndices,
@@ -898,6 +964,7 @@ export default function Oscillators() {
               pairLegB: mode === "pairCombo" ? ticker.pairB : mode === "pair" ? pairTickerB : undefined,
             };
 
+        if (stale()) continue;
         accumulated.push({
           ticker: tickerLabel,
           name: ticker.name,
@@ -919,6 +986,7 @@ export default function Oscillators() {
         console.error(`[oscillators] stoch run failed for ${ticker?.ticker}: ${String((e as any)?.stack ?? e)}`);
       }
     }
+    if (stale()) { setIsRunning(false); return; }
     setResults(accumulated);
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
     if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
@@ -929,7 +997,7 @@ export default function Oscillators() {
     pinnedUniverse,
     filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, mode, subMode, stochSignalMode,
     targetReturn, returnMode, bandMin, bandMax, minHold, frequency, dateRange, basketTickers,
-    basketRunMode, basketsDef,
+    basketRunMode, basketsDef, runMetric, closeOnlyRun,
   ]);
   useOptimizerRunAll(runOptimizer); // unified /optimizers "Run selected" fan-out
 
@@ -945,13 +1013,15 @@ export default function Oscillators() {
     const spec = parseOscConfig(subMode, cfg);
     const info = screenFiring.get(ticker);
     if (!spec) return;
+    // Metric run: the oscillator was computed on the metric — plot that series (single names only).
+    const series = runMetric && !ticker.includes("/") ? metricHandoffSeries(inputSelection) : undefined;
     if (spec.family === "stoch") {
-      sendConfigToCharts({ ticker, label: `${spec.label} (${stochSignalMode})`, source: "research:oscillators", indicators: [stochIndicator(spec.kLen, spec.sk, spec.sd)], signals: info?.signals });
+      sendConfigToCharts({ ticker, ...(series ? { series } : {}), label: `${spec.label} (${stochSignalMode})`, source: "research:oscillators", indicators: [stochIndicator(spec.kLen, spec.sk, spec.sd)], signals: info?.signals });
     } else {
       if (!info || info.signals.length === 0) return;
-      sendConfigToCharts({ ticker, label: spec.label, source: "research:oscillators", indicators: [], signals: info.signals });
+      sendConfigToCharts({ ticker, ...(series ? { series } : {}), label: spec.label, source: "research:oscillators", indicators: [], signals: info.signals });
     }
-  }, [subMode, screenFiring, stochIndicator, stochSignalMode]);
+  }, [subMode, screenFiring, stochIndicator, stochSignalMode, runMetric, inputSelection]);
 
   /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope with that ONE config. */
   const screenConfig = useCallback((cfg: any) => {
@@ -985,8 +1055,8 @@ export default function Oscillators() {
   }, [mode, selectedTicker, filteredAllTickers]);
 
   const evalPlotKey = useMemo(
-    () => JSON.stringify([evalPlotTicker, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, frequency]),
-    [evalPlotTicker, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, frequency]);
+    () => JSON.stringify([evalPlotTicker, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, frequency, runMetric, closeOnlyRun]),
+    [evalPlotTicker, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, frequency, runMetric, closeOnlyRun]);
   evalPlotKeyRef.current = evalPlotKey;
   const evalPlotStale = evalRanKey !== evalPlotKey;
 
@@ -996,19 +1066,21 @@ export default function Oscillators() {
     const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
       .filter((s) => typeof s.date === "string" && s.date)
       .map((s) => ({ date: s.date as string, direction: dir }));
+    const series = runMetric ? metricHandoffSeries(inputSelection) : undefined;
     if (subMode === "stoch") {
       sendConfigToCharts({
         ticker: evalPlotTicker,
-        label: `Stoch(${stochK},${stochSmoothK},${stochSmoothD}) ${stochOS}/${stochOB} (${stochSignalMode})`,
+        ...(series ? { series } : {}),
+        label: `${stochCfgLabel(closeOnlyRun, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB)} (${stochSignalMode})`,
         source: "research:oscillators",
         indicators: [stochIndicator(stochK, stochSmoothK, stochSmoothD)],
         signals,
       });
     } else {
       if (signals.length === 0) return;
-      sendConfigToCharts({ ticker: evalPlotTicker, label: `EWO(${ewoFast},${ewoSlow}) thr ${ewoThreshPct}%`, source: "research:oscillators", indicators: [], signals });
+      sendConfigToCharts({ ticker: evalPlotTicker, ...(series ? { series } : {}), label: `EWO(${ewoFast},${ewoSlow}) thr ${ewoThreshPct}%`, source: "research:oscillators", indicators: [], signals });
     }
-  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, stochIndicator]);
+  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, stochIndicator, runMetric, closeOnlyRun, inputSelection]);
 
   const runEvaluate = useCallback(async () => {
     setIsEvaluating(true);
@@ -1017,6 +1089,7 @@ export default function Oscillators() {
     const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     setEvalNote(null);
+    const evalToken = runTokenRef.current;
     try {
       const allDates = await xo();
       const ticker =
@@ -1031,12 +1104,17 @@ export default function Oscillators() {
       if (!priceData) {
         // Previously a SILENT no-op — a bad symbol (or <252 bars of history)
         // made the button appear dead.
-        setEvalNote(`No usable price data for ${ticker} (need ≥252 daily bars in the selected range).`);
+        setEvalNote(runMetric
+          ? `No usable ${runMetric} history for ${ticker} (need ≥252 daily bars where both the metric and the price exist in the selected range).`
+          : `No usable price data for ${ticker} (need ≥252 daily bars in the selected range).`);
         setIsEvaluating(false);
         return;
       }
 
       let { closes, highs, lows, volumes, priceDates, globalIndices } = priceData;
+      // Metric runs: the oscillator reads the metric (`closes` / `highs` / `lows`); `tradeCloses`
+      // is the traded price on the same bars, which every outcome reads. Null = price run.
+      let tradeCloses: number[] | null = priceData.priceCloses ?? null;
       // Apply the frequency toggle (grid parity — Evaluate previously ignored
       // it and always computed stoch/EWO on daily bars).
       const evalHt = mode === "pair" ? "daily" : ht;
@@ -1046,11 +1124,17 @@ export default function Oscillators() {
         const map = ds.dailyIndexMap as number[];
         globalIndices = globalIndices.length ? map.map((di: number) => globalIndices[di]) : globalIndices;
         volumes = ds.volumes as number[];
+        if (tradeCloses) {
+          const tc = tradeCloses;
+          tradeCloses = mo({ dates: priceDates, closes: tc, adjCloses: tc, highs: tc, lows: tc }, evalHt).closes as number[];
+        }
         closes = ds.closes as number[];
         highs = ds.highs as number[];
         lows = ds.lows as number[];
         priceDates = ds.dates as string[];
       }
+      // Stochastic (close-only) — always on a metric, where EWO also reads the metric's closes.
+      if ((subMode === "stoch" && closeOnlyRun) || runMetric) { highs = closes; lows = closes; }
       const datesArr = priceDates.length === closes.length ? priceDates : new Array(closes.length).fill("");
       const side = evalSide === "long" ? "buy" : "sell";
       const signalIndices: number[] = [];
@@ -1097,19 +1181,23 @@ export default function Oscillators() {
           warmup = Math.max(ewoFast, ewoSlow) + 5;
         }
         const lastPrice = closes[closes.length - 1] ?? 0;
-        const thrAbs = (ewoThreshPct / 100) * lastPrice;
+        // |level|: a metric can be ≤ 0 (spreads); a price is > 0 (unchanged).
+        const thrAbs = (ewoThreshPct / 100) * Math.abs(lastPrice);
         const signals = Ft(ewoVals, thrAbs, warmup);
         for (const sig of signals) if (sig.direction === side) signalIndices.push(sig.index);
       }
 
       signalIndices.sort((a, b) => a - b);
-      const result = hr(closes, datesArr, signalIndices, evalSide, targetReturn, minHold, null, "3M");
+      // Outcomes on PRICE: the metric only decides when a signal fires.
+      const outPrices = tradeCloses ?? closes;
+      const result = hr(outPrices, datesArr, signalIndices, evalSide, targetReturn, minHold, null, "3M");
+      if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(result);
       setEvalRanKey(startKey);
       setEvalPriceContext({
-        prices: closes,
-        highs,
-        lows,
+        prices: outPrices,
+        highs: tradeCloses ?? highs,
+        lows: tradeCloses ?? lows,
         volumes,
         dates: datesArr,
         globalIndices,
@@ -1124,14 +1212,14 @@ export default function Oscillators() {
   }, [
     mode, pairTickerA, pairTickerB, selectedTicker, filteredAllTickers, subMode, stochSignalMode,
     stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, ewoFast, ewoSlow, ewoThreshPct,
-    targetReturn, minHold, evalSide, dateRange, frequency,
+    targetReturn, minHold, evalSide, dateRange, frequency, runMetric, closeOnlyRun,
   ]);
 
   const evalLabel = useMemo(() => {
-    if (subMode === "stoch") return `Stoch ${stochK}/${stochSmoothK}/${stochSmoothD} OS=${stochOS} OB=${stochOB} (${stochSignalMode}) [${evalSide}]`;
+    if (subMode === "stoch") return `${closeOnlyRun ? "Stoch close-only" : "Stoch"} ${stochK}/${stochSmoothK}/${stochSmoothD} OS=${stochOS} OB=${stochOB} (${stochSignalMode}) [${evalSide}]`;
     const thr = ewoThreshPct === 0 ? "zero" : `±${ewoThreshPct.toFixed(2)}%`;
     return `EWO ${ewoFast}/${ewoSlow} ${thr} [${evalSide}]`;
-  }, [subMode, stochSignalMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, ewoFast, ewoSlow, ewoThreshPct, evalSide]);
+  }, [subMode, stochSignalMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, ewoFast, ewoSlow, ewoThreshPct, evalSide, closeOnlyRun]);
 
   const evalTickerLabel = useMemo(
     () =>
@@ -1203,10 +1291,13 @@ export default function Oscillators() {
       evalResult,
       evalSide,
       universePin: universePin.serialize(),
+      // Only when not the default (absent = price / classic H/L), so price saves are unchanged.
+      ...(pickedMetric ? { inputSelection: persistableInput(inputSelection) } : {}),
+      ...(stochCloseOnly ? { stochCloseOnly: true } : {}),
     }),
     // `results` stays in the deps so a completed run changes the serialize identity and gets pushed to the workspace (the payload itself is the slim snapshot).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, basketSourceId, basketRunMode, evalResult, evalSide, universePin.serialize]
+    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, basketSourceId, basketRunMode, evalResult, evalSide, universePin.serialize, pickedMetric, inputSelection, stochCloseOnly]
   );
 
   const applyInputs = useCallback((saved: any) => {
@@ -1240,6 +1331,10 @@ export default function Oscillators() {
     if (saved.basketRunMode === "stocks" || saved.basketRunMode === "combined") setBasketRunMode(saved.basketRunMode);
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
     if ("universePin" in saved) universePin.hydrate(saved.universePin);
+    // Absent = price / classic H/L (every save made before the metric option).
+    const sel = parseInputSelection(saved.inputSelection);
+    setInputSelection(sel && inputMetricOf(sel) ? { kind: "workbook", metric: inputMetricOf(sel) as string } : PRICE_INPUT);
+    setStochCloseOnly(saved.stochCloseOnly === true);
   }, [cf.setAll, universePin.hydrate]);
 
   (useWorkspaceTab as any)("oscillators", captureInputs, applyInputs);
@@ -1380,6 +1475,48 @@ export default function Oscillators() {
   const totalConfigs = subMode === "stoch" ? totalStochConfigs : totalEwoConfigs;
   const valueColLabel = subMode === "stoch" ? "%K now" : ewoDisplay === "pct" ? "EWO now %" : "EWO now";
 
+  // Input Series ("Metric…" runs the oscillator on a metric) + the Stochastic (close-only) switch,
+  // shared by the Optimize and Evaluate toolbars. `where` keeps the testids distinct.
+  const inputSeriesControls = (where: "opt" | "eval") => (
+    <>
+      <div className="flex flex-col gap-0.5">
+        <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
+        <div className="flex items-center gap-1">
+          <InputSeriesPicker value={inputSelection} onChange={onInputSelection} options={OSC_INPUT_OPTIONS} family={where === "opt" ? "osc" : "osc-eval"} label="" allowMetric disabled={isRunning} />
+        </div>
+      </div>
+      {subMode === "stoch" && (
+        <div className="flex flex-col gap-0.5">
+          <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Stoch Range</label>
+          <div className="flex gap-px items-center">
+            <Hinted id="osc-stoch-range-hl"><button
+              data-testid={`osc-stoch-range-hl${where === "eval" ? "-eval" : ""}`}
+              className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${!closeOnlyRun ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"} disabled:opacity-40`}
+              onClick={() => setStochCloseOnly(false)}
+              disabled={isRunning || !!runMetric}
+            >
+              High/Low (classic)
+            </button></Hinted>
+            <Hinted id="osc-stoch-range-close"><button
+              data-testid={`osc-stoch-range-close${where === "eval" ? "-eval" : ""}`}
+              className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${closeOnlyRun ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"} disabled:opacity-40`}
+              onClick={() => setStochCloseOnly(true)}
+              disabled={isRunning || !!runMetric}
+            >
+              Stochastic (close-only)
+            </button></Hinted>
+            <HintExplainer id="osc-stoch-range" className="ml-1" />
+          </div>
+          {runMetric && (
+            <span className="text-[9px] text-amber-300" data-testid={`osc-stoch-close-only-note${where === "eval" ? "-eval" : ""}`}>
+              A metric has no intrabar high/low, so it runs close-only.
+            </span>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   const formatValue = (e: any) => {
     if (subMode === "stoch") return e.currentValue != null ? e.currentValue.toFixed(1) : "–";
     const raw = e.currentValue != null ? e.currentValue.toFixed(3) : "–";
@@ -1504,6 +1641,7 @@ export default function Oscillators() {
                   <HintExplainer id="osc-indicator" className="ml-1" />
                 </div>
               </div>
+              {inputSeriesControls("eval")}
               {subMode === "stoch" && (
                 <>
                   <div className="flex flex-col gap-0.5">
@@ -1635,7 +1773,7 @@ export default function Oscillators() {
                 </button></Hinted>
               </div>
             )}
-            <EvalResultPanel result={evalResult} loading={isEvaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} />
+            <EvalResultPanel result={evalResult} loading={isEvaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} signalNote={mode === "pair" ? null : runSignalNote} />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
               <EvalHitPanel
                 ticker={evalPriceContext.mode === "pair" ? evalPriceContext.pairLegA || "" : selectedTicker || filteredAllTickers[0]?.ticker || ""}
@@ -1712,6 +1850,7 @@ export default function Oscillators() {
                   <HintExplainer id="osc-indicator" className="ml-1" />
                 </div>
               </div>
+              {inputSeriesControls("opt")}
               {subMode === "stoch" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Stoch Signal</label>
@@ -1992,7 +2131,7 @@ export default function Oscillators() {
           </div>
           <div className="flex-1 overflow-auto px-4 py-3">
             {results.length === 0 && !isRunning && rank.view && (
-              <MaPairRankingPanel ranking={rank.view.ranking} note={rankNote} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+              <MaPairRankingPanel ranking={rank.view.ranking} note={[rankNote, runSignalNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
                 configHeader="Oscillator setup" what="oscillator config" testIdPrefix="osc-rank" />
             )}
             {results.length === 0 && !isRunning && !rank.view && (
@@ -2024,8 +2163,9 @@ export default function Oscillators() {
               <div>
                 <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
-                    {cfResults.length}{filterText || cf.active.length ? ` of ${results.length}` : ""} tickers — {subMode === "stoch" ? `Stoch (${stochSignalMode === "cross_out_of_band" ? "Exit Band" : "K×D"})` : "EWO"} — {returnMode === "band" ? `band ${ze(bandMin)}–${ze(bandMax)}` : `target ${ze(targetReturn)}`}
+                    {cfResults.length}{filterText || cf.active.length ? ` of ${results.length}` : ""} tickers — {subMode === "stoch" ? `${closeOnlyRun ? "Stochastic (close-only)" : "Stoch"} (${stochSignalMode === "cross_out_of_band" ? "Exit Band" : "K×D"})` : "EWO"} — {returnMode === "band" ? `band ${ze(bandMin)}–${ze(bandMax)}` : `target ${ze(targetReturn)}`}
                     {minHold > 0 ? ` — min hold ${minHold}d` : ""}
+                    {runSignalNote && <span data-testid="osc-signal-note" className="ml-2 normal-case font-normal text-[10px] text-amber-300">{runSignalNote}</span>}
                   </h3>
                   <div className="flex items-center gap-1">
                     <Hinted id="input-results-filter"><input
@@ -2086,6 +2226,9 @@ export default function Oscillators() {
                                 tickerList, combinedBasket, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any), dateRange, pairTickerA, pairTickerB,
                                 frequency, stochSignalMode, screen: lastScreen,
                                 firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                                // Optional, only when not the default (absent = price / classic H/L).
+                                ...(runMetric ? { metric: runMetric } : {}),
+                                ...(stochCloseOnly ? { closeOnly: true } : {}),
                               },
                               summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
                             };

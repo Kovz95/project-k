@@ -8,6 +8,7 @@
 // Kept React-free and engine-free (type-only import), so the page can import
 // it cheaply and the alert worker can import the pure evaluator.
 import type { HarsiCellSeries } from "@/lib/harsiDeciles";
+import { isPriceMetric } from "@shared/metricChange";
 
 export const HARSI_DECILES_ALERT_KIND = "harsi-deciles";
 export const HARSI_DECILES_ALERT_ROUTE = "/harsi-optimizer";
@@ -25,7 +26,15 @@ export interface HarsiDecilesAlertConfig {
   /** Bars of history before own-history deciles count (default 252, as the study). */
   minHistory?: number;
   label?: string;
+  /** Optional signal metric (docs/metric-expansion-partial-plan.md P6): the HARSI RSIs on this
+   *  metric (carried onto price dates). Absent = price — every alert saved before. */
+  metric?: string;
 }
+
+const metricOrNull = (m: unknown): string | null => {
+  const s = typeof m === "string" ? m.trim() : "";
+  return s && !isPriceMetric(s) ? s : null;
+};
 
 /** One decile's label: own → "D3" (1-based); fixed → "20–30". */
 export const harsiDecileLabel = (mode: HarsiAlertMode, k: number): string =>
@@ -54,6 +63,7 @@ export function normalizeHarsiDecilesAlert(cfg: Partial<HarsiDecilesAlertConfig>
     weeklyMode: c.weeklyMode === "live" ? "live" : "completed",
     ...(typeof c.minHistory === "number" && c.minHistory > 0 ? { minHistory: Math.round(c.minHistory) } : {}),
     ...(c.label ? { label: c.label } : {}),
+    ...(metricOrNull(c.metric) ? { metric: metricOrNull(c.metric) as string } : {}),
   };
 }
 
@@ -62,7 +72,7 @@ export function harsiDecilesAlertLabel(cfg: HarsiDecilesAlertConfig): string {
   if (cfg.label) return cfg.label;
   const cells = cfg.cells.map((c) => harsiCellLabel(cfg.mode, c.w, c.d));
   const cellText = cells.length <= 3 ? cells.join(", ") : `${cells.slice(0, 2).join(", ")} +${cells.length - 2} cells`;
-  return `HARSI deciles · ${cfg.mode === "own" ? "own history" : "RSI levels"} · W×D ${cellText} · ${cfg.fireOn === "in" ? "in cell" : "entered"}${cfg.weeklyMode === "live" ? " · live week" : ""}`;
+  return `HARSI deciles · ${cfg.mode === "own" ? "own history" : "RSI levels"} · W×D ${cellText} · ${cfg.fireOn === "in" ? "in cell" : "entered"}${cfg.weeklyMode === "live" ? " · live week" : ""}${cfg.metric ? ` · on ${cfg.metric}` : ""}`;
 }
 
 /** What AlertMeButton's getSpec() returns: the spec the adapter replays + a summary line. */
@@ -70,7 +80,7 @@ export function buildHarsiDecilesAlertSpec(cfg: Partial<HarsiDecilesAlertConfig>
   const n = normalizeHarsiDecilesAlert(cfg);
   if ("error" in n) return n;
   const cells = n.cells.map((c) => harsiCellLabel(n.mode, c.w, c.d)).join(", ");
-  const summary = `Every night: compute HARSI weekly (${n.weeklyMode === "live" ? "live week" : "last completed week"}) × daily RSI ${n.mode === "own" ? "own-history deciles" : "fixed RSI levels"} for ${n.tickers.length.toLocaleString()} name${n.tickers.length === 1 ? "" : "s"} and report each one ${n.fireOn === "in" ? "sitting in" : "newly entering"} weekly × daily ${cells}.`;
+  const summary = `Every night: compute HARSI weekly (${n.weeklyMode === "live" ? "live week" : "last completed week"}) × daily RSI${n.metric ? ` on ${n.metric}` : ""} ${n.mode === "own" ? "own-history deciles" : "fixed RSI levels"} for ${n.tickers.length.toLocaleString()} name${n.tickers.length === 1 ? "" : "s"} and report each one ${n.fireOn === "in" ? "sitting in" : "newly entering"} weekly × daily ${cells}.`;
   return { spec: n, summary };
 }
 

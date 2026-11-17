@@ -57,7 +57,14 @@ export interface DecileTickerInput {
   closes: number[];
   highs: number[];
   lows: number[];
+  /** Metric runs (docs/metric-expansion-partial-plan.md P6): closes / highs / lows hold the
+   *  METRIC (carried onto price dates, no lookahead) the HARSI RSIs are computed on; this is the
+   *  traded price on the same days — every forward return reads it. Absent = price run. */
+  priceCloses?: number[];
 }
+
+/** The traded price of a decile input: the price array on a metric run, else the closes. */
+export const decileTradePrices = (inp: DecileTickerInput): number[] => inp.priceCloses ?? inp.closes;
 
 export interface DecileParams {
   harsi?: Partial<typeof HARSI_DECILE_DEFAULTS>;
@@ -506,10 +513,12 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
     // Bar index each cell was last occupied (per mode), for fresh entries.
     const lastSeen: Record<DecileMode, Int32Array> = { own: new Int32Array(100).fill(-1e9), fixed: new Int32Array(100).fill(-1e9), xs: new Int32Array(100).fill(-1e9) };
     let used = false;
+    // Forward returns on PRICE (a metric run's closes are the metric).
+    const px = decileTradePrices(inp);
     for (let i = 0; i < n; i++) {
       const date = inp.dates[i];
       const inRange = date >= start && date <= end;
-      const c0 = inp.closes[i];
+      const c0 = px[i];
       const isTest = testStart && date >= testStart ? 1 : 0;
       for (const mode of DECILE_MODES) {
         const wd = p.dec[mode].w[i], dd = p.dec[mode].d[i];
@@ -527,7 +536,7 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
         DECILE_HORIZONS.forEach((h, hi) => {
           const j = i + h.days;
           if (j >= n) return;
-          const c1 = inp.closes[j];
+          const c1 = px[j];
           if (!(c1 > 0)) return;
           const a = acc[mode][hi][cell];
           a.xs.push(c1 / c0 - 1);

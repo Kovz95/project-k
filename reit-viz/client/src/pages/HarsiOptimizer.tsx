@@ -42,8 +42,9 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import {
   detectRsiThresholdSignals, detectStochKDCross, detectHaFlip, detectComposite,
-  loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, harsiScreenFiring, type HarsiScreenSpec,
+  loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, loadHarsiMetricData, harsiRunMetric, harsiScreenFiring, type HarsiScreenSpec,
 } from "@/lib/harsiEngine";
+import { inputMetricOf, primeSignalMetric, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { lazy, Suspense } from "react";
@@ -544,7 +545,7 @@ function HarsiRow({
               fontWeight: 600,
             }}
           >
-            {best.score}
+            {typeof best.score === "number" && Number.isFinite(best.score) ? +best.score.toFixed(1) : best.score}
           </span>
         </td>
         <td className="px-2 py-1.5 max-w-[260px] truncate" title={best.cfg.configLabel}>
@@ -689,6 +690,29 @@ export default function HarsiOptimizer() {
   const cancelRef = useRef(false);
   const tickerInitRef = useRef(false);
   const workerPoolRef = useRef<any>(null);
+  // Input Series "Metric…" (docs/metric-expansion-partial-plan.md P6): HA-RSI on the metric,
+  // outcomes on price. Pairs / combined baskets stay on price.
+  const pickedMetric = inputMetricOf(inputSelection);
+  const runMetric = harsiRunMetric({ runMode, inputSelection }, runMode === "basket" && basketMode === "combined");
+  const runSignalNote = !pickedMetric ? null : !runMetric ? "Pairs and combined baskets run on price" : `Signal on ${pickedMetric} · returns on price`;
+  // Metric switch: runs tag themselves; a switch bumps the token so a run / evaluate in flight
+  // on the old series can't land under the new one.
+  const runTokenRef = useRef(0);
+  /** Input Series change: switching to / from / between metrics clears the results and the
+   *  Evaluate result and invalidates any run in flight (a handler, so hydration keeps its rows). */
+  const onInputSelection = (next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      runTokenRef.current++;
+      cancelRef.current = true;
+      setResults([]);
+      rank.clear();
+      setPriceContextMap(new Map());
+      setEvalResult(null);
+      setEvalPriceContext(null);
+      setScreenFiring(new Map());
+    }
+    setInputSelection(next);
+  };
 
   const { universeTickers } = useUniverse();
   const filteredByUniverse = useMemo(
@@ -835,6 +859,9 @@ export default function HarsiOptimizer() {
     setHitConditionsOpen(new Set());
     setWorkerProgress(null);
     cancelRef.current = false;
+    const runToken = ++runTokenRef.current;
+    /** Superseded by an Input Series switch — drop whatever this run produces. */
+    const stale = () => runToken !== runTokenRef.current;
 
     const { tickerList, combinedBasket } = buildRunList();
     if (tickerList.length === 0) {
@@ -843,6 +870,9 @@ export default function HarsiOptimizer() {
     }
 
     setProgress({ current: 0, total: tickerList.length });
+    // Universe / basket runs on a metric: load it for every name in ONE batch request.
+    if (runMetric && tickerList.length > 1) await primeSignalMetric(tickerList.map((t: any) => t.ticker), runMetric);
+    if (stale()) { setRunning(false); return; }
 
     // Set up worker pool for universe mode
     let pool: any = null;
@@ -884,8 +914,9 @@ export default function HarsiOptimizer() {
       try {
         const data: any = await loadHarsiItemData(ticker, {
           runMode, frequency: frequency as string, resampleMode, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection),
+          ...(runMetric ? { inputSelection } : {}),
         }, { dates, combinedBasket });
-        if (!data || cancelRef.current) return;
+        if (!data || cancelRef.current || stale()) return;
         if (screen) {
           try {
             const info = await harsiFiring(data);
@@ -893,10 +924,12 @@ export default function HarsiOptimizer() {
           } catch {}
         }
 
+        // Price features (hit conditions) read the traded price: on a metric run, price for all three.
+        const px: number[] | undefined = data.priceCloses;
         const priceContext = {
-          prices: data.closes,
-          highs: data.highs,
-          lows: data.lows,
+          prices: px ?? data.closes,
+          highs: px ?? data.highs,
+          lows: px ?? data.lows,
           volumes: data.volumes,
           dates: data.priceDates,
           globalIndices: data.globalIndices,
@@ -921,7 +954,7 @@ export default function HarsiOptimizer() {
                   total: msg.configsTotal,
                 });
               } else if (msg.type === "result") {
-                if (msg.result) {
+                if (msg.result && !stale()) {
                   accumulated.push(msg.result);
                   ctxMap.set(msg.result.ticker, priceContext);
                 }
@@ -943,6 +976,7 @@ export default function HarsiOptimizer() {
               closes: data.closes,
               highs: data.highs,
               lows: data.lows,
+              ...(px ? { priceCloses: px } : {}),
               params: optimizerParams,
               frequency,
               timeframe: resampleMode,
@@ -956,11 +990,12 @@ export default function HarsiOptimizer() {
             closes: data.closes,
             highs: data.highs,
             lows: data.lows,
+            ...(px ? { priceCloses: px } : {}),
             params: optimizerParams,
             frequency,
             timeframe: resampleMode,
           });
-          if (result) {
+          if (result && !stale()) {
             accumulated.push(result);
             ctxMap.set(result.ticker, priceContext);
           }
@@ -969,7 +1004,7 @@ export default function HarsiOptimizer() {
       finally {
         completedCount++;
         setProgress({ current: completedCount, total: tickerList.length });
-        if (completedCount % 3 === 0 || completedCount === tickerList.length) {
+        if ((completedCount % 3 === 0 || completedCount === tickerList.length) && !stale()) {
           setResults([...accumulated]);
           setPriceContextMap(new Map(ctxMap));
           if (screen) setScreenFiring(new Map(firingMap));
@@ -984,6 +1019,7 @@ export default function HarsiOptimizer() {
         while (nextItem < tickerList.length && !cancelRef.current) await runItem(tickerList[nextItem++]);
       }),
     );
+    if (stale()) { pool?.terminate(); if (workerPoolRef.current === pool) workerPoolRef.current = null; setWorkerProgress(null); setRunning(false); return; }
     setResults([...accumulated]);
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
     if (!screen) { persistResults(accumulated); rank.finish(accumulated); }
@@ -1016,6 +1052,7 @@ export default function HarsiOptimizer() {
     baskets,
     universeTicks,
     pairComboPicker.pairs,
+    runMetric,
   ]);
   useOptimizerRunAll(handleRunOptimizer); // unified /optimizers "Run selected" fan-out
 
@@ -1024,15 +1061,18 @@ export default function HarsiOptimizer() {
   const plotRowOnCharts = useCallback((ticker: string, cfg: HarsiConfig | undefined) => {
     const info = screenFiring.get(ticker);
     if (!cfg || !canPlotTicker(ticker) || !info || info.signals.length === 0) return;
+    // Metric run: entries were found on the metric — plot that series (single names only).
+    const series = runMetric && !ticker.includes("/") ? metricHandoffSeries(inputSelection) : undefined;
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker,
+      ...(series ? { series } : {}),
       label: `HARSI ${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind] ?? cfg.kind}`,
       source: "research:harsi",
       indicators: [],
       signals: info.signals,
     });
-  }, [inputSelection, screenFiring]);
+  }, [inputSelection, screenFiring, runMetric]);
 
   /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope with that ONE config. */
   const screenConfig = useCallback((cfg: HarsiConfig | undefined) => {
@@ -1063,8 +1103,8 @@ export default function HarsiOptimizer() {
   }, [runMode, selectedTicker, basketMode, basketTickers, filteredByUniverse]);
 
   const evalPlotKey = useMemo(
-    () => JSON.stringify([evalPlotTicker, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold]),
-    [evalPlotTicker, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold]);
+    () => JSON.stringify([evalPlotTicker, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold, runMetric]),
+    [evalPlotTicker, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold, runMetric]);
   evalPlotKeyRef.current = evalPlotKey;
   const evalPlotStale = evalRanKey !== evalPlotKey;
 
@@ -1075,15 +1115,17 @@ export default function HarsiOptimizer() {
       .filter((s) => typeof s.date === "string" && s.date)
       .map((s) => ({ date: s.date as string, direction: dir }));
     if (signals.length === 0) return;
+    const series = runMetric ? metricHandoffSeries(inputSelection) : undefined;
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
+      ...(series ? { series } : {}),
       label: `HARSI ${SIGNAL_KIND_LABELS[evalSignalKind]} CL${evalCandleLen} RSI${evalRsiLen} OB${evalObThreshold}/OS${evalOsThreshold}`,
       source: "research:harsi",
       indicators: [],
       signals,
     });
-  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold, runMetric]);
 
   const handleCancel = () => {
     cancelRef.current = true;
@@ -1098,11 +1140,16 @@ export default function HarsiOptimizer() {
     setEvalResult(null);
     setEvalRanKey(null);
     const startKey = evalPlotKeyRef.current;
+    const evalToken = runTokenRef.current;
     setEvalPriceContext(null);
     try {
       const dates = await getDates();
       let data: any;
-      if (runMode === "pair") {
+      if (runMetric) {
+        // HA-RSI on the metric, outcomes on price (data.priceCloses).
+        const sym = runMode === "basket" ? basketTickers[0] : runMode === "single" ? selectedTicker : filteredByUniverse[0]?.ticker ?? "";
+        data = sym ? await loadHarsiMetricData(sym, runMetric, resampleMode, dates, dateRange) : null;
+      } else if (runMode === "pair") {
         if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
           setEvaluating(false);
           return;
@@ -1198,8 +1245,10 @@ export default function HarsiOptimizer() {
         .map((s) => s.index)
         .sort((a, b) => a - b);
 
+      // Outcomes on PRICE: on a metric run the metric only decides when a signal fires.
+      const px: number[] | undefined = data.priceCloses;
       const evalRes = (evaluateSignals as any)(
-        data.closes,
+        px ?? data.closes,
         data.priceDates,
         filteredIndices,
         evalSide,
@@ -1208,12 +1257,13 @@ export default function HarsiOptimizer() {
         null,
         "3M"
       );
+      if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(evalRes);
       setEvalRanKey(startKey);
       setEvalPriceContext({
-        prices: data.closes,
-        highs: data.highs,
-        lows: data.lows,
+        prices: px ?? data.closes,
+        highs: px ?? data.highs,
+        lows: px ?? data.lows,
         volumes: data.volumes,
         dates: data.priceDates,
         globalIndices: data.globalIndices,
@@ -1226,6 +1276,7 @@ export default function HarsiOptimizer() {
       setEvaluating(false);
     }
   }, [
+    runMetric,
     runMode,
     resampleMode,
     selectedTicker,
@@ -1796,9 +1847,10 @@ export default function HarsiOptimizer() {
                     </label>
                     <InputSeriesPicker
                       value={inputSelection}
-                      onChange={setInputSelection}
+                      onChange={onInputSelection}
                       family="harsi"
                       label=""
+                      allowMetric
                     />
                   </div>
                 </div>
@@ -2110,6 +2162,7 @@ export default function HarsiOptimizer() {
               loading={evaluating}
               setupLabel={evalSetupLabel}
               tickerLabel={evalTickerLabel}
+              signalNote={runSignalNote}
             />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
               <HitConditionsPanel
@@ -2267,17 +2320,6 @@ export default function HarsiOptimizer() {
                     tickers={filteredByUniverse}
                     label="Ticker"
                   />
-                  <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
-                      Input Series
-                    </label>
-                    <InputSeriesPicker
-                      value={inputSelection}
-                      onChange={setInputSelection}
-                      family="harsi"
-                      label=""
-                    />
-                  </div>
                   <Hinted id="harsi-refresh"><Button
                     data-testid="harsi-refresh"
                     size="sm"
@@ -2295,6 +2337,20 @@ export default function HarsiOptimizer() {
                   )}
                 </div>
               )}
+
+              {/* Input Series on every scope (a metric runs on single / universe / basket names). */}
+              <div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
+                  Input Series
+                </label>
+                <InputSeriesPicker
+                  value={inputSelection}
+                  onChange={onInputSelection}
+                  family="harsi"
+                  label=""
+                  allowMetric
+                />
+              </div>
 
               {/* Frequency UI */}
               {frequencyUI}
@@ -2536,6 +2592,7 @@ export default function HarsiOptimizer() {
                 <span className="text-muted-foreground">
                   {filteredRows.length} of {results.length} rows
                 </span>
+                {runSignalNote && <span data-testid="harsi-signal-note" className="text-[10px] font-mono text-amber-300">{runSignalNote}</span>}
                 <ColumnFilterBar cf={cfResults} shown={filteredRows.length} total={baseRows.length} />
                 <div className="flex items-center gap-1">
                   <Filter className="w-3 h-3 text-muted-foreground" />
@@ -2579,6 +2636,8 @@ export default function HarsiOptimizer() {
                             settings: { runMode, frequency: frequency as string, resampleMode, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection) },
                             screen: lastScreen, firing: { candleSmoothing, rsiSmoothed, stochFit },
                             firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                            // Optional signal metric (absent = price): HA-RSI on the metric.
+                            ...(runMetric ? { metric: runMetric } : {}),
                           },
                           summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
                         };
@@ -2610,7 +2669,7 @@ export default function HarsiOptimizer() {
               {results.length === 0 ? (
                 rank.view ? (
                   <div className="px-3 pt-2">
-                    <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                    <MaPairRankingPanel ranking={rank.view.ranking} note={[rank.view.note, runSignalNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
                       configHeader="HARSI setup" what="HARSI config" testIdPrefix="harsi-rank" />
                   </div>
                 ) : (
@@ -2624,7 +2683,7 @@ export default function HarsiOptimizer() {
                 <>
                 {rank.view && (
                   <div className="px-3 pt-2">
-                    <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                    <MaPairRankingPanel ranking={rank.view.ranking} note={[rank.view.note, runSignalNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
                       configHeader="HARSI setup" what="HARSI config" testIdPrefix="harsi-rank" />
                   </div>
                 )}

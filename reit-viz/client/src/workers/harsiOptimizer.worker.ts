@@ -9,7 +9,7 @@
  * signal detectors — now shared via lib/harsiSignals.ts).
  *
  * Protocol:
- *   in:  { type: "run", id?, ticker, name, closes, highs, lows, params, frequency, timeframe }
+ *   in:  { type: "run", id?, ticker, name, closes, highs, lows, priceCloses?, params, frequency, timeframe }
  *   out: { type: "progress", configsDone, configsTotal }
  *        { type: "result", result: HarsiTickerResult | null }
  *        { type: "error", error }
@@ -77,6 +77,9 @@ function run(msg: any) {
   const closes: number[] = msg.closes;
   const highs: number[] = msg.highs ?? closes;
   const lows: number[] = msg.lows ?? closes;
+  // Metric runs (docs/metric-expansion-partial-plan.md P6): HA-RSI on the metric (closes / highs /
+  // lows), forward profiles on the traded PRICE. Absent = price run, profiles on `closes`.
+  const tradeCloses: number[] = Array.isArray(msg.priceCloses) ? msg.priceCloses : closes;
   const p: Params = msg.params;
   const g = p.grid;
   const kind = p.kind;
@@ -177,7 +180,7 @@ function run(msg: any) {
     for (const sig of signals) {
       if (p.minHold > 0 && sig.index < lastIdx) continue;
       if (sig.index < 0 || sig.index >= closes.length) continue;
-      const profile = computeForwardProfile(closes, sig.index, p.targetReturn, sig.direction as any, bandObj as any, p.minHold);
+      const profile = computeForwardProfile(tradeCloses, sig.index, p.targetReturn, sig.direction as any, bandObj as any, p.minHold);
       sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
       if (p.minHold > 0) lastIdx = sig.index + p.minHold;
     }

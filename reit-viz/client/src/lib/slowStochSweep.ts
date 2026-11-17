@@ -177,6 +177,10 @@ export interface OptimizerOptions {
   bandMin: number;
   bandMax: number;
   minHold: number;
+  /** Metric runs (docs/metric-expansion-partial-plan.md P5): the traded PRICE aligned to
+   *  `closes` (which then hold the metric the close-only stochastic is computed on). Forward
+   *  profiles read this when present; absent = price run, profiles on `closes` as before. */
+  priceCloses?: number[] | null;
 }
 
 export async function runStochOptimizer(
@@ -191,6 +195,8 @@ export async function runStochOptimizer(
   const grid = opts.grid;
   const totalCombos = countCombos(grid, opts.kind);
   if (totalCombos === 0) return null;
+  // Outcomes on PRICE (metric runs); the stochastic reads closes / highs / lows.
+  const tradeCloses = opts.priceCloses ?? closes;
 
   const stochCache = new Map<string, { slowK: (number | null)[]; slowD: (number | null)[] }>();
   const getStoch = (kLen: number, sk: number, sd: number) => {
@@ -233,7 +239,7 @@ export async function runStochOptimizer(
     let lastIdx = -1;
     for (const sig of signals) {
       if (opts.minHold > 0 && sig.index < lastIdx) continue;
-      const profile = (computeForwardProfile as any)(closes, sig.index, opts.targetReturn, sig.direction, bandOpts, opts.minHold);
+      const profile = (computeForwardProfile as any)(tradeCloses, sig.index, opts.targetReturn, sig.direction, bandOpts, opts.minHold);
       if (sig.direction === "buy") buyProfiles.push(profile);
       else sellProfiles.push(profile);
       if (opts.minHold > 0) lastIdx = sig.index + opts.minHold;

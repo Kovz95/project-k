@@ -2,6 +2,7 @@
 // across reloads and ride along in workspaces and presets). Kept tiny and
 // separate from the lazily-loaded view so the page can import it cheaply.
 import type { SavedScope } from "@/lib/scopeResolve";
+import { isPriceMetric } from "@shared/metricChange";
 
 export type DecilesScopeKind = "universe" | "group" | "basket";
 
@@ -24,6 +25,10 @@ export interface DecilesCfg {
   basketId?: string;
   /** Group rule (useGroupScope serialize) when scope = "group". */
   group?: SavedScope | null;
+  /** Signal metric (docs/metric-expansion-partial-plan.md P6): the weekly × daily HARSI RSIs on
+   *  this metric, forward returns on price. Absent = price (never stored for price). Distinct
+   *  from `metric`, which is the statistic the heatmap shows. */
+  signalMetric?: string;
 }
 
 export const DEFAULT_DECILES_CFG: DecilesCfg = {
@@ -62,5 +67,7 @@ export function normalizeDecilesCfg(v: any): DecilesCfg {
   if (o.scope === "universe" || o.scope === "group" || o.scope === "basket") out.scope = o.scope;
   if (typeof o.basketId === "string") out.basketId = o.basketId;
   if (o.group && typeof o.group === "object") out.group = o.group;
+  // Only a non-price metric is kept (absent = price, so price configs stay byte-identical).
+  if (typeof o.signalMetric === "string" && o.signalMetric.trim() && !isPriceMetric(o.signalMetric)) out.signalMetric = o.signalMetric.trim();
   return out;
 }

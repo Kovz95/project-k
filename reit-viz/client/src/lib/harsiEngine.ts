@@ -10,6 +10,7 @@ import { getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { buildFiringInfo, type FiringInfo } from "@/lib/screenFiring";
+import { loadSignalSeries, inputMetricOf } from "@/lib/signalSeries";
 
 const getBasketOhlc = getBasketOhlcFn as any;
 const weeklyDownsampleD = weeklyDownsamplePrices as any;
@@ -158,6 +159,60 @@ export interface HarsiData {
   volumes: number[] | null;
   priceDates: string[];
   globalIndices: number[];
+  /** Metric runs (docs/metric-expansion-partial-plan.md P6): closes = highs = lows hold the
+   *  METRIC (carried onto price dates, no lookahead, resampled like price) the HA-RSI is
+   *  computed on; this is the traded price on the same bars — every outcome reads it.
+   *  Absent = price run. */
+  priceCloses?: number[];
+}
+
+/** One name's metric-run HARSI input on the run's bars (`freq`: daily / weekly / monthly, or
+ *  weekly_on_daily / monthly_on_daily for the coarse-closes path) plus the traded price. */
+export async function loadHarsiMetricData(
+  ticker: string,
+  metric: string,
+  freq: string,
+  dates: string[],
+  dr: any,
+): Promise<HarsiData | null> {
+  const ss = await loadSignalSeries(ticker, { kind: "workbook", metric }, { dateRange: dr, minBars: 1 }).catch(() => null);
+  if (!ss) return null;
+  const dateMap = new Map<string, number>();
+  for (let i = 0; i < dates.length; i++) dateMap.set(dates[i], i);
+  const globalIdx = ss.dates.map((d) => dateMap.get(d) ?? -1);
+  if (freq.endsWith("_on_daily")) {
+    const wodMode = freq === "monthly_on_daily" ? "monthly" : undefined;
+    const wC = weeklyDownsampleD(ss.signal, ss.dates, wodMode);
+    const wP = weeklyDownsampleD(ss.price, ss.dates, wodMode);
+    if (wC.prices.length < (wodMode ? 24 : 52)) return null;
+    const wVol = new Array(wC.weekIndex.length);
+    let lastIdx = -1;
+    for (let i = 0; i < wC.weekIndex.length; i++) {
+      const wi = wC.weekIndex[i];
+      let sum = 0;
+      for (let j = lastIdx + 1; j <= wi; j++) sum += ss.volumes[j] || 0;
+      wVol[i] = sum;
+      lastIdx = wi;
+    }
+    return {
+      closes: wC.prices, highs: wC.prices, lows: wC.prices, volumes: wVol,
+      priceDates: wC.weekIndex.map((d: number) => ss.dates[d] ?? ""),
+      globalIndices: wC.weekIndex.map((d: number) => globalIdx[d] ?? -1),
+      priceCloses: wP.prices,
+    };
+  }
+  const bars = (v: number[]) => ({ dates: ss.dates, opens: v, highs: v, lows: v, closes: v, adjCloses: v, volumes: ss.volumes });
+  const sig: any = (resampleWeekly as any)(bars(ss.signal), freq);
+  const px: any = (resampleWeekly as any)(bars(ss.price), freq);
+  const minLen = freq === "weekly" ? 52 : freq === "monthly" ? 24 : 252;
+  if (sig.closes.length < minLen) return null;
+  return {
+    // HA candles from the metric's closes (a metric has no intrabar high / low).
+    closes: sig.closes, highs: sig.closes, lows: sig.closes, volumes: sig.volumes,
+    priceDates: sig.dates,
+    globalIndices: sig.dailyIndexMap.map((f: number) => (f >= 0 ? (globalIdx[f] ?? -1) : -1)),
+    priceCloses: px.closes,
+  };
 }
 
 export async function loadHarsiTickerData(
@@ -259,6 +314,16 @@ export async function loadHarsiPairData(
 
 export interface HarsiRunSettings {
   runMode: string; frequency: string; resampleMode: string; dateRange: any; pairTickerA: string; pairTickerB: string; variant: PriceVariant | null;
+  /** Input Series selection: `{ kind: "workbook", metric }` computes HA-RSI on the metric,
+   *  outcomes on price (single / universe / basket names; pairs and combined baskets stay on
+   *  price). Absent / price = the old path. */
+  inputSelection?: { kind?: string; series?: string; metric?: string } | null;
+}
+
+/** The metric a run's HA-RSI uses (null = price): pairs / combined baskets stay on price. */
+export function harsiRunMetric(s: Pick<HarsiRunSettings, "runMode" | "inputSelection">, combinedBasket: boolean): string | null {
+  if (s.runMode === "pair" || s.runMode === "pairCombo" || combinedBasket) return null;
+  return inputMetricOf(s.inputSelection);
 }
 
 /** One name's series exactly as the run's per-ticker block builds it (null = skipped). */
@@ -269,6 +334,11 @@ export async function loadHarsiItemData(
 ): Promise<HarsiData | null> {
   const { runMode, frequency, resampleMode, dateRange, pairTickerA, pairTickerB, variant } = s;
   const { dates, combinedBasket } = ctx;
+  const metric = harsiRunMetric(s, !!(combinedBasket && runMode === "basket"));
+  if (metric) {
+    const freq = (frequency as string).endsWith("_on_daily") ? (frequency as string) : resampleMode;
+    return loadHarsiMetricData(ticker.ticker, metric, freq, dates, dateRange);
+  }
   let data: any;
   if ((frequency as string).endsWith("_on_daily") && runMode !== "pair" && runMode !== "pairCombo") {
     const daily = await loadHarsiTickerData(ticker.ticker, "daily", dates, dateRange, variant);

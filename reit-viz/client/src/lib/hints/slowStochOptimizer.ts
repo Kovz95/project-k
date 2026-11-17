@@ -180,9 +180,28 @@ export const SLOWSTOCH_HINTS: HintCatalog = {
     does: "Open the Hit Conditions profile for this config: what other indicators looked like on the bars that went on to hit versus the bars that missed.",
     note: "Needs at least 10 signals and the name's price context from this run (not available after a reload).",
   },
+  // Input Series / close-only stochastic (docs/metric-expansion-partial-plan.md P5).
+  "slowstoch-range-hl": {
+    does: "Classic slow stochastic: %K = where the close sits between the lowest LOW and highest HIGH of the last K bars. The default for price runs.",
+    note: "Not available on a metric run: a metric has no intrabar high or low.",
+  },
+  "slowstoch-range-close": {
+    does: "Stochastic (close-only): %K = where the close sits between the lowest and highest CLOSE of the last K bars (no highs or lows). Same smoothing, %D and signal kinds as the classic one.",
+    read: "Equals the classic stochastic on a series whose high = low = close. The results caption and Evaluate label say 'close-only'.",
+    note: "Opt-in on price (default off). A metric run always uses it — picked automatically, the classic button disabled.",
+  },
 };
 
 export const SLOWSTOCH_EXPLAINERS: ExplainerCatalog = {
+  "slowstoch-range": {
+    title: "Stochastic range: High/Low vs close-only",
+    intro: "Both compute raw %K over K bars, smooth it by SMA(smooth K) and take %D = SMA(smooth D); they differ only in the range the close is placed in.",
+    rows: [
+      { label: "High/Low (classic)", does: "%K = 100 × (close − lowest low) / (highest high − lowest low).", reads: "Where the close sits inside the bars' full trading range." },
+      { label: "Stochastic (close-only)", does: "%K = 100 × (close − lowest close) / (highest close − lowest close).", reads: "Where the close sits among its own recent closes." },
+    ],
+    finding: "Input Series 'Metric…' runs the stochastic on a metric (P/FFO, a yield, short interest…) carried onto trading days with no lookahead; it is always close-only and every hit rate / return stays on the stock's price. Pairs and combined baskets stay on price.",
+  },
   "slowstoch-signal": {
     title: "Slow Stochastic signal kinds",
     intro: "Raw %K = 100 × (close − lowest low) / (highest high − lowest low) over K bars; Slow %K = SMA(raw %K, Smooth K); %D = SMA(Slow %K, Smooth D). Every kind fires on the bar the condition first becomes true; the forward return is measured from that bar's close.",

@@ -100,7 +100,8 @@ import {
 } from "@/lib/slowStochSweep";
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
-import { fetchTickerSeries, fetchPairSeries, loadSlowStochSeries, slowStochFiring, type SeriesData } from "@/lib/slowStochEngine";
+import { fetchTickerSeries, fetchPairSeries, fetchMetricSeries, loadSlowStochSeries, slowStochFiring, slowStochRunMetric, type SeriesData } from "@/lib/slowStochEngine";
+import { inputMetricOf, primeSignalMetric, metricHandoffSeries, closeOnlyBars } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -199,6 +200,10 @@ export default function SlowStochOptimizer() {
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [runningConfig, setRunningConfig] = useState<{ ticker: string; done: number; total: number } | null>(null);
   const [inputSelection, setInputSelection] = usePersistedState("slow-stoch-input-selection", defaultInputSelection);
+  // "Stochastic (close-only)" on PRICE runs (docs/metric-expansion-partial-plan.md P5, decision 4:
+  // opt-in, default off). Metric runs are always close-only (a metric has no intrabar high / low).
+  const [stochCloseOnly, setStochCloseOnly] = useState(false);
+  const pickedMetric = inputMetricOf(inputSelection);
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerStochResult>("slowstoch:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as TickerStochResult[]);
   const rank = useUniverseRanking({ storageKey: "slowstoch:pairRanking", results, running, extract: stochRankEntries });
   const [priceContextMap, setPriceContextMap] = useState<Map<string, PriceContext>>(new Map());
@@ -268,6 +273,28 @@ export default function SlowStochOptimizer() {
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
   const [firingBars, setFiringBars] = useState(5);
   const cancelRef = useRef(false);
+  /** The metric this run's signal is computed on (null = price; pairs / combined baskets stay on price). */
+  const runMetric = slowStochRunMetric({ mode, inputSelection }, mode === "basket" && basketMode === "combined");
+  const closeOnlyRun = stochCloseOnly || !!runMetric;
+  const runSignalNote = !pickedMetric ? null : !runMetric ? "Pairs and combined baskets run on price" : `Signal on ${pickedMetric} · returns on price`;
+  // Metric switch: runs tag themselves; a switch bumps the token so a run / evaluate in
+  // flight on the old series can't land under the new one.
+  const runTokenRef = useRef(0);
+  /** Input Series change: switching to / from / between metrics clears the results and the
+   *  Evaluate result and invalidates any run in flight (a handler, so hydration keeps its rows). */
+  const onInputSelection = (next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      runTokenRef.current++;
+      cancelRef.current = true;
+      setResults([]);
+      rank.clear();
+      setPriceContextMap(new Map());
+      setEvalResult(null);
+      setEvalPriceContext(null);
+      setScreenFiring(new Map());
+    }
+    setInputSelection(next);
+  };
   const tickerSetRef = useRef(false);
   const { universeTickers } = useUniverse();
   const filteredTickers = useMemo(
@@ -328,7 +355,8 @@ export default function SlowStochOptimizer() {
     minHold, results: persistedSnapshot(), expandedTicker, runSort, pairCombo: pairComboPicker.serialize(),
     inputSelection, basketMode, colFilters: cfResults.filters,
     universePin: universePin.serialize(),
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode, cfResults.filters, universePin.serialize, basketSourceId]);
+    ...(stochCloseOnly ? { stochCloseOnly: true } : {}), // only when on (absent = classic H/L)
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode, cfResults.filters, universePin.serialize, basketSourceId, stochCloseOnly]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -358,6 +386,7 @@ export default function SlowStochOptimizer() {
     if (saved.basketMode === "stocks" || saved.basketMode === "combined") setBasketMode(saved.basketMode);
     if (saved.colFilters !== undefined) cfResults.setAll(saved.colFilters);
     if ("universePin" in saved) universePin.hydrate(saved.universePin);
+    setStochCloseOnly(saved.stochCloseOnly === true);
   }, [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll, universePin.hydrate]);
 
   useWorkspaceTab("slow-stoch-optimizer", serializeState, hydrateState);
@@ -416,11 +445,17 @@ export default function SlowStochOptimizer() {
     setHitConditionsOpen(new Set());
     setRunningConfig(null);
     cancelRef.current = false;
+    const runToken = ++runTokenRef.current;
+    /** Superseded by an Input Series switch — drop whatever this run produces. */
+    const stale = () => runToken !== runTokenRef.current;
 
     const { tickerList, basketObj } = buildRunList();
     if (tickerList.length === 0) { setRunning(false); return; }
 
     setProgress({ current: 0, total: tickerList.length });
+    // Universe / basket runs on a metric: load it for every name in ONE batch request.
+    if (runMetric && tickerList.length > 1) await primeSignalMetric(tickerList.map((t) => t.ticker), runMetric);
+    if (stale()) { setRunning(false); return; }
     const screenGrid = screen
       ? { kLength: [screen.params.kLength], smoothK: [screen.params.smoothK], smoothD: [screen.params.smoothD], obThresholds: [screen.params.obThreshold], osThresholds: [screen.params.osThreshold] }
       : null;
@@ -440,11 +475,14 @@ export default function SlowStochOptimizer() {
       try {
         const series: SeriesData | null = await loadSlowStochSeries(item, {
           mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection),
+          ...(runMetric ? { inputSelection } : {}), ...(stochCloseOnly ? { closeOnly: true } : {}),
         }, { globalDates, basketObj });
-        if (!series || cancelRef.current) return;
+        if (!series || cancelRef.current || stale()) return;
 
+        // Price features (hit conditions) read the traded price: on a metric run, price for all three.
+        const px = series.priceCloses;
         const ctx: PriceContext = {
-          prices: series.closes, highs: series.highs, lows: series.lows, volumes: series.volumes,
+          prices: px ?? series.closes, highs: px ?? series.highs, lows: px ?? series.lows, volumes: series.volumes,
           dates: series.priceDates, globalIndices: series.globalIndices, benchmarkPrices: null,
           mode: mode === "pair" || mode === "pairCombo" ? "pair" : "single",
           pairLegA: mode === "pairCombo" ? item.pairA : mode === "pair" ? pairTickerA : undefined,
@@ -453,13 +491,16 @@ export default function SlowStochOptimizer() {
 
         setRunningConfig({ ticker: item.ticker, done: 0, total: combosCount });
         const s = series;
+        // Metric runs: forward profiles on the traded price (opts.priceCloses), signal on the metric.
+        const itemOpts: OptimizerOptions = s.priceCloses ? { ...opts, priceCloses: s.priceCloses } : opts;
         const res = await sweepPool.run<TickerStochResult>(
-          { type: "run", ticker: item.ticker, name: item.name ?? item.ticker, closes: s.closes, highs: s.highs, lows: s.lows, opts },
-          () => runStochOptimizer(item.ticker, item.name ?? item.ticker, s.closes, s.highs, s.lows, opts, (d, t) => {
+          { type: "run", ticker: item.ticker, name: item.name ?? item.ticker, closes: s.closes, highs: s.highs, lows: s.lows, opts: itemOpts },
+          () => runStochOptimizer(item.ticker, item.name ?? item.ticker, s.closes, s.highs, s.lows, itemOpts, (d, t) => {
             setRunningConfig({ ticker: item.ticker, done: d, total: t });
           }),
           (m) => setRunningConfig({ ticker: item.ticker, done: m.done, total: m.total }),
         );
+        if (stale()) return;
         if (res) { out.push(res); ctxMap.set(res.ticker, ctx); }
         if (res && screen) {
           // Single-config detection on the same series the kernel used → last-fired bar + dated entries.
@@ -468,7 +509,7 @@ export default function SlowStochOptimizer() {
       } catch {} finally {
         done++;
         setProgress({ current: done, total: tickerList.length });
-        if (done % 3 === 0 || done === tickerList.length) {
+        if ((done % 3 === 0 || done === tickerList.length) && !stale()) {
           setResults([...out]);
           setPriceContextMap(new Map(ctxMap));
           if (screen) setScreenFiring(new Map(firingMap));
@@ -490,6 +531,7 @@ export default function SlowStochOptimizer() {
     // Only after the dispatch loop fully drains — terminating with a task in
     // flight leaves its pool.run promise unsettled forever.
     sweepPool.terminate();
+    if (stale()) { setRunningConfig(null); setRunning(false); return; }
     setResults([...out]);
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
     if (!screen) { persistResults(out); rank.finish(out); }
@@ -497,7 +539,7 @@ export default function SlowStochOptimizer() {
     if (screen) setScreenFiring(new Map(firingMap));
     setRunningConfig(null);
     setRunning(false);
-  }, [rank.clear, rank.finish, inputSelection, mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, pinnedUniverse, combosCount]);
+  }, [rank.clear, rank.finish, inputSelection, mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, pinnedUniverse, combosCount, runMetric, stochCloseOnly]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   // ── Research → Charts / Screen hand-offs ──
@@ -510,15 +552,18 @@ export default function SlowStochOptimizer() {
   /** Plot a result row's best config (+ dated entries when a Screen run computed them). */
   const plotRowOnCharts = useCallback((tr: TickerStochResult, cfg: StochConfigResult) => {
     if (!canPlotTicker(tr.ticker)) return;
+    // Metric run: the stochastic was computed on the metric — plot that series (single names only).
+    const series = runMetric && !tr.ticker.includes("/") ? metricHandoffSeries(inputSelection) : undefined;
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: tr.ticker,
-      label: `Slow Stoch ${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind]}`,
+      ...(series ? { series } : {}),
+      label: `${closeOnlyRun ? "Stochastic (close-only)" : "Slow Stoch"} ${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind]}`,
       source: "research:slowstoch",
       indicators: [stochIndicator(cfg.params)],
       signals: screenFiring.get(tr.ticker)?.signals,
     });
-  }, [inputSelection, stochIndicator, screenFiring]);
+  }, [inputSelection, stochIndicator, screenFiring, runMetric, closeOnlyRun]);
 
   /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope with that ONE config. */
   const screenConfig = useCallback((cfg: StochConfigResult) => {
@@ -545,8 +590,8 @@ export default function SlowStochOptimizer() {
   }, [mode, selectedTicker, basketMode, basketTickers, filteredTickers]);
 
   const evalPlotKey = useMemo(
-    () => JSON.stringify([evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, frequency]),
-    [evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, frequency]);
+    () => JSON.stringify([evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, frequency, runMetric, closeOnlyRun]),
+    [evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, frequency, runMetric, closeOnlyRun]);
   evalPlotKeyRef.current = evalPlotKey;
   const evalPlotStale = evalRanKey !== evalPlotKey;
 
@@ -556,15 +601,17 @@ export default function SlowStochOptimizer() {
     const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
       .filter((s) => typeof s.date === "string" && s.date)
       .map((s) => ({ date: s.date as string, direction: dir }));
+    const series = runMetric ? metricHandoffSeries(inputSelection) : undefined;
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
-      label: `Slow Stoch ${SIGNAL_KIND_LABELS[evalSignalKind]} (${evalKLength},${evalSmoothK},${evalSmoothD}) OB${evalOBThr}/OS${evalOSThr}`,
+      ...(series ? { series } : {}),
+      label: `${closeOnlyRun ? "Stochastic (close-only)" : "Slow Stoch"} ${SIGNAL_KIND_LABELS[evalSignalKind]} (${evalKLength},${evalSmoothK},${evalSmoothD}) OB${evalOBThr}/OS${evalOSThr}`,
       source: "research:slowstoch",
       indicators: [stochIndicator({ kLength: evalKLength, smoothK: evalSmoothK, smoothD: evalSmoothD })],
       signals,
     });
-  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, stochIndicator]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, stochIndicator, runMetric, closeOnlyRun]);
 
   const handleCancel = () => { cancelRef.current = true; setRunning(false); setRunningConfig(null); };
 
@@ -574,6 +621,7 @@ export default function SlowStochOptimizer() {
     setEvalResult(null);
     setEvalRanKey(null);
     const startKey = evalPlotKeyRef.current;
+    const evalToken = runTokenRef.current;
     setEvalPriceContext(null);
     try {
       const globalDates = await getDates();
@@ -582,7 +630,11 @@ export default function SlowStochOptimizer() {
       if (!evalTickerStr && mode !== "basket") { setEvaluating(false); return; }
 
       let series: SeriesData | null = null;
-      if (mode === "pair") {
+      if (runMetric) {
+        // Close-only stochastic on the metric, outcomes on price (series.priceCloses).
+        const sym = mode === "basket" ? basketTickers[0] : evalTickerStr;
+        series = sym ? await fetchMetricSeries(sym, runMetric, freqKey, globalDates, dateRange) : null;
+      } else if (mode === "pair") {
         series = await fetchPairSeries(pairTickerA, pairTickerB, globalDates, dateRange);
       } else if (mode === "basket") {
         if (basketTickers.length === 0) { setEvaluating(false); return; }
@@ -604,6 +656,7 @@ export default function SlowStochOptimizer() {
         series = await fetchTickerSeries(evalTickerStr, freqKey, globalDates, dateRange, priceVariantOf(inputSelection));
       }
       if (!series) { setEvaluating(false); return; }
+      if (stochCloseOnly && !series.priceCloses) series = closeOnlyBars(series); // Stochastic (close-only) on price
 
       const { closes, highs, lows, volumes, priceDates, globalIndices } = series;
       const { slowK, slowD } = computeSlowStoch(closes, highs, lows, evalKLength, evalSmoothK, evalSmoothD);
@@ -621,26 +674,70 @@ export default function SlowStochOptimizer() {
         for (const s of sigs) if (s.direction === direction) signalIndices.push(s.index);
       }
       signalIndices.sort((a, b) => a - b);
-      const evalResult = evaluateSignals(closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
+      // Outcomes on PRICE: on a metric run the metric only decides when a signal fires.
+      const px = series.priceCloses;
+      const evalResult = evaluateSignals(px ?? closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
+      if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(evalResult);
       setEvalRanKey(startKey);
       setEvalPriceContext({
-        prices: closes, highs, lows, volumes, dates: priceDates, globalIndices, benchmarkPrices: null,
+        prices: px ?? closes, highs: px ?? highs, lows: px ?? lows, volumes, dates: priceDates, globalIndices, benchmarkPrices: null,
         mode: mode === "pair" ? "pair" : "single",
         pairLegA: mode === "pair" ? pairTickerA : undefined,
         pairLegB: mode === "pair" ? pairTickerB : undefined,
       });
     } finally { setEvaluating(false); }
-  }, [inputSelection, mode, freqKey, selectedTicker, pairTickerA, pairTickerB, filteredTickers, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold, dateRange, basketTickers, basketMode, baskets]);
+  }, [inputSelection, mode, freqKey, selectedTicker, pairTickerA, pairTickerB, filteredTickers, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold, dateRange, basketTickers, basketMode, baskets, runMetric, stochCloseOnly]);
+
+  // Input Series ("Metric…" runs the close-only stochastic on a metric) + the Stochastic
+  // (close-only) switch, on both tabs. `where` keeps the switch testids distinct.
+  const inputSeriesControls = (where: "opt" | "eval") => (
+    <>
+      <div className="flex flex-col gap-0.5">
+        <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
+        <InputSeriesPicker value={inputSelection} onChange={onInputSelection} family="slow_stoch" label="" allowMetric />
+      </div>
+      <div className="flex flex-col gap-0.5">
+        <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Stoch Range</label>
+        <div className="flex gap-px items-center">
+          <Hinted id="slowstoch-range-hl"><button
+            type="button"
+            data-testid={`slowstoch-range-hl${where === "eval" ? "-eval" : ""}`}
+            className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${!closeOnlyRun ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"} disabled:opacity-40`}
+            onClick={() => setStochCloseOnly(false)}
+            disabled={running || !!runMetric}
+          >
+            High/Low (classic)
+          </button></Hinted>
+          <Hinted id="slowstoch-range-close"><button
+            type="button"
+            data-testid={`slowstoch-range-close${where === "eval" ? "-eval" : ""}`}
+            className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${closeOnlyRun ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"} disabled:opacity-40`}
+            onClick={() => setStochCloseOnly(true)}
+            disabled={running || !!runMetric}
+          >
+            Stochastic (close-only)
+          </button></Hinted>
+          <HintExplainer id="slowstoch-range" className="ml-1" />
+        </div>
+        {runMetric && (
+          <span className="text-[9px] text-amber-300" data-testid={`slowstoch-close-only-note${where === "eval" ? "-eval" : ""}`}>
+            A metric has no intrabar high/low, so it runs close-only.
+          </span>
+        )}
+      </div>
+    </>
+  );
 
   // ── Eval label ──
   const evalLabel = useMemo(() => {
     const kind = evalSignalKind;
     const lbl = SIGNAL_KIND_LABELS[kind];
-    if (kind === "kd_cross") return `SlowStoch ${lbl} (${evalKLength},${evalSmoothK},${evalSmoothD}) [${evalSide}]`;
-    if (kind === "k_threshold") return `SlowStoch ${lbl} (${evalKLength},${evalSmoothK}) OB${evalOBThr}/OS${evalOSThr} [${evalSide}]`;
-    return `SlowStoch ${lbl} (${evalKLength},${evalSmoothK},${evalSmoothD}) OB${evalOBThr}/OS${evalOSThr} [${evalSide}]`;
-  }, [evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide]);
+    const fam = closeOnlyRun ? "SlowStoch close-only" : "SlowStoch";
+    if (kind === "kd_cross") return `${fam} ${lbl} (${evalKLength},${evalSmoothK},${evalSmoothD}) [${evalSide}]`;
+    if (kind === "k_threshold") return `${fam} ${lbl} (${evalKLength},${evalSmoothK}) OB${evalOBThr}/OS${evalOSThr} [${evalSide}]`;
+    return `${fam} ${lbl} (${evalKLength},${evalSmoothK},${evalSmoothD}) OB${evalOBThr}/OS${evalOSThr} [${evalSide}]`;
+  }, [evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, closeOnlyRun]);
 
   const evalTickerLabel = useMemo(() => {
     if (mode === "pair") return `${pairTickerA || "A"}/${pairTickerB || "B"}`;
@@ -828,10 +925,7 @@ export default function SlowStochOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Basket</label>
                     <BasketTickerPill activeTicker={selectedTicker} onSelectTicker={setSelectedTicker} fallbackTicker={filteredTickers[0]?.ticker ?? null} />
                   </div>
-                  <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                    <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="slow_stoch" label="" />
-                  </div>
+                  {inputSeriesControls("eval")}
                 </div>
               )}
               {mode === "pair" && (
@@ -926,7 +1020,7 @@ export default function SlowStochOptimizer() {
                 </button></Hinted>
               </div>
             )}
-            <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} />
+            <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} signalNote={runSignalNote} />
             {evalResult && evalPriceContext && evalResult.profiles?.length >= 10 ? (
               <HitConditionsPanel
                 ticker={evalPriceContext.mode === "pair" ? (evalPriceContext.pairLegA || "") : (selectedTicker || filteredTickers[0]?.ticker || "")}
@@ -1019,16 +1113,15 @@ export default function SlowStochOptimizer() {
             {mode === "single" && (
               <div className="flex items-center gap-1.5">
                 <UnifiedTickerPicker value={selectedTicker} onChange={e => setSelectedTicker(e)} tickers={filteredTickers} label="Ticker" />
-                <div className="flex flex-col gap-0.5">
-                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="slow_stoch" label="" />
-                </div>
                 <Hinted id="slowstoch-refresh"><Button data-testid="slowstoch-refresh" size="sm" variant="outline" onClick={handleRefresh} disabled={refreshing || !selectedTicker} className="h-7 px-2 text-xs">
                   {refreshing ? "…" : "↻"}
                 </Button></Hinted>
                 {fetchedAt && <span className="text-[10px] text-muted-foreground">{new Date(fetchedAt).toLocaleTimeString()}</span>}
               </div>
             )}
+
+            {/* Input Series on every scope (a metric runs on single / universe / basket names). */}
+            {inputSeriesControls("opt")}
 
             {frequencyUI}
 
@@ -1170,11 +1263,13 @@ export default function SlowStochOptimizer() {
                       return {
                         spec: {
                           tickerList, basketObj, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
-                          settings: { mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection) },
+                          settings: { mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection), ...(stochCloseOnly ? { closeOnly: true } : {}) },
                           screen: lastScreen,
                           // The page records firing only for names the grid-of-one sweep returns a row for.
                           opts: { kind: lastScreen.kind, grid: { kLength: [p.kLength], smoothK: [p.smoothK], smoothD: [p.smoothD], obThresholds: [p.obThreshold], osThresholds: [p.osThreshold] }, targetReturn, returnMode, bandMin, bandMax, minHold },
                           firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                          // Optional signal metric (absent = price): the close-only stochastic on the metric.
+                          ...(runMetric ? { metric: runMetric } : {}),
                         },
                         summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
                       };
@@ -1200,12 +1295,18 @@ export default function SlowStochOptimizer() {
             <ColumnFilterBar cf={cfResults} shown={filteredSortedResults.length} total={baseResultRows.length} className="px-4 py-1 border-b border-border flex-shrink-0" />
           )}
 
+          {results.length > 0 && (runSignalNote || closeOnlyRun) && (
+            <div className="px-4 py-1 border-b border-border flex-shrink-0 text-[10px] font-mono text-amber-300" data-testid="slowstoch-signal-note">
+              {[closeOnlyRun ? "Stochastic (close-only): %K = the close's position in its own N-bar close range" : null, runSignalNote].filter(Boolean).join(" · ")}
+            </div>
+          )}
+
           {/* Results table */}
           <div className="flex-1 overflow-auto">
             {results.length === 0 ? (
               rank.view ? (
                 <div className="px-3 pt-2">
-                  <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                  <MaPairRankingPanel ranking={rank.view.ranking} note={[rank.view.note, runSignalNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
                     configHeader="Stoch setup" what="Slow Stoch config" testIdPrefix="slowstoch-rank" />
                 </div>
               ) : (
@@ -1217,7 +1318,7 @@ export default function SlowStochOptimizer() {
               <>
               {rank.view && (
                 <div className="px-3 pt-2">
-                  <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                  <MaPairRankingPanel ranking={rank.view.ranking} note={[rank.view.note, runSignalNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
                     configHeader="Stoch setup" what="Slow Stoch config" testIdPrefix="slowstoch-rank" />
                 </div>
               )}
@@ -1346,7 +1447,7 @@ function ResultRow({ er, best, expanded, onToggle, horizons, useBand, priceConte
         <td className="px-2 py-1.5 text-right tabular-nums">{tr.currentSlowD !== null ? tr.currentSlowD.toFixed(1) : "—"}</td>
         <td className="px-2 py-1.5 text-right tabular-nums">
           <span style={{ backgroundColor: scoreBackgroundColor(best.score), color: scoreTextColor(best.score), padding: "1px 6px", borderRadius: 4, fontWeight: 600 }}>
-            {best.score}
+            {typeof best.score === "number" && Number.isFinite(best.score) ? +best.score.toFixed(1) : best.score}
           </span>
         </td>
         <td className="px-2 py-1.5 max-w-[260px] truncate" title={best.cfg.configLabel}>{best.cfg.configLabel}</td>

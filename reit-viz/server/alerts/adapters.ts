@@ -490,22 +490,32 @@ const oscillatorsSignal: Adapter = async (spec) => {
   ]);
   const allDates = await ds.getDates();
   const dateRange = rangeOf(spec, spec.dateRange, fr.createDateRangeFromPreset);
+  // Optional `metric` (docs/metric-expansion-partial-plan.md P4): the oscillator on the metric
+  // (close-only), outcomes on price; pairs / combined baskets stay on price. Optional
+  // `closeOnly`: Stochastic (close-only) on price. Absent = price, byte-identical keys and text.
+  const metric = spec.combinedBasket ? null : metricOfSpec(spec);
+  const closeOnly = spec.closeOnly === true;
+  if (metric) {
+    const { primeSignalMetric } = await import("@/lib/signalSeries");
+    await primeSignalMetric((spec.tickerList as any[]).map((t) => t.ticker).filter((s: string) => !s.startsWith("__PAIR__")), metric);
+  }
   return boundedMap(spec.tickerList as any[], async (t) => {
     const priceData = spec.combinedBasket
       ? await (getBasketOhlc as any)(spec.combinedBasket, dateRange).then((d: any) => (d ? { closes: d.closes, highs: d.highs, lows: d.lows, volumes: d.volumes, priceDates: d.priceDates, globalIndices: [] } : null))
-      : await eng.fetchOscTickerData(t.ticker, allDates, { pairTickerA: spec.pairTickerA, pairTickerB: spec.pairTickerB, dateRange });
+      : await eng.fetchOscTickerData(t.ticker, allDates, { pairTickerA: spec.pairTickerA, pairTickerB: spec.pairTickerB, dateRange, ...(metric ? { metric } : {}) });
     if (!priceData) return undefined;
-    const info = eng.oscScreenFiring(spec.screen, priceData, { frequency: spec.frequency, stochSignalMode: spec.stochSignalMode });
+    const info = eng.oscScreenFiring(spec.screen, priceData, { frequency: spec.frequency, stochSignalMode: spec.stochSignalMode, ...(closeOnly ? { closeOnly } : {}) });
     if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = t.ticker === "__PAIR__" ? `${spec.pairTickerA}/${spec.pairTickerB}` : t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
     const last = info.signals[info.signals.length - 1];
+    const onMetric = metric && priceData.priceCloses ? metric : null;
     return {
-      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      key: `${onMetric ? `${onMetric}|` : ""}${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
-      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}${onMetric ? ` on ${onMetric}` : ""}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
-      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}${onMetric ? ` · signal on ${onMetric}, returns on price` : ""}`,
     } as AlertHit;
   }, { concurrency: SWEEP_LANES });
 };
@@ -520,22 +530,33 @@ const slowStochSignal: Adapter = async (spec) => {
   ]);
   const globalDates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  // Optional `metric` (docs/metric-expansion-partial-plan.md P5): the close-only stochastic on the
+  // metric, outcomes on price. Absent = price (every alert saved before), byte-identical keys / text.
+  const specMetric = metricOfSpec(spec);
+  if (specMetric) settings.inputSelection = withSpecMetric(settings.inputSelection, specMetric);
+  const metric = specMetric ? eng.slowStochRunMetric(settings, !!(spec.basketObj && settings.mode === "basket")) : null;
+  if (metric) {
+    const { primeSignalMetric } = await import("@/lib/signalSeries");
+    await primeSignalMetric((spec.tickerList as any[]).map((t) => t.ticker), metric);
+  }
   return boundedMap(spec.tickerList as any[], async (item) => {
     const s = await eng.loadSlowStochSeries(item, settings, { globalDates, basketObj: spec.basketObj ?? null });
     if (!s) return undefined;
-    const res = await sw.runStochOptimizer(item.ticker, item.name ?? item.ticker, s.closes, s.highs, s.lows, spec.opts, () => {});
+    const opts = s.priceCloses ? { ...spec.opts, priceCloses: s.priceCloses } : spec.opts;
+    const res = await sw.runStochOptimizer(item.ticker, item.name ?? item.ticker, s.closes, s.highs, s.lows, opts, () => {});
     if (!res) return undefined;
     const info = eng.slowStochFiring(s, spec.screen);
     if (!sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = item.pairA && item.pairB ? `${item.pairA}/${item.pairB}` : item.ticker;
     const last = info.signals[info.signals.length - 1];
+    const onMetric = metric && s.priceCloses ? metric : null;
     return {
-      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      key: `${onMetric ? `${onMetric}|` : ""}${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
-      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}${onMetric ? ` on ${onMetric}` : ""}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
-      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}${onMetric ? ` · signal on ${onMetric}, returns on price` : ""}`,
     } as AlertHit;
   }, { concurrency: SWEEP_LANES });
 };
@@ -549,6 +570,15 @@ const harsiSignal: Adapter = async (spec) => {
   ]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  // Optional `metric` (docs/metric-expansion-partial-plan.md P6): HA-RSI on the metric, outcomes on
+  // price. Absent = price (every alert saved before), byte-identical keys and text.
+  const specMetric = metricOfSpec(spec);
+  if (specMetric) settings.inputSelection = withSpecMetric(settings.inputSelection, specMetric);
+  const metric = specMetric ? eng.harsiRunMetric(settings, !!(spec.combinedBasket && settings.runMode === "basket")) : null;
+  if (metric) {
+    const { primeSignalMetric } = await import("@/lib/signalSeries");
+    await primeSignalMetric((spec.tickerList as any[]).map((t) => t.ticker), metric);
+  }
   return boundedMap(spec.tickerList as any[], async (t) => {
     const data = await eng.loadHarsiItemData(t, settings, { dates, combinedBasket: spec.combinedBasket ?? null });
     if (!data) return undefined;
@@ -557,13 +587,14 @@ const harsiSignal: Adapter = async (spec) => {
     if (!info || !sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const subject = t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
     const last = info.signals[info.signals.length - 1];
+    const onMetric = metric && data.priceCloses ? metric : null;
     return {
-      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      key: `${onMetric ? `${onMetric}|` : ""}${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
-      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}${onMetric ? ` on ${onMetric}` : ""}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
-      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}${onMetric ? ` · signal on ${onMetric}, returns on price` : ""}`,
     } as AlertHit;
   }, { concurrency: SWEEP_LANES });
 };
@@ -1474,11 +1505,31 @@ const harsiDeciles: Adapter = async (spec) => {
   const [hd, al, oh] = await Promise.all([import("@/lib/harsiDeciles"), import("@/lib/harsiDecilesAlert"), import("@/lib/fetchTickerOHLCV")]);
   const cfg = al.normalizeHarsiDecilesAlert(spec);
   if ("error" in cfg) throw new Error(cfg.error);
+  // Optional `metric` (docs/metric-expansion-partial-plan.md P6): the cell series on the metric
+  // (carried onto price dates, no lookahead), loaded for every name in ONE batch request.
+  // Absent = price, byte-identical keys and text.
+  const metric = cfg.metric ?? null;
+  let metricAll: Record<string, Record<string, { time: string; value: number }[]>> | null = null;
+  let split: typeof import("@/lib/signalSeries").splitOntoPrice | null = null;
+  if (metric) {
+    const [ds, ss] = await Promise.all([import("@/lib/dataService"), import("@/lib/signalSeries")]);
+    metricAll = await ds.getMetricSeriesForTickers(cfg.tickers, [metric]);
+    split = ss.splitOntoPrice;
+  }
   const fires = await boundedMap(cfg.tickers, async (t) => {
     try {
       const raw = await oh.fetchTickerOHLCV(t);
       const n = raw.adjCloses.length;
       if (n < 300) { noteSkipped(t); return undefined; }
+      if (metric && split) {
+        const pts = (Object.values(metricAll?.[t] ?? {})[0] ?? []).filter((p) => p.time.slice(0, 10) <= raw.dates[n - 1]);
+        const ss = pts.length ? split(pts, raw.dates, raw.adjCloses, { metric }) : null;
+        if (!ss || ss.dates.length < 300) { noteSkipped(t); return undefined; }
+        const s = hd.harsiCellSeries({ ticker: t, dates: ss.dates, closes: ss.signal, highs: ss.signal, lows: ss.signal }, { minHistory: cfg.minHistory, weeklyMode: cfg.weeklyMode });
+        const f = al.evaluateHarsiDecilesAlert(t, s, cfg);
+        if (!f || !(await isRecent(f.date, "daily", 1))) return undefined;
+        return f;
+      }
       const highs = new Array<number>(n), lows = new Array<number>(n);
       for (let i = 0; i < n; i++) {
         const c = raw.closes[i], ac = raw.adjCloses[i];
@@ -1493,13 +1544,14 @@ const harsiDeciles: Adapter = async (spec) => {
     } catch { noteSkipped(t); return undefined; }
   }, { concurrency: SWEEP_LANES });
   const modeTxt = cfg.mode === "own" ? "own-history" : "RSI levels";
+  const mk = metric ? `${metric}|` : "";
   return fires.map((f) => ({
-    key: cfg.fireOn === "entered" ? `${f.ticker}|${cfg.mode}|${f.cellLabel}|${f.date}` : `${f.ticker}|${cfg.mode}|${f.cellLabel}`,
+    key: cfg.fireOn === "entered" ? `${mk}${f.ticker}|${cfg.mode}|${f.cellLabel}|${f.date}` : `${mk}${f.ticker}|${cfg.mode}|${f.cellLabel}`,
     subject: f.ticker,
-    label: `HARSI W×D ${f.cellLabel} (${modeTxt})${cfg.fireOn === "entered" ? " · entered" : ""}`,
+    label: `HARSI W×D ${f.cellLabel} (${modeTxt})${cfg.fireOn === "entered" ? " · entered" : ""}${metric ? ` on ${metric}` : ""}`,
     direction: 0,
     date: f.date,
-    detail: `weekly RSI ${fmt(f.wRsi, 1)} · daily RSI ${fmt(f.dRsi, 1)} · ${f.reason}${cfg.weeklyMode === "live" ? " · live week" : ""}`,
+    detail: `weekly RSI ${fmt(f.wRsi, 1)} · daily RSI ${fmt(f.dRsi, 1)} · ${f.reason}${cfg.weeklyMode === "live" ? " · live week" : ""}${metric ? ` · RSIs on ${metric}` : ""}`,
   } as AlertHit));
 };
 
