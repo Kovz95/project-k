@@ -1035,7 +1035,12 @@ export default function SigmaFamily({ onOpenStudy }: {
   // ---------------------------------------------------------------------------
   // loadHistoricalData
   // ---------------------------------------------------------------------------
+  const historyRunRef = React.useRef(0);
   const loadHistoricalData = React.useCallback(async () => {
+    // Only the LATEST run may write results: switching metric / settings starts a new run while
+    // an older one (e.g. a restored metric) can still be in flight and would otherwise land last.
+    const run = ++historyRunRef.current;
+    const stale = () => run !== historyRunRef.current;
     setLoadingHistory(true);
     setGlobalError(null);
     try {
@@ -1135,10 +1140,10 @@ export default function SigmaFamily({ onOpenStudy }: {
         for (const t of customTickers) add(t.toUpperCase(), t.toUpperCase(), "Custom", "");
         for (const p of customPairs) add(p, "Pair ratio", "Pair", "");
         for (const g of groupPriceOnly) add(g.sym, g.name, g.sector, g.subindustry);
-        setGroupLoad(null);
+        if (!stale()) setGroupLoad(null);
         rows.sort((a, b) => a.ticker.localeCompare(b.ticker));
         needQuoteRefreshRef.current = false;
-        setLiveRows(rows);
+        if (stale()) return; setLiveRows(rows);
         return;
       }
       await Promise.all(
@@ -1273,7 +1278,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             }
           }),
       );
-      if (failed.length) setCustomTickerError(`No price history for: ${failed.join(", ")}`);
+      if (failed.length && !stale()) setCustomTickerError(`No price history for: ${failed.join(", ")}`);
       // Group names outside the workbook: same math, adjusted closes, bulk load.
       if (groupPriceOnly.length) {
         const have2 = new Set(rows.map((r) => r.ticker));
@@ -1281,7 +1286,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         const bySym = new Map(todo.map((g) => [g.sym, g]));
         let loaded = 0;
         groupStop.current = false;
-        setGroupLoad({ loaded: 0, missing: [], loading: true });
+        if (!stale()) setGroupLoad({ loaded: 0, missing: [], loading: true });
         const report = await loadBars(todo.map((g) => g.sym), {
           since: sinceForWindow(Math.max(minBars, 2520)),
           fields: ["closes", "adjCloses"],
@@ -1308,20 +1313,20 @@ export default function SigmaFamily({ onOpenStudy }: {
               loaded++;
               if (++k % 25 === 0) await yieldMain();
             }
-            setGroupLoad({ loaded, missing: [], loading: done < todo.length });
+            if (!stale()) setGroupLoad({ loaded, missing: [], loading: done < todo.length });
           },
         });
-        setGroupLoad({ loaded, missing: report.missing, loading: false, stopped: groupStop.current });
+        if (!stale()) setGroupLoad({ loaded, missing: report.missing, loading: false, stopped: groupStop.current });
       } else {
-        setGroupLoad(null);
+        if (!stale()) setGroupLoad(null);
       }
       rows.sort((a, b) => a.ticker.localeCompare(b.ticker));
       needQuoteRefreshRef.current = true;
-      setLiveRows(rows);
+      if (stale()) return; setLiveRows(rows);
     } catch (err: any) {
-      setGlobalError(err?.message || "Failed to load historical data");
+      if (!stale()) setGlobalError(err?.message || "Failed to load historical data");
     } finally {
-      setLoadingHistory(false);
+      if (!stale()) setLoadingHistory(false);
     }
   }, [tickerList, customTickers, customPairs, lookbackDays, horizonN, distLookback, isPeriodMode, isEarningsMode, periodWindow, freq, groupPriceOnly, isMetric, seriesMetric, lvl, noMetricNote, mv.metric]);
 
