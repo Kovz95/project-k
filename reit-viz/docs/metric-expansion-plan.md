@@ -160,6 +160,8 @@ M2, M3 and M6 are independent of each other after M0 and can run in parallel.
 - **Tests:** level-mode quadrant stats on a synthetic yield; price unchanged.
 
 ### 3.9 Event Lab › Event Study (M4)
+
+> **M4 SHIPPED 985a051 (2026-11-17).** Outcome control (forward stats/paths/aggregate/per-ticker in the metric unit; "% cheapened/richened"; gap trigger disabled for metric outcomes) and a "Metric condition" trigger (cross level, z ≥/≤ k, σ move ≥ k, 52-week high/low; own dates, no lookahead; new cooldown, default 10 bars; density gate). Still price-only: pairs/pair sets, Move Inspector + its std-dev table, Biggest moves; Sigma→Study hand-off resets to price. Prod: perf price responses byte-identical; Dividend Yield outcome and a P/FFO z ≤ −2 trigger (18 events) verified in the browser.
 - **Now:** outcome = price (StudyFamily.tsx:829–837 `getTickerSlim(["close","open"])`, :910 universe, :938 `loadBars`). Triggers are price technicals (`lib/eventSources.ts:25`: sigma, 52w high/low, gap), the calendar, and fundamental Concept/Guidance prints.
 - **Change:**
   - (a) **Outcome metric:** what P/FFO, FFO FY2 or short interest does after earnings / FOMC / a price trigger. Open-based outcomes and the gap trigger are disabled for metrics.
