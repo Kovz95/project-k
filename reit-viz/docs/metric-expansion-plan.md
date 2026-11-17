@@ -1,5 +1,7 @@
 # Run price-only analyses on any metric: plan
 
+> **STATUS: COMPLETE (2026-11-17).** M0 67ebdeb · M1 f4d33ca · M2 2abc130 · M3 6ce69b6 (+ Sigma fixes → ed94bc0) · M4 985a051 · M5 33be501 · M6 48d7c9a. Every phase prod-verified with price responses byte-identical to a pre-deploy snapshot. Out of scope (§6 "partial fit") remains for a later pass.
+
 **Goal.** Thirteen analyses only run on **price** today. Each should also run on any metric the app holds: valuation multiples (P/FFO, P/AFFO, EV/EBITDA), yields and cap rates, estimates (FFO FY1/FY2), short interest, buy %, and macro series (10Y, 2s10s, CPI …). **Price stays the default everywhere**, so nothing changes until someone picks a metric.
 
 **Scope.** All 13 "Good fit" items from the 2026-11-16 audit (§3). The "Partial fit" items are out of scope (listed in §6).
@@ -200,6 +202,8 @@ M2, M3 and M6 are independent of each other after M0 and can run in parallel.
 - **Tests:** planted slope turns on a metric; edge measured on price.
 
 ### 3.13 Universal Screener › valuation signals (M6)
+
+> **M6 SHIPPED 48d7c9a (2026-11-17).** Opt-in "Valuation z (any metric)" (val.any_z), metric picked in the Signals popover, oriented by lowIsCheap; metric carried in the preset id (bare = P/FFO FY2); causality audit extended (0 non-causal of 50). Limits: one metric per sweep; quarterly series not blocked in the picker.
 - **Now:** a fixed list in `lib/universalSignalCatalog.ts:1506–1545` (`valuationZSignal` for P/FFO FY2, EV/EBITDA FY2, FFO Yield FY2; dividend-yield percentile).
 - **Change:** `valuationZSignal({metric})` already takes the metric. Add a "Valuation z (any metric)" signal with a metric parameter in the signal's settings, oriented by `getRerateMetric().lowIsCheap`. The fixed four remain for saved presets.
 - **Tests:** the catalog causality audit (no lookahead) passes for the new signal on two metrics.
