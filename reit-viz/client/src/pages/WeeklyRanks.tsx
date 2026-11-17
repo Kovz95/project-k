@@ -1052,10 +1052,10 @@ export default function WeeklyRanks() {
                 <StatCard label="New names" value={String(cmp.entered.length)} testId="wr-entered-count" />
                 <StatCard label="Dropped names" value={String(cmp.dropped.length)} testId="wr-dropped-count" />
               </div>
-              <div className="border border-border rounded overflow-hidden">
+              <div className="border border-border rounded overflow-auto max-h-[70vh]" data-scroll-table="">
                 <ColumnFilterBar cf={cfMovers} shown={filteredMovers.length} total={moverBase.length} className="px-2 py-1 border-b border-border bg-card/30" />
                 <table className="w-full text-xs" data-testid="wr-movers">
-                  <thead className="bg-card text-[10px] text-muted-foreground">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-[10px] text-muted-foreground">
                     <tr>
                       <th className="text-left p-1.5 align-bottom" data-testid="wr-mv-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={moversSort} hint={WR_HINTS["wr-mv-ticker"]} hintId="wr-mv-ticker" filter={<ColumnFilterButton cf={cfMovers} columnKey="ticker" rows={moverBase} />} /></th>
                       <th className="text-left p-1.5 align-bottom" data-testid="wr-mv-name"><SortHeader label="Name" columnKey="name" sort={moversSort} hint={WR_HINTS["wr-mv-name"]} hintId="wr-mv-name" filter={<ColumnFilterButton cf={cfMovers} columnKey="name" rows={moverBase} />} /></th>

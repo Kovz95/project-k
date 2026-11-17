@@ -848,10 +848,10 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               {/* Matched prints */}
               <Card>
                 <CardHeader className="pb-2"><CardTitle className="text-xs font-semibold text-muted-foreground">Matched prints ({analysis.matched.length}) — click a row to analyse that print, ticker to chart it</CardTitle></CardHeader>
-                <CardContent className="pt-0 overflow-auto">
+                <CardContent className="pt-0 overflow-auto max-h-[70vh]" data-scroll-table="">
                   <ColumnFilterBar cf={cfMatched} shown={matchedRows.length} total={analysis.matched.length} className="pb-1" />
                   <table className="w-full text-xs border-collapse" data-testid="earnings-matched-table">
-                    <thead><tr className="text-left text-muted-foreground border-b border-border">
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-left text-muted-foreground border-b border-border">
                       {([["ticker", mh("ticker")], ["reportDate", mh("matchedReportDate")], ["timing", mh("timing")], ["reactionRet", mh("reactionRet")], ["gapRet", mh("gapRet")], ["runUp10", mh("runUp10")], ["surprise", mh("surprise")],
                         ...HORIZON_CHOICES.map((h) => [`f${h}`, { ...fwdHead(h, runIsM ? runMctx : null), hintId: `col-earn-f${h}` }])] as [string, { label: string; hint: Hint; hintId: string }][]).map(([k, c]) => (
                         <th key={k} className="py-1 pr-2 font-medium align-bottom"><SortHeader label={<span className="inline-block whitespace-normal max-w-[7rem] text-left">{c.label}</span>} hint={c.hint} hintId={c.hintId} columnKey={k} sort={sortMatched} filter={<ColumnFilterButton cf={cfMatched} columnKey={k} rows={analysis.matched} />} /></th>
@@ -945,9 +945,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
             </div>
           )}
           <ColumnFilterBar cf={cfScreen} shown={screenRows.length} total={rows.length} />
-          <div className="overflow-auto border border-border rounded">
+          <div className="overflow-auto max-h-[70vh] border border-border rounded" data-scroll-table="">
             <table className="w-full text-xs border-collapse" data-testid="earnings-screen-table">
-              <thead><tr className="text-left text-muted-foreground border-b border-border bg-card/60">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-left text-muted-foreground border-b border-border">
                 {([["ticker", "ticker"], ["name", "name"], ["group", "group"], ["reportDate", "reportDate"], ["timing", "timing"], ["reactionRet", "reactionRet"], ["gapRet", "gapRet"], ["runUp10", "runUp10"], ["driftSoFar", "driftSoFar"], ["surprisePct", "surprise"], ["n", "n"], ["median", "median"], ["pUp", "pUp"], ["edge", "edge"], ["verdict", "verdict"]] as const).filter(([k]) => !(scrIsM && k === "verdict")).map(([k, ck]) => { const c = sh(ck); return (
                   <th key={k} className="py-1 px-2 font-medium align-bottom"><SortHeader label={<span className="inline-block whitespace-normal max-w-[7rem] text-left">{c.label}</span>} hint={c.hint} hintId={c.hintId} columnKey={k} sort={sortScreen} filter={<ColumnFilterButton cf={cfScreen} columnKey={k} rows={rows} />} /></th>
                 ); })}

@@ -355,10 +355,10 @@ export function CurveRanking({ rows, onPick }: { rows: YcRankingRow[] | undefine
       {!rows ? <Skeleton className="h-60 m-4" /> : (
         <>
           <ColumnFilterBar cf={cf} shown={filtered.length} total={baseRows.length} className="px-2 py-1 border-b border-border/50" />
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
             <table className="w-full text-xs" data-testid="yc-ranking-table">
-              <thead>
-                <tr className="border-b border-border/50 bg-muted/30">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
+                <tr className="border-b border-border/50">
                   {RANK_COLS.map((c) => (
                     <th key={c.key} className={`px-2 py-2 text-left align-bottom font-semibold cursor-pointer hover:bg-muted/50 select-none ${c.w} ${sortKey === c.key ? "text-primary" : "text-muted-foreground"}`}
                       onClick={() => { if (sortKey === c.key) setAsc(!asc); else { setSortKey(c.key); setAsc(c.key === "ticker" || c.key === "sector"); } }}

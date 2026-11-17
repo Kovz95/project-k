@@ -57,6 +57,13 @@ const TARGETS = [
   { name: "attribution-screen", route: "attribution-screener", root: '[data-testid="ascr-table"]', setup: [clickId("ascr-load"), waitRows('[data-testid="ascr-table"]', 30, 240000)] },
   { name: "regimes", route: "event-lab", root: '[data-testid="rg-rank-table"],[data-testid="rg-table"]', setup: [clickText(/^Performance$/), clickText(/^Regimes$/), waitRows('[data-testid="rg-rank-table"],[data-testid="rg-table"]', 30, 240000)] },
   { name: "scanner-singles", route: "scanner", root: '[data-testid="scanner-singles-window"]', setup: [waitRows('[data-testid="scanner-singles-window"]', 30, 150000)] },
+  // S2: long lists that had no frozen header at all.
+  { name: "seasonal-rank-bull", route: "event-lab", root: '[data-testid="srk-w-bull"]', setup: [clickText(/^Performance$/), clickText(/^Seasonal Rank$/), clickText(/^From Seasonal Patterns windows$/), waitRows('[data-testid="srk-w-bull"]', 30, 300000)] },
+  { name: "seasonal-rank-bear", route: "event-lab", root: '[data-testid="srk-w-bear"]', setup: [clickText(/^Performance$/), clickText(/^Seasonal Rank$/), clickText(/^From Seasonal Patterns windows$/), waitRows('[data-testid="srk-w-bear"]', 30, 300000)] },
+  { name: "earnings-screen", route: "earnings-reaction", root: '[data-testid="earnings-screen-table"]', setup: [clickId("earnings-view-screen"), clickId("earnings-run"), waitRows('[data-testid="earnings-screen-table"]', 30, 240000)] },
+  { name: "yc-ranking", route: "yield-correlation", root: '[data-testid="yc-ranking-table"]', setup: [clickId("yc-tab-ranking"), waitRows('[data-testid="yc-ranking-table"]', 30, 240000)] },
+  { name: "corr-disloc-pairs", route: "correlation", root: '[data-testid="disloc-results"]', setup: [clickId("disloc-mode-crosstf"), clickId("run-disloc-scan"), waitRows('[data-testid="disloc-results"]', 30, 300000)] },
+  { name: "corr-disloc-idio", route: "correlation", root: '[data-testid="disloc-idio-results"]', setup: [clickId("disloc-mode-idio"), clickId("run-disloc-scan"), waitRows('[data-testid="disloc-idio-results"]', 30, 300000)] },
 ];
 
 function probe(rootSel) {

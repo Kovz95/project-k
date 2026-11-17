@@ -504,10 +504,10 @@ function DriverScanResults({
   const display = showAll ? sortedRows : sortedRows.slice(0, 30);
   const thCls = "px-2 py-1.5 text-left align-bottom text-[9px] uppercase tracking-wider text-muted-foreground font-semibold bg-card/50";
   return (
-    <div data-testid="driver-scan-results" className="overflow-auto">
+    <div data-testid="driver-scan-results" className="overflow-auto max-h-[70vh]" data-scroll-table="">
       <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="px-2 py-1" />
       <table className="text-[11px] font-mono w-full border-collapse">
-        <thead>
+        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
           <tr className="border-b border-border/40">
             <th className={thCls}>#</th>
             {DRIVER_COLUMNS.map((d) => driverTh(d.key, sort, cf, rows, thCls))}
@@ -1635,9 +1635,9 @@ function DislocationScanPanel({
               collapsed corr + underperformance ⇒ SHORT candidate, + outperformance ⇒ LONG candidate
             </div>
             <ColumnFilterBar cf={idioCf} shown={filteredIdio.length} total={baseIdio.length} />
-            <div className="overflow-auto" data-testid="disloc-idio-results">
+            <div className="overflow-auto max-h-[70vh]" data-scroll-table="" data-testid="disloc-idio-results">
               <table className="text-[11px] font-mono w-full border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr className="border-b border-border/40">
                     <th className={thCls}>#</th>
                     {IDIO_COLUMNS.map((d) => dislocTh("disloc-idio-col", d, colCtx, idioSort, idioCf, baseIdio, thCls))}
@@ -1690,9 +1690,9 @@ function DislocationScanPanel({
               A − B return = cumulative return over the window on the dislocated timeframe
             </div>
             <ColumnFilterBar cf={pairCf} shown={filteredRows.length} total={baseRows.length} />
-            <div className="overflow-auto" data-testid="disloc-results">
+            <div className="overflow-auto max-h-[70vh]" data-scroll-table="" data-testid="disloc-results">
               <table className="text-[11px] font-mono w-full border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr className="border-b border-border/40">
                     <th className={thCls}>#</th>
                     {DISLOC_PAIR_COLUMNS.filter((d) => d.key !== "suggestion").map((d) =>
@@ -2192,11 +2192,11 @@ function HeatmapMatrix({
     return { ticker: ticker.toUpperCase(), metric: rest.join(":") || "close" };
   };
   return (
-    <div className="overflow-auto">
+    <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
       <table className="text-[10px] font-mono border-collapse">
-        <thead>
+        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
           <tr>
-            <th className="p-1 border border-border/30 bg-card/50 sticky left-0 z-10" />
+            <th className="p-1 border border-border/30 bg-card sticky left-0 z-30" />
             {labels.map((l, i) => (
               <th key={i} className="p-1 border border-border/30 bg-card/50 text-muted-foreground whitespace-nowrap max-w-[80px] truncate" title={l}>
                 {formatSpec(l)}
@@ -2207,7 +2207,7 @@ function HeatmapMatrix({
         <tbody>
           {matrix.map((row, i) => (
             <tr key={i}>
-              <td className="p-1 border border-border/30 bg-card/50 font-semibold text-muted-foreground whitespace-nowrap sticky left-0 z-10" title={labels[i]}>
+              <td className="p-1 border border-border/30 bg-card font-semibold text-muted-foreground whitespace-nowrap sticky left-0 z-10" title={labels[i]}>
                 {formatSpec(labels[i])}
                 {(() => {
                   const cs = chartSymOfSpec((fullLabels ?? labels)[i]);

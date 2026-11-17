@@ -330,10 +330,10 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
     const bull = side === "bull";
     const sideGreen = bull === mv.upGreen;
     return (
-      <div className="min-w-0 overflow-x-auto" data-testid={`srk-w-${side}`}>
+      <div className="min-w-0 overflow-auto max-h-[70vh]" data-scroll-table="" data-testid={`srk-w-${side}`}>
         <div className={`px-3 py-1 font-semibold ${sideGreen ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : `Top ${bull ? upWord : downWord} stocks${mv.isPrice ? "" : ` (${mv.metric} ${bull ? "rises" : "falls"})`}`} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span></div>
         <table className="w-full text-xs">
-          <thead className="text-muted-foreground border-b border-border"><tr>
+          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground border-b border-border"><tr>
             {wth("rank", swHeader("rank"), "text-right", undefined, "rank")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "The name's strongest qualifying window on this side (picked by the rank-by stat), start → end. Sorts by calendar start date; the filter matches the label text.")}{showPaths && <th className="px-1 text-left"><Hinted id="srk-w-col-path" span hint={{ does: "Average path through the window across finished years.", read: "Ends on the Avg window % value." }}><span>Path</span></Hinted></th>}{wth("when", swHeader("starts"), "text-left", undefined, "starts")}
             {wth("avg", swHeader("avg"), "text-right", undefined, "avg")}{wth("med", swHeader("med"), "text-right", undefined, "med")}{wth("win", swHeader("win"), "text-right", undefined, "win")}{wth("t", swHeader("t"), "text-right", undefined, "t")}{wth("n", swHeader("n"), "text-right", undefined, "n")}
             {wth("now", swHeader("now"), "text-right", undefined, "now")}{wth("course", swHeader("course"), "text-right", undefined, "course")}{wth("rest", swHeader("rest"), "text-right", undefined, "rest")}{wth("count", swHeader("count"), "text-right", undefined, "count")}<th />

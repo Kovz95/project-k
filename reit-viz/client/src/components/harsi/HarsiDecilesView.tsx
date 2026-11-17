@@ -585,7 +585,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
               <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4">
                 <div className="max-h-64 overflow-y-auto">
                   <table className="w-full text-[10px] font-mono">
-                    <thead className="text-muted-foreground"><tr><th className="text-left">Name</th><th className="text-right">Days</th><th className="text-right">Avg {horizon}</th></tr></thead>
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground"><tr><th className="text-left">Name</th><th className="text-right">Days</th><th className="text-right">Avg {horizon}</th></tr></thead>
                     <tbody>
                       {drill.tickers.map((t) => (
                         <tr key={t.t} className="border-t border-border/20">
@@ -599,7 +599,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                 </div>
                 <div className="max-h-64 overflow-y-auto">
                   <table className="w-full text-[10px] font-mono">
-                    <thead className="text-muted-foreground"><tr><th className="text-left">Date</th><th className="text-left">Name</th><th className="text-right">Fwd {horizon}</th></tr></thead>
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground"><tr><th className="text-left">Date</th><th className="text-left">Name</th><th className="text-right">Fwd {horizon}</th></tr></thead>
                     <tbody>
                       {drill.rows.slice(0, 300).map((r, i) => (
                         <tr key={i} className="border-t border-border/20">
@@ -628,7 +628,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             </div>
             <div className="max-h-80 overflow-y-auto">
               <table className="w-full text-[10px] font-mono" data-testid="hd-today-table">
-                <thead className="text-muted-foreground"><tr>
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground"><tr>
                   <th className="text-left align-bottom font-normal"><HdHead k="today.ticker" ctx={hdCtx} align="left" /></th>
                   {(["today.wRsi", "today.dRsi", "today.cell", "today.n", "today.avg", "today.excess", "today.pctUp"] as const).map((k) => (
                     <th key={k} className="text-right align-bottom font-normal"><HdHead k={k} ctx={hdCtx} /></th>
