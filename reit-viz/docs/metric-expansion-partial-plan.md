@@ -92,6 +92,8 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 - **Tests:** a planted common factor in synthetic metric changes is recovered as PC1; the price path is bit-identical.
 
 ### P4. Oscillators: EWO on a metric + close-only stochastic (R2)
+
+> **R2 SHIPPED e277952 (2026-11-17)** with P5 and P6. lib/signalSeries.ts gains primeSignalMetric (batch) + closeOnlyBars; Oscillators gets an Input Series picker and a "Stochastic (close-only)" range mode (locked on a metric, opt-in on price); Slow Stoch and HARSI on a metric; MTF Deciles signalMetric with density gate. Score cell rounded to 1 decimal. Prod: price perf responses byte-identical; all four views verified on P/FFO FY2. Known: the Charts slowstoch indicator is still high/low (identical on a metric series); Slow Stoch Evaluate still ignores W-on-D.
 - **Now:** lib/oscillatorsEngine.ts (~100), price OHLC.
 - **Change:**
   - Input Series gets "Metric…" (the M5 `allowMetric` pattern, `lib/signalSeries.ts` split). EWO runs on the metric; outcomes stay on price.
