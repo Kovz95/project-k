@@ -1340,6 +1340,10 @@ export default function SigmaFamily({ onOpenStudy }: {
   const fetchLiveQuotes = React.useCallback(async () => {
     // A metric run has no live quotes (rows carry the latest stored move).
     if (!liveRows.length || isMetric) return;
+    // Quotes belong to the rows of THIS history run: if the user switches metric (or any
+    // setting) while they are in flight, a newer run owns the rows and the price quotes must
+    // not be merged into them (they turned a Dividend Yield table into prices on prod).
+    const quoteRun = historyRunRef.current;
     setFetchingQuotes(true);
     setGlobalError(null);
     try {
@@ -1386,7 +1390,8 @@ export default function SigmaFamily({ onOpenStudy }: {
       const firstWithState = data.quotes.find((q: any) => q.marketState);
       if (firstWithState?.marketState) setMarketState(firstWithState.marketState);
       const sqrtN = Math.sqrt(Math.max(1, horizonN));
-      setLiveRows((prev) =>
+      if (quoteRun !== historyRunRef.current) return;
+      setLiveRows((prev) => quoteRun !== historyRunRef.current ? prev :
         prev.map((row) => {
           const quote = quoteMap.get(row.ticker);
           if (!quote) return row;
