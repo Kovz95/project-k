@@ -41,6 +41,8 @@ There is **no shared table wrapper**: every page builds its own, which is why th
 
 ### S0 — Shared foundation + checker (no visible page changes except the TableWindow fix)
 
+> **SHIPPED 36b9952 (2026-11-17), prod-verified.** `ScrollTable` + class constants, `TableWindow` always capped (both axes), `ui/table.tsx` warning, `scripts/verify-sticky.mjs`. Pulled forward from S1: Fib, Gap Fill, MA Slope scan and Gap Analysis log/names lost their `overflow-x-auto` className and got opaque `z-20` headers. Checker on prod: Universe, Ranking, Fib, Gap Fill, Gap log, By name PASS; MA Slope scan short (3 rows under default filter). Side effect, by design: Performance, Scanner, Pair Rank, MTF Setups and Analogs now show short lists in the 70vh box too. Checker gotchas: ranking/ma-slope open on saved tabs (click Table / Universe Scan first); click the LAST matching button (nav has "Universe"); per-`<th>` sticky pages are measured on the first th.
+
 1. **`components/ScrollTable.tsx`**, a wrapper that applies the rules above:
    ```tsx
    <ScrollTable maxHeight="70vh" | fill testId="…">
