@@ -21,7 +21,8 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
-import { loadDualMaSeries, dualMaScreenRow } from "@/lib/dualMaEngine";
+import { loadDualMaSeries, dualMaScreenRow, resampleDualMaSeries } from "@/lib/dualMaEngine";
+import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertPresetKey } from "@/lib/alerts";
@@ -289,6 +290,9 @@ export default function DualMAOptimizer() {
   const cfScreen = useColumnFilters(SCREEN_COLUMNS, { persistKey: "dualma-opt-screen" });
   const [dateRange] = useState(() => createDateRange());
   const cancelRef = useRef(false);
+  // Run token (docs/metric-expansion-plan.md M5): bumped on a metric switch so an in-flight
+  // run / evaluate / screen drops its results instead of landing them under the new input.
+  const runTokenRef = useRef(0);
   const { universeTickers, isFiltered } = useUniverse();
   const filteredTickers = useMemo(
     () => (universeTickers ? tickers.filter(t => universeTickers.has(t.ticker)) : tickers),
@@ -428,6 +432,7 @@ export default function DualMAOptimizer() {
     setRunning(true);
     setResults([]);
     cancelRef.current = false;
+    const token = ++runTokenRef.current;
     const dates = mode === "pair" || mode === "pairCombo" ? await getDates() : [];
     const gridCfg = GRID_CONFIGS[gridSize] ?? GRID_CONFIGS.quick;
     let tickerList: Array<{ ticker: string; name: string; pairA?: string; pairB?: string }>;
@@ -463,7 +468,7 @@ export default function DualMAOptimizer() {
       new Worker(new URL("../workers/dualMaSweep.worker.ts", import.meta.url), { type: "module" }));
     const slots: (TickerResult | null)[] = new Array(tickerList.length).fill(null);
     let completed = 0;
-    const flush = () => setResults(slots.filter((r): r is TickerResult => r != null));
+    const flush = () => { if (token === runTokenRef.current) setResults(slots.filter((r): r is TickerResult => r != null)); };
 
     const runItem = async (i: number) => {
       const item = tickerList[i];
@@ -473,6 +478,9 @@ export default function DualMAOptimizer() {
         const pB = isPair ? (item.pairB ?? pairTickerB) : "";
         let prices: number[] | null = null;
         let priceDates: string[] | null = null;
+        // Metric input (M5): signal on the metric, trades on the aligned price. Per-ticker
+        // items only; pairs and the combined basket run on price.
+        let tradePrices: number[] | null = null;
 
         if (isPair) {
           const allDates = dates.length ? dates : await getDates();
@@ -483,6 +491,12 @@ export default function DualMAOptimizer() {
           if (!ohlc || ohlc.closes.length < 50) return;
           prices = ohlc.closes;
           priceDates = ohlc.dates;
+        } else if (isMetricInput(inputSelection)) {
+          const ss = await loadSignalSeries(item.ticker, inputSelection, { dateRange, minBars: 50 });
+          if (!ss) return;
+          prices = ss.signal;
+          priceDates = ss.dates;
+          tradePrices = ss.price;
         } else if (inputSelection.kind === "workbook") {
           const ws = await getWorkbookSeries(item.ticker, inputSelection, { dateRange });
           if (!ws || ws.closes.length < 50) return;
@@ -499,7 +513,12 @@ export default function DualMAOptimizer() {
         if (!prices) return;
 
         let series = prices;
-        if (!isPair && priceDates && (frequency === "weekly" || frequency === "monthly")) {
+        let trade: number[] | null = null;
+        if (tradePrices && priceDates) {
+          const r = resampleDualMaSeries(prices, priceDates, frequency as string, tradePrices);
+          series = r.prices;
+          trade = r.tradePrices ?? null;
+        } else if (!isPair && priceDates && (frequency === "weekly" || frequency === "monthly")) {
           series = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency).closes;
         } else if (!isPair && priceDates && frequency.endsWith("_on_daily")) {
           series = weeklyDownsamplePrices(prices, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined).prices;
@@ -510,8 +529,8 @@ export default function DualMAOptimizer() {
         const s = series;
         const bpy = barsPerYearFor(isPair ? "daily" : frequency);
         const topResults = (await sweepPool.run<ParamResult[]>(
-          { type: "run", prices: s, cfg: gridCfg, topK, barsPerYear: bpy },
-          () => runDualMaSweep(s, gridCfg, topK, bpy),
+          trade ? { type: "run", prices: s, cfg: gridCfg, topK, barsPerYear: bpy, tradePrices: trade } : { type: "run", prices: s, cfg: gridCfg, topK, barsPerYear: bpy },
+          () => runDualMaSweep(s, gridCfg, topK, bpy, trade),
         )) ?? [];
         if (topResults.length === 0) return;
         slots[i] = { ticker: item.ticker, name: (item as any).name ?? item.ticker, topK: topResults };
@@ -525,7 +544,7 @@ export default function DualMAOptimizer() {
     let nextIdx = 0;
     await Promise.all(
       Array.from({ length: Math.min(sweepPool.size, tickerList.length) }, async () => {
-        while (nextIdx < tickerList.length && !cancelRef.current) {
+        while (nextIdx < tickerList.length && !cancelRef.current && token === runTokenRef.current) {
           await runItem(nextIdx++);
         }
       })
@@ -534,6 +553,7 @@ export default function DualMAOptimizer() {
     // its pool.run promise unsettled forever.
     sweepPool.terminate();
 
+    if (token !== runTokenRef.current) { setRunning(false); return; } // input switched mid-run
     flush();
     persistResults(slots.filter(Boolean) as any);
     setRunning(false);
@@ -546,9 +566,12 @@ export default function DualMAOptimizer() {
     setEvalEntries(null);
     setEvalRanKey(null);
     const startKey = evalPlotKeyRef.current;
+    const token = runTokenRef.current;
     try {
       let prices: number[];
       let priceDates: string[];
+      // Metric input (M5): `prices` is the signal, `tradePrices` what the backtest trades.
+      let tradePrices: number[] | null = null;
       // Symbol the run is on (for the Charts hand-off); "" when not plottable.
       let usedTicker = "";
 
@@ -563,17 +586,27 @@ export default function DualMAOptimizer() {
         } else {
           const first = basketTickers[0];
           usedTicker = first;
-          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(first), priceVariantOf(inputSelection));
-          if (!raw || raw.adjCloses.length < 50) { setEvaluating(false); return; }
-          const filtered = filterByDateRange(raw, dateRange);
-          prices = filtered.adjCloses;
-          priceDates = filtered.dates;
+          const ss = isMetricInput(inputSelection) ? await loadSignalSeries(first, inputSelection, { dateRange, minBars: 50 }) : null;
+          if (isMetricInput(inputSelection)) {
+            if (!ss) { setEvaluating(false); return; }
+            prices = ss.signal; priceDates = ss.dates; tradePrices = ss.price;
+          } else {
+            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(first), priceVariantOf(inputSelection));
+            if (!raw || raw.adjCloses.length < 50) { setEvaluating(false); return; }
+            const filtered = filterByDateRange(raw, dateRange);
+            prices = filtered.adjCloses;
+            priceDates = filtered.dates;
+          }
         }
       } else {
         const ticker = evalTicker || selectedTicker || filteredTickers[0]?.ticker;
         if (!ticker) { setEvaluating(false); return; }
         usedTicker = ticker;
-        if (inputSelection.kind === "workbook") {
+        if (isMetricInput(inputSelection)) {
+          const ss = await loadSignalSeries(ticker, inputSelection, { dateRange, minBars: 50 });
+          if (!ss) { setEvaluating(false); return; }
+          prices = ss.signal; priceDates = ss.dates; tradePrices = ss.price;
+        } else if (inputSelection.kind === "workbook") {
           const ws = await getWorkbookSeries(ticker, inputSelection, { dateRange });
           if (!ws || ws.closes.length < 50) { setEvaluating(false); return; }
           prices = ws.closes;
@@ -589,7 +622,10 @@ export default function DualMAOptimizer() {
 
       // Bar-aligned dates of the resampled series (entry indices → dates).
       let evalDates: string[] = priceDates;
-      if (frequency === "weekly" || frequency === "monthly") {
+      if (tradePrices) {
+        const r = resampleDualMaSeries(prices, priceDates, frequency as string, tradePrices);
+        prices = r.prices; evalDates = r.dates; tradePrices = r.tradePrices ?? null;
+      } else if (frequency === "weekly" || frequency === "monthly") {
         const rs = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency);
         prices = rs.closes;
         evalDates = Array.isArray(rs.dates) ? rs.dates : priceDates;
@@ -604,7 +640,8 @@ export default function DualMAOptimizer() {
       const result = runBacktest(prices, {
         biasMAType, biasLen, triggerMAType, triggerLen,
         slopeMethod, slopeLookback, slopeMinPct, allowShort,
-      }, barsPerYearFor(frequency));
+      }, barsPerYearFor(frequency), tradePrices);
+      if (token !== runTokenRef.current) return; // input switched mid-evaluate
       setEvalResult(result);
       setEvalRanKey(startKey);
       setEvalEntries({
@@ -635,6 +672,21 @@ export default function DualMAOptimizer() {
   }, [mode, basketMode, basketTickers, filteredTickers, selectedTicker, pinnedUniverse]);
   const screenUnavailable = screenScope ? null : "Screen needs a ticker scope (Single / Universe / Basket stock-by-stock) — pair and combined-basket runs have no per-ticker series";
 
+  // Input Series change (M5): a metric switch clears every result table and invalidates
+  // in-flight runs (handler, not an effect: preset hydration keeps restored results).
+  const onInputSelectionChange = useCallback((next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      runTokenRef.current++;
+      setResults([]);
+      setEvalResult(null);
+      setEvalEntries(null);
+      setEvalRanKey(null);
+      setScreenRows([]);
+    }
+    setInputSelection(next);
+  }, [inputSelection, setInputSelection, setResults, setEvalResult, setEvalEntries, setScreenRows]);
+  const metricNote = signalNote(inputSelection);
+
   const loadTickerSeries = useCallback((ticker: string) => loadDualMaSeries(ticker, { inputSelection, dateRange, frequency: frequency as string }), [inputSelection, dateRange, frequency]);
 
   const runScreen = useCallback(async (params: DualMAParams) => {
@@ -646,8 +698,9 @@ export default function DualMAOptimizer() {
     setScreenProgress({ current: 0, total: screenScope.list.length });
     const bpy = barsPerYearFor(frequency);
     const rows: ScreenRow[] = [];
+    const token = runTokenRef.current;
     try {
-      for (let i = 0; i < screenScope.list.length && !screenCancelRef.current; i++) {
+      for (let i = 0; i < screenScope.list.length && !screenCancelRef.current && token === runTokenRef.current; i++) {
         const item = screenScope.list[i];
         try {
           const s = await loadTickerSeries(item.ticker);
@@ -657,11 +710,13 @@ export default function DualMAOptimizer() {
           }
         } catch {}
         setScreenProgress({ current: i + 1, total: screenScope.list.length });
-        if ((i + 1) % 5 === 0) { setScreenRows([...rows]); await yieldMain(); }
+        if ((i + 1) % 5 === 0 && token === runTokenRef.current) { setScreenRows([...rows]); await yieldMain(); }
       }
     } finally {
-      setScreenRows([...rows]);
-      persistScreenRows(rows);
+      if (token === runTokenRef.current) {
+        setScreenRows([...rows]);
+        persistScreenRows(rows);
+      }
       setScreening(false);
     }
   }, [screening, screenScope, frequency, loadTickerSeries, setScreenRows, persistScreenRows, setScreenCfg]);
@@ -700,8 +755,10 @@ export default function DualMAOptimizer() {
     if (!plotOk(ticker)) return;
     const { indicators, label } = dualMaHandoff(p, frequency);
     if (!indicators.length) return;
+    // Metric run (M5): plot the signal series (the metric) the MAs were computed on.
+    const mSeries = isBasketTicker(ticker) ? undefined : metricHandoffSeries(inputSelection);
     sendConfigToCharts({
-      priceVariant: priceVariantOf(inputSelection), ticker, label, source: "research:dualma", indicators, signals: signals && signals.length ? signals : undefined });
+      priceVariant: priceVariantOf(inputSelection), ticker, ...(mSeries ? { series: mSeries } : {}), label, source: "research:dualma", indicators, signals: signals && signals.length ? signals : undefined });
   }, [inputSelection, frequency]);
 
   // Evaluate "Plot": the evaluated ticker + its entry dates (when the run recorded them).
@@ -873,9 +930,10 @@ export default function DualMAOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
                     <InputSeriesPicker
                       value={inputSelection}
-                      onChange={setInputSelection}
+                      onChange={onInputSelectionChange}
                       family="dual_ma"
                       label=""
+                      allowMetric
                     />
                   </div>
                 </div>
@@ -1003,6 +1061,7 @@ export default function DualMAOptimizer() {
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
                     {sortedResults.length} tickers — {gridSize} grid — top-{topK} per ticker
+                    {metricNote && <span className="ml-2 normal-case font-normal text-amber-300" data-testid="dualma-signal-note">{metricNote}{mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketMode === "combined") ? " (pairs and combined baskets run on price)" : ""}</span>}
                   </h3>
                   <div className="flex items-center gap-1">
                     <Hinted id="dualma-export-csv"><Button data-testid="dualma-export-csv" variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={handleExportCSV}>
@@ -1197,10 +1256,11 @@ export default function DualMAOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
                 <InputSeriesPicker
                   value={inputSelection}
-                  onChange={setInputSelection}
+                  onChange={onInputSelectionChange}
                   family="dual_ma"
                   label=""
                   disabled={evaluating}
+                  allowMetric
                 />
               </div>
 
@@ -1335,6 +1395,7 @@ export default function DualMAOptimizer() {
                   <div className="flex items-center gap-2 mb-2">
                     <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       {paramsLabel(evalResult.params)}{evalEntries?.ticker ? ` — ${evalEntries.ticker}` : ""}
+                      {metricNote && mode !== "pair" && mode !== "pairCombo" && !(mode === "basket" && basketMode === "combined") && <span className="ml-2 normal-case text-amber-300" data-testid="dualma-eval-signal-note">{metricNote}</span>}
                     </div>
                     <Hinted id="plot-on-charts-eval" hint={evalPlotOk ? DUALMA_PLOT_EVAL : { does: evalPlotStale ? EVAL_STALE_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)" }}><button
                       type="button"
@@ -1510,6 +1571,7 @@ export default function DualMAOptimizer() {
                           spec: {
                             list: screenScope.list, params: screenCfg.params, label,
                             settings: { inputSelection, frequency: frequency as string },
+                            ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
                             firingFilter: firingFilter === "all" ? "within" : firingFilter, firingBars,
                           },
                           summary: `Every night: check ${screenScope.list.length} name${screenScope.list.length === 1 ? "" : "s"} for a new ${label} entry ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,

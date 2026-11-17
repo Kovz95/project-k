@@ -454,6 +454,9 @@ export interface MaSweepPayload {
   minHold: number;
   benchmark: number[] | null;
   barMultiplier: number;
+  /** Metric runs (docs/metric-expansion-plan.md M5): the traded PRICE on baseSeries' daily
+   *  axis. Forward returns / hit rates read it; absent = baseSeries (price runs unchanged). */
+  priceCloses?: number[] | null;
 }
 
 export interface MaSweepResult {
@@ -467,11 +470,13 @@ export interface MaSweepResult {
 }
 
 export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | null> {
-  const { scopeTypes, signalType, signalFamily, frequency, weekly, baseSeries, sigPrices,
+  const { scopeTypes, signalType, signalFamily, frequency, weekly, baseSeries: signalBase, sigPrices,
     workClose, workHigh, workLow, wodWeekly, wodHighLow, framaFC, framaSC, t3Vf,
     almaOffset, almaSigma, slopeLookback, indicatorSource, indicatorSourcePeriod,
     maType, legA, legB, returnMode, bandMin, bandMax, targetReturn, minHold,
     benchmark, barMultiplier } = pl;
+  // Outcome base: price (metric runs) or the old baseSeries — only computeForwardProfile reads it.
+  const baseSeries = pl.priceCloses ?? signalBase;
   const mapHit = (i: number) => (weekly ? mapWeeklyIndexToDaily(weekly, i) : i);
     const configs: any[] = [];
     const maForWork = (type: string, period: number): (number | null)[] => {
@@ -1170,15 +1175,18 @@ export interface MaGridSweepPayload {
   bandMax: number;
   targetReturn: number;
   minHold: number;
+  /** Metric runs (M5): traded price on baseSeries' axis; absent = baseSeries. */
+  priceCloses?: number[] | null;
 }
 
 export async function runMaGridSweep(
   pl: MaGridSweepPayload,
   onProgress?: (done: number, total: number) => void,
 ): Promise<any[]> {
-  const { closes, highs, lows, baseSeries, weekly, benchmark, comboDefs,
+  const { closes, highs, lows, baseSeries: signalBase, weekly, benchmark, comboDefs,
     framaFC, framaSC, t3Vf, almaOffset, almaSigma,
     returnMode, bandMin, bandMax, targetReturn, minHold } = pl;
+  const baseSeries = pl.priceCloses ?? signalBase;
   const mapHit = (i: number) => (weekly ? mapWeeklyIndexToDaily(weekly, i) : i);
 
   const cache = new Map<string, (number | null)[]>();

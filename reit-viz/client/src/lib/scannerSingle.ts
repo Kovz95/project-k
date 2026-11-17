@@ -121,9 +121,16 @@ export interface SingleSignalResult {
   } | null;
   halfLifeDays: number | null;
   series: Record<SignalType, { values: (number | null)[] }>;
+  /** Metric runs only: the metric the signals read (absent = price). */
+  signalOn?: string;
+  /** Metric runs only: the metric's latest value. */
+  currentSignalLevel?: number;
 }
 
-export function computeBuckets(signal: SignalType, signalValues: (number | null)[], closePrices: number[], bins: [number, number, string][]): BucketRow[] {
+/** `highMeansCheap` (metric signals only): the signal's high side is the CHEAP side — a yield or
+ *  cap rate — so price is expected to RISE from a high bucket and "% reverted" counts rises there.
+ *  Omitted (price, multiples, other metrics): a high bucket expects a price fall, as before. */
+export function computeBuckets(signal: SignalType, signalValues: (number | null)[], closePrices: number[], bins: [number, number, string][], highMeansCheap = false): BucketRow[] {
   const n = closePrices.length;
   const rows: BucketRow[] = [];
   for (const [low, high, label] of bins) {
@@ -135,7 +142,8 @@ export function computeBuckets(signal: SignalType, signalValues: (number | null)
     const midVal = low === -Infinity ? high - 5 : high === Infinity ? low + 5 : (low + high) / 2;
     // Bucket sits above the signal's centre, so reverting means a FALL (below the
     // centre: a rise). Was misnamed `isLong`.
-    const aboveCentreExpectFall: boolean = signal === "rsi14" || signal === "pct" ? midVal > 50 : midVal > 0;
+    const aboveCentre: boolean = signal === "rsi14" || signal === "pct" ? midVal > 50 : midVal > 0;
+    const aboveCentreExpectFall: boolean = highMeansCheap ? !aboveCentre : aboveCentre;
     const row: BucketRow = { signal, label, low, high, n: idxs.length, avg_5d: null, hit_5d: null, avg_10d: null, hit_10d: null, avg_20d: null, hit_20d: null, avg_60d: null, hit_60d: null, quality: 0, priceLevelLow: null, priceLevelHigh: null };
     for (const days of HORIZON_DAYS) {
       const rets: number[] = [];
@@ -163,7 +171,19 @@ export function computeBuckets(signal: SignalType, signalValues: (number | null)
   return rows;
 }
 
-export function analyzeTicker(prices: Array<{ time: string; value: number }>, ticker: string): SingleSignalResult | null {
+/** Signal on a metric (docs/metric-expansion-plan.md §3.11): `signal[i]` is the metric carried onto
+ *  `prices[i]`'s date (lib/metricOnPrice, no lookahead). The four signals and their buckets read the
+ *  metric; every forward return, % reverted, quality, expected move and target stay on price. */
+export interface ScannerSignalInput {
+  signal: ReadonlyArray<number | null>;
+  /** Display name of the metric ("P/FFO FY2"), for the rationale and labels. */
+  metric: string;
+  /** The metric's high side is the cheap side (yields, cap rates); see computeBuckets. */
+  highMeansCheap?: boolean;
+}
+
+export function analyzeTicker(prices: Array<{ time: string; value: number }>, ticker: string, sig?: ScannerSignalInput): SingleSignalResult | null {
+  if (sig) return analyzeTickerOnMetric(prices, ticker, sig);
   const clean = prices.filter(p => p && p.value > 0 && isFinite(p.value));
   if (clean.length < 250) return null;
   const vals = clean.map(p => p.value);
@@ -261,6 +281,116 @@ export function analyzeTicker(prices: Array<{ time: string; value: number }>, ti
       pct: { values: pct },
     },
   };
+}
+
+/** analyzeTicker with the signal on a metric and the outcome on price. Same buckets, bins and
+ *  best-signal rule; the differences are what the signals read:
+ *   z           rolling 60-bar z of the metric LEVEL (price uses log price; a metric can be ≤ 0)
+ *   % from 200d the metric's distance from its 200-bar average, only when the metric stays > 0
+ *   RSI(14)     Wilder RSI of the metric
+ *   percentile  expanding percentile of the metric
+ *  and the bucket ranges are metric levels, not $ prices. */
+function analyzeTickerOnMetric(prices: Array<{ time: string; value: number }>, ticker: string, sig: ScannerSignalInput): SingleSignalResult | null {
+  const keep: number[] = [];
+  for (let i = 0; i < prices.length; i++) {
+    const p = prices[i], s = sig.signal[i];
+    if (p && p.value > 0 && isFinite(p.value) && s != null && isFinite(s)) keep.push(i);
+  }
+  if (keep.length < 250) return null;
+  const vals = keep.map((i) => prices[i].value);
+  const sv = keep.map((i) => sig.signal[i] as number);
+  const dates = keep.map((i) => prices[i].time);
+  const n = vals.length;
+  const lastIdx = n - 1;
+  const flip = !!sig.highMeansCheap;
+  const positive = sv.every((v) => v > 0);
+  const zScores = rollingZScore(sv, Z_WINDOW);
+  const ma200 = rollingMean(sv, 200);
+  const dist200 = sv.map((v, i) => positive && ma200[i] != null && ma200[i]! > 0 ? (v - ma200[i]!) / ma200[i]! * 100 : null);
+  const rsi = computeRSI(sv, 14);
+  const pct = computePercentile(sv);
+
+  const zBuckets = computeBuckets("price_z", zScores, vals, ZSCORE_BINS, flip);
+  const dist200Buckets = computeBuckets("dist_200ma", dist200, vals, DIST200_BINS, flip);
+  const rsiBuckets = computeBuckets("rsi14", rsi, vals, RSI_BINS, flip);
+  const pctBuckets = computeBuckets("pct", pct, vals, PCT_BINS, flip);
+
+  // Metric levels each bucket maps to, from today's mean / spread / 200-bar average.
+  if (zScores[lastIdx] != null) {
+    const win = sv.slice(lastIdx - Z_WINDOW + 1, lastIdx + 1);
+    const mu = win.reduce((s, v) => s + v, 0) / Z_WINDOW;
+    const sigma = Math.sqrt(win.reduce((s, v) => s + (v - mu) ** 2, 0) / Z_WINDOW);
+    for (const b of zBuckets) {
+      b.priceLevelLow = mu + (b.low === -Infinity ? -3.5 : b.low) * sigma;
+      b.priceLevelHigh = mu + (b.high === Infinity ? 3.5 : b.high) * sigma;
+    }
+  }
+  const curMa200 = ma200[lastIdx];
+  if (dist200[lastIdx] != null && curMa200 != null) {
+    for (const b of dist200Buckets) {
+      b.priceLevelLow = curMa200 * (1 + (b.low === -Infinity ? -50 : b.low) / 100);
+      b.priceLevelHigh = curMa200 * (1 + (b.high === Infinity ? 60 : b.high) / 100);
+    }
+  }
+  const sorted = [...sv].sort((a, b) => a - b);
+  const interpPct = (p: number) => {
+    if (p <= 0) return sorted[0];
+    if (p >= 100) return sorted[sorted.length - 1];
+    const fi = p / 100 * (sorted.length - 1);
+    const lo = Math.floor(fi), hi = Math.ceil(fi);
+    return lo === hi ? sorted[lo] : sorted[lo] * (1 - (fi - lo)) + sorted[hi] * (fi - lo);
+  };
+  for (const b of pctBuckets) { b.priceLevelLow = interpPct(b.low); b.priceLevelHigh = interpPct(Math.min(b.high, 100)); }
+
+  const currentSignals: Array<{ signal: SignalType; value: number | null }> = [
+    { signal: "price_z", value: zScores[lastIdx] },
+    { signal: "dist_200ma", value: dist200[lastIdx] },
+    { signal: "rsi14", value: rsi[lastIdx] },
+    { signal: "pct", value: pct[lastIdx] },
+  ];
+  const buckets = { price_z: zBuckets, dist_200ma: dist200Buckets, rsi14: rsiBuckets, pct: pctBuckets };
+
+  let bestNow: SingleSignalResult["bestNow"] = null;
+  let bestQ = -Infinity;
+  const normalUp = upShare(vals);
+  for (const s of currentSignals) {
+    if (s.value == null) continue;
+    const b = buckets[s.signal].find((r) => s.value! >= r.low && s.value! < r.high);
+    if (!b || b.n < 20 || b.avg_20d == null) continue;
+    if (Math.abs(b.quality) > bestQ) {
+      bestQ = Math.abs(b.quality);
+      const expectedMove = b.avg_20d;
+      const edge = tradeEdge(b, normalUp);
+      bestNow = {
+        signal: s.signal, bucket: b, currentSignalValue: s.value,
+        direction: expectedMove > 0.3 ? "long" : expectedMove < -0.3 ? "short" : "neutral",
+        expectedMove20dPct: expectedMove,
+        expectedPrice20d: vals[lastIdx] * (1 + expectedMove / 100),
+        rationale: `${signalLabelOn(s.signal, sig.metric)} = ${signalValueFormat(s.signal, s.value)} sits in the "${b.label}" bucket. Historically, ${ticker}'s price moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, ${edgeEvidence(edge)}). ${edge.label}.`,
+      };
+    }
+  }
+
+  return {
+    ticker, firstDate: dates[0], lastDate: dates[lastIdx], n, currentPrice: vals[lastIdx],
+    currentSignals, buckets, bestNow, halfLifeDays: computeHalfLife(zScores),
+    series: { price_z: { values: zScores }, dist_200ma: { values: dist200 }, rsi14: { values: rsi }, pct: { values: pct } },
+    signalOn: sig.metric,
+    currentSignalLevel: sv[lastIdx],
+  };
+}
+
+/** Signal label for a run on `metric` ("close" / absent = price, the old labels):
+ *  "z of P/FFO FY2", "P/FFO FY2 % from 200d avg", "RSI(14) of P/FFO FY2", "Percentile of P/FFO FY2". */
+export function signalLabelOn(s: SignalType, metric?: string | null): string {
+  const m = metric && !/^(close|price)$/i.test(metric.trim()) ? metric.trim() : "";
+  if (!m) return signalLabel(s);
+  switch (s) {
+    case "price_z": return `z of ${m}`;
+    case "dist_200ma": return `${m} % from 200d avg`;
+    case "rsi14": return `RSI(14) of ${m}`;
+    case "pct": return `Percentile of ${m}`;
+  }
 }
 
 export function signalLabel(s: SignalType): string {

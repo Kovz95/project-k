@@ -33,6 +33,9 @@ export interface MetricChangeControlProps {
   /** Narrow the metric list (page subsets), passed to the MetricPicker. */
   pickerProps?: Omit<MetricPickerListProps, "includePrice">;
   disabled?: boolean;
+  /** Hide the "Change: % / level" toggle — for analyses whose signal reads the metric LEVEL
+   *  (Scanner z / RSI / percentile, MA Slope), where the change mode has no effect. */
+  hideChange?: boolean;
   className?: string;
 }
 
@@ -42,7 +45,7 @@ const VERDICT_CLS: Record<GateResult["verdict"], string> = {
   block: "border-red-500/60 text-red-600 dark:text-red-400",
 };
 
-export default function MetricChangeControl({ metric, changeMode, onChange, testIdPrefix: p, density, pickerProps, disabled, className }: MetricChangeControlProps) {
+export default function MetricChangeControl({ metric, changeMode, onChange, testIdPrefix: p, density, pickerProps, disabled, hideChange, className }: MetricChangeControlProps) {
   const m = isPriceMetric(metric) ? "close" : String(metric);
   const isPrice = m === "close";
   const mode: ChangeMode = isPrice ? "pct" : changeMode ?? clientDefaultChangeMode(m);
@@ -76,7 +79,7 @@ export default function MetricChangeControl({ metric, changeMode, onChange, test
         disabled={disabled}
         triggerClassName="max-w-[220px]"
       />
-      {!isPrice && (
+      {!isPrice && !hideChange && (
         <Hinted id="shared-metric-change-mode" hint={{ ...SHARED_PICKER_HINTS["shared-metric-change-mode"], read: `Default for ${m}: ${clientDefaultChangeMode(m) === "pct" ? "% change" : `level change${levelUnit ? ` (${levelUnit})` : ""}`}.` }}>
           <div className="inline-flex" role="group" aria-label="Change measured as">
             {modeBtn("pct", "Change %")}

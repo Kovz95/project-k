@@ -245,8 +245,13 @@ export function calcStats(
   };
 }
 
-export function runBacktest(prices: number[], params: DualMAParams, barsPerYear = 252): BacktestResult {
+/** `tradePrices` (docs/metric-expansion-plan.md M5): the traded price, index-aligned with
+ *  `prices`. When given, `prices` is only the SIGNAL series (a metric carried onto price
+ *  dates) and entries / exits / P&L / buy-and-hold read `tradePrices`. Absent = the old
+ *  single-series backtest, unchanged. */
+export function runBacktest(prices: number[], params: DualMAParams, barsPerYear = 252, tradePrices?: number[] | null): BacktestResult {
   const n = prices.length;
+  const tp = tradePrices ?? prices;
   const biasMa = computeMA(prices, params.biasLen, params.biasMAType as MAType, params.maOpts);
   const trigMa = computeMA(prices, params.triggerLen, params.triggerMAType as MAType, params.maOpts);
   const bias = new Int8Array(n);
@@ -278,23 +283,24 @@ export function runBacktest(prices: number[], params: DualMAParams, barsPerYear 
     const crossUp = hasData && prevPrice <= (prevTrig as number) && price > (trig as number);
     const crossDown = hasData && prevPrice >= (prevTrig as number) && price < (trig as number);
 
+    const px = tp[i];
     if (activePos === "long") {
       if (crossDown || biasSignal !== 1) {
-        const ret = (price - entryPrice) / entryPrice;
-        trades.push({ side: "long", entryIdx, exitIdx: i, entryPrice, exitPrice: price, bars: i - entryIdx, ret });
+        const ret = (px - entryPrice) / entryPrice;
+        trades.push({ side: "long", entryIdx, exitIdx: i, entryPrice, exitPrice: px, bars: i - entryIdx, ret });
         curEquity *= 1 + ret;
         activePos = null; entryIdx = -1; entryPrice = NaN;
       }
     } else if (activePos === "short" && (crossUp || biasSignal !== -1)) {
-      const ret = (entryPrice - price) / entryPrice;
-      trades.push({ side: "short", entryIdx, exitIdx: i, entryPrice, exitPrice: price, bars: i - entryIdx, ret });
+      const ret = (entryPrice - px) / entryPrice;
+      trades.push({ side: "short", entryIdx, exitIdx: i, entryPrice, exitPrice: px, bars: i - entryIdx, ret });
       curEquity *= 1 + ret;
       activePos = null; entryIdx = -1; entryPrice = NaN;
     }
 
     if (activePos === null) {
-      if (biasSignal === 1 && crossUp) { activePos = "long"; entryIdx = i; entryPrice = price; }
-      else if (biasSignal === -1 && crossDown && params.allowShort) { activePos = "short"; entryIdx = i; entryPrice = price; }
+      if (biasSignal === 1 && crossUp) { activePos = "long"; entryIdx = i; entryPrice = px; }
+      else if (biasSignal === -1 && crossDown && params.allowShort) { activePos = "short"; entryIdx = i; entryPrice = px; }
     }
 
     position[i] = activePos === "long" ? 1 : activePos === "short" ? -1 : 0;
@@ -303,14 +309,14 @@ export function runBacktest(prices: number[], params: DualMAParams, barsPerYear 
 
   if (activePos !== null) {
     const i = n - 1;
-    const price = prices[i];
+    const price = tp[i];
     const ret = activePos === "long" ? (price - entryPrice) / entryPrice : (entryPrice - price) / entryPrice;
     trades.push({ side: activePos, entryIdx, exitIdx: i, entryPrice, exitPrice: price, bars: i - entryIdx, ret });
     curEquity *= 1 + ret;
     equity[i] = curEquity;
   }
 
-  const stats = calcStats(trades, equity, position, prices, barsPerYear);
+  const stats = calcStats(trades, equity, position, tp, barsPerYear);
   return { params, trades, equity: Array.from(equity), bias, position, stats };
 }
 
@@ -322,7 +328,7 @@ export function barsPerYearFor(frequency: string): number {
 
 // ── Grid search ──
 
-export function runGridSearch(prices: number[], cfg: GridConfig, topK = 50, barsPerYear = 252): ParamResult[] {
+export function runGridSearch(prices: number[], cfg: GridConfig, topK = 50, barsPerYear = 252, tradePrices?: number[] | null): ParamResult[] {
   const results: ParamResult[] = [];
   for (const biasMAType of cfg.biasMATypes)
     for (const biasLen of cfg.biasLens)
@@ -339,7 +345,7 @@ export function runGridSearch(prices: number[], cfg: GridConfig, topK = 50, bars
                     slopeMethod, slopeLookback, slopeMinPct, allowShort,
                     maOpts: cfg.maOpts,
                   };
-                  const result = runBacktest(prices, params, barsPerYear);
+                  const result = runBacktest(prices, params, barsPerYear, tradePrices);
                   results.push({ params, stats: result.stats });
                 }
           }
@@ -362,7 +368,7 @@ export function paramsLabel(p: DualMAParams): string {
 
 // ── Async sweep wrapper (worker entry + page fallback) ──
 
-export async function runDualMaSweep(prices: number[], cfg: GridConfig, topK = 50, barsPerYear = 252): Promise<ParamResult[]> {
+export async function runDualMaSweep(prices: number[], cfg: GridConfig, topK = 50, barsPerYear = 252, tradePrices?: number[] | null): Promise<ParamResult[]> {
   const results: ParamResult[] = [];
   for (const biasMAType of cfg.biasMATypes) {
     for (const biasLen of cfg.biasLens) {
@@ -380,7 +386,7 @@ export async function runDualMaSweep(prices: number[], cfg: GridConfig, topK = 5
                     slopeMethod, slopeLookback, slopeMinPct, allowShort,
                     maOpts: cfg.maOpts,
                   };
-                  const result = runBacktest(prices, params, barsPerYear);
+                  const result = runBacktest(prices, params, barsPerYear, tradePrices);
                   results.push({ params, stats: result.stats });
                 }
           }

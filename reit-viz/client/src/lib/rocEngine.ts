@@ -12,6 +12,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { downsampleWeekly } from "@/lib/weeklyDownsample";
+import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
 // ROC result rows already carry dated signals (CategoryResult.signalDates,
@@ -103,8 +104,18 @@ export async function fetchTickerPriceData(
   dates: string[],
   dateRange: any,
   inputSel: any
-): Promise<{ closes: number[]; priceDates: string[]; highs: number[]; lows: number[]; volumes: number[] } | null> {
+): Promise<{ closes: number[]; priceDates: string[]; highs: number[]; lows: number[]; volumes: number[]; priceCloses?: number[] } | null> {
   const sel = inputSel ?? defaultInputSelection;
+  // Metric input (docs/metric-expansion-plan.md M5): closes/highs/lows = the metric (signal)
+  // carried onto price dates; priceCloses = the traded adjusted close on those dates. Before
+  // M5 the workbook branch below returned the metric as `closes`, so returns were the
+  // metric's own changes.
+  if (isMetricInput(sel)) {
+    const s = await loadSignalSeries(ticker, sel, { dateRange: dateRange ?? null });
+    return s
+      ? { closes: s.signal, priceDates: s.dates, highs: s.signal.slice(), lows: s.signal.slice(), volumes: s.volumes, priceCloses: s.price }
+      : null;
+  }
   if (sel.kind !== "close") {
     const result = await fetchInputSeries(ticker, sel, { dateRange: dateRange ?? null });
     return result
@@ -155,13 +166,15 @@ export async function loadRocWork(
   ticker: any,
   s: RocRunSettings,
   ctx: { dates: string[]; combinedBasket: any },
-): Promise<{ workingCloses: number[]; workingDates: string[]; rawCloses: number[]; downsampled: any; weeklyData: { prices: number[]; weekIndex: number[] } | null; benchmarkSeries: number[] | null; effectiveFreq: string } | null> {
+): Promise<{ workingCloses: number[]; workingDates: string[]; rawCloses: number[]; downsampled: any; weeklyData: { prices: number[]; weekIndex: number[] } | null; benchmarkSeries: number[] | null; effectiveFreq: string; priceCloses?: number[] } | null> {
   const { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel } = s;
   const { dates, combinedBasket } = ctx;
   const legA = mode === "pairCombo" ? ticker.pairA : pairTickerA;
   const legB = mode === "pairCombo" ? ticker.pairB : pairTickerB;
   try {
         let closes: number[], priceDates: string[], globalIndexMap: number[];
+        // Metric runs (M5): daily traded price aligned with `closes`; null on price runs.
+        let priceCloses: number[] | null = null;
 
         if (mode === "pair" || mode === "pairCombo") {
           const ratio = await getYahooPairsRatio(legA, legB, dates);
@@ -187,6 +200,7 @@ export async function loadRocWork(
           }
           closes = priceData.closes;
           priceDates = priceData.priceDates;
+          if (!combinedBasket && (priceData as any).priceCloses) priceCloses = (priceData as any).priceCloses as number[];
           const dateIdxMap = new Map<string, number>();
           for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
           globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
@@ -270,7 +284,7 @@ export async function loadRocWork(
             benchmarkSeries = null;
           }
         }
-    return { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, effectiveFreq };
+    return { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, effectiveFreq, ...(priceCloses ? { priceCloses } : {}) };
   } catch {
     return null;
   }

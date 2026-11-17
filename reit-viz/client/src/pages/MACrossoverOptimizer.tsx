@@ -36,6 +36,7 @@ import {
 import { BasketPicker } from "@/components/BasketPicker";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
+import { inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { Button } from "@/components/ui/button";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import "@/lib/hints/maCrossover";
@@ -340,11 +341,12 @@ function maCurrentSignalOf(tr: any, label?: string): string {
   const byCfg = tr.currentSignalByConfig;
   return byCfg && byCfg[label] ? byCfg[label] : tr.currentSignal;
 }
-function maCurrentDetailOf(tr: any, label?: string): string | null {
+function maCurrentDetailOf(tr: any, label?: string, money = true): string | null {
   if (!label) return null;
   const d = tr.currentDetailByConfig?.[label];
   if (!d) return null;
-  const fmt = (x: any) => (x === undefined || !Number.isFinite(x) ? "–" : x >= 1e3 ? `$${x.toFixed(0)}` : x >= 10 ? `$${x.toFixed(2)}` : `$${x.toFixed(3)}`);
+  const cur = money ? "$" : ""; // a metric signal (M5) is not a price
+  const fmt = (x: any) => (x === undefined || !Number.isFinite(x) ? "–" : x >= 1e3 ? `${cur}${x.toFixed(0)}` : x >= 10 ? `${cur}${x.toFixed(2)}` : `${cur}${x.toFixed(3)}`);
   const fq = d.freq === "weekly" ? "weekly" : d.freq === "monthly" ? "monthly" : d.freq === "weekly_on_daily" ? "weekly→daily" : d.freq === "monthly_on_daily" ? "monthly→daily" : "daily";
   return d.ma !== undefined && d.maType && d.fastPeriod !== undefined
     ? `${fmt(d.price)} vs ${d.maType}${d.fastPeriod} ${fmt(d.ma)} · ${fq}`
@@ -507,6 +509,9 @@ export default function MACrossoverOptimizer() {
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("fresh");
   const abortRef = useRef(false);
   const gridRunRef = useRef(false);
+  // Bumped when the Input Series metric changes (M5): runs tagged with an older token drop
+  // their results, so a price run never lands under a metric caption or vice versa.
+  const inputRunRef = useRef(0);
   const restoredTickerRef = useRef(false);
   const { universeTickers: universeSet, isFiltered } = useUniverse();
 
@@ -588,6 +593,7 @@ export default function MACrossoverOptimizer() {
 
   const runOptimizer = useCallback(async () => {
     gridRunRef.current = false;
+    const runToken = inputRunRef.current;
     setRunning(true);
     setResults([]);
     setPairRanking(null);
@@ -607,7 +613,8 @@ export default function MACrossoverOptimizer() {
       new Worker(new URL("../workers/maSweep.worker.ts", import.meta.url), { type: "module" }));
     const slots: (any | null)[] = new Array(list.length).fill(null);
     let completed = 0;
-    const flush = () => setResults(slots.filter((r): r is any => r != null));
+    // A metric switch mid-run bumps inputRunRef: this run's rows are then stale (M5).
+    const flush = () => { if (runToken === inputRunRef.current) setResults(slots.filter((r): r is any => r != null)); };
 
     const runItem = async (di: number) => {
       const meta = list[di];
@@ -640,6 +647,7 @@ export default function MACrossoverOptimizer() {
     sweepPool.terminate();
 
     flush();
+    if (runToken !== inputRunRef.current) { setRunning(false); return; }
     const finalRows = slots.filter(Boolean) as any[];
     if (finalRows.length >= 2) {
       try { setPairRanking(rankMaPairs(finalRows, findSideCategory, { signalType, keep: 300 })); } catch { /* ranking is optional */ }
@@ -656,6 +664,7 @@ export default function MACrossoverOptimizer() {
   useOptimizerRunAll(runOptimizer); // unified /optimizers "Run selected" fan-out
 
   const runEvaluate = useCallback(async () => {
+    const runToken = inputRunRef.current;
     setEvaluating(true);
     setEvalResult(null);
     setEvalRanKey(null);
@@ -668,6 +677,8 @@ export default function MACrossoverOptimizer() {
       let priceDates: string[];
       let baseTicker = "";
       let globalIndices: number[];
+      // Metric input (M5): traded price aligned with `closes` (the metric = the signal).
+      let px: number[] | null = null;
       if (mode === "pair") {
         if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
           setEvaluating(false);
@@ -725,6 +736,7 @@ export default function MACrossoverOptimizer() {
           highs = data.highs;
           lows = data.lows;
           volumes = data.volumes;
+          px = data.priceCloses ?? null;
           baseTicker = first;
           const idxMap = new Map<string, number>();
           for (let a = 0; a < dates.length; a++) idxMap.set(dates[a], a);
@@ -746,6 +758,7 @@ export default function MACrossoverOptimizer() {
         highs = data.highs;
         lows = data.lows;
         volumes = data.volumes;
+        px = data.priceCloses ?? null;
         baseTicker = sym;
         const idxMap = new Map<string, number>();
         for (let a = 0; a < dates.length; a++) idxMap.set(dates[a], a);
@@ -760,8 +773,10 @@ export default function MACrossoverOptimizer() {
         workGlobal: number[];
       let wodWeekly: any = null;
       let wodHighLow: any = null;
+      let workPx: number[] | null = px;
       if (frequency === "weekly" || frequency === "monthly") {
         const wc = weeklyClose(closes, priceDates, frequency);
+        if (px) { const p0 = px; workPx = wc.weekIndex.map((r) => p0[r]); }
         const whl = weeklyHighLow(highs, lows, priceDates, frequency);
         if (wc.prices.length < (frequency === "monthly" ? 24 : 60)) {
           setEvaluating(false);
@@ -995,8 +1010,10 @@ export default function MACrossoverOptimizer() {
           }
       }
 
+      if (runToken !== inputRunRef.current) return; // metric switched mid-evaluate: stale
       const result = buildBacktestResult(
-        workClose,
+        // Signal on the metric, outcomes on price (M5); price runs: workClose as before.
+        workPx ?? workClose,
         workDates,
         signalIndices,
         evalSide,
@@ -1008,7 +1025,7 @@ export default function MACrossoverOptimizer() {
       setEvalResult(result);
       setEvalRanKey(startKey);
       setEvalPriceContext({
-        prices: workClose,
+        prices: workPx ?? workClose,
         highs: workHigh,
         lows: workLow,
         volumes: workVol,
@@ -1053,6 +1070,7 @@ export default function MACrossoverOptimizer() {
 
   const runGridSearch = useCallback(async () => {
     gridRunRef.current = true;
+    const runToken = inputRunRef.current;
     setRunning(true);
     setGridResults([]);
     abortRef.current = false;
@@ -1109,12 +1127,13 @@ export default function MACrossoverOptimizer() {
       new Worker(new URL("../workers/maSweep.worker.ts", import.meta.url), { type: "module" }));
     const slots: (any | null)[] = new Array(list.length).fill(null);
     let completed = 0;
-    const flush = () => setGridResults(slots.filter((r): r is any => r != null));
+    const flush = () => { if (runToken === inputRunRef.current) setGridResults(slots.filter((r): r is any => r != null)); };
 
     const runItem = async (di: number) => {
       const meta = list[di];
       try {
         let closes: number[], highs: number[], lows: number[], priceDates: string[], globalIndices: number[];
+        let px: number[] | null = null; // metric input (M5): traded price aligned with closes
         const legAticker = mode === "pairCombo" ? meta.pairA : pairTickerA;
         const legBticker = mode === "pairCombo" ? meta.pairB : pairTickerB;
         if (mode === "pair" || mode === "pairCombo") {
@@ -1146,6 +1165,7 @@ export default function MACrossoverOptimizer() {
           highs = data.highs;
           lows = data.lows;
           priceDates = data.priceDates;
+          px = !combinedBasket ? ((data as any).priceCloses ?? null) : null;
           const idxMap = new Map<string, number>();
           for (let z = 0; z < dates.length; z++) idxMap.set(dates[z], z);
           globalIndices = data.priceDates.map((d) => idxMap.get(d) ?? -1);
@@ -1189,6 +1209,7 @@ export default function MACrossoverOptimizer() {
           closes, highs, lows, baseSeries, weekly, benchmark, comboDefs,
           framaFC, framaSC, t3Vf, almaOffset, almaSigma,
           returnMode, bandMin, bandMax, targetReturn, minHold,
+          ...(px ? { priceCloses: px } : {}), // daily price = baseSeries' axis either way
         };
         const topCombos = (await sweepPool.run<any[]>(
           { type: "grid", payload },
@@ -1219,7 +1240,7 @@ export default function MACrossoverOptimizer() {
     sweepPool.terminate();
 
     flush();
-    persistGridResults(slots.filter(Boolean) as any);
+    if (runToken === inputRunRef.current) persistGridResults(slots.filter(Boolean) as any);
     setRunning(false);
   }, [
     tickers, selectedTicker, pairTickerA, pairTickerB, mode, targetReturn, returnMode, bandMin, bandMax,
@@ -1582,14 +1603,35 @@ export default function MACrossoverOptimizer() {
     const v = tr.currentValueByConfig?.[label];
     return v === undefined || !Number.isFinite(v) ? null : pctSigned(v);
   };
-  const currentDetailFor = maCurrentDetailOf;
+  // Results are cleared on an Input Series switch, so the live selection is the results' input.
+  const currentDetailFor = (tr: any, label?: string) => maCurrentDetailOf(tr, label, !inputMetricOf(inputSelection));
+
+  // ── Input Series metric (docs/metric-expansion-plan.md M5) ──
+  const onInputSelectionChange = (next: InputSelection) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      inputRunRef.current++;
+      setResults([]);
+      setGridResults([]);
+      setPairRanking(null);
+      setEvalResult(null);
+      setEvalPriceContext(null);
+    }
+    setInputSelection(next);
+  };
+  const runOnPriceMode = mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketMode === "combined");
+  const inputMetric = runOnPriceMode ? null : inputMetricOf(inputSelection);
+  const metricNote: string | null = !signalNote(inputSelection) ? null
+    : runOnPriceMode ? `${inputMetricOf(inputSelection)} ignored: pairs/baskets run on price`
+    : signalNote(inputSelection);
 
   // ── Plot on Charts / Screen this config (Phase 2b) ──
   const handoffCtx: MaCrossHandoffCtx = { signalFamily, slopeLookback, indicatorSource, indicatorSourcePeriod, frequency: frequency as string };
   const plotConfig = (ticker: string, config: any, signals?: { date: string; direction: "up" | "down"; label?: string }[]) => {
     if (!plotOkTicker(ticker)) return;
-    const { indicators, label, series, extraSeries } = maCrossHandoff(config, handoffCtx);
+    const { indicators, label, series: series0, extraSeries } = maCrossHandoff(config, handoffCtx);
     if (!indicators.length) return;
+    // Metric runs plot the indicators on the metric (the signal series); price runs unchanged.
+    const series = series0 ?? (inputMetric && !ticker.includes("/") ? metricHandoffSeries(inputSelection) : undefined);
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection), ticker, series, extraSeries, label, source: "research:macross", indicators, signals: signals && signals.length ? signals : undefined });
   };
@@ -1819,10 +1861,10 @@ export default function MACrossoverOptimizer() {
                   <UnifiedTickerPicker tickers={tickers} value={pairTickerB} onChange={setPairTickerB} label="Ticker B" />
                 </>
               )}
-              {mode === "single" && (
+              {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="ma_cross" label="" />
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="ma_cross" label="" allowMetric />
                 </div>
               )}
               <div className="flex flex-col gap-0.5">
@@ -2085,7 +2127,7 @@ export default function MACrossoverOptimizer() {
             )}
           </div>
           <div className="flex-1 overflow-auto p-4 space-y-3">
-            <EvaluatorPanelResult result={evalResult} loading={evaluating} setupLabel={setupLabel} tickerLabel={tickerLabel} />
+            <EvaluatorPanelResult result={evalResult} loading={evaluating} setupLabel={setupLabel} tickerLabel={tickerLabel} signalNote={metricNote} />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
               <EvaluatorPanelLoader
                 ticker={evalPriceContext.mode === "pair" ? evalPriceContext.pairLegA || "" : selectedTicker || tickers[0]?.ticker || ""}
@@ -2417,6 +2459,12 @@ export default function MACrossoverOptimizer() {
                   </div>
                 </div>
               )}
+              {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="ma_cross" label="" allowMetric />
+                </div>
+              )}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Return Measure</label>
                 <div className="flex gap-px">
@@ -2497,6 +2545,7 @@ export default function MACrossoverOptimizer() {
                     {signalType === "combo" ? "Test Combo" : "Run Optimizer"}
                   </button></Hinted>
                 )}
+                {metricNote && <span className="text-[9px] font-mono text-amber-300" data-testid="ma-signal-note">{metricNote}</span>}
               </div>
               {signalType === "combo" && !running && (
                 <div className="flex flex-col gap-0.5">
@@ -2725,7 +2774,7 @@ export default function MACrossoverOptimizer() {
             )}
             {results.length > 0 && (
               <div>
-                {rankingView && <MaPairRankingPanel ranking={rankingView.ranking} note={rankingView.note} onScreen={screenFromRanking} />}
+                {rankingView && <MaPairRankingPanel ranking={rankingView.ranking} note={[rankingView.note, metricNote].filter(Boolean).join(" · ") || undefined} onScreen={screenFromRanking} />}
                 {screenCfg && (
                   <div className="border border-amber-500/30 rounded p-2 mb-3 bg-amber-500/5" data-testid="ma-screen-panel">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
@@ -2772,6 +2821,7 @@ export default function MACrossoverOptimizer() {
                               },
                               screen: { label: screenCfg.label, side: screenCfg.side, signalType: screenCfg.signalType },
                               firingFilter,
+                              ...(inputMetric ? { metric: inputMetric } : {}),
                             },
                             summary: `Every night: re-run this optimizer on ${list.length} name${list.length === 1 ? "" : "s"} and report names where ${screenCfg.label} is ${firingFilter === "state" ? "in" : "firing"} ${screenCfg.side === "long" ? "long" : "short"}${firingFilter === "fresh" && hasFreshInfo(screenCfg.signalType) ? " (a fresh cross)" : ""}.`,
                           };

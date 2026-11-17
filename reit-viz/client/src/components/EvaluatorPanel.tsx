@@ -2516,6 +2516,9 @@ export interface EvaluatorPanelResultProps {
   tickerLabel: string;
   /** Column-filter persist key for the per-signal log (default "<route>-signal-log"). */
   filterKey?: string;
+  /** Metric runs (docs/metric-expansion-plan.md M5): "Signal on {metric} · returns on price".
+   *  The page computes the signal on the metric and passes PRICE as the result's closes. */
+  signalNote?: string | null;
 }
 
 export function EvaluatorPanelResult({
@@ -2524,6 +2527,7 @@ export function EvaluatorPanelResult({
   setupLabel,
   tickerLabel,
   filterKey,
+  signalNote,
 }: EvaluatorPanelResultProps) {
   if (loading) {
     return (
@@ -2566,6 +2570,7 @@ export function EvaluatorPanelResult({
             <div className="text-sm font-semibold text-foreground font-mono">
               {setupLabel}
             </div>
+            {signalNote && <div className="text-[10px] text-amber-300 font-mono" data-testid="shared-eval-signal-note">{signalNote}</div>}
           </div>
           <div className="text-right">
             <div className="text-xs text-muted-foreground">Instrument</div>

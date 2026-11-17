@@ -108,6 +108,7 @@ import {
   type RsiSweepResult,
 } from "@/lib/rsiRegimeSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { isMetricInput, loadSignalSeries, inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { runRsiRegimeItem, buildFiringInfo, firingMatches, detectRsiCategorySignals, RSI_TRANSITIONS, getBasketOhlc, fetchWorkbookSeriesForTicker, type FiringInfo } from "@/lib/rsiRegimeEngine";
 
 
@@ -229,6 +230,28 @@ export default function RSIRegimeOptimizer() {
   const [dateRange, setDateRange] = useState(() => (createDateRange as any)());
   const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
   const cancelRef = useRef(false);
+  // Metric switch (docs/metric-expansion-plan.md M5): runs tag themselves; a switch bumps the
+  // token so an in-flight run / evaluate on the old series can't land under the new one.
+  const runTokenRef = useRef(0);
+  /** Input Series change: switching to / from / between metrics clears the results (and the
+   *  Evaluate result) and invalidates any run in flight. Handler, not an effect, so preset /
+   *  workspace hydration keeps its restored rows. */
+  const onInputSelection = (next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      runTokenRef.current++;
+      cancelRef.current = true;
+      setResults([]);
+      rank.clear();
+      setEvalResult(null);
+      setEvalPriceContext(null);
+      setScreenFiring(new Map());
+    }
+    setInputSelection(next);
+  };
+  /** "Signal on {metric} · returns on price" (pairs / combined baskets stay on price). */
+  const runSignalNote = !inputMetricOf(inputSelection) ? null
+    : runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined") ? "Pairs and combined baskets run on price"
+    : signalNote(inputSelection);
   const tickerInitRef = useRef(false);
   const [activeTab, setActiveTab] = useState("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
@@ -364,6 +387,7 @@ export default function RSIRegimeOptimizer() {
     setResults([]);
     if (!screen) rank.clear();
     cancelRef.current = false;
+    const runToken = ++runTokenRef.current;
 
     const dates = await getDates();
     const { tickers, combinedBasket } = buildRunList();
@@ -389,12 +413,13 @@ export default function RSIRegimeOptimizer() {
         const r = await runRsiRegimeItem(ticker, {
           runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency: frequency as string, resampleMode, returnMode, bandMin, bandMax, targetReturn, runSignalMode,
         }, screen, { dates, combinedBasket, sweep: (payload) => sweepPool.run<RsiSweepResult>({ type: "run", payload }, () => runRsiRegimeSweep(payload)) });
+        if (runToken !== runTokenRef.current) return; // input series switched mid-run: drop
         if (r?.firing) firingMap.set(ticker.ticker, r.firing);
         if (r?.slot) slots[i] = r.slot;
       } catch {} finally {
         completed++;
         setProgress({ current: completed, total: tickers.length });
-        if (completed % 5 === 0 || completed === tickers.length) {
+        if ((completed % 5 === 0 || completed === tickers.length) && runToken === runTokenRef.current) {
           flush();
           if (screen) setScreenFiring(new Map(firingMap));
         }
@@ -412,6 +437,7 @@ export default function RSIRegimeOptimizer() {
     // Only after the lanes drain — terminating with a task in flight leaves
     // its pool.run promise unsettled forever.
     sweepPool.terminate();
+    if (runToken !== runTokenRef.current) { setRunning(false); return; }
 
     flush();
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
@@ -459,6 +485,8 @@ export default function RSIRegimeOptimizer() {
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker,
+      // Metric run: the RSI was computed on the metric — plot that series (single names only).
+      ...(!ticker.includes("/") && !ticker.startsWith("BASKET:") && metricHandoffSeries(inputSelection) ? { series: metricHandoffSeries(inputSelection) } : {}),
       label: `${cfg.configLabel} · ${catLabel}`,
       source: "research:rsi",
       indicators: [rsiIndicator(cfg.config.rsiPeriod)],
@@ -506,6 +534,7 @@ export default function RSIRegimeOptimizer() {
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
+      ...(metricHandoffSeries(inputSelection) ? { series: metricHandoffSeries(inputSelection) } : {}),
       label: `RSI(${evalRsiPeriod}) ${evalOsLevel}/${evalObLevel} · ${label}`,
       source: "research:rsi",
       indicators: [rsiIndicator(evalRsiPeriod)],
@@ -518,10 +547,29 @@ export default function RSIRegimeOptimizer() {
     setEvalResult(null);
     setEvalRanKey(null);
     const startKey = evalPlotKeyRef.current;
+    const evalToken = runTokenRef.current;
     setEvalPriceContext(null);
     try {
       const dates = await getDates();
       let prices: number[], globalIndices: number[];
+      // Metric runs (docs/metric-expansion-plan.md M5): `prices` hold the metric the RSI is
+      // computed on, `outcome` the traded price on the same bars. Null = price run.
+      let outcome = null as number[] | null;
+      const loadSplit = async (sym: string, dateMap: Map<string, number>): Promise<boolean> => {
+        const ss = await loadSignalSeries(sym, inputSelection, { dateRange, minBars: 252 });
+        if (!ss) return false;
+        const out: number[] = [];
+        for (let c = 0; c < ss.dates.length; c++) {
+          const idx = dateMap.get(ss.dates[c]);
+          if (idx != null && idx >= 0) {
+            globalIndices.push(idx);
+            prices.push(ss.signal[c]);
+            out.push(ss.price[c]);
+          }
+        }
+        outcome = out;
+        return true;
+      };
 
       if (runMode === "pair") {
         if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return;
@@ -576,7 +624,12 @@ export default function RSIRegimeOptimizer() {
           for (let l = 0; l < dates.length; l++) dateMap.set(dates[l], l);
           globalIndices = [];
           prices = [];
-          if (inputSelection.kind === "workbook") {
+          if (isMetricInput(inputSelection)) {
+            if (!(await loadSplit(t0, dateMap))) {
+              setEvaluating(false);
+              return;
+            }
+          } else if (inputSelection.kind === "workbook") {
             const series = await fetchWorkbookSeriesForTicker(t0, inputSelection, { dateRange });
             if (!series || (series as any).closes.length < 252) {
               setEvaluating(false);
@@ -622,7 +675,9 @@ export default function RSIRegimeOptimizer() {
         for (let l = 0; l < dates.length; l++) dateMap.set(dates[l], l);
         globalIndices = [];
         prices = [];
-        if (inputSelection.kind === "workbook") {
+        if (isMetricInput(inputSelection)) {
+          if (!(await loadSplit(tickerSym, dateMap))) return;
+        } else if (inputSelection.kind === "workbook") {
           const series = await fetchWorkbookSeriesForTicker(tickerSym, inputSelection, {
             dateRange,
           });
@@ -668,6 +723,9 @@ export default function RSIRegimeOptimizer() {
         const remapped = (ds.dailyIndexMap as number[]).map((di) => globalIndices[di]);
         prices = ds.closes as number[];
         globalIndices = remapped;
+        // Same index map for the traded price (step-held metric, last bar of each period).
+        const oc: number[] | null = outcome;
+        if (oc) outcome = (ds.dailyIndexMap as number[]).map((di) => oc[di]);
       }
       const tickerDates = globalIndices.map((idx) => dates[idx] || "");
       let rsiValues: (number | null)[];
@@ -717,8 +775,10 @@ export default function RSIRegimeOptimizer() {
       }
 
       signalIndices.sort((a, b) => a - b);
+      // Outcomes on PRICE: the metric only decides when a signal fires.
+      const tradePrices: number[] = outcome ?? prices;
       const evalRes = evaluateSignals(
-        prices,
+        tradePrices,
         tickerDates,
         signalIndices,
         evalSide,
@@ -727,12 +787,13 @@ export default function RSIRegimeOptimizer() {
         undefined,
         "3M"
       );
+      if (evalToken !== runTokenRef.current) return; // input series switched: drop the stale result
       setEvalResult(evalRes);
       setEvalRanKey(startKey);
       setEvalPriceContext({
-        prices,
-        highs: prices.slice(),
-        lows: prices.slice(),
+        prices: tradePrices,
+        highs: tradePrices.slice(),
+        lows: tradePrices.slice(),
         volumes: null,
         dates: tickerDates,
         globalIndices: globalIndices.slice(),
@@ -1191,9 +1252,10 @@ export default function RSIRegimeOptimizer() {
                     </label>
                     <InputSeriesPicker
                       value={inputSelection}
-                      onChange={setInputSelection}
+                      onChange={onInputSelection}
                       family="rsi_regime"
                       label=""
+                      allowMetric
                     />
                   </div>
                 </div>
@@ -1391,6 +1453,7 @@ export default function RSIRegimeOptimizer() {
               loading={evaluating}
               setupLabel={evalSetupLabel}
               tickerLabel={evalTickerLabel}
+              signalNote={runMode === "pair" || (runMode === "basket" && basketMode === "combined") ? null : signalNote(inputSelection)}
             />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
               <HitConditionsPanel
@@ -1596,9 +1659,10 @@ export default function RSIRegimeOptimizer() {
                     </label>
                     <InputSeriesPicker
                       value={inputSelection}
-                      onChange={setInputSelection}
+                      onChange={onInputSelection}
                       family="rsi_regime"
                       label=""
+                      allowMetric
                     />
                   </div>
                 </div>
@@ -1771,7 +1835,7 @@ export default function RSIRegimeOptimizer() {
             )}
 
             {sortedResults.length === 0 && rank.view && (
-              <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+              <MaPairRankingPanel ranking={rank.view.ranking} note={[rank.view.note, runSignalNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
                 configHeader="RSI setup" what="RSI config" testIdPrefix="rsi-rank" />
             )}
             {sortedResults.length > 0 && (
@@ -1783,6 +1847,7 @@ export default function RSIRegimeOptimizer() {
                     {returnMode === "band"
                       ? `band ${pct(bandMin)}–${pct(bandMax)}`
                       : `target ${pct(targetReturn)}`}
+                    {runSignalNote && <span data-testid="rsi-signal-note" className="ml-2 normal-case font-normal text-[10px] text-amber-300">{runSignalNote}</span>}
                   </h3>
                   <div className="flex items-center gap-1">
                     <div className="flex items-center gap-1 mr-2">
@@ -1830,6 +1895,7 @@ export default function RSIRegimeOptimizer() {
                                 },
                                 screen: lastScreen,
                                 firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                                ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
                               },
                               summary: `Every night: check ${tickers.length} name${tickers.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
                             };
@@ -1888,7 +1954,7 @@ export default function RSIRegimeOptimizer() {
 
                 {/* Results table */}
                 {rank.view && (
-                  <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
+                  <MaPairRankingPanel ranking={rank.view.ranking} note={[rank.view.note, runSignalNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined}
                     configHeader="RSI setup" what="RSI config" testIdPrefix="rsi-rank" />
                 )}
                 <ColumnFilterBar cf={cfResults} shown={displayRows.length} total={sortedResults.length} className="mb-1" />

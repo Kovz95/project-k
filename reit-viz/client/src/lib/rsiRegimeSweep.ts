@@ -121,6 +121,10 @@ export interface RsiSweepPayload {
   bandMin: number;
   bandMax: number;
   targetReturn: number;
+  /** Metric runs (docs/metric-expansion-plan.md M5): the traded PRICE, aligned to `prices`
+   *  (which then hold the metric the RSI is computed on). Forward profiles read this when
+   *  present; absent = price run, profiles on `prices` exactly as before. */
+  priceCloses?: number[] | null;
 }
 
 export interface RsiSweepResult {
@@ -133,7 +137,7 @@ export interface RsiSweepResult {
 export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepResult | null> {
   const { prices, computePrices, weeklyExpanded, weekly, freqForCalc, freqForResample,
     signalMode, returnMode, bandMin, bandMax, targetReturn } = p;
-  const rawPrices = prices;
+  const rawPrices = p.priceCloses ?? prices;
   const configs: RsiConfig[] = [];
 
   for (const period of RSI_PERIODS) {

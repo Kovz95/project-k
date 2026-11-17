@@ -142,7 +142,12 @@ export function analyzeConditioners(
 ): ConditionerStudy {
   const closes = data.closes;
   const n = closes.length;
-  const series = computeMaSlopeSeries(closes, params, { highs: data.highs, lows: data.lows });
+  // Metric runs (§3.12): the slope events, curvature and the stretch read the metric; the trend,
+  // RSI, vol and trendiness context and every forward return stay on price.
+  const sig = data.signal;
+  const series = sig
+    ? computeMaSlopeSeries(sig, params, { highs: sig, lows: sig })
+    : computeMaSlopeSeries(closes, params, { highs: data.highs, lows: data.lows });
 
   // ── Causal context features ──
   const sma200 = computeMaByType(closes, Math.min(200, Math.max(20, Math.floor(n / 4))), "SMA");
@@ -157,7 +162,7 @@ export function analyzeConditioners(
   const dist: (number | null)[] = new Array(n).fill(null);
   for (let i = 0; i < n; i++) {
     const m = series.ma[i];
-    if (m != null && m > 0) dist[i] = Math.abs(closes[i] / m - 1);
+    if (m != null && m > 0) dist[i] = Math.abs((sig ? sig[i] : closes[i]) / m - 1);
   }
   const distPct = trailingPercentile(dist);
   // Same-direction curvature flip within the 5 bars before the event.

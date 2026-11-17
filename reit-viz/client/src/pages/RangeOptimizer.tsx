@@ -14,6 +14,7 @@ import { useBaskets } from "@/lib/basketContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { InputSeriesSelector } from "@/lib/inputSeriesSelector";
 import { DEFAULT_INPUT_SELECTION } from "@/lib/inputSeriesSelector";
+import { inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
@@ -142,6 +143,10 @@ interface RunMeta {
   frequency: string;
   datesTail: string[];
   features: Indicator[];
+  /** Metric runs (M5): "Signal on {metric} · returns on price"; absent = price. */
+  signalNote?: string | null;
+  /** Metric the features ran on (Plot draws that series); absent = price. */
+  metric?: string | null;
 }
 
 // ─── Worker creator ───────────────────────────────────────────────────────────
@@ -1358,6 +1363,9 @@ function ResultPanel({
           Export CSV
         </Button></Hinted>
       </div>
+      {runMeta?.signalNote && (
+        <div data-testid="range-signal-note" className="text-[10px] font-mono text-amber-300">{runMeta.signalNote}</div>
+      )}
       {/* Live signals for pool mode */}
       {mode === "pool" && poolExtras && (
         <LiveSignalsPanel result={result} poolExtras={poolExtras} />
@@ -1529,11 +1537,13 @@ export default function RangeOptimizer() {
   const [runMeta, setRunMeta] = usePersistedState<RunMeta | null>("range:runMeta", null);
   const pendingRunMetaRef = useRef<RunMeta | null>(null);
   const captureRunMeta = (ticker: string | null, dates: string[]) => {
+    const metricRun = mode === "single" || mode === "pool" || (mode === "basket" && basketMode === "stocks") ? inputMetricOf(inputSelection) : null;
     pendingRunMetaRef.current = {
       ticker: ticker && !isBasketTicker(ticker) ? ticker : null,
       frequency,
       datesTail: (dates ?? []).slice(-600),
       features: activeIndicators.map((i) => ({ ...i })),
+      ...(metricRun ? { signalNote: signalNote(inputSelection), metric: metricRun } : {}),
     };
   };
 
@@ -1553,6 +1563,8 @@ export default function RangeOptimizer() {
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: meta.ticker,
+      // Metric run: the features were computed on the metric — plot that series.
+      ...(meta.metric ? { series: metricHandoffSeries({ kind: "workbook", metric: meta.metric }) } : {}),
       label,
       source: "research:range",
       indicators,
@@ -1564,6 +1576,18 @@ export default function RangeOptimizer() {
   // Worker
   const workerRef = useRef<Worker | null>(null);
   const runIdRef = useRef(0);
+  // Metric switch (M5): a run started on another input series must not land its result.
+  const inputTokenRef = useRef(0);
+  const runStartTokenRef = useRef(0);
+  const onInputSelection = (next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      inputTokenRef.current++;
+      setResult(null);
+      setRunMeta(null);
+      setPoolExtras(null);
+    }
+    setInputSelection(next);
+  };
 
   useEffect(() => {
     return () => {
@@ -1774,6 +1798,7 @@ export default function RangeOptimizer() {
           setProgress((p) => ({ ...p, current: data.done, total: data.total, stage: "search" }));
         } else if (data.type === "result") {
           worker.removeEventListener("message", onMsg);
+          if (runStartTokenRef.current !== inputTokenRef.current) { resolve(); return; } // input switched: drop
           setResult(data.result);
           setRunMeta(pendingRunMetaRef.current);
           if (data.result.longsByTicker || data.result.shortsByTicker) {
@@ -1804,6 +1829,20 @@ export default function RangeOptimizer() {
   const runSingle = async () => {
     if (!selectedTicker) {
       setErrorMsg("Select a ticker.");
+      return;
+    }
+    if (inputMetricOf(inputSelection)) {
+      // Features on the metric, forward returns on price (docs/metric-expansion-plan.md M5).
+      const item = await rangePoolItem(selectedTicker, { inputSelection, freqMode, activeIndicators });
+      if (!item) throw new Error(`No ${inputMetricOf(inputSelection)} history for ${selectedTicker} (need ≥${rangeWarmup(freqMode)} ${freqMode} bars).`);
+      setProgress({ current: 0, total: 0, stage: "compute", fetched: 1, fetchTotal: 1 });
+      captureRunMeta(selectedTicker, item.dates);
+      await dispatchWorker({
+        mode: "single", features: activeIndicators, horizonDays, bins, comboSize, minHits, minLift: minLiftPct / 100,
+        warmupBars: rangeWarmup(freqMode),
+        walkForward: walkForwardEnabled ? { enabled: true, trainPct: trainPct / 100 } : undefined,
+        single: { closes: item.closes, dates: item.dates, featureSeriesFlat: item.featureSeriesFlat, featureSeriesLen: item.featureSeriesLen },
+      }, [item.featureSeriesFlat.buffer]);
       return;
     }
     const raw = withPriceVariant(await (fetchTickerOHLCV as any)(selectedTicker), priceVariantOf(inputSelection));
@@ -2136,6 +2175,7 @@ export default function RangeOptimizer() {
     setResult(null);
     setPoolExtras(null);
     setIsRunning(true);
+    runStartTokenRef.current = inputTokenRef.current;
     setProgress({ current: 0, total: 0, stage: "", fetched: 0, fetchTotal: 0 });
     try {
       if (mode === "single") await runSingle();
@@ -2276,9 +2316,10 @@ export default function RangeOptimizer() {
               </label>
               <InputSeriesSelector
                 value={inputSelection}
-                onChange={setInputSelection}
+                onChange={onInputSelection}
                 family="range"
                 label=""
+                allowMetric
               />
             </div>
           </div>
@@ -2539,6 +2580,7 @@ export default function RangeOptimizer() {
                 return {
                   spec: {
                     tickers, inputSelection, freqMode, activeIndicators,
+                    ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
                     payload: { features: activeIndicators, horizonDays, bins, comboSize, minHits, minLift: minLiftPct / 100 },
                     topBands: 25,
                   },
@@ -2550,6 +2592,10 @@ export default function RangeOptimizer() {
           </div>
         )}
 
+        {/* Metric input carried into pool / per-name basket runs (picked in Single mode) */}
+        {!isRunning && inputMetricOf(inputSelection) && (mode === "pool" || (mode === "basket" && basketMode === "stocks")) && (
+          <div className="text-[10px] font-mono text-amber-300 self-end pb-2">{signalNote(inputSelection)}</div>
+        )}
         {/* Combo preview */}
         {comboCount > 0 && !isRunning && (
           <div className="text-[10px] font-mono text-muted-foreground self-end pb-2">

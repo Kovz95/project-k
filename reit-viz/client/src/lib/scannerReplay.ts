@@ -49,8 +49,13 @@ function moveFrom(p: ScannerPoint[], i: number): number | null {
   return j < p.length ? (p[j].value / p[i].value - 1) * 100 : null;
 }
 
+/** Signal on a metric (singles only): `signals[k][i]` is the metric carried onto `series[k][i]`'s
+ *  date (lib/metricOnPrice). The analysis reads the metric up to the date; the next-20-day move
+ *  stays on price. Absent = price. */
+export interface ReplaySignals { metric: string; highMeansCheap: boolean; signals: ArrayLike<number>[] }
+
 /** Every row on one date. The analysis sees bars up to the date and no further. */
-export function replayDate(mode: ReplayMode, names: string[], series: ScannerPoint[][], date: string): ReplayDay {
+export function replayDate(mode: ReplayMode, names: string[], series: ScannerPoint[][], date: string, sig?: ReplaySignals): ReplayDay {
   const rows: number[] = [];
   const at = series.map((p) => barAt(p, date));
   const push = (dir: number, f: number, b: any, move: number | null | undefined) =>
@@ -60,7 +65,12 @@ export function replayDate(mode: ReplayMode, names: string[], series: ScannerPoi
       if (at[k] < 0) return;
       const f = moveFrom(p, at[k]);
       if (f == null) return;
-      const best = at[k] >= 249 ? analyzeTicker(p.slice(0, at[k] + 1), names[k])?.bestNow : null;
+      const cut = at[k] + 1;
+      const best = at[k] >= 249
+        ? (sig
+          ? analyzeTicker(p.slice(0, cut), names[k], { signal: Array.prototype.slice.call(sig.signals[k], 0, cut) as number[], metric: sig.metric, highMeansCheap: sig.highMeansCheap })
+          : analyzeTicker(p.slice(0, cut), names[k]))?.bestNow
+        : null;
       const dir = best?.direction === "long" ? 1 : best?.direction === "short" ? -1 : 0;
       push(dir, f, best?.bucket, best?.expectedMove20dPct);
     });

@@ -107,6 +107,10 @@ export interface RocSweepPayload {
   bandMax: number;
   targetReturn: number;
   minHold: number;
+  /** Metric runs (docs/metric-expansion-plan.md M5): the traded PRICE, daily, on rawCloses'
+   *  axis (= workingCloses' in daily / *_on_daily). Forward returns read it; absent = the
+   *  old rawCloses / workingCloses (price runs unchanged). */
+  priceCloses?: number[] | null;
 }
 
 export interface RocSweepResult {
@@ -220,7 +224,7 @@ export async function runRocSweep(pl: RocSweepPayload): Promise<RocSweepResult |
               : sigIdx;
           if (dailyIdx < 0) continue;
           const profile = computeForwardProfile(
-            (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? rawCloses : workingCloses,
+            pl.priceCloses ?? ((effectiveFreq === "weekly" || effectiveFreq === "monthly") ? rawCloses : workingCloses),
             dailyIdx,
             targetReturn,
             direction,
@@ -428,6 +432,10 @@ export interface RocGridSweepPayload {
   bandMax: number;
   targetReturn: number;
   minHold: number;
+  /** Metric runs (docs/metric-expansion-plan.md M5): the traded PRICE, daily, on rawCloses'
+   *  axis (= workingCloses' in daily / *_on_daily). Forward returns read it; absent = the
+   *  old rawCloses / workingCloses (price runs unchanged). */
+  priceCloses?: number[] | null;
 }
 
 export async function runRocGridSweep(
@@ -487,7 +495,7 @@ export async function runRocGridSweep(
         const di = (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? mapWeeklyIndexToDaily(downsampled, idx) : idx;
         if (di < 0) continue;
         const profile = computeForwardProfile(
-          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? rawCloses : workingCloses,
+          pl.priceCloses ?? ((effectiveFreq === "weekly" || effectiveFreq === "monthly") ? rawCloses : workingCloses),
           di,
           targetReturn,
           "buy",
@@ -512,7 +520,7 @@ export async function runRocGridSweep(
         const di = (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? mapWeeklyIndexToDaily(downsampled, idx) : idx;
         if (di < 0) continue;
         const profile = computeForwardProfile(
-          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? rawCloses : workingCloses,
+          pl.priceCloses ?? ((effectiveFreq === "weekly" || effectiveFreq === "monthly") ? rawCloses : workingCloses),
           di,
           targetReturn,
           "sell",

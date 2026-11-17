@@ -17,7 +17,9 @@
 
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { splitPairSymbol as splitPairShared } from "@/lib/pairSymbol";
-import { fetchDailyAnySymbol, ratioOhlc, isMonthComplete, type DailySeriesInput } from "@/lib/mtfData";
+import { fetchDailyAnySymbol, fetchDailyMetric, ratioOhlc, isMonthComplete, type DailySeriesInput } from "@/lib/mtfData";
+import { isPriceMetric } from "@shared/metricChange";
+import { alignMetricOnPrice, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { dateOfTimestamp } from "@/lib/chartFrequency";
 import type { SlopeFreq } from "@/lib/maSlope";
@@ -32,6 +34,12 @@ export interface SlopeSeriesData {
   /** Daily calendar date per bar (hourly = the bar's UTC date; weekly = the
    *  week's last daily date) — used for chartBridge markers + display. */
   dailyDates: string[];
+  /** Metric runs only (docs/metric-expansion-plan.md §3.12): the metric carried onto each bar's
+   *  date (no lookahead). Slope flips are detected on it; forward returns stay on `closes`
+   *  (price). Absent = price. */
+  signal?: number[];
+  /** The metric `signal` holds. */
+  signalMetric?: string;
 }
 
 const MIN_HOURLY_BARS = 250;
@@ -208,5 +216,84 @@ export async function loadSlopeSeries(symbol: string, freq: SlopeFreq, asOf?: st
     highs: w.highs.slice(0, end),
     lows: w.lows.slice(0, end),
     dailyDates: w.dates.slice(0, end),
+  };
+}
+
+// ── Slope turns on a metric, returns on price (docs/metric-expansion-plan.md §3.12) ──
+
+/** Fewest bars a metric run needs once the metric is aligned (the shortest MA + slope warmup). */
+export const MIN_METRIC_BARS = 60;
+
+/** Why a metric run can't take this symbol / frequency before anything loads, or null. */
+export function slopeMetricRefusal(symbol: string, freq: SlopeFreq, metric: string | null | undefined): string | null {
+  if (isPriceMetric(metric)) return null;
+  if (freq === "hourly") return "hourly bars are price only";
+  if (isPairSymbol(symbol)) return "pair ratios stay on price";
+  return null;
+}
+
+export type SlopeLoad = { ok: true; data: SlopeSeriesData } | { ok: false; reason: string };
+
+/** The slope series with the signal on `metric` (absent / "close" = loadSlopeSeries, price).
+ *  Daily price closes (adjusted) as loadSlopeSeries reads them, the metric carried onto those
+ *  dates as of its own dates and trimmed to where it starts; weekly / monthly bars take the
+ *  metric as of each bar's last daily date. Refuses: hourly, pairs, no metric for the name, a
+ *  stopped metric, a series too sparse for the bar size (density gate: quarterly always; monthly
+ *  except on monthly bars), or too few bars. `asOf` cuts both series first. */
+export async function loadSlopeSeriesFor(symbol: string, freq: SlopeFreq, asOf?: string, metric?: string | null): Promise<SlopeLoad> {
+  if (isPriceMetric(metric)) {
+    const data = await loadSlopeSeries(symbol, freq, asOf);
+    return data ? { ok: true, data } : { ok: false, reason: freq === "hourly" ? "no usable hourly data (need 250+ bars)" : "no price data" };
+  }
+  const m = String(metric);
+  const refused = slopeMetricRefusal(symbol, freq, m);
+  if (refused) return { ok: false, reason: refused };
+  const [daily0, md] = await Promise.all([fetchDailyAnySymbol(symbol), fetchDailyMetric(symbol, m).catch(() => null)]);
+  const daily = daily0 ? cutDailyInputAsOf(daily0, asOf) : daily0;
+  if (!daily || !daily.dates.length) return { ok: false, reason: "no price data" };
+  const adj = daily.adjCloses.length === daily.dates.length ? daily.adjCloses : daily.closes;
+  const prices: MetricPt[] = daily.dates.map((time, i) => ({ time, value: adj[i] }));
+  const pts: MetricPt[] = md ? md.dates.map((time, i) => ({ time, value: md.closes[i] })) : [];
+  const aligned = alignMetricOnPrice(prices, pts);
+  if (!aligned) return { ok: false, reason: pts.length ? `${m} has stopped updating` : `no ${m}` };
+  const gate = metricWindowGate(freq === "monthly" ? "monthly-view" : "seasonal", pts, aligned.prices);
+  if (gate?.verdict === "block") return { ok: false, reason: gate.reason };
+  const off = daily.dates.length - aligned.prices.length;
+  const dates = daily.dates.slice(off);
+  const closes = adj.slice(off);
+  const sig = aligned.signal;
+
+  if (freq === "daily") {
+    if (dates.length < MIN_METRIC_BARS) return { ok: false, reason: `under ${MIN_METRIC_BARS} bars of ${m}` };
+    return { ok: true, data: { freq, keys: dates, closes, highs: daily.highs.slice(off), lows: daily.lows.slice(off), dailyDates: dates, signal: sig, signalMetric: m } };
+  }
+  const w = weeklyDownsample({
+    dates, closes, adjCloses: closes,
+    highs: daily.highs.slice(off), lows: daily.lows.slice(off), opens: daily.opens.slice(off),
+    volumes: (daily.volumes ?? []).slice(off),
+  }, freq === "monthly" ? "monthly" : undefined);
+  // Same trailing-partial rule as loadSlopeSeries (no lookahead).
+  let end = w.dates.length;
+  const lastEnd = w.dates[end - 1];
+  if (lastEnd) {
+    if (freq === "monthly") { if (!isMonthComplete(lastEnd)) end--; }
+    else if (new Date(lastEnd + "T00:00:00Z").getUTCDay() !== 5) end--;
+  }
+  const minBars = freq === "monthly" ? 24 : MIN_METRIC_BARS;
+  if (end < minBars) return { ok: false, reason: `under ${minBars} ${freq} bars of ${m}` };
+  // The metric as of each bar's last daily close (dailyIndexMap), never a later day.
+  const wSig = w.dailyIndexMap.slice(0, end).map((di) => sig[di]);
+  return {
+    ok: true,
+    data: {
+      freq,
+      keys: w.dates.slice(0, end),
+      closes: w.closes.slice(0, end),
+      highs: w.highs.slice(0, end),
+      lows: w.lows.slice(0, end),
+      dailyDates: w.dates.slice(0, end),
+      signal: wSig,
+      signalMetric: m,
+    },
   };
 }

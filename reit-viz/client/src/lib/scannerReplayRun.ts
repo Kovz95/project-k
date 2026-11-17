@@ -1,6 +1,6 @@
 // Runs a Scanner replay on Web Workers, one past date per task. Falls back to a
 // yielding main-thread loop over the same kernel if workers can't start.
-import { replayDate, replayDates, type ReplayDay, type ReplayMode } from "@/lib/scannerReplay";
+import { replayDate, replayDates, type ReplayDay, type ReplayMode, type ReplaySignals } from "@/lib/scannerReplay";
 import type { ScannerPoint } from "@/lib/scannerPairRow";
 import { createYielder } from "@/lib/yieldMain";
 
@@ -9,13 +9,15 @@ export interface ReplayRunInput {
   names: string[];
   series: ScannerPoint[][];
   step: number;
+  /** Singles on a metric: the metric carried onto each name's price dates (absent = price). */
+  signals?: ReplaySignals;
   onProgress?: (done: number, total: number, date: string) => void;
   isCancelled?: () => boolean;
 }
 
 /** Every date's rows in date order, or null if cancelled. */
 export async function runScannerReplay(input: ReplayRunInput): Promise<ReplayDay[] | null> {
-  const { mode, names, series, step, onProgress, isCancelled } = input;
+  const { mode, names, series, step, signals, onProgress, isCancelled } = input;
   const dates = replayDates(series, step);
   const out = new Map<string, ReplayDay>();
   const queue = [...dates];
@@ -67,7 +69,7 @@ export async function runScannerReplay(input: ReplayRunInput): Promise<ReplayDay
           feed(w);
         };
         w.onerror = () => lost(w);
-        w.postMessage({ type: "init", mode, names, series: payload });
+        w.postMessage({ type: "init", mode, names, series: payload, ...(signals ? { signals: { metric: signals.metric, highMeansCheap: signals.highMeansCheap, signals: signals.signals.map((s) => Float64Array.from(s)) } } : {}) });
         feed(w);
       }
     } catch {
@@ -81,7 +83,7 @@ export async function runScannerReplay(input: ReplayRunInput): Promise<ReplayDay
   for (const date of dates) {
     if (out.has(date)) continue;
     if (isCancelled?.()) return null;
-    out.set(date, replayDate(mode, names, series, date));
+    out.set(date, replayDate(mode, names, series, date, signals));
     tell(date);
     await tick();
   }

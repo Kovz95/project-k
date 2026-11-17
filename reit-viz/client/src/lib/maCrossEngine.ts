@@ -10,6 +10,7 @@ import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { fetchInputSeries, filterByDateRange, defaultInputSelection, type InputSelection } from "@/lib/optimizerInputSeries";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
+import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { SLOPE_SIGNAL_META, CROSSOVER_DEFS, PRICE_CROSS_DEFS, COMBO_DEFS, TRIPLE_DEFS, type MaSweepPayload, type MaSweepResult } from "@/lib/maSweep";
 
 /** [start, end] positions of the sorted `dates` inside the range (end < start when none).
@@ -91,6 +92,10 @@ export interface PriceData {
   lows: number[];
   volumes: number[];
   priceDates: string[];
+  /** Metric input (docs/metric-expansion-plan.md M5): closes/highs/lows are the METRIC (the
+   *  signal) carried onto price dates, and this is the traded adjusted close on the same
+   *  dates — every return / P&L reads it. Absent on price inputs. */
+  priceCloses?: number[];
 }
 
 export async function fetchTickerPriceData(
@@ -100,6 +105,15 @@ export async function fetchTickerPriceData(
   selection?: InputSelection
 ): Promise<PriceData | null> {
   const sel = selection ?? defaultInputSelection;
+  // Metric input: signal on the metric, outcomes on price. (Before M5 the workbook branch
+  // below returned the metric's values as `closes`, so every return was the metric's own
+  // change — the metric was traded as if it were the price.)
+  if (isMetricInput(sel)) {
+    const s = await loadSignalSeries(ticker, sel, { dateRange: dateRange ?? null });
+    return s
+      ? { closes: s.signal, highs: s.signal.slice(), lows: s.signal.slice(), volumes: s.volumes, priceDates: s.dates, priceCloses: s.price }
+      : null;
+  }
   if (sel.kind !== "close") {
     const x = await fetchInputSeries(ticker, sel, { dateRange: dateRange ?? null });
     return x
@@ -162,6 +176,8 @@ export async function runMaCrossItem(
         let closes: number[], priceDates: string[], highs: number[], lows: number[];
         let volumes: number[] | null = null;
         let globalIndices: number[];
+        // Metric runs (M5): the traded price, index-aligned with `closes` (null = price run).
+        let pxCloses: number[] | null = null;
         const legAticker = mode === "pairCombo" ? meta.pairA : pairTickerA;
         const legBticker = mode === "pairCombo" ? meta.pairB : pairTickerB;
         if (mode === "pair" || mode === "pairCombo") {
@@ -190,12 +206,14 @@ export async function runMaCrossItem(
           highs = data.highs;
           lows = data.lows;
           volumes = data.volumes;
+          pxCloses = !combinedBasket && (data as PriceData).priceCloses ? (data as PriceData).priceCloses! : null;
           const idxMap = new Map<string, number>();
           for (let a = 0; a < dates.length; a++) idxMap.set(dates[a], a);
           globalIndices = priceDates.map((d) => idxMap.get(d) ?? -1);
         }
 
         const dailyCloses = closes.slice();
+        const dailyPx = pxCloses ? pxCloses.slice() : null;
         let weekly: any = null;
         if ((timeframeMode === "weekly" || timeframeMode === "monthly") && mode !== "pair") {
           weekly = weeklyDownsample(
@@ -219,6 +237,7 @@ export async function runMaCrossItem(
           priceDates = weekly.dates;
           highs = weekly.highs;
           lows = weekly.lows;
+          if (pxCloses) { const px = pxCloses; pxCloses = weekly.dailyIndexMap.map((r: number) => px[r]); }
           globalIndices = weekly.dailyIndexMap.map((r: number) => globalIndices[r] ?? -1);
         }
         const baseSeries = weekly ? dailyCloses : closes;
@@ -240,6 +259,7 @@ export async function runMaCrossItem(
           workLow = whl.lows;
           workDates = wc.weekIndex.map((r) => priceDates[r] ?? "");
           workGlobal = wc.weekIndex.map((r) => globalIndices[r] ?? -1);
+          if (pxCloses) { const px = pxCloses; pxCloses = wc.weekIndex.map((r) => px[r]); }
           if (volumes) {
             const wv = new Array(wc.weekIndex.length);
             let prevIdx = -1;
@@ -320,6 +340,9 @@ export async function runMaCrossItem(
           framaFC, framaSC, t3Vf, almaOffset, almaSigma, slopeLookback,
           indicatorSource, indicatorSourcePeriod, maType, legA, legB,
           returnMode, bandMin, bandMax, targetReturn, minHold, benchmark, barMultiplier,
+          // Outcomes on price, on baseSeries' axis (the daily price either way: baseSeries is
+          // the pre-resample daily closes when weekly, else the unresampled closes).
+          ...(dailyPx ? { priceCloses: dailyPx } : {}),
         };
         const sweep = await ctx.sweep(payload);
         if (!sweep) return null;
@@ -336,7 +359,8 @@ export async function runMaCrossItem(
         };
 
         const priceContext = {
-          prices: sigPrices,
+          // Metric runs: the Hit Conditions features / outcomes read PRICE on the work axis.
+          prices: pxCloses ?? sigPrices,
           highs: workHigh,
           lows: workLow,
           volumes: workVol,

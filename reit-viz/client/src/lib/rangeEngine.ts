@@ -8,6 +8,7 @@ import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { harsiCompute } from "@/lib/harsi";
 import { wilderRSI } from "@/lib/rsi";
+import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
 // __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
@@ -501,6 +502,14 @@ export async function rangePoolItem(
 ): Promise<{ ticker: string; closes: number[]; dates: string[]; featureSeriesFlat: Float64Array; featureSeriesLen: number } | null> {
   const { inputSelection, freqMode, activeIndicators } = st;
   const WARMUP = rangeWarmup(freqMode);
+  // Metric input (docs/metric-expansion-plan.md §1.7 / M5): features on the metric, forward
+  // returns on PRICE. (The old code dropped a metric selection and silently ran on price.)
+  if (isMetricInput(inputSelection)) {
+    const ss = await loadSignalSeries(ticker, inputSelection, { minBars: 1 });
+    if (!ss) return null;
+    const d = rangeSplitDataset(ss, freqMode, activeIndicators);
+    return d ? { ticker, ...d } : null;
+  }
   const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
   if (!raw) return null;
   const n = raw.adjCloses.length;
@@ -532,6 +541,31 @@ export async function rangePoolItem(
   );
   const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
   return { ticker, closes: ds.adjCloses, dates: ds.dates, featureSeriesFlat: flat, featureSeriesLen: ds.adjCloses.length };
+}
+
+/** A metric run's dataset (pure): the signal series (metric carried onto price dates, see
+ *  lib/signalSeries) and the traded price, downsampled on ONE index map (last bar of each
+ *  period; a step-held metric is fine), indicator features from the METRIC (highs = lows =
+ *  the metric), `closes` = PRICE — the kernel (lib/rangeSearch) reads `closes` only for the
+ *  forward returns. Every feature here is a ratio / oscillator of the metric, so the ×100
+ *  scale getMetricSeries applies to decimal-percent metrics does not change any value.
+ *  null = too little history. */
+export function rangeSplitDataset(
+  ss: { dates: string[]; signal: number[]; price: number[]; volumes?: number[] },
+  freqMode: string,
+  activeIndicators: Indicator[],
+): { closes: number[]; dates: string[]; featureSeriesFlat: Float64Array; featureSeriesLen: number } | null {
+  const ds = weeklyDownsampleObj(
+    { dates: ss.dates, opens: ss.signal, highs: ss.signal, lows: ss.signal, closes: ss.signal, adjCloses: ss.signal, volumes: ss.volumes ?? new Array(ss.dates.length).fill(0) },
+    freqMode
+  );
+  if (ds.adjCloses.length < rangeWarmup(freqMode)) return null;
+  const map = ds.dailyIndexMap as number[];
+  const price = map.map((di) => ss.price[di]);
+  const cache = makeCache();
+  const seriesList = activeIndicators.map((ind) => computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache, ds.dates));
+  const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
+  return { closes: price, dates: ds.dates, featureSeriesFlat: flat, featureSeriesLen: ds.adjCloses.length };
 }
 
 /** Warm-up bars per frequency (pool / basket stock-by-stock runs). */

@@ -84,7 +84,8 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/momentumOptimizer";
 import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
-import { evalMomScreenTicker, firingPass, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
+import { evalMomScreenTicker, firingPass, signalOntoAxis, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
+import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useUniverseRanking } from "@/lib/useUniverseRanking";
@@ -262,6 +263,9 @@ export default function MomentumOptimizer() {
   const [dateRange, setDateRange] = useState(() => (createDateRangeFromPreset as any)());
   const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
   const cancelRef = useRef(false);
+  // Run token (docs/metric-expansion-plan.md M5): bumped on a metric switch so an in-flight
+  // optimize / evaluate / screen drops its results instead of landing them under the new input.
+  const runTokenRef = useRef(0);
   const tickerSetRef = useRef(false);
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
@@ -378,8 +382,17 @@ export default function MomentumOptimizer() {
     // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
     const priceOnly = await isPriceOnlyName(ticker);
     let ownDates: string[] | null = null;
+    let priceCloses: number[] | undefined;
 
-    if (inputSelection.kind === "workbook") {
+    if (isMetricInput(inputSelection)) {
+      // Signal on the metric, outcomes on price (the old workbook path traded the metric).
+      const ss = await loadSignalSeries(ticker, inputSelection, { dateRange, minBars: 252 });
+      if (!ss) return null;
+      const ax = signalOntoAxis(ss, globalDates, priceOnly);
+      ({ globalIndices, closes, ownDates } = ax);
+      priceCloses = ax.priceCloses;
+      if (globalIndices.length < 252) return null;
+    } else if (inputSelection.kind === "workbook") {
       const wb = await fetchWorkbookSeriesForTicker(ticker, inputSelection);
       if (!wb || wb.closes.length < 252) return null;
       const dateMap = new Map<string, number>();
@@ -421,7 +434,7 @@ export default function MomentumOptimizer() {
     }
 
     const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
-    return { closes, priceDates, globalIndices, revValues, hasRevisions };
+    return priceCloses ? { closes, priceDates, globalIndices, revValues, hasRevisions, priceCloses } : { closes, priceDates, globalIndices, revValues, hasRevisions };
   }, [pairTickerA, pairTickerB, selectedRevMetric, signalMode, dateRange, inputSelection]);
 
   const runEvaluate = useCallback(async () => {
@@ -429,6 +442,7 @@ export default function MomentumOptimizer() {
     setEvalResult(null);
     setEvalRanKey(null);
     const startKey = evalPlotKeyRef.current;
+    const token = runTokenRef.current;
     setEvalPriceContext(null);
     try {
       const globalDates = await getDates();
@@ -438,6 +452,8 @@ export default function MomentumOptimizer() {
       }
       let closes: number[], priceDates: string[], globalIndices: number[],
         revValues: number[], hasRevisions: boolean;
+      // Metric input (M5): `closes` is the signal, `priceCloses` the outcome series.
+      let priceCloses: number[] | undefined;
 
       if (runMode === "basket" && basketMode === "combined") {
         if (basketTickers.length === 0) { setEvalRunning(false); return; }
@@ -465,7 +481,7 @@ export default function MomentumOptimizer() {
         if (!ticker) { setEvalRunning(false); return; }
         const data = await fetchSeriesData(ticker, globalDates);
         if (!data) { setEvalRunning(false); return; }
-        ({ closes, priceDates, globalIndices, revValues, hasRevisions } = data);
+        ({ closes, priceDates, globalIndices, revValues, hasRevisions, priceCloses } = data);
       }
 
       // Apply the frequency toggle (grid parity — Evaluate previously ignored
@@ -480,6 +496,7 @@ export default function MomentumOptimizer() {
         const map = ds.dailyIndexMap as number[];
         revValues = map.map((di) => revValues[di]);
         globalIndices = map.map((di) => globalIndices[di]);
+        if (priceCloses) { const pc = priceCloses; priceCloses = map.map((di) => pc[di]); }
         closes = ds.closes as number[];
         priceDates = ds.dates as string[];
       } else if (evalActualFreq.endsWith("_on_daily") && (weeklyDownsample as any).aggregate) {
@@ -549,13 +566,16 @@ export default function MomentumOptimizer() {
       }
 
       signalIndices.sort((a, b) => a - b);
-      const evalRes = (evaluateSignals as any)(closes, priceDates, signalIndices, evalSide, targetReturn, minHold, null, "3M");
+      if (token !== runTokenRef.current) return; // input switched mid-evaluate
+      // Outcomes (and the Hit Conditions price features) on PRICE; the signal ran on `closes`.
+      const outClose = priceCloses ?? closes;
+      const evalRes = (evaluateSignals as any)(outClose, priceDates, signalIndices, evalSide, targetReturn, minHold, null, "3M");
       setEvalResult(evalRes);
       setEvalRanKey(startKey);
       setEvalPriceContext({
-        prices: closes,
-        highs: closes.slice(),
-        lows: closes.slice(),
+        prices: outClose,
+        highs: outClose.slice(),
+        lows: outClose.slice(),
         volumes: null,
         dates: priceDates,
         globalIndices,
@@ -632,12 +652,13 @@ export default function MomentumOptimizer() {
     setScreenMeta({ label: momConfigLabel(cfg), scope: scope.label, total: scope.tickers.length, cfg, frequency });
     setScreenProgress({ current: 0, total: scope.tickers.length });
     const rows: ScreenRow[] = [];
+    const token = runTokenRef.current;
     try {
       const globalDates = await getDates();
       let next = 0;
       let done = 0;
       const lane = async () => {
-        while (next < scope.tickers.length) {
+        while (next < scope.tickers.length && token === runTokenRef.current) {
           const t = scope.tickers[next++];
           try {
             const r = await evalOneTicker(t, globalDates, cfg);
@@ -666,7 +687,7 @@ export default function MomentumOptimizer() {
         const ba = a.barsSince ?? Infinity, bb = b.barsSince ?? Infinity;
         return ba !== bb ? ba - bb : a.ticker.localeCompare(b.ticker);
       });
-      setScreenRows(rows);
+      if (token === runTokenRef.current) setScreenRows(rows);
       setScreening(false);
       screeningRef.current = false;
     }
@@ -682,9 +703,11 @@ export default function MomentumOptimizer() {
     const best = bestConfigOf(r);
     if (!best) return;
     const catLabel = SIGNAL_CATEGORY_META[best.bestCategory]?.label ?? best.bestCategory;
+    const mSeries = isBasketTicker(r.ticker) || r.ticker.includes("/") ? undefined : metricHandoffSeries(inputSelection);
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: r.ticker,
+      ...(mSeries ? { series: mSeries } : {}),
       label: `Mom ${best.config.lookbackLabel} × Rev ${best.config.revisionLookback}d (${best.config.revisionMetric}) — ${catLabel}`,
       source: "research:momentum",
       indicators: momHandoffIndicators("momentum", best.config.lookback, frequency),
@@ -743,12 +766,15 @@ export default function MomentumOptimizer() {
     if (!evalTicker || !evalResult || evalPlotStale) return;
     const label = momConfigLabel(currentEvalCfg);
     const dir = evalSide === "long" ? "up" : "down";
+    const h = momHandoff(signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback);
+    const mSeries = h.series ? undefined : metricHandoffSeries(inputSelection); // M5: plot the signal metric
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: evalTicker,
       label,
       source: "research:momentum",
-      ...momHandoff(signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback),
+      ...h,
+      ...(mSeries ? { series: mSeries } : {}),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
   }, [inputSelection, evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback]);
@@ -757,12 +783,15 @@ export default function MomentumOptimizer() {
     if (!screenMeta) return;
     const { cfg } = screenMeta;
     const dir = cfg.side === "long" ? "up" : "down";
+    const h = momHandoff(cfg.signalMode, cfg.lookback, screenMeta.frequency, cfg.revMetric, cfg.revLookback);
+    const mSeries = h.series ? undefined : metricHandoffSeries(inputSelection); // M5: plot the signal metric
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: row.ticker,
       label: screenMeta.label,
       source: "research:momentum",
-      ...momHandoff(cfg.signalMode, cfg.lookback, screenMeta.frequency, cfg.revMetric, cfg.revLookback),
+      ...h,
+      ...(mSeries ? { series: mSeries } : {}),
       signals: row.signals.map((s) => ({ date: s.date, direction: dir, label: screenMeta.label })),
     });
   }, [inputSelection, screenMeta]);
@@ -796,11 +825,30 @@ export default function MomentumOptimizer() {
   ], [returnMode]);
   const cf = useColumnFilters(resultColumns, { persistKey: "momentum-opt-results" });
 
+  // Input Series change (M5): a metric switch clears every result table and invalidates
+  // in-flight runs (handler, not an effect: preset hydration keeps restored results).
+  const onInputSelectionChange = useCallback((next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      runTokenRef.current++;
+      setResults([]);
+      rank.clear();
+      setEvalResult(null);
+      setEvalRanKey(null);
+      setEvalPriceContext(null);
+      setScreenRows(null);
+    }
+    setInputSelection(next);
+  }, [inputSelection, setInputSelection, setResults, rank.clear, setEvalResult, setScreenRows]);
+  const metricNote = signalNote(inputSelection);
+  const metricNoteFull = metricNote && (runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined"))
+    ? `${metricNote} (pairs and combined baskets run on price)` : metricNote;
+
   const runOptimizer = useCallback(async () => {
     setRunning(true);
     setResults([]);
     rank.clear();
     cancelRef.current = false;
+    const token = ++runTokenRef.current;
     const globalDates = await getDates();
 
     let tickersToRun: { ticker: string; name: string; pairA?: string; pairB?: string }[];
@@ -845,7 +893,7 @@ export default function MomentumOptimizer() {
       new Worker(new URL("../workers/momentumSweep.worker.ts", import.meta.url), { type: "module" }));
     const slots: (MomentumTickerResult | null)[] = new Array(tickersToRun.length).fill(null);
     let completed = 0;
-    const flush = () => setResults(slots.filter((r): r is MomentumTickerResult => r != null));
+    const flush = () => { if (token === runTokenRef.current) setResults(slots.filter((r): r is MomentumTickerResult => r != null)); };
 
     const runItem = async (s: number) => {
       const entry = tickersToRun[s];
@@ -853,6 +901,9 @@ export default function MomentumOptimizer() {
         let ownDates: string[] | null = null;
         let globalIndices: number[], closes: number[],
           revValues: number[], hasRevisions: boolean;
+        // Metric input (M5): `closes` = signal, `priceCloses` = traded price (per-ticker items;
+        // pairs and the combined basket run on price).
+        let priceCloses: number[] | undefined;
 
         if (runMode === "pair" || runMode === "pairCombo") {
           const legA = runMode === "pairCombo" ? entry.pairA! : pairTickerA;
@@ -882,7 +933,13 @@ export default function MomentumOptimizer() {
           closes = [];
           // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
           const priceOnly = await isPriceOnlyName(entry.ticker);
-          if (inputSelection.kind === "workbook") {
+          if (isMetricInput(inputSelection)) {
+            const ss = await loadSignalSeries(entry.ticker, inputSelection, { dateRange, minBars: 252 });
+            if (!ss) return;
+            const ax = signalOntoAxis(ss, globalDates, priceOnly);
+            ({ globalIndices, closes, ownDates } = ax);
+            priceCloses = ax.priceCloses;
+          } else if (inputSelection.kind === "workbook") {
             const wb = await fetchWorkbookSeriesForTicker(entry.ticker, inputSelection);
             if (!wb || wb.closes.length < 252) return;
             const dateMap = new Map<string, number>();
@@ -927,7 +984,7 @@ export default function MomentumOptimizer() {
 
         // Resample for weekly
         const resampledData = (weeklyDownsample as any)({ dates: priceDates, closes, adjCloses: closes }, fKey);
-        const rawPrices = closes;
+        const rawPrices = priceCloses ?? closes;
         let weeklyAgg: any = null;
         let effectivePrices: number[];
 
@@ -946,6 +1003,7 @@ export default function MomentumOptimizer() {
           closes, effectivePrices, weeklyAgg, resampledData, actualFreq, fKey,
           hasRevisions, revValues, selectedRevMetric,
           momThreshold, revThreshold, returnMode, bandMin, bandMax, targetReturn, minHold,
+          ...(priceCloses ? { priceCloses } : {}),
         };
         const sweep = await sweepPool.run<MomentumSweepResult>(
           { type: "run", payload },
@@ -986,7 +1044,7 @@ export default function MomentumOptimizer() {
     let nextIdx = 0;
     await Promise.all(
       Array.from({ length: Math.min(sweepPool.size, tickersToRun.length) }, async () => {
-        while (nextIdx < tickersToRun.length && !cancelRef.current) {
+        while (nextIdx < tickersToRun.length && !cancelRef.current && token === runTokenRef.current) {
           await runItem(nextIdx++);
         }
       })
@@ -995,6 +1053,7 @@ export default function MomentumOptimizer() {
     // its pool.run promise unsettled forever.
     sweepPool.terminate();
 
+    if (token !== runTokenRef.current) { setRunning(false); return; } // input switched mid-run
     flush();
     persistResults(slots.filter(Boolean) as any);
     rank.finish(slots.filter(Boolean));
@@ -1263,7 +1322,7 @@ export default function MomentumOptimizer() {
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                    <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="momentum" label="" />
+                    <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="momentum" label="" allowMetric />
                   </div>
                 </div>
               )}
@@ -1418,7 +1477,7 @@ export default function MomentumOptimizer() {
                 <Filter className="w-3 h-3" /> {screening ? `Screening ${screenProgress.current}/${screenProgress.total}…` : `Screen ${screenScope?.label ?? "scope"}`}
               </button></Hinted>
             </div>
-            <EvaluatorResultPanel result={evalResult} loading={evalRunning} setupLabel={setupLabel} tickerLabel={tickerLabel} />
+            <EvaluatorResultPanel result={evalResult} loading={evalRunning} setupLabel={setupLabel} tickerLabel={tickerLabel} signalNote={evalPriceContext?.mode === "pair" ? null : metricNoteFull} />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
               <HitConditionsPanel
                 ticker={evalPriceContext.mode === "pair" ? (evalPriceContext.pairLegA || "") : (selectedTicker || filteredByUniverse[0]?.ticker || "")}
@@ -1453,6 +1512,7 @@ export default function MomentumOptimizer() {
                           spec: {
                             tickers: screenScope.tickers, cfg: screenMeta.cfg, label: screenMeta.label, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
                             settings: momScreenSettings,
+                            ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
                             firingMode: firingMode === "all" ? "recent" : firingMode, firingN,
                           },
                           summary: `Every night: check ${screenScope.tickers.length} name${screenScope.tickers.length === 1 ? "" : "s"} for ${screenMeta.label} firing ${firingMode === "today" ? "on the latest bar" : `within ${firingN} bars`}.`,
@@ -1626,7 +1686,7 @@ export default function MomentumOptimizer() {
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                    <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="momentum" label="" />
+                    <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="momentum" label="" allowMetric />
                   </div>
                 </div>
               )}
@@ -1788,7 +1848,7 @@ export default function MomentumOptimizer() {
               </div>
             )}
             {sortedResults.length === 0 && rank.view && (
-              <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} configHeader="Momentum setup" what="momentum config" testIdPrefix="mom-rank" />
+              <MaPairRankingPanel ranking={rank.view.ranking} note={metricNoteFull ? [rank.view.note, metricNoteFull].filter(Boolean).join(" · ") : rank.view.note} configHeader="Momentum setup" what="momentum config" testIdPrefix="mom-rank" />
             )}
             {sortedResults.length > 0 && (
               <div>
@@ -1796,6 +1856,7 @@ export default function MomentumOptimizer() {
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
                     {cf.active.length > 0 ? `${filteredResults.length} of ${sortedResults.length}` : sortedResults.length} tickers — {selectedRevMetric} revisions —{" "}
                     {returnMode === "band" ? `band ${pct(bandMin)}–${pct(bandMax)}` : `target ${pct(targetReturn)}`}
+                    {metricNoteFull && <span className="ml-2 normal-case font-normal text-amber-300" data-testid="mom-signal-note">{metricNoteFull}</span>}
                   </h3>
                   <div className="flex items-center gap-1">
                     {(["score", "signal", "ticker"] as const).map(s => (
@@ -1825,7 +1886,7 @@ export default function MomentumOptimizer() {
                   </div>
                 </div>
 
-                {rank.view && <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="Momentum setup" what="momentum config" testIdPrefix="mom-rank" />}
+                {rank.view && <MaPairRankingPanel ranking={rank.view.ranking} note={metricNoteFull ? [rank.view.note, metricNoteFull].filter(Boolean).join(" · ") : rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="Momentum setup" what="momentum config" testIdPrefix="mom-rank" />}
                 <ColumnFilterBar cf={cf} shown={filteredResults.length} total={sortedResults.length} className="mb-1.5" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">

@@ -9,6 +9,7 @@ import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { weeklyDownsample, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";
 import { computeMomentumReturn, computeRevisionMomentum, computePercentileRank } from "@/lib/momentumSweep";
+import { isMetricInput, loadSignalSeries, type SignalSeries } from "@/lib/signalSeries";
 
 export type FiringMode = "all" | "today" | "recent";
 export function firingPass(barsSince: number | null, mode: FiringMode, n: number): boolean {
@@ -34,6 +35,27 @@ export interface SeriesData {
   globalIndices: number[];
   revValues: number[];
   hasRevisions: boolean;
+  /** Metric input (docs/metric-expansion-plan.md M5): `closes` is then the SIGNAL (the metric
+   *  carried onto price dates) and this the aligned traded price every outcome reads.
+   *  Absent = price run (outcomes on `closes`, unchanged). */
+  priceCloses?: number[];
+}
+
+/** A split series laid onto the page's global date axis (the price path's mapping):
+ *  `closes` = signal, `priceCloses` = price; a price-only name keeps its own dates (`i`
+ *  stands in for the axis index). */
+export function signalOntoAxis(ss: SignalSeries, globalDates: string[], priceOnly: boolean): { globalIndices: number[]; closes: number[]; priceCloses: number[]; ownDates: string[] | null } {
+  const dateMap = new Map<string, number>();
+  for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
+  const globalIndices: number[] = [];
+  const closes: number[] = [];
+  const priceCloses: number[] = [];
+  const own: string[] = [];
+  for (let i = 0; i < ss.dates.length; i++) {
+    const idx = priceOnly ? i : dateMap.get(ss.dates[i]);
+    if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(ss.signal[i]); priceCloses.push(ss.price[i]); own.push(ss.dates[i]); }
+  }
+  return { globalIndices, closes, priceCloses, ownDates: priceOnly ? own : null };
 }
 
 /** The page state the screen reads (the Evaluate inputs pass in as the config). */
@@ -47,7 +69,16 @@ export async function loadMomScreenSeries(ticker: string, globalDates: string[],
   // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
   const priceOnly = await isPriceOnlyName(ticker);
   let ownDates: string[] | null = null;
-  if (inputSelection.kind === "workbook") {
+  let priceCloses: number[] | undefined;
+  if (isMetricInput(inputSelection)) {
+    // Signal on the metric, outcomes on price (the old workbook path traded the metric).
+    const ss = await loadSignalSeries(ticker, inputSelection, { dateRange, minBars: 252 });
+    if (!ss) return null;
+    const ax = signalOntoAxis(ss, globalDates, priceOnly);
+    ({ globalIndices, closes, ownDates } = ax);
+    priceCloses = ax.priceCloses;
+    if (globalIndices.length < 252) return null;
+  } else if (inputSelection.kind === "workbook") {
     const wb = await fetchWorkbookSeriesForTicker(ticker, inputSelection);
     if (!wb || wb.closes.length < 252) return null;
     const dateMap = new Map<string, number>();
@@ -87,7 +118,7 @@ export async function loadMomScreenSeries(ticker: string, globalDates: string[],
     } catch {}
   }
   const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
-  return { closes, priceDates, globalIndices, revValues, hasRevisions };
+  return priceCloses ? { closes, priceDates, globalIndices, revValues, hasRevisions, priceCloses } : { closes, priceDates, globalIndices, revValues, hasRevisions };
 }
 
 /** Same frequency + signal-detection path as runEvaluate, for ONE ticker + explicit config. */
@@ -96,6 +127,7 @@ export async function evalMomScreenTicker(t: string, globalDates: string[], cfg:
   const data = await loadMomScreenSeries(t, globalDates, cfg, st);
   if (!data) return null;
   let { closes, priceDates, revValues } = data;
+  let priceCloses = data.priceCloses;
   const { hasRevisions } = data;
   const evalActualFreq = frequency as string;
   let wodAgg: any = null;
@@ -104,6 +136,7 @@ export async function evalMomScreenTicker(t: string, globalDates: string[], cfg:
     if ((ds.closes as number[]).length < (freqKey === "monthly" ? 24 : 52)) return null;
     const map = ds.dailyIndexMap as number[];
     revValues = map.map((di) => revValues[di]);
+    if (priceCloses) { const pc = priceCloses; priceCloses = map.map((di) => pc[di]); }
     closes = ds.closes as number[];
     priceDates = ds.dates as string[];
   } else if (evalActualFreq.endsWith("_on_daily") && (weeklyDownsample as any).aggregate) {
@@ -150,5 +183,6 @@ export async function evalMomScreenTicker(t: string, globalDates: string[], cfg:
     pushCrossings(mom, cfg.lookback + window, (i) => computePercentileRank(mom, i, window));
   }
   signalIndices.sort((a, b) => a - b);
-  return { prices: closes, dates: priceDates, signalIndices };
+  // `prices` feeds the screen's outcome stats: price on a metric run.
+  return { prices: priceCloses ?? closes, dates: priceDates, signalIndices };
 }

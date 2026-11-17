@@ -138,6 +138,10 @@ export interface MomentumSweepPayload {
   bandMax: number;
   targetReturn: number;
   minHold: number;
+  /** M5 metric runs: the traded price, index-aligned with `closes` (daily). `closes` /
+   *  `effectivePrices` / `weeklyAgg` are then the SIGNAL (metric) series and every forward
+   *  profile reads this. Absent = forward returns on `closes`, unchanged. */
+  priceCloses?: number[] | null;
 }
 
 export interface MomentumSweepResult {
@@ -149,7 +153,7 @@ export interface MomentumSweepResult {
 export async function runMomentumSweep(p: MomentumSweepPayload): Promise<MomentumSweepResult | null> {
   const { closes, effectivePrices, weeklyAgg, resampledData, actualFreq, fKey, hasRevisions, revValues,
     selectedRevMetric, momThreshold, revThreshold, returnMode, bandMin, bandMax, targetReturn, minHold } = p;
-  const rawPrices = closes;
+  const rawPrices = p.priceCloses ?? closes;
   const configResults: MomentumConfigResult[] = [];
 
   for (const horizonCfg of MOMENTUM_HORIZONS) {

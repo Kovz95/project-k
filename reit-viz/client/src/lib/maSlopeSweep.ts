@@ -19,7 +19,9 @@ import {
   type MaSlopeParams,
   type SlopeFreq,
 } from "@/lib/maSlope";
-import { loadSlopeSeries, SLOPE_HORIZONS, BARS_PER_YEAR, type SlopeSeriesData } from "@/lib/maSlopeData";
+import { isPriceMetric } from "@shared/metricChange";
+import { loadSlopeSeries, loadSlopeSeriesFor, SLOPE_HORIZONS, BARS_PER_YEAR, type SlopeSeriesData } from "@/lib/maSlopeData";
+import { primeDailyMetrics } from "@/lib/mtfData";
 import type { MaType } from "@/lib/maEngine";
 
 /** t of the RAW mean return vs 0 (unsigned). Used by the per-side horizon
@@ -101,6 +103,8 @@ export interface ConfigEval {
   } | null;
   lastEvent: (InflectionEvent & { dailyDate: string }) | null;
   barsSinceLast: number;
+  /** Metric runs only: the metric the slope turns were detected on (returns stay on price). */
+  metric?: string;
 }
 
 const SHRINK_N = 40;
@@ -123,7 +127,11 @@ export function evalConfig(
   minEvents = 10,
   holdoutFrac = 0,
 ): ConfigEval {
-  const series = computeMaSlopeSeries(data.closes, params, { highs: data.highs, lows: data.lows });
+  // Slope turns on the metric when the series carries one (§3.12); every forward return, the
+  // baseline, edge, t and score below stay on data.closes (price).
+  const series = data.signal
+    ? computeMaSlopeSeries(data.signal, params, { highs: data.signal, lows: data.signal })
+    : computeMaSlopeSeries(data.closes, params, { highs: data.highs, lows: data.lows });
   const horizons = SLOPE_HORIZONS[data.freq].map((h) => h.bars);
   const bundle = { dates: data.dailyDates, closes: data.closes as (number | null)[] };
 
@@ -225,6 +233,7 @@ export function evalConfig(
     holdout,
     lastEvent: last ? { ...last, dailyDate: data.dailyDates[last.idx] ?? "" } : null,
     barsSinceLast: last ? data.closes.length - 1 - last.idx : Infinity,
+    ...(data.signalMetric ? { metric: data.signalMetric } : {}),
   };
 }
 
@@ -366,6 +375,10 @@ export interface ScanRow {
   best: ConfigEval | null;
   /** Fresh = last slope inflection within freshBars bars. */
   fresh: boolean;
+  /** Why a no-data row has no data (metric runs; absent on price rows). */
+  reason?: string;
+  /** Metric runs only: the metric the slope turns read. */
+  metric?: string;
 }
 
 export type ScanMode =
@@ -383,6 +396,8 @@ export interface ScanOpts {
   holdoutFrac?: number;
   /** As-of replay (YYYY-MM-DD): every series is loaded as of that day. */
   asOf?: string;
+  /** Slope turns on this metric, returns on price (absent / "close" = price). */
+  metric?: string;
   hourlyConcurrency?: number;
   /** Names loading at once on daily/weekly/monthly runs. Default one at a time. */
   concurrency?: number;
@@ -395,9 +410,17 @@ async function scanOne(
   ticker: string,
   opts: ScanOpts,
 ): Promise<ScanRow> {
-  const { freq, mode, primaryHorizonBars, minEvents = 10, freshBars = 3, holdoutFrac = 0, asOf } = opts;
-  const data = await loadSlopeSeries(ticker, freq, asOf || undefined).catch(() => null);
-  if (!data) return { ticker, status: freq === "hourly" ? "no-hourly" : "no-data", best: null, fresh: false };
+  const { freq, mode, primaryHorizonBars, minEvents = 10, freshBars = 3, holdoutFrac = 0, asOf, metric } = opts;
+  let data: SlopeSeriesData | null;
+  if (isPriceMetric(metric)) {
+    data = await loadSlopeSeries(ticker, freq, asOf || undefined).catch(() => null);
+    if (!data) return { ticker, status: freq === "hourly" ? "no-hourly" : "no-data", best: null, fresh: false };
+  } else {
+    const m = String(metric);
+    const got = await loadSlopeSeriesFor(ticker, freq, asOf || undefined, m).catch(() => ({ ok: false as const, reason: `${m} failed to load` }));
+    if (!got.ok) return { ticker, status: "no-data", best: null, fresh: false, reason: got.reason, metric: m };
+    data = got.data;
+  }
 
   let best: ConfigEval | null = null;
   const tick = createYielder();
@@ -419,7 +442,7 @@ async function scanOne(
     }
   }
   const fresh = !!best && best.barsSinceLast <= freshBars;
-  return { ticker, status: "ok", best, fresh };
+  return data.signalMetric ? { ticker, status: "ok", best, fresh, metric: data.signalMetric } : { ticker, status: "ok", best, fresh };
 }
 
 /** Scan a universe. daily/weekly run one at a time unless `concurrency` says
@@ -429,6 +452,8 @@ export async function runUniverseScan(opts: ScanOpts): Promise<ScanRow[]> {
   const { tickers, freq, hourlyConcurrency = 3, concurrency = 1, onRow, onProgress, cancelRef } = opts;
   const rows: ScanRow[] = [];
   let done = 0;
+  // A metric scan reads the whole universe's metric in one batch request up front.
+  if (!isPriceMetric(opts.metric)) await primeDailyMetrics(tickers, String(opts.metric));
   const finish = (row: ScanRow) => {
     rows.push(row);
     done++;

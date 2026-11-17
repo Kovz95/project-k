@@ -151,9 +151,28 @@ export async function fetchDailyAnySymbol(ticker: string): Promise<DailySeriesIn
  * metric (incl. off-universe Yahoo names, which have price only) → null; never
  * a silent fallback to price.
  */
+// Metric series primed for a whole universe in ONE /api/batch-series request (universe scans
+// on a metric made one record request per name and took minutes). Holds one metric at a time.
+const primedDailyMetric = new Map<string, Array<{ time: string; value: number }>>();
+export async function primeDailyMetrics(tickers: string[], metric: string): Promise<void> {
+  primedDailyMetric.clear();
+  if (isPriceMetric(metric) || !tickers.length) return;
+  try {
+    const { getMetricSeriesForTickers } = await import("@/lib/dataService");
+    const all = await getMetricSeriesForTickers(tickers, [metric]);
+    for (const t of tickers) {
+      const series = Object.values(all[t] ?? {})[0];
+      if (series) primedDailyMetric.set(`${metric}|${t}`, series);
+    }
+  } catch {
+    primedDailyMetric.clear(); // fall back to per-name fetches
+  }
+}
+
 export async function fetchDailyMetric(ticker: string, metric = "close"): Promise<DailySeriesInput | null> {
   if (isPriceMetric(metric)) return fetchDailyAnySymbol(ticker);
-  const pts = await getMetricSeries(ticker, metric).catch(() => []);
+  const primed = primedDailyMetric.get(`${metric}|${ticker}`);
+  const pts = primed ?? (await getMetricSeries(ticker, metric).catch(() => []));
   const rows = pts
     .filter((p) => Number.isFinite(p.value))
     .map((p) => ({ d: p.time.slice(0, 10), v: p.value }))

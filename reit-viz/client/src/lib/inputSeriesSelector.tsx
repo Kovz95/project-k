@@ -3,6 +3,7 @@
 
 import { createElement } from "react";
 import { Hinted } from "@/components/Hinted";
+import MetricPicker from "@/components/MetricPicker";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 export type InputSeriesKind = "ohlcv" | "workbook" | "close";
@@ -61,7 +62,15 @@ export interface InputSeriesSelectorProps {
   label?: string;
   className?: string;
   disabled?: boolean;
+  /** Offer "Metric…" (docs/metric-expansion-plan.md §1.7 / M5): the signal runs on the
+   *  picked metric, outcomes stay on price. Only engines with the signal/outcome split
+   *  (lib/signalSeries) pass it; everywhere else the picker is unchanged. */
+  allowMetric?: boolean;
 }
+
+/** Metric a fresh "Metric…" choice starts on (the picker beside it changes it). */
+export const DEFAULT_SIGNAL_METRIC = "P/FFO FY2";
+const METRIC_SENTINEL = "__metric__";
 
 /**
  * Dropdown component for selecting the input price series for optimizers.
@@ -71,8 +80,12 @@ export function InputSeriesSelector({
   onChange,
   options = OHLCV_OPTIONS,
   className,
+  family,
+  allowMetric = false,
 }: InputSeriesSelectorProps): JSX.Element {
-  const serialized = JSON.stringify(value);
+  const isMetric = allowMetric && value?.kind === "workbook" && typeof value.metric === "string" && !!value.metric && value.metric !== "close";
+  const serialized = isMetric ? METRIC_SENTINEL : JSON.stringify(value);
+  const fam = family || "opt";
 
   const select = createElement(
     "select",
@@ -84,7 +97,12 @@ export function InputSeriesSelector({
         .filter(Boolean)
         .join(" "),
       value: serialized,
+      "data-testid": `shared-input-series-${fam}`,
       onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
+        if (e.target.value === METRIC_SENTINEL) {
+          onChange({ kind: "workbook", metric: isMetric ? (value.metric as string) : DEFAULT_SIGNAL_METRIC });
+          return;
+        }
         try {
           onChange(JSON.parse(e.target.value));
         } catch {
@@ -104,9 +122,31 @@ export function InputSeriesSelector({
         },
         opt.label
       )
-    )
+    ),
+    ...(allowMetric
+      ? [createElement("option", { key: METRIC_SENTINEL, value: METRIC_SENTINEL, title: "Run the signal on a metric (multiple, yield, estimate, short interest, macro series); entries, hit rates and P&L stay on price." }, "Metric…")]
+      : [])
   );
-  return <Hinted id="shared-input-series">{select}</Hinted>;
+  if (!allowMetric) return <Hinted id="shared-input-series">{select}</Hinted>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      <Hinted id="shared-input-series">{select}</Hinted>
+      {isMetric && (
+        <Hinted id="shared-input-series-metric">
+          <span>
+            <MetricPicker
+              value={value.metric as string}
+              onChange={(m) => onChange(!m || m === "close" ? { kind: "close", series: "close" } : { kind: "workbook", metric: m })}
+              includePrice
+              dense
+              testId={`shared-input-series-metric-${fam}`}
+              triggerClassName="text-xs font-mono h-[26px] max-w-[220px]"
+            />
+          </span>
+        </Hinted>
+      )}
+    </span>
+  );
 }
 
 /** Alias for DEFAULT_INPUT_SELECTION */

@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
 import { CROSS_KIND_LABELS } from "@/lib/crossKindLabels";
 import { InputSeriesSelector } from "@/lib/inputSeriesSelector";
+import { inputMetricOf, signalNote } from "@/lib/signalSeries";
 import { ChevronRight } from "lucide-react";
 import { DEFAULT_INPUT_SELECTION } from "@/lib/defaultInputSelection";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -174,6 +175,17 @@ export default function AutoTrendlineBacktest() {
   );
 
   const cancelRef = useRef(false);
+  // Metric switch (M5): clears the rows and invalidates a scan in flight.
+  const inputTokenRef = useRef(0);
+  const onInputSelection = (next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      inputTokenRef.current++;
+      cancelRef.current = true;
+      setRows([]);
+      setSkipped([]);
+    }
+    setInputSelection(next);
+  };
 
   const cfColumns = useMemo(() => atlColumns(primaryHorizon), [primaryHorizon]);
   const cf = useColumnFilters(cfColumns, { persistKey: "auto-trendline" });
@@ -326,6 +338,7 @@ export default function AutoTrendlineBacktest() {
   const handleRunScan = useCallback(async () => {
     if (running) return;
     cancelRef.current = false;
+    const scanToken = inputTokenRef.current;
     setRunning(true);
     setRows([]);
     setSkipped([]);
@@ -367,6 +380,7 @@ export default function AutoTrendlineBacktest() {
       await new Promise((res) => setTimeout(res, 0));
     }
 
+    if (scanToken !== inputTokenRef.current) { setRunning(false); return; } // input switched mid-scan: drop
     setRows(resultRows);
     persistRows(resultRows);
     setSkipped(resultSkipped);
@@ -609,6 +623,7 @@ export default function AutoTrendlineBacktest() {
                       tickers: tickerList.map((t: any) => (t.priceOnly ? { ticker: t.ticker, name: t.name } : t)), baskets: usedBaskets,
                       settings: { minBars, nValues, minSignals, enabledKinds: [...enabledKinds], timeframe, scopeMode, inputSelection },
                       colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars,
+                      ...(scopeMode === "single" && inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
                     },
                     summary: `Every night: rerun the Fractal Trendlines scan on ${tickerList.length} ${scopeMode === "pair" || scopeMode === "pairCombo" ? "pairs" : "names"} and report each new trendline cross (within ${liveMaxBars} bars)${cf.active.length ? ` on rows passing ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"}` : ""}.`,
                   };
@@ -918,9 +933,10 @@ export default function AutoTrendlineBacktest() {
               </label>
               <InputSeriesSelector
                 value={inputSelection}
-                onChange={setInputSelection}
+                onChange={onInputSelection}
                 family="auto_trendline"
                 label=""
+                allowMetric
               />
             </div>
           </div>
@@ -1051,6 +1067,9 @@ export default function AutoTrendlineBacktest() {
         ) : (
           <>
           <ColumnFilterBar cf={cf} shown={displayRows.length} total={baseRows.length} className="px-2 py-1 border-b border-border" />
+          {scopeMode === "single" && signalNote(inputSelection) && (
+            <div data-testid="atb-signal-note" className="px-2 py-0.5 text-[10px] font-mono text-amber-300">{signalNote(inputSelection)}</div>
+          )}
           <table className="w-full text-[11px] font-mono border-collapse">
             <thead className="bg-muted/30 sticky top-0 z-10">
               <tr className="border-b border-border">

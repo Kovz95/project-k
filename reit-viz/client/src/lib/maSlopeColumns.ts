@@ -15,7 +15,13 @@ export interface MsCtx {
   h: string;
   /** Holdout split on (ranking stats then use the train window only). */
   holdout?: boolean;
+  /** Metric runs (docs/metric-expansion-plan.md §3.12): the metric the slope turns read. Every
+   *  hover then says the returns are still on price. Absent = price (text unchanged). */
+  on?: string;
 }
+
+/** "Slope turns on P/FFO FY2 · returns on price" — the metric-run caption and hover note. */
+export const slopeOnText = (metric: string) => `Slope turns on ${metric} · returns on price`;
 
 const trainNote = (c: MsCtx) => (c.holdout ? " Uses the train window only (holdout is on)." : "");
 /** Window every ranked-row stat (events, % up, avg, edge, t, score) shares. */
@@ -98,4 +104,9 @@ const IDX = catalogIndex(DEFS);
 
 export function msHeader(key: string, ctx: MsCtx): string { return headerOf(IDX[key], ctx); }
 export function msFilterLabel(key: string, ctx: MsCtx): string { return filterLabelOf(IDX[key], ctx); }
-export function msHelp(key: string, ctx: MsCtx): Hint { return helpOf(IDX[key], ctx); }
+export function msHelp(key: string, ctx: MsCtx): Hint {
+  const h = helpOf(IDX[key], ctx);
+  if (!ctx.on) return h;
+  const n = `${slopeOnText(ctx.on)}: the flips are found on the metric; every return, % up, edge, t and score is measured on the price.`;
+  return { ...h, note: h.note ? `${h.note} ${n}` : n };
+}

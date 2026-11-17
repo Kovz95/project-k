@@ -43,12 +43,16 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColHead } from "@/components/ColHead";
-import { msHeader, msFilterLabel, msHelp, type MsCtx } from "@/lib/maSlopeColumns";
+import { msHeader, msFilterLabel, msHelp, slopeOnText, type MsCtx } from "@/lib/maSlopeColumns";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { DEFAULT_PERIODS } from "@/lib/findBestMA";
 import { defaultMaSlopeParams, configLabel, type MaSlopeParams, type SlopeFreq } from "@/lib/maSlope";
-import { SLOPE_HORIZONS, defaultPrimaryHorizon, horizonLabel, loadSlopeSeries, type SlopeSeriesData } from "@/lib/maSlopeData";
+import { SLOPE_HORIZONS, defaultPrimaryHorizon, horizonLabel, loadSlopeSeriesFor, type SlopeSeriesData } from "@/lib/maSlopeData";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { Hinted } from "@/components/Hinted";
+import { isPriceMetric, normalizeMetricParam } from "@shared/metricChange";
+import "@/lib/hints/maSlope"; // registers the ma-slope-metric hint
 import { analyzeConditioners } from "@/lib/maSlopeConditioners";
 import { pctFmt, buildHistogram, type StudyResult } from "@/lib/eventStudy";
 import {
@@ -112,6 +116,9 @@ interface PageSettings {
   listText: string;
   /** Free-typed "A/B" ratios for the "Pairs" scope. */
   pairsText: string;
+  /** Slope turns on this metric, returns on price (docs/metric-expansion-plan.md §3.12). Absent =
+   *  price: the key is only written for a metric, so price saves are unchanged. */
+  metric?: string;
 }
 
 function defaultSettings(): PageSettings {
@@ -255,6 +262,7 @@ const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts 
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const PAIR_PLOT_TITLE = "Pair rows can't carry indicators to Charts — use Chart (pair-ratio pane with the inflection markers)";
+const metricPlotTitle = (m: string) => `Plot draws the MA on the price chart, but these flips are on ${m}; use Chart (the flip dates as markers)`;
 
 const handoffFreqOf = (f: SlopeFreq): HandoffFreq => (f === "weekly" || f === "monthly" ? f : "chart");
 
@@ -456,6 +464,11 @@ export default function MaSlope() {
   const set = <K extends keyof PageSettings>(k: K, v: PageSettings[K]) => setSettings((s) => ({ ...s, [k]: v }));
 
   const freq = settings.freq;
+  // Slope turns on a metric (docs/metric-expansion-plan.md §3.12): "close" = price, the old page.
+  const metricSel = isPriceMetric(settings.metric) ? "close" : String(settings.metric);
+  const onMetric = metricSel !== "close";
+  /** Bumped by a metric switch: an in-flight scan / sweep / shootout then drops its results. */
+  const runTag = useRef(0);
   const [tab, setTab] = useState<"scan" | "deep">("scan");
   const [primaryH, setPrimaryH] = useState<number>(() => defaultPrimaryHorizon(loadSettings().freq));
   useEffect(() => setPrimaryH(defaultPrimaryHorizon(freq)), [freq]);
@@ -522,7 +535,9 @@ export default function MaSlope() {
   const sort = useTableSort<ScanRow>("score", "desc", "desc", "ma-slope-scan");
   // Hit%/Mean read the primary horizon, so the getters follow primaryH; the OOS
   // column only exists while the holdout split is on.
-  const msCtx = useMemo<MsCtx>(() => ({ h: horizonLabel(freq, primaryH), holdout: settings.holdoutPct > 0 }), [freq, primaryH, settings.holdoutPct]);
+  // The metric the rows on screen came from (never the live picker): scan rows / deep configs carry it.
+  const scanOn = useMemo(() => scanRows.find((r) => r.metric)?.metric, [scanRows]);
+  const msCtx = useMemo<MsCtx>(() => ({ h: horizonLabel(freq, primaryH), holdout: settings.holdoutPct > 0, ...(scanOn ? { on: scanOn } : {}) }), [freq, primaryH, settings.holdoutPct, scanOn]);
   const scanColumns = useMemo<FilterColumn<ScanRow>[]>(() => {
     const c = msCtx;
     const ok = (r: ScanRow) => (r.status === "ok" ? r.best : null);
@@ -570,13 +585,16 @@ export default function MaSlope() {
       spec: {
         targets, universe: live ? { kind: "basket", id: scope.basketId } : { kind: "list" },
         freq, mode, freshBars: settings.freshBars, primaryHorizonBars: primaryH, minEvents: settings.minEvents, holdoutFrac: settings.holdoutPct / 100,
+        // Slope turns on a metric (absent = price); returns stay on price.
+        ...(onMetric ? { metric: metricSel } : {}),
       },
-      summary: `Every night: scan ${live ? "the basket's current names" : `these ${targets.length} names`} for a fresh inflection (within ${settings.freshBars} bars) and report the new ones.`,
+      summary: `Every night: scan ${live ? "the basket's current names" : `these ${targets.length} names`} for a fresh inflection${onMetric ? ` on ${metricSel} (returns on price)` : ""} (within ${settings.freshBars} bars) and report the new ones.`,
     };
   };
 
   const runScan = async () => {
     if (scanning || !targets.length) return;
+    const tag = runTag.current;
     scanCancel.current = { current: false };
     setScanning(true);
     setScanRows([]);
@@ -613,7 +631,9 @@ export default function MaSlope() {
         minEvents: settings.minEvents,
         holdoutFrac: settings.holdoutPct / 100,
         asOf: settings.asOf || undefined,
+        ...(onMetric ? { metric: metricSel } : {}),
         onRow: (row) => {
+          if (tag !== runTag.current) return; // a metric switch made this run stale
           const kept = keep(row);
           collected.push(kept);
           buffer.push(kept);
@@ -623,15 +643,17 @@ export default function MaSlope() {
         cancelRef: scanCancel.current,
       });
     } finally {
-      flush();
-      persistScanRows(collected);
-      setScanning(false);
+      if (tag === runTag.current) {
+        flush();
+        persistScanRows(collected);
+        setScanning(false);
+      }
     }
   };
 
   const baseScanRows = useMemo(() => (freshOnly ? scanRows.filter((r) => r.fresh) : scanRows), [scanRows, freshOnly]);
   const noDataNames = useMemo(
-    () => scanRows.filter((r) => r.status !== "ok").map((r) => ({ ticker: r.ticker, reason: r.status === "no-hourly" ? "no usable hourly data (need 250+ bars)" : "no price data" })),
+    () => scanRows.filter((r) => r.status !== "ok").map((r) => ({ ticker: r.ticker, reason: r.reason ?? (r.status === "no-hourly" ? "no usable hourly data (need 250+ bars)" : "no price data") })),
     [scanRows],
   );
   const visibleScanRows = useMemo(() => {
@@ -673,7 +695,7 @@ export default function MaSlope() {
     if (!signals.length) return;
     sendConfigToCharts({
       ticker: legs ? `${legs[0]}/${legs[1]}` : symbol,
-      label: `MA Slope ${symbol} ${configLabel(cfg.params)} ${freq} · ${signals.length} inflections${settings.asOf ? ` @ ${settings.asOf}` : ""}`,
+      label: `MA Slope ${symbol} ${configLabel(cfg.params)}${cfg.metric ? ` on ${cfg.metric}` : ""} ${freq} · ${signals.length} inflections${settings.asOf ? ` @ ${settings.asOf}` : ""}`,
       source: "research:maslope",
       indicators: [],
       signals,
@@ -706,7 +728,9 @@ export default function MaSlope() {
   // so Plot / Send are only enabled while both still match the last completed
   // run. Persisted beside the results so a reload keeps them usable.
   const [evalRanKey, setEvalRanKey] = usePersistedState<string | null>("maslope:ddRanKey", null);
-  const evalPlotKey = JSON.stringify([ddTicker.trim().toUpperCase(), freq]);
+  // A metric run keys on its metric too (price keys unchanged), so a metric switch marks Plot / Send stale.
+  const evalKeyOf = (ticker: string) => JSON.stringify(onMetric ? [ticker, freq, metricSel] : [ticker, freq]);
+  const evalPlotKey = evalKeyOf(ddTicker.trim().toUpperCase());
   const evalPlotStale = evalRanKey !== evalPlotKey;
   /** Key of the last completed shootout (its combos load into the deep-dive results). */
   const [shootoutRanKey, setShootoutRanKey] = usePersistedState<string | null>("maslope:shootoutRanKey", null);
@@ -744,12 +768,36 @@ export default function MaSlope() {
     [ddResults, ddSelectedKey],
   );
 
+  /** The metric control (§3.12). A switch drops every in-flight run and clears the scan, the
+   *  deep dive and the shootout, so price results never sit under metric labels (or the reverse).
+   *  A metric takes daily bars when hourly was on (hourly is price only). Price removes the key. */
+  const metricRef = useRef(metricSel);
+  metricRef.current = metricSel;
+  const changeMetric = (next: string) => {
+    const m = normalizeMetricParam(next);
+    if (m === metricRef.current) return;
+    metricRef.current = m;
+    runTag.current++;
+    scanCancel.current.current = true;
+    ddCancel.current.current = true;
+    setSettings((s) => {
+      const { metric: _old, ...rest } = s;
+      return m === "close" ? rest : { ...rest, metric: m, freq: s.freq === "hourly" ? "daily" : s.freq };
+    });
+    setScanning(false); setScanProgress(null); setScanRows([]); persistScanRows([]); setExpandedRow(null);
+    setDdRunning(false); setDdProgress(null); setDdResults([]); persistDdResults([]); setDdSelectedKey(null); setDdError(null);
+    setShootoutRunning(false); setShootoutProgress(null); setShootout(null); persistShootoutBox([]); setShootoutActive(null);
+    setEvalRanKey(null); setShootoutRanKey(null);
+    deepDataRef.current = null;
+  };
+
   const runDeepDive = async (tickerArg?: string, prefill?: { maType: MaType; period: number }) => {
     const ticker = (tickerArg ?? ddTicker).trim().toUpperCase();
     if (!ticker || ddRunning) return;
     setDdTicker(ticker);
     setEvalRanKey(null);
-    const startKey = JSON.stringify([ticker, freq]);
+    const startKey = evalKeyOf(ticker);
+    const tag = runTag.current;
     ddCancel.current = { current: false };
     setDdRunning(true);
     setDdError(null);
@@ -757,17 +805,21 @@ export default function MaSlope() {
     setDdSelectedKey(null);
     setDdProgress(null);
     try {
-      const data = await loadSlopeSeries(ticker, freq, settings.asOf || undefined);
-      if (!data) {
+      const got = await loadSlopeSeriesFor(ticker, freq, settings.asOf || undefined, onMetric ? metricSel : undefined);
+      if (tag !== runTag.current) return;
+      if (!got.ok) {
         setDdError(
-          freq === "hourly"
-            ? `No usable hourly data for ${ticker} (need ≥250 aligned bars).`
-            : ticker.includes("/")
-              ? `No price data for ${ticker} (need both legs + ≥60 overlapping days).`
-              : `No price data for ${ticker}.`,
+          onMetric
+            ? `${ticker}: ${got.reason}.`
+            : freq === "hourly"
+              ? `No usable hourly data for ${ticker} (need ≥250 aligned bars).`
+              : ticker.includes("/")
+                ? `No price data for ${ticker} (need both legs + ≥60 overlapping days).`
+                : `No price data for ${ticker}.`,
         );
         return;
       }
+      const data = got.data;
       deepDataRef.current = data;
       // A prefilled config (scan row / MA Cross handoff) is swept even when the
       // grid doesn't contain it, for this run only.
@@ -784,6 +836,7 @@ export default function MaSlope() {
         onProgress: (d, t) => setDdProgress([d, t]),
         cancelRef: ddCancel.current,
       });
+      if (tag !== runTag.current) return;
       setDdResults(results);
       persistDdResults(results);
       setEvalRanKey(startKey);
@@ -804,6 +857,8 @@ export default function MaSlope() {
   useAlertApply(MASLOPE_DEEP_HANDOFF, (c: MaSlopeDeepHandoff) => {
     if (!c?.ticker || !c.maType || !(c.period > 0)) return;
     setTab("deep");
+    // The handoff carries no metric (MA Cross runs on price): absent = price.
+    changeMetric("close");
     if (c.freq) set("freq", c.freq);
     setDdTicker(c.ticker);
     setAutoRunPrefill({ maType: c.maType, period: c.period });
@@ -850,7 +905,8 @@ export default function MaSlope() {
     setDdTicker(ticker);
     setEvalRanKey(null);
     setShootoutRanKey(null);
-    const startKey = JSON.stringify([ticker, freq]);
+    const startKey = evalKeyOf(ticker);
+    const tag = runTag.current;
     ddCancel.current = { current: false };
     setShootoutRunning(true);
     setDdError(null);
@@ -859,11 +915,13 @@ export default function MaSlope() {
     setDdResults([]);
     setDdSelectedKey(null);
     try {
-      const data = await loadSlopeSeries(ticker, freq, settings.asOf || undefined);
-      if (!data) {
-        setDdError(freq === "hourly" ? `No usable hourly data for ${ticker} (need ≥250 aligned bars).` : `No price data for ${ticker}.`);
+      const got = await loadSlopeSeriesFor(ticker, freq, settings.asOf || undefined, onMetric ? metricSel : undefined);
+      if (tag !== runTag.current) return;
+      if (!got.ok) {
+        setDdError(onMetric ? `${ticker}: ${got.reason}.` : freq === "hourly" ? `No usable hourly data for ${ticker} (need ≥250 aligned bars).` : `No price data for ${ticker}.`);
         return;
       }
+      const data = got.data;
       deepDataRef.current = data;
       const results = await runMethodologyShootout({
         data,
@@ -876,6 +934,7 @@ export default function MaSlope() {
         onProgress: (ci, ct, d, t) => setShootoutProgress([ci, ct, d, t]),
         cancelRef: ddCancel.current,
       });
+      if (tag !== runTag.current) return;
       setShootout(results);
       persistShootoutBox([results]);
       setShootoutRanKey(startKey);
@@ -929,7 +988,10 @@ export default function MaSlope() {
   );
 
   // Event-conditioning study for the selected config (slope sides only).
-  const ddConfigCols = useMemo(() => ddConfigColumns(msCtx), [msCtx]);
+  // Deep-dive tables: the metric the shown configs were swept on (ConfigEval.metric), not the scan's.
+  const ddOn = useMemo(() => ddResults.find((r) => r.metric)?.metric ?? shootout?.find((c) => c.results.some((r) => r.metric))?.results.find((r) => r.metric)?.metric, [ddResults, shootout]);
+  const ddCtx = useMemo<MsCtx>(() => ({ h: horizonLabel(freq, primaryH), holdout: settings.holdoutPct > 0, ...(ddOn ? { on: ddOn } : {}) }), [freq, primaryH, settings.holdoutPct, ddOn]);
+  const ddConfigCols = useMemo(() => ddConfigColumns(ddCtx), [ddCtx]);
   const cfConfigs = useColumnFilters(ddConfigCols, { persistKey: "ma-slope-configs" });
   const shownDdResults = useMemo(() => cfConfigs.apply(ddResults), [cfConfigs.apply, ddResults]);
   const eventColumns = useMemo<FilterColumn<StudyEvent>[]>(() => [
@@ -1061,10 +1123,22 @@ export default function MaSlope() {
           />
           <BasketScopeSelect scope={scope} />
           {scanScope === "universe" && <BasketPriceOnlyNote scope={scope} count={basketExtras.length} />}
+          <div className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="ma-slope-metric-wrap">
+            <Hinted id="ma-slope-metric" span><span>Slope on</span></Hinted>
+            <MetricChangeControl
+              metric={metricSel}
+              onChange={(v) => changeMetric(v.metric)}
+              testIdPrefix="ma-slope-metric"
+              hideChange
+              disabled={scanning || ddRunning || shootoutRunning}
+            />
+          </div>
           <div className="flex rounded border border-border overflow-hidden">
             {FREQS.map((f) => (
               <button key={f.key} type="button"
-                className={`px-2.5 py-1 text-xs ${freq === f.key ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:bg-muted/40"}`}
+                className={`px-2.5 py-1 text-xs disabled:opacity-40 disabled:cursor-not-allowed ${freq === f.key ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:bg-muted/40"}`}
+                disabled={onMetric && f.key === "hourly"}
+                title={onMetric && f.key === "hourly" ? `Hourly bars are price only; ${metricSel} runs on daily, weekly or monthly bars.` : undefined}
                 onClick={() => set("freq", f.key)} data-testid={`freq-${f.key}`}>
                 {f.label}
               </button>
@@ -1315,6 +1389,18 @@ export default function MaSlope() {
                 : scanning ? "scanning…" : "run a scan"}
             </span>
           </div>
+          {scanOn && (
+            <div className="px-3 py-1 text-[10px] text-muted-foreground border-b border-border" data-testid="ma-slope-scan-on">
+              <span className="text-foreground font-semibold">{slopeOnText(scanOn)}</span>: flips are found on {scanOn}; % up, avg return, edge, t and score are measured on the price.
+              {scanOn !== metricSel && <span className="text-amber-400"> These rows are for {scanOn}; scan again for {onMetric ? metricSel : "price"}.</span>}
+            </div>
+          )}
+          {!scanOn && onMetric && scanRows.length > 0 && (
+            <div className="px-3 py-1 text-[10px] text-amber-400 border-b border-border" data-testid="ma-slope-scan-stale">These rows are on price; scan again for {metricSel}.</div>
+          )}
+          {onMetric && (scanScope === "pairs" || scanScope === "combos") && (
+            <div className="px-3 py-1 text-[10px] text-amber-400 border-b border-border" data-testid="ma-slope-metric-pairs-note">Pair ratios stay on price: switch the metric to Price to scan pairs.</div>
+          )}
           <ColumnFilterBar cf={cfScan} shown={visibleScanRows.length} total={baseScanRows.length} className="px-3 py-1 border-b border-border" />
           <TableWindow count={visibleScanRows.length} rowHeight={27} className="overflow-x-auto" testId="ma-slope-scan-window">{(w) => (
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="ma-slope-scan-table">
@@ -1367,7 +1453,7 @@ export default function MaSlope() {
                         </td>
                         {r.status !== "ok" || !b ? (
                           <td colSpan={settings.holdoutPct > 0 ? 10 : 9} className="py-1 px-2 text-muted-foreground">
-                            {r.status === "no-hourly" ? "no usable hourly data (need ≥250 bars)" : "no price data"}
+                            {r.reason ?? (r.status === "no-hourly" ? "no usable hourly data (need ≥250 bars)" : "no price data")}
                           </td>
                         ) : (
                           <>
@@ -1406,8 +1492,8 @@ export default function MaSlope() {
                             <>
                               <button type="button" className={`${miniBtnCls} mr-2`}
                                 data-testid={`plot-on-charts-row-${r.ticker}`}
-                                disabled={r.ticker.includes("/")}
-                                title={r.ticker.includes("/") ? PAIR_PLOT_TITLE : PLOT_TITLE}
+                                disabled={r.ticker.includes("/") || !!b.metric}
+                                title={b.metric ? metricPlotTitle(b.metric) : r.ticker.includes("/") ? PAIR_PLOT_TITLE : PLOT_TITLE}
                                 onClick={() => plotOnCharts(r.ticker, b, ["slope"])}>
                                 <LineChartIcon className="w-3 h-3" /> Plot
                               </button>
@@ -1465,7 +1551,7 @@ export default function MaSlope() {
                     <th className="text-left py-1 px-2">Methodology</th>
                     {(["ranked", "verdicts", "rate", "medEdge", "best", "bestOos"] as const).map((k) => (
                       <th key={k} className={`${k === "best" ? "text-left" : "text-right"} py-1 px-2 align-bottom font-normal`}>
-                        <ColHead col={`so-${k}`} label={msHeader(`so.${k}`, msCtx)} hint={msHelp(`so.${k}`, msCtx)} align={k === "best" ? "left" : "right"} />
+                        <ColHead col={`so-${k}`} label={msHeader(`so.${k}`, ddCtx)} hint={msHelp(`so.${k}`, ddCtx)} align={k === "best" ? "left" : "right"} />
                       </th>
                     ))}
                   </tr>
@@ -1521,23 +1607,28 @@ export default function MaSlope() {
                     </span>
                   )}
                 </div>
+                {ddOn && (
+                  <div className="px-3 py-1 text-[10px] text-muted-foreground border-b border-border" data-testid="ma-slope-deep-on">
+                    <span className="text-foreground font-semibold">{slopeOnText(ddOn)}</span>{ddOn !== metricSel && <span className="text-amber-400"> · these configs are for {ddOn}; run again for {onMetric ? metricSel : "price"}</span>}
+                  </div>
+                )}
                 <ColumnFilterBar cf={cfConfigs} shown={shownDdResults.length} total={ddResults.length} className="px-3 py-1 border-b border-border" />
                 <div className="overflow-y-auto max-h-[540px]">
                   <table className="w-full text-[11px] font-mono border-collapse" data-testid="dd-config-table">
                     <thead className="sticky top-0 bg-card z-10">
                       <tr className="text-muted-foreground text-[10px] border-b border-border">
-                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="config" label={msHeader("config", msCtx)} hint={msHelp("config", msCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={ddResults} />} /></th>
-                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="nUp" label={msHeader("nUp", msCtx)} hint={msHelp("nUp", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nUp" rows={ddResults} />} /></th>
-                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="nDown" label={msHeader("nDown", msCtx)} hint={msHelp("nDown", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nDown" rows={ddResults} />} /></th>
-                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="perYear" label={msHeader("perYear", msCtx)} hint={msHelp("perYear", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="perYear" rows={ddResults} />} /></th>
-                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="side" label={msHeader("side", msCtx)} hint={msHelp("side", msCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="side" rows={ddResults} />} /></th>
-                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="edge" label={msHeader("edge", msCtx)} hint={msHelp("edge", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="edge" rows={ddResults} />} /></th>
-                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="t" label={msHeader("t", msCtx)} hint={msHelp("t", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="t" rows={ddResults} />} /></th>
-                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="score" label={msHeader("score", msCtx)} hint={msHelp("score", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="score" rows={ddResults} />} /></th>
+                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="config" label={msHeader("config", ddCtx)} hint={msHelp("config", ddCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="nUp" label={msHeader("nUp", ddCtx)} hint={msHelp("nUp", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nUp" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="nDown" label={msHeader("nDown", ddCtx)} hint={msHelp("nDown", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nDown" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="perYear" label={msHeader("perYear", ddCtx)} hint={msHelp("perYear", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="perYear" rows={ddResults} />} /></th>
+                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="side" label={msHeader("side", ddCtx)} hint={msHelp("side", ddCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="side" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="edge" label={msHeader("edge", ddCtx)} hint={msHelp("edge", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="edge" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="t" label={msHeader("t", ddCtx)} hint={msHelp("t", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="t" rows={ddResults} />} /></th>
+                        <th className="text-right py-1 px-2 align-bottom"><ColHead col="score" label={msHeader("score", ddCtx)} hint={msHelp("score", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="score" rows={ddResults} />} /></th>
                         {settings.holdoutPct > 0 && (
-                          <th className="text-right py-1 px-2 align-bottom"><ColHead col="oos" label={msHeader("oos", msCtx)} hint={msHelp("oos", msCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="oos" rows={ddResults} />} /></th>
+                          <th className="text-right py-1 px-2 align-bottom"><ColHead col="oos" label={msHeader("oos", ddCtx)} hint={msHelp("oos", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="oos" rows={ddResults} />} /></th>
                         )}
-                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="last" label={msHeader("last", msCtx)} hint={msHelp("last", msCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="last" rows={ddResults} />} /></th>
+                        <th className="text-left py-1 px-2 align-bottom"><ColHead col="last" label={msHeader("last", ddCtx)} hint={msHelp("last", ddCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="last" rows={ddResults} />} /></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1598,8 +1689,8 @@ export default function MaSlope() {
                         <LineChartIcon className="w-3.5 h-3.5" /> Send to Charts
                       </button>
                       <button type="button" className={miniBtnCls} data-testid="plot-on-charts-eval"
-                        disabled={ddTicker.includes("/") || evalPlotStale}
-                        title={ddTicker.includes("/") ? PAIR_PLOT_TITLE : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
+                        disabled={ddTicker.includes("/") || evalPlotStale || !!deepSelected.metric}
+                        title={deepSelected.metric ? metricPlotTitle(deepSelected.metric) : ddTicker.includes("/") ? PAIR_PLOT_TITLE : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                         onClick={() => !evalPlotStale && plotOnCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
                         <LineChartIcon className="w-3 h-3" /> Plot
                       </button>
@@ -1612,7 +1703,7 @@ export default function MaSlope() {
                       <button type="button" className={miniBtnCls} data-testid="dd-send-macross"
                         disabled={!crossFreqOf(freq) || evalPlotStale}
                         title={!crossFreqOf(freq) ? "MA Cross has no hourly frequency" : evalPlotStale ? EVAL_STALE_TITLE
-                          : `Open MA Cross Evaluate with ${configLabel(deepSelected.params)}, slope lookback ${deepSelected.params.slopeLookback} (${ddSide === "down" || ddSide === "curvDown" ? "short" : "long"}): a plain slope flip, without this page's hysteresis gate`}
+                          : `Open MA Cross Evaluate with ${configLabel(deepSelected.params)}, slope lookback ${deepSelected.params.slopeLookback} (${ddSide === "down" || ddSide === "curvDown" ? "short" : "long"}): a plain slope flip, without this page's hysteresis gate${deepSelected.metric ? `. MA Cross evaluates the slope of the PRICE MA; it can't take ${deepSelected.metric} yet` : ""}`}
                         onClick={() => sendToMaCross(deepSelected, ddSide)}>
                         <ArrowRightLeft className="w-3 h-3" /> Evaluate in MA Cross
                       </button>
@@ -1687,7 +1778,7 @@ export default function MaSlope() {
                             <tr className="text-muted-foreground border-b border-border">
                               {(["cond", "with", "without", "upliftMean", "upliftHit", "oos", "holds"] as const).map((k) => (
                                 <th key={k} className={`${k === "cond" ? "text-left" : k === "holds" ? "text-center" : "text-right"} py-1 px-3 align-bottom font-normal`}>
-                                  <ColHead col={`cd-${k}`} label={msHeader(`cd.${k}`, msCtx)} hint={msHelp(`cd.${k}`, msCtx)} align={k === "cond" ? "left" : k === "holds" ? "center" : "right"} />
+                                  <ColHead col={`cd-${k}`} label={msHeader(`cd.${k}`, ddCtx)} hint={msHelp(`cd.${k}`, ddCtx)} align={k === "cond" ? "left" : k === "holds" ? "center" : "right"} />
                                 </th>
                               ))}
                             </tr>

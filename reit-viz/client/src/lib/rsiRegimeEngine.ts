@@ -12,6 +12,7 @@ import { getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
+import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { RSI_CATEGORIES, computeRSI, classifyRSIZone, type RsiSweepPayload, type RsiSweepResult } from "@/lib/rsiRegimeSweep";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
@@ -101,6 +102,8 @@ export async function runRsiRegimeItem(
   try {
         let globalIndices: number[], prices: number[];
         let ownDates: string[] | null = null;
+        /** Metric runs: the traded price aligned to `prices` (the metric). Null = price run. */
+        let priceCloses: number[] | null = null;
 
         if (runMode === "pair" || runMode === "pairCombo") {
           const legA = runMode === "pairCombo" ? ticker.pairA : pairTickerA;
@@ -142,7 +145,24 @@ export async function runRsiRegimeItem(
           // A price-only name keeps every bar on its own dates; the bar's position stands in for the axis index.
           const priceOnly = await isPriceOnlyName(ticker.ticker);
 
-          if (inputSelection.kind === "workbook") {
+          if (isMetricInput(inputSelection)) {
+            // Signal on the metric (carried onto price dates, no lookahead), outcomes on PRICE
+            // (docs/metric-expansion-plan.md §1.7). The old path fed the metric in as the traded price.
+            const ss = await loadSignalSeries(ticker.ticker, inputSelection, { dateRange, minBars: 252 });
+            if (!ss) return null;
+            priceCloses = [];
+            const kept: string[] = [];
+            for (let x = 0; x < ss.dates.length; x++) {
+              const idx = priceOnly ? x : dateMap.get(ss.dates[x]);
+              if (idx != null && idx >= 0) {
+                globalIndices.push(idx);
+                prices.push(ss.signal[x]);
+                priceCloses.push(ss.price[x]);
+                kept.push(ss.dates[x]);
+              }
+            }
+            if (priceOnly) ownDates = kept;
+          } else if (inputSelection.kind === "workbook") {
             const series = await fetchWorkbookSeriesForTicker(ticker.ticker, inputSelection, {
               dateRange,
             });
@@ -204,6 +224,7 @@ export async function runRsiRegimeItem(
           prices, computePrices, weeklyExpanded, weekly,
           freqForCalc, freqForResample: freqForResample as string,
           signalMode: runSignalMode, returnMode, bandMin, bandMax, targetReturn,
+          ...(priceCloses ? { priceCloses } : {}),
         };
         const sweep = ctx.sweep ? await ctx.sweep(payload) : null;
         if (ctx.sweep && !sweep) return null;
@@ -229,10 +250,12 @@ export async function runRsiRegimeItem(
 
         if (!sweep) return { slot: null, firing };
         const { configs, bestConfig, currentSignal } = sweep;
+        // Hit conditions read PRICE features: on a metric run that is the traded price.
+        const ctxPrices = priceCloses ?? rawPrices;
         const priceContext = {
-          prices: rawPrices,
-          highs: rawPrices.slice(),
-          lows: rawPrices.slice(),
+          prices: ctxPrices,
+          highs: ctxPrices.slice(),
+          lows: ctxPrices.slice(),
           volumes: null,
           dates: tickerDates,
           globalIndices: globalIndices.slice(),

@@ -110,6 +110,7 @@ const maSlope: Adapter = async (spec) => {
     primaryHorizonBars: spec.primaryHorizonBars,
     minEvents: spec.minEvents,
     holdoutFrac: spec.holdoutFrac,
+    ...(typeof spec.metric === "string" && spec.metric && spec.metric !== "close" ? { metric: spec.metric } : {}),
   }), { concurrency: SWEEP_LANES })).flat();
   const hits: AlertHit[] = [];
   for (const r of rows) {
@@ -118,12 +119,12 @@ const maSlope: Adapter = async (spec) => {
     const ev = b.lastEvent;
     if (!(await isRecent(ev.dailyDate, spec.freq, spec.freshBars))) continue;
     hits.push({
-      key: `${r.ticker}|${ev.kind}|${ev.direction}|${ev.dailyDate}`,
+      key: `${b.metric ? `${b.metric}|` : ""}${r.ticker}|${ev.kind}|${ev.direction}|${ev.dailyDate}`,
       subject: r.ticker,
-      label: `${arrow(ev.direction)} ${ev.kind === "slope" ? "slope flip" : "curvature flip"} · ${b.maType.toUpperCase()} ${b.period}`,
+      label: `${arrow(ev.direction)} ${ev.kind === "slope" ? "slope flip" : "curvature flip"}${b.metric ? ` on ${b.metric}` : ""} · ${b.maType.toUpperCase()} ${b.period}`,
       direction: ev.direction === "up" ? 1 : -1,
       date: ev.dailyDate,
-      detail: `${b.side} edge ${fmt(b.edge)}pp · t ${fmt(b.tStat, 1)} · ${b.rankN ?? (b.side === "up" ? b.nUp : b.nDown)} events${b.rankWindow === "train" ? " (train window)" : ""}`,
+      detail: `${b.side} edge ${fmt(b.edge)}pp · t ${fmt(b.tStat, 1)} · ${b.rankN ?? (b.side === "up" ? b.nUp : b.nDown)} events${b.rankWindow === "train" ? " (train window)" : ""}${b.metric ? ` · slope turns on ${b.metric}, returns on price` : ""}`,
     });
   }
   return hits;
@@ -405,6 +406,16 @@ export async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ i
   return whole(tickers.map((t) => ({ ticker: t, name: nameOf.get(t) ?? t })));
 }
 
+// Optional signal metric on an optimizer alert spec (docs/metric-expansion-plan.md M5):
+// absent / price = price. A spec metric overrides the saved Input Series selection.
+function metricOfSpec(spec: any): string | null {
+  const m = typeof spec?.metric === "string" ? spec.metric.trim() : "";
+  return m && m.toLowerCase() !== "close" && m.toLowerCase() !== "price" ? m : null;
+}
+function withSpecMetric(sel: any, metric: string): any {
+  return sel && sel.kind === "workbook" && sel.metric === metric ? sel : { kind: "workbook", metric };
+}
+
 // ── MA Crossover optimizer "Screen this config" (/ma-crossover) —
 // lib/maCrossEngine runMaCrossItem (the page's own per-name run) + runMaSweep,
 // then the pinned config's current signal, read exactly as the screen panel
@@ -416,6 +427,10 @@ const maCrossSignal: Adapter = async (spec) => {
   ]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  // Optional `metric` (docs/metric-expansion-plan.md M5): the signal on the metric, outcomes on
+  // price. Absent = price (every alert saved before M5); price keys / details are unchanged.
+  const metric = metricOfSpec(spec);
+  if (metric) settings.inputSelection = withSpecMetric(settings.inputSelection, metric);
   const { label, side, signalType } = spec.screen;
   const wantDir = side === "long" ? "buy" : "short";
   const freshKnown = eng.hasFreshInfo(signalType);
@@ -429,11 +444,11 @@ const maCrossSignal: Adapter = async (spec) => {
     if (firing !== "all" && !(dir === wantDir && (firing === "state" || fresh))) return undefined;
     if (firing === "all" && dir === "neutral") return undefined;
     return {
-      key: `${meta.ticker}|${label}|${dir}`,
+      key: `${metric ? `${metric}|` : ""}${meta.ticker}|${label}|${dir}`,
       subject: meta.pairA && meta.pairB ? `${meta.pairA}/${meta.pairB}` : meta.ticker,
       label: `${dir === "buy" ? "▲" : "▼"} ${sig}`,
       direction: dir === "buy" ? 1 : -1,
-      detail: `${label}${slot?.currentDetailByConfig?.[label] ? ` · ${slot.currentDetailByConfig[label]}` : ""}`,
+      detail: `${label}${metric ? ` on ${metric}` : ""}${slot?.currentDetailByConfig?.[label] ? ` · ${slot.currentDetailByConfig[label]}` : ""}`,
     } as AlertHit;
   }, { concurrency: SWEEP_LANES });
 };
@@ -445,19 +460,22 @@ const maCrossSignal: Adapter = async (spec) => {
 const rsiRegimeSignal: Adapter = async (spec) => {
   const [eng, ds, fr] = await Promise.all([import("@/lib/rsiRegimeEngine"), import("@/lib/dataService"), import("@/lib/forwardReturns")]);
   const dates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  // Optional `metric` (docs/metric-expansion-plan.md M5): the RSI runs on the metric, outcomes on
+  // price. Absent = price (every alert saved before M5), byte-identical keys and text.
+  const metric = metricOfSpec(spec);
+  const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset), ...(metric ? { inputSelection: withSpecMetric(spec.settings.inputSelection, metric) } : {}) };
   return boundedMap(spec.tickers as any[], async (t) => {
     const r = await eng.runRsiRegimeItem(t, settings, spec.screen, { dates, combinedBasket: spec.combinedBasket ?? null });
     const info = r?.firing ?? undefined;
     if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) return undefined;
     const last = info.signals[info.signals.length - 1];
     return {
-      key: `${t.ticker}|${spec.screen.label}|${info.lastDate}`,
+      key: `${metric ? `${metric}|` : ""}${t.ticker}|${spec.screen.label}|${info.lastDate}`,
       subject: t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker,
-      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}${metric ? ` on ${metric}` : ""}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
-      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}${metric ? ` · signal on ${metric}, returns on price` : ""}`,
     } as AlertHit;
   }, { concurrency: SWEEP_LANES });
 };
@@ -592,6 +610,8 @@ const rocSignal: Adapter = async (spec) => {
   ]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  const metric = metricOfSpec(spec); // optional (M5); absent = price
+  if (metric) settings.inputSelection = withSpecMetric(settings.inputSelection, metric);
   return boundedMap(spec.tickersToRun as any[], async (t) => {
     const w = await eng.loadRocWork(t, settings, { dates, combinedBasket: spec.combinedBasket ?? null });
     if (!w) return undefined;
@@ -603,12 +623,12 @@ const rocSignal: Adapter = async (spec) => {
     const subject = t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
     const last = info.signals[info.signals.length - 1];
     return {
-      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      key: `${metric ? `${metric}|` : ""}${subject}|${spec.screen.label}|${info.lastDate}`,
       subject,
       label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
       direction: last?.direction === "down" ? -1 : 1,
       date: info.lastDate ?? undefined,
-      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+      detail: `${metric ? `on ${metric} · ` : ""}fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
     } as AlertHit;
   }, { concurrency: SWEEP_LANES });
 };
@@ -622,10 +642,15 @@ type EvalScreenEngine = {
   firingPass: (barsSince: number | null, mode: any, n: number) => boolean;
   rangeFor: (preset: string) => any;
 };
-const evalScreenAdapter = (load: () => Promise<EvalScreenEngine>): Adapter => async (spec) => {
+// `metricInput` (Momentum, docs/metric-expansion-plan.md M5): an optional spec.metric runs the
+// signal on that metric (outcomes on price); absent = price, keys / details unchanged.
+const evalScreenAdapter = (load: () => Promise<EvalScreenEngine>, opts?: { metricInput?: boolean }): Adapter => async (spec) => {
   const [eng, ds] = await Promise.all([load(), import("@/lib/dataService")]);
   const globalDates = await ds.getDates();
-  const st = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, eng.rangeFor) };
+  const esMetric: string | null = opts?.metricInput && typeof spec.metric === "string" && spec.metric && spec.metric !== "close" ? spec.metric : null;
+  const esSettings = esMetric && !(spec.settings?.inputSelection?.kind === "workbook" && spec.settings.inputSelection.metric === esMetric)
+    ? { ...spec.settings, inputSelection: { kind: "workbook", metric: esMetric } } : spec.settings;
+  const st = { ...esSettings, dateRange: rangeOf(spec, spec.settings.dateRange, eng.rangeFor) };
   const side: string = spec.cfg.side ?? spec.cfg.direction;
   const dir = side === "short" ? -1 : 1;
   return boundedMap(spec.tickers as string[], async (t) => {
@@ -637,19 +662,19 @@ const evalScreenAdapter = (load: () => Promise<EvalScreenEngine>): Adapter => as
     if (!eng.firingPass(barsSince, spec.firingMode, spec.firingN)) return undefined;
     const date = r.dates[lastIdx] ?? "";
     return {
-      key: `${t}|${spec.label}|${date}`,
+      key: `${esMetric ? `${esMetric}|` : ""}${t}|${spec.label}|${date}`,
       subject: t,
       label: `${arrow(dir > 0 ? "up" : "down")} ${spec.label}`,
       direction: dir,
       date: date || undefined,
-      detail: `fired ${barsSince === 0 ? "on the latest bar" : `${barsSince} bar${barsSince === 1 ? "" : "s"} ago`}`,
+      detail: `${esMetric ? `on ${esMetric} · ` : ""}fired ${barsSince === 0 ? "on the latest bar" : `${barsSince} bar${barsSince === 1 ? "" : "s"} ago`}`,
     } as AlertHit;
   });
 };
 const momentumSignal = evalScreenAdapter(async () => {
   const [e, fr] = await Promise.all([import("@/lib/momentumEngine"), import("@/lib/forwardReturns")]);
   return { evalTicker: e.evalMomScreenTicker, firingPass: e.firingPass, rangeFor: (p) => fr.createDateRangeFromPreset(p as any) };
-});
+}, { metricInput: true });
 const comboSignal = evalScreenAdapter(async () => {
   const [e, fr] = await Promise.all([import("@/lib/comboEngine"), import("@/lib/forwardReturns")]);
   return { evalTicker: e.evalComboScreenTicker, firingPass: e.firingPass, rangeFor: (p) => fr.createDateRangeFromPreset(p as any) };
@@ -665,7 +690,12 @@ const zscoreSignal = evalScreenAdapter(async () => {
 // default (createDateRange), recomputed here per run.
 const dualMaSignal: Adapter = async (spec) => {
   const [eng, sw, ois] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries")]);
-  const st = { ...spec.settings, dateRange: (ois as any).createDateRange() };
+  // Optional signal metric (docs/metric-expansion-plan.md M5): signal on the metric, trades on
+  // price. Absent = price (every alert saved before M5), keys and details unchanged.
+  const dmMetric: string | null = typeof spec.metric === "string" && spec.metric && spec.metric !== "close" ? spec.metric : null;
+  const dmSettings = dmMetric && !(spec.settings?.inputSelection?.kind === "workbook" && spec.settings.inputSelection.metric === dmMetric)
+    ? { ...spec.settings, inputSelection: { kind: "workbook", metric: dmMetric } } : spec.settings;
+  const st = { ...dmSettings, dateRange: (ois as any).createDateRange() };
   const bpy = sw.barsPerYearFor(st.frequency);
   return boundedMap(spec.list as { ticker: string; name: string }[], async (item) => {
     let row = null;
@@ -677,12 +707,12 @@ const dualMaSignal: Adapter = async (spec) => {
     if (!e) return undefined;
     if (spec.firingFilter === "today" ? e.barsAgo !== 0 : e.barsAgo > spec.firingBars) return undefined;
     return {
-      key: `${item.ticker}|${spec.label}|${e.date}`,
+      key: `${dmMetric ? `${dmMetric}|` : ""}${item.ticker}|${spec.label}|${e.date}`,
       subject: item.ticker,
       label: `${arrow(e.side === "short" ? "down" : "up")} ${e.side} entry · ${spec.label}`,
       direction: e.side === "short" ? -1 : 1,
       date: e.date || undefined,
-      detail: `${e.barsAgo === 0 ? "on the latest bar" : `${e.barsAgo} bar${e.barsAgo === 1 ? "" : "s"} ago`}${row!.inPosition ? ` · in ${row!.inPosition}` : " · already exited"}`,
+      detail: `${dmMetric ? `on ${dmMetric} · ` : ""}${e.barsAgo === 0 ? "on the latest bar" : `${e.barsAgo} bar${e.barsAgo === 1 ? "" : "s"} ago`}${row!.inPosition ? ` · in ${row!.inPosition}` : " · already exited"}`,
     } as AlertHit;
   });
 };
@@ -1025,12 +1055,14 @@ const earningsReaction: Adapter = async (spec) => {
 // ── Signal Scanner (/scanner) — lib/scannerEngine: the page's price load and
 // per-name / per-pair best-signal row. A row fires when its current best
 // bucket is directional with n ≥ minN (the table's "hide small" view); key =
-// subject + signal + bucket + direction.
+// subject + signal + bucket + direction. `spec.metric` (optional, singles only; absent =
+// price): the signals read that metric, forward stats stay on price (§3.11).
 const signalScanner: Adapter = async (spec) => {
   const eng = await import("@/lib/scannerEngine");
   const names = await resolveTargets(spec.tickers, spec.universe);
   const inBook = new Set((await (await import("@/lib/dataService")).getTickers()).map((m: any) => String(m.ticker).toUpperCase()));
   const pairRule = { ...eng.SCANNER_PAIR_ALERT, ...(spec.pairRule ?? {}) };
+  const mopts = spec.mode === "pairs" ? null : eng.scannerMetricOpts(spec.metric);
   const scores = new Map<string, number>();
   const hit = (subject: string, r: any): AlertHit | undefined => {
     // Single rows say long / short; pair rows say long_ratio / short_ratio (A over B).
@@ -1044,11 +1076,13 @@ const signalScanner: Adapter = async (spec) => {
     }
     const side = String(r.direction).endsWith("_ratio") ? (long ? "LONG A / SHORT B" : "SHORT A / LONG B") : long ? "LONG" : "SHORT";
     return {
-      key: `${subject}|${r.bestSignal}|${r.bestBucketLabel}|${r.direction}`,
+      key: `${mopts ? `${mopts.metric}|` : ""}${subject}|${r.bestSignal}|${r.bestBucketLabel}|${r.direction}`,
       subject,
-      label: `${arrow(long ? "up" : "down")} ${side} · ${r.bestSignal} in ${r.bestBucketLabel}`,
+      label: mopts
+        ? `${arrow(long ? "up" : "down")} ${side} · ${eng.signalLabelOn(r.bestSignal, mopts.metric)} in ${r.bestBucketLabel}${(() => { const w = eng.signalSideWord(mopts, r.bestSignal, r.bestSignalValue); return w ? ` (${w})` : ""; })()}`
+        : `${arrow(long ? "up" : "down")} ${side} · ${r.bestSignal} in ${r.bestBucketLabel}`,
       direction: long ? 1 : -1,
-      detail: `exp 20d ${fmt(r.expectedMove20dPct)}% · worked ${fmt(r.tradeHit20d ?? r.hit20d, 0)}% of the time · n ${r.n} · quality ${fmt(r.quality)}`,
+      detail: `exp 20d ${fmt(r.expectedMove20dPct)}% · worked ${fmt(r.tradeHit20d ?? r.hit20d, 0)}% of the time · n ${r.n} · quality ${fmt(r.quality)}${mopts ? ` · signal on ${mopts.metric}, returns on price` : ""}`,
     };
   };
   type Points = Array<{ time: string; value: number }>;
@@ -1089,6 +1123,24 @@ const signalScanner: Adapter = async (spec) => {
     const found = await boundedMap(allPairs(legs), async ([a, b]) => hit(`${a}/${b}`, eng.scannerPairRow(a, b, "—", "—", prices.get(a)!, prices.get(b)!)), { concurrency: 1, total: pairTotal(legs.length), unit: "pairs" });
     // The strongest that clear the bar, so a broad group stays a short list.
     return found.sort((x, y) => (scores.get(y.subject) ?? 0) - (scores.get(x.subject) ?? 0)).slice(0, pairRule.top);
+  }
+  if (mopts) {
+    // Signal on a metric: workbook names only (names outside it have no metric), same
+    // loader + gates as the page (lib/scannerEngine loadScannerSignal).
+    const perChunk = await boundedMap(chunks, async (c) => {
+      const out: AlertHit[] = [];
+      await pool(c, 6, async (t) => {
+        if (!inBook.has(t.toUpperCase())) { noteSkipped(t); return; }
+        try {
+          const s = await eng.loadScannerSignal(t, mopts.metric);
+          if (!s.ok) { noteSkipped(t); return; }
+          const h = hit(t, eng.scannerSingleRow(t, "—", s.prices, { signal: s.signal, metric: mopts.metric, highMeansCheap: mopts.highMeansCheap }));
+          if (h) out.push(h);
+        } catch { noteSkipped(t); }
+      });
+      return out;
+    }, { concurrency: 2, size, units: names.length });
+    return perChunk.flat();
   }
   const perChunk = await boundedMap(chunks, async (c) => {
     const got = await loadChunk(c);
@@ -1379,9 +1431,14 @@ const fundamentalsPrint: Adapter = async (spec) => {
 // top `topBands` long / short bands; key = name + side + band.
 const rangeBands: Adapter = async (spec) => {
   const [eng, ks] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch")]);
+  // Optional `metric` (M5): features on the metric, forward returns on price. Absent = price.
+  const metric = metricOfSpec(spec);
+  // A spec saved before M5 with a workbook selection ran on price (rangePoolItem ignored it): keep that.
+  const inputSelection = metric ? withSpecMetric(spec.inputSelection, metric)
+    : spec.inputSelection?.kind === "workbook" ? { kind: "close", series: "close" } : spec.inputSelection;
   // The search reads the whole pool at once, so a cut load searches what arrived.
   const items: any[] = await boundedMap(spec.tickers as string[], async (t) => {
-    try { return (await eng.rangePoolItem(t, { inputSelection: spec.inputSelection, freqMode: spec.freqMode, activeIndicators: spec.activeIndicators })) ?? undefined; } catch { return undefined; /* skip, as the page */ }
+    try { return (await eng.rangePoolItem(t, { inputSelection, freqMode: spec.freqMode, activeIndicators: spec.activeIndicators })) ?? undefined; } catch { return undefined; /* skip, as the page */ }
   }, { resumable: false });
   if (items.length === 0) throw new Error("No tickers had sufficient history.");
   const res = ks.runRangeSearch({ mode: "pool", ...spec.payload, warmupBars: eng.rangeWarmup(spec.freqMode), pool: items });
@@ -1392,9 +1449,9 @@ const rangeBands: Adapter = async (spec) => {
       const desc = b.parts.map((p: any) => p.display).join(" ∧ ");
       for (const t of now.get(i) ?? []) {
         hits.push({
-          key: `${t}|${long ? "long" : "short"}|${desc}`,
+          key: `${metric ? `${metric}|` : ""}${t}|${long ? "long" : "short"}|${desc}`,
           subject: t,
-          label: `${arrow(long ? "up" : "down")} in ${long ? "long" : "short"} band #${i + 1}: ${desc}`,
+          label: `${arrow(long ? "up" : "down")} in ${long ? "long" : "short"} band #${i + 1}: ${desc}${metric ? ` on ${metric}` : ""}`,
           direction: long ? 1 : -1,
           detail: `${spec.payload.horizonDays}d mean ${fmt(b.meanReturn * 100)}% (lift ${fmt(b.lift * 100)}pp) · win ${fmt(b.winRate * 100, 0)}% · ${b.hits} hits · t ${fmt(b.tStat, 1)}`,
         });
@@ -1453,8 +1510,11 @@ const autoTrendline: Adapter = async (spec) => {
   const [eng, gd, cfm] = await Promise.all([import("@/lib/autoTrendlineEngine"), import("@/lib/fetchGlobalDates"), import("@/lib/columnFilters")]);
   const items = spec.tickers as any[];
   const globalDates: string[] = items.some((t) => t.pairA && t.pairB) ? await gd.fetchGlobalDates().catch(() => []) : [];
+  // Optional `metric` (M5): trendlines on the metric, forward returns on price. Absent = price.
+  const metric = metricOfSpec(spec);
+  const settings = metric ? { ...spec.settings, inputSelection: withSpecMetric(spec.settings?.inputSelection, metric) } : spec.settings;
   let rows: any[] = (await boundedMap(items, async (t) => {
-    const r = await eng.atlScanItem(t, spec.settings, { globalDates, baskets: spec.baskets ?? [] }).catch(() => null);
+    const r = await eng.atlScanItem(t, settings, { globalDates, baskets: spec.baskets ?? [] }).catch(() => null);
     return r && "rows" in r ? (r.rows as any[]) : undefined;
   })).flat();
   if (spec.colFilters) rows = cfm.applyColumnFilterState(rows, eng.atlColumns(spec.primaryHorizon), spec.colFilters);
@@ -1462,9 +1522,9 @@ const autoTrendline: Adapter = async (spec) => {
   return rows.filter((r) => r.barsSinceLast <= spec.firingBars).map((r) => {
     const subject = r.pairA && r.pairB ? `${r.pairA}/${r.pairB}` : r.ticker;
     return {
-      key: `${subject}|${r.n}|${r.kind}|${r.lastSignalDate}`,
+      key: `${metric ? `${metric}|` : ""}${subject}|${r.n}|${r.kind}|${r.lastSignalDate}`,
       subject,
-      label: `${arrow(r.direction === "short" ? "down" : "up")} ${String(r.kind).replace(/_/g, " ")} (n=${r.n})`,
+      label: `${arrow(r.direction === "short" ? "down" : "up")} ${String(r.kind).replace(/_/g, " ")} (n=${r.n})${metric ? ` on ${metric}` : ""}`,
       direction: r.direction === "short" ? -1 : 1,
       date: r.lastSignalDate || undefined,
       detail: `${r.barsSinceLast === 0 ? "on the latest bar" : `${r.barsSinceLast} bars ago`} · ${h} hit ${fmt(r.hitRate[h] * 100, 0)}% · avg ${fmt(r.avgReturn[h] * 100)}% · ${r.count} crosses`,

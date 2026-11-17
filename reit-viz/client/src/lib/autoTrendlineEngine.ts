@@ -4,6 +4,7 @@
 // pages/AutoTrendlineBacktest.tsx (handleRunScan) so the page and its nightly
 // alert (server/alerts/adapters.ts) run the same code.
 import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";
+import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -181,6 +182,8 @@ export async function atlScanItem(
   let closes: number[];
   let highs: number[];
   let lows: number[];
+  /** Metric runs (M5): the traded price aligned to `closes` (the metric). Null = price run. */
+  let priceCloses: number[] | null = null;
 
   if (isBasketTicker(row.ticker)) {
     // Basket composite leg: weighted aggregate series. Aggregate
@@ -207,6 +210,18 @@ export async function atlScanItem(
     closes = pairData.prices.slice();
     highs = closes.slice();
     lows = closes.slice();
+  } else if (scopeMode === "single" && isMetricInput(inputSelection)) {
+    // Trendlines on the metric (carried onto price dates, no lookahead), forward returns on
+    // PRICE (docs/metric-expansion-plan.md §1.7). The old path read the metric as the traded price.
+    const ss = await loadSignalSeries(row.ticker, inputSelection, { minBars: 1 });
+    if (!ss || ss.dates.length < minBars) {
+      return { skip: ss ? `only ${ss.dates.length} bars (need ${minBars}) for ${inputSelection.metric}` : `no workbook data for ${inputSelection.metric}` };
+    }
+    dates = ss.dates;
+    closes = ss.signal;
+    highs = ss.signal.slice();
+    lows = ss.signal.slice();
+    priceCloses = ss.price;
   } else if (scopeMode === "single" && inputSelection.kind === "workbook") {
     const wbData = await fetchWorkbookSeriesForTicker(row.ticker, inputSelection);
     if (!wbData || wbData.closes.length < minBars) {
@@ -227,20 +242,23 @@ export async function atlScanItem(
     lows = ohlcv.lows;
   }
 
-  return atlRowsFromBars(row, { dates, closes, highs, lows }, st, isCancelled);
+  return atlRowsFromBars(row, { dates, closes, highs, lows, ...(priceCloses ? { priceCloses } : {}) }, st, isCancelled);
 }
 
 /** The pure half of atlScanItem: daily bars → downsample → crosses → rows.
  *  Forward returns are always read on the DAILY closes (see horizonDays). */
 export function atlRowsFromBars(
   row: TickerMeta,
-  bars: { dates: string[]; closes: number[]; highs: number[]; lows: number[] },
+  /** `priceCloses` (metric runs, M5): the traded price on the bars' dates — forward returns
+   *  read it; absent = the closes themselves (price runs, unchanged). */
+  bars: { dates: string[]; closes: number[]; highs: number[]; lows: number[]; priceCloses?: number[] },
   st: AtlScanSettings,
   isCancelled: () => boolean = () => false,
 ): { rows: BacktestRow[] } | { skip: string } {
   const { minBars, nValues, minSignals, timeframe } = st;
   const enabledKinds = st.enabledKinds instanceof Set ? st.enabledKinds : new Set(st.enabledKinds);
   const { dates, closes, highs, lows } = bars;
+  const outcome = bars.priceCloses ?? closes;
   const out: BacktestRow[] = [];
 
   const downsampled = weeklyDownsample(
@@ -293,10 +311,10 @@ export function atlRowsFromBars(
           const dailyIdx = dailyIndexMap[cross.barIdx];
           if (dailyIdx == null || dailyIdx < 0) continue;
           const futureIdx = dailyIdx + horizon.days;
-          if (futureIdx >= closes.length) continue;
-          const entryPrice = closes[dailyIdx];
+          if (futureIdx >= outcome.length) continue;
+          const entryPrice = outcome[dailyIdx];
           if (!Number.isFinite(entryPrice) || entryPrice <= 0) continue;
-          const exitPrice = closes[futureIdx];
+          const exitPrice = outcome[futureIdx];
           if (!Number.isFinite(exitPrice)) continue;
           const ret = (exitPrice - entryPrice) / entryPrice;
           returns.push(ret);

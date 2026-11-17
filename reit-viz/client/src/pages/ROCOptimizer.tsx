@@ -71,6 +71,7 @@ import { isBasketTicker } from "@/lib/basketUtils";
 import { refreshTickerData } from "@/lib/dataService";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
+import { inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { useUniverse } from "@/lib/universeContext";
 import { CLASSIFICATION_DIMENSION_KEYS } from "@/lib/dataService";
 import { Button } from "@/components/ui/button";
@@ -524,6 +525,9 @@ export default function ROCOptimizer() {
   const [gridSize, setGridSize] = useState("standard");
   const cancelRef = useRef(false);
   const gridRunRef = useRef(false);
+  // Bumped when the Input Series metric changes (M5): runs tagged with an older token drop
+  // their results, so a price run never lands under a metric caption or vice versa.
+  const inputRunRef = useRef(0);
   const tickerSetRef = useRef(false);
   const [expandedSignalsSet, setExpandedSignalsSet] = useState<Set<string>>(() => new Set());
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
@@ -605,6 +609,7 @@ export default function ROCOptimizer() {
 
   const runOptimize = useCallback(async () => {
     gridRunRef.current = false;
+    const runToken = inputRunRef.current;
     setRunning(true);
     setResults([]);
     rank.clear();
@@ -673,7 +678,8 @@ export default function ROCOptimizer() {
       new Worker(new URL("../workers/rocSweep.worker.ts", import.meta.url), { type: "module" }));
     const slots: (TickerResult | null)[] = new Array(tickersToRun.length).fill(null);
     let completed = 0;
-    const flush = () => setResults(slots.filter((r): r is TickerResult => r != null));
+    // A metric switch mid-run bumps inputRunRef (M5): this run's rows are then stale.
+    const flush = () => { if (runToken === inputRunRef.current) setResults(slots.filter((r): r is TickerResult => r != null)); };
 
     const runItem = async (i: number) => {
       const ticker = tickersToRun[i];
@@ -685,6 +691,7 @@ export default function ROCOptimizer() {
         let volumes: number[] | null = null;
         let priceDates: string[];
         let globalIndexMap: number[];
+        let px: number[] | null = null; // metric input (M5): daily traded price aligned with closes
 
         if (mode === "pair" || mode === "pairCombo") {
           const ratio = await getYahooPairsRatio(legA, legB, dates);
@@ -710,6 +717,7 @@ export default function ROCOptimizer() {
             priceData.highs.length === closes.length ? priceData.highs : closes.slice();
           lows = priceData.lows.length === closes.length ? priceData.lows : closes.slice();
           volumes = priceData.volumes ?? null;
+          px = !combinedBasket ? ((priceData as any).priceCloses ?? null) : null;
           const dateIdxMap = new Map<string, number>();
           for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
           globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
@@ -803,6 +811,7 @@ export default function ROCOptimizer() {
           workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries,
           effectiveFreq, frequency: frequency as string, barMultiplier, signalType,
           returnMode, bandMin, bandMax, targetReturn, minHold,
+          ...(px ? { priceCloses: px } : {}), // outcomes on price (M5), rawCloses' daily axis
         };
         const sweep = await sweepPool.run<RocSweepResult>(
           { type: "run", payload },
@@ -812,8 +821,10 @@ export default function ROCOptimizer() {
         const { configs: allConfigs, bestCategoryKey, bestScore: sweepBestScore,
           currentSignal, currentROCByPeriod, currentSlowROCByPeriod } = sweep;
 
+        const pxWork = px && (effectiveFreq === "weekly" || effectiveFreq === "monthly")
+          ? (downsampled.dailyIndexMap as number[]).map((j) => (px as number[])[j]) : px;
         const priceContext = {
-          prices: workingCloses,
+          prices: pxWork ?? workingCloses,
           highs: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.highs : highs,
           lows: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.lows : lows,
           volumes: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? (downsampled.volumes ?? null) : volumes,
@@ -856,6 +867,7 @@ export default function ROCOptimizer() {
     sweepPool.terminate();
 
     flush();
+    if (runToken !== inputRunRef.current) { setRunning(false); return; }
     persistResults(slots.filter(Boolean) as any);
     rank.finish(slots.filter(Boolean));
     setRunning(false);
@@ -886,12 +898,14 @@ export default function ROCOptimizer() {
     basketTickers,
     basketMode,
     userBaskets,
+    inputSelection, // was missing: a switched input series ran on the stale one
   ]);
   useOptimizerRunAll(runOptimize); // unified /optimizers "Run selected" fan-out
 
   // ── Evaluate function ───────────────────────────────────────────────────────
 
   const runEvaluate = useCallback(async () => {
+    const runToken = inputRunRef.current;
     setEvaluating(true);
     setEvalResult(null);
     setEvalRanKey(null);
@@ -904,6 +918,7 @@ export default function ROCOptimizer() {
       let volumes: number[] | null = null;
       let priceDates: string[];
       let globalIndexMap: number[];
+      let px: number[] | null = null; // metric input (M5): traded price aligned with closes
 
       if (mode === "pair") {
         if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
@@ -952,6 +967,7 @@ export default function ROCOptimizer() {
           lows = data.lows.length === closes.length ? data.lows : closes.slice();
           volumes = data.volumes;
           priceDates = data.priceDates;
+          px = data.priceCloses ?? null;
           const dateIdxMap = new Map<string, number>();
           for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
           globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
@@ -972,6 +988,7 @@ export default function ROCOptimizer() {
         lows = data.lows.length === closes.length ? data.lows : closes.slice();
         volumes = data.volumes;
         priceDates = data.priceDates;
+        px = data.priceCloses ?? null;
         const dateIdxMap = new Map<string, number>();
         for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
         globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
@@ -991,9 +1008,11 @@ export default function ROCOptimizer() {
       );
 
       let workingCloses: number[], workingDates: string[];
+      let workPx: number[] | null = px;
       if (effectiveFreq === "weekly" || effectiveFreq === "monthly") {
         workingCloses = downsampled.closes;
         workingDates = downsampled.dates;
+        if (px) { const p0 = px; workPx = (downsampled.dailyIndexMap as number[]).map((j) => p0[j]); }
         globalIndexMap = downsampled.dailyIndexMap.map((j: number) => globalIndexMap[j] ?? -1);
       } else {
         workingCloses = closes;
@@ -1024,11 +1043,13 @@ export default function ROCOptimizer() {
       }
       signalIndices.sort((a, b) => a - b);
 
-      const evalResultData = buildBacktestResult(workingCloses, workingDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
+      if (runToken !== inputRunRef.current) return; // metric switched mid-evaluate: stale
+      // Signal on the metric, outcomes on price (M5); price runs: workingCloses as before.
+      const evalResultData = buildBacktestResult(workPx ?? workingCloses, workingDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
       setEvalResult(evalResultData);
       setEvalRanKey(startKey);
       setEvalPriceContext({
-        prices: workingCloses,
+        prices: workPx ?? workingCloses,
         highs: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.highs : highs,
         lows: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.lows : lows,
         volumes: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? (downsampled.volumes ?? null) : volumes,
@@ -1063,6 +1084,7 @@ export default function ROCOptimizer() {
     basketTickers,
     basketMode,
     userBaskets,
+    inputSelection, // was missing (stale input series)
   ]);
 
   // ── Grid search ─────────────────────────────────────────────────────────────
@@ -1129,6 +1151,7 @@ export default function ROCOptimizer() {
     }
 
     gridRunRef.current = true;
+    const runToken = inputRunRef.current;
     setRunning(true);
     setGridResults([]);
     cancelRef.current = false;
@@ -1150,7 +1173,7 @@ export default function ROCOptimizer() {
       new Worker(new URL("../workers/rocSweep.worker.ts", import.meta.url), { type: "module" }));
     const slots: (GridTickerResult | null)[] = new Array(tickersToRun.length).fill(null);
     let completed = 0;
-    const flush = () => setGridResults(slots.filter((r): r is GridTickerResult => r != null));
+    const flush = () => { if (runToken === inputRunRef.current) setGridResults(slots.filter((r): r is GridTickerResult => r != null)); };
 
     const runItem = async (i: number) => {
       const ticker = tickersToRun[i];
@@ -1168,6 +1191,7 @@ export default function ROCOptimizer() {
           workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries,
           effectiveFreq, frequency: frequency as string, gridConfigs,
           returnMode, bandMin, bandMax, targetReturn, minHold,
+          ...(w.priceCloses ? { priceCloses: w.priceCloses } : {}), // outcomes on price (M5)
         };
         const top50 = (await sweepPool.run<GridCombo[]>(
           { type: "grid", payload },
@@ -1187,7 +1211,7 @@ export default function ROCOptimizer() {
         completed++;
         setProgress({ current: completed * gridConfigs.length, total: totalWork });
         flush();
-        if (screen) setScreenFiring(new Map(firingMap));
+        if (screen && runToken === inputRunRef.current) setScreenFiring(new Map(firingMap));
       }
     };
 
@@ -1204,6 +1228,7 @@ export default function ROCOptimizer() {
     sweepPool.terminate();
 
     flush();
+    if (runToken !== inputRunRef.current) { setRunning(false); return; } // metric switched: stale
     // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
     if (!screen) persistGridResults(slots.filter(Boolean) as any);
     if (screen) setScreenFiring(new Map(firingMap));
@@ -1229,7 +1254,29 @@ export default function ROCOptimizer() {
     basketMode,
     userBaskets,
     classFilteredTickers,
+    inputSelection, // was missing (stale input series)
   ]);
+
+  // ── Input Series metric (docs/metric-expansion-plan.md M5) ──
+  const onInputSelectionChange = (next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection)) {
+      inputRunRef.current++;
+      setResults([]);
+      setGridResults([]);
+      rank.clear();
+      setScreenFiring(new Map());
+      setEvalResult(null);
+      setEvalPriceContext(null);
+    }
+    setInputSelection(next);
+  };
+  const runOnPriceMode = mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketMode === "combined");
+  const inputMetric = runOnPriceMode ? null : inputMetricOf(inputSelection);
+  const metricNote: string | null = !signalNote(inputSelection) ? null
+    : runOnPriceMode ? `${inputMetricOf(inputSelection)} ignored: pairs/baskets run on price`
+    : signalNote(inputSelection);
+  /** Metric runs plot on the metric (the signal series); price runs unchanged. */
+  const metricSeriesFor = (ticker: string) => (inputMetric && !ticker.includes("/") ? metricHandoffSeries(inputSelection) : undefined);
 
   // ── Research → Charts / Screen hand-offs ──
   const rowFiring = useCallback((tr: TickerResult, cat: CategoryResult | null | undefined): FiringInfo | undefined => {
@@ -1245,12 +1292,13 @@ export default function ROCOptimizer() {
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: tr.ticker,
+      series: metricSeriesFor(tr.ticker),
       label: `${best.cfg.configLabel} · ${best.cat.label}`,
       source: "research:roc",
       indicators: rocConfigIndicators(best.cfg.config, handoffFreq(frequency as string)),
       signals: info?.signals,
     });
-  }, [inputSelection, rowFiring, frequency]);
+  }, [inputSelection, rowFiring, frequency, inputMetric]);
 
   /** Plot a Screen (grid-of-one) row: the screened config + its bull/bear dates. */
   const plotGridRowOnCharts = useCallback((gr: GridTickerResult) => {
@@ -1259,12 +1307,13 @@ export default function ROCOptimizer() {
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: gr.ticker,
+      series: metricSeriesFor(gr.ticker),
       label: combo.configLabel,
       source: "research:roc",
       indicators: rocConfigIndicators(combo.config, handoffFreq(frequency as string)),
       signals: screenFiring.get(gr.ticker)?.signals,
     });
-  }, [inputSelection, frequency, screenFiring]);
+  }, [inputSelection, frequency, screenFiring, inputMetric]);
 
   /** Copy a row's best config into the Evaluate inputs and grid-search the current scope with that ONE config. */
   const screenConfig = useCallback((cfg: ConfigResult | undefined) => {
@@ -1306,12 +1355,13 @@ export default function ROCOptimizer() {
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
+      series: metricSeriesFor(evalPlotTicker),
       label: buildConfigLabel(cfg),
       source: "research:roc",
       indicators: rocConfigIndicators(cfg, handoffFreq(frequency as string)),
       signals,
     });
-  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency, inputMetric]);
 
   // ── Column filters (header popovers) ────────────────────────────────────────
   const mainColumns = useMemo<FilterColumn<RocMainRow>[]>(() => {
@@ -1859,10 +1909,10 @@ export default function ROCOptimizer() {
                   />
                 </>
               )}
-              {mode === "single" && (
+              {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="roc" label="" />
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="roc-eval" label="" allowMetric />
                 </div>
               )}
               {/* Side */}
@@ -2055,6 +2105,7 @@ export default function ROCOptimizer() {
               loading={evaluating}
               setupLabel={evalLabel}
               tickerLabel={evalTickerLabel}
+              signalNote={metricNote}
             />
             {evalResult && evalPriceContext && evalResult.profiles.length >= 10 ? (
               <EvaluatorPanelLoader
@@ -2613,6 +2664,7 @@ export default function ROCOptimizer() {
                     Run Optimizer
                   </button></Hinted>
                 )}
+                {metricNote && <span className="text-[9px] font-mono text-amber-300" data-testid="roc-signal-note">{metricNote}</span>}
               </div>
 
               {/* Grid search controls */}
@@ -2649,10 +2701,10 @@ export default function ROCOptimizer() {
               )}
 
               {/* Input series */}
-              {mode === "single" && (
+              {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input</label>
-                  <InputSeriesPicker value={inputSelection} onChange={setInputSelection} family="roc" label="" />
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="roc" label="" allowMetric />
                 </div>
               )}
             </div>
@@ -2710,6 +2762,7 @@ export default function ROCOptimizer() {
                           settings: { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel },
                           screen: lastScreen, sweep: { returnMode, bandMin, bandMax, targetReturn, minHold },
                           firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                          ...(inputMetric ? { metric: inputMetric } : {}),
                         },
                         summary: `Every night: check ${tickersToRun.length} name${tickersToRun.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
                       };
@@ -3098,7 +3151,7 @@ export default function ROCOptimizer() {
                 </div>
 
                 {/* Main results table */}
-                {rank.view && <MaPairRankingPanel ranking={rank.view.ranking} note={rank.view.note} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="ROC setup" what="ROC config" testIdPrefix="roc-rank" />}
+                {rank.view && <MaPairRankingPanel ranking={rank.view.ranking} note={[rank.view.note, metricNote].filter(Boolean).join(" · ") || undefined} onScreen={rank.view.hasRows ? screenFromRanking : undefined} configHeader="ROC setup" what="ROC config" testIdPrefix="roc-rank" />}
                 <ColumnFilterBar cf={cfMain} shown={mainRows.length} total={mainBaseRows.length} className="mb-1" />
                 <div className="border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">

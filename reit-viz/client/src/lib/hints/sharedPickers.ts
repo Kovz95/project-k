@@ -223,6 +223,11 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     read: "Where the page offers them, workbook metrics appear here too, so a sweep can run on a multiple or fundamental instead of price.",
     note: "Saved presets and workspaces restore the choice; an unrecognised saved value falls back to Close.",
   },
+  "shared-input-series-metric": {
+    does: "The metric the signal is computed on when the input series is \"Metric…\" (a multiple, yield, estimate, short interest or macro series). Entries, hit rates, forward returns and P&L stay on the stock's price.",
+    read: "The metric is carried forward onto price dates as of its own date, so no later value leaks into an earlier signal. Pick Price to go back to the close.",
+    note: "Pairs and baskets run on price. Names without the metric are skipped.",
+  },
 
   // ── usePairComboPicker (leg set → all A/B combinations) ──────────────────
   "shared-pair-combo-add-leg": {

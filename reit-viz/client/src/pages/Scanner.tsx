@@ -33,7 +33,7 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 
-import { analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, SCANNER_PAIR_ALERT, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
+import { analyzeTicker, signalLabel, signalLabelOn, scannerMetricOpts, signalSideWord, loadScannerSignal, type ScannerMetricOpts, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, SCANNER_PAIR_ALERT, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertUniverseOfScope } from "@/lib/scopeResolve";
@@ -50,6 +50,29 @@ import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { ScannerReplay, type ReplayRun } from "@/components/ScannerReplay";
 import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { Hinted } from "@/components/Hinted";
+import { isPriceMetric, normalizeMetricParam } from "@shared/metricChange";
+import type { GateResult } from "@shared/metricDensity";
+import "@/lib/hints/scanner"; // registers the scanner-metric hint
+import { getMetricSeriesForTickers } from "@/lib/dataService";
+
+/** The metric for many names in one /api/batch-series request (keyed by ticker). Null on
+ *  failure, so loadScannerSignal falls back to its per-name fetch. */
+async function batchMetricFor(tickers: string[], metric: string): Promise<Map<string, Array<{ time: string; value: number }>> | null> {
+  if (!tickers.length) return new Map();
+  try {
+    const all = await getMetricSeriesForTickers(tickers, [metric]);
+    const out = new Map<string, Array<{ time: string; value: number }>>();
+    for (const t of tickers) {
+      const series = Object.values(all[t] ?? {})[0];
+      if (series) out.set(t, series);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
 
 /** Rows kept in the session copy; past this they stay in memory only. */
 const MAX_SESSION_ROWS = 8000;
@@ -94,16 +117,32 @@ interface SingleSignalAnalyzerProps {
   asOf?: string;
   /** Not a workbook name: read Yahoo's own calendar. */
   priceOnly?: boolean;
+  /** The run's metric (docs/metric-expansion-plan.md §3.11): signals on it, returns on price. Absent / "close" = price. */
+  metric?: string;
 }
 
-function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose, asOf, priceOnly = false }: SingleSignalAnalyzerProps) {
+function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose, asOf, priceOnly = false, metric }: SingleSignalAnalyzerProps) {
   const [activeSignal, setActiveSignal] = useState<SignalType>("price_z");
   const [prices, setPrices] = useState<Array<{ time: string; value: number }> | null>(null);
+  const [signal, setSignal] = useState<number[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const mo = useMemo(() => scannerMetricOpts(metric), [metric]);
 
   useEffect(() => {
     let cancelled = false;
+    setSignal(null);
+    if (mo) {
+      setPrices(null);
+      if (priceOnly) { setErr(`No ${mo.metric} for ${ticker}: names outside the workbook have price only.`); return; }
+      setLoading(true); setErr(null);
+      loadScannerSignal(ticker, mo.metric, asOf).then((s) => {
+        if (cancelled) return;
+        if (!s.ok) { setErr(`${ticker}: ${s.reason}.`); setLoading(false); return; }
+        setPrices(s.prices); setSignal(s.signal); setLoading(false);
+      }).catch((e: Error) => { if (!cancelled) { setErr(String(e?.message ?? e)); setLoading(false); } });
+      return () => { cancelled = true; };
+    }
     if (initialPrices && initialPrices.length >= 250) { setPrices(cutScannerPricesAsOf(initialPrices, asOf)); return; }
     setLoading(true); setErr(null);
     drillPoints(ticker, priceOnly).then(all => {
@@ -111,12 +150,17 @@ function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClo
       setPrices(cutScannerPricesAsOf(all, asOf)); setLoading(false);
     }).catch((e: Error) => { if (!cancelled) { setErr(String(e?.message ?? e)); setLoading(false); } });
     return () => { cancelled = true; };
-  }, [ticker, initialPrices, asOf, priceOnly]);
+  }, [ticker, initialPrices, asOf, priceOnly, mo]);
 
   const result = useMemo(() => {
     if (!prices || prices.length < 250) return null;
-    try { return analyzeTicker(prices, ticker); } catch (e) { console.warn("[SingleSignalAnalyzer]", e); return null; }
-  }, [prices, ticker]);
+    if (mo && (!signal || signal.length !== prices.length)) return null;
+    try {
+      return mo && signal
+        ? analyzeTicker(prices, ticker, { signal, metric: mo.metric, highMeansCheap: mo.highMeansCheap })
+        : analyzeTicker(prices, ticker);
+    } catch (e) { console.warn("[SingleSignalAnalyzer]", e); return null; }
+  }, [prices, signal, ticker, mo]);
 
   const panelClass = asFloating
     ? "fixed top-16 right-4 z-40 w-[640px] max-w-[95vw] max-h-[80vh] flex flex-col bg-card border border-border rounded-lg shadow-2xl overflow-hidden"
@@ -135,18 +179,20 @@ function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClo
         )}
       </div>
       <div className="flex-1 min-h-0 overflow-auto p-3 space-y-3 text-xs">
-        {loading && <div className="flex items-center justify-center py-8 text-muted-foreground text-xs"><Loader2 className="w-4 h-4 mr-2 animate-spin" />Loading {ticker} price history…</div>}
+        {loading && <div className="flex items-center justify-center py-8 text-muted-foreground text-xs"><Loader2 className="w-4 h-4 mr-2 animate-spin" />Loading {ticker} {mo ? `price + ${mo.metric} history` : "price history"}…</div>}
         {err && <div className="text-rose-400 text-xs px-2 py-3 border border-rose-500/30 bg-rose-500/5 rounded">{err}</div>}
-        {!loading && !err && !result && <div className="text-muted-foreground text-xs px-2 py-3">Need at least 250 trading days of price history for {ticker}.</div>}
+        {!loading && !err && !result && <div className="text-muted-foreground text-xs px-2 py-3">Need at least 250 trading days of {mo ? `${mo.metric} history (carried onto the price dates)` : "price history"} for {ticker}.</div>}
         {result && (
-          <SignalAnalysisPanel result={result} activeSignal={activeSignal} setActiveSignal={setActiveSignal} />
+          <SignalAnalysisPanel result={result} activeSignal={activeSignal} setActiveSignal={setActiveSignal} mo={mo} />
         )}
       </div>
     </div>
   );
 }
 
-function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result: SingleSignalResult; activeSignal: SignalType; setActiveSignal: (s: SignalType) => void }) {
+function SignalAnalysisPanel({ result, activeSignal, setActiveSignal, mo = null }: { result: SingleSignalResult; activeSignal: SignalType; setActiveSignal: (s: SignalType) => void; mo?: ScannerMetricOpts | null }) {
+  const sLabel = (s: SignalType) => signalLabelOn(s, mo?.metric);
+  const fmtLevel = (v: number | null | undefined) => (mo ? (v == null || !isFinite(v) ? "—" : v.toFixed(2)) : fmtPrice(v));
   const best = result.bestNow;
   const buckets = result.buckets[activeSignal];
   const curVal = result.currentSignals.find(s => s.signal === activeSignal)?.value;
@@ -157,6 +203,7 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px]">
         <MiniStat label="Ticker" value={result.ticker} />
         <MiniStat label="Price" value={`$${result.currentPrice.toFixed(2)}`} />
+        {mo && <MiniStat label={mo.metric} value={result.currentSignalLevel != null ? result.currentSignalLevel.toFixed(2) : "—"} />}
         <MiniStat label="Half-life" value={result.halfLifeDays ? `${result.halfLifeDays.toFixed(1)}d` : "—"} />
         <MiniStat label="Sample" value={`${result.n.toLocaleString()}d`} />
       </div>
@@ -167,7 +214,7 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
             <span className="text-[11px] font-semibold uppercase tracking-wider">Best signal right now</span>
             <span className="text-[10px] text-muted-foreground ml-auto">quality {best.bucket.quality.toFixed(2)} · n={best.bucket.n}</span>
           </div>
-          <div className="text-[12px] text-foreground/90 leading-snug">{best.bucket.label} on <span className="font-semibold">{signalLabel(best.signal)}</span> ({signalValueFormat(best.signal, best.currentSignalValue)})</div>
+          <div className="text-[12px] text-foreground/90 leading-snug">{best.bucket.label} on <span className="font-semibold">{sLabel(best.signal)}</span> ({signalValueFormat(best.signal, best.currentSignalValue)}){mo && (() => { const w = signalSideWord(mo, best.signal, best.currentSignalValue); return w ? <span className="text-muted-foreground"> · {mo.metric} {w}</span> : null; })()}</div>
           <div className="text-[11px] text-muted-foreground leading-snug">{best.rationale}</div>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-2 mt-1 pt-2 border-t border-amber-500/20">
             <MiniStat label="20d expected" value={`${best.expectedMove20dPct >= 0 ? "+" : ""}${best.expectedMove20dPct.toFixed(2)}%`} valueClass={best.expectedMove20dPct < 0 ? "text-rose-400" : "text-emerald-400"} />
@@ -192,7 +239,7 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
           return (
             <button key={s} onClick={() => setActiveSignal(s)} data-testid={`btn-single-signal-${s}`}
               className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors ${activeSignal === s ? "bg-primary text-primary-foreground border-primary" : "bg-card/30 text-muted-foreground border-border/40 hover:border-border"}`}>
-              {signalLabel(s)}{v != null && <span className="ml-1.5 opacity-80">({signalValueFormat(s, v)})</span>}
+              {sLabel(s)}{v != null && <span className="ml-1.5 opacity-80">({signalValueFormat(s, v)})</span>}
             </button>
           );
         })}
@@ -205,8 +252,10 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
               <th className="text-left px-2 py-1.5 align-bottom"><ColHead col="bucket" hintId="col-scan-bucket-label" label="Bucket" hint={{ does: "A range of the signal; ▶ = the range today's reading is in." }} /></th>
               <th className="text-right px-2 py-1.5 align-bottom"><ColHead col="n" hintId="col-scan-bucket-n" align="right" label="Days in bucket" hint={{ does: "Past days whose signal reading fell in this range.", read: "Greyed under 20 (too few to use)." }} /></th>
               {HORIZON_LABELS.map(h => <th key={h.key} className="text-right px-2 py-1.5 align-bottom" colSpan={2}><ColHead col={`fwd_${h.key}`} hintId={`col-scan-bucket-${h.key}`} align="right" label={`Fwd ${h.label}: avg % · % reverted`}
-                hint={{ does: `Average return over the next ${h.label} after days in this bucket, then the share of those days whose return moved back${reversionDir(activeSignal)} (down from high buckets, up from low ones). Days with exactly no change count on neither side.` }} /></th>)}
-              <th className="text-right px-2 py-1.5 align-bottom"><ColHead col="priceRange" hintId="col-scan-bucket-price" align="right" label="Price range" hint={{ does: "The $ prices this bucket maps to given today's mean and spread.", read: "RSI buckets show — (RSI has no single price)." }} /></th>
+                hint={mo
+                  ? { does: `Average PRICE return over the next ${h.label} after days in this bucket, then the share of those days whose price moved the way ${mo.metric} returning${reversionDir(activeSignal)} implies: ${mo.highMeansCheap ? "up from high (cheap) buckets, down from low (rich) ones" : "down from high buckets, up from low ones"}. Days with exactly no change count on neither side.`, read: `Signal on ${mo.metric} · returns on price.` }
+                  : { does: `Average return over the next ${h.label} after days in this bucket, then the share of those days whose return moved back${reversionDir(activeSignal)} (down from high buckets, up from low ones). Days with exactly no change count on neither side.` }} /></th>)}
+              <th className="text-right px-2 py-1.5 align-bottom"><ColHead col="priceRange" hintId="col-scan-bucket-price" align="right" label={mo ? `${mo.metric} range` : "Price range"} hint={mo ? { does: `The ${mo.metric} levels this bucket maps to given today's mean, spread and 200-day average.`, read: "RSI buckets show — (RSI has no single level)." } : { does: "The $ prices this bucket maps to given today's mean and spread.", read: "RSI buckets show — (RSI has no single price)." }} /></th>
               <th className="text-right px-2 py-1.5 align-bottom"><ColHead col="quality" hintId="col-scan-bucket-quality" align="right" label="Quality" hint={QUALITY_HINT} /></th>
             </tr>
           </thead>
@@ -218,7 +267,7 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
                   <td className="px-2 py-1 text-foreground/90">{isActive && <span className="text-amber-400 mr-1">▶</span>}{b.label}</td>
                   <td className={`px-2 py-1 text-right ${b.n < 20 ? "text-muted-foreground/50" : "text-foreground/80"}`}>{b.n}</td>
                   {HORIZON_LABELS.map(h => <AvgHitCells key={h.key} avg={(b as any)[`avg_${h.key}`]} hit={(b as any)[`hit_${h.key}`]} />)}
-                  <td className="px-2 py-1 text-right text-foreground/70">{fmtPrice(b.priceLevelLow)} – {fmtPrice(b.priceLevelHigh)}</td>
+                  <td className="px-2 py-1 text-right text-foreground/70">{fmtLevel(b.priceLevelLow)} – {fmtLevel(b.priceLevelHigh)}</td>
                   <td className={`px-2 py-1 text-right ${b.quality >= 1.5 ? "text-emerald-400 font-semibold" : b.quality >= 0.5 ? "text-emerald-400/70" : b.quality <= -0.5 ? "text-rose-400/70" : "text-muted-foreground"}`}>{b.quality.toFixed(2)}</td>
                 </tr>
               );
@@ -227,10 +276,13 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal }: { result
         </table>
       </div>
       <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1">
-        <span className="font-semibold">avg</span> = mean forward % change in {result.ticker}.{" "}
+        {mo && <><span className="font-semibold">Signals on {mo.metric} · returns on price.</span>{" "}</>}
+        <span className="font-semibold">avg</span> = mean forward % change in {result.ticker}{mo ? "'s price" : ""}.{" "}
         <span className="font-semibold">% reverted</span> = % of observations that moved back {reversionDir(activeSignal).trim()}.{" "}
         <span className="font-semibold">Quality</span> = quality score on the 20-day horizon.{" "}
-        <span className="font-semibold">Price range</span>{` = $ levels for this bucket given today's μ/σ (RSI buckets show "—" since RSI doesn't translate to a single price).`}{" "}
+        {mo
+          ? <><span className="font-semibold">{mo.metric} range</span>{` = ${mo.metric} levels for this bucket given today's μ/σ (RSI buckets show "—").`}{" "}</>
+          : <><span className="font-semibold">Price range</span>{` = $ levels for this bucket given today's μ/σ (RSI buckets show "—" since RSI doesn't translate to a single price).`}{" "}</>}
         Sample: {result.firstDate} → {result.lastDate}.
       </div>
     </>
@@ -329,6 +381,25 @@ const SINGLE_COLS: Record<string, ColText> = {
   n: { label: "Sample days", hint: { does: "Past days in the best bucket.", read: "Under 20 the bucket is not used." } },
   halfLifeDays: { label: G.halfLifeDays, hint: { ...GH.halfLife("days"), does: "Estimated trading days for half of a gap from the mean to close, from an AR(1) fit on the 60-day z-score of log price." } },
 };
+/** Singles headers for a run on a metric (docs/metric-expansion-plan.md §3.11): the same labels,
+ *  hovers that say the signal reads the metric and every return / target reads the price. Price
+ *  (null) = SINGLE_COLS unchanged. */
+function singleColsFor(mo: ScannerMetricOpts | null): Record<string, ColText> {
+  if (!mo) return SINGLE_COLS;
+  const m = mo.metric;
+  const onPrice = `Signal on ${m} · returns on price.`;
+  const sides = mo.highWord === "high" ? "high / low = above / below its usual range" : `${mo.highWord} / ${mo.lowWord} = above / below its usual range`;
+  return {
+    ...SINGLE_COLS,
+    bestSignal: { label: SINGLE_COLS.bestSignal.label, hint: { does: `The signal on ${m} (z of its level, % from its 200-day average, RSI(14) or percentile) whose current bucket has the highest |quality|; today's reading in brackets.`, read: onPrice } },
+    bestBucketLabel: { label: SINGLE_COLS.bestBucketLabel.label, hint: { does: `The range of that ${m} signal today's reading falls in, with which side of its usual range ${m} is on (${sides}).` } },
+    direction: { label: SINGLE_COLS.direction.label, hint: { does: "Long or short the stock, from the sign of the bucket's average 20-day PRICE return (needs more than ±0.3%; otherwise —).", read: onPrice } },
+    expectedMove20dPct: { label: SINGLE_COLS.expectedMove20dPct.label, hint: { does: `The bucket's average 20-day price return: what the stock did on past days when ${m} was in this bucket.`, read: onPrice } },
+    expectedPrice20d: { label: SINGLE_COLS.expectedPrice20d.label, hint: { does: "Last close × (1 + expected 20d move).", read: onPrice } },
+    hit20d: { label: SINGLE_COLS.hit20d.label, hint: { does: "Share of past days in the bucket whose 20-day price return went the trade's way (up for long, down for short).", read: onPrice } },
+    halfLifeDays: { label: G.halfLifeDays, hint: { ...GH.halfLife("days"), does: `Estimated trading days for half of a gap from the mean to close, from an AR(1) fit on the 60-day z-score of ${m}.` } },
+  };
+}
 const PAIR_COLS: Record<string, ColText> = {
   tickerA: { label: "Leg A", hint: { does: "First leg (numerator). Click it to open the pair in Pairs; click the row for the signal breakdown." } },
   tickerB: { label: "Leg B", hint: { does: "Second leg (denominator)." } },
@@ -359,11 +430,12 @@ function SortableHeader({ k, text, align = "left", sort, setSort, filter }: { k:
 // ── Column filters (displayed units: Exp 20d / Hit are already in %) ─────────
 
 const dirLabel = (d: SingleResult["direction"]) => (d === "long" ? "LONG" : d === "short" ? "SHORT" : null);
-const SINGLES_COLUMNS: FilterColumn<SingleResult>[] = [
+/** Filter columns; a metric run labels the signal with its metric (`mo`, null = price). */
+const singlesColumnsFor = (mo: ScannerMetricOpts | null): FilterColumn<SingleResult>[] => [
   { key: "ticker", type: "text", label: SINGLE_COLS.ticker.label, get: (r) => r.ticker },
   { key: "classification", type: "cat", label: SINGLE_COLS.classification.label, get: (r) => r.classification },
   { key: "currentPrice", type: "num", label: SINGLE_COLS.currentPrice.label, get: (r) => r.currentPrice },
-  { key: "bestSignal", type: "cat", label: SINGLE_COLS.bestSignal.label, get: (r) => (r.bestSignal ? signalLabel(r.bestSignal as SignalType) : null) },
+  { key: "bestSignal", type: "cat", label: SINGLE_COLS.bestSignal.label, get: (r) => (r.bestSignal ? signalLabelOn(r.bestSignal as SignalType, mo?.metric) : null) },
   { key: "bestBucketLabel", type: "text", label: SINGLE_COLS.bestBucketLabel.label, get: (r) => r.bestBucketLabel },
   { key: "direction", type: "cat", label: SINGLE_COLS.direction.label, get: (r) => dirLabel(r.direction) },
   { key: "quality", type: "num", label: SINGLE_COLS.quality.label, get: (r) => (r.quality ? r.quality : null) },
@@ -373,6 +445,7 @@ const SINGLES_COLUMNS: FilterColumn<SingleResult>[] = [
   { key: "n", type: "num", label: SINGLE_COLS.n.label, get: (r) => (r.n ? r.n : null) },
   { key: "halfLifeDays", type: "num", label: SINGLE_COLS.halfLifeDays.label, get: (r) => (r.halfLifeDays ? r.halfLifeDays : null) },
 ];
+const SINGLES_COLUMNS = singlesColumnsFor(null);
 const PAIRS_COLUMNS: FilterColumn<PairResult>[] = [
   { key: "tickerA", type: "text", label: PAIR_COLS.tickerA.label, get: (r) => r.tickerA },
   { key: "tickerB", type: "text", label: PAIR_COLS.tickerB.label, get: (r) => r.tickerB },
@@ -395,8 +468,9 @@ const sortField = (key: string) => (key === "hit20d" ? "tradeHit20d" : key);
 
 // ── SinglesTable ──────────────────────────────────────────────────────────────
 
-function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w }: { rows: SingleResult[]; baseRows: SingleResult[]; cf: ColumnFilters<SingleResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (ticker: string) => void; w: RowWindow }) {
+function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w, mo = null }: { rows: SingleResult[]; baseRows: SingleResult[]; cf: ColumnFilters<SingleResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (ticker: string) => void; w: RowWindow; mo?: ScannerMetricOpts | null }) {
   const fb = (k: string) => <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />;
+  const SINGLE_COLS = singleColsFor(mo);
   return (
     <table className="w-full text-[10px] font-mono">
       <thead className="bg-card/40 text-muted-foreground sticky top-0">
@@ -429,10 +503,10 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w }: { rows:
             <td className="px-2 py-1 text-foreground/70 truncate max-w-[120px]" title={t.classification}>{t.classification}</td>
             <td className="px-2 py-1 text-right">${t.currentPrice.toFixed(2)}</td>
             <td className="px-2 py-1 text-foreground/80">
-              {t.bestSignal ? signalLabel(t.bestSignal as SignalType) : "—"}
+              {t.bestSignal ? signalLabelOn(t.bestSignal as SignalType, mo?.metric) : "—"}
               {t.bestSignalValue != null && t.bestSignal && <span className="ml-1 text-muted-foreground">({signalValueFormat(t.bestSignal as SignalType, t.bestSignalValue)})</span>}
             </td>
-            <td className="px-2 py-1 text-foreground/70 truncate max-w-[140px]" title={t.bestBucketLabel}>{t.bestBucketLabel}</td>
+            {(() => { const side = signalSideWord(mo, t.bestSignal, t.bestSignalValue); const txt = side ? `${t.bestBucketLabel} (${side})` : t.bestBucketLabel; return <td className="px-2 py-1 text-foreground/70 truncate max-w-[140px]" title={txt}>{txt}</td>; })()}
             <td className="px-2 py-1">
               {t.direction === "long" ? <span className="text-emerald-400">LONG</span>
                 : t.direction === "short" ? <span className="text-rose-400">SHORT</span>
@@ -561,7 +635,16 @@ export default function Scanner() {
   // the drill panels and the Pairs hand-off follow the last run's date.
   const [asOf, setAsOf] = useState("");
   const [lastRunAsOf, setLastRunAsOf] = useState("");
-  const singlesCf = useColumnFilters(SINGLES_COLUMNS, { persistKey: "scanner-singles" });
+  // Signal on a metric (docs/metric-expansion-plan.md §3.11): "close" = price, the old scan.
+  // `resultMetric` is the metric the rows on screen came from (labels read it, never `metric`);
+  // `runTag` drops a stale run's rows after a metric switch.
+  const [metric, setMetric] = useState("close");
+  const [resultMetric, setResultMetric] = useState("close");
+  const [metricGate, setMetricGate] = useState<GateResult | null>(null);
+  const runTag = useRef(0);
+  const resultMo = useMemo(() => scannerMetricOpts(resultMetric), [resultMetric]);
+  const singlesColumns = useMemo(() => (resultMo ? singlesColumnsFor(resultMo) : SINGLES_COLUMNS), [resultMo]);
+  const singlesCf = useColumnFilters(singlesColumns, { persistKey: "scanner-singles" });
   const pairsCf = useColumnFilters(PAIRS_COLUMNS, { persistKey: "scanner-pairs" });
 
   // ── Persistence: scan results survive unmount / refresh / navigation.
@@ -577,13 +660,15 @@ export default function Scanner() {
       pairResults: scanning ? [] : sessionRows(pairResults, MAX_SESSION_ROWS),
       skipped: scanning ? [] : skipped,
       lastRunAsOf: scanning ? "" : lastRunAsOf,
+      ...(!scanning && !isPriceMetric(resultMetric) ? { resultMetric } : {}),
     }),
-    [scanMode, scanning, progress, singleResults, pairResults, skipped, lastRunAsOf],
+    [scanMode, scanning, progress, singleResults, pairResults, skipped, lastRunAsOf, resultMetric],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     if (state.scanMode === "singles" || state.scanMode === "pairs") setScanMode(state.scanMode);
     if (typeof state.lastRunAsOf === "string") setLastRunAsOf(state.lastRunAsOf);
+    setResultMetric(normalizeMetricParam(state.resultMetric));
     const p = state.progress;
     if (p && typeof p === "object" && Number.isFinite(p.done) && Number.isFinite(p.total)) {
       setProgress({ done: p.done, total: p.total, currentTask: typeof p.currentTask === "string" ? p.currentTask : "" });
@@ -610,7 +695,8 @@ export default function Scanner() {
     minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf,
     colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
     universePin: universePin.serialize(),
-  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters, universePin.serialize]);
+    ...(isPriceMetric(metric) ? {} : { metric }),
+  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters, universePin.serialize, metric]);
   /** Saved scope, or the single level + value saved before the group scope. */
   const restoreGroup = useCallback((c: any) => {
     if (c?.groupScope) group.hydrate(c.groupScope);
@@ -638,6 +724,7 @@ export default function Scanner() {
     if (c.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
     if (c.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
     if ("universePin" in c) universePin.hydrate(c.universePin);
+    setMetric(normalizeMetricParam(c.metric)); // absent = price
   }, [singlesCf.setAll, pairsCf.setAll, restoreGroup, universePin.hydrate]);
   useWorkspaceTab("scanner", serializeWorkspace, restoreWorkspace);
 
@@ -699,19 +786,50 @@ export default function Scanner() {
     if (activeTickers.length < 2 && scanMode === "pairs") { setError("Need at least 2 tickers in the universe to scan pairs."); return; }
     if (activeTickers.length === 0) { setError("Universe is empty — pick a basket / classification with tickers."); return; }
     cancelRef.current = false;
+    const singles = scanMode === "singles";
+    // Signal on a metric: singles only (pairs scan the price ratio). Tagged so a run that a
+    // metric switch made stale never lands its rows.
+    const mo = singles ? scannerMetricOpts(metric) : null;
+    const tag = ++runTag.current;
+    const live = () => tag === runTag.current;
     setScanning(true); setError(null); setSingleResults([]); setPairResults([]); setSkipped([]);
     setLastRunAsOf(asOf);
+    setResultMetric(mo ? mo.metric : "close");
+    setMetricGate(null);
+    let gateShown = false;
     const total = activeTickers.length;
-    setProgress({ done: 0, total, currentTask: "Loading prices…" });
+    setProgress({ done: 0, total, currentTask: mo ? `Loading prices + ${mo.metric}…` : "Loading prices…" });
     const LANES = 8;
-    const singles = scanMode === "singles";
     // Slots keep input order. Singles analyze as they load, so a big group never
     // holds every series; pairs need them all at once.
     const priceSlots: Array<Array<{ time: string; value: number }> | undefined> = new Array(total);
     const rowSlots: Array<SingleResult | undefined> = new Array(total);
     const missed: SkippedName[] = [];
     let done = 0;
+    // One batch request for the metric across the whole universe (per-name loads took minutes).
+    const metricBatch = mo ? await batchMetricFor(activeTickers.filter((t) => !priceOnly.has(t)), mo.metric) : null;
+    if (!live()) return;
     await forEachBounded(activeTickers, async (ticker, i) => {
+      if (!live()) return;
+      if (mo) {
+        // Names outside the workbook have price only, so they have no metric to read.
+        try {
+          if (priceOnly.has(ticker)) missed.push({ ticker, reason: `no ${mo.metric} (outside the workbook)` });
+          else {
+            const s = await loadScannerSignal(ticker, mo.metric, asOf || undefined, metricBatch?.get(ticker));
+            if (s.gate && !gateShown && live()) { gateShown = true; setMetricGate(s.gate); }
+            if (!s.ok) missed.push({ ticker, reason: s.reason });
+            else rowSlots[i] = scannerSingleRow(ticker, classMap.get(ticker) || "—", s.prices, { signal: s.signal, metric: mo.metric, highMeansCheap: mo.highMeansCheap });
+          }
+        } catch (e) {
+          console.warn(`[Scanner] fetch failed for ${ticker}:`, e);
+          missed.push({ ticker, reason: "fetch failed" });
+        }
+        const d = ++done;
+        if (live()) setProgress(prev => ({ ...prev, done: d, currentTask: `Loading ${mo.metric} (${d}/${total}): ${ticker}` }));
+        if (done % 5 === 0) await new Promise(r => setTimeout(r, 0));
+        return;
+      }
       try {
         const pts = priceOnly.has(ticker) ? await loadYahooScannerPrices(ticker, asOf || undefined) : await loadScannerPrices(ticker, asOf || undefined);
         if (!pts) missed.push({ ticker, reason: "no prices, or under 250 bars" });
@@ -724,7 +842,8 @@ export default function Scanner() {
       const d = ++done;
       setProgress(prev => ({ ...prev, done: d, currentTask: `Loading prices (${d}/${total}): ${ticker}` }));
       if (singles && done % 5 === 0) await new Promise(r => setTimeout(r, 0));
-    }, { lanes: LANES, isCancelled: () => cancelRef.current });
+    }, { lanes: LANES, isCancelled: () => cancelRef.current || !live() });
+    if (!live()) return;
     setSkipped(missed);
     if (singles) {
       setSingleResults(rowSlots.filter((r): r is SingleResult => !!r));
@@ -745,8 +864,26 @@ export default function Scanner() {
 
   function cancelScan() { cancelRef.current = true; }
 
+  /** The metric control: a switch drops any in-flight scan / replay and clears the rows, so price
+   *  rows never sit under metric labels (or the reverse). */
+  function changeMetric(next: string) {
+    const m = normalizeMetricParam(next);
+    if (m === metric) return;
+    runTag.current++;
+    cancelRef.current = true;
+    replayCancelRef.current = true;
+    setMetric(m);
+    setScanning(false);
+    setSingleResults([]); setSkipped([]); setMetricGate(null);
+    setProgress({ done: 0, total: 0, currentTask: "" });
+    setResultMetric(m);
+    setReplay(null);
+  }
+
   const replayStep = scanMode === "singles" ? replayStepSingles : replayStepPairs;
-  const replayKey = useMemo(() => [scanMode, asOf, replayStep, activeTickers.join(",")].join("|"), [scanMode, asOf, replayStep, activeTickers]);
+  // A metric run (singles) keys on its metric too, so a switch marks the replay stale; price keys are unchanged.
+  const replayMetric = scanMode === "singles" && !isPriceMetric(metric) ? metric : "";
+  const replayKey = useMemo(() => [scanMode, asOf, replayStep, activeTickers.join(","), ...(replayMetric ? [`metric=${replayMetric}`] : [])].join("|"), [scanMode, asOf, replayStep, activeTickers, replayMetric]);
   /** About 15 years of dates after warmup; the real count depends on the group. */
   const replayChecks = Math.round((3700 / replayStep) * pairCount);
 
@@ -755,15 +892,23 @@ export default function Scanner() {
     const need = singles ? REPLAY_MIN_SINGLES : 2;
     if (activeTickers.length < need) { setReplayError(`Replay needs at least ${need} names.`); return; }
     const key = replayKey, mode = scanMode, step = replayStep;
+    const mo = singles ? scannerMetricOpts(metric) : null;
     replayCancelRef.current = false;
     setReplayRunning(true); setReplayError(null); setReplay(null);
-    setReplayProgress({ done: 0, total: activeTickers.length, label: "Loading prices…" });
+    setReplayProgress({ done: 0, total: activeTickers.length, label: mo ? `Loading prices + ${mo.metric}…` : "Loading prices…" });
     try {
       const slots: Array<Array<{ time: string; value: number }> | null> = new Array(activeTickers.length).fill(null);
+      const sigSlots: Array<number[] | null> = new Array(activeTickers.length).fill(null);
       let loaded = 0;
+      const metricBatch = mo ? await batchMetricFor(activeTickers.filter((t) => !priceOnly.has(t)), mo.metric) : null;
       await forEachBounded(activeTickers, async (ticker, i) => {
         try {
-          slots[i] = priceOnly.has(ticker) ? await loadYahooScannerPrices(ticker, asOf || undefined) : await loadScannerPrices(ticker, asOf || undefined);
+          if (mo) {
+            if (!priceOnly.has(ticker)) {
+              const s = await loadScannerSignal(ticker, mo.metric, asOf || undefined, metricBatch?.get(ticker));
+              if (s.ok) { slots[i] = s.prices; sigSlots[i] = s.signal; }
+            }
+          } else slots[i] = priceOnly.has(ticker) ? await loadYahooScannerPrices(ticker, asOf || undefined) : await loadScannerPrices(ticker, asOf || undefined);
         } catch (e) {
           console.warn(`[Scanner replay] fetch failed for ${ticker}:`, e);
         }
@@ -772,9 +917,11 @@ export default function Scanner() {
       if (replayCancelRef.current) return;
       const names: string[] = [];
       const series: Array<Array<{ time: string; value: number }>> = [];
-      activeTickers.forEach((t, i) => { const p = slots[i]; if (p) { names.push(t); series.push(p); } });
+      const signals: number[][] = [];
+      activeTickers.forEach((t, i) => { const p = slots[i]; if (p) { names.push(t); series.push(p); if (mo) signals.push(sigSlots[i]!); } });
       const days = await runScannerReplay({
         mode, names, series, step,
+        ...(mo ? { signals: { metric: mo.metric, highMeansCheap: mo.highMeansCheap, signals } } : {}),
         onProgress: (done, total, date) => setReplayProgress({ done, total, label: `dates, last ${date}` }),
         isCancelled: () => replayCancelRef.current,
       });
@@ -844,6 +991,7 @@ export default function Scanner() {
               if (typeof c?.asOf === "string") setAsOf(c.asOf);
               if (c?.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
               if (c?.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
+              setMetric(normalizeMetricParam(c?.metric)); // absent = price
             }}
             universe={() => activeTickers}
             pin={universePin}
@@ -891,6 +1039,20 @@ export default function Scanner() {
             <DateInput className="h-6 w-28 text-[11px] px-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="scanner-asof" />
             {asOf && (<button type="button" className="hover:text-foreground" onClick={() => setAsOf("")} title="Back to latest" data-testid="scanner-asof-clear">Latest</button>)}
           </label>
+          <div className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="scanner-metric-wrap">
+            <Hinted id="scanner-metric" span><span>Signal on</span></Hinted>
+            <MetricChangeControl
+              metric={metric}
+              onChange={(v) => changeMetric(v.metric)}
+              testIdPrefix="scanner-metric"
+              hideChange
+              density={scanMode === "singles" ? metricGate : null}
+              disabled={scanning || replayRunning || scanMode === "pairs"}
+            />
+            {scanMode === "pairs" && !isPriceMetric(metric) && (
+              <span className="max-w-[200px]" data-testid="scanner-metric-pairs-note">Pairs scan the price ratio; the metric applies to Singles.</span>
+            )}
+          </div>
           <div className="flex-1" />
           {scanning ? (
             <Button size="sm" variant="destructive" className="h-7 text-[11px]" onClick={cancelScan} data-testid="btn-cancel">
@@ -911,8 +1073,9 @@ export default function Scanner() {
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 // A Global group stays live: the alert follows it. Otherwise the names are frozen.
-                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" } },
-                summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).${scanMode === "pairs" ? ` Pairs need ${pairRule.minN}+ samples, ${pairRule.minTradeHit}%+ worked and a ${pairRule.minMovePct}%+ move; the strongest ${pairRule.top} are kept.` : ""}`,
+                // A metric (singles only; absent = price): the signals read it, returns stay on price.
+                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" }, ...(scanMode === "singles" && !isPriceMetric(metric) ? { metric } : {}) },
+                summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names${!isPriceMetric(metric) ? ` with the signal on ${metric} (returns on price)` : ""}`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).${scanMode === "pairs" ? ` Pairs need ${pairRule.minN}+ samples, ${pairRule.minTradeHit}%+ worked and a ${pairRule.minMovePct}%+ move; the strongest ${pairRule.top} are kept.` : ""}`,
               };
             }}
             getConfig={serializeWorkspace}
@@ -1008,9 +1171,15 @@ export default function Scanner() {
       <div className="flex-1 overflow-auto">
         {scanMode === "singles" ? (
           <>
+            {resultMo && singleResults.length > 0 && (
+              <div className="px-2 pt-1 text-[10px] text-muted-foreground" data-testid="scanner-signal-on">
+                Signals on <span className="text-foreground font-semibold">{resultMo.metric}</span> · returns, % worked, quality and targets on price.
+                {resultMetric !== metric && <span className="text-amber-400"> These rows are for {resultMo.metric}; run the scan again for {isPriceMetric(metric) ? "price" : metric}.</span>}
+              </div>
+            )}
             <ColumnFilterBar cf={singlesCf} shown={sortedSingles.length} total={baseSingles.length} className="px-2 py-1" />
             <TableWindow count={sortedSingles.length} rowHeight={23} testId="scanner-singles-window">{(w) => (
-              <SinglesTable rows={sortedSingles} baseRows={baseSingles} cf={singlesCf} sort={singleSort} setSort={setSingleSort} onDrill={t => setDrillTicker(t)} w={w} />
+              <SinglesTable rows={sortedSingles} baseRows={baseSingles} cf={singlesCf} sort={singleSort} setSort={setSingleSort} onDrill={t => setDrillTicker(t)} w={w} mo={resultMo} />
             )}</TableWindow>
           </>
         ) : (
@@ -1035,7 +1204,7 @@ export default function Scanner() {
       </div>
 
       {/* Floating drill-down analyzers */}
-      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} asOf={lastRunAsOf || undefined} priceOnly={priceOnly.has(drillTicker)} />}
+      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} asOf={lastRunAsOf || undefined} priceOnly={priceOnly.has(drillTicker)} metric={resultMo?.metric} />}
       {drillPair && <PairSignalAnalyzer tickerA={drillPair.a} tickerB={drillPair.b} onClose={() => setDrillPair(null)} asOf={lastRunAsOf || undefined} priceOnlyA={priceOnly.has(drillPair.a)} priceOnlyB={priceOnly.has(drillPair.b)} />}
     </div>
   );

@@ -10,9 +10,13 @@ import {
   signalValueFormat as pairSignalValueFormat,
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
-import { analyzeTicker } from "@/lib/scannerSingle";
+import { analyzeTicker, type ScannerSignalInput, type SignalType } from "@/lib/scannerSingle";
 import { scannerPairRow, tradeHitOf, scannerPairAlertScore, SCANNER_PAIR_ALERT, type PairResult } from "@/lib/scannerPairRow";
-import { fetchDailyAnySymbol } from "@/lib/mtfData";
+import { fetchDailyAnySymbol, fetchDailyMetric } from "@/lib/mtfData";
+import { isPriceMetric } from "@shared/metricChange";
+import type { GateResult } from "@shared/metricDensity";
+import { alignMetricOnPrice, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
+import { directionWords } from "@/lib/metricDirection";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -81,15 +85,81 @@ export async function loadYahooScannerPrices(symbol: string, asOf?: string): Pro
   return pts.length >= 250 ? pts : null;
 }
 
-/** One Singles row, exactly as runScan builds it. */
-export function scannerSingleRow(ticker: string, classification: string, prices: Array<{ time: string; value: number }>): SingleResult {
-  const analysis = analyzeTicker(prices, ticker);
+// ── Signal on a metric (docs/metric-expansion-plan.md §3.11) ──────────────────
+// The four signals read the metric (carried onto the price dates as of its own
+// dates); forward returns, % worked, quality and targets stay on price. Pairs stay
+// on the price ratio.
+
+/** How a metric run labels and orients its signals. */
+export interface ScannerMetricOpts {
+  metric: string;
+  /** High readings are cheap (yields, cap rates): a high bucket expects a price RISE. */
+  highMeansCheap: boolean;
+  /** Words for a reading above / below the signal's centre ("rich" / "cheap", else "high" / "low"). */
+  highWord: string;
+  lowWord: string;
+}
+
+/** null for price (the old scan). */
+export function scannerMetricOpts(metric: string | null | undefined): ScannerMetricOpts | null {
+  if (isPriceMetric(metric)) return null;
+  const m = String(metric);
+  const w = directionWords(m);
+  if (w.kind === "valuation") {
+    const highCheap = w.upGood === true;
+    return { metric: m, highMeansCheap: highCheap, highWord: highCheap ? "cheap" : "rich", lowWord: highCheap ? "rich" : "cheap" };
+  }
+  return { metric: m, highMeansCheap: false, highWord: "high", lowWord: "low" };
+}
+
+/** "rich" / "cheap" / "high" / "low" for a signal reading (centre 0 for z and % from 200d, 50 for RSI / percentile). */
+export function signalSideWord(o: ScannerMetricOpts | null, signal: SignalType | string | null, value: number | null | undefined): string | null {
+  if (!o || !signal || value == null || !Number.isFinite(value)) return null;
+  const centre = signal === "rsi14" || signal === "pct" ? 50 : 0;
+  return value === centre ? null : value > centre ? o.highWord : o.lowWord;
+}
+
+export type ScannerSignalLoad =
+  | { ok: true; prices: MetricPt[]; signal: number[]; gate: GateResult | null }
+  | { ok: false; reason: string; gate?: GateResult | null };
+
+/** Price closes (as loadScannerPrices, before its 250-bar gate) + the metric carried onto them.
+ *  Refuses: no metric for the name, a stopped metric, a quarterly / monthly series (the density
+ *  gate: daily signals on a series that changes a few times a year mostly read the reporting
+ *  calendar), or under 250 bars once aligned. `asOf` cuts both before anything is computed. */
+export async function loadScannerSignal(ticker: string, metric: string, asOf?: string, preloaded?: Array<{ time: string; value: number }>): Promise<ScannerSignalLoad> {
+  const data = await fetchOhlcSeries(ticker);
+  const prices = cutScannerPricesAsOf(data.dates.map((d: string, j: number) => ({ time: d, value: data.closes[j] })).filter((p: any) => p.value > 0 && isFinite(p.value)), asOf);
+  if (!prices.length) return { ok: false, reason: "no prices" };
+  // `preloaded`: the metric for this name from one batch request for the whole universe
+  // (getMetricSeriesForTickers) — per-name fetches made a 72-name metric scan take minutes.
+  let pts: MetricPt[];
+  if (preloaded) {
+    pts = preloaded
+      .filter((p) => Number.isFinite(p.value))
+      .map((p) => ({ time: p.time.slice(0, 10), value: p.value }))
+      .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  } else {
+    const md = await fetchDailyMetric(ticker, metric).catch(() => null);
+    pts = md ? md.dates.map((time, i) => ({ time, value: md.closes[i] })) : [];
+  }
+  const aligned = alignMetricOnPrice(prices, pts);
+  if (!aligned) return { ok: false, reason: pts.length ? `${metric} has stopped updating` : `no ${metric}` };
+  const gate = metricWindowGate("seasonal", pts, aligned.prices);
+  if (gate?.verdict === "block") return { ok: false, reason: gate.reason, gate };
+  if (aligned.prices.length < 250) return { ok: false, reason: `under 250 bars of ${metric}`, gate };
+  return { ok: true, prices: aligned.prices, signal: aligned.signal, gate };
+}
+
+/** One Singles row, exactly as runScan builds it. `sig`: signal on a metric (absent = price). */
+export function scannerSingleRow(ticker: string, classification: string, prices: Array<{ time: string; value: number }>, sig?: ScannerSignalInput): SingleResult {
+  const analysis = analyzeTicker(prices, ticker, sig);
   let row: SingleResult;
   if (analysis) {
     const best = analysis.bestNow;
     row = { ticker, classification, currentPrice: analysis.currentPrice, bestSignal: best?.signal ?? null, bestSignalValue: best?.currentSignalValue ?? null, bestBucketLabel: best?.bucket.label ?? "—", direction: best?.direction ?? null, quality: best?.bucket.quality ?? 0, expectedMove20dPct: best?.expectedMove20dPct ?? null, expectedPrice20d: best?.expectedPrice20d ?? null, hit20d: best?.bucket.hit_20d ?? null, tradeHit20d: tradeHitOf(best?.bucket), n: best?.bucket.n ?? 0, halfLifeDays: analysis.halfLifeDays };
   } else {
-    row = { ticker, classification, currentPrice: prices[prices.length - 1].value, bestSignal: null, bestSignalValue: null, bestBucketLabel: "insufficient history (<250 bars)", direction: null, quality: 0, expectedMove20dPct: null, expectedPrice20d: null, hit20d: null, n: 0, halfLifeDays: null };
+    row = { ticker, classification, currentPrice: prices[prices.length - 1].value, bestSignal: null, bestSignalValue: null, bestBucketLabel: sig ? `insufficient ${sig.metric} history (<250 bars)` : "insufficient history (<250 bars)", direction: null, quality: 0, expectedMove20dPct: null, expectedPrice20d: null, hit20d: null, n: 0, halfLifeDays: null };
   }
   if (analysis && !analysis.bestNow) row.bestBucketLabel = "current buckets too small (n<20)";
   return row;
