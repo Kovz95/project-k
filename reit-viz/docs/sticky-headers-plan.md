@@ -62,6 +62,8 @@ There is **no shared table wrapper**: every page builds its own, which is why th
 
 ### S1 — Broken "sticky" headers (quick: wrapper + background fixes)
 
+> **SHIPPED fb11e85 (2026-11-17), prod-verified 14/14.** Wrapper div → `overflow-auto max-h-[70vh]` (+`data-scroll-table`) on Liquidity names/pairs, Macro Sensitivity, Trend Template, Attribution Screen, Regimes, Attribution Lens (also removes its toolbar collision). Header pattern everywhere: `sticky top-0 z-20 bg-card [&_th]:bg-card` (cell backgrounds, safe under border-collapse). Opaque + z-20 also on Drivers, Response legs, Pattern Screener, Scanner ×2, PCA, Analogs ×2, AnalogPeers, AnalogRank. Levels detector needed no change: its header sits above the now-capped `TableWindow`. Once the wrapper itself is the capped scroller, `overflow-hidden` ancestors above it are harmless, so no `overflow-clip` edits were needed. Not exercised by the checker (short under defaults): Liquidity pairs (4 rows), Scanner (needs a run).
+
 | Table | File | Fix |
 |---|---|---|
 | Liquidity Capacity › names | `pages/LiquidityCapacity.tsx:1042-1043` | wrapper → `ScrollTable`; opaque header |
