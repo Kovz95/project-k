@@ -95,6 +95,8 @@ Also make every see-through header from the audit opaque: Attribution Lens (`bg-
 
 ### S3 — Optimizer main results (frozen header + frozen ticker column)
 
+> **SHIPPED 226d529 (2026-11-17), prod-verified.** All six converted; Combo, MA Crossover, ROC, HARSI and Slow Stoch got opaque header cells (their z-order was already right). Prod at 1100px: Pair Optimizer PASS incl. frozen column on sideways scroll; DualMA short (13 rows); Fib + Universe regression PASS. Oscillators and RSI ran single-ticker (saved scope) and the Z heatmap is in another view, so the checker didn't scroll them; same edit as Pair Opt.
+
 DualMA `DualMAOptimizer.tsx:1074`, Momentum `MomentumOptimizer.tsx:1892`, Oscillators `Oscillators.tsx:~2275`, RSI Regime `RSIRegimeOptimizer.tsx:1962`, Z heatmap `ZScoreOptimizer.tsx:1592`, Pair Opt `PairOptimizer.tsx:907` (≈2.5k pair rows).
 
 Each: the `overflow-x-auto` wrapper becomes a `ScrollTable` (both axes, so the ticker column and header share one scroller); thead `STICKY_HEAD`; ticker header `STICKY_CORNER`; body ticker cells `STICKY_COL`; move the background from `<tr>` to each header cell. Also check the already-sticky optimizer tables (Combo, MA Crossover, ROC, HARSI, Slow Stoch, TVA) use the same z-order.
