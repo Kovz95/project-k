@@ -68,6 +68,13 @@ export function groupWords(v: MetricView): { out: string; under: string; outGree
     : { out: `${v.words.up.toLowerCase()} vs rest`, under: `${v.words.down.toLowerCase()} vs rest`, outGreen: v.upGreen };
 }
 
+/** Past tense of a rise in the view's metric, for "% rose" style headers (Event Study, M4):
+ *  Rising → "rose", Richening → "richened", Cheapening → "cheapened"; price → "rose". */
+export function upVerb(v: MetricView): string {
+  const w = v.words.up.toLowerCase();
+  return w === "richening" ? "richened" : w === "cheapening" ? "cheapened" : "rose";
+}
+
 /** SwCtx fields (lib/seasonalWindowColumns) for a view: nothing on price, so price headers are unchanged. */
 export function swCtxOf(v: MetricView): { unit?: ChangeUnitLabel; metric?: string; words?: { up: string; down: string } } {
   return v.isPrice ? {} : { unit: v.unit, metric: v.metric, words: { up: v.words.up, down: v.words.down } };

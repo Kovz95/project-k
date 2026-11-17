@@ -56,20 +56,27 @@ import { ChevronRight, ChevronDown, Play, Download, Plus, Minus, Activity } from
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import {
   mean, percentile, buildHistogram, extractColumn, computeSigmaInspect,
-  runEventStudy, emptyStudyResult,
-  HORIZONS_BY_BAR_MODE, BAR_UNIT, EXTREME_WINDOW_BY_BAR_MODE, resampleEventBundle,
+  HORIZONS_BY_BAR_MODE, BAR_UNIT,
   type EventBundle, type HorizonStats, type EventEntry, type StudyResult,
   type SigmaInspect, type SigmaBasis, type StudyBarMode,
 } from "@/lib/eventStudy";
 import {
-  newStudyCondition, studyConditionLabel, combineConditions, isCalendarType,
+  newStudyCondition, studyConditionLabel, isCalendarType,
   fetchCalendarDates, FUND_KIND_LABELS, FUND_CONDITION_KINDS, fundSeriesKey, fundSeriesMetric,
+  METRIC_COND_OPS, METRIC_COND_OP_LABELS, METRIC_COND_DENSE_OPS, metricCondParams, metricConditionGate,
   type StudyCondition, type StudyConditionType, type CalendarDates,
-  type FundConditionKind,
+  type FundConditionKind, type MetricCondOp,
 } from "@/lib/eventSources";
-import { forwardFillOnDates, fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
+import { computeStudy, metricOutcomeRefusal, type FundPts, type MetricPts, type StudyOutcome, type StudyRunResult } from "@/lib/eventStudyRun";
+import { fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
 import { getMetricSeries } from "@/lib/dataService";
-import { printOrdinalsOnDates, printsKey, FUND_MEASURES, FUND_MEASURE_LABELS, fundMeasureUnit, type FundMeasure } from "@/lib/fundamentalSignals";
+import { FUND_MEASURES, FUND_MEASURE_LABELS, fundMeasureUnit, type FundMeasure } from "@/lib/fundamentalSignals";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import MetricPicker from "@/components/MetricPicker";
+import { metricView, fmtChange, upVerb, PRICE_VIEW, type MetricView } from "@/lib/metricView";
+import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
+import { FREQ_LABEL } from "@shared/metricDensity";
+import "@/lib/hints/eventStudy";
 import { CONCEPTS, CONCEPT_GROUPS } from "@shared/fundamentalConcepts";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -100,10 +107,14 @@ interface CrossTickerResult {
   stats: HorizonStats[];
   baseline: HorizonStats[];
   eventRows: EventEntry[];
+  /** Metric outcome run, and this name has no series for the metric ("no {metric}"). */
+  noMetric?: boolean;
+  /** Metric conditions the density gate refused for this name (reasons). */
+  mcBlocked?: string[];
 }
 
 /** These read workbook dates or uploads, so they can't fire for a Yahoo-only name. */
-const WORKBOOK_ONLY_CONDITIONS = new Set<string>(["fundamental", "earnings", "ex_dividend"]);
+const WORKBOOK_ONLY_CONDITIONS = new Set<string>(["fundamental", "earnings", "ex_dividend", "metric"]);
 
 interface RunConfig {
   /** "pairset": one study per pair of the set, shown like a cross run. */
@@ -117,6 +128,14 @@ interface RunConfig {
   nonce: number;
   /** Builder-state fingerprint at run time — drives the "settings changed" hint. */
   sig: string;
+  /** Outcome metric of THIS run (null / absent = price). Results and headers read it from
+   *  the run, never from the live builder, so a metric switch can't relabel old rows. */
+  outcome?: StudyOutcome | null;
+}
+
+/** The resolved outcome for a view: null on price. */
+function outcomeOf(v: MetricView): StudyOutcome | null {
+  return v.isPrice ? null : { metric: v.metric, mode: v.mode, scale: v.spec.scale, unit: v.unit };
 }
 
 type StudySeries = { dates: string[]; closes: (number | null)[]; opens: (number | null)[]; external: boolean };
@@ -151,8 +170,8 @@ function ratioBundle(A: StudySeries, B: StudySeries, dates: string[]): EventBund
   return { dates: dts, closes: ratioClose, opens: ratioOpen };
 }
 
-function studySignature(mode: string, symbol: string, symbolB: string, conditions: StudyCondition[], combinator: string, barMode: string): string {
-  return JSON.stringify([mode, symbol, symbolB, conditions, combinator, barMode]);
+function studySignature(mode: string, symbol: string, symbolB: string, conditions: StudyCondition[], combinator: string, barMode: string, outcome?: StudyOutcome | null): string {
+  return JSON.stringify(outcome ? [mode, symbol, symbolB, conditions, combinator, barMode, outcome.metric, outcome.mode] : [mode, symbol, symbolB, conditions, combinator, barMode]);
 }
 
 /** Prose unit for horizon labels ("5 days" / "3 months"). */
@@ -162,41 +181,35 @@ function barWord(mode: StudyBarMode, n: number): string {
 }
 
 // ── Study wrapper over the shared libs ─────────────────────────────────────────
-/** Sparse fundamental prints per series key (lib/eventSources fundSeriesKey) —
- *  forward-filled onto the (possibly resampled) bar axis inside computeStudy,
- *  so coarse bar modes stay correct. */
-type FundPts = Record<string, { time: string; value: number }[]>;
+// computeStudy lives in lib/eventStudyRun (price path unchanged; metric conditions and a
+// metric outcome are optional extras).
 
-function computeStudy(
-  bundle: EventBundle,
-  conditions: StudyCondition[],
-  combinator: "AND" | "OR",
-  calendar: CalendarDates | null,
-  barMode: StudyBarMode = "daily",
-  fundPts: FundPts | null = null,
-): StudyResult {
-  const validConds = conditions.filter(Boolean);
-  const horizons = HORIZONS_BY_BAR_MODE[barMode];
-  if (validConds.length === 0) return emptyStudyResult(horizons);
-  // Coarse bar modes resample to period-end bars BEFORE condition evaluation,
-  // so conditions AND horizons are bar-denominated (a 2σ weekly move, +3
-  // months forward). Calendar dates map onto the containing coarse bar.
-  const b = resampleEventBundle(bundle, barMode);
-  // Each print series travels with its print-ordinal companion, so two
-  // consecutive equal prints still count as two events.
-  const fundSeries = fundPts
-    ? Object.fromEntries(
-        Object.entries(fundPts).flatMap(([k, pts]) => [
-          [k, forwardFillOnDates(pts ?? [], b.dates)],
-          [printsKey(k), printOrdinalsOnDates(pts ?? [], b.dates)],
-        ]),
-      )
-    : undefined;
-  const hits = combineConditions(validConds, b, combinator, calendar, {
-    extremeWindow: EXTREME_WINDOW_BY_BAR_MODE[barMode],
-    fundSeries,
+/** Inputs a run needs beyond the trigger bundle: trigger-metric points (metric
+ *  conditions) and the outcome metric's points. Both read the stored series through
+ *  getMetricSeries (client units: decimal-percent metrics ×100), never price. */
+interface MetricInputs { metricPts: MetricPts | null; metricLevel: Record<string, number | undefined>; outcomePts: { time: string; value: number }[] | null }
+
+async function fetchMetricInputs(symbol: string, conditions: StudyCondition[], outcome: StudyOutcome | null): Promise<MetricInputs> {
+  const metrics = [...new Set(conditions.filter((c) => c?.type === "metric").map((c) => metricCondParams(c).metric))];
+  const load = async (m: string) => {
+    try {
+      const pts = await getMetricSeries(symbol, m, { slim: true });
+      return (pts ?? []).filter((p) => Number.isFinite(p.value));
+    } catch { return []; }
+  };
+  const [ptsList, outcomePts] = await Promise.all([
+    Promise.all(metrics.map(load)),
+    outcome ? load(outcome.metric) : Promise.resolve(null),
+  ]);
+  const metricPts: MetricPts = {};
+  const metricLevel: Record<string, number | undefined> = {};
+  metrics.forEach((m, i) => {
+    metricPts[m] = ptsList[i];
+    // σ moves in the trigger metric's change unit: level × client scale, or % change.
+    const v = metricView(m);
+    metricLevel[m] = v.mode === "level" ? v.spec.scale : undefined;
   });
-  return runEventStudy(b, hits, { horizons });
+  return { metricPts: metrics.length ? metricPts : null, metricLevel, outcomePts: outcome ? (outcomePts as { time: string; value: number }[]) : null };
 }
 
 function needsCalendar(conditions: StudyCondition[]): boolean {
@@ -237,13 +250,58 @@ function numFmt(v: number | null | undefined, decimals = 2): string {
 }
 
 /** Column-filter columns for an event list (Date · Trigger · +h forward %).
- *  Values are already in the displayed % units. */
-function eventFilterColumns(horizons: number[], unit: string): FilterColumn<EventEntry>[] {
+ *  Values are already in the displayed units (% or the metric outcome's unit). */
+function eventFilterColumns(horizons: number[], unit: string, mctx: Pick<StudyColCtx, "metric" | "mUnit" | "upVerb"> = {}): FilterColumn<EventEntry>[] {
   return [
     { key: "date", type: "date", label: studyFilterLabel("date"), get: (ev) => ev.date },
     { key: "trigger", type: "num", label: studyFilterLabel("trigger"), get: (ev) => ev.triggerValue },
-    ...horizons.map((h): FilterColumn<EventEntry> => ({ key: `h${h}`, type: "num", label: studyFilterLabel("fwd", { h, unit }), get: (ev) => ev.fwd[h] })),
+    ...horizons.map((h): FilterColumn<EventEntry> => ({ key: `h${h}`, type: "num", label: studyFilterLabel("fwd", { h, unit, ...mctx }), get: (ev) => ev.fwd[h] })),
   ];
+}
+
+/** Header context of a run's outcome: nothing on price (headers unchanged). */
+function outcomeColCtx(v: MetricView): Pick<StudyColCtx, "metric" | "mUnit" | "upVerb"> {
+  return v.isPrice ? {} : { metric: v.metric, mUnit: v.unit, upVerb: upVerb(v) };
+}
+
+/** Formatting of a run's forward values: pctFmt on price (unchanged), else the metric unit. */
+interface OutFmt {
+  isPrice: boolean;
+  /** A signed forward value. */
+  v: (x: number | null | undefined) => string;
+  /** A difference of two averages ("+0.42 pp" / "+12.0 bp"). */
+  diff: (x: number) => string;
+  /** A spread (std dev): "1.23%" / "12.0bp". */
+  spread: (x: number) => string;
+  /** Axis tick. */
+  tick: (x: number) => string;
+  unitWord: string;
+  /** Green when the value is favourable: up on price; per the metric's direction otherwise. */
+  upGreen: boolean;
+}
+function outFmtOf(v: MetricView): OutFmt {
+  if (v.isPrice) {
+    return {
+      isPrice: true, v: (x) => pctFmt(x), diff: (x) => `${x > 0 ? "+" : ""}${x.toFixed(2)} pp`,
+      spread: (x) => `${numFmt(x)}%`, tick: (x) => `${x.toFixed(1)}%`, unitWord: "%", upGreen: true,
+    };
+  }
+  const u = v.unit;
+  const lvl = u !== "%";
+  const dU = lvl ? (u || "units") : "pp";
+  return {
+    isPrice: false,
+    v: (x) => fmtChange(x, u),
+    diff: (x) => `${x > 0 ? "+" : ""}${x.toFixed(u === "bp" ? 1 : 2)} ${dU}`,
+    spread: (x) => (Number.isFinite(x) ? (u === "bp" ? `${x.toFixed(1)}bp` : `${x.toFixed(2)}${u}`) : "—"),
+    tick: (x) => (u === "bp" ? `${x.toFixed(0)}bp` : `${x.toFixed(1)}${u}`),
+    unitWord: lvl ? (u || "units") : "%",
+    upGreen: v.upGreen,
+  };
+}
+/** chart-2 (good) / destructive (bad) for a signed value under the run's direction. */
+function toneCls(x: number, upGreen: boolean): string {
+  return (x > 0) === upGreen ? "text-chart-2" : "text-destructive";
 }
 
 function sigmaZClass(t: number): string {
@@ -270,8 +328,36 @@ function useBasketName(): (ticker: string, fallback?: string) => string {
 }
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
-function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
+/** Density chip for a metric condition on one sample name (single: the ticker; pairs: leg A;
+ *  cross: the first name). The run itself gates every name. */
+function MetricCondDensity({ cond, symbol }: { cond: StudyCondition; symbol?: string }) {
+  const p = metricCondParams(cond);
+  const { data: pts } = useQuery({
+    queryKey: ["study-mc-density", symbol ?? "", p.metric],
+    queryFn: () => getMetricSeries(symbol!, p.metric, { slim: true }).catch(() => []),
+    enabled: !!symbol && !isBasketTicker(symbol),
+    staleTime: 5 * 60_000,
+  });
+  if (!symbol || !pts) return null;
+  const gate = metricConditionGate(cond, pts);
+  const cls = gate.verdict === "block" ? "border-red-500/60 text-red-600 dark:text-red-400"
+    : gate.verdict === "warn" ? "border-amber-500/60 text-amber-600 dark:text-amber-400" : "border-border text-muted-foreground";
+  return (
+    <Hinted id="study-mc-density" hint={{ does: `How often ${p.metric} updates for ${symbol}, and whether this condition can run on it.`, read: gate.reason || "OK for this condition." }}>
+      <span data-testid="study-mc-density" data-verdict={gate.verdict}
+        className={`inline-flex items-center h-5 px-1.5 rounded border text-[10px] whitespace-nowrap self-end mb-1.5 ${cls}`}>
+        {gate.info.points ? FREQ_LABEL[gate.info.freq] : `no ${p.metric}`}{gate.verdict === "block" ? " · blocked" : gate.verdict === "warn" ? " · sparse" : ""}
+      </span>
+    </Hinted>
+  );
+}
+
+function ConditionEditor({ cond, onChange, onRemove, canRemove, outcomeIsMetric = false, sampleSymbol }: {
   cond: StudyCondition; onChange: (c: StudyCondition) => void; onRemove: () => void; canRemove: boolean;
+  /** The outcome is a metric: the opening-gap trigger (price opens) is off. */
+  outcomeIsMetric?: boolean;
+  /** Name the metric-condition density chip samples. */
+  sampleSymbol?: string;
 }) {
   const set = (k: string, v: any) => onChange({ ...cond, [k]: v });
   return (
@@ -284,7 +370,7 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
             <SelectItem value="sigma">N-σ daily move</SelectItem>
             <SelectItem value="high52">New 52-week high</SelectItem>
             <SelectItem value="low52">New 52-week low</SelectItem>
-            <SelectItem value="gap">Opening gap</SelectItem>
+            <SelectItem value="gap" disabled={outcomeIsMetric}>Opening gap{outcomeIsMetric ? " (price outcome only)" : ""}</SelectItem>
             <SelectItem value="earnings">Earnings</SelectItem>
             <SelectItem value="ex_dividend">Ex-dividend</SelectItem>
             <SelectItem value="CPI">CPI</SelectItem>
@@ -294,9 +380,86 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
             <SelectItem value="month">Start of month</SelectItem>
             <SelectItem value="window">Yearly window</SelectItem>
             <SelectItem value="fundamental">Fundamental print</SelectItem>
+            <SelectItem value="metric" data-testid="condition-type-opt-metric">Metric condition</SelectItem>
           </SelectContent>
         </Select>
       </div>
+      {cond.type === "metric" && (() => {
+        const p = metricCondParams(cond);
+        const dense = METRIC_COND_DENSE_OPS.has(p.op);
+        const isCross = p.op === "crossAbove" || p.op === "crossBelow";
+        return (
+          <>
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs text-muted-foreground">Metric</Label>
+              <Hinted id="study-mc-metric" span>
+                <MetricPicker value={p.metric} onChange={(m) => m && set("mcMetric", m)} testId="study-mc-metric" triggerClassName="h-8 max-w-[220px]" />
+              </Hinted>
+            </div>
+            <div className="flex flex-col gap-1 w-[170px]">
+              <Label className="text-xs text-muted-foreground">Condition</Label>
+              <Hinted id="study-mc-op" span>
+                <Select value={p.op} onValueChange={(v) => set("mcOp", v as MetricCondOp)}>
+                  <SelectTrigger className="h-8" data-testid="study-mc-op"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {METRIC_COND_OPS.map((o) => <SelectItem key={o} value={o} data-testid={`study-mc-op-opt-${o}`}>{METRIC_COND_OP_LABELS[o]}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Hinted>
+            </div>
+            {isCross && (
+              <div className="flex flex-col gap-1 w-[110px]">
+                <Label className="text-xs text-muted-foreground">Level</Label>
+                <Hinted id="study-mc-threshold" span>
+                  <Input type="number" step="0.1" value={p.threshold} data-testid="study-mc-threshold"
+                    onChange={(e) => { const v = parseFloat(e.target.value); set("mcThreshold", Number.isFinite(v) ? v : 0); }} className="h-8" />
+                </Hinted>
+              </div>
+            )}
+            {dense && (
+              <>
+                <div className="flex flex-col gap-1 w-[80px]">
+                  <Label className="text-xs text-muted-foreground">{p.op === "sigmaMove" ? "σ (k)" : "z (k)"}</Label>
+                  <Hinted id="study-mc-k" span>
+                    <Input type="number" step="0.1" min="0.1" value={p.k} data-testid="study-mc-k"
+                      onChange={(e) => { const v = parseFloat(e.target.value); set("mcK", Number.isFinite(v) && v > 0 ? v : 2); }} className="h-8" />
+                  </Hinted>
+                </div>
+                <div className="flex flex-col gap-1 w-[100px]">
+                  <Label className="text-xs text-muted-foreground">Window (bars)</Label>
+                  <Hinted id="study-mc-window" span>
+                    <Input type="number" step="10" min="10" value={p.window} data-testid="study-mc-window"
+                      onChange={(e) => set("mcWindow", Math.max(10, parseInt(e.target.value) || 252))} className="h-8" />
+                  </Hinted>
+                </div>
+              </>
+            )}
+            {p.op === "sigmaMove" && (
+              <div className="flex flex-col gap-1 w-[120px]">
+                <Label className="text-xs text-muted-foreground">Direction</Label>
+                <Hinted id="study-mc-direction" span>
+                  <Select value={p.direction} onValueChange={(v) => set("mcDirection", v)}>
+                    <SelectTrigger className="h-8" data-testid="study-mc-direction"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="either">Either ±σ</SelectItem>
+                      <SelectItem value="up">Up (+σ)</SelectItem>
+                      <SelectItem value="down">Down (−σ)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Hinted>
+              </div>
+            )}
+            <div className="flex flex-col gap-1 w-[100px]">
+              <Label className="text-xs text-muted-foreground">Cooldown (bars)</Label>
+              <Hinted id="study-mc-cooldown" span>
+                <Input type="number" step="1" min="0" value={p.cooldown} data-testid="study-mc-cooldown"
+                  onChange={(e) => set("mcCooldown", Math.max(0, parseInt(e.target.value) || 0))} className="h-8" />
+              </Hinted>
+            </div>
+            <MetricCondDensity cond={cond} symbol={sampleSymbol} />
+          </>
+        );
+      })()}
       {cond.type === "sigma" && (
         <>
           <div className="flex flex-col gap-1 w-[90px]">
@@ -463,12 +626,14 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
   );
 }
 
-function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShowAllSingleEvents, pairsTickerA, pairsTickerB, barMode = "daily", cf }: {
-  run: any; result: StudyResult; triggerSummary: string;
+function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShowAllSingleEvents, pairsTickerA, pairsTickerB, barMode = "daily", cf, view = PRICE_VIEW }: {
+  run: any; result: StudyRunResult; triggerSummary: string;
   showAllSingleEvents: boolean; setShowAllSingleEvents: (v: boolean) => void;
   pairsTickerA?: string; pairsTickerB?: string; barMode?: StudyBarMode;
   /** Event-log column filters (owned by the page so CSV export + presets see them). */
   cf: ColumnFilters<EventEntry>;
+  /** The RUN's outcome view (price by default). */
+  view?: MetricView;
 }) {
   // Event log: column filters → most-recent-200 cap → newest first.
   const filteredEvents = cf.apply(result.events);
@@ -478,24 +643,30 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
   // mode the study actually ran at.
   const horizons = result.stats.map((s) => s.horizon);
   const unit = BAR_UNIT[barMode];
-  const fsCtx: FsCtx = { counted: "events with a full forward window at this horizon", from: "the event bar" };
+  const f = outFmtOf(view);
+  const mctx = outcomeColCtx(view);
+  const fsCtx: FsCtx = { counted: "events with a full forward window at this horizon", from: "the event bar", ...(view.isPrice ? {} : { metric: view.metric, unit: view.unit, upVerb: upVerb(view) }) };
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge variant="secondary" data-testid="badge-symbol">{displayName(run.symbol)}</Badge>
         <Badge variant="outline">{triggerSummary}</Badge>
+        {!view.isPrice && <Badge variant="outline" data-testid="study-outcome-badge">Outcome: {view.label}</Badge>}
         <Badge variant="outline" data-testid="badge-event-count">{result.events.length} events</Badge>
         {result.events.length === 0 && (
           <span className="text-xs text-muted-foreground">
             No events match the trigger. Try loosening thresholds, switching AND→OR, or picking a different ticker.
           </span>
         )}
+        {result.mcBlocked?.length ? (
+          <span className="text-xs text-amber-400" data-testid="study-mc-blocked">Metric condition off for this name: {result.mcBlocked.join("; ")}</span>
+        ) : null}
       </div>
       {result.events.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-semibold text-muted-foreground">
-              Forward return statistics (event vs. unconditional baseline)
+              {view.isPrice ? "Forward return statistics (event vs. unconditional baseline)" : `Forward change in ${view.label} (event vs. unconditional baseline)`}
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-0">
@@ -521,22 +692,22 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                   {result.stats.map(stat => {
                     const base = result.baseline.find(b => b.horizon === stat.horizon)!;
                     const edge = Number.isFinite(stat.mean) && Number.isFinite(base.mean) ? stat.mean - base.mean : NaN;
-                    const edgeClass = Number.isFinite(edge) ? edge > 0 ? "text-chart-2" : "text-destructive" : "";
-                    const pUpClass = Number.isFinite(stat.pUp) ? stat.pUp >= 0.5 ? "text-chart-2" : "text-destructive" : "";
+                    const edgeClass = Number.isFinite(edge) ? toneCls(edge, f.upGreen) : "";
+                    const pUpClass = Number.isFinite(stat.pUp) ? (stat.pUp >= 0.5) === f.upGreen ? "text-chart-2" : "text-destructive" : "";
                     return (
                       <tr key={stat.horizon} className="border-b border-border/50 hover:bg-muted/30">
                         <td className="py-1.5 pr-3 font-medium">{`${stat.horizon} ${barWord(barMode, stat.horizon)}`}</td>
                         <td className="py-1.5 pr-3">{stat.count}</td>
-                        <td className={`py-1.5 pr-3 font-semibold ${edgeClass}`}>{pctFmt(stat.mean)}</td>
-                        <td className="py-1.5 pr-3">{pctFmt(stat.median)}</td>
-                        <td className="py-1.5 pr-3 text-muted-foreground">{numFmt(stat.std)}%</td>
+                        <td className={`py-1.5 pr-3 font-semibold ${edgeClass}`}>{f.v(stat.mean)}</td>
+                        <td className="py-1.5 pr-3">{f.v(stat.median)}</td>
+                        <td className="py-1.5 pr-3 text-muted-foreground">{f.spread(stat.std)}</td>
                         <td className={`py-1.5 pr-3 font-semibold ${pUpClass}`}>{Number.isFinite(stat.pUp) ? `${(stat.pUp * 100).toFixed(1)}%` : "—"}</td>
                         <td className="py-1.5 pr-3">{numFmt(stat.winLoss)}</td>
-                        <td className="py-1.5 pr-3 text-muted-foreground">{pctFmt(stat.p25)} / {pctFmt(stat.p75)}</td>
-                        <td className="py-1.5 pr-3 text-muted-foreground">{pctFmt(stat.min)} / {pctFmt(stat.max)}</td>
-                        <td className="py-1.5 pr-3 text-muted-foreground">{pctFmt(base.mean)}</td>
+                        <td className="py-1.5 pr-3 text-muted-foreground">{f.v(stat.p25)} / {f.v(stat.p75)}</td>
+                        <td className="py-1.5 pr-3 text-muted-foreground">{f.v(stat.min)} / {f.v(stat.max)}</td>
+                        <td className="py-1.5 pr-3 text-muted-foreground">{f.v(base.mean)}</td>
                         <td className="py-1.5 pr-3 text-muted-foreground">{Number.isFinite(base.pUp) ? `${(base.pUp * 100).toFixed(1)}%` : "—"}</td>
-                        <td className={`py-1.5 pr-3 font-semibold ${edgeClass}`}>{Number.isFinite(edge) ? `${edge > 0 ? "+" : ""}${edge.toFixed(2)} pp` : "—"}</td>
+                        <td className={`py-1.5 pr-3 font-semibold ${edgeClass}`}>{Number.isFinite(edge) ? f.diff(edge) : "—"}</td>
                       </tr>
                     );
                   })}
@@ -544,7 +715,11 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
               </table>
             </div>
             <div className="mt-2 text-[10px] text-muted-foreground leading-relaxed">
-              Returns are close-to-close from the event bar. <b>vs any day</b> subtracts the unconditional (every-bar) average at each horizon. <b>Avg win ÷ avg loss</b> = |mean(winners)| / |mean(losers)|. <b>% up</b> counts positive returns whatever the trigger's direction. Hover a header for its definition.
+              {view.isPrice ? (
+                <>Returns are close-to-close from the event bar. <b>vs any day</b> subtracts the unconditional (every-bar) average at each horizon. <b>Avg win ÷ avg loss</b> = |mean(winners)| / |mean(losers)|. <b>% up</b> counts positive returns whatever the trigger's direction. Hover a header for its definition.</>
+              ) : (
+                <>Changes in {view.metric} from the event bar ({view.mode === "pct" ? "% change" : `level change in ${view.unit || "its own units"}`}); the trigger still decides the dates. <b>vs any day</b> subtracts the unconditional (every-bar) average at each horizon. <b>% {upVerb(view)}</b> counts rises in {view.metric} whatever the trigger's direction{view.words.kind === "valuation" ? ` (a rise reads ${view.words.up.toLowerCase()})` : ""}. Hover a header for its definition.</>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -553,7 +728,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-semibold text-muted-foreground">
-              Average cumulative return path after event (day 0 = event)
+              {view.isPrice ? "Average cumulative return path after event (day 0 = event)" : `Average change in ${view.metric} after event (day 0 = event, ${f.unitWord})`}
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-0 h-64">
@@ -563,9 +738,9 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                 <XAxis dataKey="day" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
                   label={{ value: `Trading ${barWord(barMode, 2)} after event`, position: "insideBottom", offset: -4, style: { fontSize: 10, fill: "hsl(var(--muted-foreground))" } }} />
                 <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-                  tickFormatter={(v) => `${v.toFixed(1)}%`} />
+                  tickFormatter={(v) => f.tick(v)} />
                 <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", fontSize: 11 }}
-                  formatter={(v: any, k: any) => k === "cumret" ? [`${Number(v).toFixed(3)}%`, "Avg cum ret"] : [v, k]}
+                  formatter={(v: any, k: any) => k === "cumret" ? (f.isPrice ? [`${Number(v).toFixed(3)}%`, "Avg cum ret"] : [f.v(Number(v)), "Avg change"]) : [v, k]}
                   labelFormatter={(v) => `Day ${v}`} />
                 <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeDasharray="3 3" />
                 <Line type="monotone" dataKey="cumret" stroke="hsl(var(--chart-1))" strokeWidth={2} dot={false} />
@@ -581,7 +756,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
             return (
               <Card key={h}>
                 <CardHeader className="pb-1">
-                  <CardTitle className="text-xs font-semibold text-muted-foreground">{h}-{barWord(barMode, 1)} forward return distribution</CardTitle>
+                  <CardTitle className="text-xs font-semibold text-muted-foreground">{h}-{barWord(barMode, 1)} forward {f.isPrice ? "return" : `change (${f.unitWord})`} distribution</CardTitle>
                 </CardHeader>
                 <CardContent className="pt-0 h-40">
                   <ResponsiveContainer width="100%" height="100%">
@@ -593,7 +768,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                         formatter={(v: any) => [v, "Count"]}
                         labelFormatter={(label: any, payload: any) => {
                           const item = payload?.[0]?.payload;
-                          return item ? `${item.lo.toFixed(2)}% to ${item.hi.toFixed(2)}%` : label;
+                          return item ? (f.isPrice ? `${item.lo.toFixed(2)}% to ${item.hi.toFixed(2)}%` : `${f.v(item.lo)} to ${f.v(item.hi)}`) : label;
                         }} />
                       <ReferenceLine x={bins.find(b => b.lo <= 0 && b.hi >= 0)?.bucket ?? "0"}
                         stroke="hsl(var(--muted-foreground))" />
@@ -651,7 +826,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                   <tr className="text-left text-muted-foreground border-b border-border">
                     <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("date")} filter={<ColumnFilterButton cf={cf} columnKey="date" rows={result.events} />} /></th>
                     <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("trigger")} filter={<ColumnFilterButton cf={cf} columnKey="trigger" rows={result.events} />} /></th>
-                    {horizons.map(h => <th key={h} className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("fwd", { h, unit })} col={`h${h}`} filter={<ColumnFilterButton cf={cf} columnKey={`h${h}`} rows={result.events} />} /></th>)}
+                    {horizons.map(h => <th key={h} className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("fwd", { h, unit, ...mctx })} col={`h${h}`} filter={<ColumnFilterButton cf={cf} columnKey={`h${h}`} rows={result.events} />} /></th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -668,8 +843,8 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                         <td className="py-1 pr-3">{isSigmaOrGap ? pctFmt(ev.triggerValue) : numFmt(ev.triggerValue)}</td>
                         {horizons.map(h => {
                           const v = ev.fwd[h];
-                          const cls = v == null ? "" : v > 0 ? "text-chart-2" : v < 0 ? "text-destructive" : "";
-                          return <td key={h} className={`py-1 pr-3 ${cls}`}>{pctFmt(v ?? null)}</td>;
+                          const cls = v == null || v === 0 ? "" : toneCls(v, f.upGreen);
+                          return <td key={h} className={`py-1 pr-3 ${cls}`}>{f.v(v ?? null)}</td>;
                         })}
                       </tr>
                     );
@@ -781,6 +956,15 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const [isCrossRunning, setIsCrossRunning] = useState(false);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [showAllSingleEvents, setShowAllSingleEvents] = useState(false);
+  // Outcome (docs/metric-expansion-plan.md §3.9 a): price by default. Event dates still come
+  // from the trigger; the forward stats measure this metric's change.
+  const [outcomeMetric, setOutcomeMetric] = useState("close");
+  const [outcomeChange, setOutcomeChange] = useState<ChangeMode | undefined>(undefined);
+  const outcomeView = useMemo(() => metricView(outcomeMetric, outcomeChange), [outcomeMetric, outcomeChange]);
+  // Pairs (and pair sets) stay on price: the A ÷ B ratio of a metric is out of scope.
+  const builderOutcome = useMemo(() => (mode === "pairs" ? null : outcomeOf(outcomeView)), [mode, outcomeView]);
+  // Every cross / pair-set run takes a token; a run that is no longer the latest drops its results.
+  const crossRunRef = useRef(0);
 
   // Symbols the user typed in manually (any Yahoo/FMP symbol) — exempt from
   // the not-in-universe reset below, like BASKET: tickers.
@@ -845,21 +1029,29 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     queryKey: ["ticker-raw-sf", runConfig?.symbol, runConfig?.nonce],
     queryFn: async () => {
       if (!runConfig || runConfig.mode !== "single") return null;
-      const [series, calendar, fundPts] = await Promise.all([
+      const nonce = runConfig.nonce;
+      const outcome = runConfig.outcome ?? null;
+      const needMetric = !!outcome || runConfig.conditions.some((c) => c.type === "metric");
+      const [series, calendar, fundPts, metricIn] = await Promise.all([
         loadAnySeries(runConfig.symbol),
         needsCalendar(runConfig.conditions) ? fetchCalendarDates(runConfig.symbol) : Promise.resolve(null),
         fetchFundPts(runConfig.symbol, runConfig.conditions),
+        needMetric ? fetchMetricInputs(runConfig.symbol, runConfig.conditions, outcome) : Promise.resolve(null),
       ]);
-      return { series, calendar, fundPts };
+      return { nonce, series, calendar, fundPts, metricIn };
     },
     enabled: !!runConfig && runConfig.mode === "single" && dates.length > 0,
   });
 
   const singleResult = useMemo(() => {
     if (!runConfig || runConfig.mode !== "single" || !singleData?.series) return null;
+    // A payload fetched for an older run never renders under this run's headers.
+    if (singleData.nonce !== runConfig.nonce) return null;
     const s = singleData.series;
     const bundle: EventBundle = { dates: s.dates, closes: s.closes, opens: s.opens };
-    return computeStudy(bundle, runConfig.conditions, runConfig.combinator, singleData.calendar, runConfig.barMode, singleData.fundPts);
+    const mi = singleData.metricIn;
+    return computeStudy(bundle, runConfig.conditions, runConfig.combinator, singleData.calendar, runConfig.barMode, singleData.fundPts,
+      mi || runConfig.outcome ? { metricPts: mi?.metricPts, metricLevel: mi?.metricLevel, outcome: runConfig.outcome ?? null, outcomePts: mi?.outcomePts ?? null } : undefined);
   }, [runConfig, singleData]);
 
   // Pairs query (calendar dates come from symbol A when a calendar condition exists)
@@ -867,49 +1059,62 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     queryKey: ["ticker-raw-sf-pairs", runConfig?.symbol, runConfig?.symbolB, runConfig?.nonce],
     queryFn: async () => {
       if (!runConfig || runConfig.mode !== "pairs" || !runConfig.symbolB) return null;
-      const [a, b, calendar, fundPts] = await Promise.all([
+      const nonce = runConfig.nonce;
+      const needMetric = runConfig.conditions.some((c) => c.type === "metric");
+      const [a, b, calendar, fundPts, metricIn] = await Promise.all([
         loadAnySeries(runConfig.symbol),
         loadAnySeries(runConfig.symbolB),
         needsCalendar(runConfig.conditions) ? fetchCalendarDates(runConfig.symbol) : Promise.resolve(null),
         // Like the calendar, guidance prints come from leg A.
         fetchFundPts(runConfig.symbol, runConfig.conditions),
+        // Metric conditions read leg A too; pair outcomes stay on the price ratio.
+        needMetric ? fetchMetricInputs(runConfig.symbol, runConfig.conditions, null) : Promise.resolve(null),
       ]);
-      return { a, b, calendar, fundPts };
+      return { nonce, a, b, calendar, fundPts, metricIn };
     },
     enabled: !!runConfig && runConfig.mode === "pairs" && !!runConfig.symbolB && dates.length > 0,
   });
 
   const pairsResult = useMemo(() => {
     if (!runConfig || runConfig.mode !== "pairs" || !pairsData?.a || !pairsData?.b) return null;
+    if (pairsData.nonce !== runConfig.nonce) return null;
     const bundle = ratioBundle(pairsData.a, pairsData.b, dates);
-    return computeStudy(bundle, runConfig.conditions, runConfig.combinator, pairsData.calendar, runConfig.barMode, pairsData.fundPts);
+    const mi = pairsData.metricIn;
+    return computeStudy(bundle, runConfig.conditions, runConfig.combinator, pairsData.calendar, runConfig.barMode, pairsData.fundPts,
+      mi ? { metricPts: mi.metricPts, metricLevel: mi.metricLevel } : undefined);
   }, [runConfig, pairsData, dates]);
 
   const crossStopRef = useRef(false);
   const [crossStopped, setCrossStopped] = useState(false);
   const cancelCross = useCallback(() => { crossStopRef.current = true; setCrossStopped(true); }, []);
-  const runCrossStudy = useCallback(async (cfg: { tickers: RunConfig["tickers"]; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode }) => {
+  const runCrossStudy = useCallback(async (cfg: { tickers: RunConfig["tickers"]; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode; outcome?: StudyOutcome | null }) => {
+    const run = ++crossRunRef.current;
+    const stale = () => run !== crossRunRef.current;
     crossStopRef.current = false;
     setCrossStopped(false);
     setIsCrossRunning(true);
     setCrossResults(null);
     setCrossProgress({ done: 0, total: cfg.tickers.length });
     const needsCal = needsCalendar(cfg.conditions);
+    const outcome = cfg.outcome ?? null;
+    const needMetric = !!outcome || cfg.conditions.some((c) => c.type === "metric");
     const results: CrossTickerResult[] = [];
     const batchSize = 8;
     const workbookNames = cfg.tickers.filter((t) => !t.priceOnly);
     const priceOnly = cfg.tickers.filter((t) => t.priceOnly);
+    const halted = () => crossStopRef.current || stale();
     let i = 0;
     async function worker() {
-      while (i < workbookNames.length && !crossStopRef.current) {
+      while (i < workbookNames.length && !halted()) {
         const idx = i++;
         const t = workbookNames[idx];
         try {
           // Per-ticker calendar fetch is cheap: macro dates are shared/cached by dataService.
-          const [raw, calendar, fundPts] = await Promise.all([
+          const [raw, calendar, fundPts, metricIn] = await Promise.all([
             getTickerSlim(t.ticker, ["close", "open"]),
             needsCal ? fetchCalendarDates(t.ticker) : Promise.resolve(null),
             fetchFundPts(t.ticker, cfg.conditions),
+            needMetric ? fetchMetricInputs(t.ticker, cfg.conditions, outcome) : Promise.resolve(null),
           ]);
           const close = extractColumn(raw, "close", dates.length);
           const open = extractColumn(raw, "open", dates.length);
@@ -917,27 +1122,36 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
           // per ticker (the old page double-counted no-data tickers).
           if (!close.length) continue;
           const bundle: EventBundle = { dates, closes: close, opens: open };
-          const res = computeStudy(bundle, cfg.conditions, cfg.combinator, calendar, cfg.barMode, fundPts);
-          results.push({ ticker: t.ticker, name: t.name, events: res.events.length, stats: res.stats, baseline: res.baseline, eventRows: res.events });
+          const res = computeStudy(bundle, cfg.conditions, cfg.combinator, calendar, cfg.barMode, fundPts,
+            metricIn ? { metricPts: metricIn.metricPts, metricLevel: metricIn.metricLevel, outcome, outcomePts: metricIn.outcomePts } : undefined);
+          // A metric outcome never falls back to price: a name without the series says so.
+          results.push({
+            ticker: t.ticker, name: t.name, events: res.events.length, stats: res.stats, baseline: res.baseline, eventRows: res.events,
+            ...(res.noOutcome ? { noMetric: true } : {}), ...(res.mcBlocked?.length ? { mcBlocked: res.mcBlocked } : {}),
+          });
         } catch {} finally {
-          setCrossProgress(p => p ? { ...p, done: p.done + 1 } : null);
+          if (!stale()) setCrossProgress(p => p ? { ...p, done: p.done + 1 } : null);
         }
       }
     }
     await Promise.all(Array.from({ length: batchSize }, () => worker()));
+    if (stale()) return;
     // Names outside the workbook: bulk Yahoo bars, studied on their own calendar.
     // Conditions built on workbook data can't fire for them, and that's said out loud.
     setGroupLoad(null);
     if (priceOnly.length && !crossStopRef.current) {
       const blocked = cfg.conditions.find((c) => WORKBOOK_ONLY_CONDITIONS.has(c.type));
-      if (blocked) {
+      if (outcome) {
+        // Yahoo bars carry price only: never study their price under a metric outcome.
+        setGroupLoad({ total: priceOnly.length, loaded: 0, missing: [], skippedWhy: `no ${outcome.metric} outside the workbook (price only)` });
+      } else if (blocked) {
         setGroupLoad({ total: priceOnly.length, loaded: 0, missing: [], skippedWhy: `"${blocked.type}" conditions need workbook data` });
       } else {
         const names = new Map(priceOnly.map((t) => [t.ticker.toUpperCase(), t.name]));
         let loaded = 0;
         const { missing } = await loadBars([...names.keys()], {
           fields: ["opens", "closes", "adjCloses"],
-          isCancelled: () => crossStopRef.current,
+          isCancelled: () => halted(),
           onChunk: async (rows) => {
             let k = 0;
             for (const [sym, r] of Object.entries(rows)) {
@@ -953,12 +1167,14 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               } catch { /* reported as not loaded */ }
               if (++k % 10 === 0) await yieldMain();
             }
-            setCrossProgress({ done: workbookNames.length + loaded, total: cfg.tickers.length });
+            if (!stale()) setCrossProgress({ done: workbookNames.length + loaded, total: cfg.tickers.length });
           },
         });
+        if (stale()) return;
         setGroupLoad({ total: priceOnly.length, loaded, missing, skippedWhy: null, stopped: crossStopRef.current });
       }
     }
+    if (stale()) return;
     setCrossResults(results);
     setIsCrossRunning(false);
   }, [dates]);
@@ -966,6 +1182,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   // Same loop and results as a cross run, with each leg loaded once. Calendar and
   // guidance conditions read leg A, the single-pair convention.
   const runPairSetStudy = useCallback(async (cfg: { pairs: string[]; legs: string[]; conditions: StudyCondition[]; combinator: "AND" | "OR"; barMode: StudyBarMode }) => {
+    const run = ++crossRunRef.current;
+    const stale = () => run !== crossRunRef.current;
     crossStopRef.current = false;
     setCrossStopped(false);
     setIsCrossRunning(true);
@@ -978,34 +1196,43 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     await mapPool(legsOf(cfg.pairs, legSet), 8, async (sym) => {
       if (!crossStopRef.current) series.set(sym, await loadAnySeries(sym).catch(() => null));
     });
-    const legAInputs = new Map<string, Promise<[Awaited<ReturnType<typeof fetchCalendarDates>> | null, FundPts | null]>>();
+    const needMetric = cfg.conditions.some((c) => c.type === "metric");
+    const legAInputs = new Map<string, Promise<[Awaited<ReturnType<typeof fetchCalendarDates>> | null, FundPts | null, MetricInputs | null]>>();
     const inputsFor = (sym: string) => {
       let p = legAInputs.get(sym);
       if (!p) {
-        p = Promise.all([needsCal ? fetchCalendarDates(sym) : Promise.resolve(null), fetchFundPts(sym, cfg.conditions)]);
+        p = Promise.all([
+          needsCal ? fetchCalendarDates(sym) : Promise.resolve(null),
+          fetchFundPts(sym, cfg.conditions),
+          // Metric conditions read leg A (the single-pair convention); outcomes stay on the ratio's price.
+          needMetric ? fetchMetricInputs(sym, cfg.conditions, null) : Promise.resolve(null),
+        ]);
         legAInputs.set(sym, p);
       }
       return p;
     };
     const results: CrossTickerResult[] = [];
     const skipped: string[] = [];
-    for (let i = 0; i < cfg.pairs.length && !crossStopRef.current; i++) {
+    for (let i = 0; i < cfg.pairs.length && !crossStopRef.current && !stale(); i++) {
       const pair = cfg.pairs[i];
       try {
         const ab = splitPairKey(pair, legSet);
         const A = ab ? series.get(ab[0]) : null;
         const B = ab ? series.get(ab[1]) : null;
         if (!ab || !A || !B) { skipped.push(pair); continue; }
-        const [calendar, fundPts] = await inputsFor(ab[0]);
-        const res = computeStudy(ratioBundle(A, B, dates), cfg.conditions, cfg.combinator, calendar, cfg.barMode, fundPts);
-        results.push({ ticker: pair, name: "Pair ratio", events: res.events.length, stats: res.stats, baseline: res.baseline, eventRows: res.events });
+        const [calendar, fundPts, mi] = await inputsFor(ab[0]);
+        const res = computeStudy(ratioBundle(A, B, dates), cfg.conditions, cfg.combinator, calendar, cfg.barMode, fundPts,
+          mi ? { metricPts: mi.metricPts, metricLevel: mi.metricLevel } : undefined);
+        results.push({ ticker: pair, name: "Pair ratio", events: res.events.length, stats: res.stats, baseline: res.baseline, eventRows: res.events,
+          ...(res.mcBlocked?.length ? { mcBlocked: res.mcBlocked } : {}) });
       } catch {
         skipped.push(pair);
       } finally {
-        setCrossProgress((p) => (p ? { ...p, done: p.done + 1 } : null));
+        if (!stale()) setCrossProgress((p) => (p ? { ...p, done: p.done + 1 } : null));
         if (i % 8 === 7) await yieldMain(); // keep the tab responsive across hundreds of pairs
       }
     }
+    if (stale()) return;
     setCrossResults(results);
     setCrossSkipped(skipped);
     setIsCrossRunning(false);
@@ -1040,8 +1267,10 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       setTickerB(preset.tickerB);
     }
     setConditions([cond]);
-    // Sigma hand-offs are daily-calibrated (sigmaWindow in days).
+    // Sigma hand-offs are daily-calibrated (sigmaWindow in days) and price studies.
     setBarMode("daily");
+    setOutcomeMetric("close");
+    setOutcomeChange(undefined);
     setRunConfig({
       mode: presetMode, symbol: preset.ticker, symbolB: preset.tickerB,
       tickers: filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name })),
@@ -1057,13 +1286,17 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     const setRun = mode === "pairs" && pairSet.pairs.length > 0;
     return setRun
       ? studySignature("pairset", pairSet.pairs.join(","), "", conditions, combinator, barMode)
-      : studySignature(mode, ticker, mode === "pairs" ? tickerB : "", conditions, combinator, barMode);
-  }, [mode, ticker, tickerB, conditions, combinator, barMode, pairSet.pairs]);
+      : studySignature(mode, ticker, mode === "pairs" ? tickerB : "", conditions, combinator, barMode, builderOutcome);
+  }, [mode, ticker, tickerB, conditions, combinator, barMode, pairSet.pairs, builderOutcome]);
+
+  // A gap trigger needs price opens: refused while the outcome is a metric.
+  const outcomeRefusal = useMemo(() => metricOutcomeRefusal(conditions, builderOutcome), [conditions, builderOutcome]);
 
   const handleRun = useCallback(() => {
     const setRun = mode === "pairs" && pairSet.pairs.length > 0;
     if (mode === "single" && !ticker) return;
     if (mode === "pairs" && !setRun && (!ticker || !tickerB || ticker === tickerB)) return;
+    if (outcomeRefusal) return;
     const cfg: RunConfig = {
       mode: setRun ? "pairset" : mode, symbol: ticker,
       symbolB: mode === "pairs" && !setRun ? tickerB : undefined,
@@ -1071,18 +1304,33 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       conditions: conditions.map(c => ({ ...c })),
       combinator, barMode, nonce: Date.now(),
       sig: builderSig(),
+      ...(builderOutcome && !setRun ? { outcome: { ...builderOutcome } } : {}),
     };
     setRunConfig(cfg);
     setExpandedTicker(null);
     if (mode === "cross") {
       setCrossSkipped([]);
-      runCrossStudy({ tickers: cfg.tickers, conditions: cfg.conditions, combinator: cfg.combinator, barMode: cfg.barMode });
+      runCrossStudy({ tickers: cfg.tickers, conditions: cfg.conditions, combinator: cfg.combinator, barMode: cfg.barMode, outcome: cfg.outcome ?? null });
     } else if (setRun) {
       runPairSetStudy({ pairs: pairSet.pairs, legs: pairSet.legs, conditions: cfg.conditions, combinator: cfg.combinator, barMode: cfg.barMode });
     } else {
+      crossRunRef.current++; // drop any cross run still in flight
       setCrossResults(null);
     }
-  }, [mode, ticker, tickerB, crossTickers, conditions, combinator, barMode, runCrossStudy, runPairSetStudy, pairSet.pairs, pairSet.legs, builderSig]);
+  }, [mode, ticker, tickerB, crossTickers, conditions, combinator, barMode, runCrossStudy, runPairSetStudy, pairSet.pairs, pairSet.legs, builderSig, builderOutcome, outcomeRefusal]);
+
+  // Lesson from M3: a metric / change-mode switch clears the results, so rows measured on the
+  // old outcome never sit under the new outcome's headers (and in-flight runs are dropped).
+  const changeOutcome = useCallback((metric: string, change: ChangeMode | undefined) => {
+    setOutcomeMetric(metric);
+    setOutcomeChange(change);
+    crossRunRef.current++;
+    crossStopRef.current = true;
+    setIsCrossRunning(false);
+    setCrossProgress(null);
+    setCrossResults(null);
+    setRunConfig(null);
+  }, []);
 
   const triggerSummary = useMemo(() => runConfig
     ? runConfig.conditions.map(studyConditionLabel).join(runConfig.combinator === "AND" ? " AND " : " OR ")
@@ -1094,9 +1342,13 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const horizons = HORIZONS_BY_BAR_MODE[activeBarMode];
   const barUnit = BAR_UNIT[activeBarMode];
   const effRankHorizon = horizons.includes(rankHorizon) ? rankHorizon : horizons[Math.min(2, horizons.length - 1)];
+  // The RUN's outcome (headers, units, colours): price until a metric run exists.
+  const runView = useMemo(() => (runConfig?.outcome ? metricView(runConfig.outcome.metric, runConfig.outcome.mode) : PRICE_VIEW), [runConfig?.outcome]);
+  const runMctx = useMemo(() => outcomeColCtx(runView), [runView]);
+  const runFmt = useMemo(() => outFmtOf(runView), [runView]);
 
   // ── Column filters ──
-  const eventCols = useMemo(() => eventFilterColumns(horizons, barUnit), [horizons, barUnit]);
+  const eventCols = useMemo(() => eventFilterColumns(horizons, barUnit, runMctx), [horizons, barUnit, runMctx]);
   const cfSingleEvents = useColumnFilters(eventCols, { persistKey: "study-events" });
   const cfPairsEvents = useColumnFilters(eventCols, { persistKey: "study-pairs-events" });
   // Shared by whichever cross-mode ticker row is expanded (only one at a time).
@@ -1104,8 +1356,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   // Per-ticker ranked results — stats at the rank horizon, as displayed.
   // Header / filter-label context for the cross tables (lib/studyColumns).
   const crossColCtx = useMemo<StudyColCtx>(() => ({
-    h: effRankHorizon, unit: barUnit, crossUnit: runConfig?.mode === "pairset" ? "pair" : "ticker",
-  }), [effRankHorizon, barUnit, runConfig?.mode]);
+    h: effRankHorizon, unit: barUnit, crossUnit: runConfig?.mode === "pairset" ? "pair" : "ticker", ...runMctx,
+  }), [effRankHorizon, barUnit, runConfig?.mode, runMctx]);
   const crossCols = useMemo<FilterColumn<CrossTickerResult>[]>(() => {
     const st = (r: CrossTickerResult) => r.stats.find(x => x.horizon === effRankHorizon);
     const bs = (r: CrossTickerResult) => r.baseline.find(x => x.horizon === effRankHorizon);
@@ -1137,8 +1389,11 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     colFiltersCrossEvents: cfCrossEvents.filters,
     colFiltersCross: cfCross.filters,
     universePin: universePin.serialize(),
+    // Outcome metric: saved only off price (absent = price, so old snapshots load unchanged).
+    ...(outcomeMetric !== "close" ? { metric: outcomeMetric, ...(outcomeChange ? { changeMode: outcomeChange } : {}) } : {}),
   }), [mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents, pairSet.state,
-    basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters, group.serialize, universePin.serialize]);
+    basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters, group.serialize, universePin.serialize,
+    outcomeMetric, outcomeChange]);
   const { setBasketId: setStudyBasketId } = basketScope;
   const restoreStudy = useCallback((s: any) => {
     if (!s) return;
@@ -1157,6 +1412,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
           .map((c: any) => ({ ...newStudyCondition(c.type ?? "sigma"), ...c })));
       }
       if (s.barMode === "daily" || s.barMode === "weekly" || s.barMode === "monthly") setBarMode(s.barMode);
+      // Snapshots without a metric are price studies.
+      setOutcomeMetric(normalizeMetricParam(s.metric));
+      setOutcomeChange(parseChangeParam(s.changeMode));
     }
     if (s.combinator === "AND" || s.combinator === "OR") setCombinator(s.combinator);
     if (typeof s.rankHorizon === "number" && Number.isFinite(s.rankHorizon)) setRankHorizon(s.rankHorizon);
@@ -1204,7 +1462,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     if (!singleResult || !runConfig) return;
     const lines = ["Date,TriggerValue," + horizons.map(h => `Fwd_${h}${barUnit}_%`).join(","),
       ...cfSingleEvents.apply(singleResult.events).map(ev => [ev.date, ev.triggerValue.toFixed(4), ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","))];
-    downloadCsv(`${ticker}_event_study.csv`, lines.join("\n"));
+    downloadCsv(`${ticker}_event_study${csvTag(runConfig)}.csv`, lines.join("\n"));
   }, [singleResult, runConfig, ticker, cfSingleEvents.apply]);
 
   const exportPairsCsv = useCallback(() => {
@@ -1226,7 +1484,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       })];
       lines.push(cols.join(","));
     }
-    downloadCsv("cross_sectional_event_study.csv", lines.join("\n"));
+    downloadCsv(`cross_sectional_event_study${csvTag(runConfig)}.csv`, lines.join("\n"));
   }, [sortedCrossResults, runConfig]);
 
   const exportCrossEventsCsv = useCallback(() => {
@@ -1235,7 +1493,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     for (const row of sortedCrossResults)
       for (const ev of cfCrossEvents.apply(row.eventRows))
         lines.push([row.ticker, `"${row.name.replace(/"/g, '""')}"`, ev.date, Number.isFinite(ev.triggerValue) ? ev.triggerValue.toFixed(4) : "", ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","));
-    downloadCsv("cross_sectional_all_events.csv", lines.join("\n"));
+    downloadCsv(`cross_sectional_all_events${csvTag(runConfig)}.csv`, lines.join("\n"));
   }, [sortedCrossResults, runConfig, cfCrossEvents.apply]);
 
   // Aggregate stays on the FULL result set (it is the universe-wide summary);
@@ -1273,8 +1531,10 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
 
   // Distinguish "still fetching/computing" from "fetched but no usable close
   // data" — the old page's `|| !result` spun forever on dataless payloads.
-  const isLoadingSingle = !!runConfig && runConfig.mode === "single" && (loadingSingle || (!singleResult && singleData == null));
-  const noDataSingle = !!runConfig && runConfig.mode === "single" && !loadingSingle && singleData != null && !singleResult;
+  const isLoadingSingle = !!runConfig && runConfig.mode === "single" && (loadingSingle || (!singleResult && (singleData == null || singleData.nonce !== runConfig.nonce)));
+  const noDataSingle = !!runConfig && runConfig.mode === "single" && !loadingSingle && singleData != null && singleData.nonce === runConfig.nonce && !singleResult;
+  // Metric outcome, but this name has no series for it: say so, never fall back to price.
+  const noOutcomeSingle = !!runConfig?.outcome && runConfig.mode === "single" && !!singleResult?.noOutcome;
   const isLoadingPairs = !!runConfig && runConfig.mode === "pairs" && (loadingPairs || (!pairsResult && pairsData == null));
   const noDataPairs = !!runConfig && runConfig.mode === "pairs" && !loadingPairs && pairsData != null && !pairsResult;
   const pairSetActive = mode === "pairs" && pairSet.pairs.length > 0;
@@ -1282,7 +1542,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const isPairSetRun = runConfig?.mode === "pairset";
   const crossUnit = isPairSetRun ? "pair" : "ticker";
   const canRun = !(mode === "single" && !ticker) && !(mode === "pairs" && !pairSetActive && (!ticker || !tickerB || ticker === tickerB))
-    && !(mode === "cross" && crossTickers.length === 0);
+    && !(mode === "cross" && crossTickers.length === 0) && !outcomeRefusal;
   // Results on screen no longer match the builder — nudge to re-run.
   const isStale = runConfig != null
     && runConfig.sig !== builderSig();
@@ -1306,12 +1566,16 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                 colFiltersPairsEvents: cfPairsEvents.filters,
                 basketId: basketScope.basketId,
                 groupScope: group.serialize(),
+                ...(outcomeMetric !== "close" ? { metric: outcomeMetric, ...(outcomeChange ? { changeMode: outcomeChange } : {}) } : {}),
               })}
               apply={(c) => {
                 if (c?.mode === "single" || c?.mode === "cross" || c?.mode === "pairs") setMode(c.mode);
                 if (typeof c?.ticker === "string") setTicker(c.ticker);
                 if (typeof c?.tickerB === "string") setTickerB(c.tickerB);
                 if (Array.isArray(c?.conditions) && c.conditions.length) setConditions(c.conditions);
+                // Templates without a metric are price templates.
+                setOutcomeMetric(normalizeMetricParam(c?.metric));
+                setOutcomeChange(parseChangeParam(c?.changeMode));
                 if (c?.combinator === "AND" || c?.combinator === "OR") setCombinator(c.combinator);
                 if (c?.barMode === "daily" || c?.barMode === "weekly" || c?.barMode === "monthly") setBarMode(c.barMode);
                 if (Number.isFinite(c?.rankHorizon)) setRankHorizon(c.rankHorizon);
@@ -1412,6 +1676,27 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               </>
             )}
 
+            {/* Outcome (docs/metric-expansion-plan.md §3.9 a): what the forward stats measure. Price is the default. */}
+            <div className="flex flex-col gap-1" data-testid="study-outcome-wrap">
+              <Hinted id="study-outcome" span><Label className="text-xs text-muted-foreground">Outcome</Label></Hinted>
+              <MetricChangeControl
+                metric={outcomeMetric}
+                changeMode={outcomeChange}
+                onChange={(v) => {
+                  const m = normalizeMetricParam(v.metric);
+                  if (m === outcomeMetric && v.changeMode === outcomeChange) return;
+                  changeOutcome(m, v.changeMode);
+                }}
+                testIdPrefix="study-outcome"
+                disabled={mode === "pairs"}
+              />
+            </div>
+            {mode === "pairs" && outcomeMetric !== "close" && (
+              <span className="text-[10px] text-muted-foreground pb-2 max-w-[200px]" data-testid="study-outcome-pairs-note">
+                Pair studies measure the price ratio; the outcome metric applies to Single and Cross-section.
+              </span>
+            )}
+
             {/* Bar frequency: conditions + horizons run on these bars */}
             <div className="flex flex-col gap-1">
               <Label className="text-xs text-muted-foreground" title="Bar frequency the study runs on: weekly/monthly resample the series to period-end bars before condition evaluation, and horizons count those bars (e.g. +3mo).">Bars</Label>
@@ -1482,6 +1767,10 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
             <UniversePinBanner pin={universePin} liveTickers={liveCrossSyms} available={crossPoolSyms} testIdPrefix="study-pin" />
           )}
 
+          {outcomeRefusal && (
+            <div className="text-[11px] text-amber-400" data-testid="study-outcome-refused">{outcomeRefusal}</div>
+          )}
+
           {/* Conditions builder */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
@@ -1510,7 +1799,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                     <ConditionEditor cond={c}
                       onChange={updated => setConditions(prev => prev.map(x => x.id === c.id ? updated : x))}
                       onRemove={() => setConditions(prev => prev.filter(x => x.id !== c.id))}
-                      canRemove={conditions.length > 1} />
+                      canRemove={conditions.length > 1}
+                      outcomeIsMetric={!!builderOutcome}
+                      sampleSymbol={mode === "cross" ? crossTickers.find((t) => !t.priceOnly)?.ticker : ticker} />
                   </div>
                 </div>
               ))}
@@ -1572,10 +1863,16 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         </div>
       )}
 
-      {runConfig?.mode === "single" && singleResult && (
+      {noOutcomeSingle && (
+        <div className="flex flex-1 items-center justify-center text-muted-foreground text-sm" data-testid="study-outcome-no-metric">
+          No {runConfig?.outcome?.metric} for this symbol (the outcome never falls back to price).
+        </div>
+      )}
+
+      {runConfig?.mode === "single" && singleResult && !noOutcomeSingle && (
         <ResultStats run={runConfig} result={singleResult} triggerSummary={triggerSummary}
           showAllSingleEvents={showAllSingleEvents} setShowAllSingleEvents={setShowAllSingleEvents}
-          barMode={runConfig.barMode} cf={cfSingleEvents} />
+          barMode={runConfig.barMode} cf={cfSingleEvents} view={runView} />
       )}
 
       {runConfig?.mode === "pairs" && isLoadingPairs && (
@@ -1628,6 +1925,23 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
             <Badge variant="secondary">{crossResults?.length ?? 0} {crossUnit}s · {totalCrossEvents} events</Badge>
             <span className="text-xs text-muted-foreground">{(crossResults ?? []).filter(t => t.events > 0).length} {crossUnit}s had at least one match</span>
             {crossSkipped.length > 0 && <span className="text-xs text-amber-400" title={crossSkipped.join(", ")} data-testid="study-pair-skipped">{crossSkipped.length} pair{crossSkipped.length === 1 ? "" : "s"} skipped: no price data</span>}
+            {!runView.isPrice && <Badge variant="outline" data-testid="study-outcome-badge">Outcome: {runView.label}</Badge>}
+            {(() => {
+              const noM = (crossResults ?? []).filter((r) => r.noMetric);
+              return noM.length > 0 ? (
+                <span className="text-xs text-amber-400" title={noM.map((r) => r.ticker).join(", ")} data-testid="study-outcome-no-metric-count">
+                  {noM.length} {crossUnit}{noM.length === 1 ? "" : "s"}: no {runView.metric}
+                </span>
+              ) : null;
+            })()}
+            {(() => {
+              const blk = (crossResults ?? []).filter((r) => r.mcBlocked?.length);
+              return blk.length > 0 ? (
+                <span className="text-xs text-amber-400" title={blk.map((r) => `${r.ticker}: ${r.mcBlocked!.join("; ")}`).join("\n")} data-testid="study-mc-blocked-count">
+                  Metric condition off for {blk.length} {crossUnit}{blk.length === 1 ? "" : "s"} (no series or too sparse)
+                </span>
+              ) : null;
+            })()}
           </div>
 
           {crossAggregate && (
@@ -1650,10 +1964,10 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                         <tr key={row.horizon} className="border-b border-border/50 hover:bg-muted/30">
                           <td className="py-1.5 pr-3 font-medium">{`${row.horizon} ${barWord(activeBarMode, row.horizon)}`}</td>
                           <td className="py-1.5 pr-3">{row.nTickers}</td>
-                          <td className={`py-1.5 pr-3 font-semibold ${Number.isFinite(row.avgMean) && row.avgMean > 0 ? "text-chart-2" : Number.isFinite(row.avgMean) && row.avgMean < 0 ? "text-destructive" : ""}`}>{pctFmt(row.avgMean)}</td>
-                          <td className="py-1.5 pr-3">{pctFmt(row.medMean)}</td>
-                          <td className={`py-1.5 pr-3 ${Number.isFinite(row.avgPup) && row.avgPup >= 0.5 ? "text-chart-2" : "text-destructive"}`}>{Number.isFinite(row.avgPup) ? `${(row.avgPup * 100).toFixed(1)}%` : "—"}</td>
-                          <td className={`py-1.5 pr-3 font-semibold ${Number.isFinite(row.avgEdge) && row.avgEdge > 0 ? "text-chart-2" : Number.isFinite(row.avgEdge) && row.avgEdge < 0 ? "text-destructive" : ""}`}>{Number.isFinite(row.avgEdge) ? `${row.avgEdge > 0 ? "+" : ""}${row.avgEdge.toFixed(2)} pp` : "—"}</td>
+                          <td className={`py-1.5 pr-3 font-semibold ${Number.isFinite(row.avgMean) && row.avgMean !== 0 ? toneCls(row.avgMean, runFmt.upGreen) : ""}`}>{runFmt.v(row.avgMean)}</td>
+                          <td className="py-1.5 pr-3">{runFmt.v(row.medMean)}</td>
+                          <td className={`py-1.5 pr-3 ${Number.isFinite(row.avgPup) && (row.avgPup >= 0.5) === runFmt.upGreen ? "text-chart-2" : "text-destructive"}`}>{Number.isFinite(row.avgPup) ? `${(row.avgPup * 100).toFixed(1)}%` : "—"}</td>
+                          <td className={`py-1.5 pr-3 font-semibold ${Number.isFinite(row.avgEdge) && row.avgEdge !== 0 ? toneCls(row.avgEdge, runFmt.upGreen) : ""}`}>{Number.isFinite(row.avgEdge) ? runFmt.diff(row.avgEdge) : "—"}</td>
                           <td className="py-1.5 pr-3">{Number.isFinite(row.posEdgeFraction) ? `${(row.posEdgeFraction * 100).toFixed(0)}%` : "—"}</td>
                         </tr>
                       ))}
@@ -1697,9 +2011,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                       const stat = row.stats.find(x => x.horizon === effRankHorizon)!;
                       const base = row.baseline.find(x => x.horizon === effRankHorizon)!;
                       const edge = Number.isFinite(stat.mean) && Number.isFinite(base.mean) ? stat.mean - base.mean : NaN;
-                      const edgeCls = Number.isFinite(edge) ? edge > 0 ? "text-chart-2" : "text-destructive" : "";
-                      const meanCls = Number.isFinite(stat.mean) ? stat.mean > 0 ? "text-chart-2" : "text-destructive" : "";
-                      const pUpCls = Number.isFinite(stat.pUp) ? stat.pUp >= 0.5 ? "text-chart-2" : "text-destructive" : "";
+                      const edgeCls = Number.isFinite(edge) ? toneCls(edge, runFmt.upGreen) : "";
+                      const meanCls = Number.isFinite(stat.mean) ? toneCls(stat.mean, runFmt.upGreen) : "";
+                      const pUpCls = Number.isFinite(stat.pUp) ? (stat.pUp >= 0.5) === runFmt.upGreen ? "text-chart-2" : "text-destructive" : "";
                       const isExpanded = expandedTicker === row.ticker;
                       const hasEvents = row.events > 0;
                       const firstCond = runConfig.conditions[0];
@@ -1726,12 +2040,18 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                               }}
                               title="Open in Charts tab">{row.ticker}</td>
                             <td className="py-1 pr-3 text-muted-foreground truncate max-w-[220px]">{row.name}</td>
-                            <td className="py-1 pr-3">{row.events}</td>
-                            <td className={`py-1 pr-3 font-semibold ${meanCls}`}>{pctFmt(stat.mean)}</td>
-                            <td className="py-1 pr-3">{pctFmt(stat.median)}</td>
-                            <td className={`py-1 pr-3 ${pUpCls}`}>{Number.isFinite(stat.pUp) ? `${(stat.pUp * 100).toFixed(1)}%` : "—"}</td>
-                            <td className="py-1 pr-3 text-muted-foreground">{pctFmt(base.mean)}</td>
-                            <td className={`py-1 pr-3 font-semibold ${edgeCls}`}>{Number.isFinite(edge) ? `${edge > 0 ? "+" : ""}${edge.toFixed(2)} pp` : "—"}</td>
+                            <td className="py-1 pr-3" title={row.mcBlocked?.length ? `Metric condition off: ${row.mcBlocked.join("; ")}` : undefined}>{row.events}{row.mcBlocked?.length ? " *" : ""}</td>
+                            {row.noMetric ? (
+                              <td colSpan={5} className="py-1 pr-3 text-muted-foreground italic" data-testid={`study-no-metric-${row.ticker}`}>no {runView.metric}</td>
+                            ) : (
+                              <>
+                                <td className={`py-1 pr-3 font-semibold ${meanCls}`}>{runFmt.v(stat.mean)}</td>
+                                <td className="py-1 pr-3">{runFmt.v(stat.median)}</td>
+                                <td className={`py-1 pr-3 ${pUpCls}`}>{Number.isFinite(stat.pUp) ? `${(stat.pUp * 100).toFixed(1)}%` : "—"}</td>
+                                <td className="py-1 pr-3 text-muted-foreground">{runFmt.v(base.mean)}</td>
+                                <td className={`py-1 pr-3 font-semibold ${edgeCls}`}>{Number.isFinite(edge) ? runFmt.diff(edge) : "—"}</td>
+                              </>
+                            )}
                           </tr>
                           {isExpanded && hasEvents && (
                             <tr className="border-b border-border/50 bg-muted/20">
@@ -1763,7 +2083,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                                         <tr className="text-left text-muted-foreground border-b border-border">
                                           <th className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("date")} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey="date" rows={row.eventRows} />} /></th>
                                           <th className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("trigger")} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey="trigger" rows={row.eventRows} />} /></th>
-                                          {horizons.map(h => <th key={h} className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("fwd", { h, unit: barUnit })} col={`h${h}`} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey={`h${h}`} rows={row.eventRows} />} /></th>)}
+                                          {horizons.map(h => <th key={h} className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("fwd", { h, unit: barUnit, ...runMctx })} col={`h${h}`} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey={`h${h}`} rows={row.eventRows} />} /></th>)}
                                         </tr>
                                       </thead>
                                       <tbody>
@@ -1776,8 +2096,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                                             <td className="py-0.5 px-2">{isSigmaOrGap ? pctFmt(ev.triggerValue) : numFmt(ev.triggerValue)}</td>
                                             {horizons.map(h => {
                                               const v = ev.fwd[h];
-                                              const cls = v == null ? "" : v > 0 ? "text-chart-2" : v < 0 ? "text-destructive" : "";
-                                              return <td key={h} className={`py-0.5 px-2 ${cls}`}>{pctFmt(v ?? null)}</td>;
+                                              const cls = v == null || v === 0 ? "" : toneCls(v, runFmt.upGreen);
+                                              return <td key={h} className={`py-0.5 px-2 ${cls}`}>{runFmt.v(v ?? null)}</td>;
                                             })}
                                           </tr>
                                         ))}
@@ -2220,6 +2540,15 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
       </CardContent>
     </Card>
   );
+}
+
+/** File-name tag for a metric-outcome export ("_P-FFO-FY2_pct" / "_Dividend-Yield_bp"): the CSV
+ *  headers stay the machine headers (CSV policy), so the file name says what the Fwd_ columns hold. */
+function csvTag(run: RunConfig | null): string {
+  const o = run?.outcome;
+  if (!o) return "";
+  const slug = o.metric.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return `_${slug}_${o.mode === "pct" ? "pct" : o.unit || "level"}`;
 }
 
 function downloadCsv(filename: string, content: string) {
