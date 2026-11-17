@@ -112,6 +112,8 @@ Each: the `overflow-x-auto` wrapper becomes a `ScrollTable` (both axes, so the t
 - **One-liners (scroller already right):** HRP `Correlation.tsx:5699`, Pair Rank movers `PairRank.tsx:2775`, Data Manager sources `DataManager.tsx:1679`, PCA loadings `PCA.tsx:429` (frozen column; header `z-20`, corner `z-30`).
 - **Others:** Signal Engine `SignalEngineAnalyzer.tsx:1614`, Guidance Walk `GuidanceFamily.tsx:170`, P/D analog matches `PremiumDiscountLens.tsx:2732`, Similar Setups consensus `SimilarSetups.tsx:1240`, Sigma analog events `SigmaAnalogPanel.tsx:118`, Alerts run history `Alerts.tsx:224`.
 
+> **SHIPPED 809811d (2026-11-17), prod regression clean.** All 29 tables above converted (wrapper `overflow-auto max-h-[70vh]` + `data-scroll-table`, header `sticky top-0 z-20 bg-card [&_th]:bg-card`). MA Crossover grids share one capped wrapper and ROC grids one capped container, so no `overflow-clip` edits were needed. PCA loadings kept its fill scroller (`absolute inset-0`); its corner is now `z-30` and the body column opaque. HRP, Pair Rank movers and Data Manager already had capped wrappers, so only their headers changed; Sigma analogs and Alerts got the header only. Full checker on prod after deploy: the 25 S0–S3 targets show no regressions (one FAIL, opt-zscore "missing", was already failing: that target opens on a view without the table). None of the S4 tables were scroll-tested, because they need optimizer runs, saved lists or dialogs.
+
 ### S5 — Full sweep
 
 Run `verify-sticky.mjs` across **every** target from S1–S4 plus the ~60 tables already frozen (to catch regressions and any see-through header the audit missed). Fix stragglers. Add a short "Tables" section to the page-root scroll contract memory so new tables use `ScrollTable`.
