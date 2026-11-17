@@ -169,6 +169,8 @@ M2, M3 and M6 are independent of each other after M0 and can run in parallel.
 - **Tests:** a planted trigger produces the expected events; outcome-on-metric forward changes are correct in both modes.
 
 ### 3.10 Optimizers: MA Crossover, ROC, Dual MA, RSI Regime, Momentum, Range (M5)
+
+> **M5 SHIPPED 33be501 (2026-11-17)** with §1.7, §3.11, §3.12. lib/signalSeries.ts splits signal (metric, carried forward, no lookahead) from outcomes (price). Input Series "Metric…" on MA Crossover (added to the Optimize tab — it had no picker there), ROC, Dual MA, Momentum, RSI Regime, Range, Fractal Trendline; hidden workbook path that traded the metric fixed (Range ignored it). Scanner buckets and MA Slope turns on the metric, outcomes on price; hourly disabled for metrics. Metric universe scans load the metric in ONE batch request (per-name loads took 5+ min); metric values no longer shown with "$". Prod: price perf responses byte-identical; MA Crossover, Scanner and MA Slope deep dive on P/FFO FY2 verified. Known: ROC monthly signal indices not mapped back to daily (pre-existing); MA Slope→MA Cross handoff carries no metric; Scanner pairs stay on price.
 - **Now:**
   - `lib/maCrossEngine.ts:116`
   - `lib/rocEngine.ts:121`
