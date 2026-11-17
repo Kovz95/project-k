@@ -30,6 +30,8 @@ import {
   signalsForBundle,
   requiredValuationMetrics,
   UNIVERSAL_SIGNAL_CATALOG,
+  VAL_ANY_ID,
+  valAnyMetricOfPreset,
   type CatalogSignal,
   type SeriesBundle,
   type SignalDirection,
@@ -69,6 +71,9 @@ export interface SweepSettings {
   asOf?: string;
   families: SignalFamily[];
   enabledSignalIds: string[];
+  /** The metric "Valuation z (any metric)" (val.any_z) runs on; absent = P/FFO FY2.
+   *  Left unset at the default so existing scope hashes are unchanged. */
+  valAnyMetric?: string;
   /** "none" = every pair in the universe (capped), no shared-classification requirement. */
   pairCohortDim: PeerGroupKey | "none";
   /**
@@ -367,7 +372,7 @@ function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBund
 export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettings, yieldIfDue: () => Promise<void>): Promise<QualifiedSetup[]> {
   const families = new Set<SignalFamily>(settings.families);
   const ids = new Set(settings.enabledSignalIds);
-  const signals = signalsForBundle(bundle, families, ids);
+  const signals = signalsForBundle(bundle, families, ids, settings.valAnyMetric);
   const out: QualifiedSetup[] = [];
 
   const yearsBetween = (fromIdx: number) => {
@@ -525,7 +530,7 @@ export async function runUniversalSweep(opts: {
   const valMetrics = requiredValuationMetrics(new Set(settings.enabledSignalIds.filter((id) => {
     const fam = UNIVERSAL_SIGNAL_CATALOG.find((s) => s.id === id)?.family;
     return !!fam && famOn.has(fam);
-  })));
+  })), settings.valAnyMetric);
 
   const subjects: Subject[] = [];
   if (settings.mode !== "pair") {
@@ -612,7 +617,9 @@ export async function refreshFiringStatus(
     }
     const subjectRows = bySubject.get(subject)!;
     const isPair = subject.includes("/");
-    const valMetrics = requiredValuationMetrics(new Set(subjectRows.map((r) => r.signalId)));
+    // "Valuation z (any metric)" rows carry their metric in the preset id.
+    const anyMetrics = [...new Set(subjectRows.filter((r) => r.signalId === VAL_ANY_ID).map((r) => valAnyMetricOfPreset(r.presetId)))];
+    const valMetrics = requiredValuationMetrics(new Set(subjectRows.map((r) => r.signalId)), anyMetrics);
     const bundle0 = isPair
       ? await buildPairBundle(subject.split("/")[0], subject.split("/")[1], minBars)
       : await buildSingleBundle(subject, minBars, valMetrics);
@@ -624,7 +631,8 @@ export async function refreshFiringStatus(
         updated.push(r);
         continue;
       }
-      const sig = signalsForBundle(bundle, new Set([r.family]), new Set([r.signalId]))[0] as
+      const sig = signalsForBundle(bundle, new Set([r.family]), new Set([r.signalId]),
+        r.signalId === VAL_ANY_ID ? valAnyMetricOfPreset(r.presetId) : undefined)[0] as
         | CatalogSignal
         | undefined;
       const preset = sig?.paramPresets.find((p) => p.id === r.presetId);

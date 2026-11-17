@@ -36,6 +36,7 @@ import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTe
 import { harsiCellSeries, type HarsiCellSeries } from "@/lib/harsiDeciles";
 import { buildReturnTable, forecastSeries, calendarOnly, SR_DEFAULTS } from "@shared/seasonalRank";
 import { REGIME_METRIC_NAMES } from "@shared/macroRegimes";
+import { getRerateMetric } from "@/lib/valuationRerate";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
 // per bundle + kind, then each direction filters.
@@ -176,6 +177,10 @@ export interface CatalogSignal {
   };
   /** Costly signals are excluded from the sweep unless explicitly enabled. */
   costly?: boolean;
+  /** Opt-in: left out of the default set (defaultEnabledSignalIds) without being
+   *  marked slow — e.g. "Valuation z (any metric)", whose default metric would
+   *  only duplicate the fixed P/FFO FY2 signal. */
+  defaultOff?: boolean;
   /** Firing-frequency floor for this signal (per year), when it fires rarely by nature
    *  (e.g. on macro regime changes). Only ever lowers the sweep's floor. */
   freqFloorPerYear?: number;
@@ -1502,6 +1507,59 @@ function valuationZSignal(opts: {
   };
 }
 
+// "Valuation z (any metric)" (docs/metric-expansion-plan.md §3.13, M6): the same
+// 252-bar z-score extreme as the fixed signals above, on a metric picked in the
+// Signals popover (SweepSettings.valAnyMetric; absent = P/FFO FY2). Orientation
+// follows getRerateMetric(metric).lowIsCheap — multiples are cheap when LOW,
+// yields / cap rates when HIGH — so long = cheap, short = rich either way. A
+// z-score is scale-free, so the ×100 display scaling of yields doesn't matter.
+// Rows stay self-describing: a non-default metric rides in the preset id
+// ("z2@EV/EBITDA FY2"), so Refresh, alerts and the Charts hand-off re-detect on
+// the metric the row was built on whatever the setting says now; a bare id
+// ("z2") = the default metric.
+export const VAL_ANY_ID = "val.any_z";
+export const VAL_ANY_DEFAULT_METRIC = "P/FFO FY2";
+const VAL_ANY_SEP = "@";
+const VAL_ANY_PRESETS = [
+  { id: "z15", label: "252d ±1.5σ", z: 1.5 },
+  { id: "z2", label: "252d ±2σ", z: 2 },
+];
+
+/** The metric a "Valuation z (any metric)" preset id runs on ("z2@X" → X, "z2" → default). */
+export function valAnyMetricOfPreset(presetId: string): string {
+  const at = presetId.indexOf(VAL_ANY_SEP);
+  return at >= 0 ? presetId.slice(at + 1) || VAL_ANY_DEFAULT_METRIC : VAL_ANY_DEFAULT_METRIC;
+}
+
+function buildValAnyMetricSignal(metric: string): CatalogSignal {
+  const base = valuationZSignal({
+    id: VAL_ANY_ID,
+    label: "Valuation z (any metric)",
+    metric,
+    lowIsCheap: getRerateMetric(metric).lowIsCheap,
+    presets: VAL_ANY_PRESETS,
+  });
+  const isDefault = metric === VAL_ANY_DEFAULT_METRIC;
+  return {
+    ...base,
+    defaultOff: true,
+    paramPresets: base.paramPresets.map((p) => ({
+      id: isDefault ? p.id : `${p.id}${VAL_ANY_SEP}${metric}`,
+      label: `${metric}, ${p.label}`,
+      params: { ...p.params, metric },
+    })),
+  };
+}
+
+const valAnyMemo = new Map<string, CatalogSignal>();
+/** "Valuation z (any metric)" bound to one metric (memoized; blank = default). */
+export function valAnyMetricSignal(metric?: string | null): CatalogSignal {
+  const m = metric && metric.trim() ? metric : VAL_ANY_DEFAULT_METRIC;
+  let s = valAnyMemo.get(m);
+  if (!s) { s = buildValAnyMetricSignal(m); valAnyMemo.set(m, s); }
+  return s;
+}
+
 const valuationSignals: CatalogSignal[] = [
   valuationZSignal({
     id: "val.pffo_z",
@@ -1550,6 +1608,7 @@ const valuationSignals: CatalogSignal[] = [
         : detectCrossings(pct, (v) => v <= Number(p.lo));
     },
   },
+  valAnyMetricSignal(VAL_ANY_DEFAULT_METRIC),
 ];
 
 // ---------------------------------------------------------------------------
@@ -1642,12 +1701,18 @@ const fundamentalSignals: CatalogSignal[] = [
   fundSignal("fund.print_today", "Reported print (any headline row)", [{ id: "any", label: "any print", params: {} }]),
 ];
 
-/** Union of valuation metric keys needed by a set of enabled signal ids. */
-export function requiredValuationMetrics(enabledIds: Set<string>): string[] {
+/** Union of valuation metric keys needed by a set of enabled signal ids.
+ *  `valAnyMetrics` = the metric(s) "Valuation z (any metric)" runs on (absent =
+ *  its default); a refresh over saved rows passes every metric its rows carry. */
+export function requiredValuationMetrics(enabledIds: Set<string>, valAnyMetrics?: string | readonly string[] | null): string[] {
   const metrics = new Set<string>();
-  for (const s of UNIVERSAL_SIGNAL_CATALOG) {
-    if (!enabledIds.has(s.id) || !s.requires.valuation) continue;
-    for (const m of s.requires.valuation) metrics.add(m);
+  const anyList = valAnyMetrics == null ? [undefined] : typeof valAnyMetrics === "string" ? [valAnyMetrics] : valAnyMetrics.length ? valAnyMetrics : [undefined];
+  for (const s0 of UNIVERSAL_SIGNAL_CATALOG) {
+    const variants = s0.id === VAL_ANY_ID ? anyList.map((m) => valAnyMetricSignal(m)) : [s0];
+    for (const s of variants) {
+      if (!enabledIds.has(s.id) || !s.requires.valuation) continue;
+      for (const m of s.requires.valuation) metrics.add(m);
+    }
   }
   return [...metrics];
 }
@@ -1780,21 +1845,29 @@ export const UNIVERSAL_SIGNAL_CATALOG: CatalogSignal[] = [
   ...pairSignals,
 ];
 
-export function getCatalogSignal(id: string): CatalogSignal | undefined {
+/** A catalog signal by id. Pass the row's `presetId` to get "Valuation z (any
+ *  metric)" bound to the metric that preset carries (its presets then match). */
+export function getCatalogSignal(id: string, presetId?: string): CatalogSignal | undefined {
+  if (id === VAL_ANY_ID && presetId != null) return valAnyMetricSignal(valAnyMetricOfPreset(presetId));
   return UNIVERSAL_SIGNAL_CATALOG.find((s) => s.id === id);
 }
 
 /**
  * Signals runnable against a given bundle: family + explicit enablement +
  * data-requirement gating (OHLC / volume / valuation series availability).
+ * `valAnyMetric` binds "Valuation z (any metric)" (absent = its default).
  */
 export function signalsForBundle(
   b: SeriesBundle,
   enabledFamilies: Set<SignalFamily>,
   enabledIds: Set<string>,
+  valAnyMetric?: string | null,
 ): CatalogSignal[] {
   const isPair = !!b.pair;
-  return UNIVERSAL_SIGNAL_CATALOG.filter((s) => {
+  const catalog = valAnyMetric && valAnyMetric !== VAL_ANY_DEFAULT_METRIC
+    ? UNIVERSAL_SIGNAL_CATALOG.map((s) => (s.id === VAL_ANY_ID ? valAnyMetricSignal(valAnyMetric) : s))
+    : UNIVERSAL_SIGNAL_CATALOG;
+  return catalog.filter((s) => {
     if (!enabledFamilies.has(s.family)) return false;
     if (!enabledIds.has(s.id)) return false;
     if (s.mode === "pair" !== isPair) return false;
@@ -1810,7 +1883,7 @@ export function signalsForBundle(
   });
 }
 
-/** Default-enabled signal ids (everything not marked costly). */
+/** Default-enabled signal ids (everything not marked costly or opt-in). */
 export function defaultEnabledSignalIds(): string[] {
-  return UNIVERSAL_SIGNAL_CATALOG.filter((s) => !s.costly).map((s) => s.id);
+  return UNIVERSAL_SIGNAL_CATALOG.filter((s) => !s.costly && !s.defaultOff).map((s) => s.id);
 }

@@ -87,7 +87,7 @@ export const UHS_HINTS: HintCatalog = {
     read: "Gap, capitulation, streak and spike fire on every day the event occurs; the others fire once when the condition is entered.",
   },
   "uhs-family-valuation": {
-    does: `Include the ${countBy("valuation")} valuation signals: 252-bar z-score extremes of P/FFO, EV/EBITDA and FFO yield, and the dividend-yield percentile (cheap = long, rich = short).`,
+    does: `Include the ${countBy("valuation")} valuation signals: 252-bar z-score extremes of P/FFO, EV/EBITDA and FFO yield, the dividend-yield percentile, and the opt-in "Valuation z (any metric)" on a metric you pick in the Signals list (cheap = long, rich = short).`,
     read: "Workbook tickers only. Their frequency floor is the separate 'Val freq' knob and their firing rate is measured over the metric's own history.",
   },
   "uhs-family-fundamental": {
@@ -148,11 +148,16 @@ export const UHS_HINTS: HintCatalog = {
   "uhs-signals-toggle": {
     does: `Open the per-signal picker: which of the ${CATALOG_N} catalog signals (grouped by family) run in the sweep. The count shows enabled / total.`,
     read: CROSS_VS_EVENT,
-    note: `Default = every signal not marked slow (${DEFAULT_N} of ${CATALOG_N}). A family that is switched off runs none of its signals even if they are ticked here.`,
+    note: `Default = every signal not marked slow and not opt-in (${DEFAULT_N} of ${CATALOG_N}; "Valuation z (any metric)" is opt-in). A family that is switched off runs none of its signals even if they are ticked here.`,
   },
   "uhs-signals-reset": {
-    does: `Back to the default set: every signal not marked (slow) — ${DEFAULT_N} of ${CATALOG_N}.`,
+    does: `Back to the default set: every signal not marked (slow) and not opt-in — ${DEFAULT_N} of ${CATALOG_N}.`,
     note: "Stored as an empty selection, which the sweep reads as 'defaults', so new catalog signals join automatically.",
+  },
+  "uhs-val-any-metric": {
+    does: "The metric \"Valuation z (any metric)\" runs on (default P/FFO FY2). It fires when the metric's z-score against its own last 252 bars crosses ±1.5σ or ±2σ: long when the metric is cheap, short when it is rich. The entries, hit rates and returns are measured on the stock's price, as for every signal.",
+    read: "Cheap follows the metric: for a multiple (P/FFO, EV/EBITDA, P/E) LOW is cheap; for a yield or cap rate HIGH is cheap. The note beside the picker says which. The metric is read as of its own dates and carried forward onto the price dates, never earlier.",
+    note: "Tick the signal to include it; it is off by default because on P/FFO FY2 it repeats \"P/FFO z-score extreme\". Workbook names that hold the metric only. Each row remembers the metric it was built on, so Refresh firing, alerts and Plot use that metric even after you change this.",
   },
   "uhs-signal": {
     does: "Tick to sweep this signal, untick to skip it. The a×b figure is parameter presets × directions — how many setups it contributes per subject.",

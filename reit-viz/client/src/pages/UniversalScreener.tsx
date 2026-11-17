@@ -47,8 +47,12 @@ import { formatHitRate, hitRateColorClass, HORIZONS } from "@/lib/signalUtils";
 import {
   UNIVERSAL_SIGNAL_CATALOG,
   defaultEnabledSignalIds,
+  VAL_ANY_ID,
+  VAL_ANY_DEFAULT_METRIC,
   type SignalFamily,
 } from "@/lib/universalSignalCatalog";
+import MetricPicker, { VALUATION_CATEGORIES } from "@/components/MetricPicker";
+import { getRerateMetric } from "@/lib/valuationRerate";
 import {
   runUniversalSweep,
   refreshFiringStatus,
@@ -1137,7 +1141,8 @@ export default function UniversalScreener() {
                       {sigs.map((s) => {
                         const on = resolvedSettings.enabledSignalIds.includes(s.id);
                         return (
-                          <Hinted key={s.id} id="uhs-signal" side="right"><label className="flex items-center gap-1.5 py-0.5 cursor-pointer hover:text-foreground">
+                          <Fragment key={s.id}>
+                          <Hinted id="uhs-signal" side="right"><label className="flex items-center gap-1.5 py-0.5 cursor-pointer hover:text-foreground">
                             <input
                               type="checkbox"
                               checked={on}
@@ -1154,6 +1159,28 @@ export default function UniversalScreener() {
                               {s.paramPresets.length}×{s.directions.length}
                             </span>
                           </label></Hinted>
+                          {s.id === VAL_ANY_ID && (
+                            // The metric "Valuation z (any metric)" runs on; the default is
+                            // stored as "unset" so existing scope hashes don't move.
+                            <div className="flex items-center gap-1.5 pl-5 pb-0.5 text-[10px] text-muted-foreground">
+                              <span>Metric</span>
+                              <Hinted id="uhs-val-any-metric" side="right"><span className="inline-flex">
+                                <MetricPicker
+                                  value={settings.valAnyMetric || VAL_ANY_DEFAULT_METRIC}
+                                  onChange={(m) => set("valAnyMetric", m && m !== VAL_ANY_DEFAULT_METRIC ? m : undefined)}
+                                  frontCategories={VALUATION_CATEGORIES}
+                                  dense
+                                  disabled={isRunning}
+                                  testId="uhs-val-any-metric"
+                                  triggerClassName="h-6 text-[10px] font-mono min-w-[140px]"
+                                />
+                              </span></Hinted>
+                              <span title="Which way counts as cheap for this metric: long fires when it is cheap vs its own 252-bar history, short when rich.">
+                                {getRerateMetric(settings.valAnyMetric || VAL_ANY_DEFAULT_METRIC).lowIsCheap ? "low = cheap" : "high = cheap"}
+                              </span>
+                            </div>
+                          )}
+                          </Fragment>
                         );
                       })}
                     </div>

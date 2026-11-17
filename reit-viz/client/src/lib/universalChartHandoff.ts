@@ -18,7 +18,8 @@ const num = (v: unknown, d: number) => {
 };
 
 export function universalChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair"): UniversalChartConfig {
-  const sig = getCatalogSignal(signalId);
+  // presetId binds "Valuation z (any metric)" to the metric the row was built on.
+  const sig = getCatalogSignal(signalId, presetId);
   const p: Record<string, number | string> = sig?.paramPresets.find((x) => x.id === presetId)?.params ?? {};
   const legs = mode === "pair" ? subject.split("/") : null;
   const ratio: HandoffSeries | undefined = legs && legs.length === 2 ? { kind: "ratio", a: legs[0], b: legs[1], metric: "close" } : undefined;
@@ -43,7 +44,8 @@ export function universalChartConfig(signalId: string, presetId: string, subject
     // ── Valuation: the multiple / yield itself + its rolling z ──
     case "val.pffo_z":
     case "val.ev_ebitda_z":
-    case "val.ffo_yield_z": {
+    case "val.ffo_yield_z":
+    case "val.any_z": {
       const metric = sig?.requires.valuation?.[0];
       return metric ? { series: { kind: "metric", metric }, indicators: [zscore(num(p.window, 252))] } : { indicators: [] };
     }
