@@ -2634,7 +2634,7 @@ export default function MACrossoverOptimizer() {
                         </span>
                       </div></Hinted>
                       {open && (
-                        <div className="overflow-x-auto bg-background">
+                        <div data-scroll-table="" className="overflow-auto max-h-[70vh] bg-background">
                           {bullAll.length > 0 && (
                             <>
                               <div className="px-3 py-1.5 bg-emerald-600/10 border-b border-emerald-600/20">
@@ -2642,7 +2642,7 @@ export default function MACrossoverOptimizer() {
                               </div>
                               <ColumnFilterBar cf={cfGridLong} shown={longRows.length} total={bullAll.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
-                                <thead className="bg-card border-b border-border">
+                                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium"><Hinted id="ma-col-rank" hint={optHelp("rank")} span><span>{optHeader("rank")}</span></Hinted></th>
                                     <th className={longHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => longClick("side")} data-testid={`sort-grid-long-${t.ticker}-side`}><span className="inline-flex items-center gap-0.5"><Hinted id="sort-grid-long-side" span><span>{optHeader("side")}</span></Hinted>{longArrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullAll} /></span></th>
@@ -2692,7 +2692,7 @@ export default function MACrossoverOptimizer() {
                               </div>
                               <ColumnFilterBar cf={cfGridShort} shown={shortRows.length} total={bearAll.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
-                                <thead className="bg-card border-b border-border">
+                                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium"><Hinted id="ma-col-rank" hint={optHelp("rank")} span><span>{optHeader("rank")}</span></Hinted></th>
                                     <th className={shortHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("side")} data-testid={`sort-grid-short-${t.ticker}-side`}><span className="inline-flex items-center gap-0.5"><Hinted id="sort-grid-short-side" span><span>{optHeader("side")}</span></Hinted>{shortArrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearAll} /></span></th>
@@ -2839,10 +2839,10 @@ export default function MACrossoverOptimizer() {
                           : "The last run carries no current signal for this config (different signal type or an older run) — re-run Optimize."}
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
+                      <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
                         <ColumnFilterBar cf={cfScreen} shown={shownScreenRows.length} total={screenRows.length} className="px-1 py-1" />
                         <table className="w-full text-[10px] font-mono" data-testid="ma-screen-table">
-                          <thead>
+                          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                             <tr className="text-muted-foreground border-b border-border/30">
                               <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={screenRows} /></span></th>
                               <th className="text-center px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5"><Hinted id="ma-col-signalNow" hint={optHelp("signalNow")} span><span>{optHeader("signalNow")}</span></Hinted><ColumnFilterButton cf={cfScreen} columnKey="signal" rows={screenRows} /></span></th>

@@ -107,9 +107,9 @@ export function MaPairRankingPanel({ ranking, onScreen, note, configHeader = "MA
             <span className="text-muted-foreground" data-testid={`${testIdPrefix}-count`}>{rows.length} of {ranking[side].length} configs</span>
             {note && <span className="text-yellow-400" data-testid={`${testIdPrefix}-note`}>{note}</span>}
           </div>
-          <div className="overflow-x-auto">
+          <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
             <table className="w-full text-[11px] font-mono" data-testid={`${testIdPrefix}-table`}>
-              <thead className="text-[10px] text-muted-foreground border-b border-border">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-[10px] text-muted-foreground border-b border-border">
                 <tr>
                   <th className="px-2 py-1 text-right w-8 align-bottom"><ColHead col="rank" label={optHeader("rank")} hint={optHelp("rank")} hintId={`${testIdPrefix}-col-rank`} align="right" wrap={false} /></th>
                   {th("label", configHeader, "Config tested by the optimizer", "left")}

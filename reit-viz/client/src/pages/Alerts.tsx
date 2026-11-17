@@ -222,7 +222,7 @@ export default function Alerts() {
             <div className="px-6 py-1.5 border-b border-border/30 bg-muted/20 text-[10px] font-mono" data-testid={`alert-history-panel-${a.id}`}>
               {runs.length === 0 ? <span className="text-muted-foreground">No runs yet.</span> : (
                 <table className="w-full max-w-2xl">
-                  <thead><tr className="text-muted-foreground text-left">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-muted-foreground text-left">
                     <th className="font-normal pr-3"><Hinted id="alert-run-col-ran" hint="When the alert ran (your local time)." span><span>Ran</span></Hinted></th>
                     <th className="font-normal pr-3"><Hinted id="alert-run-col-data" hint="Last date of data the run screened." span><span>Data to</span></Hinted></th>
                     <th className="font-normal pr-3 text-right"><Hinted id="alert-run-col-hits" hint="Names that passed the screen on this run." span><span>Hits</span></Hinted></th>

@@ -228,9 +228,9 @@ export function PerfGroupCalls({ title, scores, busy, busyText, scope, fmtScore,
                 </div>
                 <span className="text-muted-foreground">calls need ≥ 3 scored names, ≥ 60% on their side, q ≤ 0.10 (FDR), and must not rest on one name or one other group</span>
               </div>
-              <div className="overflow-x-auto mt-1">
+              <div data-scroll-table="" className="overflow-auto max-h-[70vh] mt-1">
                 <table className="text-[10px] w-full" data-testid="pgc-table">
-                  <thead><tr className="text-muted-foreground text-left">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-muted-foreground text-left">
                     {gcTh("group")}{gcTh("direction")}{gcTh("status")}{gcTh("mean", "right")}{gcTh("poolMean", "right")}
                     {gcTh("names", "right")}{gcTh("onSide", "right")}{rangeFor && gcTh("range", "left", gcHeader("range", { kind: "perf", unit }))}{gcTh("p", "right")}{gcTh("q", "right")}{gcTh("note")}
                   </tr></thead>

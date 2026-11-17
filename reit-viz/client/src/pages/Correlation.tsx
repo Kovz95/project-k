@@ -5697,7 +5697,7 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
           </div>
           <div className="max-h-64 overflow-auto">
             <table className="w-full text-[10px] font-mono">
-              <thead className="text-muted-foreground">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground">
                 <tr>{HRP_COLUMNS.map((d, i) => (
                   <HintTh key={d.key} col={d.key} label={headerOf(d, undefined)} hint={helpOf(d, undefined)} align={i === 0 ? "left" : "right"} className="px-1 font-normal" hintId={`hrp-col-${d.key}`} />
                 ))}</tr>

@@ -116,7 +116,7 @@ export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, l
           <AvgPath path={result.avgPath} sign={sign} fmt={f} />
         </div>
         <table className="text-[11px] font-mono" data-testid={`sigma-analog-events-${ticker}`}>
-          <thead className="text-muted-foreground"><tr>
+          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground"><tr>
             <th className="text-left pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.date} col="sap-date" /></th>
             <th className="text-right pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.z} col="sap-z" align="right" /></th>
             {result.stats.map((s) => <th key={s.horizon} className="text-right pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.fwd(s.horizon, unit)} col={`sap-fwd${s.horizon}`} align="right" /></th>)}

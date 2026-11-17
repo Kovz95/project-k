@@ -1311,10 +1311,10 @@ export default function ZScoreOptimizer() {
                   )}
                 </div>
                 {!screening && screenRows && (
-                  <div className="overflow-x-auto">
+                  <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
                     <ColumnFilterBar cf={cfScreen} shown={firingRows.length} total={firingRowsBase.length} className="px-2 py-1 border-b border-border" />
                     <table className="w-full text-[10px] font-mono">
-                      <thead>
+                      <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                         <tr className="bg-card text-muted-foreground">
                           {([["ticker", "Ticker", "text-left"], ["lastDate", "Last signal", "text-left"], ["barsSince", optHeader("barsSince"), "text-right"], ["count", optHeader("signals"), "text-right"], ["hit", optHeader("hit", { h: "3M" }), "text-right"], ["avg", optHeader("avg", { h: "3M" }), "text-right"]] as const).map(([key, label, cls]) => (
                             <th key={key} className={`${cls} px-2 py-1 font-bold`}><span className="inline-flex items-center gap-0.5">{key === "ticker" ? label : <Hinted id={`z-screen-col-${key}`} hint={key === "lastDate" ? "Date the screened config last fired on this name." : key === "barsSince" ? optHelp("barsSince") : key === "count" ? optHelp("signals") : key === "hit" ? optHelp("hit", { h: "3M" }) : optHelp("avg", { h: "3M" })} span><span>{label}</span></Hinted>}<ColumnFilterButton cf={cfScreen} columnKey={key} rows={firingRowsBase} /></span></th>

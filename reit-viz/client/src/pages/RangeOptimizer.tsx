@@ -923,9 +923,9 @@ function BandTable({
             : "No bands met the filters. Try lowering Min Lift or Min Hits."}
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
           <table className="w-full text-[11px] font-mono">
-            <thead className="bg-muted/40">
+            <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
               <tr>
                 <th className="text-left px-2 py-1 font-bold" data-testid={`range-band-col-band-${side}`}><SortHeader label="Band" columnKey="band" sort={sort} hint={getHint("range-band-col-band")} hintId="range-band-col-band" filter={<ColumnFilterButton cf={cf} columnKey="band" rows={baseRows} />} /></th>
                 <th className="text-right px-2 py-1 font-bold" data-testid={`range-band-col-hits-${side}`}><SortHeader label="Bars in band" columnKey="hits" sort={sort} hint={getHint("range-band-col-hits")} hintId="range-band-col-hits" filter={<ColumnFilterButton cf={cf} columnKey="hits" rows={baseRows} />} align="right" /></th>

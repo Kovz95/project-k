@@ -2828,7 +2828,7 @@ export default function ROCOptimizer() {
                       )}
                       </div>
                       {isExpanded && (
-                        <div className="border-t border-border">
+                        <div data-scroll-table="" className="border-t border-border overflow-auto max-h-[70vh]">
                           {/* Long table */}
                           {bullBase.length > 0 && (
                             <>
@@ -2839,7 +2839,7 @@ export default function ROCOptimizer() {
                               </div>
                               <ColumnFilterBar cf={cfGridLong} shown={bullFiltered.length} total={bullBase.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
-                                <thead className="bg-card border-b border-border">
+                                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     {(() => {
                                       const thCls = (col: string, base: string) =>
@@ -2955,7 +2955,7 @@ export default function ROCOptimizer() {
                               </div>
                               <ColumnFilterBar cf={cfGridShort} shown={bearFiltered.length} total={bearBase.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
-                                <thead className="bg-card border-b border-border">
+                                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     {(() => {
                                       const thCls = (col: string, base: string) =>

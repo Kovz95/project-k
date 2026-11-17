@@ -427,9 +427,9 @@ function LoadingsHeatmap({
     <div className="absolute inset-0 overflow-auto p-1">
       <PagedRowsBar pager={rowsPager} testId="pca-heatmap-pager" />
       <table className="text-[10px] font-mono border-collapse">
-        <thead>
+        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
           <tr>
-            <th className="p-1 border border-border/30 bg-card/50 sticky left-0 z-10" />
+            <th className="p-1 border border-border/30 bg-card sticky left-0 z-30" />
             {Array.from({ length: comps }, (_, c) => (
               <th key={c} className="p-1 border border-border/30 bg-card/50 text-muted-foreground font-normal align-bottom" data-col={`pc-${c + 1}`}>
                 <ColHead
@@ -452,7 +452,7 @@ function LoadingsHeatmap({
           {rowsPager.shown.map((label, shownAt) => { const i = rowsPager.start + shownAt; return (
             <tr key={i}>
               <td
-                className="p-1 border border-border/30 bg-card/50 font-semibold text-muted-foreground whitespace-nowrap sticky left-0 z-10"
+                className="p-1 border border-border/30 bg-card font-semibold text-muted-foreground whitespace-nowrap sticky left-0 z-10"
                 title={label}
               >
                 {label}

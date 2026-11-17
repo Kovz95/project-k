@@ -557,9 +557,9 @@ export function BasketMetricInspector({
         {!loading && !error && rows.length > 0 && (
           <>
             <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="mb-1" />
-            <div className="overflow-x-auto border border-border rounded">
+            <div data-scroll-table="" className="overflow-auto max-h-[70vh] border border-border rounded">
               <table className="w-full text-[11px] font-mono">
-                <thead className="bg-muted/60 text-muted-foreground">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground">
                   <tr>
                     <th className="text-left px-2 py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
                     <th className="text-right px-2 py-1"><SortHeader label="Value" columnKey="value" sort={sort} align="right" hintId="bmi-col-value"

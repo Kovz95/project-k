@@ -1677,7 +1677,7 @@ function WorkbookTickerTable({
     <div className="max-h-48 overflow-y-auto">
       <ColumnFilterBar cf={cf} shown={filtered.length} total={baseRows.length} className="py-1" />
       <table className="w-full text-[10px]">
-        <thead>
+        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
           <tr className="text-muted-foreground border-b border-border">
             <th className="text-left py-1 pr-2 font-medium"><SortHeader label="Ticker" columnKey="ticker" sort={tickerSort} filter={btn("ticker")} /></th>
             <th className="text-right py-1 px-2 font-medium"><SortHeader label="# dates" columnKey="dates" sort={tickerSort} align="right" hintId="datamanager-sources-col-dates" hint={{ does: "Dated rows stored for this ticker in this workbook." }} filter={btn("dates")} /></th>

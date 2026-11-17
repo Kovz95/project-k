@@ -374,9 +374,9 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
             </div>
             <span className="text-muted-foreground">{res.tests} tests run · calls need ≥ 3 voting names, ≥ 40% of the group and q ≤ 0.10 (FDR); relative calls must not rest on one other group</span>
           </div>
-          <div className="overflow-x-auto mt-1">
+          <div data-scroll-table="" className="overflow-auto max-h-[70vh] mt-1">
             <table className="text-[10px] w-full" data-testid="sgc-table">
-              <thead><tr className="text-muted-foreground text-left">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-muted-foreground text-left">
                 {gcTh("group")}{gcTh("stream")}{gcTh("direction")}{gcTh("status")}
                 {gcTh("favour", "right", gcHeader("favour", gcCtx))}{gcTh("poolShare", "right", gcHeader("poolShare", gcCtx))}{gcTh("names", "right")}{gcTh("counter", "right")}
                 {gcTh("period")}{gcTh("range", "left", gcHeader("range", gcCtx))}{gcTh("p", "right")}{gcTh("q", "right")}{gcTh("note")}

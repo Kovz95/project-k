@@ -1172,14 +1172,14 @@ export default function DualMAOptimizer() {
                                   <div className="text-[9px] font-mono text-muted-foreground mb-1 uppercase tracking-wider">
                                     Top-{r.topK.length} configs (sorted by Sharpe)
                                   </div>
-                                  <div className="overflow-x-auto">
+                                  <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
                                     {(() => {
                                       const topRows: TopKRow[] = r.topK.map((res, idx) => ({ ...res, idx }));
                                       const topShown = cfTopK.apply(topRows);
                                       return (<>
                                     <ColumnFilterBar cf={cfTopK} shown={topShown.length} total={topRows.length} className="mb-1" />
                                     <table className="w-full text-[9px] font-mono" data-testid="dualma-topk-table">
-                                      <thead>
+                                      <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                                         <tr className="text-muted-foreground border-b border-border/30">
                                           <th className="text-left px-1 py-0.5"><Hinted id="dualma-col-rank" hint={optHelp("rank")} span><span>{optHeader("rank")}</span></Hinted></th>
                                           <th className="text-left px-1 py-0.5"><FH hint={DUALMA_COL.bestParams} label="Params" cf={cfTopK} k="params" rows={topRows} /></th>
@@ -1462,9 +1462,9 @@ export default function DualMAOptimizer() {
                       Last {tradeRowsShown.length} of {tradeRowsFiltered.length} Trades
                     </div>
                     <ColumnFilterBar cf={cfTrades} shown={tradeRowsFiltered.length} total={tradeRowsAll.length} className="mb-1" />
-                    <div className="overflow-x-auto">
+                    <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
                       <table className="w-full text-[9px] font-mono" data-testid="dualma-trades-table">
-                        <thead>
+                        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                           <tr className="text-muted-foreground border-b border-border/30">
                             <th className="text-left px-1 py-0.5"><Hinted id="dualma-col-trade-num" hint="Trade number, oldest first." span><span>Trade #</span></Hinted></th>
                             <th className="text-center px-1 py-0.5"><FH hint="Long or short trade." label="Long / short" cf={cfTrades} k="side" rows={tradeRowsAll} /></th>
@@ -1586,10 +1586,10 @@ export default function DualMAOptimizer() {
                     {screening ? "Screening…" : screenRows.length ? "No names fire this config under the current filter." : "No results."}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
                     <ColumnFilterBar cf={cfScreen} shown={firingRows.length} total={baseFiringRows.length} className="mb-1" />
                     <table className="w-full text-[10px] font-mono" data-testid="dualma-screen-table">
-                      <thead>
+                      <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                         <tr className="text-muted-foreground border-b border-border/30">
                           <th className="text-left px-2 py-1 font-bold"><FH label="Ticker" cf={cfScreen} k="ticker" rows={baseFiringRows} /></th>
                           <th className="text-left px-2 py-1 font-bold">

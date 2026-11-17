@@ -1848,7 +1848,7 @@ export default function LevelsAndTrendlines() {
                       <summary className="cursor-pointer select-none text-[10px] font-mono font-bold text-muted-foreground hover:text-foreground py-0.5">{c} ({rows.length})</summary>
                       <TableWindow count={rows.length} testId={`cs-window-${slug}`}>{(w) => (
                       <table className="w-full text-[11px]">
-                        <thead className="bg-card/40">
+                        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                           <tr>
                             <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-ticker"><SortHeader label="Ticker" columnKey="ticker" sort={sort} hint={getHint("cs-col-ticker")} hintId="cs-col-ticker" filter={<ColumnFilterButton cf={cfCross} columnKey="ticker" rows={volFilteredResults} />} /></th>
                             <th className="text-left px-2 py-1 font-mono" data-testid="cs-col-kind"><SortHeader label="Kind" columnKey="kind" sort={sort} hint={getHint("cs-col-kind")} hintId="cs-col-kind" filter={<ColumnFilterButton cf={cfCross} columnKey="kind" rows={volFilteredResults} />} /></th>

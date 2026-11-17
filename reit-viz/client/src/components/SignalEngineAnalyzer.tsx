@@ -1610,9 +1610,9 @@ function ResultView({
               >
                 {category}
               </div>
-              <div className="border border-border/30 rounded overflow-x-auto">
+              <div data-scroll-table="" className="border border-border/30 rounded overflow-auto max-h-[70vh]">
                 <table className="w-full text-[10px] font-mono">
-                  <thead className="bg-card/40 text-muted-foreground">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground">
                     <tr>
                       <th className="text-left px-2 py-1 w-[44px]">Chart</th>
                       <th className="text-left px-2 py-1"><SortHeader label="Signal" columnKey="signal" sort={sort} hint={{ does: "The indicator and its trigger rule being tested on this series." }} filter={fb("signal")} /></th>

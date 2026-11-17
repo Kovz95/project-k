@@ -2773,7 +2773,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   <ColumnFilterBar cf={cfCalls} shown={moverRows.length} total={moverBase.length} className="px-2 py-1 border-b border-border/40" />
                   <div className="max-h-[520px] overflow-auto">
                     <table className="w-full">
-                      <thead className="text-[10px] text-muted-foreground"><tr>
+                      <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-[10px] text-muted-foreground"><tr>
                         {(["ticker", "to", "from", "delta"] as const).map((k) => { const c = colOf(PRK_CALLS, k, undefined); return (
                           <th key={k} className={`${k === "ticker" ? "text-left" : "text-right"} px-2 align-bottom`}><ColHead col={k} hintId={`prk-calls-col-${k}`} label={c.label} hint={c.hint} align={k === "ticker" ? "left" : "right"} filter={<ColumnFilterButton cf={cfCalls} columnKey={k} rows={moverBase} />} /></th>
                         ); })}

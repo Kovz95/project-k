@@ -1847,10 +1847,10 @@ export default function ComboOptimizer() {
                   )}
                 </div>
                 {!screening && screenRows && (
-                  <div className="overflow-x-auto">
+                  <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
                     <ColumnFilterBar cf={cfScreen} shown={firingRows.length} total={baseFiringRows.length} className="px-2 py-1 border-b border-border" />
                     <table className="w-full text-[10px] font-mono" data-testid="combo-screen-table">
-                      <thead>
+                      <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                         <tr className="bg-card text-muted-foreground">
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={baseFiringRows} /></span></th>
                           <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Last signal<ColumnFilterButton cf={cfScreen} columnKey="lastDate" rows={baseFiringRows} /></span></th>

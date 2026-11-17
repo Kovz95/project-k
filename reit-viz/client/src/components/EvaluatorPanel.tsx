@@ -2097,9 +2097,9 @@ function HitConditionsTable({
       <ColumnFilterBar cf={cf} shown={hcFiltered.length} total={hcBaseRows.length} />
 
       {/* Table */}
-      <div className="overflow-x-auto">
+      <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
         <table className="w-full text-[10px] font-mono">
-          <thead className="text-[9px] text-muted-foreground uppercase tracking-wide border-b border-border/40">
+          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-[9px] text-muted-foreground uppercase tracking-wide border-b border-border/40">
             <tr>
               <th className="text-left px-1 py-1" data-testid="shared-eval-hc-col-indicator"><SortHeader label="Indicator" columnKey="indicator" sort={sort} filter={fb("indicator")} hint={getHint("shared-eval-hc-col-indicator")} hintId="shared-eval-hc-col-indicator" /></th>
               <th className="text-center px-1 py-1" data-testid="shared-eval-hc-col-hit-median"><SortHeader label="Hit median" columnKey="hitMedian" sort={sort} align="center" filter={fb("hitMedian")} hint={getHint("shared-eval-hc-col-hit-median")} hintId="shared-eval-hc-col-hit-median" /></th>

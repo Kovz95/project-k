@@ -166,9 +166,9 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
             </div>
           )}
           {loaded && walkRows.length > 0 && (
-            <div className="overflow-x-auto">
+            <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
               <table className="w-full text-[11px] border-collapse" data-testid="guidance-table">
-                <thead><tr className="text-left text-muted-foreground border-b border-border">
+                <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-left text-muted-foreground border-b border-border">
                   {GUIDANCE_HEADS.map((h) => (
                     <th key={h.col} data-col={h.col} className="py-1 pr-2 font-medium align-bottom">
                       <Hinted id={`col-guidance-${h.col}`} hint={h.hint} span><span className="leading-tight">{h.label}</span></Hinted>

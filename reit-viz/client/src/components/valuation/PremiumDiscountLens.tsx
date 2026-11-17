@@ -2727,10 +2727,10 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               <summary className="px-3 py-1.5 text-[10px] font-mono text-muted-foreground hover:text-foreground cursor-pointer select-none">
                 Show top-{similarAnalysis.matches.length} matched dates
               </summary>
-              <div className="px-3 pb-2 overflow-x-auto">
+              <div data-scroll-table="" className="px-3 pb-2 overflow-auto max-h-[70vh]">
                 <ColumnFilterBar cf={cfAnalog} shown={sortedAnalogMatches.length} total={similarAnalysis.matches.length} className="py-1" />
                 <table className="w-full text-[10px] font-mono">
-                  <thead>
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                     <tr className="text-muted-foreground/70 uppercase tracking-wider">
                       {(["date", "zPrem", "zGrowth", "distance", "fwd3M", "fwd6M", "fwd1Y"] as const).map((k) => (
                         <th key={k} className={`${k === "date" ? "text-left" : "text-right"} font-normal ${k === "fwd1Y" ? "" : "pr-3"} py-1 align-bottom`}>

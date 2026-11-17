@@ -1235,10 +1235,10 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
         <ColumnFilterBar cf={cf} shown={shownRows.length} total={consensus.rows.length} className="py-1" />
         <table className="w-full text-[10px] font-mono" data-testid="ss-consensus-table">
-          <thead className="bg-card">
+          <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
             <tr className="text-muted-foreground/70">
               {([["preset", "preset", "left"], ["n", "n", "right"], ["med1M", "med1M", "right"], ["med3M", "med3M", "right"], ["med6M", "med6M", "right"], ["med1Y", "med1Y", "right"],
                 ["hLong3M", "cHLong3M", "right"], ["hShort3M", "cHShort3M", "right"], ["dir3M", "dir3M", "center"]] as [string, string, "left" | "right" | "center"][]).map(([k, ck, al]) => {
