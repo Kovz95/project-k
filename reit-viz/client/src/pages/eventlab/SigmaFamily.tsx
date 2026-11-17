@@ -1035,6 +1035,10 @@ export default function SigmaFamily({ onOpenStudy }: {
   // ---------------------------------------------------------------------------
   // loadHistoricalData
   // ---------------------------------------------------------------------------
+  // A new metric / change mode starts from an empty table so the loading state shows,
+  // instead of the previous run's rows sitting under the new metric's headers and units.
+  const rowsSeriesKey = `${seriesMetric}|${isMetric ? mv.mode : ""}`;
+  React.useEffect(() => { setLiveRows([]); }, [rowsSeriesKey]);
   const historyRunRef = React.useRef(0);
   // Read at call / merge time by fetchLiveQuotes: an interval or effect can hold an old
   // closure (isMetric = false) after the user switched to a metric.
