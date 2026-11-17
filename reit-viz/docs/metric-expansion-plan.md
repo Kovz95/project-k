@@ -136,6 +136,8 @@ M2, M3 and M6 are independent of each other after M0 and can run in parallel.
 - **Tests:** existing `test-seasonal-group-calls` / `test-perf-group-validate`, plus one metric case.
 
 ### 3.6 Event Lab › Sigma (M3)
+
+> **M3 SHIPPED 6ce69b6 + Sigma fixes badf0b2 / fd8d948 / e364831 / ed94bc0 (2026-11-17)** with §3.7 and §3.8. Sigma: σ of the chosen change (bp vol for yields), density floor = 60% of the window (15–60; a fixed 60 refused every metric on 30/60d lookbacks), SPY/VNQ stay on price. Macro Sensitivity: Y metric (β in bp of Y per bp). Macro Regime: quadrant stats in the metric unit, Sharpe hidden in level mode. Post-deploy prod check caught Sigma showing PRICE rows under metric headers; fixed with a history-run token, quote merges tied to the run and to the CURRENT metric (ref), and clearing the table on a metric switch so the loading state shows. Prod: price perf responses byte-identical; Sigma (P/FFO, Dividend Yield), Macro Sensitivity and Macro Regime on Dividend Yield verified.
 - **Now:** SigmaFamily.tsx:1092 `fetchMetricSeriesBatch("close", minBars)`, :1583 `fetchMetricSeries(t.ticker, "close")`, :1283 `loadBars` for names outside the universe. SigmaAnalogPanel's past moves.
 - **Change:**
   - Metric picker. σ is σ of the chosen change (log return for price and multiples, level change in bp for yields and spreads).
