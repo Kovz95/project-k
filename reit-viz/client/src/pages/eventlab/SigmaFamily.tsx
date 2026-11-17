@@ -1036,6 +1036,10 @@ export default function SigmaFamily({ onOpenStudy }: {
   // loadHistoricalData
   // ---------------------------------------------------------------------------
   const historyRunRef = React.useRef(0);
+  // Read at call / merge time by fetchLiveQuotes: an interval or effect can hold an old
+  // closure (isMetric = false) after the user switched to a metric.
+  const isMetricRef = React.useRef(isMetric);
+  isMetricRef.current = isMetric;
   const loadHistoricalData = React.useCallback(async () => {
     // Only the LATEST run may write results: switching metric / settings starts a new run while
     // an older one (e.g. a restored metric) can still be in flight and would otherwise land last.
@@ -1339,7 +1343,7 @@ export default function SigmaFamily({ onOpenStudy }: {
   // ---------------------------------------------------------------------------
   const fetchLiveQuotes = React.useCallback(async () => {
     // A metric run has no live quotes (rows carry the latest stored move).
-    if (!liveRows.length || isMetric) return;
+    if (!liveRows.length || isMetric || isMetricRef.current) return;
     // Quotes belong to the rows of THIS history run: if the user switches metric (or any
     // setting) while they are in flight, a newer run owns the rows and the price quotes must
     // not be merged into them (they turned a Dividend Yield table into prices on prod).
@@ -1390,8 +1394,8 @@ export default function SigmaFamily({ onOpenStudy }: {
       const firstWithState = data.quotes.find((q: any) => q.marketState);
       if (firstWithState?.marketState) setMarketState(firstWithState.marketState);
       const sqrtN = Math.sqrt(Math.max(1, horizonN));
-      if (quoteRun !== historyRunRef.current) return;
-      setLiveRows((prev) => quoteRun !== historyRunRef.current ? prev :
+      if (quoteRun !== historyRunRef.current || isMetricRef.current) return;
+      setLiveRows((prev) => quoteRun !== historyRunRef.current || isMetricRef.current ? prev :
         prev.map((row) => {
           const quote = quoteMap.get(row.ticker);
           if (!quote) return row;
