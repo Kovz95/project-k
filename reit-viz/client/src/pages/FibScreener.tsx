@@ -695,10 +695,10 @@ export default function FibScreener() {
           {results.length === 0 && !running ? (
             <div className="p-3 text-[11px] text-muted-foreground">No results yet. Set the scope and config above, then click Run.</div>
           ) : (
-            <TableWindow count={sortedRows.length} className="overflow-x-auto" testId="fib-table-window">{(w) => (<>
+            <TableWindow count={sortedRows.length} testId="fib-table-window">{(w) => (<>
               <ColumnFilterBar cf={cf} shown={cfRows.length} total={displayRows.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
-                <thead className="bg-card/40 sticky top-0">
+                <thead className="bg-card sticky top-0 z-20">
                   <tr>
                     <th className="px-2 py-1">
                       <input type="checkbox"

@@ -459,10 +459,10 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
           {results.length === 0 && !running ? (
             <div className="p-3 text-[11px] text-muted-foreground">No gaps yet. Set the filters and date range above, then click Run.</div>
           ) : (
-            <TableWindow count={sortedResults.length} className="overflow-x-auto" testId="gapfill-table-window">{(w) => (<>
+            <TableWindow count={sortedResults.length} testId="gapfill-table-window">{(w) => (<>
               <ColumnFilterBar cf={cf} shown={cfResults.length} total={results.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
-                <thead className="bg-card/40 sticky top-0">
+                <thead className="bg-card sticky top-0 z-20">
                   <tr>
                     <th className="px-2 py-1">
                       <input

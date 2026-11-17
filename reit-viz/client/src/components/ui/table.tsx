@@ -6,6 +6,8 @@ const Table = React.forwardRef<
   HTMLTableElement,
   React.HTMLAttributes<HTMLTableElement>
 >(({ className, ...props }, ref) => (
+  // Unused today. Its wrapper is an UNCAPPED scroller, so a sticky header inside it
+  // scrolls away with the page. For long tables use components/ScrollTable instead.
   <div className="relative w-full overflow-auto">
     <table
       ref={ref}

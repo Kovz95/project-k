@@ -42,10 +42,14 @@ export function TableWindow({
     const end = Math.min(count, start + span);
     w = { on, start, end, padTop: start * rowHeight, padBottom: (count - end) * rowHeight };
   }
+  // Always a capped scroller on both axes, even below the threshold: an unbounded
+  // box (or a caller's overflow-x-auto) would become the sticky container and the
+  // header would scroll away with the page (docs/sticky-headers-plan.md).
   return (
     <div
       className={className}
-      style={on ? { maxHeight: height, overflowY: "auto" } : undefined}
+      style={{ maxHeight: height, overflow: "auto" }}
+      data-scroll-table=""
       // Stepped, so a scroll tick inside the overscan renders nothing.
       onScroll={on ? (e) => setTop(Math.floor(e.currentTarget.scrollTop / (rowHeight * STEP)) * rowHeight * STEP) : undefined}
       data-testid={testId}

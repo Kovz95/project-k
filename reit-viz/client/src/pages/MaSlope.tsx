@@ -1402,9 +1402,9 @@ export default function MaSlope() {
             <div className="px-3 py-1 text-[10px] text-amber-400 border-b border-border" data-testid="ma-slope-metric-pairs-note">Pair ratios stay on price: switch the metric to Price to scan pairs.</div>
           )}
           <ColumnFilterBar cf={cfScan} shown={visibleScanRows.length} total={baseScanRows.length} className="px-3 py-1 border-b border-border" />
-          <TableWindow count={visibleScanRows.length} rowHeight={27} className="overflow-x-auto" testId="ma-slope-scan-window">{(w) => (
+          <TableWindow count={visibleScanRows.length} rowHeight={27} testId="ma-slope-scan-window">{(w) => (
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="ma-slope-scan-table">
-              <thead className="sticky top-0 bg-card z-10">
+              <thead className="sticky top-0 bg-card z-20">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
                   <th className="text-left py-1 px-2"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="ticker" rows={baseScanRows} />} /></th>
                   <th className="text-left py-1 px-2"><SortHeader label="Config" hint={msHelp("config", msCtx)} columnKey="config" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="config" rows={baseScanRows} />} /></th>

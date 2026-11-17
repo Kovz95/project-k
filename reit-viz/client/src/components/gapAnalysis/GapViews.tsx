@@ -375,10 +375,10 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
         <span className="flex-1 px-2 py-1 text-[11px] font-bold">{rows.length.toLocaleString()} gaps</span>
         <button onClick={exportCsv} disabled={!rows.length} className="mx-2 px-2 py-0.5 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground disabled:opacity-40" data-testid="gapan-log-csv">CSV</button>
       </div>
-      <TableWindow count={rows.length} className="overflow-x-auto" testId="gapan-log-window">{(w) => (<>
+      <TableWindow count={rows.length} testId="gapan-log-window">{(w) => (<>
         <ColumnFilterBar cf={cf} shown={rows.length} total={events.length} className="px-2 py-1 border-b border-border" />
         <table className="w-full text-[11px]">
-          <thead className="bg-card/40 sticky top-0">
+          <thead className="bg-card sticky top-0 z-20">
             <tr>{columns.map((c, k) => th(c, k > 2))}<th className="px-2 py-1" /></tr>
           </thead>
           <tbody>
@@ -443,10 +443,10 @@ export function ByNameView({ events, freq, horizons, metas, onPick }: ViewProps 
   return (
     <div className="border border-border rounded" data-testid="gapan-names">
       <div className="px-2 py-1 bg-card/50 border-b border-border text-[11px] font-bold">{rows.length} names · click a symbol to focus every tab on it</div>
-      <TableWindow count={rows.length} className="overflow-x-auto" testId="gapan-names-window">{(w) => (<>
+      <TableWindow count={rows.length} testId="gapan-names-window">{(w) => (<>
         <ColumnFilterBar cf={cf} shown={rows.length} total={rows0.length} className="px-2 py-1 border-b border-border" />
         <table className="w-full text-[11px]">
-          <thead className="bg-card/40 sticky top-0">
+          <thead className="bg-card sticky top-0 z-20">
             <tr>{columns.map((c, k) => (
               <th key={c.key} className={`${k < 2 ? "text-left" : "text-right"} px-2 py-1 align-bottom`}>
                 <ColHead label={c.label} col={c.key} hint={c.hint} sort={sort} align={k < 2 ? "left" : "right"} filter={<ColumnFilterButton cf={cf} columnKey={c.key} rows={rows0} />} />
