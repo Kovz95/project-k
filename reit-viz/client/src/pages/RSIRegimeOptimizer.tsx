@@ -230,7 +230,7 @@ export default function RSIRegimeOptimizer() {
   const [rankBy, setRankBy] = useState("composite");
   const [datePreset, setDatePreset] = useState("10y");
   const [dateRange, setDateRange] = useState(() => (createDateRange as any)());
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("rsi-regime-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const cancelRef = useRef(false);
   // Metric switch (docs/metric-expansion-plan.md M5): runs tag themselves; a switch bumps the

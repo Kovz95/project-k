@@ -461,7 +461,7 @@ export default function MACrossoverOptimizer() {
   }, []);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("ma-crossover-optimizer");
   const scoreWeights = useMemo(() => ({ ...getScoreWeights(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [resultsFilter, setResultsFilter] = useState("");
   const [runSort, setRunSort] = useState<{ col: string; dir: string }>({ col: "score", dir: "desc" });

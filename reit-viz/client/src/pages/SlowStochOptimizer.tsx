@@ -250,7 +250,7 @@ export default function SlowStochOptimizer() {
   }, [returnMode]);
   const cfResults = useColumnFilters(resultColumns, { persistKey: "slowstoch-opt-results" });
   const [rankBy, setRankBy] = useState("composite");
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("slow-stoch-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");

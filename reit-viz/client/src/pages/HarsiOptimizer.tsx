@@ -658,7 +658,7 @@ export default function HarsiOptimizer() {
     dir: "desc",
   });
   const [rankBy, setRankBy] = useState("composite");
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("harsi-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [activeTab, setActiveTab] = useState("optimize");
   // MTF Deciles tab settings (persisted; in workspaces and presets).

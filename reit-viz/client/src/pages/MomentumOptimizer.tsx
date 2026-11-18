@@ -263,7 +263,7 @@ export default function MomentumOptimizer() {
   const [rankBy, setRankBy] = useState("composite");
   const [datePreset, setDatePreset] = useState("10y");
   const [dateRange, setDateRange] = useState(() => (createDateRangeFromPreset as any)());
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("momentum-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const cancelRef = useRef(false);
   // Run token (docs/metric-expansion-plan.md M5): bumped on a metric switch so an in-flight

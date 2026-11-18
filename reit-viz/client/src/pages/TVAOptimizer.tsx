@@ -178,7 +178,7 @@ export default function TVAOptimizer() {
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("tva-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [filterText, setFilterText] = useState("");
   // Column filters: per-ticker results list + the expanded ticker's config grid

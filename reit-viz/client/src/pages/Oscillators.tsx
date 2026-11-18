@@ -301,7 +301,7 @@ export default function Oscillators() {
   }, []);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("oscillators");
   const scoreWeights = useMemo(() => ({ ...or(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [filterText, setFilterText] = useState("");
   const [datePreset, setDatePreset] = useState("10y");

@@ -522,7 +522,7 @@ export default function ROCOptimizer() {
   const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset("10y"));
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals("roc-optimizer");
   const scoreWeights = useMemo(() => ({ ...getScoreWeights(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [filterText, setFilterText] = useState("");
   const [runSort, setRunSort] = useState<SortState>({ col: "score", dir: "desc" });
