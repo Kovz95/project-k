@@ -783,9 +783,15 @@ const fibLevels: Adapter = async (spec) => {
   const dateRange = dp.getDateRangeFromPreset(spec.datePreset);
   const pairs = (spec.targets as any[]).some((t) => t.pairA && t.pairB);
   const globalDates: string[] = pairs ? await gd.fetchGlobalDates().catch(() => []) : [];
+  // Fib on a metric (P12): single names read the metric close-only; batch-load it first.
+  const metric: string | null = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  if (metric) {
+    const ss = await import("@/lib/signalSeries");
+    await ss.primeSignalMetric((spec.targets as any[]).filter((t) => !(t.pairA && t.pairB) && !String(t.ticker).toUpperCase().startsWith("BASKET:")).map((t) => t.ticker), metric);
+  }
   return boundedMap(spec.targets as any[], async (item) => {
     let r: any;
-    try { r = await eng.fibScanItem(item, { dateRange, freq: spec.freq, fibCfg: spec.fibCfg }, { globalDates }); } catch { return undefined; }
+    try { r = await eng.fibScanItem(item, { dateRange, freq: spec.freq, fibCfg: spec.fibCfg, metric }, { globalDates }); } catch { return undefined; }
     if ("skip" in r) return undefined;
     const d = eng.fibDisplayRow(r.row, spec.filters);
     if (!d) return undefined;

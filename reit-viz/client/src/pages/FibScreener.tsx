@@ -41,6 +41,9 @@ import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
 import { fibScanItem, fibDisplayRow, MIN_BARS, type FibRowLevel, type FibRow, type FibDisplayRow, type ScanTarget, type FibFreq } from "@/lib/fibScreenEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { pairKeyOf } from "@/lib/seedPane";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { primeSignalMetric } from "@/lib/signalSeries";
+import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -160,6 +163,12 @@ export default function FibScreener() {
   const [bounceLookahead, setBounceLookahead] = useState(5);
   const [holdBars, setHoldBars] = useState(5);
   const [recentBounceBars, setRecentBounceBars] = useState(10);
+  // Fib on a metric (P12): "close" = price. Pairs keep their ratio.
+  const [fibMetric, setFibMetric] = useState<string>("close");
+  const metricSel = isPriceMetric(fibMetric) || mode === "pairs" ? null : fibMetric;
+  /** The metric the shown rows were found on (null = price). */
+  const [ranMetric, setRanMetric] = useState<string | null>(null);
+  const runTokenRef = useRef(0);
 
   // ── Post-scan display filters (no re-run needed)
   const [maxAbsDistPct, setMaxAbsDistPct] = useState(3);
@@ -201,6 +210,7 @@ export default function FibScreener() {
       mode, freq, datePreset, asOf, lookbackBars,
       tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars,
       maxAbsDistPct, minTouchesFilter, onlyRecentBounces, levelKind,
+      ...(isPriceMetric(fibMetric) ? {} : { fibMetric }), ...(ranMetric ? { ranMetric } : {}),
       colFilters: cf.filters,
       rows: sessionRows(results, MAX_SESSION_ROWS),
       skipped,
@@ -208,7 +218,7 @@ export default function FibScreener() {
     }),
     [universePin.serialize, group.serialize, search, mode, freq, datePreset, asOf, lookbackBars, tolPct,
      bounceThreshPct, bounceLookahead, holdBars, recentBounceBars, maxAbsDistPct,
-     minTouchesFilter, onlyRecentBounces, levelKind, cf.filters, results, skipped],
+     minTouchesFilter, onlyRecentBounces, levelKind, fibMetric, ranMetric, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -218,6 +228,8 @@ export default function FibScreener() {
     if (typeof state.search === "string") setSearch(state.search);
     if (state.mode === "tickers" || state.mode === "pairs") setMode(state.mode);
     if (state.freq === "daily" || state.freq === "weekly" || state.freq === "monthly") setFreq(state.freq);
+    setFibMetric(normalizeMetricParam(state.fibMetric));
+    setRanMetric(typeof state.ranMetric === "string" && !isPriceMetric(state.ranMetric) ? state.ranMetric : null);
     if (typeof state.datePreset === "string" && DATE_PRESETS.some((p) => p.key === state.datePreset)) setDatePreset(state.datePreset);
     if (typeof state.asOf === "string") setAsOf(state.asOf);
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
@@ -262,13 +274,16 @@ export default function FibScreener() {
     if (mode === "pairs") {
       try { globalDates = await fetchGlobalDates(); } catch {}
     }
+    const token = ++runTokenRef.current;
+    // A metric run over many names batch-loads the metric once (P12).
+    if (metricSel && targetCount > 1) await primeSignalMetric([...iterTargets()].map((it) => it.ticker).filter((t) => !t.toUpperCase().startsWith("BASKET:")), metricSel);
 
     // Slots keep input order, so the result doesn't depend on which load finishes first.
     const slots: Array<{ row: FibRow } | { skip: SkippedEntry }> = new Array(targetCount);
     let done = 0;
     await forEachBounded(iterTargets(), async (item, i) => {
       try {
-        const r = await fibScanItem(item, { dateRange, freq, fibCfg }, { globalDates });
+        const r = await fibScanItem(item, { dateRange, freq, fibCfg, metric: metricSel }, { globalDates });
         slots[i] = "skip" in r ? { skip: { ticker: item.key, reason: r.skip } } : { row: r.row };
       } catch (err: any) {
         slots[i] = { skip: { ticker: item.key, reason: err?.message || "error" } };
@@ -276,6 +291,7 @@ export default function FibScreener() {
       setProgress({ current: ++done, total: targetCount });
       if (item.pairA || done % 5 === 0) await new Promise((r) => setTimeout(r, 0));
     }, { isCancelled: () => cancelRef.current });
+    if (token !== runTokenRef.current) { setRunning(false); return; } // metric switched mid-run
     const rows: FibRow[] = [];
     const resultSkipped: SkippedEntry[] = [];
     for (const s of slots) {
@@ -286,8 +302,17 @@ export default function FibScreener() {
 
     setResults(rows);
     setSkipped(resultSkipped);
+    setRanMetric(metricSel);
     setRunning(false);
-  }, [iterTargets, targetCount, mode, freq, datePreset, asOf, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars]);
+  }, [iterTargets, targetCount, mode, freq, datePreset, asOf, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars, metricSel]);
+  const onFibMetric = useCallback((next: string) => {
+    const m = normalizeMetricParam(next);
+    if (m === fibMetric) return;
+    runTokenRef.current++;
+    cancelRef.current = true;
+    setFibMetric(m);
+    setResults([]); setSkipped([]); setRanMetric(null);
+  }, [fibMetric]);
 
   // ── Display rows: nearest level per kind filter, then row filters
   const displayRows = useMemo<FibDisplayRow[]>(() => {
@@ -376,7 +401,7 @@ export default function FibScreener() {
           touchCount: l.touchCount, bounceReverseRate: l.bounceReverseRate,
           holdRate: l.holdRate, compositeScore: l.compositeScore,
           futureBars: 60, createdAt: Date.now(),
-          metric: (row as any).pairB ? "ratio" : "close", pair: pairKeyOf((row as any).pairA, (row as any).pairB),
+          metric: (row as any).pairB ? "ratio" : row.metric ?? "close", pair: pairKeyOf((row as any).pairA, (row as any).pairB),
         })));
         store[anchor] = existing;
       }
@@ -398,6 +423,8 @@ export default function FibScreener() {
       // applies the seeds keyed to the pane anchor = leg A of the ratio pane).
       sendConfigToCharts({
         ticker: first.pairA && first.pairB ? `${first.pairA.toUpperCase()}/${first.pairB.toUpperCase()}` : first.ticker.toUpperCase(),
+        // Levels found on a metric live on the metric, so Charts opens that series (P12).
+        ...(!first.pairA && first.metric ? { series: { kind: "metric" as const, metric: first.metric } } : {}),
         label: `${total} fib level${total === 1 ? "" : "s"}`,
         source: "research:fib",
         indicators: [],
@@ -546,6 +573,10 @@ export default function FibScreener() {
               ))}
             </div>
           </div>
+          <div className="flex flex-col" data-testid="fib-metric-wrap">
+            <Hinted id="fib-metric" span hint={{ does: "What the swing and fib ladder are found on: price (default) or a workbook metric, e.g. fib retracements of P/FFO FY2's last big move.", read: "On a metric, the series is the metric carried onto price dates and read close-only (high = low = close), so touches, bounces and holds count closes only. Level, Distance and the swing are in the metric's own values.", note: "Pairs keep their ratio. Quarterly / monthly series and series that reach zero or below are skipped. Changing it clears the results." }}><label className={lblCls}>Fib on</label></Hinted>
+            <div className="mt-0.5"><MetricChangeControl metric={fibMetric} onChange={(v) => onFibMetric(v.metric)} testIdPrefix="fib-metric" hideChange disabled={running || mode === "pairs"} /></div>
+          </div>
           <div className="flex flex-col">
             <label className={lblCls}>Date range</label>
             <select value={datePreset} onChange={(e) => setDatePreset(e.target.value)} className={`${inputCls} mt-0.5`} data-testid="fib-date-preset">
@@ -620,11 +651,11 @@ export default function FibScreener() {
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
-                  targets: [...iterTargets()], datePreset, freq,
+                  targets: [...iterTargets()], datePreset, freq, ...(metricSel ? { metric: metricSel } : {}),
                   fibCfg: { lookbackBars, tolerancePct: tolPct / 100, bounceThresholdPct: bounceThreshPct / 100, bounceLookahead, holdBars, recentBounceBars },
                   filters: { levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces },
                 },
-                summary: `Every night: scan ${targetCount} ${mode === "pairs" ? "pairs" : "names"} and report each one that newly comes within ${maxAbsDistPct}% of a ${levelKind === "all" ? "fib" : levelKind} level${minTouchesFilter > 0 ? ` with ≥${minTouchesFilter} touches` : ""}${onlyRecentBounces ? " that just bounced" : ""}.`,
+                summary: `Every night: scan ${targetCount} ${mode === "pairs" ? "pairs" : "names"}${metricSel ? ` on ${metricSel}` : ""} and report each one that newly comes within ${maxAbsDistPct}% of a ${levelKind === "all" ? "fib" : levelKind} level${minTouchesFilter > 0 ? ` with ≥${minTouchesFilter} touches` : ""}${onlyRecentBounces ? " that just bounced" : ""}.`,
               };
             }}
             getConfig={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}
@@ -677,6 +708,11 @@ export default function FibScreener() {
             <span className="flex-1 px-2 py-1 text-[11px] font-bold">
               {cfRows.length} symbol{cfRows.length === 1 ? "" : "s"} near a fib level
               {skipped.length > 0 && (<span className="ml-2 text-[10px] text-muted-foreground">({skipped.length} skipped)</span>)}
+              {ranMetric && results.length + skipped.length > 0 && (
+                <span className="ml-2 text-[10px] font-normal text-amber-300" data-testid="fib-metric-note">
+                  Found on {ranMetric} (close-only): swing, Level and Distance are in its values.
+                </span>
+              )}
             </span>
             <button
               onClick={() => sendToCharts(sortedRows.filter((r) => selectedKeys.has(r.key)).map((row) => ({ row, levels: row.levels })))}

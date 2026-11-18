@@ -209,6 +209,7 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 
 ### P12–P15 (R6, optional; each needs a go/no-go)
 - **P12 Fib:** close-only swings on a dense metric; the Fib-only config change from 1b12b01 applies. Effort S–M; low value.
+  > **P12 SHIPPED (2026-11-18)** on the user's go: "Fib on" control (fib-metric-*), close-only metric feed in lib/fibScreenEngine (density gate, ≤0 skip), pairs keep the ratio, Charts handoff opens the metric, alerts carry it. Test: scripts/test-metric-r6.ts.
 - **P13 Similar Setups / Setups Screener:** add up to 2 metric features to the feature vector (z of P/FFO, 63d revision momentum), weighted like the others; outcomes stay on price. Effort L.
 - **P14 Universal technical-on-metric:** a "Source" picker for close-only signals; recompute the causality audit for each. Effort L.
 - **P15 MTF Setups:** daily-and-up close-only conditions only. Effort L; low value.

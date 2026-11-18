@@ -6,6 +6,9 @@ import { sliceDateRange } from "@/lib/datePresets";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
+import { loadSignalSeries } from "@/lib/signalSeries";
+import { densityGate } from "@shared/metricDensity";
+import { isBasketTicker } from "@/lib/basketUtils";
 
 export type FibFreq = "daily" | "weekly" | "monthly";
 export const MIN_BARS = 60;
@@ -39,6 +42,9 @@ export interface FibRow {
   swingLowDate: string;
   swingDirection: "up" | "down";
   levels: FibRowLevel[];
+  /** Fib on a METRIC (docs/metric-expansion-partial-plan.md P12): the series the swing and
+   *  levels were found on. Absent = price (or the pair ratio). */
+  metric?: string;
 }
 
 export interface FibDisplayRow extends FibRow {
@@ -51,11 +57,13 @@ export interface ScanTarget { key: string; ticker: string; name: string; pairA?:
 /** One name's fib row (or why it was skipped), exactly as handleRun builds it. */
 export async function fibScanItem(
   item: ScanTarget,
-  st: { dateRange: any; freq: FibFreq; fibCfg: Partial<FibConfig> },
+  st: { dateRange: any; freq: FibFreq; fibCfg: Partial<FibConfig>; metric?: string | null },
   ctx: { globalDates: string[] },
 ): Promise<{ row: FibRow } | { skip: string }> {
   const { dateRange, freq, fibCfg } = st;
   const { globalDates } = ctx;
+  // A metric run reads single names close-only on the metric; pairs keep their ratio.
+  const metric = st.metric && !(item.pairA && item.pairB) && !isBasketTicker(item.ticker) ? st.metric : null;
     let dates: string[];
     let closes: number[];
     let highs: number[];
@@ -83,6 +91,20 @@ export async function fibScanItem(
       closes = idxs.map((v) => pairData.prices[v]);
       highs = closes.slice();
       lows = closes.slice();
+    } else if (metric) {
+      const ss = await loadSignalSeries(item.ticker, { kind: "workbook", metric }, { minBars: 1 });
+      if (!ss) return { skip: `no ${metric} for this name` };
+      const g = densityGate("seasonal", ss.dates.map((time, i) => ({ time, value: ss.signal[i] })));
+      if (g.verdict === "block") return { skip: `${metric}: ${g.reason}` };
+      if (ss.signal.some((v) => !(v > 0))) return { skip: `${metric} reaches zero or below, so % distances to a level don't apply` };
+      // Close-only bars: high = low = close = the metric (as of its own date).
+      const sliced = sliceDateRange({ dates: ss.dates, closes: ss.signal, adjCloses: ss.signal, highs: ss.signal, lows: ss.signal }, dateRange);
+      const n = sliced.adjCloses.length;
+      if (n < MIN_BARS) return { skip: `only ${n} bars in range (need ${MIN_BARS})` };
+      closes = sliced.adjCloses.slice(0, n);
+      highs = closes.slice();
+      lows = closes.slice();
+      dates = sliced.dates.slice(0, n);
     } else {
       const ohlcv = await fetchTickerOHLCV(item.ticker);
       if (!ohlcv || !ohlcv.dates.length) { return { skip: "no data" }; }
@@ -134,6 +156,7 @@ export async function fibScanItem(
         lastTouchDate: l.lastTouchDate, compositeScore: l.compositeScore,
         recentBounce: !!l.recentBounce, recentBounceDate: l.recentBounce?.date ?? null,
       })),
+      ...(metric ? { metric } : {}),
     } };
 }
 
