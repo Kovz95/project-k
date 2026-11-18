@@ -3,7 +3,10 @@
 // Run: npx tsx scripts/audit-signal-causality.ts [--json]
 // Valuation-family signals (and "Valuation z (any metric)" bound to two metrics,
 // docs/metric-expansion-plan.md §3.13) run on a planted synthetic metric series.
+// Technical signals on a metric (docs/metric-expansion-partial-plan.md P14): every close-only
+// technical signal also runs on the sweep's metric view (techSourceView), keyed "id@metric".
 import { UNIVERSAL_SIGNAL_CATALOG, valAnyMetricSignal, VAL_ANY_ID, type CatalogSignal, type SeriesBundle } from "../client/src/lib/universalSignalCatalog";
+import { techSourceView } from "../client/src/lib/universalSweep";
 
 function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const g = (r: () => number) => Math.sqrt(-2 * Math.log(Math.max(r(), 1e-12))) * Math.cos(2 * Math.PI * r());
@@ -39,7 +42,18 @@ const verdict: Record<string, { causal: boolean; checked: number; mismatches: nu
 const runs: { key: string; sig: CatalogSignal; bundles: SeriesBundle[] }[] = [];
 for (const sig of UNIVERSAL_SIGNAL_CATALOG) {
   if (sig.mode !== "single") continue;
-  if (!sig.requires.valuation) { runs.push({ key: sig.id, sig, bundles }); continue; }
+  if (!sig.requires.valuation) {
+    runs.push({ key: sig.id, sig, bundles });
+    if (sig.family === "technical" && !sig.requires.ohlc && !sig.requires.volume) {
+      // The metric view starts at the metric's first value; cuts apply to the price bundle first.
+      const metricRun: CatalogSignal = { ...sig, detect: (b, p, d) => {
+        const tv = techSourceView(b, "P/FFO FY2");
+        return "view" in tv ? sig.detect(tv.view, p, d).map((i) => i + tv.offset) : [];
+      } };
+      runs.push({ key: `${sig.id}@metric`, sig: metricRun, bundles: bundles.map((b, i) => withMetric(b, ["P/FFO FY2"], 201 + i)) });
+    }
+    continue;
+  }
   if (sig.family !== "valuation") continue;
   const variants = sig.id === VAL_ANY_ID ? [valAnyMetricSignal("P/FFO FY2"), valAnyMetricSignal("Dividend Yield")] : [sig];
   for (const v of variants) {

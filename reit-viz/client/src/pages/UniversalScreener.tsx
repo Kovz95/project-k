@@ -52,6 +52,8 @@ import {
   type SignalFamily,
 } from "@/lib/universalSignalCatalog";
 import MetricPicker, { VALUATION_CATEGORIES } from "@/components/MetricPicker";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
 import { getRerateMetric } from "@/lib/valuationRerate";
 import {
   runUniversalSweep,
@@ -129,7 +131,7 @@ const uhsColumns = (h: string): FilterColumn<QualifiedSetup>[] => {
   return [
     { key: "subject", type: "text", label: L("subject"), get: (r) => r.subject },
     { key: "family", type: "cat", label: L("family"), get: (r) => r.family },
-    { key: "signal", type: "cat", label: L("signal"), get: (r) => `${r.signalLabel} ${r.paramsLabel}` },
+    { key: "signal", type: "cat", label: L("signal"), get: (r) => `${r.signalLabel}${r.source ? ` · on ${r.source}` : ""} ${r.paramsLabel}` },
     { key: "direction", type: "cat", label: L("direction"), get: (r) => r.direction },
     // Stored 0–1, shown as % → filter in the % shown.
     { key: "hitRate", type: "num", label: L("hitRate"), get: (r) => (r.hitRate == null ? null : r.hitRate * 100) },
@@ -828,7 +830,7 @@ export default function UniversalScreener() {
       switch (key) {
         case "subject": return row.subject;
         case "family": return row.family;
-        case "signal": return `${row.signalLabel} ${row.paramsLabel}`;
+        case "signal": return `${row.signalLabel}${row.source ? ` · on ${row.source}` : ""} ${row.paramsLabel}`;
         case "direction": return row.direction;
         case "lastSignalDate": return row.lastSignalDate;
         // Desc (the default): firing rows first, then most-recent signals.
@@ -875,10 +877,11 @@ export default function UniversalScreener() {
     // As-of run: Trendlines v2 on Charts replays the same day (other overlays have no anchor).
     const asOf = resolvedSettings.asOf;
     const indicators = asOf ? cfg.indicators.map((d) => (d.kind === "autoTrendlines" ? { ...d, anchorDate: asOf } : d)) : cfg.indicators;
-    const label = `${r.mode === "pair" ? `Pair ${subject} · ` : ""}${r.signalLabel} ${r.paramsLabel} (${r.direction})${asOf ? ` @ ${asOf}` : ""}`;
+    const label = `${r.mode === "pair" ? `Pair ${subject} · ` : ""}${r.signalLabel}${r.source ? ` on ${r.source}` : ""} ${r.paramsLabel} (${r.direction})${asOf ? ` @ ${asOf}` : ""}`;
     sendConfigToCharts({
       ticker: subject,
-      series: cfg.series,
+      // A technical setup found on a metric (P14) opens that metric's chart.
+      series: r.source ? { kind: "metric", metric: r.source } : cfg.series,
       label,
       source: "research:universal",
       indicators,
@@ -1039,6 +1042,12 @@ export default function UniversalScreener() {
                 </button></Hinted>
               );
             })}
+          {settings.families.includes("technical") && settings.mode !== "pair" && (
+            <span className="flex items-center gap-1 text-muted-foreground" data-testid="uhs-tech-source-wrap">
+              <Hinted id="uhs-tech-source" span hint={{ does: "What the technical signals read: price (default) or a workbook metric, e.g. an RSI or z-score extreme on P/FFO FY2.", read: "On a metric, the close-only technical signals (z-scores, percentiles, RSI-on-close, rank / regression extremes, TD Setup…) detect on the metric carried onto price dates; hit rate and returns are still measured on price. Rows say “on <metric>”.", note: "Signals that need highs / lows or volume are off. Names whose metric is quarterly / monthly, has gaps or reaches zero or below run no technical signals. Pairs and the other families are unchanged. Changes the library's scope, so it re-runs." }}><span>Technical on</span></Hinted>
+              <MetricChangeControl metric={settings.techSource ?? "close"} onChange={(v) => { const m = normalizeMetricParam(v.metric); setSettings((prev) => { const { techSource: _t, ...rest } = prev; return isPriceMetric(m) ? rest : { ...rest, techSource: m }; }); }} testIdPrefix="uhs-tech-source" hideChange disabled={isRunning} />
+            </span>
+          )}
           <Hinted id="uhs-bar-mode"><label className="flex items-center gap-1 text-muted-foreground">
             Bars
             <select value={settings.barMode ?? "daily"} onChange={(e) => changeBarMode(e.target.value as NonNullable<SweepSettings["barMode"]>)}
@@ -1464,7 +1473,7 @@ export default function UniversalScreener() {
                         </span>
                       </td>
                       <td className="py-0.5 pr-2 text-muted-foreground">{FAMILY_LABELS[r.family]}</td>
-                      <td className="py-0.5 pr-2 whitespace-nowrap">{r.signalLabel} <span className="text-muted-foreground">{r.paramsLabel}</span></td>
+                      <td className="py-0.5 pr-2 whitespace-nowrap">{r.signalLabel}{r.source && <span className="text-amber-300" data-testid="uhs-row-source"> · on {r.source}</span>} <span className="text-muted-foreground">{r.paramsLabel}</span></td>
                       <td className={`py-0.5 pr-2 ${r.direction === "long" ? "text-green-400" : "text-red-400"}`}>{r.direction}</td>
                       <td className={`text-right py-0.5 pr-2 font-bold ${hitRateColorClass(r.hitRate)}`}>{formatHitRate(r.hitRate)}</td>
                       <td className={`text-right py-0.5 pr-2 ${hitRateColorClass(r.winRate)}`}>{formatHitRate(r.winRate)}</td>

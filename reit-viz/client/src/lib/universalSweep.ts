@@ -23,6 +23,7 @@ import type { PeerGroupKey } from "@/lib/classTaxonomy";
 import { getMetricSeries } from "@/lib/dataService";
 import { maxStaleLag } from "@shared/derivedMetrics";
 import { carryForwardOntoDates } from "@shared/metricChange";
+import { densityGate } from "@shared/metricDensity";
 import { GUIDANCE_SLOT, fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
 import { isReportedMetric } from "@/lib/metricCatalog";
 import { printOrdinalsOnDates, printsKey } from "@/lib/fundamentalSignals";
@@ -74,6 +75,10 @@ export interface SweepSettings {
   /** The metric "Valuation z (any metric)" (val.any_z) runs on; absent = P/FFO FY2.
    *  Left unset at the default so existing scope hashes are unchanged. */
   valAnyMetric?: string;
+  /** Technical signals on a METRIC (docs/metric-expansion-partial-plan.md P14): the close-only
+   *  technical-family signals detect on this workbook metric instead of price; forward returns
+   *  stay on price. Absent = price, so existing scope hashes are unchanged. */
+  techSource?: string;
   /** "none" = every pair in the universe (capped), no shared-classification requirement. */
   pairCohortDim: PeerGroupKey | "none";
   /**
@@ -161,6 +166,8 @@ export interface QualifiedSetup {
   allHorizons: HorizonRow[];
   /** Most recent signal dates (≤ 20) for chart hand-off. */
   recentSignalDates: string[];
+  /** The metric a technical signal fired on (P14). Absent = price. */
+  source?: string;
 }
 
 type Subject =
@@ -366,6 +373,35 @@ function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBund
 }
 
 // ---------------------------------------------------------------------------
+// Technical signals on a metric (P14)
+// ---------------------------------------------------------------------------
+
+/** The close-only view a technical signal reads when the sweep's technical source is a metric:
+ *  the metric (already carried onto the price dates in `valuation`) from its first value on,
+ *  with no OHLC, volume or benchmark. `offset` maps its bar i to the price bar i + offset, where
+ *  the forward returns are measured. Null (with why) for a quarterly / monthly series, one with
+ *  holes, or one that reaches zero or below (the % thresholds wouldn't mean anything). */
+export function techSourceView(b: SeriesBundle, metric: string): { view: SeriesBundle; offset: number } | { skip: string } {
+  const vals = b.valuation?.[metric];
+  if (!vals) return { skip: `no ${metric}` };
+  const start = vals.findIndex((v) => v !== null);
+  if (start < 0) return { skip: `no ${metric}` };
+  let end = vals.length;
+  while (end > start && vals[end - 1] === null) end--;
+  const closes: number[] = [];
+  for (let i = start; i < end; i++) {
+    const v = vals[i];
+    if (v === null || !Number.isFinite(v)) return { skip: `${metric} has gaps` };
+    if (!(v > 0)) return { skip: `${metric} reaches zero or below` };
+    closes.push(v);
+  }
+  const dates = b.dates.slice(start, end);
+  const g = densityGate("seasonal", dates.map((time, i) => ({ time, value: closes[i] })));
+  if (g.verdict === "block") return { skip: `${metric}: ${g.reason}` };
+  return { view: { subject: b.subject, dates, closes }, offset: start };
+}
+
+// ---------------------------------------------------------------------------
 // Evaluation
 // ---------------------------------------------------------------------------
 
@@ -396,8 +432,16 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
     return start >= bundle.dates.length ? 0 : start;
   };
   const lastBar = bundle.dates.length - 1;
+  // Technical signals on a metric (P14): detect on the metric's close-only view, measure on price.
+  const techSource = settings.techSource && !bundle.pair ? settings.techSource : null;
+  const tv = techSource ? techSourceView(bundle, techSource) : null;
+  const techView = tv && "view" in tv ? tv : null;
 
   for (const sig of signals) {
+    const onMetric = !!techSource && sig.family === "technical";
+    // A metric has no intrabar high / low or volume: those signals are off; a name whose metric
+    // can't be read close-only runs no technical signals at all.
+    if (onMetric && (!techView || sig.requires.ohlc || sig.requires.volume)) continue;
     // One subject can take seconds with the costly breakout signals on
     // (walk-forward re-detection) — yield between signals when due.
     await yieldIfDue();
@@ -405,7 +449,9 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
       for (const dir of sig.directions) {
         let indices: number[];
         try {
-          indices = sig.detect(bundle, preset.params, dir);
+          indices = onMetric
+            ? sig.detect(techView!.view, preset.params, dir).map((i) => i + techView!.offset)
+            : sig.detect(bundle, preset.params, dir);
         } catch {
           continue;
         }
@@ -452,9 +498,11 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
         const qualStat = sig.family === "pair" ? row.winRate : row.hitRate;
         if (qualStat <= settings.hitRateThreshold) continue;
 
-        const spanYears = sig.requires.valuation?.length
-          ? yearsBetween(valuationStartIdx(sig.requires.valuation))
-          : priceSpanYears;
+        const spanYears = onMetric
+          ? yearsBetween(techView!.offset)
+          : sig.requires.valuation?.length
+            ? yearsBetween(valuationStartIdx(sig.requires.valuation))
+            : priceSpanYears;
         const freqPerYear = result.signalCount / spanYears;
         const familyFloor =
           sig.family === "valuation"
@@ -499,6 +547,7 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
           firingNow: lastSignalBarsAgo < settings.firingLookbackBars,
           allHorizons: result.rows,
           recentSignalDates,
+          ...(onMetric ? { source: techSource! } : {}),
         });
       }
     }
@@ -531,6 +580,7 @@ export async function runUniversalSweep(opts: {
     const fam = UNIVERSAL_SIGNAL_CATALOG.find((s) => s.id === id)?.family;
     return !!fam && famOn.has(fam);
   })), settings.valAnyMetric);
+  if (settings.techSource && famOn.has("technical") && !valMetrics.includes(settings.techSource)) valMetrics.push(settings.techSource);
 
   const subjects: Subject[] = [];
   if (settings.mode !== "pair") {
@@ -620,6 +670,8 @@ export async function refreshFiringStatus(
     // "Valuation z (any metric)" rows carry their metric in the preset id.
     const anyMetrics = [...new Set(subjectRows.filter((r) => r.signalId === VAL_ANY_ID).map((r) => valAnyMetricOfPreset(r.presetId)))];
     const valMetrics = requiredValuationMetrics(new Set(subjectRows.map((r) => r.signalId)), anyMetrics);
+    // Technical rows found on a metric (P14) re-detect on that metric.
+    for (const r of subjectRows) if (r.source && !valMetrics.includes(r.source)) valMetrics.push(r.source);
     const bundle0 = isPair
       ? await buildPairBundle(subject.split("/")[0], subject.split("/")[1], minBars)
       : await buildSingleBundle(subject, minBars, valMetrics);
@@ -642,7 +694,13 @@ export async function refreshFiringStatus(
       }
       let indices: number[] = [];
       try {
-        indices = sig.detect(bundle, preset.params, r.direction);
+        if (r.source) {
+          const tv = techSourceView(bundle, r.source);
+          if (!("view" in tv)) { updated.push(r); continue; }
+          indices = sig.detect(tv.view, preset.params, r.direction).map((i) => i + tv.offset);
+        } else {
+          indices = sig.detect(bundle, preset.params, r.direction);
+        }
       } catch {
         updated.push(r);
         continue;

@@ -1,12 +1,19 @@
 // R6 of docs/metric-expansion-partial-plan.md (optional items, shipped on request).
+//   P14 Universal technical-on-metric: the close-only view, refusals, a planted metric dip fires
+//   z-score longs whose outcome is price's rally; price rows bit-identical to the pre-change sweep
+//   (scripts/fixtures/metric-r6-old/universalSweep.ts); pairs untouched.
 //   P12 Fib on a metric: the close-only feed (high = low = close) on a synthetic metric finds the
 //   planted swing and lays the ladder in the metric's own values; a pullback to the 50% level
 //   reads as touching it; the price path (real highs/lows) is unchanged by the close-only feed.
 // Run: npx tsx scripts/test-metric-r6.ts
 import { computeFibAnalysis } from "../client/src/lib/fibAnalysis";
 import { densityGate } from "../shared/metricDensity";
+import { evaluateBundle, techSourceView, DEFAULT_SWEEP_SETTINGS, type SweepSettings } from "../client/src/lib/universalSweep";
+import * as OLD_SWEEP from "./fixtures/metric-r6-old/universalSweep";
+import { UNIVERSAL_SIGNAL_CATALOG, defaultEnabledSignalIds, type SeriesBundle } from "../client/src/lib/universalSignalCatalog";
 
 let fails = 0;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };
 function weekdays(from: string, n: number): string[] {
   const out: string[] = [];
@@ -44,6 +51,62 @@ function weekdays(from: string, n: number): string[] {
   // Density gate: a quarterly-stepped series is refused.
   const q = dates.map((time, i) => ({ time, value: 10 + Math.floor(i / 63) }));
   check("a quarterly-stepped series is refused", densityGate("seasonal", q).verdict === "block");
+}
+
+// ═══ P14 Universal technical signals on a metric ═══
+{
+  const N = 1400;
+  const dates = weekdays("2019-01-01", N);
+  const r = (() => { let a = 7; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
+  const gs = () => Math.sqrt(-2 * Math.log(Math.max(r(), 1e-12))) * Math.cos(2 * Math.PI * r());
+  // Metric: calm around 15 with a sharp dip every 120 bars (a −2σ z extreme), from bar 100 on.
+  const metric: (number | null)[] = dates.map((_, i) => {
+    if (i < 100) return null;
+    const k = (i - 100) % 120;
+    return 15 * (1 + 0.004 * gs()) * (k >= 60 && k < 66 ? 0.9 : 1);
+  });
+  // Price: a random walk that rallies 12% over the 30 bars after each metric dip starts.
+  const closes: number[] = [];
+  let p = 50;
+  for (let i = 0; i < N; i++) {
+    const k = (i - 100) % 120;
+    const drift = i >= 100 && k >= 60 && k < 90 ? 0.004 : 0;
+    p *= Math.exp(drift + 0.003 * gs());
+    closes.push(p);
+  }
+  const bundle: SeriesBundle = { subject: "SYN", dates, closes, opens: closes.map((c) => c * 0.999), highs: closes.map((c) => c * 1.01), lows: closes.map((c) => c * 0.99), volumes: closes.map(() => 1e6), valuation: { "P/FFO FY2": metric } };
+  const base: SweepSettings = { ...DEFAULT_SWEEP_SETTINGS, families: ["technical"], enabledSignalIds: defaultEnabledSignalIds(), hitRateThreshold: 0, minOccurrences: 3, freqFloorPerYear: 0 };
+  const noYield = async () => {};
+
+  const tv = techSourceView(bundle, "P/FFO FY2");
+  check("metric view starts at the metric's first value, close-only", "view" in tv && tv.offset === 100 && tv.view.closes.length === N - 100 && !tv.view.highs && !tv.view.volumes);
+  check("a ≤0 metric is refused", "skip" in techSourceView({ ...bundle, valuation: { M: metric.map((v) => (v === null ? null : v - 15)) } }, "M"));
+  check("a metric with holes is refused", "skip" in techSourceView({ ...bundle, valuation: { M: metric.map((v, i) => (i === 700 ? null : v)) } }, "M"));
+  const q = dates.map((_, i) => 10 + Math.floor(i / 63));
+  check("a quarterly-stepped metric is refused", "skip" in techSourceView({ ...bundle, valuation: { M: q } }, "M"));
+
+  const priceRows = await evaluateBundle(bundle, base, noYield);
+  const oldRows = await OLD_SWEEP.evaluateBundle(bundle, base as any, noYield);
+  check("price run is bit-identical to the pre-change sweep", same(priceRows, oldRows), `${priceRows.length} rows`);
+  check("price rows carry no source", priceRows.every((x) => !x.source));
+
+  const metricRows = await evaluateBundle(bundle, { ...base, techSource: "P/FFO FY2" }, noYield);
+  check("metric run tags every technical row with its source", metricRows.length > 0 && metricRows.every((x) => x.source === "P/FFO FY2"), `${metricRows.length} rows`);
+  const ohlcIds = new Set(UNIVERSAL_SIGNAL_CATALOG.filter((s) => s.requires.ohlc || s.requires.volume).map((s) => s.id));
+  check("no OHLC / volume signal runs on the metric", metricRows.every((x) => !ohlcIds.has(x.signalId)));
+  const zl = metricRows.find((x) => x.signalId === "tech.zscore_revert" && x.presetId === "w63z2" && x.direction === "long");
+  check("z-score long fires on the planted metric dips", !!zl && zl.occurrences >= 8, zl ? `${zl.occurrences} signals` : "missing");
+  // Each dip starts at k = 60; the signal must land inside a dip, and its outcome is price's rally.
+  const inDip = (d: string) => { const i = dates.indexOf(d); const k = (i - 100) % 120; return i >= 100 && k >= 60 && k < 66; };
+  const dipShare = zl ? zl.recentSignalDates.filter(inDip).length / zl.recentSignalDates.length : 0;
+  check("its signals land mostly on the metric's dips (not price's)", dipShare >= 0.6, `${(dipShare * 100).toFixed(0)}% in a dip`);
+  const h1m = zl?.allHorizons.find((h: any) => h.horizon === "1M");
+  check("outcome is measured on price (1M avg return ≈ the planted +rally)", !!h1m && h1m.avgReturn > 5, h1m ? `avg ${h1m.avgReturn.toFixed(2)}%` : "no 1M row");
+  const pz = priceRows.find((x) => x.signalId === "tech.zscore_revert" && x.presetId === "w63z2" && x.direction === "long");
+  check("the same signal on price does not see those dips", !pz || pz.recentSignalDates.filter(inDip).length / pz.recentSignalDates.length < 0.3);
+  // Pairs are untouched.
+  const pairB: SeriesBundle = { ...bundle, subject: "A/B", pair: { aCloses: closes, bCloses: closes.map(() => 1) } };
+  check("pair bundles ignore the technical source", same(await evaluateBundle(pairB, { ...base, families: ["pair"], techSource: "P/FFO FY2" }, noYield), await evaluateBundle(pairB, { ...base, families: ["pair"] }, noYield)));
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

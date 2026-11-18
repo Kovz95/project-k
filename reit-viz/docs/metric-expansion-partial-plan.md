@@ -209,9 +209,10 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 
 ### P12–P15 (R6, optional; each needs a go/no-go)
 - **P12 Fib:** close-only swings on a dense metric; the Fib-only config change from 1b12b01 applies. Effort S–M; low value.
-  > **P12 SHIPPED (2026-11-18)** on the user's go: "Fib on" control (fib-metric-*), close-only metric feed in lib/fibScreenEngine (density gate, ≤0 skip), pairs keep the ratio, Charts handoff opens the metric, alerts carry it. Test: scripts/test-metric-r6.ts.
+  > **P12 SHIPPED a0674cff (2026-11-18), prod-verified,** on the user's go: "Fib on" control (fib-metric-*), close-only metric feed in lib/fibScreenEngine (density gate, ≤0 skip), pairs keep the ratio, Charts handoff opens the metric, alerts carry it. Test: scripts/test-metric-r6.ts.
 - **P13 Similar Setups / Setups Screener:** add up to 2 metric features to the feature vector (z of P/FFO, 63d revision momentum), weighted like the others; outcomes stay on price. Effort L.
 - **P14 Universal technical-on-metric:** a "Source" picker for close-only signals; recompute the causality audit for each. Effort L.
+  > **P14 SHIPPED (2026-11-18):** `SweepSettings.techSource` (absent = price, scope hash unchanged) + "Technical on" control (uhs-tech-source-*). lib/universalSweep `techSourceView` = the metric carried onto price dates from its first value, close-only (density gate, holes / ≤0 refused); technical-family signals detect on it (OHLC / volume signals off), indices offset back to price bars so hit rate / returns stay on price; rows carry `source` ("· on P/FFO FY2"), refresh re-detects on it, Charts opens the metric. Causality audit runs every close-only technical signal on the metric view (`id@metric`): 0 non-causal of 80. Tests in scripts/test-metric-r6.ts (price run bit-identical vs scripts/fixtures/metric-r6-old/universalSweep.ts).
 - **P15 MTF Setups:** daily-and-up close-only conditions only. Effort L; low value.
 
 ### P16 Yield Corr: recommend dropping
