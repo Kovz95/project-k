@@ -151,7 +151,7 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 
 ### P8. Levels & Trendlines: horizontal levels on a metric (R5)
 
-> **R5 SHIPPED (2026-11-18)** with P11.
+> **R5 SHIPPED 94a9790e (2026-11-18), prod-verified,** with P11. **Round 2 R1–R5 is complete;** R6 items (P12–P15) only on request.
 > - **P8 Levels:** a **Levels on** control (`cs-metric-*`).
 >   - Single and universe tickers read the metric carried onto price dates, close-only (`scanLevelsItem` `metric` param), batch-loaded for multi-name runs.
 >   - Horizontal, MA and Fib levels, MACD-cross levels and Donchian / squeeze breakouts all run on the metric.
