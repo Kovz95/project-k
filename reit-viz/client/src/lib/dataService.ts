@@ -345,6 +345,7 @@ function isPercentStoredMetric(metric: string): boolean {
   { const sm = parseSeasonalMetric(metric); if (sm && (sm.kind === "avg" || sm.kind === "win")) return true; } // seasonal forecasts, in %
   if (isRegimeMetric(metric)) return true; // regime edge, %/yr points
   return metric.includes("Chg%") || metric.includes("Interest%") || SI_DELTA_METRICS.has(metric)
+    || /^SI Δ .*\(FINRA\)$/.test(metric) // FINRA SI changes (server/finraShortInterest.ts), stored in pp
     || metric.includes("@Issue vs Cons%") // guidance-at-issuance gap, already in pp
     || isHVMetric(metric) // realized vol, computed in percent
     || /^Return on /i.test(metric); // ROA / ROE / ROTE rows are percent points (3.49 = 3.49%)

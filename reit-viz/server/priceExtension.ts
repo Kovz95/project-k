@@ -441,7 +441,8 @@ export function initPriceExtension(o: PriceExtensionOpts, schedule: boolean): vo
   // …and gets the extension back once it is done (debounced: an upload is
   // often several writes in a row).
   onDataWritten((label) => {
-    if (label.startsWith(LABEL)) return;
+    // finra-si projections write onto the current (extended) axis — nothing to redo.
+    if (label.startsWith(LABEL) || label.startsWith("finra-si")) return;
     if (rerunTimer) clearTimeout(rerunTimer);
     rerunTimer = setTimeout(() => { rerunTimer = null; runPriceExtension().catch(() => {}); }, 45_000);
   });

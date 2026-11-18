@@ -415,6 +415,8 @@ export async function registerRoutes(server: Server, app: Express) {
         // projection ran on the stripped one (an upload's own projection always
         // does): prints dated after the workbook's last date land in the series.
         afterExtend: async (dir, appliedAt) => {
+          // FINRA short interest (server/finraShortInterest.ts): re-stamp onto the extended axis.
+          await (await import("./finraShortInterest")).projectFinraSIIfStale(dir, appliedAt);
           const { readProjectionManifest, projectFundamentals } = await import("./fundamentals/project");
           const { listTables } = await import("./fundamentals/store");
           if (!listTables(sharedDataDir()).length) return;
@@ -428,6 +430,20 @@ export async function registerRoutes(server: Server, app: Express) {
       process.env.NODE_ENV === "production" || process.env.PRICE_EXTEND === "1",
     );
     app.get("/api/price-extension", (_req, res) => res.json(pe.readExtensionState(modeDataDir())));
+    // ── FINRA consolidated short interest (server/finraShortInterest.ts) ──
+    const finra = await import("./finraShortInterest");
+    finra.initFinraSI({
+      invalidate: () => { datesCache = null; scanCache.clear(); },
+      schedule: process.env.NODE_ENV === "production" || process.env.FINRA_SI === "1",
+    });
+    app.get("/api/finra-si", (_req, res) => res.json(finra.finraSIStatus()));
+    app.post("/api/finra-si/refresh", async (req, res) => {
+      try {
+        const r = await finra.refreshFinraSI(!!req.body?.force);
+        const projection = r.changed || req.body?.project ? await finra.projectFinraSIAllModes("manual refresh") : null;
+        res.json({ ...r, projection, status: finra.finraSIStatus() });
+      } catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
+    });
     app.post("/api/price-extension/run", async (req, res) => {
       // { mode } runs it for that data mode (the nightly covers both; this is for tests / a manual catch-up).
       const mode = isDataMode(req.body?.mode) ? req.body.mode : undefined;
@@ -5030,6 +5046,7 @@ export async function registerRoutes(server: Server, app: Express) {
         yahooFetches: yahooFetchStats(),
         adv,
         earnings,
+        finraShortInterest: (await import("./finraShortInterest")).finraSIStatus(),
       });
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "source health failed" });

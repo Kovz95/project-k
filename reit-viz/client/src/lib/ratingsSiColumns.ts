@@ -37,7 +37,9 @@ const RATINGS_DEFS: ColumnDef<void>[] = [
 const SI_DEFS: ColumnDef<void>[] = [
   { key: "ticker", header: "Ticker", help: { does: "The name. Click a row to open it on Charts with its short interest." } },
   { key: "name", header: "Name", help: { does: "Company name." } },
-  { key: "siPct", unit: "%", header: "SI %", help: { does: "Latest short interest reading (the stored Short Interest% series), in %." } },
+  { key: "siPct", unit: "%", header: "SI %",
+    help: { does: "Latest short interest reading, in %. Workbook source: the uploaded workbook's Short Interest% series (vendor's % of float). FINRA source: FINRA shares short ÷ shares outstanding (FMP market cap ÷ close on the settlement date).",
+      note: "FINRA reports are dated 9 business days after settlement (when they are published), so the table never uses a number before it was public." } },
   { key: "pctile3Y", unit: "0–100", header: "SI vs own 3Y (%ile)",
     help: { does: "Where today's SI sits in the name's own trailing 3-year history (756 trading days): 100 = the most shorted it has been, 0 = the least.", read: "Ties (SI is held flat between reports) count half, so a flat series reads ~50." } },
   { key: "z3Y", unit: "σ", header: "SI z (3Y)", help: { does: "Today's SI in standard deviations from its own trailing 3-year mean.", read: "Above +2 = unusually crowded for this name." } },
@@ -48,6 +50,9 @@ const SI_DEFS: ColumnDef<void>[] = [
   { key: "delta1M", unit: "pp", header: "SI chg 1M (pp)", help: { does: "Change in SI over the last 2 exchange reports (~1 month), in percentage points." } },
   { key: "delta3M", unit: "pp", header: "SI chg 3M (pp)", help: { does: "Change in SI over the last 6 exchange reports (~3 months), in percentage points." } },
   { key: "delta6M", unit: "pp", header: "SI chg 6M (pp)", help: { does: "Change in SI over the last 12 exchange reports (~6 months), in percentage points." } },
+  // FINRA source only
+  { key: "dtc", unit: "days", header: "Days to cover", help: { does: "FINRA days to cover: shares short ÷ average daily volume over the report period.", read: "Higher = shorts need longer to buy back; above ~7 is crowded for a REIT. FINRA source only." } },
+  { key: "sharesShort", header: "Shares short", help: { does: "FINRA's reported short position, in shares, at the latest settlement date. FINRA source only." } },
 ];
 
 export const RATINGS_COLS = catalogIndex(RATINGS_DEFS);

@@ -18,7 +18,7 @@ import { getTickers, getDates, getMetricSeries, getMetricSeriesForTickers } from
 import { isFreshTime } from "@/lib/freshness";
 import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
-import { SI_METRIC, SI_COLUMNS, siNum, fetchSiMetrics, fetchSiHistory, buildSiRows, type SIRow } from "@/lib/shortInterestEngine";
+import { SI_METRIC, SI_COLUMNS, siNum, fetchSiMetrics, fetchSiHistory, buildSiRows, SI_SOURCES, isSiSource, siLevelMetric, type SIRow, type SiSource } from "@/lib/shortInterestEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -145,13 +145,16 @@ export default function ShortInterest() {
   const [, navigate] = useLocation();
   const [viewMode, setViewMode] = useState<"table" | "movers">("table");
   const [backtestRow, setBacktestRow] = useState<{ ticker: string; name: string } | null>(null);
+  // Workbook (default, unchanged) or FINRA consolidated short interest.
+  const [source, setSource] = useState<SiSource>("workbook");
+  const isFinra = source === "finra";
 
   // Row click → Charts research view (layout parked, Restore + Back): price +
   // Short Interest% with its rolling median / p10 / p90 bands, then its
   // percentile / z-score / reward:risk (the re-rate read).
   const openOnCharts = useCallback((ticker: string) => {
-    sendRerateToCharts(ticker, "Short Interest%", 756, "Short Interest");
-  }, []);
+    sendRerateToCharts(ticker, siLevelMetric(source), 756, source === "finra" ? "Short Interest (FINRA)" : "Short Interest");
+  }, [source]);
   const [classFilters, setClassFilters] = useState(() => emptyClassFilters());
   const [search, setSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
@@ -167,8 +170,9 @@ export default function ShortInterest() {
       sortKey,
       sortAsc,
       colFilters: cf.filters,
+      source,
     }),
-    [viewMode, classFilters, manualTickers, sortKey, sortAsc, cf.filters]
+    [viewMode, classFilters, manualTickers, sortKey, sortAsc, cf.filters, source]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -178,6 +182,7 @@ export default function ShortInterest() {
     if (saved.sortKey !== undefined) setSortKey(saved.sortKey);
     if (saved.sortAsc !== undefined) setSortAsc(saved.sortAsc);
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
+    setSource(isSiSource(saved.source) ? saved.source : "workbook"); // saves from before the switch = workbook
   }, [cf.setAll]);
 
   usePageState("shortInterest", getState, restoreState);
@@ -188,15 +193,15 @@ export default function ShortInterest() {
   });
 
   const { data: siMetrics } = useQuery({
-    queryKey: ["/si-all-metrics"],
-    queryFn: fetchSiMetrics,
+    queryKey: ["/si-all-metrics", source],
+    queryFn: () => fetchSiMetrics(source),
   });
 
   // One fetch per ticker feeds BOTH the 1Y sparkline and the own-history
   // context stats (trailing-3Y percentile + z-score of the latest reading).
   const { data: siHistory } = useQuery({
-    queryKey: ["/si-sparklines"],
-    queryFn: ({ signal }) => (siTickers ? fetchSiHistory(siTickers as any[], signal) : Promise.resolve({})),
+    queryKey: ["/si-sparklines", source],
+    queryFn: ({ signal }) => (siTickers ? fetchSiHistory(siTickers as any[], signal, source) : Promise.resolve({})),
     enabled: !!siTickers,
   });
 
@@ -229,6 +234,7 @@ export default function ShortInterest() {
     if (Array.isArray(saved.geoNations)) setSiGeoNations(new Set(saved.geoNations));
     if (Array.isArray(saved.geoExchanges)) setSiGeoExchanges(new Set(saved.geoExchanges));
     if (typeof saved.basketId === "string") setSiBasketId(saved.basketId);
+    setSource(isSiSource(saved.source) ? saved.source : "workbook"); // workspaces / alerts from before the switch = workbook
   }, [cf.setAll, setSiGeoNations, setSiGeoExchanges, setSiBasketId]);
   useWorkspaceTab("shortInterest", serializeShortInterest, restoreShortInterest);
   useAlertApply("page:short-interest", restoreShortInterest);
@@ -323,7 +329,9 @@ export default function ShortInterest() {
   };
 
   const handleExportCsv = useCallback(() => {
-    const headers = ["Ticker", "Name", "SI%", "%ile 3Y", "z 3Y", "vs Sub-industry (pp)", "Δ Last Report (pp)", "Δ 2 Reports ~1M (pp)", "Δ 6 Reports ~3M (pp)", "Δ 12 Reports ~6M (pp)"];
+    // Workbook CSV is unchanged; the FINRA one appends days to cover + shares short.
+    const headers = ["Ticker", "Name", "SI%", "%ile 3Y", "z 3Y", "vs Sub-industry (pp)", "Δ Last Report (pp)", "Δ 2 Reports ~1M (pp)", "Δ 6 Reports ~3M (pp)", "Δ 12 Reports ~6M (pp)",
+      ...(isFinra ? ["Days to cover", "Shares short"] : [])];
     const rows = filteredRows.map((r) => [
       r.ticker,
       `"${r.name}"`,
@@ -335,14 +343,15 @@ export default function ShortInterest() {
       r.delta1M?.toFixed(2) ?? "",
       r.delta3M?.toFixed(2) ?? "",
       r.delta6M?.toFixed(2) ?? "",
+      ...(isFinra ? [r.dtc?.toFixed(2) ?? "", r.sharesShort?.toFixed(0) ?? ""] : []),
     ]);
     const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `short_interest_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `short_interest_${isFinra ? "finra_" : ""}${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-  }, [filteredRows]);
+  }, [filteredRows, isFinra]);
 
   const avgSI = useMemo(() => {
     const vals = filteredRows.filter((r) => r.siPct !== null).map((r) => r.siPct!);
@@ -379,6 +388,20 @@ export default function ShortInterest() {
               data-testid={`si-view-${mode}`}
             >
               {mode === "table" ? "Overview" : "Top Movers"}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center bg-muted rounded p-0.5" title="Where the numbers come from: the uploaded workbook's Short Interest% (default), or FINRA's twice-monthly consolidated short interest (adds days to cover and shares short).">
+          {(["workbook", "finra"] as const).map((src) => (
+            <button
+              key={src}
+              className={`px-2.5 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                source === src ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setSource(src)}
+              data-testid={`si-source-${src}`}
+            >
+              {SI_SOURCES[src].label}
             </button>
           ))}
         </div>
@@ -438,8 +461,8 @@ export default function ShortInterest() {
               if (cf.active.length === 0) return { error: "Set at least one column filter (e.g. SI vs own 3Y (%ile) ≥ 80) — the alert reports names that newly pass them." };
               if (baseRows.length === 0) return { error: "Nothing in scope." };
               return {
-                spec: { tickers: baseRows.map((r) => r.ticker), colFilters: cf.filters },
-                summary: `Every night: rebuild the short-interest table for ${baseRows.length} names and report names that newly pass ${cf.active.length === 1 ? "the column filter" : `all ${cf.active.length} column filters`}.`,
+                spec: { tickers: baseRows.map((r) => r.ticker), colFilters: cf.filters, ...(isFinra ? { source } : {}) },
+                summary: `Every night: rebuild the ${isFinra ? "FINRA " : ""}short-interest table for ${baseRows.length} names and report names that newly pass ${cf.active.length === 1 ? "the column filter" : `all ${cf.active.length} column filters`}.`,
               };
             }}
             getConfig={() => serializeShortInterest()}
@@ -448,11 +471,16 @@ export default function ShortInterest() {
           />
         </div>
       )}
+      {isFinra && siMetrics && Object.keys(siMetrics.siPct).length === 0 && (
+        <div className="flex-shrink-0 px-3 py-1.5 text-[11px] text-amber-400 border-b border-border" data-testid="si-finra-empty">
+          No FINRA short interest in this data set yet. The server pulls FINRA's reports a few minutes after it starts and every 12 hours; Data → Series Health shows the feed's status.
+        </div>
+      )}
       {viewMode === "table" ? (
         <div className="flex-1 overflow-auto">
           <table
             className="text-xs"
-            style={{ tableLayout: "fixed", width: "100%", minWidth: "1156px" }}
+            style={{ tableLayout: "fixed", width: "100%", minWidth: isFinra ? "1300px" : "1156px" }}
           >
             {/* Fill the page: icon/ticker columns stay fixed, the rest share
                 the remaining width (proportions match the old 1156px layout). */}
@@ -469,6 +497,8 @@ export default function ShortInterest() {
               <col style={{ width: "8%" }} />
               <col style={{ width: "8%" }} />
               <col style={{ width: "8%" }} />
+              {isFinra && <col style={{ width: "6.5%" }} />}
+              {isFinra && <col style={{ width: "8%" }} />}
               <col style={{ width: "40px" }} />
             </colgroup>
             <thead className="sticky top-0 z-20 bg-card border-b border-border [&_th]:bg-card">
@@ -489,6 +519,8 @@ export default function ShortInterest() {
                 {siTh("delta1M", "right")}
                 {siTh("delta3M", "right")}
                 {siTh("delta6M", "right")}
+                {isFinra && siTh("dtc", "right")}
+                {isFinra && siTh("sharesShort", "right")}
                 <th className="px-1 py-1.5" />
               </tr>
             </thead>
@@ -537,6 +569,16 @@ export default function ShortInterest() {
                   <td className="px-2 py-1 text-right">
                     <SIValue value={row.delta6M} format="pp" />
                   </td>
+                  {isFinra && (
+                    <td className="px-2 py-1 text-right font-mono text-xs tabular-nums" data-testid={`si-dtc-${row.ticker}`}>
+                      {row.dtc == null ? <span className="text-muted-foreground/50">-</span> : formatMetricDisplay(row.dtc, "Days to Cover (FINRA)")}
+                    </td>
+                  )}
+                  {isFinra && (
+                    <td className="px-2 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                      {row.sharesShort == null ? <span className="text-muted-foreground/50">-</span> : formatMetricDisplay(row.sharesShort, "Shares Short (FINRA)")}
+                    </td>
+                  )}
                   <td className="px-1 py-1 text-center">
                     <button
                       className="p-0.5 rounded text-muted-foreground/60 hover:text-primary hover:bg-accent"
@@ -623,6 +665,7 @@ export default function ShortInterest() {
           ticker={backtestRow.ticker}
           name={backtestRow.name}
           onClose={() => setBacktestRow(null)}
+          metric={siLevelMetric(source)}
         />
       )}
     </div>

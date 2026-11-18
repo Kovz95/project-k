@@ -95,7 +95,7 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Default", (m) => /\(Default\)$/.test(m)],
   ["Price", (m) => ["close", "open", "high", "low"].includes(m)],
   ["Volume & Liquidity", (m) => /\bvolume\b|avg daily/i.test(m)],
-  ["Ratings & Sentiment", (m) => /ratings|\bbull\b|\bbear\b|short interest|^si /i.test(m)],
+  ["Ratings & Sentiment", (m) => /ratings|\bbull\b|\bbear\b|short interest|^si |days to cover|shares short/i.test(m)],
   ["Volatility", (m) => /^hv\b|^hvol\b/i.test(m)],
   ["Price Performance", (m) => /^Regime edge /.test(m)],
   ["Seasonality", (m) => /^seasonal (edge|avg return|win %) /i.test(m)],

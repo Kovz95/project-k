@@ -81,6 +81,12 @@ async function fetchRange(symbol: string, from: string, to: string): Promise<[st
     .sort((a, b) => a[0].localeCompare(b[0]));
 }
 
+/** Cached rows only — never calls FMP (the FINRA short-interest projection
+ *  reads shares outstanding from these without adding FMP traffic). */
+export function cachedCapRows(ticker: string): [string, number][] | null {
+  return readCache(ticker)?.rows ?? null;
+}
+
 /** Cached rows for a ticker, refreshing from FMP when stale (never throws). */
 async function ensureTicker(ticker: string): Promise<CapFile | null> {
   const k = ticker.toUpperCase();

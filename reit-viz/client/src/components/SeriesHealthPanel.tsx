@@ -31,6 +31,8 @@ interface SourceHealth {
   yieldCorr: { endDate: string | null; lastUpdated: string | null; tickers: number; lastBuild: { at: string; ok: boolean; message: string; providers?: { fmp: number; yahoo: number } } | null };
   adv: { nightly: { finishedAt: string | null; withAdv: number; total: number; lastError: string | null }; entries: number; stale: number; newestAsOf: string | null } | null;
   earnings: { cacheAgeHours: number; upcoming: number } | null;
+  /** server/finraShortInterest.ts finraSIStatus() (absent on older servers) */
+  finraShortInterest?: { latestSettlement: string; names: number; covered: number; lastRun: { at: string; ok: boolean; message: string } | null };
 }
 
 /** GET /api/fundamentals/health — uploaded fundamentals vs the companies' reporting (plan P10). */
@@ -227,6 +229,18 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                       Earnings calendar (FMP): {sources.earnings.upcoming} upcoming for your names · fetched {sources.earnings.cacheAgeHours}h ago
                     </div>
                   )}
+                  {sources.finraShortInterest && (() => {
+                    const f = sources.finraShortInterest;
+                    // a settlement older than ~35 days means FINRA reports stopped arriving
+                    const stale = !f.latestSettlement || Date.now() - Date.parse(f.latestSettlement) > 35 * 864e5;
+                    return (
+                      <div className={f.lastRun && !f.lastRun.ok ? "text-red-400" : stale ? "text-amber-400" : "text-muted-foreground"} data-testid="sh-finra-si">
+                        Short interest (FINRA): {f.covered} of {f.names} names · latest settlement {f.latestSettlement || "—"}
+                        {f.lastRun ? ` · last run ${f.lastRun.at.slice(0, 16).replace("T", " ")} UTC` : " · not fetched yet"}
+                        {f.lastRun && !f.lastRun.ok && ` · ${f.lastRun.message}`}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

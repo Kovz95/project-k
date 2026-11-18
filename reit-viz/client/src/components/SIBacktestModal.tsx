@@ -29,7 +29,9 @@ const MONTHLY_SI_BT: SIBtParams = {
 
 interface TV { time: string; value: number }
 
-export default function SIBacktestModal({ ticker, name, onClose }: { ticker: string; name: string; onClose: () => void }) {
+/** `metric` = the SI level series to test (default the workbook's "Short Interest%"; the
+ *  Short Interest tab passes "Short Interest% (FINRA)" under its FINRA source). */
+export default function SIBacktestModal({ ticker, name, onClose, metric = "Short Interest%" }: { ticker: string; name: string; onClose: () => void; metric?: string }) {
   const [params, setParams] = useState<SIBtParams>(DEFAULT_SI_BT);
   // Bar mode: monthly resamples SI/price to calendar-month bars and swaps in
   // the monthly parameter preset (bar-count params mean MONTHS then).
@@ -45,12 +47,12 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      getMetricSeries(ticker, "Short Interest%", { slim: true }),
+      getMetricSeries(ticker, metric, { slim: true }),
       getMetricSeries(ticker, "close", { slim: true }),
     ]).then(([si, close]) => { if (!cancelled) setData({ si, close }); })
       .catch((e) => { if (!cancelled) setError(String(e?.message ?? e)); });
     return () => { cancelled = true; };
-  }, [ticker]);
+  }, [ticker, metric]);
 
   const result = useMemo(() => {
     if (!data) return null;
@@ -111,7 +113,7 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
       <div className="w-[min(900px,94vw)] max-h-[86vh] overflow-auto bg-card border border-border rounded-md shadow-2xl p-3 space-y-3" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 flex-wrap">
           <FlaskConical className="w-4 h-4 text-primary" />
-          <span className="text-sm font-bold">Short Interest Verdict Backtest — {ticker}</span>
+          <span className="text-sm font-bold">Short Interest Verdict Backtest — {ticker}{metric !== "Short Interest%" ? " · FINRA" : ""}</span>
           <span className="text-[10px] text-muted-foreground truncate max-w-[300px]">{name}</span>
           <Button variant="ghost" size="sm" className="h-6 w-6 p-0 ml-auto" onClick={onClose} data-testid="si-bt-close"><X className="w-3.5 h-3.5" /></Button>
         </div>

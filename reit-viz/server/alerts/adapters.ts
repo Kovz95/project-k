@@ -1281,7 +1281,10 @@ const macroRegimeFlip: Adapter = async (spec) => {
 const shortInterest: Adapter = async (spec) => {
   const [eng, ds, cfm] = await Promise.all([import("@/lib/shortInterestEngine"), import("@/lib/dataService"), import("@/lib/columnFilters")]);
   const roster = await ds.getTickers();
-  const [metrics, history] = await Promise.all([eng.fetchSiMetrics(), eng.fetchSiHistory(roster as any[])]);
+  // spec.source: "finra" for FINRA alerts; missing = the workbook (every alert made before the switch).
+  const source = eng.isSiSource(spec.source) ? spec.source : "workbook";
+  const finra = source === "finra";
+  const [metrics, history] = await Promise.all([eng.fetchSiMetrics(source), eng.fetchSiHistory(roster as any[], undefined, source)]);
   const want = new Set(spec.tickers as string[]);
   const rows = eng.buildSiRows(roster as any[], metrics, history, await excludedWorkbookSet()).filter((r) => want.has(r.ticker));
   const passing = cfm.applyColumnFilterState(rows, eng.SI_COLUMNS, spec.colFilters);
@@ -1289,8 +1292,9 @@ const shortInterest: Adapter = async (spec) => {
   return passing.map((r) => ({
     key: r.ticker,
     subject: r.ticker,
-    label: `SI ${fmt(r.siPct, 1)}% · ${desc}`,
-    detail: `%ile 3Y ${fmt(r.pctile3Y, 0)} · z ${fmt(r.z3Y, 1)} · vs sub ${fmt(r.exSub, 1)}pp · Δ1M ${fmt(r.delta1M, 2)} · Δ3M ${fmt(r.delta3M, 2)}`,
+    label: `SI${finra ? " (FINRA)" : ""} ${fmt(r.siPct, 1)}% · ${desc}`,
+    detail: `%ile 3Y ${fmt(r.pctile3Y, 0)} · z ${fmt(r.z3Y, 1)} · vs sub ${fmt(r.exSub, 1)}pp · Δ1M ${fmt(r.delta1M, 2)} · Δ3M ${fmt(r.delta3M, 2)}`
+      + (finra ? ` · days to cover ${fmt(r.dtc, 1)}` : ""),
   }));
 };
 

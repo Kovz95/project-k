@@ -9,6 +9,21 @@ import { siHead } from "@/lib/ratingsSiColumns";
 
 export const SI_METRIC = "Short Interest%";
 
+/** Where the table's numbers come from (docs/finra-short-interest-plan.md).
+ *  "workbook" = the uploaded workbook's Short Interest% (the default, unchanged);
+ *  "finra" = FINRA consolidated short interest (server/finraShortInterest.ts). */
+export type SiSource = "workbook" | "finra";
+export const SI_SOURCES: Record<SiSource, { label: string; level: string; d1W: string; d1M: string; d3M: string; d6M: string; dtc?: string; shares?: string }> = {
+  workbook: { label: "Workbook", level: "Short Interest%", d1W: "SI Δ Last Report", d1M: "SI Δ 1M", d3M: "SI Δ 3M", d6M: "SI Δ 6M" },
+  finra: {
+    label: "FINRA", level: "Short Interest% (FINRA)", d1W: "SI Δ Last Report (FINRA)", d1M: "SI Δ 1M (FINRA)", d3M: "SI Δ 3M (FINRA)", d6M: "SI Δ 6M (FINRA)",
+    dtc: "Days to Cover (FINRA)", shares: "Shares Short (FINRA)",
+  },
+};
+export const isSiSource = (v: unknown): v is SiSource => v === "workbook" || v === "finra";
+/** The level series a source reads ("Short Interest%" for the workbook). */
+export const siLevelMetric = (source: SiSource = "workbook"): string => SI_SOURCES[source].level;
+
 export interface SIRow {
   ticker: string;
   name: string;
@@ -29,6 +44,9 @@ export interface SIRow {
   delta1M: number | null;
   delta3M: number | null;
   delta6M: number | null;
+  /** FINRA source only (null under the workbook source). */
+  dtc: number | null;
+  sharesShort: number | null;
   sparkline: number[];
 }
 
@@ -40,19 +58,24 @@ export const SI_COLUMNS: FilterColumn<SIRow>[] = [
   { key: "name", type: "text", label: siL("name"), get: (r) => r.name },
   siNum("siPct", siL("siPct")), siNum("pctile3Y", siL("pctile3Y")), siNum("z3Y", siL("z3Y")), siNum("exSub", siL("exSub")),
   siNum("delta1W", siL("delta1W")), siNum("delta1M", siL("delta1M")), siNum("delta3M", siL("delta3M")), siNum("delta6M", siL("delta6M")),
+  // FINRA source only (blank under the workbook source)
+  siNum("dtc", siL("dtc")), siNum("sharesShort", siL("sharesShort")),
 ];
 
-export interface SiMetrics { siPct: Record<string, number>; d1W: Record<string, number>; d1M: Record<string, number>; d3M: Record<string, number>; d6M: Record<string, number> }
+export interface SiMetrics { siPct: Record<string, number>; d1W: Record<string, number>; d1M: Record<string, number>; d3M: Record<string, number>; d6M: Record<string, number>; dtc?: Record<string, number>; shares?: Record<string, number> }
 export type SiHistory = Record<string, { spark: number[]; pctile3Y: number | null; z3Y: number | null }>;
 
-/** Latest SI% and SI deltas for every ticker. */
-export async function fetchSiMetrics(): Promise<SiMetrics> {
-  const [siPctData, d1WData, d1MData, d3MData, d6MData] = await Promise.all([
-    getLatestMetricForAllTickers("Short Interest%"),
-    getLatestMetricForAllTickers("SI Δ Last Report"),
-    getLatestMetricForAllTickers("SI Δ 1M"),
-    getLatestMetricForAllTickers("SI Δ 3M"),
-    getLatestMetricForAllTickers("SI Δ 6M"),
+/** Latest SI% and SI deltas for every ticker (+ days to cover / shares short for FINRA). */
+export async function fetchSiMetrics(source: SiSource = "workbook"): Promise<SiMetrics> {
+  const src = SI_SOURCES[source];
+  const [siPctData, d1WData, d1MData, d3MData, d6MData, dtcData, sharesData] = await Promise.all([
+    getLatestMetricForAllTickers(src.level),
+    getLatestMetricForAllTickers(src.d1W),
+    getLatestMetricForAllTickers(src.d1M),
+    getLatestMetricForAllTickers(src.d3M),
+    getLatestMetricForAllTickers(src.d6M),
+    src.dtc ? getLatestMetricForAllTickers(src.dtc) : Promise.resolve(null),
+    src.shares ? getLatestMetricForAllTickers(src.shares) : Promise.resolve(null),
   ]);
   const toMap = (arr: any[]) => {
     const map: Record<string, number> = {};
@@ -65,23 +88,26 @@ export async function fetchSiMetrics(): Promise<SiMetrics> {
     d1M: toMap(d1MData),
     d3M: toMap(d3MData),
     d6M: toMap(d6MData),
+    ...(dtcData ? { dtc: toMap(dtcData) } : {}),
+    ...(sharesData ? { shares: toMap(sharesData) } : {}),
   };
 }
 
 /** One batch of SI history → 1Y sparkline + trailing-3Y percentile / z. */
-export async function fetchSiHistory(siTickers: any[], signal?: AbortSignal): Promise<SiHistory> {
+export async function fetchSiHistory(siTickers: any[], signal?: AbortSignal, source: SiSource = "workbook"): Promise<SiHistory> {
+  const level = siLevelMetric(source);
   const result: Record<string, { spark: number[]; pctile3Y: number | null; z3Y: number | null }> = {};
   const axis = await getDates();
   // One batch request for every ticker's SI history (was a full-record
   // download per ticker — the history columns took minutes to fill).
-  const siAll = await getMetricSeriesForTickers((siTickers as any[]).map((t: any) => t.ticker), ["Short Interest%"]);
+  const siAll = await getMetricSeriesForTickers((siTickers as any[]).map((t: any) => t.ticker), [level]);
   if (signal?.aborted) return result;
   {
     const chunk = siTickers as any[];
     await Promise.all(
       chunk.map(async (t: any) => {
         try {
-          const series = siAll[t.ticker]?.["Short Interest%"] ?? [];
+          const series = siAll[t.ticker]?.[level] ?? [];
           if (!series || series.length === 0) return;
           const spark: number[] = [];
           const sparkStart = Math.max(0, series.length - 260);
@@ -95,7 +121,7 @@ export async function fetchSiHistory(siTickers: any[], signal?: AbortSignal): Pr
           let pctile3Y: number | null = null, z3Y: number | null = null;
           // Stale SI (stopped reporting) has no current reading to rank —
           // shared freshness rule; the sparkline keeps its history.
-          const fresh = isFreshTime("Short Interest%", series[series.length - 1].time, axis);
+          const fresh = isFreshTime(level, series[series.length - 1].time, axis);
           if (win.length >= 60 && fresh) {
             const cur = win[win.length - 1];
             // Midrank percentile: SI is step-held between exchange reports,
@@ -168,6 +194,8 @@ export function buildSiRows(siTickers: any[], siMetrics: SiMetrics, siHistory?: 
       delta1M: siMetrics.d1M[t.ticker] ?? null,
       delta3M: siMetrics.d3M[t.ticker] ?? null,
       delta6M: siMetrics.d6M[t.ticker] ?? null,
+      dtc: siMetrics.dtc?.[t.ticker] ?? null,
+      sharesShort: siMetrics.shares?.[t.ticker] ?? null,
       sparkline: hist?.spark || [],
     };
   });
