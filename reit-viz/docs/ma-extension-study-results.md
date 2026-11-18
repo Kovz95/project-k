@@ -1,4 +1,4 @@
-# MA extension & HARSI-flip study — results (2026-11-18, rev. 7)
+# MA extension & HARSI-flip study — results (2026-11-18, rev. 8)
 
 Plan and method: `docs/ma-extension-study-plan.md`. Scripts (all use the app's
 `maEngine` 12 MA types, `harsi` defaults and `completedWeeks`):
@@ -444,6 +444,86 @@ Caveats:
 - Grid cells are subsets, so per-MA significance is limited.
 - The 20 MAs are correlated, so their agreement is not 20 independent tests.
 - REITs only, no costs, today's names.
+
+## Combined: weekly pair trend in your favour + daily pullback (rev. 8)
+
+Run: `npx tsx scripts/study-ma-pairs.ts <prices> <out> D|DW` (default mode;
+the weekly state is built for D and DW).
+
+Each rule is split by **two states of the long / short ratio**:
+- **Weekly**, from completed ISO-week ratio bars: ADX(14) vs 14 weeks earlier ×
+  ROC(14 weeks). Each day sees the last completed week.
+- **Daily**: the rev. 6 state, ADX(14) × ROC(14 days).
+
+"Weekly WITH" = weekly ROC > 0 (trending or reversing up). "Daily PULLBACK" =
+daily ROC < 0. "Strict" = weekly *trending* up (ADX rising too) plus a daily
+pullback.
+
+Checks:
+- Weekly states built from daily bars match rev. 6's weekly-bar states exactly
+  (33,832 / 33,832).
+- Unconditioned results are unchanged (336 / 336).
+- **R7** (new, no MA): long the leg winning the ratio's 14-week move.
+
+### Both above, long the more extended (D SMA 50 / EMA 50 / SMA 200)
+
+| Cell | Pairs / day | 1 week | 1 month | 3 months |
+|---|---|---|---|---|
+| Unconditioned | ~900 | ≈ 0 | +4 to +8 bp | +30 to +48 bp |
+| Weekly with, any daily | | | +16 to +24 bp (t 1.4–2.7) | |
+| Daily pullback, any weekly | | | +13 to +23 bp (t 1.2–2.0) | |
+| **Weekly with + daily pullback** | 170–280 | **+7 to +14 bp (t 1.7–4.1)** | **+27 to +38 bp (t 2.0–3.2)** | +29 to +51 bp |
+| **Strict** | 90–155 | +7 to +19 bp (t 1.5–4.8) | +32 to +46 bp (t 2.1–3.3) | +36 to +75 bp (t 1.1–2.2) |
+| Weekly with + daily running | | ≈ 0 | +9 to +13 bp, n.s. | |
+| Weekly against + daily pullback | | | −18 to −20 bp, n.s. | |
+| **Weekly against + daily running** | | **−9 to −14 bp (t −2.2 to −3.5)** | **−28 to −36 bp (t −2.2 to −2.9)** | |
+
+- The two conditions roughly **add up**. At 1 month the combo is about twice
+  either condition alone and 5–8 × the unconditioned rule.
+- The opposite cell is reliably the worst: the extended leg bounced over the
+  last 14 days, but its weekly pair trend is down.
+- Daily price on **weekly MAs** (DW EMA 10 w / 20 w) gives the same picture:
+  - combo +9 / +11 bp per week (t 2.2 / 3.0), +32 / +32 bp per month (t 2.4 / 2.6);
+  - strict EMA 20 w +14 bp / 1 w (t 3.4), +40 bp / 1 month (t 2.7);
+  - weekly against + daily running −13 / −17 bp per week (t −3.4 / −4.5),
+    −35 / −36 bp per month (t −2.9 / −2.8).
+- **At 3 months the combo adds little.** The unconditioned rule already works
+  there; only the strict combo improves it (+70 to +75 bp, t 2.0–2.2).
+
+### Other rules, same pattern
+
+| Rule | Unconditioned | Weekly with + daily pullback | Weekly against + daily running |
+|---|---|---|---|
+| **R7** long the 14-week ratio winner (no MA) | +3 / +13 / +18 bp (1 w / 1 m / 3 m), n.s. | +10 bp / 1 w (t 2.6), +21 bp / 1 m (t 1.8); ~770 pairs / day | n/a (R7's long leg always has weekly ROC > 0) |
+| **R2** same 3-month return, long the nearer leg | +3–4 bp / 1 w; +13–16 bp / 1 m | **+11 to +14 bp / 1 w (t 3.4–4.2), +28 to +32 bp / 1 m (t 2.7–3.5)**; ~65 pairs / day | −9 to −13 bp / 1 w (t −2.5 to −3.5) |
+| **R5** momentum | 0 / +13 bp | +9 bp / 1 w (t 2.4), +25 bp / 1 m (t 1.9) | −14 bp / 1 w (t −3.3) |
+| **≥ 10 % vs 2–4 %** (DW EMA 20 w) | | +32 bp / 1 w (t 3.4), +71 bp / 1 m (t 2.5), +168 bp / 3 m (t 2.4); ~11 pairs / day | |
+
+- R7 when the daily is still running: −4 / +6 / +27 bp.
+- ≥ 10 % vs 2–4 %, strict combo: +83 bp / 1 month (t 3.0), +181 bp / 3 months
+  (t 2.5). On D SMA 200: +18 bp / 1 w (t 3.0), +41 bp / 1 month (t 2.1).
+
+### Robustness (2011–18 / 2019–26)
+
+- **The combo cell is positive in both halves for every rule.**
+  - Early half t 2.1–4.3; late half t 0.3–3.1.
+  - At 1 month the late half is roughly half the size (R1 EMA 50: +43 → +20 bp).
+  - The 1-week edge held up better (D SMA 200 +13 / +15 bp; R2 +9 / +18 bp).
+- The opposite cell is negative in both halves.
+
+### Read
+
+A pair-trading checklist for the extended / stronger leg:
+
+| Weekly pair trend (14 w) | Daily (14 d) | Action |
+|---|---|---|
+| With you | Pullback | **Enter / add.** ~+0.3 % per month, ~+0.1 % per week |
+| With you | Running | Hold. Don't add |
+| Against you | Pullback | Avoid |
+| Against you | Running (a bounce into a weekly downtrend) | **Fade it: long the other leg.** ~+0.3 % per month |
+
+Over a quarter the base rule (both above → long the more extended) works on
+its own, and the strict combo adds a bit.
 
 ## Study 2 — HARSI green flip, above vs below the MA
 

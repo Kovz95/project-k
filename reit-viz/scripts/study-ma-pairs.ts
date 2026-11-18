@@ -134,6 +134,72 @@ const pairStateAB: Int8Array[] = new Array(NP), pairStateBA: Int8Array[] = new A
 /** State of the ratio LONG / SHORT at bar t (0 = unknown). */
 const stateOf = (L: number, S: number, t: number) => (L < S ? pairStateAB[pairIdx(L, S)][t] : pairStateBA[pairIdx(L, S)][t]);
 
+// ── Weekly pair state on daily bars (combined weekly-trend + daily-pullback test; D / DW) ──
+// Each name's weekly OHLC is built from its daily adjusted bars over ISO weeks (open = first,
+// high = max, low = min, close = last); each pair's weekly ratio bar = ratioOhlc; ADX(14)
+// vs 14 weeks earlier × ROC(14 weeks) → the same 4 states. A day sees the state of the last
+// COMPLETED week — the week before its own (lib/completedWeeks' rule; no look-ahead).
+const HAS_WEEKLY = FREQ !== "W";
+const prevWeek = new Int32Array(N).fill(-1);
+const wStateAB: Int8Array[] = [], wStateBA: Int8Array[] = [];
+if (HAS_WEEKLY) {
+  const t0 = Date.now();
+  const wkIdx = new Int32Array(N), keys: string[] = [];
+  for (let i = 0; i < N; i++) { const k = isoWeekOf(axis[i]); if (!keys.length || keys[keys.length - 1] !== k) keys.push(k); wkIdx[i] = keys.length - 1; prevWeek[i] = wkIdx[i] - 1; }
+  const NW = keys.length;
+  const WB = tks.map((tk) => {
+    const o = new Array<number | null>(NW).fill(null), h = new Array<number | null>(NW).fill(null), l = new Array<number | null>(NW).fill(null), c = new Array<number | null>(NW).fill(null);
+    for (let i = 0; i < N; i++) {
+      const cl = tk.close[i];
+      if (cl == null) continue;
+      const w = wkIdx[i];
+      if (o[w] == null) { o[w] = tk.open[i]; h[w] = tk.high[i]; l[w] = tk.low[i]; }
+      else { h[w] = Math.max(h[w] as number, tk.high[i] as number); l[w] = Math.min(l[w] as number, tk.low[i] as number); }
+      c[w] = cl;
+    }
+    return { o, h, l, c };
+  });
+  const weeklyStates = (x: number, y: number): Int8Array => {
+    const out = new Int8Array(NW), X = WB[x], Y = WB[y];
+    const bars: OhlcBar[] = [], ix: number[] = [];
+    for (let w = 0; w < NW; w++) {
+      const r = ratioOhlc(X.o[w] ?? NaN, X.h[w] ?? NaN, X.l[w] ?? NaN, X.c[w] ?? NaN, Y.o[w] ?? NaN, Y.h[w] ?? NaN, Y.l[w] ?? NaN, Y.c[w] ?? NaN);
+      if (!r) continue;
+      bars.push({ time: keys[w], open: r.o, high: r.h, low: r.l, close: r.c });
+      ix.push(w);
+    }
+    const adx = computeADX(bars, PS_LEN).adx;
+    if (!adx.length) return out;
+    const off = bars.findIndex((b) => b.time === adx[0].time);
+    for (let j = PS_LEN; j < adx.length; j++) {
+      const k = j + off;
+      if (k - PS_LEN < 0) continue;
+      const dA = adx[j].value - adx[j - PS_LEN].value, roc = bars[k].close / bars[k - PS_LEN].close - 1;
+      if (dA === 0 || roc === 0 || !Number.isFinite(dA) || !Number.isFinite(roc)) continue;
+      out[ix[k]] = dA > 0 ? (roc > 0 ? 1 : 2) : roc > 0 ? 3 : 4;
+    }
+    return out;
+  };
+  for (let a = 0; a < T; a++) for (let b = a + 1; b < T; b++) {
+    const p = pairIdx(a, b);
+    wStateAB[p] = weeklyStates(a, b);
+    wStateBA[p] = weeklyStates(b, a);
+  }
+  console.log(`weekly pair states: ${NP} pairs × 2 orientations over ${NW} weeks in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  // DUMP_WSTATE=<file>: first 50 pairs' weekly states keyed by ISO week (parity check vs W mode).
+  if (process.env.DUMP_WSTATE) fs.writeFileSync(process.env.DUMP_WSTATE, JSON.stringify({ keys, ab: wStateAB.slice(0, 50).map((a) => Array.from(a)), ba: wStateBA.slice(0, 50).map((a) => Array.from(a)) }));
+}
+// W mode: the same dump from the weekly-bar pair states (axis = ISO week keys).
+if (FREQ === "W" && process.env.DUMP_WSTATE) fs.writeFileSync(process.env.DUMP_WSTATE, JSON.stringify({ keys: axis, ab: pairStateAB.slice(0, 50).map((a) => Array.from(a)), ba: pairStateBA.slice(0, 50).map((a) => Array.from(a)) }));
+/** Weekly state of the ratio LONG / SHORT for day t (last completed week; 0 = unknown). */
+const wStateOf = (L: number, S: number, t: number) => {
+  const w = prevWeek[t];
+  if (!HAS_WEEKLY || w < 0) return 0;
+  return L < S ? wStateAB[pairIdx(L, S)][w] : wStateBA[pairIdx(L, S)][w];
+};
+const W2_NAMES = ["weekly WITH + daily running", "weekly WITH + daily PULLBACK (combo)", "weekly AGAINST + daily running", "weekly AGAINST + daily pullback"];
+const MK_NAMES = ["weekly with (any daily)", "daily pullback (any weekly)", "weekly TRENDING up + daily pullback (strict combo)"];
+
 function onPresent(tk: Tk, fn: (c: number[], h: number[], l: number[]) => (number | null)[]): (number | null)[] {
   const idx: number[] = [];
   for (let i = 0; i < N; i++) if (tk.close[i] != null) idx.push(i);
@@ -472,13 +538,15 @@ if ((process.argv[5] ?? "").toLowerCase() === "pct") {
 
 const RULES = ["R1_bothAbove_longMoreExtended", "R1b_10plus_vs_2to4_longExtended", "R1c_all_longMoreExtended",
   "R2_sameMomentum_bothAbove_longNearerMA", "R3_bothAbove_longOldCross_vs_fresh", "R4_bothFlipGreen_longAboveMA",
-  "R5_all_longStrongerTrailingReturn", "R6_long14dRatioWinner"] as const;
+  "R5_all_longStrongerTrailingReturn", "R6_long14dRatioWinner", "R7_long14wRatioWinner"] as const;
 type Rule = typeof RULES[number];
 type DayPt = { t: number; s: number; w: number; n: number };
 // q[0..4]: pairs whose LONG leg's HARSI RSI is in own-history quintile Q1..Q5;
 // g[0..2]: long leg's quintile minus short leg's: ≥ +2 (long hotter), −1..+1, ≤ −2 (long cooler).
 // ps[0..3]: the pair's own ADX/ROC state seen from the LONG leg (PAIR_STATES order).
-interface Acc { series: DayPt[]; seriesSame: DayPt[]; q: DayPt[][]; g: DayPt[][]; ps: DayPt[][]; pairSum: Float64Array; pairN: Uint32Array; pairWin: Uint32Array }
+// w2[0..3]: weekly state (ROC sign) × daily state (ROC sign), W2_NAMES order; wd[0..15]: full
+// weekly × daily 4 × 4 (PAIR_STATES order); mk[0..2]: MK_NAMES (marginals + strict combo).
+interface Acc { series: DayPt[]; seriesSame: DayPt[]; q: DayPt[][]; g: DayPt[][]; ps: DayPt[][]; w2: DayPt[][]; wd: DayPt[][]; mk: DayPt[][]; pairSum: Float64Array; pairN: Uint32Array; pairWin: Uint32Array }
 const HQ_GAPS = ["long leg hotter (≥ +2 quintiles)", "similar (±1)", "long leg cooler (≤ −2 quintiles)"];
 const results: any[] = [];
 
@@ -499,14 +567,14 @@ for (const [type, len] of CFG.MAS) {
   for (const h of HS) {
     const F = fwd[h];
     const acc = {} as Record<Rule, Acc>;
-    for (const r of RULES) acc[r] = { series: [], seriesSame: [], q: [[], [], [], [], []], g: [[], [], []], ps: [[], [], [], []], pairSum: new Float64Array(NP), pairN: new Uint32Array(NP), pairWin: new Uint32Array(NP) };
+    for (const r of RULES) acc[r] = { series: [], seriesSame: [], q: [[], [], [], [], []], g: [[], [], []], ps: [[], [], [], []], w2: [[], [], [], []], wd: Array.from({ length: 16 }, () => []), mk: [[], [], []], pairSum: new Float64Array(NP), pairN: new Uint32Array(NP), pairWin: new Uint32Array(NP) };
     const cell = () => ({ s: 0, w: 0, n: 0 });
     for (const t of samples) {
       const live: number[] = [];
       for (let k = 0; k < T; k++) if (dist[k][t] != null && F[k][t] != null) live.push(k);
       if (live.length < 15) continue;
       const day = {} as Record<Rule, { s: number; w: number; n: number; ss: number; sw: number; sn: number; q: ReturnType<typeof cell>[]; g: ReturnType<typeof cell>[] }>;
-      for (const r of RULES) day[r] = { s: 0, w: 0, n: 0, ss: 0, sw: 0, sn: 0, q: [cell(), cell(), cell(), cell(), cell()], g: [cell(), cell(), cell()], ps: [cell(), cell(), cell(), cell()] };
+      for (const r of RULES) day[r] = { s: 0, w: 0, n: 0, ss: 0, sw: 0, sn: 0, q: [cell(), cell(), cell(), cell(), cell()], g: [cell(), cell(), cell()], ps: [cell(), cell(), cell(), cell()], w2: [cell(), cell(), cell(), cell()], wd: Array.from({ length: 16 }, cell), mk: [cell(), cell(), cell()] };
       const add = (r: Rule, L: number, S: number, same: boolean) => {
         const sp = (F[L][t] as number) - (F[S][t] as number), d = day[r];
         d.s += sp; d.n++; if (sp > 0) d.w++;
@@ -516,6 +584,16 @@ for (const [type, len] of CFG.MAS) {
         if (qL != null && qS != null) { const gap = qL - qS, c = d.g[gap >= 2 ? 0 : gap <= -2 ? 2 : 1]; c.s += sp; c.n++; if (sp > 0) c.w++; }
         const st = stateOf(L, S, t);
         if (st) { const c = d.ps[st - 1]; c.s += sp; c.n++; if (sp > 0) c.w++; }
+        const ws = wStateOf(L, S, t);
+        if (ws && st) {
+          const put = (c: ReturnType<typeof cell>) => { c.s += sp; c.n++; if (sp > 0) c.w++; };
+          const wUp = ws === 1 || ws === 3, dUp = st === 1 || st === 3;
+          put(d.w2[(wUp ? 0 : 2) + (dUp ? 0 : 1)]);
+          put(d.wd[(ws - 1) * 4 + (st - 1)]);
+          if (wUp) put(d.mk[0]);
+          if (!dUp) put(d.mk[1]);
+          if (ws === 1 && !dUp) put(d.mk[2]);
+        }
         const p = pairIdx(L, S), A = acc[r];
         A.pairSum[p] += L < S ? sp : -sp; A.pairN[p]++; if (sp > 0) A.pairWin[p]++;
       };
@@ -547,6 +625,9 @@ for (const [type, len] of CFG.MAS) {
           // "trending up" (ADX rising) or "reversing up" (ADX falling) from the long side.
           const sAB = pairStateAB[pairIdx(a, b)][t];
           if (sAB) { const longA = sAB === 1 || sAB === 3; add("R6_long14dRatioWinner", longA ? a : b, longA ? b : a, same); }
+          // R7 (no MA): long the leg winning the ratio's 14-WEEK move (last completed week).
+          const wAB = HAS_WEEKLY && prevWeek[t] >= 0 ? wStateAB[pairIdx(a, b)][prevWeek[t]] : 0;
+          if (wAB) { const longA = wAB === 1 || wAB === 3; add("R7_long14wRatioWinner", longA ? a : b, longA ? b : a, same); }
         }
       }
       for (const r of RULES) {
@@ -556,6 +637,9 @@ for (const [type, len] of CFG.MAS) {
         d.q.forEach((c, i) => { if (c.n) acc[r].q[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
         d.g.forEach((c, i) => { if (c.n) acc[r].g[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
         d.ps.forEach((c, i) => { if (c.n) acc[r].ps[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
+        d.w2.forEach((c, i) => { if (c.n) acc[r].w2[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
+        d.wd.forEach((c, i) => { if (c.n) acc[r].wd[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
+        d.mk.forEach((c, i) => { if (c.n) acc[r].mk[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
       }
     }
     for (const r of RULES) {
@@ -578,6 +662,9 @@ for (const [type, len] of CFG.MAS) {
         harsiLongLegQ5minusQ1: diffOf(summ(A.q[4]), summ(A.q[0])),
         harsiGap: A.g.map((s, i) => ({ name: HQ_GAPS[i], ...(summ(s) ?? {}) })),
         pairState: A.ps.map((s, i) => ({ name: PAIR_STATES[i], ...(summ(s) ?? {}) })),
+        combo2x2: HAS_WEEKLY ? A.w2.map((s, i) => ({ name: W2_NAMES[i], ...(summ(s) ?? {}) })) : null,
+        comboMarginals: HAS_WEEKLY ? A.mk.map((s, i) => ({ name: MK_NAMES[i], ...(summ(s) ?? {}) })) : null,
+        comboGrid: HAS_WEEKLY ? A.wd.map((s, i) => ({ weekly: PAIR_STATES[Math.floor(i / 4)], daily: PAIR_STATES[i % 4], ...(summ(s) ?? {}) })) : null,
         pairs: per.length ? {
           covered: per.length,
           pctPairsWinOver50: r2(per.filter((x) => x.win > 0.5).length / per.length * 100),
