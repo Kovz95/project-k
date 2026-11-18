@@ -51,6 +51,8 @@ import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, analy
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
+import MetricFeatureSlots from "@/components/MetricFeatureSlots";
+import { metricFeatureKeys } from "@/lib/similarMetricFeatures";
 
 
 // ─── TopSetupsList mini-component ─────────────────────────────────────────────
@@ -428,7 +430,8 @@ export default function SetupsScreener() {
   const applyPreset = (name: string) => {
     if (name === "__none__") return;
     const features = (featurePresets as Record<string, string[]>)[name];
-    if (features) setEnabledFeatures(new Set(features));
+    // A preset swaps the price features; metric features (P13) stay.
+    if (features) setEnabledFeatures((prev) => new Set([...features, ...metricFeatureKeys(prev)]));
   };
 
   const universeLabelText = universeMode === "global"
@@ -678,6 +681,13 @@ export default function SetupsScreener() {
         {universeMode === "global" && !globalLoading && <div className="w-full">{blankGlobal && !clfActive ? <ScopeBlankLine testIdPrefix="ss-global" /> : <ScopeSummary rows={scopeRows} testIdPrefix="setups-scope" />}</div>}
       </div>
 
+      {/* Metric features (P13): added to every name's feature vector; consensus runs the presets only. */}
+      {!consensusMode && (
+        <div className="px-3 py-1.5 border-b border-border">
+          <MetricFeatureSlots enabled={enabledFeatures} onChange={setEnabledFeatures} testIdPrefix="setups-mfeat" disabled={isRunning} />
+        </div>
+      )}
+
       {/* Consensus preset row */}
       {consensusMode && (
         <div className="px-3 py-2 border-b border-border bg-amber-500/5 flex items-center gap-1.5 flex-wrap">
@@ -807,6 +817,7 @@ export default function SetupsScreener() {
                       {row.status === "running" && <span className="text-amber-300">running…</span>}
                       {row.status === "pending" && <span className="text-muted-foreground/60">queued</span>}
                       {row.status === "ok" && <span className="text-green-400/80">ok</span>}
+                      {row.metricNote && <span className="ml-1 text-amber-300/80" title={`Metric feature left out: ${row.metricNote}`} data-testid="setups-mfeat-note">· no metric</span>}
                       {row.status === "skipped" && <span className="text-muted-foreground" title={row.errorMsg}>skipped</span>}
                       {row.status === "error" && <span className="text-red-400" title={row.errorMsg}>error</span>}
                     </td>

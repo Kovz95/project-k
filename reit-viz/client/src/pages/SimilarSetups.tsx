@@ -34,6 +34,8 @@ import {
   dispatchAlgo,
 } from "@/lib/similarSetupsAlgorithms";
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
+import MetricFeatureSlots from "@/components/MetricFeatureSlots";
+import { computeMetricFeature, isMetricFeatureKey, loadMetricCols, metricFeatureKeys, metricFeatureLabel, metricsOfFeatures, type MetricCols } from "@/lib/similarMetricFeatures";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import type { Basket } from "@/lib/baskets";
@@ -638,7 +640,9 @@ function computeSetupResult(
     dtwWindow: number;
     kernelH: number;
     regimeK: number;
-  }
+  },
+  /** Metric features (P13): the name's metrics carried onto series.times. */
+  metricCols?: MetricCols | null,
 ): SetupResult | null {
   if (!series || series.closes.length < 252) return null;
   const hasVolume = !!series.hasVolume;
@@ -654,8 +658,15 @@ function computeSetupResult(
     (k) => enabledFeatures.has(k) && !isDisabled(k)
   );
   const enabledTime = timeFeatureKeys.filter((k) => enabledFeatures.has(k));
+  // Metric features (P13) whose metric loaded for this name; appended after the price ones.
+  const metricRaw: Record<string, number[]> = {};
+  for (const k of metricFeatureKeys(enabledFeatures)) {
+    const raw = computeMetricFeature(k, metricCols);
+    if (raw && raw.length === series.closes.length) metricRaw[k] = raw;
+  }
+  const enabledMetric = Object.keys(metricRaw);
 
-  if (enabledTechnical.length + enabledTime.length === 0) return null;
+  if (enabledTechnical.length + enabledTime.length + enabledMetric.length === 0) return null;
 
   const priceCtx = {
     closes: series.closes,
@@ -679,7 +690,9 @@ function computeSetupResult(
     zMap[key] = normalizeWithStats(raw).z;
   }
 
-  const allEnabled = [...enabledTechnical, ...enabledTime];
+  for (const key of enabledMetric) zMap[key] = normalizeWithStats(metricRaw[key]).z;
+
+  const allEnabled = [...enabledTechnical, ...enabledTime, ...enabledMetric];
   const closes = series.closes;
   const lastIdx = closes.length - 1;
   const todayZ = allEnabled.map((k) => zMap[k][lastIdx]);
@@ -1678,9 +1691,29 @@ export default function SimilarSetups() {
     [nNeighbors, exclusion, lookbackBars, algo, dtwWindow, kernelH, regimeK]
   );
 
+  // Metric features (P13): only a single name has a workbook metric (not a pair ratio or a composite).
+  const metricFeatureList = React.useMemo(() => metricFeatureKeys(enabledFeatures), [enabledFeatures]);
+  const featureMetrics = React.useMemo(() => metricsOfFeatures(metricFeatureList), [metricFeatureList]);
+  const singleNameTarget = mode === "single" && !typedPair && !!singleTicker && !singleTicker.toUpperCase().startsWith("BASKET:");
+  const [mainMetricCols, setMainMetricCols] = React.useState<{ key: string; cols: MetricCols; skipped: Record<string, string> } | null>(null);
+  React.useEffect(() => {
+    if (!priceSeries || !singleNameTarget || featureMetrics.length === 0) { setMainMetricCols(null); return; }
+    let alive = true;
+    const key = `${singleTicker}|${priceSeries.times.length}|${featureMetrics.join(",")}`;
+    loadMetricCols(singleTicker, priceSeries.times, featureMetrics)
+      .then((r) => { if (alive) setMainMetricCols({ key, ...r }); })
+      .catch(() => { if (alive) setMainMetricCols({ key, cols: {}, skipped: Object.fromEntries(featureMetrics.map((m) => [m, `${m} failed to load`])) }); });
+    return () => { alive = false; };
+  }, [priceSeries, singleNameTarget, singleTicker, featureMetrics.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const metricFeatureUnavailable = typedPair || mode === "pair" || mode === "pairCombo"
+    ? "pairs have no workbook metric, so metric features are left out"
+    : mode === "industry" || mode === "basket"
+      ? "the composite has no workbook metric; metric features apply to each name in the per-ticker run"
+      : null;
+
   const mainResult = React.useMemo(
-    () => (priceSeries ? computeSetupResult(priceSeries, enabledFeatures, algoParams) : null),
-    [priceSeries, nNeighbors, exclusion, lookbackBars, enabledFeatures, hasVolume, hasBench, algo, dtwWindow, kernelH, regimeK]
+    () => (priceSeries ? computeSetupResult(priceSeries, enabledFeatures, algoParams, singleNameTarget ? mainMetricCols?.cols : null) : null),
+    [priceSeries, nNeighbors, exclusion, lookbackBars, enabledFeatures, hasVolume, hasBench, algo, dtwWindow, kernelH, regimeK, singleNameTarget, mainMetricCols]
   );
 
   // Per-ticker runner
@@ -1718,6 +1751,7 @@ export default function SimilarSetups() {
 
     const params = { ...algoParams };
     const featSet = new Set(enabledFeatures);
+    const runMetrics = metricsOfFeatures(metricFeatureKeys(featSet));
     const BATCH = 8;
     const results: PerTickerRow[] = [];
 
@@ -1756,7 +1790,9 @@ export default function SimilarSetups() {
             if (series.closes.length < 252) {
               return { ticker: key, nMatches: 0, total: series.closes.length, med1M: NaN, med3M: NaN, med6M: NaN, med1Y: NaN, hLong3M: NaN, baseLong3M: NaN, hShort3M: NaN, baseShort3M: NaN, note: `<252 bars (${series.closes.length})` };
             }
-            const result = computeSetupResult(series, featSet, params);
+            // Metric features (P13): single names read their own metrics; pairs have none.
+            const mc = runMetrics.length && item.kind === "single" ? await loadMetricCols(item.ticker!, series.times, runMetrics) : null;
+            const result = computeSetupResult(series, featSet, params, mc?.cols);
             if (!result) {
               return { ticker: key, nMatches: 0, total: series.closes.length, med1M: NaN, med3M: NaN, med6M: NaN, med1Y: NaN, hLong3M: NaN, baseLong3M: NaN, hShort3M: NaN, baseShort3M: NaN, note: "no valid today vector" };
             }
@@ -1764,6 +1800,7 @@ export default function SimilarSetups() {
               return { ticker: key, nMatches: 0, total: result.total, med1M: NaN, med3M: NaN, med6M: NaN, med1Y: NaN, hLong3M: NaN, baseLong3M: NaN, hShort3M: NaN, baseShort3M: NaN, note: "no matches" };
             }
             return {
+              ...(mc && Object.keys(mc.skipped).length ? { note: Object.values(mc.skipped).join("; ").slice(0, 60) } : {}),
               ticker: key,
               nMatches: result.matches.length,
               total: result.total,
@@ -2082,7 +2119,7 @@ export default function SimilarSetups() {
     Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "—";
   const mf = (key: string) => <ColumnFilterButton cf={matchCf} columnKey={key} rows={matchBaseRows} />;
   const targetLabel = priceSeries?.label ?? "—";
-  const featureLabelOf = (key: string): string =>
+  const featureLabelOf = (key: string): string => isMetricFeatureKey(key) ? metricFeatureLabel(key) :
     (
       (featureMeta as Record<string, { label: string }>)[key] ??
       (featureKeys as unknown as Record<string, { label: string }>)[key]
@@ -2657,7 +2694,8 @@ export default function SimilarSetups() {
               const val = e.target.value;
               if (val === "__none__") return;
               const features = (featurePresets as Record<string, string[]>)[val];
-              if (features) setEnabledFeatures(new Set(features));
+              // A preset swaps the price features; metric features (P13) stay.
+              if (features) setEnabledFeatures((prev) => new Set([...features, ...metricFeatureKeys(prev)]));
               e.target.value = "__none__";
             }}
             defaultValue="__none__"
@@ -2757,6 +2795,12 @@ export default function SimilarSetups() {
             </div>
           );
         })}
+        <MetricFeatureSlots enabled={enabledFeatures} onChange={setEnabledFeatures} testIdPrefix="ss-mfeat" unavailable={metricFeatureUnavailable} />
+        {singleNameTarget && mainMetricCols && Object.keys(mainMetricCols.skipped).length > 0 && (
+          <div className="text-[10px] font-mono text-amber-300/80" data-testid="ss-mfeat-skipped">
+            Left out: {Object.values(mainMetricCols.skipped).join("; ")}
+          </div>
+        )}
       </div>
 
       {/* Today z-scores bar */}

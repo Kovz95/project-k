@@ -2,6 +2,8 @@
 //   P14 Universal technical-on-metric: the close-only view, refusals, a planted metric dip fires
 //   z-score longs whose outcome is price's rally; price rows bit-identical to the pre-change sweep
 //   (scripts/fixtures/metric-r6-old/universalSweep.ts); pairs untouched.
+//   P13 metric features (lib/similarMetricFeatures): keys, labels, z252 / Δ63 math and units,
+//   causality, density gate; Setups Screener price-only run bit-identical to the pre-change engine.
 //   P12 Fib on a metric: the close-only feed (high = low = close) on a synthetic metric finds the
 //   planted swing and lays the ladder in the metric's own values; a pullback to the 50% level
 //   reads as touching it; the price path (real highs/lows) is unchanged by the close-only feed.
@@ -10,6 +12,9 @@ import { computeFibAnalysis } from "../client/src/lib/fibAnalysis";
 import { densityGate } from "../shared/metricDensity";
 import { evaluateBundle, techSourceView, DEFAULT_SWEEP_SETTINGS, type SweepSettings } from "../client/src/lib/universalSweep";
 import * as OLD_SWEEP from "./fixtures/metric-r6-old/universalSweep";
+import * as MF from "../client/src/lib/similarMetricFeatures";
+import * as SETUPS from "../client/src/lib/setupsScreenEngine";
+import * as OLD_SETUPS from "./fixtures/metric-r6-old/setupsScreenEngine";
 import { UNIVERSAL_SIGNAL_CATALOG, defaultEnabledSignalIds, type SeriesBundle } from "../client/src/lib/universalSignalCatalog";
 
 let fails = 0;
@@ -107,6 +112,48 @@ function weekdays(from: string, n: number): string[] {
   // Pairs are untouched.
   const pairB: SeriesBundle = { ...bundle, subject: "A/B", pair: { aCloses: closes, bCloses: closes.map(() => 1) } };
   check("pair bundles ignore the technical source", same(await evaluateBundle(pairB, { ...base, families: ["pair"], techSource: "P/FFO FY2" }, noYield), await evaluateBundle(pairB, { ...base, families: ["pair"] }, noYield)));
+}
+
+// ═══ P13 Similar Setups / Setups Screener metric features ═══
+{
+  const N = 800;
+  const dates = weekdays("2022-01-03", N);
+  const key = MF.metricFeatureKey("z252", "P/FFO FY2");
+  check("feature key round-trips", same(MF.parseMetricFeatureKey(key), { kind: "z252", metric: "P/FFO FY2" }) && MF.parseMetricFeatureKey("smaDist50") === null);
+  check("at most two metric features, price keys ignored", same(MF.metricFeatureKeys(["rsi14", "m:z252:A", "m:chg63:B", "m:z252:C"]), ["m:chg63:B", "m:z252:A"]));
+  check("labels: z and the change unit", MF.metricFeatureLabel(key) === "P/FFO FY2 z(252)" && /Dividend Yield Δ63 \(bp\)/.test(MF.metricFeatureLabel(MF.metricFeatureKey("chg63", "Dividend Yield"))), MF.metricFeatureLabel(MF.metricFeatureKey("chg63", "Dividend Yield")));
+  // A daily metric starting at bar 50 (points), carried onto the price dates.
+  const pts = dates.slice(50).map((time, i) => ({ time, value: 15 + Math.sin(i / 40) + 0.01 * i }));
+  const { cols, skipped } = MF.metricColsFromPoints(dates, { "P/FFO FY2": pts, "Dividend Yield": dates.map((time, i) => ({ time, value: 4.5 + 0.001 * i })), Q: dates.filter((_, i) => i % 63 === 0).map((time, i) => ({ time, value: 10 + i })) });
+  check("metric carried onto price dates (null before its first value)", cols["P/FFO FY2"]?.[49] === null && cols["P/FFO FY2"]?.[50] === pts[0].value);
+  check("a quarterly metric is left out with a reason", !cols.Q && /Q/.test(skipped.Q ?? ""), skipped.Q);
+  const z = MF.computeMetricFeature(key, cols)!;
+  // Naive trailing z at bar 600.
+  const win = (cols["P/FFO FY2"] as number[]).slice(600 - 251, 601);
+  const mean = win.reduce((s, x) => s + x, 0) / 252, sd = Math.sqrt(win.reduce((s, x) => s + (x - mean) ** 2, 0) / 252);
+  check("z252 equals the naive trailing z", Math.abs(z[600] - ((win[251] - mean) / sd)) < 1e-9, `${z[600].toFixed(6)} vs ${((win[251] - mean) / sd).toFixed(6)}`);
+  check("z252 is NaN until 252 bars of the metric exist", Number.isNaN(z[50 + 250]) && Number.isFinite(z[50 + 251]));
+  const dy = MF.computeMetricFeature(MF.metricFeatureKey("chg63", "Dividend Yield"), cols)!;
+  check("Dividend Yield Δ63 is in bp (client units ×100: 0.063 pts = 6.3bp)", Math.abs(dy[200] - 6.3) < 1e-6, dy[200].toFixed(4));
+  const pf = MF.computeMetricFeature(MF.metricFeatureKey("chg63", "P/FFO FY2"), cols)!;
+  const v = cols["P/FFO FY2"] as number[];
+  check("P/FFO FY2 Δ63 is a % change", Math.abs(pf[400] - (v[400] / v[337] - 1) * 100) < 1e-9);
+  // Causal: cutting the future off leaves every earlier value unchanged.
+  const cut = MF.computeMetricFeature(key, { "P/FFO FY2": v.slice(0, 500) })!;
+  check("metric features are causal (truncation-invariant)", cut.every((x, i) => (Number.isNaN(x) && Number.isNaN(z[i])) || x === z[i]));
+  check("a missing metric gives no feature", MF.computeMetricFeature(MF.metricFeatureKey("z252", "EV/EBITDA FY2"), cols) === null);
+
+  // Setups Screener engine: a price-only run is bit-identical to the pre-change engine.
+  const r = (() => { let a = 99; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
+  let px = 40; const closes = dates.map(() => (px *= Math.exp(0.012 * (r() - 0.5))));
+  const ohlc = { times: dates, closes, highs: closes.map((c) => c * 1.01), lows: closes.map((c) => c * 0.99), opens: closes.slice(), volumes: closes.map(() => 1e6), hasVolume: true };
+  const args = { ticker: "SYN", benchDates: [], benchClosesArr: [], enabled: new Set(["smaDist50", "smaDist200", "ret20", "ret63", "vol30", "rsi14"]), algo: "knn" as any, algoParams: { n: 20, dtwWindow: 60, kernelH: 0, regimeK: 4 }, exclusion: 63, preFetched: ohlc as any };
+  const a1 = await SETUPS.analyzeOneTicker(args);
+  const a0 = await OLD_SETUPS.analyzeOneTicker(args as any);
+  check("Setups Screener price-only run is bit-identical to the pre-change engine", same(a1, a0) && a1.status === "ok", `${a1.status} n=${a1.matchN}`);
+  // A pair subject never loads a metric (no network call, no note).
+  const ap = await SETUPS.analyzeOneTicker({ ...args, ticker: "A/B", enabled: new Set([...args.enabled, key]) });
+  check("a pair skips metric features (same result as price-only)", same({ ...ap, ticker: "SYN" }, a1));
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

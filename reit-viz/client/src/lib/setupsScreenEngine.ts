@@ -4,6 +4,7 @@
 // (server/alerts/adapters.ts) run the same code.
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
+import { computeMetricFeature, loadMetricCols, metricFeatureKeys, metricsOfFeatures } from "@/lib/similarMetricFeatures";
 import {
   featureMeta,
   timeFeatureMeta,
@@ -42,6 +43,8 @@ export interface TickerResult {
   ticker: string;
   status: "pending" | "running" | "ok" | "skipped" | "error";
   errorMsg?: string;
+  /** Metric features left out for this name (P13), e.g. "no P/FFO FY2". */
+  metricNote?: string;
   matchN?: number;
   baseN?: number;
   composite?: number;
@@ -189,8 +192,19 @@ export async function analyzeOneTicker(params: {
     // technical feature here, and the NaN time-dim lookup below then
     // overwrote its z-series → "today z has NaN" → every ticker skipped.
     const validTimeDimKeys: string[] = Object.keys(timeFeatureMeta as object).filter(k => params.enabled.has(k));
+    // Metric features (docs/metric-expansion-partial-plan.md P13): a single name's metrics carried
+    // onto its price dates; a pair or basket has none. Left out (noted) when a metric is missing.
+    const metricKeys = metricFeatureKeys(params.enabled);
+    const metricRaw: Record<string, number[]> = {};
+    if (metricKeys.length && !params.ticker.includes("/") && !params.ticker.toUpperCase().startsWith("BASKET:")) {
+      const mc = await loadMetricCols(params.ticker, times, metricsOfFeatures(metricKeys));
+      for (const k of metricKeys) { const raw = computeMetricFeature(k, mc.cols); if (raw && raw.length === closes.length) metricRaw[k] = raw; }
+      const sk = Object.values(mc.skipped);
+      if (sk.length) result.metricNote = sk.join("; ");
+    }
+    const validMetricKeys = Object.keys(metricRaw);
 
-    if (validFeatureKeys.length + validTimeDimKeys.length === 0) {
+    if (validFeatureKeys.length + validTimeDimKeys.length + validMetricKeys.length === 0) {
       result.status = "skipped"; result.errorMsg = "no valid features"; return result;
     }
 
@@ -199,8 +213,9 @@ export async function analyzeOneTicker(params: {
     const normalizedMap: Record<string, number[]> = {};
     for (const k of validFeatureKeys) normalizedMap[k] = normalizeZ(rawFeatures[k] ?? new Array(closes.length).fill(NaN));
     for (const k of validTimeDimKeys) normalizedMap[k] = normalizeZ(timeDims[k] ?? new Array(closes.length).fill(NaN));
+    for (const k of validMetricKeys) normalizedMap[k] = normalizeZ(metricRaw[k]);
 
-    const allKeys = [...validFeatureKeys, ...validTimeDimKeys];
+    const allKeys = [...validFeatureKeys, ...validTimeDimKeys, ...validMetricKeys];
     const lastIdx = closes.length - 1;
     const todayZ = allKeys.map(k => normalizedMap[k][lastIdx]);
     if (todayZ.some(v => !Number.isFinite(v))) { result.status = "skipped"; result.errorMsg = "today z has NaN"; return result; }
