@@ -36,6 +36,7 @@ import {
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useWorkspaceContext } from "@/lib/workspaceContext";
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useUniverse } from "@/lib/universeContext";
 import { loadWalls } from "@/lib/walls";
 import { WORKSPACE_VERSION, normalizeWorkspaceState, requestWorkspaceLoad, slimTabs, getCachedWorkspaceList, setCachedWorkspaceList } from "@/lib/workspaceIO";
@@ -136,6 +137,7 @@ export default function WorkspaceManager({
   const { toast } = useToast();
   const importRef = useRef<HTMLInputElement>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  useExpandedSync("workspace-manager-folders", collapsedFolders, setCollapsedFolders);
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [editingFolder, setEditingFolder] = useState<string | null>(null);
