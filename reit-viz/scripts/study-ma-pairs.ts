@@ -380,6 +380,96 @@ if ((process.argv[5] ?? "").toLowerCase() === "returns") {
   process.exit(0);
 }
 
+// ── MODE "pct": distance-from-MA PERCENTILES × which side of the MA each leg is on ──
+// For SMA / EMA / WMA / DEMA × 5 lengths: each leg's % distance from its MA, ranked
+// against that name's OWN history (expanding window, midrank — the method of
+// lib/harsiDeciles.ownHistoryDeciles, unbinned; burn-in 252 daily / 52 weekly bars).
+// Rule P: long the leg with the HIGHER distance percentile, short the other.
+// Rule D: long the leg with the higher RAW distance (the earlier studies' ranking).
+// Split by side — both above / both below / one above one below — and by the
+// legs' percentile quintiles (long leg's quintile ≥ short leg's: a 15-cell triangle).
+// Run: npx tsx scripts/study-ma-pairs.ts <prices> <out> D|W|DW pct
+if ((process.argv[5] ?? "").toLowerCase() === "pct") {
+  const TYPES: MaType[] = ["SMA", "EMA", "WMA", "DEMA"];
+  const LENS_P = FREQ === "D" ? [10, 20, 50, 100, 200] : [10, 20, 30, 40, 50];
+  const MINH = FREQ === "W" ? 52 : 252;
+  const SIDES = ["both above", "both below", "one above, one below"];
+  const ownPct = (v: (number | null)[], minHistory: number): (number | null)[] => {
+    const vals = v.filter((x): x is number => x != null && Number.isFinite(x));
+    const sorted = Array.from(new Set(vals)).sort((a, b) => a - b);
+    const m = sorted.length, tree = new Int32Array(m + 1);
+    const rankOf = (x: number) => { let lo = 0, hi = m - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid] < x) lo = mid + 1; else hi = mid; } return lo + 1; };
+    const add = (r: number) => { for (; r <= m; r += r & -r) tree[r]++; };
+    const prefix = (r: number) => { let s = 0; for (; r > 0; r -= r & -r) s += tree[r]; return s; };
+    const out: (number | null)[] = new Array(v.length).fill(null);
+    let count = 0;
+    for (let i = 0; i < v.length; i++) {
+      const x = v[i];
+      if (x == null || !Number.isFinite(x)) continue;
+      const r = rankOf(x); add(r); count++;
+      if (count < minHistory) continue;
+      const below = prefix(r - 1), atOrBelow = prefix(r);
+      out[i] = (below + (atOrBelow - below) / 2) / count;
+    }
+    return out;
+  };
+  const qOf = (p: number) => Math.min(4, Math.floor(p * 5));
+  const summ = (ser: DayPt[], h: number) => {
+    if (ser.length < 50) return null;
+    const s = ser.map((x) => x.s), e = ser.filter((x) => x.t < HALF).map((x) => x.s), l = ser.filter((x) => x.t >= HALF).map((x) => x.s);
+    return { spreadBp: bp(mean(s)), t: r2(nwT(s, h)), pairWin: r2(mean(ser.map((x) => x.w)) * 100), pairsPerDay: Math.round(mean(ser.map((x) => x.n))), days: ser.length,
+      early: e.length > 20 ? bp(mean(e)) : null, earlyT: e.length > 20 ? r2(nwT(e, h)) : null, late: l.length > 20 ? bp(mean(l)) : null, lateT: l.length > 20 ? r2(nwT(l, h)) : null };
+  };
+  type C = { s: number; w: number; n: number };
+  const out: any[] = [];
+  for (const type of TYPES) for (const len of LENS_P) {
+    const dist = distFor(type, len);
+    const pct = dist.map((d) => ownPct(d, MINH));
+    const acc = HS.map(() => ({ sideP: SIDES.map(() => [] as DayPt[]), sideD: SIDES.map(() => [] as DayPt[]), allP: [] as DayPt[], allD: [] as DayPt[], grid: Array.from({ length: 25 }, () => [] as DayPt[]) }));
+    for (const t of samples) {
+      const live: number[] = [];
+      for (let k = 0; k < T; k++) if (pct[k][t] != null && dist[k][t] != null && dist[k][t] !== 0) live.push(k);
+      if (live.length < 15) continue;
+      const day = HS.map(() => ({ sideP: SIDES.map((): C => ({ s: 0, w: 0, n: 0 })), sideD: SIDES.map((): C => ({ s: 0, w: 0, n: 0 })), allP: { s: 0, w: 0, n: 0 } as C, allD: { s: 0, w: 0, n: 0 } as C, grid: Array.from({ length: 25 }, (): C => ({ s: 0, w: 0, n: 0 })) }));
+      const put = (c: C, sp: number) => { c.s += sp; c.n++; if (sp > 0) c.w++; };
+      for (let x = 0; x < live.length; x++) {
+        const a = live[x], da = dist[a][t] as number, pa = pct[a][t] as number;
+        for (let y = x + 1; y < live.length; y++) {
+          const b = live[y], db = dist[b][t] as number, pb = pct[b][t] as number;
+          const side = da > 0 && db > 0 ? 0 : da < 0 && db < 0 ? 1 : 2;
+          const longP = pa > pb ? a : pa < pb ? b : -1, longD = da > db ? a : da < db ? b : -1;
+          const cell = longP < 0 ? -1 : (longP === a ? qOf(pa) * 5 + qOf(pb) : qOf(pb) * 5 + qOf(pa));
+          for (let hi = 0; hi < HS.length; hi++) {
+            const F = fwd[HS[hi]], fa = F[a][t], fb = F[b][t];
+            if (fa == null || fb == null) continue;
+            const D = day[hi];
+            if (longP >= 0) { const sp = longP === a ? fa - fb : fb - fa; put(D.sideP[side], sp); put(D.allP, sp); put(D.grid[cell], sp); }
+            if (longD >= 0) { const sp = longD === a ? fa - fb : fb - fa; put(D.sideD[side], sp); put(D.allD, sp); }
+          }
+        }
+      }
+      for (let hi = 0; hi < HS.length; hi++) {
+        const D = day[hi], A = acc[hi], push = (arr: DayPt[], c: C) => { if (c.n) arr.push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); };
+        D.sideP.forEach((c, i) => push(A.sideP[i], c)); D.sideD.forEach((c, i) => push(A.sideD[i], c));
+        push(A.allP, D.allP); push(A.allD, D.allD); D.grid.forEach((c, i) => push(A.grid[i], c));
+      }
+    }
+    HS.forEach((h, hi) => {
+      const A = acc[hi];
+      out.push({ type, len, h,
+        allP: summ(A.allP, h), allD: summ(A.allD, h),
+        sideP: SIDES.map((name, i) => ({ name, ...(summ(A.sideP[i], h) ?? {}) })),
+        sideD: SIDES.map((name, i) => ({ name, ...(summ(A.sideD[i], h) ?? {}) })),
+        grid: A.grid.map((ser, i) => ({ qLong: Math.floor(i / 5) + 1, qShort: (i % 5) + 1, ...(summ(ser, h) ?? {}) })).filter((c) => c.qLong >= c.qShort),
+      });
+    });
+    console.log(`pct mode: done ${type}${len}`);
+  }
+  fs.writeFileSync(OUT, JSON.stringify({ meta: { mode: "pct", freq: FREQ, unit: CFG.unit, names: T, pairs: NP, samples: samples.length, horizons: HS, types: TYPES, lens: LENS_P, pctBurnIn: MINH, sides: SIDES }, results: out }));
+  console.log(`wrote ${OUT}: ${out.length} cells`);
+  process.exit(0);
+}
+
 const RULES = ["R1_bothAbove_longMoreExtended", "R1b_10plus_vs_2to4_longExtended", "R1c_all_longMoreExtended",
   "R2_sameMomentum_bothAbove_longNearerMA", "R3_bothAbove_longOldCross_vs_fresh", "R4_bothFlipGreen_longAboveMA",
   "R5_all_longStrongerTrailingReturn", "R6_long14dRatioWinner"] as const;

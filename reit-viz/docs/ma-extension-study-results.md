@@ -1,4 +1,4 @@
-# MA extension & HARSI-flip study — results (2026-11-18, rev. 6)
+# MA extension & HARSI-flip study — results (2026-11-18, rev. 7)
 
 Plan and method: `docs/ma-extension-study-plan.md`. Scripts (all use the app's
 `maEngine` 12 MA types, `harsi` defaults and `completedWeeks`):
@@ -352,6 +352,98 @@ weekly HARSI hot is good).
 
 That is the classic "uptrend on the weekly, pullback on the daily" setup.
 Testing both together as one condition is the obvious next run.
+
+## Distance percentiles × which side of the MA each leg is on (rev. 7)
+
+Run: `npx tsx scripts/study-ma-pairs.ts <prices> <out> D|W|DW pct`.
+
+Setup:
+- **MAs:** SMA, EMA, WMA, DEMA × 10/20/50/100/200 days (D), or
+  10/20/30/40/50 weeks (W and DW). That's 20 MAs per setup.
+- **Percentiles:** each leg's % distance from its MA, ranked against **its own
+  history** (expanding window, midrank; the `ownHistoryDeciles` method;
+  252 daily / 52 weekly bars of burn-in). Quintile Q1 = unusually far below its
+  norm, Q5 = unusually stretched above.
+- **Rule P:** long the leg with the higher distance percentile, short the other.
+  **Rule D:** the same with raw % distance.
+- **Splits:** by side of the MA (both above / both below / one above, one
+  below) and by the legs' quintiles (long leg's quintile ≥ short leg's).
+- **Sample difference:** percentiles need a year of each name's history, so
+  this sample drops early 2011 and each new listing's first year. Rule D
+  "both above" on W EMA 20 w at 13 w gives +28 bp here vs +41 bp on the full
+  sample.
+- **Pairs per day:** both above ~840–910, both below ~450–540, split ~670.
+  Every quintile cell has 80+ pairs a day.
+
+Below, "median" = median across the 20 MAs, and [n] = how many of the 20 MAs
+have |t| > 2.
+
+### By side of the MA
+
+| Side | 1 week | 1 month | 3 months |
+|---|---|---|---|
+| **Both above**, long the more extended | ≈ 0 to −3 bp | ≈ 0 | +16 to +30 bp median |
+| **Both below**, long the less-below leg (raw) | negative | **−15 to −18 bp median** [2–4 MAs] | −18 to −22 bp, n.s. |
+| **One above, one below**, long the above leg | **−6 to −9 bp median** [7 of 20 daily MAs] | ≈ 0 | +10 to +14 bp, n.s. |
+
+- **Both above, best MAs at 3 months:** D SMA / EMA 50 +32 / +33 bp
+  (t 2.0 / 2.2); W WMA 20 w +37 bp (t 2.1); DW SMA / EMA / WMA 10 w +30 to
+  +32 bp (t 1.9–2.1). Percentile ranking adds nothing here (median P +16 to
+  +25 bp vs raw +23 to +30 bp). **Use raw distance.**
+- **Both below, raw:** the deeper name wins over the next month, −5 to −43 bp
+  for long the shallower one. Examples: D SMA / EMA 50 −23 / −26 bp (t −2.0);
+  W SMA 10 w −38 bp (t −2.9), WMA 20 w −43 bp (t −2.6).
+- **Both below, by percentile, on slow MAs:** the leg less depressed versus its
+  own norm edges ahead over 3 months: +43 to +77 bp (t 1.5–1.9) on D EMA
+  100 / 200 and W / DW EMA 40–50 w. The raw "deeper wins" effect is partly
+  volatile names bouncing harder.
+- **One above, one below:** the below-MA name bounces over the next week. On
+  fast MAs: D −9 to −11 bp for long the above leg; W 10 w −14 to −18 bp
+  (t −2.0 to −2.6). At 3 months it's slightly in favour of the above leg, not
+  significant.
+
+### By percentile quintile of each leg
+
+Consistent across D, W and DW:
+
+1. **Both legs in Q1** (both unusually far below their own norm). Long the
+   *less* depressed leg loses over 3 months: median −27 to −40 bp,
+   significant on 3–8 of the 20 MAs.
+   - Per MA, on 10–100-day and 10–20-week MAs: −37 to −84 bp (t −2.0 to −2.8).
+     Examples: D SMA 50 −69 bp (t −2.8), D WMA 100 −73 bp, W WMA 20 w −84 bp
+     (t −2.6), DW SMA 10 w −59 bp (t −2.6).
+   - **When both are washed out, long the more washed-out one.**
+2. **Stretched (Q5) vs washed out (Q1), next week:** the washed-out leg
+   bounces. Long the Q5 leg: −19 to −29 bp per week (t −2.1 to −3.3) on
+   10–50-day and 10-week MAs; median −14 bp, significant on 7 of 20 daily MAs.
+3. **Stretched (Q5) vs depressed (Q1 / Q2), 3 months:** the stretched leg wins.
+   Q5 vs Q2: +53 to +81 bp on 20–50-day and 10-week MAs (t 1.3–1.9); median
+   +35 to +42 bp. Positive on almost every MA but rarely individually
+   significant.
+4. **Elsewhere in the grid** (both mid, both high) cells are small and mixed.
+
+### MAs
+
+- 20–50-day (D) and 10–20-week (W / DW) MAs carry most of the effects.
+- 10-day and DEMA are noisier.
+- 200-day / 40–50-week MAs are weaker for the short-term effects, but fine for
+  "both above" at 3 months.
+- SMA, EMA and WMA agree closely. Daily-on-weekly ≈ daily.
+
+### How to use it
+
+| Configuration | Hold | Long |
+|---|---|---|
+| Both above | ~3 months | the more extended (raw %) |
+| Both below, both extreme vs their own history (Q1) | 1–3 months | the more depressed |
+| Both below, otherwise | | the deeper one tends to win over a month; no reliable edge after that |
+| One above (especially stretched, Q5), one below (especially washed out, Q1) | next week | the below one |
+| Same | 3 months | the above one |
+
+Caveats:
+- Grid cells are subsets, so per-MA significance is limited.
+- The 20 MAs are correlated, so their agreement is not 20 independent tests.
+- REITs only, no costs, today's names.
 
 ## Study 2 — HARSI green flip, above vs below the MA
 
