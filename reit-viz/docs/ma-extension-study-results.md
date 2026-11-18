@@ -459,6 +459,40 @@ Each rule is split by **two states of the long / short ratio**:
 daily ROC < 0. "Strict" = weekly *trending* up (ADX rising too) plus a daily
 pullback.
 
+**Exact definitions**
+
+- **Ratio:** long leg ÷ short leg, dividend-adjusted.
+- **Weekly bars per name:** from its daily bars over ISO weeks — open = first
+  open, high = max, low = min, close = last close. Weekly ratio bar =
+  `ratioOhlc`.
+- **Weekly ROC:** close(this week) ÷ close(14 weeks earlier) − 1, on the last
+  completed week (the week before the current day's week, Friday included).
+  **With** = ROC > 0; **against** = ROC < 0.
+- **Daily ROC:** close(today) ÷ close(14 trading days earlier) − 1, on daily
+  ratio bars. **Pullback** = ROC < 0. "Running" and "bounced" are the SAME daily
+  condition, ROC > 0. The label just reflects the weekly context.
+- **ADX** (Wilder 14, now vs 14 bars earlier) is used only for the strict cell
+  and the 4 × 4 grid. The 2 × 2 uses the ROC signs alone.
+- **Entry and return:** entry at the next day's close; spread = long-leg return
+  minus short-leg return over 5 / 21 / 63 trading days, averaged across a
+  cell's pairs each day, then Newey-West over days.
+- **What the MA does:** it only decides which pairs qualify (both above) and
+  which leg is long (further above). The weekly and daily states are MA-free,
+  so the MA-free rules (R5, R7) are identical in the D and DW runs.
+
+**All MAs tested.** The tables below quote D SMA 50 / EMA 50 / SMA 200. The
+run covered 8 daily and 8 weekly MAs. Both above → long the more extended,
+weekly with + daily pullback, 1 month:
+
+| Setup | Works | Weak / fails |
+|---|---|---|
+| D | SMA 50 / 200 +27 / +38 bp (t 2.0 / 3.2); EMA 50 / 200 +32 / +39 bp (t 2.4 / 3.4) | EMA 20 +12 bp (1 w +10 bp, t 2.1); SMA 20 +4 bp; KAMA 50 +8 bp; **HMA 50 −5 bp** |
+| DW | SMA 10 / 20 / 40 w +23 / +33 / +38 bp (t 1.8 / 2.7 / 3.2); EMA 10 / 20 / 40 w +32 / +32 / +38 bp (t 2.4 / 2.6 / 3.3); KAMA 10 w +23 bp (t 1.8) | **HMA 10 w −7 bp** |
+
+The opposite cell (weekly against + daily up) is −28 to −36 bp on the working
+MAs. The combo holds on SMA / EMA at 50-day and longer, or 10–40 weeks. It
+fails with HMA and is weak on 20-day MAs.
+
 Checks:
 - Weekly states built from daily bars match rev. 6's weekly-bar states exactly
   (33,832 / 33,832).
