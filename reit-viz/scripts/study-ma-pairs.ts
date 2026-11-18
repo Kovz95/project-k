@@ -550,7 +550,11 @@ interface Acc { series: DayPt[]; seriesSame: DayPt[]; q: DayPt[][]; g: DayPt[][]
 const HQ_GAPS = ["long leg hotter (≥ +2 quintiles)", "similar (±1)", "long leg cooler (≤ −2 quintiles)"];
 const results: any[] = [];
 
-for (const [type, len] of CFG.MAS) {
+// MAS="HMA:10,HMA:20,…" overrides the default MA list (type:length, comma-separated).
+const MA_LIST: [MaType, number][] = process.env.MAS
+  ? process.env.MAS.split(",").map((x) => { const [t, l] = x.split(":"); return [t.trim().toUpperCase() as MaType, Number(l)] as [MaType, number]; })
+  : CFG.MAS;
+for (const [type, len] of MA_LIST) {
   const ma = tks.map((tk) => maSeries(tk, type, len));
   const dist: (number | null)[][] = [], age: (number | null)[][] = [];
   for (let k = 0; k < T; k++) {

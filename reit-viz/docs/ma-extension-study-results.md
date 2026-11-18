@@ -491,7 +491,34 @@ weekly with + daily pullback, 1 month:
 
 The opposite cell (weekly against + daily up) is −28 to −36 bp on the working
 MAs. The combo holds on SMA / EMA at 50-day and longer, or 10–40 weeks. It
-fails with HMA and is weak on 20-day MAs.
+is weak on 20-day MAs and fails with **short and medium Hull lengths** (next
+section).
+
+**Hull MA sweep.** `MAS="HMA:10,HMA:20,…"` overrides the MA list. Lengths:
+D 10 / 20 / 50 / 100 / 200 days; DW 10 / 20 / 30 / 40 / 50 weeks. HMA = the
+app's `hmaSeries`, WMA(2 · WMA(n/2) − WMA(n), ⌊√n⌋). HMA 50 d and HMA 10 w
+match the main run exactly (27 / 27 cells each).
+
+- **Both above → long the more extended, short and medium Hull lengths: the
+  combo doesn't work.**
+  - 1 month: HMA 10 d +21 bp (t 1.8), 20 d +15 bp, 50 d −5 bp, 100 d +8 bp,
+    10 w −7 bp.
+  - The cell is also thin: ~40–50 pairs a day at 50 / 100 d and 10 w, vs
+    170–280 on SMA / EMA.
+  - Why: the Hull hugs price, so "furthest above the Hull" ≈ "up the most in
+    the last few days". That contradicts a 14-day pullback.
+- **Long Hull lengths behave like SMA / EMA.**
+  - HMA 200 d: combo +12 bp / 1 w (t 2.4), +29 bp / 1 month (t 1.8); strict
+    +69 bp / 3 months (t 1.9).
+  - HMA 40 / 50 w: combo +32 / +30 bp / 1 month (t 2.1 / 2.0); strict +38 /
+    +45 bp (t 2.4 / 2.9).
+  - HMA 20–50 w strict, 3 months: +68 to +74 bp (t 2.0–2.1).
+- **Same 3-month return → long the nearer leg works with every Hull length:**
+  combo +7 to +14 bp / 1 w (t 2.1–4.2), +16 to +34 bp / 1 month (t 1.6–3.1).
+  The rule picks the leg NEARER the MA, so hugging price doesn't hurt.
+- **Opposite cell** (weekly against + daily up): negative at every Hull length
+  (−4 to −26 bp / 1 month), but weaker than on SMA / EMA.
+- **To use the Hull for the extension rule,** use 200-day or 40–50-week lengths.
 
 Checks:
 - Weekly states built from daily bars match rev. 6's weekly-bar states exactly
