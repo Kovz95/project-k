@@ -150,6 +150,30 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 - **Tests:** a universe run on a metric matches per-name single runs.
 
 ### P8. Levels & Trendlines: horizontal levels on a metric (R5)
+
+> **R5 SHIPPED (2026-11-18)** with P11.
+> - **P8 Levels:** a **Levels on** control (`cs-metric-*`).
+>   - Single and universe tickers read the metric carried onto price dates, close-only (`scanLevelsItem` `metric` param), batch-loaded for multi-name runs.
+>   - Horizontal, MA and Fib levels, MACD-cross levels and Donchian / squeeze breakouts all run on the metric.
+>   - Diagonal trendlines and chart patterns are disabled and labelled "(price only)".
+>   - Pairs keep their ratio and baskets their composite.
+>   - Level values drop the "$". Distance stays % of the level (only positive series are allowed: names whose metric reaches ≤ 0 are skipped).
+>   - Quarterly / monthly series are skipped (density gate).
+>   - Charts hand-offs open the metric series, and the nightly alert carries the metric.
+>   - The hint points to Re-rate + Residence for valuation bands.
+> - **P11 Trend Template:** a **Graded on** control (`tt-metric-*`).
+>   - C1–C7 run on the metric (`loadTrendMetricBars`, batch-primed). C8 is ungraded (`withoutRs`: "price-relative concept"), and a pass = 7 of 7.
+>   - Headers, chips, quick filters and badges all switch to "of 7".
+>   - Density gate and ≤ 0 skip as for Levels.
+>   - Alerts stay on price: saving one on a metric is refused.
+> - **Tests:** `scripts/test-metric-r5.ts`, 14 checks.
+>   - A planted uptrending metric passes 7 of 7; a downtrend doesn't.
+>   - The price grade is unchanged.
+>   - Close-only levels on a ranging metric land at its bands (13.97 / 16.03).
+> - **Local browser check:**
+>   - Trend Template on P/FFO FY2: "of 7", 2 pass all 7.
+>   - Levels on ADC P/FFO FY2: levels at 14.20 / 16.14, trendlines and patterns disabled, no "$".
+>   - Price runs unchanged ("of 8"; "$67.63").
 - **Now:** lib/levelsScreenEngine.ts (~271), bases "close" and "ratio".
 - **Change:**
   - Add a "metric" basis. Horizontal S/R levels come from `detectSRLevels` with the close-only feed (the default config, unchanged since 1b12b01 kept the old behaviour), plus MA crossings.

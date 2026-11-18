@@ -3,8 +3,10 @@
 // page and the nightly alert share it. Bars are dropped after grading, so a Global
 // run over thousands of names keeps only the small grades in memory.
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { loadSignalSeries } from "@/lib/signalSeries";
+import { densityGate } from "@shared/metricDensity";
 import {
-  gradeTrendTemplate, rsPercentiles, rsScore, toFrameBars, withRs,
+  gradeTrendTemplate, rsPercentiles, rsScore, toFrameBars, withRs, withoutRs,
   type TrendBar, type TrendFrame, type TrendGrade, type TrendTemplateParams,
 } from "@/lib/trendTemplate";
 
@@ -39,6 +41,20 @@ export async function loadTrendBars(ticker: string): Promise<{ bars: TrendBar[] 
   return { bars };
 }
 
+/** Daily bars of a METRIC (docs/metric-expansion-partial-plan.md P11): the metric carried onto
+ *  the price dates (as of its own date, close-only; a page / alert universe run batch-loads it
+ *  first with primeSignalMetric). Refused when it updates quarterly or monthly (density gate),
+ *  or when it touches zero or below (C1–C7 are % distances). */
+export async function loadTrendMetricBars(ticker: string, metric: string): Promise<{ bars: TrendBar[] } | { skip: string }> {
+  const ss = await loadSignalSeries(ticker, { kind: "workbook", metric }, { minBars: 1 });
+  if (!ss) return { skip: `no ${metric} for this name` };
+  const g = densityGate("seasonal", ss.dates.map((time, i) => ({ time, value: ss.signal[i] })));
+  if (g.verdict === "block") return { skip: `${metric}: ${g.reason}` };
+  if (ss.signal.some((v) => !(v > 0))) return { skip: `${metric} reaches zero or below, so the % distances don't apply` };
+  if (ss.dates.length < TT_MIN_DAILY_BARS) return { skip: `only ${ss.dates.length} daily bars of ${metric} (need ${TT_MIN_DAILY_BARS})` };
+  return { bars: ss.dates.map((time, i) => ({ time, close: ss.signal[i] })) };
+}
+
 export interface TrendRow {
   key: string;
   ticker: string;
@@ -68,6 +84,12 @@ export async function fetchGlobalRs(frame: TrendFrame): Promise<{ ratings: Recor
 export function gradeName(key: string, ticker: string, name: string, daily: TrendBar[], frame: TrendFrame, params: TrendTemplateParams): TrendRow {
   const fb = toFrameBars(daily, frame);
   return { key, ticker, name, grade: gradeTrendTemplate(fb, frame, params, null), rsScore: rsScore(fb.map((b) => b.close), frame) };
+}
+
+/** One name on a METRIC: C1–C7 on the metric's bars, C8 left ungraded (no RS score). */
+export function gradeMetricName(key: string, ticker: string, name: string, daily: TrendBar[], frame: TrendFrame, params: TrendTemplateParams): TrendRow {
+  const fb = toFrameBars(daily, frame);
+  return { key, ticker, name, grade: withoutRs(gradeTrendTemplate(fb, frame, params, null)), rsScore: null };
 }
 
 /** C8 for every row. RS = the global nightly rating when `global` has the name

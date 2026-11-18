@@ -31,7 +31,11 @@ import {
   type CriterionId, type TrendFrame, type TrendTemplateParams,
 } from "@/lib/trendTemplate";
 import type { Hint } from "@/lib/hints/types";
-import { fetchGlobalRs, gradeName, loadTrendBars, rankScopeRs, type TrendRow } from "@/lib/trendTemplateScan";
+import { fetchGlobalRs, gradeName, gradeMetricName, loadTrendBars, loadTrendMetricBars, rankScopeRs, type TrendRow } from "@/lib/trendTemplateScan";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
+import { primeSignalMetric } from "@/lib/signalSeries";
+import { Hinted } from "@/components/Hinted";
 
 const CIDS: CriterionId[] = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
 const SHORT: Record<CriterionId, string> = { c1: "C1", c2: "C2", c3: "C3", c4: "C4", c5: "C5", c6: "C6", c7: "C7", c8: "C8" };
@@ -46,11 +50,15 @@ const passTxt = (p: boolean | null | undefined) => (p === true ? "pass" : p === 
 // definition per column, frame/threshold-aware; feeds the <th> and the filter
 // labels. Keys are the persisted sort/filter keys and never change. CSV headers
 // stay as they are (§1.5).
-interface TTCtx { frame: TrendFrame; params: TrendTemplateParams }
+/** `metric` set = graded on that metric (P11): 7 criteria, C8 not graded. */
+interface TTCtx { frame: TrendFrame; params: TrendTemplateParams; metric?: string | null }
+const totalOf = (metric?: string | null) => (metric ? 7 : 8);
 const TT_HEAD: Record<string, (c: TTCtx) => { label: string; hint: Hint }> = {
   ticker: () => ({ label: "Ticker", hint: { does: "The name graded. Click the row for its checklist and chart." } }),
   name: () => ({ label: "Name", hint: { does: "Company name." } }),
-  pass: () => ({ label: "Criteria met (of 8)", hint: { does: "How many of the 8 criteria pass on the latest bar.", read: "Sorts 8/8 first, then by RS. n/7 = only 7 could be graded (e.g. no RS or too little history)." } }),
+  pass: (c) => (c.metric
+    ? { label: "Criteria met (of 7)", hint: { does: `How many of C1–C7 pass on the latest bar of ${c.metric}.`, read: "C8 (relative strength) is a price-relative concept, so it isn't graded on a metric." } }
+    : { label: "Criteria met (of 8)", hint: { does: "How many of the 8 criteria pass on the latest bar.", read: "Sorts 8/8 first, then by RS. n/7 = only 7 could be graded (e.g. no RS or too little history)." } }),
   c1: (c) => ({ label: criterionHeader("c1", c.frame, c.params), hint: { does: `C1: ${criterionLabel("c1", c.frame)} (simple MAs).` } }),
   c2: (c) => ({ label: criterionHeader("c2", c.frame, c.params), hint: { does: `C2: ${criterionLabel("c2", c.frame)}.` } }),
   c3: (c) => ({ label: criterionHeader("c3", c.frame, c.params), hint: { does: `C3: the slow MA is higher than it was ${c.params.slopeMonths} month${c.params.slopeMonths === 1 ? "" : "s"} ago.`, read: "Minervini prefers at least 4–5 months of rise; see Months MA rising." } }),
@@ -58,7 +66,9 @@ const TT_HEAD: Record<string, (c: TTCtx) => { label: string; hint: Hint }> = {
   c5: (c) => ({ label: criterionHeader("c5", c.frame, c.params), hint: { does: `C5: ${criterionLabel("c5", c.frame)}.` } }),
   c6: (c) => ({ label: criterionHeader("c6", c.frame, c.params), hint: { does: `C6: price at least ${c.params.aboveLowPct}% above its 52-week low.` } }),
   c7: (c) => ({ label: criterionHeader("c7", c.frame, c.params), hint: { does: `C7: price no more than ${c.params.withinHighPct}% below its 52-week high.` } }),
-  c8: (c) => ({ label: criterionHeader("c8", c.frame, c.params), hint: { does: `C8: RS rating (1–99) of at least ${c.params.rsMin}.`, read: "Graded only as of today, so it is left out of Passing since." } }),
+  c8: (c) => ({ label: criterionHeader("c8", c.frame, c.params), hint: c.metric
+    ? { does: "C8: not graded on a metric. Relative strength ranks PRICE returns against other names, a price-relative concept." }
+    : { does: `C8: RS rating (1–99) of at least ${c.params.rsMin}.`, read: "Graded only as of today, so it is left out of Passing since." } }),
   rs: () => ({ label: "RS rating (1–99)", hint: { does: "RS rating used for C8: weighted 12-month return (40% on the last 3 months) ranked across the global universe nightly.", read: "ˢ = not in the global table, so ranked within this scope instead." } }),
   rsScope: () => ({ label: "RS within scope", hint: { does: "RS rating (1–99) ranked within this run's names only.", read: "Needs a wide scope (30+ names) to mean much." } }),
   aboveLow: () => ({ label: "% above 52w low", hint: { does: "How far price is above its 52-week low (intraday lows when available, else closes)." } }),
@@ -95,9 +105,9 @@ function Mark({ p, title }: { p: boolean | null | undefined; title: string }) {
   );
 }
 
-function PassBadge({ n, graded }: { n: number; graded: number }) {
-  const cls = n === 8 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" : n === 7 ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-muted text-muted-foreground border-border";
-  return <span className={`inline-flex items-center px-1.5 rounded border font-mono text-[11px] ${cls}`} title={graded < 8 ? `${graded} of 8 could be graded` : undefined}>{n}/{graded < 8 ? graded : 8}</span>;
+function PassBadge({ n, graded, total = 8 }: { n: number; graded: number; total?: number }) {
+  const cls = n === total ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" : n === total - 1 ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-muted text-muted-foreground border-border";
+  return <span className={`inline-flex items-center px-1.5 rounded border font-mono text-[11px] ${cls}`} title={graded < total ? `${graded} of ${total} could be graded` : undefined}>{n}/{graded < total ? graded : total}</span>;
 }
 
 export default function TrendTemplate() {
@@ -124,6 +134,9 @@ export default function TrendTemplate() {
   // ── Settings
   const [frame, setFrame] = useState<TrendFrame>("daily");
   const [params, setParams] = useState<TrendTemplateParams>(TREND_TEMPLATE_DEFAULTS);
+  // Graded on price (default) or a metric's own trend (P11): "close" = price.
+  const [metric, setMetric] = useState<string>("close");
+  const metricSel = isPriceMetric(metric) ? null : metric;
   const setParam = (k: keyof TrendTemplateParams, v: number) => setParams((p) => ({ ...p, [k]: v }));
 
   // ── Run state
@@ -133,13 +146,17 @@ export default function TrendTemplate() {
   const [skipped, setSkipped] = useState<{ ticker: string; reason: string }[]>([]);
   const [ranFrame, setRanFrame] = useState<TrendFrame>("daily");
   const [ranScope, setRanScope] = useState(0);
+  /** The metric the shown rows were graded on (null = price): 7 criteria instead of 8. */
+  const [ranMetric, setRanMetric] = useState<string | null>(null);
+  const total = totalOf(ranMetric);
+  const runTokenRef = useRef(0);
   // Which RS the last run used for C8: the global nightly table, or the scope only.
   const [rsInfo, setRsInfo] = useState<{ global: boolean; count: number; asOf: string | null; fallback: number } | null>(null);
   const cancelRef = useRef(false);
   const [quick, setQuick] = useState<Quick>("any");
   const [openKey, setOpenKey] = useState<string | null>(null);
 
-  const ttCtx = useMemo<TTCtx>(() => ({ frame: ranFrame, params }), [ranFrame, params]);
+  const ttCtx = useMemo<TTCtx>(() => ({ frame: ranFrame, params, metric: ranMetric }), [ranFrame, params, ranMetric]);
   const ttCols = useMemo(() => ttColumns(ttCtx), [ttCtx]);
   const cf = useColumnFilters(ttCols, { persistKey: "trend-template" });
   const sort = useTableSort<TrendRow>("pass", "desc", "desc", "trend-template");
@@ -148,7 +165,8 @@ export default function TrendTemplate() {
   const serializeState = useCallback(() => ({
     groupScope: group.serialize(), frame, params, quick, colFilters: cf.filters,
     rows: sessionRows(rows, MAX_SESSION_ROWS), skipped, ranFrame, ranScope, rsInfo,
-  }), [group.serialize, frame, params, quick, cf.filters, rows, skipped, ranFrame, ranScope, rsInfo]);
+    ...(metricSel ? { metric: metricSel } : {}), ...(ranMetric ? { ranMetric } : {}),
+  }), [group.serialize, frame, params, quick, cf.filters, rows, skipped, ranFrame, ranScope, rsInfo, metricSel, ranMetric]);
   const hydrateState = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     if (s.groupScope) group.hydrate(s.groupScope);
@@ -161,6 +179,9 @@ export default function TrendTemplate() {
     if (s.ranFrame === "daily" || s.ranFrame === "weekly" || s.ranFrame === "monthly") setRanFrame(s.ranFrame);
     if (typeof s.ranScope === "number") setRanScope(s.ranScope);
     if (s.rsInfo && typeof s.rsInfo === "object") setRsInfo(s.rsInfo);
+    // Older saves have neither: they were price runs.
+    setMetric(normalizeMetricParam(s.metric));
+    setRanMetric(typeof s.ranMetric === "string" && !isPriceMetric(s.ranMetric) ? s.ranMetric : null);
   }, [cf.setAll, group.hydrate]);
   useWorkspaceState("trend-template", serializeState, hydrateState);
 
@@ -168,35 +189,55 @@ export default function TrendTemplate() {
   const handleRun = useCallback(async () => {
     if (!targets.length) return;
     cancelRef.current = false;
+    const token = ++runTokenRef.current;
+    const m = metricSel;
     setRunning(true); setRows([]); setSkipped([]); setOpenKey(null);
     setProgress({ current: 0, total: targets.length });
     const out: (TrendRow | null)[] = new Array(targets.length).fill(null);
     const skip: { ticker: string; reason: string }[] = [];
     let done = 0;
+    // A metric run batch-loads the metric for every name once (P11).
+    if (m) await primeSignalMetric(targets.map((t) => t.ticker), m);
     await forEachBounded(targets.values(), async (t, i) => {
       try {
-        const r = await loadTrendBars(t.ticker);
+        const r = m ? await loadTrendMetricBars(t.ticker, m) : await loadTrendBars(t.ticker);
         if ("skip" in r) skip.push({ ticker: t.ticker, reason: r.skip });
-        else out[i] = gradeName(t.ticker, t.ticker, t.name || t.ticker, r.bars, frame, params);
+        else out[i] = m ? gradeMetricName(t.ticker, t.ticker, t.name || t.ticker, r.bars, frame, params) : gradeName(t.ticker, t.ticker, t.name || t.ticker, r.bars, frame, params);
       } catch (e: any) { skip.push({ ticker: t.ticker, reason: e?.message || "error" }); }
       setProgress({ current: ++done, total: targets.length });
       if (done % 5 === 0) await new Promise((res) => setTimeout(res, 0));
     }, { isCancelled: () => cancelRef.current });
     const graded = out.filter((r): r is TrendRow => !!r);
-    const g = await fetchGlobalRs(frame);
-    const ranked = rankScopeRs(graded, params, g?.ratings ?? null);
-    setRows(ranked);
-    setRsInfo({ global: !!g, count: g?.count ?? 0, asOf: g?.asOf ?? null, fallback: g ? ranked.filter((r) => r.rsSource === "scope").length : 0 });
+    if (token !== runTokenRef.current) { setRunning(false); return; } // metric switched mid-run
+    if (m) {
+      // No RS on a metric: C8 stays ungraded.
+      setRows(graded);
+      setRsInfo(null);
+    } else {
+      const g = await fetchGlobalRs(frame);
+      const ranked = rankScopeRs(graded, params, g?.ratings ?? null);
+      setRows(ranked);
+      setRsInfo({ global: !!g, count: g?.count ?? 0, asOf: g?.asOf ?? null, fallback: g ? ranked.filter((r) => r.rsSource === "scope").length : 0 });
+    }
     setSkipped(skip);
     setRanFrame(frame);
+    setRanMetric(m);
     setRanScope(graded.length);
     setRunning(false);
-  }, [targets, frame, params]);
+  }, [targets, frame, params, metricSel]);
+  const onMetricChange = useCallback((next: string) => {
+    const m = normalizeMetricParam(next);
+    if (m === metric) return;
+    runTokenRef.current++;
+    cancelRef.current = true;
+    setMetric(m);
+    setRows([]); setSkipped([]); setOpenKey(null); setRanMetric(null);
+  }, [metric]);
 
   // ── Display
   const quickRows = useMemo(() => rows.filter((r) => (
-    quick === "all" ? r.grade.allPass : quick === "near" ? r.grade.passCount === 7 && r.grade.graded === 8 : quick === "six" ? r.grade.passCount >= 6 : true
-  )), [rows, quick]);
+    quick === "all" ? r.grade.allPass : quick === "near" ? r.grade.passCount === total - 1 && r.grade.graded === total : quick === "six" ? r.grade.passCount >= total - 2 : true
+  )), [rows, quick, total]);
   const filtered = useMemo(() => cf.apply(quickRows), [quickRows, cf.apply]);
   const sorted = useMemo(() => sort.apply(filtered, (r, key) => {
     if (key === "ticker") return r.ticker;
@@ -215,14 +256,14 @@ export default function TrendTemplate() {
 
   const summary = useMemo(() => {
     const all = rows.filter((r) => r.grade.allPass).length;
-    const near = rows.filter((r) => r.grade.passCount === 7 && r.grade.graded === 8);
+    const near = rows.filter((r) => r.grade.passCount === total - 1 && r.grade.graded === total);
     const fails: Record<string, number> = {};
     for (const r of rows) for (const c of r.grade.criteria) if (c.pass === false) fails[c.id] = (fails[c.id] ?? 0) + 1;
     const nearMiss: Record<string, number> = {};
     for (const r of near) { const f = r.grade.criteria.find((c) => c.pass === false); if (f) nearMiss[f.id] = (nearMiss[f.id] ?? 0) + 1; }
     const top = Object.entries(fails).sort((a, b) => b[1] - a[1])[0];
     return { all, near: near.length, top, nearMiss };
-  }, [rows]);
+  }, [rows, total]);
 
   const exportCsv = useCallback(() => {
     const head = ["Ticker", "Name", "Pass", "Graded", ...CIDS.map((c) => SHORT[c]), "RS (C8)", "RS source", "RS vs scope", "% above 52w low", "% from 52w high", "Slow MA slope %", "Months rising", "Passing since"];
@@ -279,6 +320,10 @@ export default function TrendTemplate() {
           {numIn("aboveLowPct", "≥", 0, 300, "% above 52w low", "C6: minimum % above the 52-week low (book: 30)")}
           {numIn("withinHighPct", "within", 1, 90, "% of 52w high", "C7: maximum % below the 52-week high (book: 25)")}
           {numIn("rsMin", "RS ≥", 1, 99, "", "C8: minimum RS rating (book: 70; ideal 80–90+)")}
+          <span className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="tt-metric-wrap">
+            <Hinted id="tt-metric" span hint={{ does: "What the criteria grade: price (default, all 8) or a workbook metric's own trend, e.g. an estimate uptrend on FFO FY2.", read: "On a metric, C1–C7 use its MAs, slope and 52-week range, and a pass means 7 of 7. C8 relative strength is a price-relative concept, so it isn't graded.", note: "Quarterly / monthly series and series that reach zero or below are skipped. Alerts stay on price. Changing it clears the table." }}><span>Graded on</span></Hinted>
+            <MetricChangeControl metric={metric} onChange={(v) => onMetricChange(v.metric)} testIdPrefix="tt-metric" hideChange disabled={running} />
+          </span>
           {numIn("slopeMonths", "slow MA up", 1, 12, "mo", "C3: months the slow MA must have been rising (book: at least 1, ideally 4–5)")}
           <span className="ml-auto flex items-center gap-1.5">
             {running ? (
@@ -292,6 +337,7 @@ export default function TrendTemplate() {
               route="/trend-template"
               defaultName={`Trend Template · ${TREND_FRAMES[frame].label} · ${quick === "near" || quick === "six" ? "7+ of 8" : "all 8"}`}
               getSpec={() => {
+                if (metricSel) return { error: "Alerts grade price (all 8 criteria). Set Graded on back to Price to save one." };
                 if (!targets.length) return { error: "Nothing in scope: pick a group, add names or choose a basket." };
                 const mode = quick === "near" || quick === "six" ? "near" : "all";
                 return {
@@ -325,12 +371,14 @@ export default function TrendTemplate() {
       {rows.length > 0 && (
         <div className="px-3 py-2 space-y-2">
           <div className="flex items-center gap-2 flex-wrap text-[11px]" data-testid="tt-run-summary">
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300" data-testid="tt-count-all">{summary.all} pass all 8</span>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300" data-testid="tt-count-all">{summary.all} pass all {total}</span>
             <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300" data-testid="tt-count-near" title={Object.entries(summary.nearMiss).map(([k, v]) => `${criterionHeader(k as CriterionId, ranFrame, params)} misses ${v}`).join(" · ")}>
-              {summary.near} at 7 of 8{summary.near ? ` (${Object.entries(summary.nearMiss).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${criterionHeader(k as CriterionId, ranFrame, params)} ×${v}`).join(", ")})` : ""}
+              {summary.near} at {total - 1} of {total}{summary.near ? ` (${Object.entries(summary.nearMiss).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${criterionHeader(k as CriterionId, ranFrame, params)} ×${v}`).join(", ")})` : ""}
             </span>
             {summary.top && <span className="px-2 py-0.5 rounded-full bg-muted text-muted-foreground" data-testid="tt-top-fail">most failed: {criterionHeader(summary.top[0] as CriterionId, ranFrame, params)} ({summary.top[1]} of {rows.length})</span>}
-            {rsInfo?.global ? (
+            {ranMetric ? (
+              <span className="text-amber-300" data-testid="tt-metric-note">· {TREND_FRAMES[ranFrame].label} · graded on {ranMetric}: C1–C7 on its own trend (MAs, slope, 52-week range); C8 relative strength is a price-relative concept, so it isn't graded. A rising multiple is richening.</span>
+            ) : rsInfo?.global ? (
               <span className="text-muted-foreground" data-testid="tt-rs-global">
                 · {TREND_FRAMES[ranFrame].label} · RS ranked across the global universe ({rsInfo.count.toLocaleString()} names{rsInfo.asOf ? `, prices to ${rsInfo.asOf}` : ""})
                 {rsInfo.fallback > 0 && <span className="text-amber-400"> · {rsInfo.fallback} name{rsInfo.fallback === 1 ? "" : "s"} not in that table use RS vs this scope (marked ˢ)</span>}
@@ -345,7 +393,7 @@ export default function TrendTemplate() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center rounded border border-border overflow-hidden text-[11px]" data-testid="tt-quick">
-              {([["any", "All names"], ["all", "Pass all 8"], ["near", "7 of 8"], ["six", "6+"]] as [Quick, string][]).map(([k, l]) => (
+              {([["any", "All names"], ["all", `Pass all ${total}`], ["near", `${total - 1} of ${total}`], ["six", `${total - 2}+`]] as [Quick, string][]).map(([k, l]) => (
                 <button key={k} onClick={() => setQuick(k)} data-testid={`tt-quick-${k}`} className={`px-2 py-0.5 border-r border-border last:border-r-0 ${quick === k ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50"}`}>{l}</button>
               ))}
             </div>
@@ -381,7 +429,7 @@ export default function TrendTemplate() {
                             testId={`tt-open-charts-${r.ticker}`} />
                         </td>
                         <td className="px-1.5 py-1 text-muted-foreground truncate max-w-[200px]" title={r.name}>{r.name}</td>
-                        <td className="px-1.5 py-1 text-center"><PassBadge n={r.grade.passCount} graded={r.grade.graded} /></td>
+                        <td className="px-1.5 py-1 text-center"><PassBadge n={r.grade.passCount} graded={r.grade.graded} total={total} /></td>
                         {CIDS.map((id) => { const c = crit(r, id); return <td key={id} className="px-1 py-1 text-center"><Mark p={c?.pass} title={c ? `${c.label}: ${c.detail}` : ""} /></td>; })}
                         <td className="px-1.5 py-1 text-right font-mono" title={r.rsSource === "scope" ? "Not in the global RS table: ranked within this scope" : r.rsSource === "global" ? "Global universe RS" : undefined}>
                           {r.grade.values.rs ?? "—"}{r.rsSource === "scope" && rsInfo?.global ? <sup className="text-amber-400">ˢ</sup> : null}
@@ -396,7 +444,7 @@ export default function TrendTemplate() {
                         </td>
                       </tr>
                       {open && (
-                        <tr><td colSpan={17} className="p-0 border-b border-border/50"><TrendDetail row={r} frame={ranFrame} params={params} onClose={() => setOpenKey(null)} /></td></tr>
+                        <tr><td colSpan={17} className="p-0 border-b border-border/50"><TrendDetail row={r} frame={ranFrame} params={params} metric={ranMetric} onClose={() => setOpenKey(null)} /></td></tr>
                       )}
                     </Fragment>
                   );
@@ -433,12 +481,12 @@ function openInCharts(ticker: string, frame: TrendFrame, params: TrendTemplatePa
 }
 
 /** Per-name checklist + mini chart (price, MAs, 52-week high / low). */
-function TrendDetail({ row, frame, params, onClose }: { row: TrendRow; frame: TrendFrame; params: TrendTemplateParams; onClose: () => void }) {
+function TrendDetail({ row, frame, params, metric, onClose }: { row: TrendRow; frame: TrendFrame; params: TrendTemplateParams; metric?: string | null; onClose: () => void }) {
   const [data, setData] = useState<any[] | null>(null);
   const spec = TREND_FRAMES[frame];
   useEffect(() => {
     let live = true;
-    loadTrendBars(row.ticker).then((r) => {
+    (metric ? loadTrendMetricBars(row.ticker, metric) : loadTrendBars(row.ticker)).then((r) => {
       if (!live || "skip" in r) { if (live) setData([]); return; }
       const fb = toFrameBars(r.bars, frame);
       const closes = fb.map((b) => b.close);
@@ -454,15 +502,15 @@ function TrendDetail({ row, frame, params, onClose }: { row: TrendRow; frame: Tr
       setData(out);
     }).catch(() => live && setData([]));
     return () => { live = false; };
-  }, [row.ticker, frame, spec.fast, spec.mid, spec.slow, spec.year]);
+  }, [row.ticker, frame, spec.fast, spec.mid, spec.slow, spec.year, metric]);
   const u = frame === "daily" ? "d" : frame === "weekly" ? "w" : "m";
   return (
     <div className="px-3 py-2 bg-background/60" data-testid={`tt-detail-${row.key}`} onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-2 mb-2">
         <span className="font-mono font-semibold text-xs">{row.ticker}</span>
         <span className="text-[11px] text-muted-foreground truncate">{row.name}</span>
-        <PassBadge n={row.grade.passCount} graded={row.grade.graded} />
-        <span className="text-[10px] text-muted-foreground">as of {row.grade.asOf} · {TREND_FRAMES[frame].label}{row.grade.usesHighLow ? "" : " · 52w high / low from closes"}</span>
+        <PassBadge n={row.grade.passCount} graded={row.grade.graded} total={totalOf(metric)} />
+        <span className="text-[10px] text-muted-foreground">as of {row.grade.asOf} · {TREND_FRAMES[frame].label}{metric ? ` · on ${metric}` : row.grade.usesHighLow ? "" : " · 52w high / low from closes"}</span>
         <span className="ml-auto flex items-center gap-2">
           <button className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground" onClick={() => openInCharts(row.ticker, frame, params)} data-testid="tt-open-charts"><ExternalLink className="w-3 h-3" /> Charts</button>
           <button className="text-muted-foreground hover:text-foreground" onClick={onClose} aria-label="Close" data-testid="tt-detail-close"><X className="w-3.5 h-3.5" /></button>

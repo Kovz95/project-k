@@ -136,6 +136,11 @@ export const LEVELS_HINTS: HintCatalog = {
     note: "The level price is the MA's current value, so its Level vs price % moves every bar.",
   },
   "cs-scan-fib": { does: "Fibonacci retracements of the last 252-bar swing (high to low), each ratio scored as a level like the horizontals." },
+  "cs-metric": {
+    does: "What the levels are found on: price (default) or a workbook metric, e.g. support and resistance on P/FFO FY2.",
+    read: "On a metric, the series is the metric carried onto price dates and read close-only. Horizontal, moving-average and Fibonacci levels, MACD-cross levels and Donchian / squeeze breakouts all run on it; Level, Distance and the bars are in the metric's own values.",
+    note: "Diagonal trendlines and chart patterns need price highs, lows and candles, so they're off on a metric. Pairs keep their ratio and baskets their composite. Quarterly / monthly series and series that reach zero or below are skipped. For valuation bands, see Re-rate + Residence. Changing it clears the results.",
+  },
   "cs-scan-trendlines": {
     does: "Diagonal trendlines from the TradingView 'Trend Lines v2' port: rising support through the last N confirmed pivot lows and falling resistance through pivot highs, valid only while no close has crossed them.",
     read: "Knobs appear in the Trendlines row below. Breaks follow the shared close-beyond-the-line rule with the Break % hysteresis.",

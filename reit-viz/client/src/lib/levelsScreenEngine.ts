@@ -15,6 +15,8 @@ import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, lastCross, lineBreak, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 import { computeMacdSr, macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
+import { loadSignalSeries } from "@/lib/signalSeries";
+import { densityGate } from "@shared/metricDensity";
 
 export const MIN_BARS = 100;
 
@@ -194,6 +196,11 @@ export interface LevelsScanParams {
   topN: number;
   minScore: number;
   source: string;
+  /** Levels on a METRIC (docs/metric-expansion-partial-plan.md P8): single tickers read the metric
+   *  carried onto price dates, close-only (the detectSRLevels close-only feed). Horizontal S/R,
+   *  MA and Fib levels, MACD-cross levels, Donchian and squeeze breakouts run on it; diagonal
+   *  trendlines and chart patterns are off. Pairs and baskets stay on their own series. */
+  metric?: string | null;
 }
 
 export interface LevelsItemResult { crossRows: CrossResult[]; det?: DetectorResult; skipped?: SkippedEntry }
@@ -204,10 +211,14 @@ export async function scanLevelsItem(
   params: LevelsScanParams,
   ctx: { globalDates: string[]; baskets: any[] },
 ): Promise<LevelsItemResult> {
-  const { anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
+  const { anyLevelScan, scanTrendlines: scanTrendlinesIn, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns: scanPatternsIn, patternSens, breakPctUi,
     includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source } = params;
   const { globalDates, baskets } = ctx;
   const crossRows: CrossResult[] = [];
+  const metricRun = !!params.metric && source !== "pair" && source !== "pairCombo" && !isBasketTicker(item.ticker);
+  // A metric has no intrabar high / low or candles: diagonal trendlines and chart patterns are off.
+  const scanTrendlines = scanTrendlinesIn && !metricRun;
+  const scanPatterns = scanPatternsIn && !metricRun;
   try {
     let dates: string[];
     let closes: number[];
@@ -267,6 +278,16 @@ export async function scanLevelsItem(
           lows: Array.isArray(agg.lows) && agg.lows.length === n ? agg.lows : agg.closes,
           volumes: undefined,
         };
+      } else if (metricRun) {
+        const m = params.metric as string;
+        const ss = await loadSignalSeries(item.ticker, { kind: "workbook", metric: m }, { minBars: 1 });
+        if (!ss) { return { crossRows, skipped: { ticker: item.ticker, reason: `no ${m} for this name` } }; }
+        const g = densityGate("seasonal", ss.dates.map((time, i) => ({ time, value: ss.signal[i] })));
+        if (g.verdict === "block") { return { crossRows, skipped: { ticker: item.ticker, reason: `${m}: ${g.reason}` } }; }
+        if (ss.signal.some((v) => !(v > 0))) { return { crossRows, skipped: { ticker: item.ticker, reason: `${m} reaches zero or below, so % distances to a level don't apply` } }; }
+        // Close-only bars: high = low = close = the metric (as of its own date).
+        ohlcv = { dates: ss.dates, closes: ss.signal, adjCloses: ss.signal, highs: ss.signal, lows: ss.signal, volumes: undefined };
+        metric = m;
       } else {
         ohlcv = await fetchTickerOHLCV(item.ticker);
       }

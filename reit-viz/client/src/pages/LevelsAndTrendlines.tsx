@@ -20,6 +20,9 @@ import { getDateRangeFromPreset } from "@/lib/datePresets";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
+import { primeSignalMetric } from "@/lib/signalSeries";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/sliceDateRange";
@@ -183,6 +186,8 @@ function scoreBg(score: number): string {
 //     series + diagonal trendline segments + future projection + touch markers ─
 
 interface CombinedChartProps {
+  /** "$" for price (default); "" for a metric's levels (P8), e.g. a P/FFO multiple. */
+  unitPrefix?: string;
   bars: DetectorBars;
   levels: any[];
   lines: any[];
@@ -197,7 +202,7 @@ interface CombinedChartProps {
   onAnchorPick?: (date: string) => void;
 }
 
-function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars = 60, activeIndicators, anchorPickActive, onAnchorPick }: CombinedChartProps) {
+function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars = 60, activeIndicators, anchorPickActive, onAnchorPick, unitPrefix = "$" }: CombinedChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<any>(null);
   // Read by the click handler through a ref so arming pick mode never rebuilds the chart.
@@ -300,7 +305,7 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
       const isAbove = level.price > lastClose;
       const color = isAbove ? "#ef4444" : "#22c55e";
       const futureColor = isAbove ? "#fca5a5" : "#86efac";
-      const label = `${levelLabel(level)} @ $${level.price.toFixed(2)} · ${(level.compositeScore * 100).toFixed(1)}`;
+      const label = `${levelLabel(level)} @ ${unitPrefix}${level.price.toFixed(2)} · ${(level.compositeScore * 100).toFixed(1)}`;
       if (level.type === "horizontal" || level.type === "fib") {
         const pl = cs.createPriceLine({ price: level.price, color, lineWidth: 2, lineStyle: level.type === "fib" ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: idx === 0, title: label });
         priceLineRefs.current.push(pl);
@@ -477,6 +482,11 @@ export default function LevelsAndTrendlines() {
   const [squeezePctile, setSqueezePctile] = useState(20);
   // Chart-pattern breakouts: close through the pattern's trigger (neckline / boundary).
   const [scanPatterns, setScanPatterns] = useState(true);
+  // Levels on a metric (P8): "close" = price. Pairs keep their ratio.
+  const [levelsMetric, setLevelsMetric] = useState<string>("close");
+  const metricSel = isPriceMetric(levelsMetric) || source === "pair" || source === "pairCombo" ? null : levelsMetric;
+  /** The metric the shown rows were found on (null = price): Charts hand-offs open that series. */
+  const [ranMetric, setRanMetric] = useState<string | null>(null);
   const [patternSens, setPatternSens] = useState(KEY_DEFAULTS.patternSensitivity);
   // MACD S/R levels (lib/macdSrLevels, ChartPrime port) — off by default so
   // existing nightly Levels alerts keep their row counts.
@@ -571,6 +581,7 @@ export default function LevelsAndTrendlines() {
   const cancelRef = useRef(false);
   // What the last run scanned with, so a name's bars can be reloaded on demand.
   const lastRun = useRef<{ params: LevelsScanParams; globalDates: string[] } | null>(null);
+  const runTokenRef = useRef(0);
 
   // ── Detector view state ──
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
@@ -827,15 +838,19 @@ export default function LevelsAndTrendlines() {
         levelSort, lineSort, outerSort,
         indicatorsMap, showIndicators,
         colFiltersDet: cfDet.filters, colFiltersSr: cfSr.filters, colFiltersTl: cfTl.filters, colFiltersCross: cfCross.filters,
+        ...(isPriceMetric(levelsMetric) ? {} : { levelsMetric }), ...(ranMetric ? { ranMetric } : {}),
       };
     },
-    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.serialize, universePin.serialize, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
+    [levelsMetric, ranMetric, source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, group.serialize, universePin.serialize, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     const hydrateSel = (o: any): Record<string, Set<number>> => { const out: Record<string, Set<number>> = {}; if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) out[k] = new Set(Array.isArray(v) ? (v as number[]) : []); return out; };
     if (typeof state.source === "string") setSource(state.source);
+    // Older saves have neither: they were price runs.
+    setLevelsMetric(normalizeMetricParam(state.levelsMetric));
+    setRanMetric(typeof state.ranMetric === "string" && !isPriceMetric(state.ranMetric) ? state.ranMetric : null);
     if (typeof state.basketId === "string") setBasketId(state.basketId);
     if (typeof state.singleTicker === "string") setSingleTicker(state.singleTicker);
     if (typeof state.pairTickerA === "string") setPairTickerA(state.pairTickerA);
@@ -961,7 +976,11 @@ export default function LevelsAndTrendlines() {
     const scanParams: LevelsScanParams = {
       anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
       includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, lookback, dateRange: scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source,
+      ...(metricSel ? { metric: metricSel } : {}),
     };
+    const token = ++runTokenRef.current;
+    // A metric run over many names batch-loads the metric once (P8).
+    if (metricSel && queuedCount > 1) await primeSignalMetric([...iterRunItems()].map((it) => it.ticker).filter((t) => !t.toUpperCase().startsWith("BASKET:")), metricSel);
     lastRun.current = { params: scanParams, globalDates };
     // A big run can't hold every name's bars; they reload when a row needs them.
     const keepBars = queuedCount <= MAX_RUN_WITH_BARS;
@@ -990,16 +1009,26 @@ export default function LevelsAndTrendlines() {
       if (s.skipped) resultSkipped.push(s.skipped);
     }
 
+    if (token !== runTokenRef.current) { setRunning(false); return; } // metric switched mid-run
     sortCrossRows(crossRows);
     setResults(crossRows);
     setDetResults(detRows);
     setSkipped(resultSkipped);
+    setRanMetric(metricSel);
     // Auto-expand the detector when exactly one ticker was analyzed.
     if (detRows.length === 1) setExpandedTicker(detRows[0].ticker);
     setSelectedLevelIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setSelectedLineIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setRunning(false);
-  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, tickerList, lookback, scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets, queuedCount, iterRunItems]);
+  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, tickerList, lookback, scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets, queuedCount, iterRunItems, metricSel]);
+  const onLevelsMetric = useCallback((next: string) => {
+    const m = normalizeMetricParam(next);
+    if (m === levelsMetric) return;
+    runTokenRef.current++;
+    cancelRef.current = true;
+    setLevelsMetric(m);
+    setResults([]); setDetResults([]); setSkipped([]); setExpandedTicker(null); setRanMetric(null);
+  }, [levelsMetric]); // eslint-disable-line react-hooks/exhaustive-deps
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
@@ -1023,8 +1052,11 @@ export default function LevelsAndTrendlines() {
   // pane anchors on leg A, which is where the seeds above are keyed).
   const openLevelsView = useCallback((primary: string, pairA?: string, pairB?: string, label = "Levels & Trendlines") => {
     const isPair = !!(pairA && pairB);
+    // A metric run's levels live on the metric, so Charts opens that series (P8).
+    const onMetric = !isPair && ranMetric && !primary.toUpperCase().startsWith("BASKET:") ? ranMetric : null;
     sendConfigToCharts({
       ticker: isPair ? `${pairA!.toUpperCase()}/${pairB!.toUpperCase()}` : primary,
+      ...(onMetric ? { series: { kind: "metric" as const, metric: onMetric } } : {}),
       label,
       source: "research:levels",
       // With an as-of date, Charts shows Trendlines v2 as of the same day (the page's pivot knobs).
@@ -1034,7 +1066,7 @@ export default function LevelsAndTrendlines() {
         ...(scanMacdSr ? [{ kind: "registry" as const, id: "macdsr", params: { fast: macdSrConfig.fast, slow: macdSrConfig.slow, signal: macdSrConfig.signal, oscMa: macdSrConfig.oscMa === "SMA" ? 1 : 0, sigMa: macdSrConfig.sigMa === "SMA" ? 1 : 0, breakRule: macdSrConfig.breakRule === "close" ? 1 : 0 } }] : []),
       ],
     });
-  }, [asOfDate, scanTrendlines, tlTvPeriod, tlTvCount, scanMacdSr, macdSrConfig]);
+  }, [asOfDate, scanTrendlines, tlTvPeriod, tlTvCount, scanMacdSr, macdSrConfig, ranMetric]);
 
   // ── Send levels to Charts (price direct; SR seed keys) ──
   const sendLevelsToCharts = useCallback((ticker: string, levels: any[], pairA?: string, pairB?: string) => {
@@ -1042,7 +1074,8 @@ export default function LevelsAndTrendlines() {
     try {
       const isPair = !!(pairA && pairB);
       const primary = isPair && pairA ? pairA.toUpperCase() : ticker.toUpperCase();
-      const payload = levels.map((lvl) => ({ type: lvl.type, price: lvl.price, maType: lvl.maType ?? null, maPeriod: lvl.maPeriod ?? null, fibLevel: lvl.fibLevel ?? null, touchCount: lvl.touchCount, bounceReverseRate: lvl.bounceReverseRate, holdRate: lvl.holdRate, compositeScore: lvl.compositeScore, futureBars, createdAt: Date.now(), metric: isPair ? "ratio" : "close", pair: pairKeyOf(pairA, pairB) }));
+      const onMetric = !isPair && ranMetric && !primary.startsWith("BASKET:") ? ranMetric : null;
+      const payload = levels.map((lvl) => ({ type: lvl.type, price: lvl.price, maType: lvl.maType ?? null, maPeriod: lvl.maPeriod ?? null, fibLevel: lvl.fibLevel ?? null, touchCount: lvl.touchCount, bounceReverseRate: lvl.bounceReverseRate, holdRate: lvl.holdRate, compositeScore: lvl.compositeScore, futureBars, createdAt: Date.now(), metric: isPair ? "ratio" : onMetric ?? "close", pair: pairKeyOf(pairA, pairB) }));
       for (const key of ["reit-viz-srlevel-seeds-v1", "reit-viz-srlevel-persistent-v1"]) {
         const raw = localStorage.getItem(key);
         let store: Record<string, any[]> = {};
@@ -1393,6 +1426,7 @@ export default function LevelsAndTrendlines() {
                       params: {
                         anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
                         includeCurrent: false, scanHorizontal, scanMacdSr, macdSrConfig, lookback, timeframe, srConfig, trendlineConfig, topN, minScore, source,
+                        ...(metricSel ? { metric: metricSel } : {}),
                       },
                     },
                     summary: trendlinesOnly
@@ -1420,10 +1454,21 @@ export default function LevelsAndTrendlines() {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[9px] uppercase text-muted-foreground tracking-wider">Methods</span>
             <HintExplainer id="cs-methods" />
+            {source !== "pair" && source !== "pairCombo" && (
+              <span className="flex items-center gap-1 text-[11px] text-muted-foreground" data-testid="cs-metric-wrap">
+                <Hinted id="cs-metric" span><span>Levels on</span></Hinted>
+                <MetricChangeControl metric={levelsMetric} onChange={(v) => onLevelsMetric(v.metric)} testIdPrefix="cs-metric" hideChange disabled={running} />
+              </span>
+            )}
+            {ranMetric && (detResults.length > 0 || skipped.length > 0) && (
+              <span className="text-[10px] text-amber-300" data-testid="cs-metric-note">
+                Found on {ranMetric} (close-only): Level and Distance are in its values; trendlines and patterns are off.{skipped.length ? ` ${skipped.length} skipped.` : ""}
+              </span>
+            )}
             <Hinted id="cs-scan-horizontal"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanHorizontal} onChange={(e) => setScanHorizontal(e.target.checked)} data-testid="cs-scan-horizontal" />Horizontal</label></Hinted>
             <Hinted id="cs-scan-ma"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanMA} onChange={(e) => setScanMA(e.target.checked)} data-testid="cs-scan-ma" />Moving averages</label></Hinted>
             <Hinted id="cs-scan-fib"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanFib} onChange={(e) => setScanFib(e.target.checked)} data-testid="cs-scan-fib" />Fibonacci</label></Hinted>
-            <Hinted id="cs-scan-trendlines"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanTrendlines} onChange={(e) => setScanTrendlines(e.target.checked)} data-testid="cs-scan-trendlines" />Diagonal trendlines</label></Hinted>
+            <Hinted id="cs-scan-trendlines"><label className={`flex items-center gap-1 text-[11px] ${metricSel ? "opacity-50" : ""}`}><input type="checkbox" checked={scanTrendlines && !metricSel} disabled={!!metricSel} onChange={(e) => setScanTrendlines(e.target.checked)} data-testid="cs-scan-trendlines" />Diagonal trendlines{metricSel ? " (price only)" : ""}</label></Hinted>
             <Hinted id="cs-scan-macdsr"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanMacdSr} onChange={(e) => setScanMacdSr(e.target.checked)} data-testid="cs-scan-macdsr" />MACD S/R</label></Hinted>
             {scanMacdSr && (
               <span className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="cs-macdsr-config">
@@ -1451,7 +1496,7 @@ export default function LevelsAndTrendlines() {
                 pctile ≤ <input type="number" min={1} max={50} step={1} value={squeezePctile} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 1 && v <= 50) setSqueezePctile(v); }} className="text-[10px] bg-background border border-border rounded px-1 py-0.5 w-12" data-testid="cs-squeeze-pctile" />
               </span></Hinted>
             )}
-            <Hinted id="cs-scan-patterns"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanPatterns} onChange={(e) => setScanPatterns(e.target.checked)} data-testid="cs-scan-patterns" />Chart patterns</label></Hinted>
+            <Hinted id="cs-scan-patterns"><label className={`flex items-center gap-1 text-[11px] ${metricSel ? "opacity-50" : ""}`}><input type="checkbox" checked={scanPatterns && !metricSel} disabled={!!metricSel} onChange={(e) => setScanPatterns(e.target.checked)} data-testid="cs-scan-patterns" />Chart patterns{metricSel ? " (price only)" : ""}</label></Hinted>
             {scanPatterns && (
               <Hinted id="cs-pattern-sens"><span className="flex items-center gap-1 text-[10px] text-muted-foreground">
                 sens <input type="number" min={0} max={100} step={5} value={patternSens} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 0 && v <= 100) setPatternSens(v); }} className="text-[10px] bg-background border border-border rounded px-1 py-0.5 w-12" data-testid="cs-pattern-sens" />
@@ -1601,7 +1646,7 @@ export default function LevelsAndTrendlines() {
                         {item.ticker}
                         <OpenInChartsButton ticker={item.pairA && item.pairB ? `${String(item.pairA).toUpperCase()}/${String(item.pairB).toUpperCase()}` : item.ticker} source="Levels & Trendlines" testId={`lt-det-open-charts-${item.ticker}`} className="ml-1.5" />
                       </span>
-                      <span className="font-mono text-[11px]">${item.currentPrice.toFixed(2)}</span>
+                      <span className="font-mono text-[11px]">{ranMetric && !item.pairA && !String(item.ticker).toUpperCase().startsWith("BASKET:") ? "" : "$"}{item.currentPrice.toFixed(2)}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">{item.totalLevels}{bestLevel ? ` · ${levelLabel(bestLevel)}` : ""}</span>
                       <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded w-fit" style={{ backgroundColor: scoreBg(bestLevel?.compositeScore ?? 0) }}>{bestLevel ? (bestLevel.compositeScore * 100).toFixed(1) : "—"}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">{item.totalLines}{bestLine ? ` · ${bestLine.kind === "resistance" ? "R" : "S"}` : ""}</span>
@@ -1677,7 +1722,7 @@ export default function LevelsAndTrendlines() {
                                             <td className="py-1 px-1 text-muted-foreground">{originalIdx + 1}</td>
                                             <td className="py-1 px-1"><span className={`px-1 py-0.5 rounded text-[9px] font-bold ${level.type === "horizontal" ? "bg-blue-500/20 text-blue-400" : level.type === "ma" ? "bg-violet-500/20 text-violet-400" : "bg-amber-500/20 text-amber-400"}`}>{levelLabel(level)}</span></td>
                                             <td className="py-1 px-1"><span className={`px-1 py-0.5 rounded text-[9px] font-bold ${isResistance ? "bg-red-500/20 text-red-400" : "bg-green-500/20 text-green-400"}`}>{isResistance ? "R" : "S"}</span></td>
-                                            <td className="py-1 px-1 text-right">${level.price.toFixed(2)}</td>
+                                            <td className="py-1 px-1 text-right">{ranMetric && !item.pairA && !String(item.ticker).toUpperCase().startsWith("BASKET:") ? "" : "$"}{level.price.toFixed(2)}</td>
                                             <td className={`py-1 px-1 text-right ${dist >= 0 ? "text-green-400" : "text-red-400"}`}>{pctSigned(dist)}</td>
                                             <td className="py-1 px-1 text-right">{level.touchCount}</td>
                                             <td className="py-1 px-1 text-right">{(level.bounceReverseRate * 100).toFixed(1)}%</td>
@@ -1782,7 +1827,7 @@ export default function LevelsAndTrendlines() {
                         )}
 
                         {/* Merged chart */}
-                        {item.bars.dates.length === 0 ? <div className="py-2 text-[10px] font-mono text-muted-foreground">Loading chart…</div> : <CombinedChart ticker={item.ticker} bars={item.bars} levels={selectedLevels} lines={selectedLines} height={480} futureBars={futureBars} activeIndicators={indicatorsMap[item.ticker]} anchorPickActive={anchorPick} onAnchorPick={(date) => handleAnchorPick(item.ticker, date)} />}
+                        {item.bars.dates.length === 0 ? <div className="py-2 text-[10px] font-mono text-muted-foreground">Loading chart…</div> : <CombinedChart ticker={item.ticker} unitPrefix={item.metric && item.metric !== "close" && item.metric !== "ratio" ? "" : "$"} bars={item.bars} levels={selectedLevels} lines={selectedLines} height={480} futureBars={futureBars} activeIndicators={indicatorsMap[item.ticker]} anchorPickActive={anchorPick} onAnchorPick={(date) => handleAnchorPick(item.ticker, date)} />}
                       </div>
                     )}
                   </div>

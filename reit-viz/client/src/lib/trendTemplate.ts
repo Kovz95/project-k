@@ -325,6 +325,18 @@ export function withRs(g: TrendGrade, rs: number | null, params: TrendTemplatePa
   return { ...g, criteria, graded, passCount, allPass: graded === 8 && passCount === 8, values: { ...g.values, rs } };
 }
 
+/** A grade on a METRIC (docs/metric-expansion-partial-plan.md P11): C8 (relative strength) is a
+ *  price-relative concept, so it is left ungraded and a pass means C1–C7 all pass (7 of 7). */
+export function withoutRs(g: TrendGrade): TrendGrade {
+  const criteria = g.criteria.map((c) => (c.id !== "c8" ? c : {
+    ...c, pass: null, value: null, threshold: "n/a on a metric",
+    detail: "Not graded on a metric: relative strength is a price-relative concept.",
+  }));
+  const graded = criteria.filter((x) => x.pass !== null).length;
+  const passCount = criteria.filter((x) => x.pass === true).length;
+  return { ...g, criteria, graded, passCount, allPass: criteria.slice(0, 7).every((x) => x.pass === true), values: { ...g.values, rs: null } };
+}
+
 // ── RS rating (C8) ────────────────────────────────────────────────────────────
 
 /** IBD-style weighted 12-month return on frame bars:
