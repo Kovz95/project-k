@@ -83,7 +83,7 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 
 ### P3. PCA: returns mode on metric changes (R3)
 
-> **R3 SHIPPED (2026-11-18)** with P10.
+> **R3 SHIPPED afd0c118 + 42ad5080 (2026-11-18), prod-verified,** with P10. The fix commit makes Run wait for the outcome metric: on prod, Run right after picking a metric used to error with "Still loading".
 > - **PCA:** returns modes (Factors / Clustering / Residual) get a **Series** control (Price default; `pca-series-*`).
 >   - Metric runs are workbook-only, with one batch load (`buildMetricMatrix`).
 >   - Changes come from `toMetricChanges`: % mode is exactly the price path's log changes, level mode is Δ × scale (bp for yields).
