@@ -1,4 +1,4 @@
-# MA extension & HARSI-flip study — results (2026-11-18, rev. 4)
+# MA extension & HARSI-flip study — results (2026-11-18, rev. 5)
 
 Plan and method: `docs/ma-extension-study-plan.md`. Scripts (all use the app's
 `maEngine` 12 MA types, `harsi` defaults and `completedWeeks`):
@@ -158,6 +158,111 @@ ahead on 3-month return.
   not significant. That is a turnaround: a name that lagged over six months
   but now sits further above its MA beat the six-month leader sitting
   closer to its MA.
+
+## Market regime (ADX) and HARSI RSI quantiles (rev. 5)
+
+Run: `REGIME=market.json REGIME_SYM=VNQ|SPY npx tsx scripts/study-ma-pairs.ts <prices> <out> D|W|DW [returns]`.
+`market.json` holds VNQ and SPY from `/api/yahoo-prices`.
+
+Method:
+- **ADX regime**: Wilder ADX(14) (`lib/indicators.computeADX`, the Charts ADX)
+  on the market's adjusted OHLC, at the study's bar frequency.
+  - Rising = trending: ADX above its value 5 days (or 1 week) earlier.
+  - Falling = mean-reverting.
+  - Level: strong ≥ 25, weak < 20.
+  - Rising ~47 % / falling ~53 % of days.
+- **HARSI RSI quintile**: the app's HARSI defaults, ranked against the
+  series' own history (`lib/harsiDeciles.ownHistoryDeciles`: expanding window,
+  burn-in 252 daily / 52 weekly bars). Used two ways:
+  - (a) the **market's** (VNQ) quintile as a regime;
+  - (b) each pair's **long leg's** own quintile, plus the long leg's quintile
+    minus the short leg's.
+- Splitting doesn't change the unconditioned numbers: 639/639 cells match
+  rev. 3–4 exactly.
+
+### ADX: weekly broad-market direction is the only clear split
+
+- **SPY weekly ADX rising vs falling, weekly bars, next 1–4 weeks:**
+
+  | Rule | ADX rising | ADX falling | Difference |
+  |---|---|---|---|
+  | Both above, long the more extended, EMA 20 w, 4 w | +30 bp (t 2.4) | −13 bp | t 2.9 (EMA 40 w: t 2.8) |
+  | ≥ 10 % vs 2–4 %, EMA 40 w, 4 w | +83 bp (t 3.3) | −12 bp | t 2.8 |
+  | Momentum, 4 w | +32 bp (t 2.2) | −13 bp | t 2.2 |
+  | Old vs fresh cross, 4 w | +92 bp (t 2.9) | +12 bp | t 1.9 |
+
+  - With ADX falling, the extended leg gives back in the first week:
+    −11 bp (t −3.0); momentum −13 bp (t −2.5).
+  - **At 13 weeks the regimes don't differ**: both-above rule +52 vs +31 bp,
+    difference t 0.7.
+- VNQ weekly ADX points the same way but weaker. Example: ≥ 10 % vs 2–4 % at
+  4 w, difference +88 bp (t 2.1); at 13 w, +219 bp (t 3.3) rising vs +73 bp
+  (t 1.1) falling.
+- **Daily ADX direction (VNQ or SPY): no meaningful difference** for any
+  rule (|t| ≤ 1.4 apart from one isolated cell).
+- **The ADX level split is not robust.**
+  - Daily: rules are stronger in strong-trend periods.
+  - Weekly: they are weaker in strong-trend periods, which are mostly selloffs.
+  - ADX doesn't tell an uptrend from a downtrend. Don't use it.
+- The core rules hold in **both** ADX regimes: daily both-above +45 / +46 bp
+  per 63 d; same-return → nearer leg +14 / +14 bp per 21 d.
+
+### HARSI quintile of the market (VNQ): the strongest regime split at 3 months
+
+Rules that go long the extended or stronger leg pay when the REIT market's
+HARSI RSI is in its **top two quintiles** and fail in the **bottom quintile**.
+
+| Rule (63 d unless noted) | Bottom quintile (Q1) | Top quintiles (Q4 / Q5) | Q5 − Q1 |
+|---|---|---|---|
+| Both above, long the more extended, D SMA 50 | −21 bp | +70 (t 3.1) / +90 (t 2.9) | +110 bp (t 2.4) |
+| Same rule, other setups | | | EMA 50 t 1.9; DW 10 w / 20 w t 2.1; W EMA 20 / 40 w at 13 w t 1.7 / 1.8 |
+| Momentum, D | −38 bp | Q5 +89 bp (t 2.5) | +127 bp (t 2.4); weekly 13 w t 2.4–2.6 |
+| HARSI green flips, long the above-MA leg | −84 to −111 bp (t up to −2.1) | Q5 +119 to +185 bp | t 2.3–2.7 |
+
+- In Q1 the green-flip rule flips: the below-MA leg wins.
+- Q1 periods occur in every year 2011–2026 (70 episodes of ≥ 5 days); Q5 has 54.
+- Same-return → long the nearer leg (1 month) works in market Q1–Q4 but **not
+  in Q5** (≈ 0). In a hot market the more extended leg wins even with equal
+  returns (Q5 at 63 d: −35 to −40 bp for "nearer", t −1.8 to −2.0).
+- Read:
+  - Sector momentum high: the leaders keep leading for the next quarter.
+  - Sector washed out: the laggards and below-MA names rebound.
+
+### HARSI quintile of each stock (daily HARSI): favour the leg that has cooled
+
+Both above the MA, long the more extended leg (D EMA 50, ~900 pairs a day),
+split by the **extended leg's own** HARSI RSI quintile:
+
+| Extended leg's quintile | Q1 | Q2 | Q3 | Q4 | Q5 |
+|---|---|---|---|---|---|
+| 1 month | +25 | +25 (t 2.2) | +13 | +2 | −17 (t −1.6) |
+| 3 months | +70 | +52 (t 2.2) | +44 (t 2.4) | +35 (t 2.0) | +11 (t 0.6) |
+
+The gradient is monotonic and holds in both halves.
+
+**Relative HARSI (long leg's quintile minus short leg's):**
+
+| | 1 week | 1 month | 3 months |
+|---|---|---|---|
+| Extended leg ≥ 2 quintiles cooler | +10 to +13 bp (t 1.6–2.3) | +38 to +45 bp (t 2.1–2.4) | +78 to +94 bp (t 2.3–2.6) |
+| Extended leg ≥ 2 quintiles hotter | −6 to −10 bp | −21 to −26 bp (t −1.9 to −2.3) | ≈ 0 |
+
+- **≥ 10 % vs 2–4 % (DW EMA 20 w), by the extended leg's quintile, 3 months:**
+  Q2 +187 bp (t 2.3), Q3 +115, Q4 +106 (t 2.1), Q5 +50 (t 1.2).
+  - Q1 is +428 bp, but on only 117 days. Treat that cell as too thin.
+  - At 1 month: Q2 +134 bp (t 2.5), Q5 −14 bp.
+  - The extended leg ≥ 2 quintiles cooler: +189 bp / 3 months (t 2.1).
+- Same return → long the nearer leg works best when the nearer leg is also
+  cooler: +34 to +36 bp / 21 d (t 2.8–3.1; DW t 3.0). When the nearer leg is
+  in Q5 it loses over 3 months (−51 to −62 bp, t −2.0 to −2.3).
+- **Weekly HARSI behaves like momentum, not like an overbought gauge.** On
+  weekly bars at 13 weeks, the leg with the **hotter** weekly HARSI wins:
+  both-above rule +75 / +87 bp (t 2.2 / 2.4) when the long leg is hotter, vs
+  −63 / −75 bp when cooler.
+- Read:
+  - The daily HARSI is a short-term overbought/oversold gauge. Buy the
+    extended name after its daily HARSI has cooled, not at the top quintile.
+  - The weekly HARSI measures trend strength. A hot weekly HARSI is a plus.
 
 ## Study 2 — HARSI green flip, above vs below the MA
 

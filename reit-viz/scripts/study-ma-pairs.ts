@@ -7,6 +7,8 @@
 import fs from "fs";
 import { computeMaByType, type MaType } from "../client/src/lib/maEngine";
 import { harsiCompute } from "../client/src/lib/harsi";
+import { computeADX, type OhlcBar } from "../client/src/lib/indicators";
+import { ownHistoryDeciles } from "../client/src/lib/harsiDeciles";
 import { isoWeekOf, weeklyBarsFromDaily, projectCompletedWeeks } from "../client/src/lib/completedWeeks";
 
 const [, , PRICES = "prices.json", OUT = "pairs-out.json", FREQ_ARG = "D"] = process.argv;
@@ -89,8 +91,15 @@ const HS = CFG.HS, HMAX = Math.max(...HS), EL = CFG.EL;
 const fwd: Record<number, (number | null)[][]> = {};
 for (const h of HS) fwd[h] = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = 0; i + EL + h < N; i++) { const a = tk.close[i + EL], b = tk.close[i + EL + h]; if (a != null && b != null) r[i] = b / a - 1; } return r; });
 const past = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = CFG.PAST; i < N; i++) { const a = tk.close[i - CFG.PAST], b = tk.close[i]; if (a != null && b != null) r[i] = (b / a - 1) * 100; } return r; });
-// most recent HARSI green flip index (≤ i), per name
-const lastFlip = tks.map((tk) => {
+// HARSI per name (app defaults: RSI 7, candle 14, stochFit 80):
+//   lastFlip[k][i] — most recent green-flip bar (≤ i);
+//   hq[k][i]       — HARSI RSI quintile 0..4 vs the name's OWN history up to i
+//                    (lib/harsiDeciles.ownHistoryDeciles: expanding window, midrank,
+//                    burn-in 252 daily / 52 weekly bars; quintile = decile ÷ 2).
+const H_MIN = FREQ === "W" ? 52 : 252;
+const quintiles = (rsi: (number | null)[]) => ownHistoryDeciles(rsi, H_MIN).map((d) => (d == null ? null : Math.floor(d / 2)));
+const lastFlip: number[][] = [], hq: (number | null)[][] = [];
+for (const tk of tks) {
   const idx: number[] = [];
   for (let i = 0; i < N; i++) if (tk.close[i] != null) idx.push(i);
   const r = harsiCompute(idx.map((i) => tk.close[i] as number), idx.map((i) => tk.high[i] as number), idx.map((i) => tk.low[i] as number));
@@ -103,8 +112,11 @@ const lastFlip = tks.map((tk) => {
     prevG = g; out[i] = last;
   });
   for (let i = 1; i < N; i++) if (out[i] === -1e9 && out[i - 1] !== -1e9 && tk.close[i] == null) out[i] = out[i - 1];
-  return out;
-});
+  lastFlip.push(out);
+  const q5 = quintiles(r.rsi), q = new Array<number | null>(N).fill(null);
+  idx.forEach((i, k) => { q[i] = q5[k]; });
+  hq.push(q);
+}
 
 const START = axis.findIndex((d) => d >= "2011-01-01"), HALF = axis.findIndex((d) => d >= "2019-01-01");
 const samples: number[] = [];
@@ -128,6 +140,76 @@ function distFor(type: MaType, len: number): (number | null)[][] {
     for (let i = 0; i < N; i++) { const c = tk.close[i], m = ma[k][i]; if (c != null && m != null && m > 0) d[i] = (c / m - 1) * 100; }
     return d;
   });
+}
+
+// ── Market regime (optional): REGIME=<market.json> REGIME_SYM=VNQ|SPY ──
+// ADX(14) — lib/indicators.computeADX (Wilder, the Charts ADX) — on the market's
+// dividend-adjusted OHLC at the study's bar frequency (daily for D / DW, completed
+// ISO weeks for W). Known at the signal bar's close, so no look-ahead.
+//   slope: rising (trending) when ADX(t) > ADX(t − K), falling (mean-reverting) when lower;
+//          K = 5 bars on daily, 1 bar on weekly.
+//   level: strong trend ADX ≥ 25, weak / no trend ADX < 20.
+const REG_FILE = process.env.REGIME ?? "", REG_SYM = (process.env.REGIME_SYM ?? "VNQ").toUpperCase();
+const regSlope = new Int8Array(N), regLevel = new Int8Array(N), regMktQ = new Int8Array(N).fill(-1);
+let regimeMeta: any = null;
+if (REG_FILE) {
+  const m = JSON.parse(fs.readFileSync(REG_FILE, "utf8"))[REG_SYM];
+  if (!m) throw new Error(`no ${REG_SYM} in ${REG_FILE}`);
+  let bars: OhlcBar[] = [];
+  for (let k = 0; k < m.dates.length; k++) {
+    const c = m.c[k], a = m.a[k];
+    if (!(c > 0) || !(a > 0)) continue;
+    const f = a / c;
+    bars.push({ time: m.dates[k], open: (m.o[k] > 0 ? m.o[k] : c) * f, high: (m.h[k] > 0 ? m.h[k] : c) * f, low: (m.l[k] > 0 ? m.l[k] : c) * f, close: a });
+  }
+  if (FREQ === "W") {
+    const wk: OhlcBar[] = [];
+    for (const b of bars) {
+      const key = isoWeekOf(b.time), last = wk[wk.length - 1];
+      if (!last || last.time !== key) wk.push({ ...b, time: key });
+      else { last.high = Math.max(last.high, b.high); last.low = Math.min(last.low, b.low); last.close = b.close; }
+    }
+    bars = wk; // a running (unfinished) last week is not on the W axis, so it never labels a sample
+  }
+  const adxAxis = new Array<number | null>(N).fill(null);
+  for (const p of computeADX(bars, 14).adx) { const i = idxOf.get(p.time); if (i != null) adxAxis[i] = p.value; }
+  const K = FREQ === "W" ? 1 : 5;
+  for (let i = 0; i < N; i++) {
+    const a = adxAxis[i];
+    if (a == null) continue;
+    regLevel[i] = a >= 25 ? 1 : a < 20 ? -1 : 0;
+    const b = i >= K ? adxAxis[i - K] : null;
+    if (b != null) regSlope[i] = a > b ? 1 : a < b ? -1 : 0;
+  }
+  // Market HARSI RSI quintile vs its own history (same rule as the names).
+  const hr = harsiCompute(bars.map((b) => b.close), bars.map((b) => b.high), bars.map((b) => b.low));
+  const mq = quintiles(hr.rsi);
+  bars.forEach((b, k) => { const i = idxOf.get(b.time); if (i != null && mq[k] != null) regMktQ[i] = mq[k] as number; });
+  regimeMeta = { symbol: REG_SYM, adxPeriod: 14, slopeBars: K, harsiQuintileBurnIn: H_MIN };
+}
+const REGIMES: [string, (t: number) => boolean][] = [
+  ["rising", (t) => regSlope[t] === 1], ["falling", (t) => regSlope[t] === -1],
+  ["strong", (t) => regLevel[t] === 1], ["weak", (t) => regLevel[t] === -1],
+  ...[0, 1, 2, 3, 4].map((q) => [`mktHarsiQ${q + 1}`, (t: number) => regMktQ[t] === q] as [string, (t: number) => boolean]),
+];
+/** a − b for two spread summaries, with a t from their Newey-West standard errors. */
+function diffOf(a: any, b: any) {
+  if (!a || !b || a.spreadBp == null || b.spreadBp == null || !a.t || !b.t) return null;
+  const se = Math.sqrt((a.spreadBp / a.t) ** 2 + (b.spreadBp / b.t) ** 2);
+  return { bp: r2(a.spreadBp - b.spreadBp), t: se > 0 ? r2((a.spreadBp - b.spreadBp) / se) : null };
+}
+/** Split a per-bar series by market regime and summarise each part; adds rising − falling and Q5 − Q1. */
+function byRegime<P extends { t: number }>(ser: P[], f: (s: P[]) => any): any {
+  if (!REG_FILE) return null;
+  const out: any = Object.fromEntries(REGIMES.map(([name, ok]) => [name, f(ser.filter((p) => ok(p.t)))]));
+  out.risingMinusFalling = diffOf(out.rising, out.falling);
+  out.mktHarsiQ5minusQ1 = diffOf(out.mktHarsiQ5, out.mktHarsiQ1);
+  return out;
+}
+if (REG_FILE) {
+  const share = (ok: (t: number) => boolean) => r2(samples.filter(ok).length / samples.length * 100);
+  regimeMeta.samplePct = Object.fromEntries(REGIMES.map(([n, ok]) => [n, share(ok)]));
+  console.log(`regime ${REG_SYM} ADX(14): % of samples ${JSON.stringify(regimeMeta.samplePct)}`);
 }
 
 // ── MODE "returns": distance × trailing-return interaction, several lookbacks ──
@@ -173,7 +255,8 @@ if ((process.argv[5] ?? "").toLowerCase() === "returns") {
       const F = fwd[h];
       const ser = LBS.map(() => BUCKETS.map(() => [] as Pt[]));
       const momSer = LBS.map(() => [] as Pt[]);
-      const fmAcc = LBS.map(() => ({ all: { d: [] as number[], r: [] as number[], rA: [] as number[], dA: [] as number[] }, above: { d: [] as number[], r: [] as number[], rA: [] as number[], dA: [] as number[] } }));
+      const newFm = () => ({ t: [] as number[], d: [] as number[], r: [] as number[], rA: [] as number[], dA: [] as number[] });
+      const fmAcc = LBS.map(() => ({ all: newFm(), above: newFm() }));
       for (const t of samples) {
         const live: number[] = [];
         for (let k = 0; k < T; k++) if (dist[k][t] != null && F[k][t] != null) live.push(k);
@@ -204,21 +287,28 @@ if ((process.argv[5] ?? "").toLowerCase() === "returns") {
             const rows = live.filter((k) => ret[li][k][t] != null && (which === "all" || (dist[k][t] as number) > 0));
             if (rows.length < 15) continue;
             const r = fm2(rows.map((k) => F[k][t] as number), rows.map((k) => dist[k][t] as number), rows.map((k) => ret[li][k][t] as number));
-            if (r) { const A = fmAcc[li][which]; A.d.push(r.dist); A.r.push(r.ret); A.rA.push(r.retAlone); A.dA.push(r.distAlone); }
+            if (r) { const A = fmAcc[li][which]; A.t.push(t); A.d.push(r.dist); A.r.push(r.ret); A.rA.push(r.retAlone); A.dA.push(r.distAlone); }
           }
         }
       }
       LBS.forEach((lb, li) => {
-        const fmS = (A: { d: number[]; r: number[]; rA: number[]; dA: number[] }) => A.d.length > 50
-          ? { distGivenRet: bp(mean(A.d)), distGivenRetT: r2(nwT(A.d, h)), retGivenDist: bp(mean(A.r)), retGivenDistT: r2(nwT(A.r, h)), retAlone: bp(mean(A.rA)), retAloneT: r2(nwT(A.rA, h)), distAlone: bp(mean(A.dA)), distAloneT: r2(nwT(A.dA, h)) }
-          : null;
-        out.push({ type, len, h, lookback: lb.name, buckets: BUCKETS.map((name, bi) => ({ name, ...(summ(ser[li][bi], h) ?? {}) })),
-          momentumBothAbove: summ(momSer[li], h), fmAll: fmS(fmAcc[li].all), fmAboveOnly: fmS(fmAcc[li].above) });
+        const fmS = (A: ReturnType<typeof newFm>, ok: (t: number) => boolean = () => true) => {
+          const ix = A.t.map((t, i) => (ok(t) ? i : -1)).filter((i) => i >= 0);
+          if (ix.length <= 50) return null;
+          const pick = (v: number[]) => ix.map((i) => v[i]);
+          const d = pick(A.d), r = pick(A.r), rA = pick(A.rA), dA = pick(A.dA);
+          return { distGivenRet: bp(mean(d)), distGivenRetT: r2(nwT(d, h)), retGivenDist: bp(mean(r)), retGivenDistT: r2(nwT(r, h)), retAlone: bp(mean(rA)), retAloneT: r2(nwT(rA, h)), distAlone: bp(mean(dA)), distAloneT: r2(nwT(dA, h)), days: ix.length };
+        };
+        out.push({ type, len, h, lookback: lb.name,
+          buckets: BUCKETS.map((name, bi) => ({ name, ...(summ(ser[li][bi], h) ?? {}), regime: byRegime(ser[li][bi], (x) => summ(x, h)) })),
+          momentumBothAbove: summ(momSer[li], h), momentumRegime: byRegime(momSer[li], (x) => summ(x, h)),
+          fmAll: fmS(fmAcc[li].all), fmAboveOnly: fmS(fmAcc[li].above),
+          fmAllRegime: REG_FILE ? Object.fromEntries(REGIMES.map(([n, ok]) => [n, fmS(fmAcc[li].all, ok)])) : null });
       });
     }
     console.log(`returns mode: done ${type}${len}`);
   }
-  fs.writeFileSync(OUT, JSON.stringify({ meta: { mode: "returns", freq: FREQ, unit: CFG.unit, names: T, pairs: NP, samples: samples.length, horizons: HS, gapPp: GAP, lookbacks: LBS }, results: out }));
+  fs.writeFileSync(OUT, JSON.stringify({ meta: { mode: "returns", freq: FREQ, unit: CFG.unit, names: T, pairs: NP, samples: samples.length, horizons: HS, gapPp: GAP, lookbacks: LBS, regime: regimeMeta }, results: out }));
   console.log(`wrote ${OUT}: ${out.length} cells`);
   process.exit(0);
 }
@@ -227,7 +317,11 @@ const RULES = ["R1_bothAbove_longMoreExtended", "R1b_10plus_vs_2to4_longExtended
   "R2_sameMomentum_bothAbove_longNearerMA", "R3_bothAbove_longOldCross_vs_fresh", "R4_bothFlipGreen_longAboveMA",
   "R5_all_longStrongerTrailingReturn"] as const;
 type Rule = typeof RULES[number];
-interface Acc { series: { t: number; s: number; w: number; n: number }[]; seriesSame: { t: number; s: number; w: number; n: number }[]; pairSum: Float64Array; pairN: Uint32Array; pairWin: Uint32Array }
+type DayPt = { t: number; s: number; w: number; n: number };
+// q[0..4]: pairs whose LONG leg's HARSI RSI is in own-history quintile Q1..Q5;
+// g[0..2]: long leg's quintile minus short leg's: ≥ +2 (long hotter), −1..+1, ≤ −2 (long cooler).
+interface Acc { series: DayPt[]; seriesSame: DayPt[]; q: DayPt[][]; g: DayPt[][]; pairSum: Float64Array; pairN: Uint32Array; pairWin: Uint32Array }
+const HQ_GAPS = ["long leg hotter (≥ +2 quintiles)", "similar (±1)", "long leg cooler (≤ −2 quintiles)"];
 const results: any[] = [];
 
 for (const [type, len] of CFG.MAS) {
@@ -247,17 +341,21 @@ for (const [type, len] of CFG.MAS) {
   for (const h of HS) {
     const F = fwd[h];
     const acc = {} as Record<Rule, Acc>;
-    for (const r of RULES) acc[r] = { series: [], seriesSame: [], pairSum: new Float64Array(NP), pairN: new Uint32Array(NP), pairWin: new Uint32Array(NP) };
+    for (const r of RULES) acc[r] = { series: [], seriesSame: [], q: [[], [], [], [], []], g: [[], [], []], pairSum: new Float64Array(NP), pairN: new Uint32Array(NP), pairWin: new Uint32Array(NP) };
+    const cell = () => ({ s: 0, w: 0, n: 0 });
     for (const t of samples) {
       const live: number[] = [];
       for (let k = 0; k < T; k++) if (dist[k][t] != null && F[k][t] != null) live.push(k);
       if (live.length < 15) continue;
-      const day = {} as Record<Rule, { s: number; w: number; n: number; ss: number; sw: number; sn: number }>;
-      for (const r of RULES) day[r] = { s: 0, w: 0, n: 0, ss: 0, sw: 0, sn: 0 };
+      const day = {} as Record<Rule, { s: number; w: number; n: number; ss: number; sw: number; sn: number; q: ReturnType<typeof cell>[]; g: ReturnType<typeof cell>[] }>;
+      for (const r of RULES) day[r] = { s: 0, w: 0, n: 0, ss: 0, sw: 0, sn: 0, q: [cell(), cell(), cell(), cell(), cell()], g: [cell(), cell(), cell()] };
       const add = (r: Rule, L: number, S: number, same: boolean) => {
         const sp = (F[L][t] as number) - (F[S][t] as number), d = day[r];
         d.s += sp; d.n++; if (sp > 0) d.w++;
         if (same) { d.ss += sp; d.sn++; if (sp > 0) d.sw++; }
+        const qL = hq[L][t], qS = hq[S][t];
+        if (qL != null) { const c = d.q[qL]; c.s += sp; c.n++; if (sp > 0) c.w++; }
+        if (qL != null && qS != null) { const gap = qL - qS, c = d.g[gap >= 2 ? 0 : gap <= -2 ? 2 : 1]; c.s += sp; c.n++; if (sp > 0) c.w++; }
         const p = pairIdx(L, S), A = acc[r];
         A.pairSum[p] += L < S ? sp : -sp; A.pairN[p]++; if (sp > 0) A.pairWin[p]++;
       };
@@ -291,6 +389,8 @@ for (const [type, len] of CFG.MAS) {
         const d = day[r];
         if (d.n) acc[r].series.push({ t, s: d.s / d.n, w: d.w / d.n, n: d.n });
         if (d.sn) acc[r].seriesSame.push({ t, s: d.ss / d.sn, w: d.sw / d.sn, n: d.sn });
+        d.q.forEach((c, i) => { if (c.n) acc[r].q[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
+        d.g.forEach((c, i) => { if (c.n) acc[r].g[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
       }
     }
     for (const r of RULES) {
@@ -308,7 +408,10 @@ for (const [type, len] of CFG.MAS) {
       for (let p = 0; p < NP; p++) if (A.pairN[p] >= 30) per.push({ p, m: A.pairSum[p] / A.pairN[p], n: A.pairN[p], win: A.pairWin[p] / A.pairN[p] });
       // pairSum is signed toward the lower index; re-sign to the rule direction via win share
       results.push({
-        type, len, h, rule: r, all: summ(A.series), sameGroup: summ(A.seriesSame),
+        type, len, h, rule: r, all: summ(A.series), sameGroup: summ(A.seriesSame), regime: byRegime(A.series, summ),
+        harsiLongLegQ: A.q.map((s, i) => ({ q: i + 1, ...(summ(s) ?? {}) })),
+        harsiLongLegQ5minusQ1: diffOf(summ(A.q[4]), summ(A.q[0])),
+        harsiGap: A.g.map((s, i) => ({ name: HQ_GAPS[i], ...(summ(s) ?? {}) })),
         pairs: per.length ? {
           covered: per.length,
           pctPairsWinOver50: r2(per.filter((x) => x.win > 0.5).length / per.length * 100),
@@ -326,5 +429,5 @@ function pairName(p: number): string {
   for (let a = 0; a < T; a++) { const rowLen = T - a - 1; if (p < rowLen) return `${tks[a].ticker}/${tks[a + 1 + p].ticker}`; p -= rowLen; }
   return "?";
 }
-fs.writeFileSync(OUT, JSON.stringify({ meta: { freq: FREQ, unit: CFG.unit, names: T, pairs: NP, bars: N, from: axis[0], to: axis[N - 1], samples: samples.length, horizons: HS }, results }));
+fs.writeFileSync(OUT, JSON.stringify({ meta: { freq: FREQ, unit: CFG.unit, names: T, pairs: NP, bars: N, from: axis[0], to: axis[N - 1], samples: samples.length, horizons: HS, regime: regimeMeta }, results }));
 console.log(`wrote ${OUT}: ${results.length} cells`);
