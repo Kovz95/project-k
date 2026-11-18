@@ -27,6 +27,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseNumericFilter } from "./numericFilter";
 import { UNITS_VERSION, needsUnitsMigration, migrateNumericExpr } from "./unitMigrations";
+import { useWorkspaceContext } from "./workspaceContext";
 
 export type ColumnType = "num" | "text" | "cat" | "date" | "bool";
 export interface FilterColumn<T> {
@@ -174,6 +175,17 @@ export function migrateFilterStateUnits(state: ColumnFilterState, metricOf?: Fil
   return out;
 }
 
+/** Keep only well-formed, active entries of a saved filter state (the units stamp is a string, so it stays). */
+function cleanFilterState(state: unknown): ColumnFilterState {
+  const clean: ColumnFilterState = {};
+  if (state && typeof state === "object") {
+    for (const [k, v] of Object.entries(state as Record<string, unknown>)) {
+      if ((typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"))) && isActive(v as ColumnFilterValue)) clean[k] = v as ColumnFilterValue;
+    }
+  }
+  return clean;
+}
+
 function loadPersisted(persistKey?: string, metricOf?: FilterMetricOf): ColumnFilterState {
   if (!persistKey) return {};
   try {
@@ -245,7 +257,15 @@ export function useColumnFilters<T>(
   // Ref so setAll keeps a stable identity (pages list it in effect deps).
   const metricOfRef = useRef(opts.metricOf);
   metricOfRef.current = opts.metricOf;
-  const [filters, setFilters] = useState<ColumnFilterState>(() => loadPersisted(persistKey, opts.metricOf));
+  // With a persistKey the filters also ride the workspace (entry `colfilt:<key>`): the
+  // workspace copy wins on mount, and a workspace load re-applies it.
+  const ws = useWorkspaceContext();
+  const wsKey = persistKey ? "colfilt:" + persistKey : "";
+  const [filters, setFilters] = useState<ColumnFilterState>(() => {
+    const cached = wsKey ? ws.getCachedState(wsKey) : undefined;
+    if (cached && typeof cached === "object") return migrateFilterStateUnits(cleanFilterState(cached), opts.metricOf);
+    return loadPersisted(persistKey, opts.metricOf);
+  });
 
   useEffect(() => {
     if (!persistKey) return;
@@ -253,7 +273,23 @@ export function useColumnFilters<T>(
       if (Object.keys(filters).length) sessionStorage.setItem("colfilt:" + persistKey, JSON.stringify(filters));
       else sessionStorage.removeItem("colfilt:" + persistKey);
     } catch { /* storage unavailable */ }
+    // Workspace: skip a never-filtered table and unchanged values (no needless autosaves).
+    const cached = ws.getCachedState(wsKey);
+    const empty = !Object.keys(filters).length;
+    if (cached === undefined && empty) return;
+    if (cached !== undefined && JSON.stringify(cached) === JSON.stringify(filters)) return;
+    ws.pushState(wsKey, filters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, persistKey]);
+
+  const lastGen = useRef(ws.restoreGen);
+  useEffect(() => {
+    if (!wsKey || ws.restoreGen === lastGen.current) return;
+    lastGen.current = ws.restoreGen;
+    const cached = ws.getCachedState(wsKey);
+    if (cached && typeof cached === "object") setFilters(migrateFilterStateUnits(cleanFilterState(cached), metricOfRef.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ws.restoreGen, wsKey]);
 
   const byKey = useMemo(() => new Map(columns.map((c) => [c.key, c])), [columns]);
 
@@ -269,13 +305,7 @@ export function useColumnFilters<T>(
     });
   }, []);
   const setAll = useCallback((state: ColumnFilterState | undefined | null) => {
-    const clean: ColumnFilterState = {};
-    if (state && typeof state === "object") {
-      for (const [k, v] of Object.entries(state)) {
-        if ((typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"))) && isActive(v)) clean[k] = v;
-      }
-    }
-    setFilters(migrateFilterStateUnits(clean, metricOfRef.current));
+    setFilters(migrateFilterStateUnits(cleanFilterState(state), metricOfRef.current));
   }, []);
   const clearAll = useCallback(() => setFilters({}), []);
 
