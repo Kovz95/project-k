@@ -73,7 +73,8 @@ import {
   type ComboSweepResult,
 } from "@/lib/comboSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { evalComboScreenTicker, buildEvalIndicatorCache, loadTickerData, firingPass, type FiringMode, type ScreenCfg, type ComboScreenSettings } from "@/lib/comboEngine";
+import { evalComboScreenTicker, buildEvalIndicatorCache, loadTickerData, loadComboInput, firingPass, type FiringMode, type ScreenCfg, type ComboScreenSettings } from "@/lib/comboEngine";
+import { inputMetricOf, signalNote, primeSignalMetric } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { fixedNoNegZero } from "@/lib/dataService";
@@ -272,6 +273,8 @@ export default function ComboOptimizer() {
   const [evalPriceCtx, setEvalPriceCtx] = useState<PriceContext | null>(null);
   const [evaluating, setEvaluating] = useState(false);
   const cancelRef = useRef(false);
+  // Metric switch (P9, the M5 hygiene): bumps this so a run in flight drops its results.
+  const runTokenRef = useRef(0);
   const initRef = useRef(false);
 
   const { frequency, setFrequency, frequencyUI } = useFrequency("combo", "daily", running);
@@ -444,6 +447,7 @@ export default function ComboOptimizer() {
     setRunning(true);
     setResults([]);
     cancelRef.current = false;
+    const runToken = runTokenRef.current;
 
     const globalDates = await getDates();
     let tickerList: any[];
@@ -474,6 +478,11 @@ export default function ComboOptimizer() {
     const combinedBasket = runMode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, baskets) : null;
 
     setProgress({ current: 0, total: tickerList.length });
+    // A metric run over many names (P9): one batch load before the sweep.
+    const runMetric = inputMetricOf(inputSelection as any);
+    if (runMetric && (runMode === "universe" || (runMode === "basket" && basketMode !== "combined"))) {
+      await primeSignalMetric(tickerList.map((t: any) => t.ticker), runMetric);
+    }
 
     // Sweeps run in Web Workers (HARSI/Oscillators pattern); slots keep the
     // results table in input order regardless of completion order.
@@ -481,7 +490,7 @@ export default function ComboOptimizer() {
       new Worker(new URL("../workers/comboSweep.worker.ts", import.meta.url), { type: "module" }));
     const slots: (ComboResult | null)[] = new Array(tickerList.length).fill(null);
     let completed = 0;
-    const flush = () => setResults(slots.filter((r): r is ComboResult => r != null));
+    const flush = () => { if (runToken === runTokenRef.current) setResults(slots.filter((r): r is ComboResult => r != null)); };
 
     const runItem = async (idx: number) => {
       const tickerEntry = tickerList[idx];
@@ -491,6 +500,9 @@ export default function ComboOptimizer() {
         let prices: number[], highs: number[], lows: number[], dates: string[];
         let rawPrices: number[] | null = null;
         let volumes: number[] | null = null;
+        /** Metric runs (P9): the traded price on the daily / resampled bars. */
+        let outcomeRaw: number[] | null = null;
+        let outcomePrices: number[] | null = null;
         let globalIndices: number[];
         let resampledResult: any = null;
 
@@ -550,14 +562,16 @@ export default function ComboOptimizer() {
             if (prices.length < minLen) return;
           }
         } else {
-          const ohlcv = await loadTickerData(tickerEntry.ticker, globalDates, inputSelection as any);
+          const ohlcv = await loadComboInput(tickerEntry.ticker, globalDates, inputSelection as any);
           if (!ohlcv || ohlcv.closes.length < 252) return;
-          const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes);
+          const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes, ...(ohlcv.price ? [ohlcv.price] : []));
           rawPrices = clipped.arrays[0];
           const clippedHighs = clipped.arrays[1];
           const clippedLows  = clipped.arrays[2];
           volumes   = clipped.arrays[3];
           const clippedDates = clipped.dates;
+          // Metric run (P9): legs read the metric; outcomes and the hit-conditions context read price.
+          if (ohlcv.price) outcomeRaw = clipped.arrays[4];
           if ((rawPrices ?? []).length < 252) return;
 
           const dateIndexMap = new Map<string, number>();
@@ -588,6 +602,7 @@ export default function ComboOptimizer() {
             prices = resampled.adjCloses;
             highs  = resampled.highs;
             lows   = resampled.lows;
+            if (outcomeRaw) outcomePrices = weeklyDownsample({ dates: clippedDates, closes: outcomeRaw, adjCloses: outcomeRaw, highs: outcomeRaw, lows: outcomeRaw }, resampleMode).adjCloses;
             dates  = resampled.dates;
             const dateMap2 = new Map<string, number>();
             for (let i = 0; i < globalDates.length; i++) dateMap2.set(globalDates[i], i);
@@ -601,6 +616,7 @@ export default function ComboOptimizer() {
           frequency: frequency as string, resampleMode, rawPrices, prices, dates,
           resampledResult, direction, allTriggers, allFilters,
           minSignals, maxFilters, minLift, topN, horizon, targetReturn, minHold, scoreWeights,
+          ...(outcomeRaw ? { outcomeRaw, outcomePrices: outcomePrices ?? outcomeRaw } : {}),
         };
         const sweep = await sweepPool.run<ComboSweepResult>(
           { type: "run", payload },
@@ -609,10 +625,12 @@ export default function ComboOptimizer() {
         if (!sweep) return;
         const { topCombos, bestHitRate, totalTriggerCount } = sweep;
 
+        // A metric run's context is the traded price (close-only), on the same bars.
+        const ctxPrices = outcomeRaw ? (outcomePrices ?? outcomeRaw) : null;
         const priceContext: PriceContext = {
-          prices,
-          highs,
-          lows,
+          prices: ctxPrices ?? prices,
+          highs: ctxPrices ? ctxPrices.slice() : highs,
+          lows: ctxPrices ? ctxPrices.slice() : lows,
           volumes,
           dates,
           globalIndices,
@@ -650,11 +668,27 @@ export default function ComboOptimizer() {
     sweepPool.terminate();
 
     flush();
-    persistResults(slots.filter(Boolean) as any);
+    if (runToken === runTokenRef.current) persistResults(slots.filter(Boolean) as any);
     setRunning(false);
   }, [visibleTickers, filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, runMode, direction, horizon,
       targetReturn, pairCombo.pairs, minSignals, minLift, minHold, maxFilters, topN, allTriggers,
-      allFilters, frequency, scoreWeights, dateRange, basketTickers, basketMode, baskets]);
+      allFilters, frequency, scoreWeights, dateRange, basketTickers, basketMode, baskets, inputSelection]);
+  // Input Series change: a metric switch clears every result table and stops a run in flight
+  // (a handler, not an effect, so preset hydration keeps restored results).
+  const onInputSelectionChange = useCallback((next: any) => {
+    if (inputMetricOf(next) !== inputMetricOf(inputSelection as any)) {
+      runTokenRef.current++;
+      cancelRef.current = true;
+      setResults([]);
+      setEvalResult(null);
+      setEvalPriceCtx(null);
+      setScreenRows(null);
+    }
+    setInputSelection(next);
+  }, [inputSelection, setInputSelection, setResults]); // eslint-disable-line react-hooks/exhaustive-deps
+  const metricNote = signalNote(inputSelection as any);
+  const metricNoteFull = metricNote && (runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined"))
+    ? `${metricNote} (pairs and combined baskets run on price)` : metricNote;
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   // ─── Evaluate Mode ──────────────────────────────────────────────────────────
@@ -671,6 +705,8 @@ export default function ComboOptimizer() {
       const globalDates = await getDates();
       let prices: number[], highs: number[], lows: number[], dates: string[];
       let volumes: number[] | null = null;
+      /** Metric runs (P9): the traded price on the daily bars (signals read `prices`, the metric). */
+      let evalTraded: number[] | null = null;
       let globalIndices: number[];
 
       if (runMode === "pair") {
@@ -704,11 +740,12 @@ export default function ComboOptimizer() {
           dates = basketData.priceDates;
         } else {
           const firstTicker = basketTickers[0];
-          const ohlcv = await loadTickerData(firstTicker, globalDates, inputSelection as any);
+          const ohlcv = await loadComboInput(firstTicker, globalDates, inputSelection as any);
           if (!ohlcv || ohlcv.closes.length < 252) { setEvaluating(false); return; }
-          const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes);
+          const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes, ...(ohlcv.price ? [ohlcv.price] : []));
           if (clipped.arrays[0].length < 252) { setEvaluating(false); return; }
           prices = clipped.arrays[0]; highs = clipped.arrays[1]; lows = clipped.arrays[2]; volumes = clipped.arrays[3];
+          if (ohlcv.price) evalTraded = clipped.arrays[4];
           dates  = clipped.dates;
           const dateIndexMap = new Map<string, number>();
           for (let i = 0; i < globalDates.length; i++) dateIndexMap.set(globalDates[i], i);
@@ -717,11 +754,12 @@ export default function ComboOptimizer() {
       } else {
         const ticker = runMode === "single" ? selectedTicker : filteredAllTickers[0]?.ticker ?? "";
         if (!ticker) { setEvaluating(false); return; }
-        const ohlcv = await loadTickerData(ticker, globalDates, inputSelection as any);
+        const ohlcv = await loadComboInput(ticker, globalDates, inputSelection as any);
         if (!ohlcv || ohlcv.closes.length < 252) { setEvaluating(false); return; }
-        const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes);
+        const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes, ...(ohlcv.price ? [ohlcv.price] : []));
         if (clipped.arrays[0].length < 252) { setEvaluating(false); return; }
         prices = clipped.arrays[0]; highs = clipped.arrays[1]; lows = clipped.arrays[2]; volumes = clipped.arrays[3];
+        if (ohlcv.price) evalTraded = clipped.arrays[4];
         dates  = clipped.dates;
         const dateIndexMap = new Map<string, number>();
         for (let i = 0; i < globalDates.length; i++) dateIndexMap.set(globalDates[i], i);
@@ -731,7 +769,9 @@ export default function ComboOptimizer() {
       // Resample if weekly
       let workPrices = prices, workHighs = highs, workLows = lows, workVolumes = volumes;
       let workGlobalIndices = globalIndices;
+      let workTraded = evalTraded;
       if (frequency === "weekly" || frequency === "monthly") {
+        if (evalTraded) workTraded = weeklyDownsample({ dates, closes: evalTraded, adjCloses: evalTraded, highs: evalTraded, lows: evalTraded }, frequency).adjCloses;
         const resampled = weeklyDownsample({ dates, closes: prices, adjCloses: prices, highs, lows }, frequency);
         workPrices = resampled.adjCloses;
         workHighs  = resampled.highs;
@@ -785,11 +825,12 @@ export default function ComboOptimizer() {
         if (pass) filteredIndices.push(si);
       }
 
-      const evalResult = evaluateSignals(workPrices, dates, filteredIndices, evalDirection === "long" ? "long" : "short", targetReturn, minHold, undefined, horizon);
+      // Metric runs: signals above came from the metric; the trades and the context are on price.
+      const evalResult = evaluateSignals(workTraded ?? workPrices, dates, filteredIndices, evalDirection === "long" ? "long" : "short", targetReturn, minHold, undefined, horizon);
       setEvalResult(evalResult);
       setEvalRanKey(startKey);
       setEvalPriceCtx({
-        prices: workPrices, highs: workHighs, lows: workLows, volumes: workVolumes,
+        prices: workTraded ?? workPrices, highs: workTraded ? workTraded.slice() : workHighs, lows: workTraded ? workTraded.slice() : workLows, volumes: workVolumes,
         dates, globalIndices: workGlobalIndices, benchmarkPrices: null,
         mode: runMode === "pair" ? "pair" : "single",
         pairLegA: runMode === "pair" ? pairTickerA : undefined,
@@ -1286,7 +1327,7 @@ export default function ComboOptimizer() {
               {runMode === "single" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection as any} onChange={setInputSelection as any} family="combo" label="" />
+                  <InputSeriesPicker value={inputSelection as any} onChange={onInputSelectionChange} family="combo" label="" allowMetric />
                 </div>
               )}
 
@@ -1444,6 +1485,7 @@ export default function ComboOptimizer() {
             )}
             {results.length > 0 && (
               <>
+                {metricNoteFull && <div className="mb-1 text-[10px] font-mono text-amber-300" data-testid="combo-signal-note">{metricNoteFull}. Every Combo leg reads closes only, so all of them run on it; P&amp;L, hit rates and Hit lift are on price.</div>}
                 {/* Filter + rank + export */}
                 <div className="flex items-center gap-2 mb-2">
                   <Hinted id="combo-results-filter"><input data-testid="combo-results-filter"
@@ -1660,7 +1702,7 @@ export default function ComboOptimizer() {
               {runMode === "single" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection as any} onChange={setInputSelection as any} family="combo" label="" />
+                  <InputSeriesPicker value={inputSelection as any} onChange={onInputSelectionChange} family="combo" label="" allowMetric />
                 </div>
               )}
 
@@ -1800,7 +1842,7 @@ export default function ComboOptimizer() {
               </button></Hinted>
             </div>
 
-            <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalSetupLabel} tickerLabel={tickerLabel} />
+            <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalSetupLabel} tickerLabel={tickerLabel} signalNote={evalPriceCtx?.mode === "pair" ? null : metricNoteFull} />
 
             {evalResult && evalPriceCtx && evalResult.profiles.length >= 10 ? (
               <HitConditionsPanel

@@ -8,6 +8,7 @@ import { clipArraysByDateRange as clipArraysByDateRangeFn } from "@/lib/clipArra
 import { weeklyDownsample as weeklyDownsampleFn, weeklyDownsamplePrices as weeklyDownsamplePricesFn, expandWeeklyToDaily as expandWeeklyToDailyRaw } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 import { buildTriggers, buildFilters, computeIndicators, detectTriggerSignals, evalFilterCondition, type IndicatorCache, type TriggerDef, type FilterDef } from "@/lib/comboSweep";
+import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 
 const weeklyDownsample = weeklyDownsampleFn as any;
 const expandWeeklyToDailyFn = expandWeeklyToDailyRaw as any;
@@ -93,6 +94,23 @@ export async function loadTickerData(
   }
 }
 
+/** Combo input on a METRIC (docs/metric-expansion-partial-plan.md P9): every Combo leg (RSI, ROC,
+ *  price-vs-MA, MA cross, MA slope) reads closes only, so all of them run on the metric; the
+ *  traded price comes back as `price` for every outcome. A price selection returns
+ *  loadTickerData unchanged (no `price`). The old workbook path traded the metric as price. */
+export async function loadComboInput(
+  ticker: string,
+  globalDates: string[],
+  inputSelection: InputSelection | null,
+): Promise<{ closes: number[]; highs: number[]; lows: number[]; volumes: number[]; priceDates: string[]; price?: number[] } | null> {
+  if (isMetricInput(inputSelection as any)) {
+    const ss = await loadSignalSeries(ticker, inputSelection as any, { minBars: 1 });
+    if (!ss) return null;
+    return { closes: ss.signal, highs: ss.signal.slice(), lows: ss.signal.slice(), volumes: ss.volumes, priceDates: ss.dates, price: ss.price };
+  }
+  return loadTickerData(ticker, globalDates, inputSelection);
+}
+
 /** The page state the screen reads (the Evaluate inputs pass in as the config). */
 export interface ComboScreenSettings { inputSelection: any; dateRange: any; frequency: string }
 
@@ -102,22 +120,26 @@ export async function evalComboScreenTicker(t: string, globalDates: string[], cf
   const allTriggers = TRIGGERS(), allFilters = FILTERS();
   const trigger = allTriggers.find(x => x.label === cfg.triggerKey);
   if (!trigger) return null;
-  const ohlcv = await loadTickerData(t, globalDates, inputSelection as any);
+  const ohlcv = await loadComboInput(t, globalDates, inputSelection as any);
   if (!ohlcv || ohlcv.closes.length < 252) return null;
-  const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes);
+  const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes, ...(ohlcv.price ? [ohlcv.price] : []));
   if (clipped.arrays[0].length < 252) return null;
   let prices: number[] = clipped.arrays[0];
   const highs: number[] = clipped.arrays[1];
   const lows: number[] = clipped.arrays[2];
+  // Metric runs: the traded price on the same bars; the caller's outcomes read the returned `prices`.
+  let traded: number[] | null = ohlcv.price ? clipped.arrays[4] : null;
   let dates: string[] = clipped.dates;
   if (frequency === "weekly" || frequency === "monthly") {
+    const daily = dates;
     const resampled = weeklyDownsample({ dates, closes: prices, adjCloses: prices, highs, lows }, frequency);
     prices = resampled.adjCloses;
     dates = resampled.dates;
+    if (traded) traded = weeklyDownsample({ dates: daily, closes: traded, adjCloses: traded, highs: traded, lows: traded }, frequency).adjCloses;
   }
   const indCache = buildEvalIndicatorCache(prices, dates, frequency as string);
   const signalIndices = detectTriggerSignals(trigger, prices, indCache);
   const activeFilters = allFilters.filter(f => cfg.filterKeys.includes(f.label));
   const filtered = signalIndices.filter(si => activeFilters.every(filt => evalFilterCondition(filt, si, prices, indCache) === true));
-  return { prices, dates, signalIndices: filtered };
+  return { prices: traded ?? prices, dates, signalIndices: filtered };
 }

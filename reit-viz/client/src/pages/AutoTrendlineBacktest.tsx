@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
 import { CROSS_KIND_LABELS } from "@/lib/crossKindLabels";
 import { InputSeriesSelector } from "@/lib/inputSeriesSelector";
-import { inputMetricOf, signalNote } from "@/lib/signalSeries";
+import { inputMetricOf, signalNote, primeSignalMetric } from "@/lib/signalSeries";
 import { ChevronRight } from "lucide-react";
 import { DEFAULT_INPUT_SELECTION } from "@/lib/defaultInputSelection";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -349,6 +349,10 @@ export default function AutoTrendlineBacktest() {
     const resultSkipped: SkippedEntry[] = [];
     const isPair = scopeMode === "pair" || scopeMode === "pairCombo";
 
+    // Universe on a metric (P7): one batch load for every name before the scan.
+    const runMetric = scopeMode === "universe" ? inputMetricOf(inputSelection) : null;
+    if (runMetric) await primeSignalMetric(tickerList.map((t) => t.ticker).filter((t) => !t.toUpperCase().startsWith("BASKET:")), runMetric);
+
     let globalDates: string[] = [];
     if (isPair) {
       try {
@@ -410,7 +414,7 @@ export default function AutoTrendlineBacktest() {
         return;
       }
       const metric =
-        scopeMode === "single" && inputSelection.kind === "workbook" && inputSelection.metric
+        (scopeMode === "single" || scopeMode === "universe") && inputSelection.kind === "workbook" && inputSelection.metric
           ? inputSelection.metric
           : "close";
       const anchorDate = anchorFor(row);
@@ -623,7 +627,7 @@ export default function AutoTrendlineBacktest() {
                       tickers: tickerList.map((t: any) => (t.priceOnly ? { ticker: t.ticker, name: t.name } : t)), baskets: usedBaskets,
                       settings: { minBars, nValues, minSignals, enabledKinds: [...enabledKinds], timeframe, scopeMode, inputSelection },
                       colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars,
-                      ...(scopeMode === "single" && inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
+                      ...((scopeMode === "single" || scopeMode === "universe") && inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
                     },
                     summary: `Every night: rerun the Fractal Trendlines scan on ${tickerList.length} ${scopeMode === "pair" || scopeMode === "pairCombo" ? "pairs" : "names"} and report each new trendline cross (within ${liveMaxBars} bars)${cf.active.length ? ` on rows passing ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"}` : ""}.`,
                   };
@@ -982,6 +986,23 @@ export default function AutoTrendlineBacktest() {
           <div className="mt-2">{pairCombo.ui}</div>
         )}
 
+        {scopeMode === "universe" && (
+          <div className="mt-2 flex items-end gap-2" data-testid="atb-universe-input">
+            <div className="flex flex-col gap-0.5">
+              <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
+                Input Series
+              </label>
+              <InputSeriesSelector
+                value={inputSelection}
+                onChange={onInputSelection}
+                family="auto_trendline"
+                label=""
+                allowMetric
+              />
+            </div>
+          </div>
+        )}
+
         {scopeMode === "universe" && classFilter.classFilterUI && (
           <div className="mt-2 flex flex-col gap-1">
             {classFilter.universeSourceUI}
@@ -1067,7 +1088,7 @@ export default function AutoTrendlineBacktest() {
         ) : (
           <>
           <ColumnFilterBar cf={cf} shown={displayRows.length} total={baseRows.length} className="px-2 py-1 border-b border-border" />
-          {scopeMode === "single" && signalNote(inputSelection) && (
+          {(scopeMode === "single" || scopeMode === "universe") && signalNote(inputSelection) && (
             <div data-testid="atb-signal-note" className="px-2 py-0.5 text-[10px] font-mono text-amber-300">{signalNote(inputSelection)}</div>
           )}
           <table className="w-full text-[11px] font-mono border-collapse">

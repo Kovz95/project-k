@@ -1565,6 +1565,11 @@ const autoTrendline: Adapter = async (spec) => {
   // Optional `metric` (M5): trendlines on the metric, forward returns on price. Absent = price.
   const metric = metricOfSpec(spec);
   const settings = metric ? { ...spec.settings, inputSelection: withSpecMetric(spec.settings?.inputSelection, metric) } : spec.settings;
+  // A universe run on a metric (P7) batch-loads it once, like the page.
+  if (metric && settings?.scopeMode === "universe") {
+    const ss = await import("@/lib/signalSeries");
+    await ss.primeSignalMetric(items.filter((t) => !(t.pairA && t.pairB) && !String(t.ticker).toUpperCase().startsWith("BASKET:")).map((t) => t.ticker), metric);
+  }
   let rows: any[] = (await boundedMap(items, async (t) => {
     const r = await eng.atlScanItem(t, settings, { globalDates, baskets: spec.baskets ?? [] }).catch(() => null);
     return r && "rows" in r ? (r.rows as any[]) : undefined;

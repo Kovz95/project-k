@@ -210,9 +210,11 @@ export async function atlScanItem(
     closes = pairData.prices.slice();
     highs = closes.slice();
     lows = closes.slice();
-  } else if (scopeMode === "single" && isMetricInput(inputSelection)) {
+  } else if ((scopeMode === "single" || scopeMode === "universe") && isMetricInput(inputSelection)) {
     // Trendlines on the metric (carried onto price dates, no lookahead), forward returns on
     // PRICE (docs/metric-expansion-plan.md §1.7). The old path read the metric as the traded price.
+    // Universe (docs/metric-expansion-partial-plan.md P7): the page batch-loads the metric first
+    // (primeSignalMetric), so each name reads it from that one request.
     const ss = await loadSignalSeries(row.ticker, inputSelection, { minBars: 1 });
     if (!ss || ss.dates.length < minBars) {
       return { skip: ss ? `only ${ss.dates.length} bars (need ${minBars}) for ${inputSelection.metric}` : `no workbook data for ${inputSelection.metric}` };

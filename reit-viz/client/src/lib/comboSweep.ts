@@ -329,6 +329,10 @@ export interface ComboSweepPayload {
   targetReturn: number;
   minHold: number;
   scoreWeights: any;
+  /** Metric runs (P9): the traded price aligned to `rawPrices` / `prices` (the metric). Every
+   *  forward profile reads these; absent = the signal series itself (price runs, unchanged). */
+  outcomeRaw?: number[] | null;
+  outcomePrices?: number[] | null;
 }
 
 export interface ComboSweepResult {
@@ -372,13 +376,15 @@ export async function runComboSweep(p: ComboSweepPayload): Promise<ComboSweepRes
     let totalTriggerCount = 0;
 
     // Helper: compute forward return profiles then summarize
+    const outRaw = p.outcomeRaw ?? rawPrices;
+    const outPrices = p.outcomePrices ?? prices;
     const getProfile = (sigIdx: number, dir: "buy" | "sell") => {
       if ((resampleMode === "weekly" || resampleMode === "monthly") && resampledResult !== null && rawPrices !== null) {
         const dailyIdx = getDailyIndexFromWeekly(sigIdx, resampledResult);
         if (dailyIdx < 0) return null;
-        return (computeForwardProfile as any)(rawPrices, dailyIdx, targetReturn, dir, null, minHold);
+        return (computeForwardProfile as any)(outRaw, dailyIdx, targetReturn, dir, null, minHold);
       }
-      return (computeForwardProfile as any)(rawPrices !== null ? rawPrices : prices, sigIdx, targetReturn, dir, null, minHold);
+      return (computeForwardProfile as any)(rawPrices !== null ? outRaw : outPrices, sigIdx, targetReturn, dir, null, minHold);
     };
 
     for (const trigger of activeTriggers) {

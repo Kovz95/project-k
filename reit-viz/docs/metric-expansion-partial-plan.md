@@ -131,6 +131,20 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 - **Tests:** planted decile structure on the metric; the price path is bit-identical.
 
 ### P7. Fractal Trendline Backtest: universe mode (R4)
+
+> **R4 SHIPPED (2026-11-18)** with P9.
+> - **P7 Fractal backtest:** universe mode shows the Input Series picker (`atb-universe-input`) and runs the metric through the single-mode M5 path. The page batch-loads the metric before the scan (`primeSignalMetric`), and the nightly alert adapter does the same. Pairs and baskets stay price.
+> - **P9 Combo:** every Combo leg (RSI, ROC, price-vs-MA, MA cross, MA slope) reads closes only, so all of them run on a metric and none had to be disabled.
+>   - `loadComboInput` returns the metric as the signal plus the traded `price`.
+>   - The sweep payload's `outcomeRaw` / `outcomePrices` feed every forward profile, so P&L, hit rate, Trigger-alone hit and Hit lift are all on price.
+>   - Evaluate trades and the hit-conditions context read price. The Screen and its nightly alert (`evalComboScreenTicker`) return price for outcomes.
+>   - A metric switch clears results and drops a run in flight.
+>   - Fixed a stale-closure bug along the way: `handleRun` didn't list `inputSelection` in its deps.
+> - **Tests:** `scripts/test-metric-r4.ts`, 11 checks.
+>   - Price sweeps are bit-identical to the pre-R4 fixture (daily, weekly, W-on-D).
+>   - On a metric, signals match the metric run while every profile matches `computeForwardProfile` on price.
+>   - The hidden path holds: same metric + a different price gives the same signals and different outcomes.
+> - **Local browser check:** Fractal universe on P/FFO FY2 (72 names, 287 rows); ADC's rows equal a single-mode run exactly. Combo single on P/FFO FY2 returns combos, with the note.
 - **Now:** the metric works in single mode only (M5 wired the picker).
 - **Change:** universe mode with batch-loaded metric series; signals on the metric, outcomes on price. Horizon labels stay as they are (persisted keys).
 - **Tests:** a universe run on a metric matches per-name single runs.
