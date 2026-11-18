@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useWorkspaceSync } from "./workspaceContext";
+
+/** Grid split fractions: an array of positive finite numbers. */
+export const isFracArray = (v: unknown): v is number[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "number" && Number.isFinite(x) && x > 0);
 
 // One width model for every drag-resizable side panel (docs/fit-to-window-plan.md §4).
 //
@@ -49,6 +54,12 @@ export function useResizableWidth({
       }
     }
     return clamp(defaultWidth, minWidth, maxWidth);
+  });
+
+  // The dragged width also rides the workspace (entry `panelw:<storageKey>`).
+  useWorkspaceSync(storageKey ? "panelw:" + storageKey : null, wanted, (v) => setWanted(clamp(v, minWidth, maxWidth)), {
+    valid: (v): v is number => typeof v === "number" && Number.isFinite(v),
+    isDefault: (v) => v === clamp(defaultWidth, minWidth, maxWidth),
   });
 
   // Width of the parent row, tracked live.

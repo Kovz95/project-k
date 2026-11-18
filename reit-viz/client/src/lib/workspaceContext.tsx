@@ -12,7 +12,7 @@
  * the cached snapshots (not live callbacks) so ALL tab state is captured
  * regardless of which tab is currently mounted.
  */
-import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
+import { createContext, useContext, useCallback, useRef, useEffect, useLayoutEffect, useState, useMemo } from "react";
 
 type SerializeFn = () => any;
 type RestoreFn = (state: any) => void;
@@ -194,6 +194,65 @@ export function useWorkspaceTab(key: string, serialize: SerializeFn, restore: Re
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }
+
+/**
+ * Keep one piece of existing component state in the workspace under `key` (e.g. a panel
+ * width or grid splits). On mount and on a workspace load the cached value (if `valid`) is
+ * applied via `apply`; changes are pushed when they differ from the cache. A value still at
+ * its default with nothing cached is not written, so mounting doesn't trigger autosaves.
+ */
+export function useWorkspaceSync<S>(
+  key: string | null | undefined,
+  value: S,
+  apply: (v: S) => void,
+  opts: { valid: (v: unknown) => v is S; isDefault?: (v: S) => boolean },
+) {
+  const ctx = useContext(WorkspaceContext);
+  const applyRef = useRef(apply); applyRef.current = apply;
+  const optsRef = useRef(opts); optsRef.current = opts;
+  const lastGen = useRef(ctx.restoreGen);
+  const readCached = (): S | undefined => {
+    if (!key) return undefined;
+    const c = ctx.getCachedState(key);
+    return c !== undefined && optsRef.current.valid(c) ? c : undefined;
+  };
+  // Mount: apply the workspace copy before the first paint where possible.
+  const mounted = useRef(false);
+  // JSON of a value just applied; pushes wait until state has caught up with it.
+  const pending = useRef<string | null>(null);
+  useLayoutEffectSafe(() => {
+    mounted.current = true;
+    const c = readCached();
+    if (c !== undefined && JSON.stringify(c) !== JSON.stringify(value)) { pending.current = JSON.stringify(c); applyRef.current(c); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  // Workspace load.
+  useEffect(() => {
+    if (ctx.restoreGen === lastGen.current) return;
+    lastGen.current = ctx.restoreGen;
+    const c = readCached();
+    if (c !== undefined && JSON.stringify(c) !== JSON.stringify(value)) { pending.current = JSON.stringify(c); applyRef.current(c); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx.restoreGen, key]);
+  // Push changes.
+  const json = JSON.stringify(value);
+  useEffect(() => {
+    if (!key || !mounted.current) return;
+    if (pending.current !== null) {
+      // Waiting for an applied value; give up waiting if the component overrode it (e.g. a clamp).
+      const waited = pending.current;
+      pending.current = null;
+      if (waited !== json) return;
+    }
+    const cached = ctx.getCachedState(key);
+    if (cached === undefined && optsRef.current.isDefault?.(value)) return;
+    if (cached !== undefined && JSON.stringify(cached) === json) return;
+    ctx.pushState(key, value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, json]);
+}
+
+const useLayoutEffectSafe = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export function useWorkspaceContext() {
   return useContext(WorkspaceContext);

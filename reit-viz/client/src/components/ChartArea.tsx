@@ -1,3 +1,4 @@
+import { useGridSplits } from "@/lib/useGridSplits";
 import { useClassTaxonomy } from "@/lib/classLevels";
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
@@ -565,8 +566,6 @@ export default function ChartArea({
   const [panesVisible, setPanesVisible] = useState<number | "all">("all");
   // Per-track size fractions for the pane grid (drag dividers to resize).
   // Reset to equal on layout/pane-count change or via Auto-size.
-  const [rowFracs, setRowFracs] = useState<number[]>([]);
-  const [colFracs, setColFracs] = useState<number[]>([]);
   const gridRef = useRef<HTMLDivElement>(null);
   const [activeTool, setActiveTool] = useState("none");
   const [drawColor, setDrawColor] = useState("#0ea5e9");
@@ -1438,15 +1437,10 @@ export default function ChartArea({
   }, [layoutMode, visiblePanes.length]);
 
   // Reset the drag-resize fractions to equal whenever the grid dimensions change.
-  useEffect(() => {
-    setColFracs(Array(gridDims.cols).fill(1));
-    setRowFracs(Array(gridDims.rows).fill(1));
-  }, [gridDims.cols, gridDims.rows]);
+  // Splits ride the workspace; saved ones come back when they fit the grid (lib/useGridSplits).
+  const { colFracs, setColFracs, rowFracs, setRowFracs, save: saveGridSplits, reset: resetGridSplits } = useGridSplits("gridsplit:charts", gridDims);
 
-  const resetPaneSizes = useCallback(() => {
-    setColFracs(Array(gridDims.cols).fill(1));
-    setRowFracs(Array(gridDims.rows).fill(1));
-  }, [gridDims.cols, gridDims.rows]);
+  const resetPaneSizes = useCallback(() => resetGridSplits(), [resetGridSplits]);
 
   // Layout grid style (inline) — drives track sizes from the resize fractions.
   const computedGridStyle = useMemo((): React.CSSProperties => {
@@ -1502,6 +1496,7 @@ export default function ChartArea({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       document.body.style.cursor = "";
+      saveGridSplits();
       // Nudge charts to re-fit their new box.
       paneRefs.current.forEach((r) => r?.fitContent?.());
     };

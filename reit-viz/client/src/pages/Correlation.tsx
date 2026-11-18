@@ -1,7 +1,8 @@
+import { useGridSplits } from "@/lib/useGridSplits";
 import MetricPicker from "@/components/MetricPicker";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { useWorkspaceTab, useWorkspaceSync } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
@@ -3259,6 +3260,10 @@ export default function Correlation() {
   useEffect(() => {
     try { localStorage.setItem("reit-viz:corr-sidebar-width", String(sidebarWidth)); } catch {}
   }, [sidebarWidth]);
+  // The dragged sidebar width also rides the workspace.
+  useWorkspaceSync("panelw:reit-viz:corr-sidebar-width", sidebarWidth, (v) => setSidebarWidth(Math.max(200, Math.min(520, v))), {
+    valid: (v): v is number => typeof v === "number" && Number.isFinite(v),
+  });
   // Mirror of the Dislocation panel's indicator picks (owned by the panel +
   // localStorage) so the workspace snapshot carries them.
   const [dislocIndicatorsWs, setDislocIndicatorsWs] = useState<Record<string, ActiveIndicators>>(readDislocIndicators);
@@ -4770,8 +4775,6 @@ function PairwiseView({
   const [chartChrome, setChartChrome] = useChartChrome();
   const [indicatorPaneId, setIndicatorPaneId] = useState<number | null>(null);
   // Drag-resize track fractions (ChartArea parity)
-  const [colFracs, setColFracs] = useState<number[]>([1]);
-  const [rowFracs, setRowFracs] = useState<number[]>([1]);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const isIntraday = freq === "hourly";
@@ -4973,10 +4976,8 @@ function PairwiseView({
   }, [layout, shownKeys.length]);
 
   // Reset the drag-resize fractions to equal whenever the grid dimensions change.
-  useEffect(() => {
-    setColFracs(Array(gridDims.cols).fill(1));
-    setRowFracs(Array(gridDims.rows).fill(1));
-  }, [gridDims.cols, gridDims.rows]);
+  // Splits ride the workspace; saved ones come back when they fit the grid (lib/useGridSplits).
+  const { colFracs, setColFracs, rowFracs, setRowFracs, save: saveGridSplits, reset: resetGridSplits } = useGridSplits("gridsplit:correlation-pairwise", gridDims);
 
   const computedGridStyle = useMemo((): React.CSSProperties => {
     if (maximizedKey) {
@@ -5037,6 +5038,7 @@ function PairwiseView({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       document.body.style.cursor = "";
+      saveGridSplits();
     };
     document.body.style.cursor = isRow ? "row-resize" : "col-resize";
     window.addEventListener("mousemove", onMove);
