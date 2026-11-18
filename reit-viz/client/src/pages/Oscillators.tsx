@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/Oscillators-BTlPqSR6.js on 2026-06-12
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getHint } from "@/lib/hints/types";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -300,7 +301,8 @@ export default function Oscillators() {
   }, []);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const scoreWeights = useMemo(() => or(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...or(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [filterText, setFilterText] = useState("");
   const [datePreset, setDatePreset] = useState("10y");
   const [dateRange, setDateRange] = useState(() => rr());
@@ -2260,6 +2262,7 @@ export default function Oscillators() {
                           <option key={e.value} value={e.value}>{e.label}</option>
                         ))}
                       </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="osc-rank-min-signals" />
                     </div>
                     <Hinted id="export-csv"><Button
                       variant="outline"

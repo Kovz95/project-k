@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/TVAOptimizer-D4A65F3C.js on 2026-06-11
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -177,7 +178,8 @@ export default function TVAOptimizer() {
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [filterText, setFilterText] = useState("");
   // Column filters: per-ticker results list + the expanded ticker's config grid
   // (only one ticker expands at a time, so one filter state serves it).
@@ -1164,6 +1166,7 @@ export default function TVAOptimizer() {
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
                   </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="tva-rank-min-signals" />
                 </div>
                 <div className="flex items-center gap-1">
                   <Filter className="w-3 h-3 text-muted-foreground" />

@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -249,7 +250,8 @@ export default function SlowStochOptimizer() {
   }, [returnMode]);
   const cfResults = useColumnFilters(resultColumns, { persistKey: "slowstoch-opt-results" });
   const [rankBy, setRankBy] = useState("composite");
-  const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("slowstoch:evalResult", null);
@@ -1289,6 +1291,7 @@ export default function SlowStochOptimizer() {
                 >
                   {RANK_BY_OPTIONS.map((o: any) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="slowstoch-rank-min-signals" />
               </div>
             </div>
           )}

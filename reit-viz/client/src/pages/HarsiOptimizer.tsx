@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -657,7 +658,8 @@ export default function HarsiOptimizer() {
     dir: "desc",
   });
   const [rankBy, setRankBy] = useState("composite");
-  const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [activeTab, setActiveTab] = useState("optimize");
   // MTF Deciles tab settings (persisted; in workspaces and presets).
   const [decilesCfg, setDecilesCfg] = usePersistedState<DecilesCfg>("harsi:deciles-cfg", DEFAULT_DECILES_CFG);
@@ -2659,6 +2661,7 @@ export default function HarsiOptimizer() {
                       </option>
                     ))}
                   </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="harsi-rank-min-signals" />
                 </div>
               </div>
             )}

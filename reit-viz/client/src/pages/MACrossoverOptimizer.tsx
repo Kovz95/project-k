@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -460,7 +461,8 @@ export default function MACrossoverOptimizer() {
   }, []);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const scoreWeights = useMemo(() => getScoreWeights(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...getScoreWeights(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [resultsFilter, setResultsFilter] = useState("");
   const [runSort, setRunSort] = useState<{ col: string; dir: string }>({ col: "score", dir: "desc" });
   const [gridLongSort, setGridLongSort] = useState<{ col: string; dir: string }>({ col: "score", dir: "desc" });
@@ -2925,6 +2927,7 @@ export default function MACrossoverOptimizer() {
                           </option>
                         ))}
                       </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="ma-rank-min-signals" />
                     </div>
                     <Hinted id="export-csv"><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCsv} data-testid="export-csv">
                       <Download className="w-3 h-3" />

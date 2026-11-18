@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -521,7 +522,8 @@ export default function ROCOptimizer() {
   const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset("10y"));
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const scoreWeights = useMemo(() => getScoreWeights(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...getScoreWeights(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [filterText, setFilterText] = useState("");
   const [runSort, setRunSort] = useState<SortState>({ col: "score", dir: "desc" });
   const [gridLongSort, setGridLongSort] = useState<SortState>({ col: "score", dir: "desc" });
@@ -3129,6 +3131,7 @@ export default function ROCOptimizer() {
                         <option value="avgReturn">Avg Return</option>
                         <option value="profitFactor">Profit Factor</option>
                       </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="roc-rank-min-signals" />
                     </div>
                     <Hinted id="input-results-filter"><input
                       type="text"

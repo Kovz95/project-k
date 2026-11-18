@@ -29,7 +29,7 @@ export const PF_DEF =
 export const RANK_BY_DOES =
   "Which statistic picks each name's best config and signal: Composite, Hit Rate, Avg Return or Profit Factor.";
 export const RANK_BY_NOTE =
-  "Composite = the Score (0.6 × composite + 0.4 × mean hit rate, 0–100). Hit Rate = mean hit rate; Avg Return = mean forward return in the signal's direction; Profit Factor = mean profit factor (∞ counted as 10). Each averages every horizon. Under Hit Rate, Avg Return and Profit Factor a config with fewer than 10 signals ranks below every config with 10 or more (if none has 10, the best thin one is still shown). The Score shown stays the 0–100 blend whatever you pick, so with another choice the picked config is not always the top-Score one. Row order follows the sort you choose.";
+  "Composite = the Score (0.6 × composite + 0.4 × mean hit rate, 0–100). Hit Rate = mean hit rate; Avg Return = mean forward return in the signal's direction; Profit Factor = mean profit factor (∞ counted as 10). Each averages every horizon. Under Hit Rate, Avg Return and Profit Factor a config with fewer signals than the Min signals box (default 10) ranks below every config that has enough (if none has, the best thin one is still shown). The Score shown stays the 0–100 blend whatever you pick, so with another choice the picked config is not always the top-Score one. Row order follows the sort you choose.";
 
 // ── Header / tabs ───────────────────────────────────────────────────────────
 export const VIEW_OPTIMIZE: Hint = {

@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { getHint } from "@/lib/hints/types";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -229,7 +230,8 @@ export default function RSIRegimeOptimizer() {
   const [rankBy, setRankBy] = useState("composite");
   const [datePreset, setDatePreset] = useState("10y");
   const [dateRange, setDateRange] = useState(() => (createDateRange as any)());
-  const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const cancelRef = useRef(false);
   // Metric switch (docs/metric-expansion-plan.md M5): runs tag themselves; a switch bumps the
   // token so an in-flight run / evaluate on the old series can't land under the new one.
@@ -1942,6 +1944,7 @@ export default function RSIRegimeOptimizer() {
                           </option>
                         ))}
                       </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="rsi-rank-min-signals" />
                     </div>
                     <Hinted id="export-csv"><Button
                       variant="outline"

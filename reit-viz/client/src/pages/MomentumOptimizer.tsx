@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/MomentumOptimizer-rZsUBkFq.js on 2026-06-11
+import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
@@ -262,7 +263,8 @@ export default function MomentumOptimizer() {
   const [rankBy, setRankBy] = useState("composite");
   const [datePreset, setDatePreset] = useState("10y");
   const [dateRange, setDateRange] = useState(() => (createDateRangeFromPreset as any)());
-  const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
+  const [rankMinSignals, setRankMinSignals] = useRankMinSignals();
+  const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const cancelRef = useRef(false);
   // Run token (docs/metric-expansion-plan.md M5): bumped on a metric switch so an in-flight
   // optimize / evaluate / screen drops its results instead of landing them under the new input.
@@ -1874,6 +1876,7 @@ export default function MomentumOptimizer() {
                           <option key={opt.value} value={opt.value}>{opt.label}</option>
                         ))}
                       </select></Hinted>
+<RankMinSignals value={rankMinSignals} onChange={setRankMinSignals} rankBy={rankBy} testId="mom-rank-min-signals" />
                     </div>
                     <Hinted id="export-csv"><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCsv} data-testid="export-csv">
                       <Download className="w-3 h-3" />
