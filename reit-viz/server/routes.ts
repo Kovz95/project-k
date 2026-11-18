@@ -49,7 +49,7 @@ import { periodStartDate } from "@shared/periodStart";
 import { parseSeasonalOpts, seasonalWindowPaths } from "@shared/seasonalScan";
 import {
   perfFindDateIdx, perfSubtractDays, perfCloseAt, perfCloseAtForward, PERF_MONTHS, perfPeriodContext, perfFillPeriodRow,
-  perfFillQuarterRel, perfMonthStats, perfFillMonthlyRow, seasonalPricing, perfFillSeasonalRow, perfAxis, perfBars,
+  perfFillQuarterRel, perfMonthStats, perfFillMonthlyRow, seasonalPricing, perfFillSeasonalRow, perfAxis, perfBars, perfDropSubBarPeriods,
 } from "./perfCore";
 import { parseBarMode, coarseIdxMap, type BarMode } from "@shared/barMode";
 import {
@@ -6091,6 +6091,7 @@ export async function registerRoutes(server: Server, app: Express) {
         } else {
           Object.assign(row, { "1W": null, "1M": null, "3M": null, "6M": null, "12M": null, custom: null, Q1: null, Q2: null, Q3: null, Q4: null, lastClose: null });
           perfFillPeriodRow(row, closeMap, dates, perfPeriodContext(dates, start, end), pm.cs);
+          perfDropSubBarPeriods(row, pm.bar);
         }
         rows.push(row);
       };
@@ -6422,6 +6423,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const enc = seriesFor(raw, pm.metric, ticker);
           if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
           yqByTicker.set(ticker, perfFillPeriodRow(row, pm.barMap(decodeMetricToMap(enc), daily), dates, ctx, pm.cs));
+          perfDropSubBarPeriods(row, pm.bar);
         } catch { /* skip */ }
         rows.push(row);
       }

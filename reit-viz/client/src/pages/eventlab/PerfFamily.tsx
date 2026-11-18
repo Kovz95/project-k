@@ -231,6 +231,8 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
   };
   const coarse = isCoarse(mv);
   for (const [key, days] of Object.entries(periodOffsets)) {
+    // Shorter than one bar (1W on monthly bars): no value, as on the server.
+    if (mv.bar === "monthly" && days < 28) { row[key] = null; row[`${key}Max`] = null; row[`${key}Min`] = null; continue; }
     const fromIdx = coarse ? lastBarAtOrBefore(bars, isoSubtractDays(lastDate, days)) : firstBarAtOrAfter(bars, isoSubtractDays(lastDate, days));
     row[key] = barReturn(bars, fromIdx, lastIdx, mv);
     const exc = excursion(fromIdx, lastIdx);

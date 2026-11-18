@@ -20,6 +20,12 @@ export function perfAxis(dates: readonly string[], bar: BarMode): CoarseAxis {
   if (!ax) { ax = coarseAxis(dates, bar); m.set(bar, ax); }
   return ax;
 }
+/** Periods shorter than one bar have no value on that bar (1W on monthly bars would otherwise
+ *  read as month-to-date): blanks the period and its Max / Min. */
+export function perfDropSubBarPeriods(row: any, bar: BarMode): void {
+  if (bar !== "monthly") return;
+  for (const k of ["1W"]) { row[k] = null; row[`${k}Max`] = null; row[`${k}Min`] = null; }
+}
 /** The series on `bar` bars: daily returns the inputs untouched. */
 export function perfBars(closeMap: Map<number, number>, dates: string[], bar: BarMode): { closeMap: Map<number, number>; dates: string[] } {
   if (bar === "daily") return { closeMap, dates };
