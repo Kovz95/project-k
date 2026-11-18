@@ -118,6 +118,8 @@ Each: the `overflow-x-auto` wrapper becomes a `ScrollTable` (both axes, so the t
 
 Run `verify-sticky.mjs` across **every** target from S1–S4 plus the ~60 tables already frozen (to catch regressions and any see-through header the audit missed). Fix stragglers. Add a short "Tables" section to the page-root scroll contract memory so new tables use `ScrollTable`.
 
+> **SHIPPED 2d59ffc + 983ba0e (2026-11-18), prod-verified. PLAN COMPLETE.** Code sweep of all 137 sticky headers: 63 in 48 files normalized (5 were see-through: Attribution Screener ×2, Bull/Bear, P/D Screener, Auto Trendline Backtest; 28 had no z-index) to opaque cells + `z-20`. `[&_th]:bg-*` was skipped where header cells carry their own colors (DataExplorer stat rows, VRR section bands, Performance separator), because it would override them. The new `verify-sticky.mjs --crawl` mode (every route, every visible table, default state) caught Valuation Rerate on prod: header `z-10` tied with frozen body columns `z-10`, so rows covered the first two header cells. All 31 remaining `z-10` sticky headers were raised to `z-20`. Optimizer targets now run in Universe scope (Z-Score opens on Evaluate), so all five optimizers scroll-test PASS (Oscillators, RSI and Pair also pass the frozen column). Final prod: targets 25/25 pass or short; crawl 67 routes, 0 FAIL, 0 tall-but-unfrozen. The "Tables" rule was added to the page-root scroll contract memory.
+
 ### Skipped on purpose
 
 Short tables that fit on screen: backtest and validate popups, per-horizon stat tables, nested row-expansion tables, small grids and matrices, 10–20-row bucket tables, Market Hours (13 rows). Pages with no data tables: Dashboard, Walls, Scatter, Macro, Rates Forward, Earnings Calendar.
