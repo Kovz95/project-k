@@ -1,3 +1,4 @@
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { allMetricsAvailable, isMetricUnavailable } from "@/lib/metricCategories";
@@ -493,6 +494,7 @@ const OHLC_CACHE_MAX = 40;
 
 export default function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  useExpandedSync("charts-sidebar-open", sidebarOpen, setSidebarOpen);
   const [plottedSeries, setPlottedSeries] = useState<PlottedSeries[]>([]);
   const plottedSeriesRef = useRef<PlottedSeries[]>([]);
   plottedSeriesRef.current = plottedSeries;

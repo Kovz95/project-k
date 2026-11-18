@@ -7,6 +7,7 @@
 // tickers (uppercased, already excluding `selectedSet`) — the caller decides
 // how to merge them (updateBasket vs editor selection).
 
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { computeClassTaxonomy } from "@/lib/classTaxonomy";
 import { basketSymbolOf } from "@/lib/basketMembers";
 import { useState, useMemo, useCallback } from "react";
@@ -60,6 +61,7 @@ export default function BulkAddByGroup({
   className,
 }: BulkAddByGroupProps) {
   const [groupOpen, setGroupOpen] = useState(false);
+  useExpandedSync("bulk-add-group", groupOpen, setGroupOpen);
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
   // Country/exchange filter for the bulk-add pool (e.g. "add every UK ticker").
   const geo = useGeoFilter(tickers as any[], geoStorageKey);

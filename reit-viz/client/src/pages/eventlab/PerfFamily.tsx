@@ -2,6 +2,7 @@
 // Faithful copy except the Event Returns view, which now computes rows
 // client-side via dataService.getEventReturns (the server feed returned
 // eventCount 0 for every kind and carried no median).
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { Fragment, useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -385,6 +386,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
   const { minDays, maxDays } = scan;
   // Row whose in-window path panel is open (one at a time).
   const [openPath, setOpenPath] = useState<string | null>(null);
+  useExpandedSync("perf-path", openPath, setOpenPath);
   const [lookaheadDays, setLookaheadDays] = useState(30);
   const [collapsed, setCollapsed] = useState(false);
   const [tall, setTall] = useState(false);

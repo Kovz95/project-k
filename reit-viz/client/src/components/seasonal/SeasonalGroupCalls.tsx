@@ -2,6 +2,7 @@
 // and upcoming windows rolled up by classification level into "these groups tend to outperform /
 // underperform over this period" — only where the pattern is broad and more one-sided than the
 // whole pool in the same period. Engine: lib/seasonalGroupCalls (worker, main-thread fallback).
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Download, FlaskConical, Loader2, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -200,10 +201,12 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
   const [valCancel, setValCancel] = useState<(() => void) | null>(null);
   const tax = getClassTaxonomy();
   const [open, setOpen] = useState(true);
+  useExpandedSync("seasonal-group-calls", open, setOpen);
   const [lookahead, setLookahead] = useState(14);
   const [level, setLevel] = useState<string>("");
   const [section, setSection] = useState<SGSection>("live");
   const [openCard, setOpenCard] = useState<string | null>(null);
+  useExpandedSync("seasonal-group-calls-card", openCard, setOpenCard);
   const { data: tickers } = useQuery({ queryKey: ["sgc-tickers"], queryFn: getTickers, staleTime: 10 * 60_000 });
   const metas = useMemo(() => (tickers ?? []).map((t: any) => ({ ticker: t.ticker, ...Object.fromEntries(tax.keys.map((k) => [k, t[k]])) })), [tickers, tax]);
 

@@ -3,6 +3,7 @@
 // (Ticker / Region / classification → concrete metric, first match wins) plus
 // a global fallback — e.g. Region GB → EPRA Earnings per share, fallback FFO FY2.
 
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useMemo, useState } from "react";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import {
 
 export default function DefaultEpsPanel() {
   const [open, setOpen] = useState(false);
+  useExpandedSync("default-eps", open, setOpen);
   const [cfgs, setCfgs] = useState<Record<DefaultSlot, DefaultMetricConfig>>(() => getDefaultMetricConfigs());
   const [metas, setMetas] = useState<any[]>([]);
 

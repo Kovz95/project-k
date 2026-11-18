@@ -7,6 +7,7 @@
 // forward 1M/3M/6M/1Y return distribution of those matched dates, plus a
 // collapsible table of the matched dates.
 
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useMemo } from "react";
 import { Sparkles, ChevronDown, ChevronUp, Maximize2, Minimize2 } from "lucide-react";
 import { getOhlcData, type OhlcPoint } from "@/lib/dataService";
@@ -314,6 +315,7 @@ export function ChartsSimilarSetupsPanel({
   onMaximizeChange,
 }: ChartsSimilarSetupsPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
+  useExpandedSync("charts-similar-setups-collapsed", collapsed, setCollapsed);
   const [localMaximized, setLocalMaximized] = useState(false);
   const isMaximized = maximized ?? localMaximized;
   const handleMaximizeChange = (next: boolean) => {

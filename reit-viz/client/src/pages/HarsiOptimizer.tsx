@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -644,6 +645,7 @@ export default function HarsiOptimizer() {
   const [priceContextMap, setPriceContextMap] = useState<Map<string, any>>(new Map());
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
+  useExpandedSync("harsi-hit-conditions", hitConditionsOpen, setHitConditionsOpen);
   const toggleHitConditions = useCallback((key: string) => {
     setHitConditionsOpen((prev) => {
       const next = new Set(prev);

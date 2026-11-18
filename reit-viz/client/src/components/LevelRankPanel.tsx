@@ -2,6 +2,7 @@
 // below and resistance above (S/R, trendlines, Fibonacci, open gaps), in ATRs,
 // ranked by closeness — plus a month-end walk-forward test of whether being
 // near a level predicted anything. Kernel lib/levelRank, detection lib/levelRankRun.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,7 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  useExpandedSync("level-rank", open, setOpen);
   const cancel = useRef(false);
   usePublishRankSettings("level", { cfg }, "Levels");
   const runKey = `${tickers.join(",")}|${JSON.stringify(cfg)}`;

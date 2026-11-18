@@ -2,6 +2,7 @@
 // two legs reacted to the same earnings season (A beat, B missed), with a month-end
 // walk-forward test of "long the better reactor, short the worse".
 // Kernel lib/pairEarnings; prints from lib/earningsReaction.loadPrintEvents.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ export function PairEarningsPanel({ scope, pairSet, surprise, surpriseLabel }: {
   surprise: SurpriseConfig; surpriseLabel: string;
 }) {
   const [open, setOpen] = useState(false);
+  useExpandedSync("pair-earnings", open, setOpen);
   const [peers, setPeers] = useState<Peers>("subindustry");
   const [h, setH] = useState(PE_DEFAULTS.h);
   const [years, setYears] = useState(PE_DEFAULTS.years);

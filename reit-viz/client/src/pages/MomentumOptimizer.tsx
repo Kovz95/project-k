@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/MomentumOptimizer-rZsUBkFq.js on 2026-06-11
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -252,6 +253,7 @@ export default function MomentumOptimizer() {
   const rank = useUniverseRanking({ storageKey: "mom:pairRanking", results, running, extract: momRankExtract, partialNote: "from the saved run (each name's top 24 configs only): re-run for the full ranking" });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
+  useExpandedSync("mom-hit-conditions", hitConditionsOpen, setHitConditionsOpen);
   const toggleHitConditions = useCallback((key: string) => {
     setHitConditionsOpen(prev => {
       const next = new Set(prev);

@@ -3,6 +3,7 @@
 // criteria pass and which don't. Engine: lib/trendTemplate (shared with the Charts
 // indicator, Universal Screener signal and alert). Scope: the shared group scope
 // (workbook / Global groups / typed names / basket; Global starts blank).
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Square, Download, ExternalLink, X } from "lucide-react";
 import { ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -155,6 +156,7 @@ export default function TrendTemplate() {
   const cancelRef = useRef(false);
   const [quick, setQuick] = useState<Quick>("any");
   const [openKey, setOpenKey] = useState<string | null>(null);
+  useExpandedSync("trend-template", openKey, setOpenKey);
 
   const ttCtx = useMemo<TTCtx>(() => ({ frame: ranFrame, params, metric: ranMetric }), [ranFrame, params, ranMetric]);
   const ttCols = useMemo(() => ttColumns(ttCtx), [ttCtx]);

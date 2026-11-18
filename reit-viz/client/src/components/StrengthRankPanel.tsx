@@ -2,6 +2,7 @@
 // Trend Template (D + W), relative strength, MA slope state (D + W) and how many
 // timeframes are up — plus a month-end walk-forward test of the composite and of
 // each component alone. Kernel lib/strengthRank.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ async function loadBars(t: string): Promise<StrBars | null> {
 
 export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
   const [open, setOpen] = useState(false);
+  useExpandedSync("strength-rank", open, setOpen);
   const [h, setH] = useState(21);
   const [years, setYears] = useState(5);
   const [enabled, setEnabled] = useState<CompKey[]>(COMPONENTS.map((c) => c.k));

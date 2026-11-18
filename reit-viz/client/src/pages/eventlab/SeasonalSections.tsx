@@ -6,6 +6,7 @@
 // → ticker column filters → per-side window filters → rank → show N
 // (lib/seasonalWindows visibleSeasonalRows). These tables only re-ORDER what
 // that pipeline made visible; they never change which windows are visible.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
@@ -511,6 +512,7 @@ export function WindowsSection({
   );
   // In-window path panel: one open window per table.
   const [openPath, setOpenPath] = useState<string | null>(null);
+  useExpandedSync(`seasonal-path:${side}`, openPath, setOpenPath);
   const pathKey = (row: SeasonalPatternRow, w: SeasonalWindow) => `${row.ticker}|${w.startMMDD}|${w.calendarDays}`;
   const togglePath = (row: SeasonalPatternRow, w: SeasonalWindow) => setOpenPath((k) => (k === pathKey(row, w) ? null : pathKey(row, w)));
   const pathRow = (row: SeasonalPatternRow, w: SeasonalWindow) => {

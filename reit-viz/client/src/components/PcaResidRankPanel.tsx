@@ -1,6 +1,7 @@
 // PCA › Residual s-score Rank: every name's stretch away from its PCA-factor-
 // predicted path (Avellaneda–Lee s-score), with a month-end walk-forward test.
 // Kernel lib/pcaResidRank, worker workers/pcaResidRank.worker.ts.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
   /** Names outside the workbook — Global group members, basket outsiders (Yahoo adjusted closes). */ outside?: string[];
 }) {
   const [open, setOpen] = useState(false);
+  useExpandedSync("pca-resid-rank", open, setOpen);
   const [cfg, setCfg] = useState<PRCfg>(PR_DEFAULTS);
   const [res, setRes] = useState<{ key: string; now: PRDate | null; months: PRDate[]; missing: string[]; ms: number } | null>(null);
   const [busy, setBusy] = useState("");

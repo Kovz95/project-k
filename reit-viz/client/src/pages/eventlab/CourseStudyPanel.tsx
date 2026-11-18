@@ -2,6 +2,7 @@
 // out of sample, when a seasonal window starts badly, does it still finish the pattern's
 // way more often than a random window that starts equally badly? Stocks run on the
 // server, pairs / baskets in a worker (same engine: shared/seasonalCourse).
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useState } from "react";
 import { Loader2, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts, mv = PR
 }) {
   const sgnPct = (v: number | null | undefined, d = 2) => (mv.isPrice ? sgnPctPrice(v, d) : fmtChange(v, mv.unit, d));
   const [open, setOpen] = useState(false);
+  useExpandedSync("course-study", open, setOpen);
   const [years, setYears] = useState(8);
   const [busy, setBusy] = useState(false);
   const [prog, setProg] = useState<[number, number] | null>(null);

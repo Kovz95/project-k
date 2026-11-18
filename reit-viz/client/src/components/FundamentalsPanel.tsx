@@ -12,6 +12,7 @@
  * The store is SHARED by Bloomberg and FactSet (a fundamentals workbook is
  * vendor-neutral): one apply projects onto both modes' daily axes.
  */
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, FileSpreadsheet, Loader2, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -192,6 +193,7 @@ async function readJson(r: Response): Promise<any> {
 
 function CatalogTree({ catalog }: { catalog: MetricCatalog }) {
   const [open, setOpen] = useState(true);
+  useExpandedSync("fundamentals-catalog", open, setOpen);
   // company → category → sub-category → rows (one row per metric; "(Q)" and "(FY)" collapse)
   const tree = useMemo(() => {
     const byTicker = new Map<string, Map<string, Map<string, { name: string; unit: string; source: string; cadences: string[] }[]>>>();

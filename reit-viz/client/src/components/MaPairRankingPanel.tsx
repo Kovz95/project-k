@@ -2,6 +2,7 @@
 // across ALL names (lib/maPairRanking), long and short separately — which
 // setup works best broadly, not just per ticker. Used by MA Crossover and the
 // other optimizers (configHeader / what / testIdPrefix per page).
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { usePersistedSort } from "@/lib/useTableSort";
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Filter } from "lucide-react";
@@ -30,6 +31,7 @@ export function MaPairRankingPanel({ ranking, onScreen, note, configHeader = "MA
   note?: string;
 }) {
   const [open, setOpen] = useState(true);
+  useExpandedSync("ma-pair-ranking", open, setOpen);
   const [side, setSide] = useState<RankSide>("long");
   const [horizon, setHorizon] = useState<(typeof RANK_HORIZONS)[number]>("3M");
   const [minNames, setMinNames] = useState(() => Math.max(2, Math.round(ranking.nNames * 0.25)));

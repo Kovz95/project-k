@@ -10,6 +10,7 @@
  * (GET /api/fundamentals/:ticker), the same source as FundamentalsTable, so
  * the sheet never disagrees with the grid below it.
  */
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, LineChart, Gauge } from "lucide-react";
 import { API_BASE } from "@/lib/queryClient";
@@ -88,6 +89,7 @@ function Spark({ vals, pct }: { vals: (number | null)[]; pct: boolean }) {
 export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: string; onPlot?: (metric: string) => void }) {
   const [table, setTable] = useState<Table | null>(null);
   const [open, setOpen] = useState(true);
+  useExpandedSync("fundamentals-tearsheet", open, setOpen);
   const [cadence, setCadence] = useState<Cadence>("Q");
   const [consensus, setConsensus] = useState<RawTickerData | null>(null);
   const catalog = useMetricCatalog();

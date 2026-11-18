@@ -7,6 +7,7 @@
 // forward (lib/rankValidate) next to two placebos — a calendar-shuffled score
 // and the whole pipeline on random walks — and, optionally, the scan's mined
 // windows in and out of sample.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { usePersistedSort } from "@/lib/useTableSort";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Download, ChevronDown, ChevronRight, LayoutGrid as WallIcon, ListOrdered, Play, Square } from "lucide-react";
@@ -297,6 +298,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
   const sparkItems = useMemo(() => (showPaths ? (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].slice(0, 200).map((p) => ({ key: `${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`, row: p.row as any, startMMDD: p.w.startMMDD, days: p.w.calendarDays ?? 30 }))) : []), [showPaths, picks]);
   const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale });
   const [open, setOpen] = useState<string | null>(null);
+  useExpandedSync("seasonal-rank-windows-open", open, setOpen);
   const timingLabel = cfg.timing === "any" ? "" : cfg.timing === "live" ? " · live" : ` · ≤${cfg.soonDays}d`;
   const toWeeklyRanks = () => {
     const bullT = handoff.bull.map((p) => p.row.ticker);
@@ -588,6 +590,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
   }, [view, cf, sortKey, sortAsc, cfg.showN, liveBy, courseBy, atLatest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [open, setOpen] = useState<string | null>(null);
+  useExpandedSync("seasonal-rank-open", open, setOpen);
 
   // ── Validate ──
   const [val, setVal] = useState<SRValidateResult | null>(null);

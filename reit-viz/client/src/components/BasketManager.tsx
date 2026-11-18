@@ -5,7 +5,7 @@
 // useBaskets().updateBasket. An "Inspect" button opens BasketMetricInspector so
 // the actual per-metric aggregation math is visible on this page too.
 
-import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
+import { usePersistedExpanded, useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
@@ -710,7 +710,9 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
   const userFiltered = useMemo(() => filtered.filter((b) => !isAutoBasketId(b.id)), [filtered]);
   const autoFiltered = useMemo(() => filtered.filter((b) => isAutoBasketId(b.id)), [filtered]);
   const [autoOpen, setAutoOpen] = useState(false);
+  useExpandedSync("basket-manager-auto", autoOpen, setAutoOpen);
   const [openAutoGroups, setOpenAutoGroups] = useState<Set<string>>(new Set());
+  useExpandedSync("basket-manager-auto-groups", openAutoGroups, setOpenAutoGroups);
   const autoGroups = useMemo(() => groupAutoBaskets(autoFiltered), [autoFiltered]);
   const AUTO_GROUP_LABELS = AUTO_BASKET_GROUP_LABELS;
 

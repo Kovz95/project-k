@@ -3,6 +3,7 @@
 // custom charts, annotations — via /api/ticker-renames (server/tickerRenames.ts).
 // Shows saved references to tickers missing from the workbook, a preview of
 // what a rename would touch, and the applied renames with Undo.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Replace, Undo2 } from "lucide-react";
 import { API_BASE } from "@/lib/queryClient";
@@ -39,6 +40,7 @@ const KIND_LABEL: Record<Hit["kind"], string> = {
 
 export default function TickerRenamesPanel({ refreshKey }: { refreshKey?: unknown }) {
   const [open, setOpen] = useState(false);
+  useExpandedSync("ticker-renames", open, setOpen);
   const [dangling, setDangling] = useState<Dangling[] | null>(null);
   const [renames, setRenames] = useState<RenameRecord[]>([]);
   const [dismissed, setDismissed] = useState<string[]>(loadDismissed);

@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -211,6 +212,7 @@ export default function SlowStochOptimizer() {
   const [priceContextMap, setPriceContextMap] = useState<Map<string, PriceContext>>(new Map());
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
+  useExpandedSync("slowstoch-hit-conditions", hitConditionsOpen, setHitConditionsOpen);
   const toggleHitConditions = useCallback((key: string) => {
     setHitConditionsOpen(prev => {
       const next = new Set(prev);

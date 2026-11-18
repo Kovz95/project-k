@@ -1,3 +1,4 @@
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -699,6 +700,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   const [colVis, setColVis] = useState<ColumnVisibility>(DEFAULT_COL_VIS);
   const [groupBy, setGroupBy] = useState<string>("none");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  useExpandedSync("ranking-groups", collapsedGroups, setCollapsedGroups);
   const [customLookback, setCustomLookback] = useState(false);
 
   const toggleGroup = useCallback((name: string) => {

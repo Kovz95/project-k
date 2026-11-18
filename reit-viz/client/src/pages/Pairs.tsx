@@ -1,3 +1,4 @@
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import MetricPicker from "@/components/MetricPicker";
 import { Hinted } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
@@ -2500,6 +2501,7 @@ function TickerPicker({
   const [basketsOpen, setBasketsOpen] = useState<boolean>(() => {
     try { return localStorage.getItem("reit-viz:pairs-picker-baskets-open") === "1"; } catch { return false; }
   });
+  useExpandedSync("pairs-picker-baskets", basketsOpen, setBasketsOpen);
   const toggleBaskets = () => {
     setBasketsOpen((v) => {
       try { localStorage.setItem("reit-viz:pairs-picker-baskets-open", v ? "0" : "1"); } catch {}

@@ -1,6 +1,7 @@
 // Banner for a template's saved ticker list (lib/universePin.ts). Shows which
 // list the page is running on and what changed between the saved list and the
 // live definition, with a one-click switch between the two.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useMemo, useState } from "react";
 import { ListChecks, X } from "lucide-react";
 import { diffUniverse, type UniversePin } from "@/lib/universePin";
@@ -12,6 +13,7 @@ function fmtDate(iso: string): string {
 
 function Names({ label, names, tone, testId }: { label: string; names: string[]; tone: string; testId: string }) {
   const [open, setOpen] = useState(false);
+  useExpandedSync(`pin-names:${testId}`, open, setOpen);
   if (!names.length) return null;
   return (
     <span className="inline-flex items-baseline gap-1">

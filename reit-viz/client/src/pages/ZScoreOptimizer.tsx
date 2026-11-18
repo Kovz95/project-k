@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/ZScoreOptimizer-Dl9PXr46.js on 2026-06-16
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useRankWorkspace, rankPresetProps } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import MetricPicker from "@/components/MetricPicker";
@@ -310,6 +311,7 @@ export default function ZScoreOptimizer() {
   const [matrixSort, setMatrixSort] = useState<{ key: number | "ticker"; asc: boolean } | null>(null);
   const scoreWeights = useMemo(() => getScoreWeights(rankBy), [rankBy]);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
+  useExpandedSync("z-hit-conditions", hitConditionsOpen, setHitConditionsOpen);
   const toggleHitConditions = useCallback((key: string) => {
     setHitConditionsOpen((prev) => {
       const next = new Set(prev);

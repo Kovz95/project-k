@@ -10,6 +10,7 @@
 // can be pinned, and "Show on chart" writes that bar into the legs overlay's
 // `barsAgo` param so the markers re-point to it.
 
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useMemo, useState } from "react";
 import { Route, ChevronDown, ChevronUp, Maximize2, Minimize2, Crosshair, Pin, PinOff, Eye } from "lucide-react";
 import type { OhlcPoint } from "@/lib/dataService";
@@ -77,6 +78,7 @@ export function ResponseLegsPanel({
   ticker, ohlcData, params, freq, maximized, onMaximizeChange, onFocusRange, hoverTime, overlayBarsAgo, onShowOnChart,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
+  useExpandedSync("response-legs-collapsed", collapsed, setCollapsed);
   const [localMax, setLocalMax] = useState(false);
   const isMax = maximized ?? localMax;
   const setMax = (next: boolean) => (onMaximizeChange ? onMaximizeChange(next) : setLocalMax(next));

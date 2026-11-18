@@ -3,6 +3,7 @@
 // stale per ticker, derived metrics with no source rows, and what became stale
 // with the latest upload. The server recomputes it whenever the data changes,
 // so this panel is the "after every upload" check.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, HeartPulse, Loader2, RefreshCw } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
@@ -42,6 +43,7 @@ interface FundHealth {
 
 export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown }) {
   const [open, setOpen] = useState(false);
+  useExpandedSync("series-health", open, setOpen);
   const [audit, setAudit] = useState<SeriesAudit | null>(null);
   const [fund, setFund] = useState<FundHealth | null>(null);
   const [loading, setLoading] = useState(false);

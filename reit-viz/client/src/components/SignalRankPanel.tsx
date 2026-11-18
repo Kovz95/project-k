@@ -2,6 +2,7 @@
 // strategy that held up walk-forward on that stock, ranked by that record.
 // Kernel lib/signalRank (walk-forward + Validate), per-stock compute
 // lib/signalRankRun in workers/signalRank.worker.ts.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  useExpandedSync("signal-rank", open, setOpen);
   const cancel = useRef(false);
   const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`sr-col-${col}`} />;
 

@@ -10,6 +10,7 @@
  * (GET /api/fundamentals/:ticker/revisions). The .xlsx button downloads the
  * table in the workbook layout the parser reads, to fix and re-upload.
  */
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Download, FileSpreadsheet, History } from "lucide-react";
 import { API_BASE } from "@/lib/queryClient";
@@ -32,6 +33,7 @@ const REVISIONS_KEY = "reit-viz:fundamentals:show-revisions";
 export default function FundamentalsTable({ ticker }: { ticker: string }) {
   const [table, setTable] = useState<Table | null>(null);
   const [open, setOpen] = useState(true);
+  useExpandedSync("fundamentals-table", open, setOpen);
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [showRevisions, setShowRevisions] = useState<boolean>(() => { try { return localStorage.getItem(REVISIONS_KEY) === "1"; } catch { return false; } });
   useEffect(() => {

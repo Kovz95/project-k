@@ -2,6 +2,7 @@
 // their latest print — reaction, surprise, drift since and guidance vs consensus —
 // with a month-end walk-forward test of the composite and each component.
 // Kernel lib/earningsMomentum; prints from lib/earningsReaction.loadPrintEvents.
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ const th = (col: string, label: string, hint: Hint | string, align: "left" | "ri
 
 export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { tickers: string[]; surprise: SurpriseConfig; surpriseLabel: string }) {
   const [open, setOpen] = useState(false);
+  useExpandedSync("earnings-momentum", open, setOpen);
   const [h, setH] = useState(EM_DEFAULTS.h);
   const [years, setYears] = useState(EM_DEFAULTS.years);
   const [enabled, setEnabled] = useState<EMKey[]>(EM_COMPONENTS.map((c) => c.k));

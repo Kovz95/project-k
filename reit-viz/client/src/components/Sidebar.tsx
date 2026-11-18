@@ -1,4 +1,4 @@
-import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
+import { usePersistedExpanded, useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useClassTaxonomy, useVisibleLevels } from "@/lib/classLevels";
 import { GridLinesRows } from "@/components/GridLinesRows";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
@@ -245,7 +245,9 @@ export default function Sidebar({
   const autoBasketsList = useMemo(() => baskets.filter((b) => isAutoBasketId(b.id)), [baskets]);
   const autoBasketGroups = useMemo(() => groupAutoBaskets(autoBasketsList), [autoBasketsList]);
   const [autoBasketsOpen, setAutoBasketsOpen] = useState(false);
+  useExpandedSync("sidebar-auto-baskets", autoBasketsOpen, setAutoBasketsOpen);
   const [openAutoBasketGroups, setOpenAutoBasketGroups] = useState<Set<string>>(new Set());
+  useExpandedSync("sidebar-auto-basket-groups", openAutoBasketGroups, setOpenAutoBasketGroups);
 
   // Resizable width: same model as every docked panel (lib/useResizableWidth).
   // The dragged width persists, and the sidebar shrinks toward its min when the
@@ -364,6 +366,7 @@ export default function Sidebar({
   const [openSections, setOpenSections] = useState<Set<string>>(
     new Set(["tickers", "series", "layout"])
   );
+  useExpandedSync("sidebar-sections", openSections, setOpenSections);
 
   // Handle forceOpenSection from parent
   useEffect(() => {
@@ -401,6 +404,7 @@ export default function Sidebar({
   const [macroOverlayLoading, setMacroOverlayLoading] = useState(false);
   const [macroOverlayPane, setMacroOverlayPane] = useState("new");
   const [macroCollapsed, setMacroCollapsed] = useState<Set<string>>(new Set());
+  useExpandedSync("sidebar-macro-collapsed", macroCollapsed, setMacroCollapsed);
 
   const groups = useMemo(() => groupByClassification(tickers, tickerGroupBy), [tickers, tickerGroupBy]);
 
@@ -605,6 +609,7 @@ export default function Sidebar({
     } catch {}
     return new Set();
   });
+  useExpandedSync("sidebar-metric-cats", collapsedMetricCats, setCollapsedMetricCats);
   const toggleMetricCat = useCallback((cat: string) => {
     setCollapsedMetricCats((prev) => {
       const next = new Set(prev);

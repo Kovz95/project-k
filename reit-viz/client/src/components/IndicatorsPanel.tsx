@@ -1,3 +1,4 @@
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { ResizableSidebar } from "@/components/ResizableSidebar";
@@ -1264,6 +1265,7 @@ export default function IndicatorsPanel<Id extends number | string>({
 }: IndicatorsPanelProps<Id>) {
   // Per-section collapse state — empty set means every section is expanded (default).
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set());
+  useExpandedSync("indicators-sections", collapsedSections, setCollapsedSections);
   const isCollapsed = (name: string) => collapsedSections.has(name);
   const toggleSection = (name: string) =>
     setCollapsedSections((prev) => {

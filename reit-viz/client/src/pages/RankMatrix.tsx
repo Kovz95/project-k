@@ -2,6 +2,7 @@
 // seven single-stock rankings as oriented percentiles + Agreement (equal-weight mean)
 // + Split (best − worst); Pairs tab = the pair rankings. Kernels: lib/rankMatrix (pure),
 // lib/rankMatrixRun (load once → each ranking's own worker).
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Play, Square, ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -96,6 +97,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
   const [minHave, setMinHave] = usePersistedState("reit-viz:rank-matrix:min-have", 3);
   const [levelCounts, setLevelCounts] = usePersistedState("reit-viz:rank-matrix:level-counts", true);
   const [openRow, setOpenRow] = useState<string | null>(null);
+  useExpandedSync("rank-matrix-row", openRow, setOpenRow);
   const [showCorr, setShowCorr] = useState(false);
   // P3: settings source, column picker, snapshots.
   const [mode, setMode] = usePersistedState<"page" | "defaults">("reit-viz:rank-matrix:settings-mode", "page");

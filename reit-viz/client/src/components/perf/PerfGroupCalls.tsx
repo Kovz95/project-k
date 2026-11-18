@@ -3,6 +3,7 @@
 // with the breadth / permutation / FDR / leave-one-out rules of lib/groupScoreCalls — plus a
 // walk-forward Validate (lib/perfGroupScores, worker). Seasonal Patterns keeps its own
 // window-vote panel (components/seasonal/SeasonalGroupCalls).
+import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Download, FlaskConical, Loader2, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -126,8 +127,10 @@ export function PerfGroupCalls({ title, scores, busy, busyText, scope, fmtScore,
   useEffect(() => { if (widenDefaults) { setKBear(widenDefaults.bear); setKBull(widenDefaults.bull); } }, [widenDefaults?.bear, widenDefaults?.bull]);
   const tax = getClassTaxonomy();
   const [open, setOpen] = useState(true);
+  useExpandedSync("perf-group-calls", open, setOpen);
   const [level, setLevel] = useState("");
   const [openCard, setOpenCard] = useState<string | null>(null);
+  useExpandedSync("perf-group-calls-card", openCard, setOpenCard);
   const { data: tickers } = useQuery({ queryKey: ["pgc-tickers"], queryFn: getTickers, staleTime: 10 * 60_000 });
   const metas = useMemo(() => (tickers ?? []).map((t: any) => ({ ticker: t.ticker, ...Object.fromEntries(tax.keys.map((k) => [k, t[k]])) })), [tickers, tax]);
   const [res, setRes] = useState<GSResult | null>(null);

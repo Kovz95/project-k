@@ -1,4 +1,4 @@
-import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
+import { usePersistedExpanded, useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { OPEN_DATA_MANAGER_EVENT } from "@/components/StaleDataBanner";
@@ -85,6 +85,7 @@ export default function DataManager() {
 
   // Sources audit
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  useExpandedSync("data-manager-sources", sourcesOpen, setSourcesOpen);
   const [sourcesData, setSourcesData] = useState<SourcesData | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesFilter, setSourcesFilter] = useState("");
