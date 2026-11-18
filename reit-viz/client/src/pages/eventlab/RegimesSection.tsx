@@ -10,6 +10,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useQuery } from "@tanstack/react-query";
 import { CalendarRange, Download, ExternalLink, Loader2, Play, Plus, SlidersHorizontal, X } from "lucide-react";
 import { openPeriodInCharts } from "@/lib/periodCharts";
+import { LiveTally, tallyLive, trackOfCourse } from "@/components/LiveTally";
 import { CourseBadge, CourseRest, courseShare, regimeCourseHeader, regimeRestHeader, regimeCourseFilterLabel, regimeCourseHint, regimeRestHint } from "@/components/CourseBadge";
 import { Hinted } from "@/components/Hinted";
 
@@ -521,6 +522,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
             ))}
           </span>
         )}
+        {!loading && !err && <LiveTally counts={tallyLive(shown.map((r) => trackOfCourse(courseOf(r))))} noun={`current spells (+${AFTER_LABEL[H]} horizon)`} expected="each name's usual move in this state" testId="rg-live-tally" />}
         {cross && !rank && (
           <label className="flex items-center gap-1 text-[11px] text-muted-foreground">cells show
             <select value={crossStat} onChange={(e) => setCfg({ crossStat: e.target.value })} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid="rg-cross-stat">

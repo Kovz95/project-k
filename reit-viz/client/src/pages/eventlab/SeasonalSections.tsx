@@ -18,6 +18,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { CourseBadge, CourseRest } from "@/components/CourseBadge";
+import { LiveTally, tallyLive } from "@/components/LiveTally";
 import { Hinted } from "@/components/Hinted";
 import { swHeader, swHint, type SwConcept } from "@/lib/seasonalWindowColumns";
 import { PRICE_VIEW, changeTone, fmtChange, heatSpan, swCtxOf, type MetricView } from "@/lib/metricView";
@@ -466,6 +467,7 @@ export function WindowsSection({
     );
   };
 
+  const liveCounts = useMemo(() => tallyLive(withWindows.flatMap((r) => r[sideKey].map((w) => liveTrack(w, bull)))), [withWindows, sideKey, bull]);
   const liveRow = (w: SeasonalWindow, isOpen: boolean, base = "") => rowHoverClass(liveTrack(w, bull), { hover: "hover:bg-accent/30", open: "bg-accent/40", base }, isOpen);
   const liveTitle = (w: SeasonalWindow) => { const t = liveTrack(w, bull); return t ? LIVE_TITLE[t] : null; };
   const symOf = (row: SeasonalPatternRow) => {
@@ -574,6 +576,7 @@ export function WindowsSection({
           <>
             <Badge tone={sideGreen ? "bull" : "bear"}>{withWindows.length} names</Badge>
             <Badge>{windowCount} windows</Badge>
+            <LiveTally counts={liveCounts} testId={`seasonal-${side}-live-tally`} />
             {cfWin.active.length > 0 && <Badge tone="amber">{cfWin.active.length} filter{cfWin.active.length === 1 ? "" : "s"}</Badge>}
             {weakHidden > 0 && (
               <span data-testid={`seasonal-${side}-weak-hidden`}>

@@ -78,6 +78,7 @@ import { seasonalWindowPool, visibleSeasonalRows, SEASONAL_WINDOW_COLUMNS, seaso
 import { scanSeasonalWindows, seasonalWindowPaths, type SeasonalScanOpts, type SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { CourseBadge, CourseRest, courseShare } from "@/components/CourseBadge";
+import { LiveTally, tallyLive } from "@/components/LiveTally";
 import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import { calendarBands, openPeriodInCharts, rangeForYears } from "@/lib/periodCharts";
 import { usePersistedState } from "@/lib/persistedState";
@@ -632,6 +633,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
             >
               {tall ? "Compact" : "Expand"}
             </button>
+            <LiveTally counts={tallyLive(windows.map((r: any) => (r.isActive ? liveTrack(r.window, r.direction === "bullish") : null)))} testId="upcoming-live-tally" />
             <span className="text-[10px] text-muted-foreground ml-auto">
               {windows.length} window{windows.length !== 1 ? "s" : ""} · click a row for its in-window path · click a ticker for Charts
             </span>
