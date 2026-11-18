@@ -132,7 +132,7 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 
 ### P7. Fractal Trendline Backtest: universe mode (R4)
 
-> **R4 SHIPPED (2026-11-18)** with P9.
+> **R4 SHIPPED 2dc6ac32 (2026-11-18), prod-verified,** with P9. On prod, ADC's Fractal universe rows on P/FFO FY2 equal a single-mode run, and Combo on P/FFO FY2 returns combos.
 > - **P7 Fractal backtest:** universe mode shows the Input Series picker (`atb-universe-input`) and runs the metric through the single-mode M5 path. The page batch-loads the metric before the scan (`primeSignalMetric`), and the nightly alert adapter does the same. Pairs and baskets stay price.
 > - **P9 Combo:** every Combo leg (RSI, ROC, price-vs-MA, MA cross, MA slope) reads closes only, so all of them run on a metric and none had to be disabled.
 >   - `loadComboInput` returns the metric as the signal plus the traded `price`.
