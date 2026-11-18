@@ -562,7 +562,7 @@ export function PairsCointegrationScreener() {
           <>
           <ColumnFilterBar cf={cf} shown={filteredResults.length} total={baseResults.length} className="px-3 py-1 border-b border-border bg-card/30" />
           <table className="w-full text-xs font-mono">
-            <thead className="sticky top-0 bg-card border-b border-border z-10 [&_th]:bg-card">
+            <thead className="sticky top-0 bg-card border-b border-border z-20 [&_th]:bg-card">
               <tr className="text-left text-muted-foreground">
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("ticker")}><div className="flex items-center gap-1"><ColHead col="ticker" label="Pair" hint={colHint.ticker} /> <SortIcon col="ticker" /><ColumnFilterButton cf={cf} columnKey="ticker" rows={baseResults} /></div></th>
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValue")}><div className="flex items-center gap-1"><ColHead col="pValue" label={PS.cointP} hint={colHint.pValue} /> <SortIcon col="pValue" /><ColumnFilterButton cf={cf} columnKey="pValue" rows={baseResults} /></div></th>

@@ -1615,7 +1615,7 @@ export default function MaSlope() {
                 <ColumnFilterBar cf={cfConfigs} shown={shownDdResults.length} total={ddResults.length} className="px-3 py-1 border-b border-border" />
                 <div className="overflow-y-auto max-h-[540px]">
                   <table className="w-full text-[11px] font-mono border-collapse" data-testid="dd-config-table">
-                    <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
+                    <thead className="sticky top-0 bg-card z-20 [&_th]:bg-card">
                       <tr className="text-muted-foreground text-[10px] border-b border-border">
                         <th className="text-left py-1 px-2 align-bottom"><ColHead col="config" label={msHeader("config", ddCtx)} hint={msHelp("config", ddCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={ddResults} />} /></th>
                         <th className="text-right py-1 px-2 align-bottom"><ColHead col="nUp" label={msHeader("nUp", ddCtx)} hint={msHelp("nUp", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nUp" rows={ddResults} />} /></th>

@@ -764,7 +764,7 @@ export default function Universe() {
       <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
         <table className="w-full text-[11px]">
-          <thead className="sticky top-0 bg-card z-10 border-b border-border text-muted-foreground [&_th]:bg-card">
+          <thead className="sticky top-0 bg-card z-20 border-b border-border text-muted-foreground [&_th]:bg-card">
             <tr>
               <th className="w-8 py-1.5 px-2" />
               {SortableHeader({ col: "ticker", label: "Ticker", className: "w-20" })}

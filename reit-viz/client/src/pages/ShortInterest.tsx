@@ -471,7 +471,7 @@ export default function ShortInterest() {
               <col style={{ width: "8%" }} />
               <col style={{ width: "40px" }} />
             </colgroup>
-            <thead className="sticky top-0 z-10 bg-card border-b border-border [&_th]:bg-card">
+            <thead className="sticky top-0 z-20 bg-card border-b border-border [&_th]:bg-card">
               <tr>
                 {siTh("ticker", "left")}
                 {siTh("name", "left")}

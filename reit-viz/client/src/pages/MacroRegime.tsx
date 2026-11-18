@@ -1028,7 +1028,7 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort, text,
     <div className="rounded-md border border-border overflow-hidden">
       <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
         <table className="w-full text-xs font-mono">
-          <thead className="bg-card sticky top-0 z-10 [&_th]:bg-card">
+          <thead className="bg-card sticky top-0 z-20 [&_th]:bg-card">
             <tr className="border-b border-border">
               <th className="text-left px-2 py-1.5 sticky left-0 bg-card" rowSpan={2}>
                 <span className="inline-flex items-center gap-1">

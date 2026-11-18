@@ -2143,7 +2143,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="px-2 py-1 border-b border-border bg-card/30" />
           <TableWindow count={rankLines.count} threshold={400} testId="prk-rank-window">{(w) => (
           <table className="w-full text-xs border-collapse" data-testid="prk-rank-table">
-            <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground [&_th]:bg-card">
+            <thead className="sticky top-0 bg-card z-20 text-[10px] text-muted-foreground [&_th]:bg-card">
               {/* Section row (plan §1.4): names the context so the leaf headers can stay short. */}
               {(() => {
                 const nGroup = pooled ? 3 : altRanks ? 3 : result.groups ? 1 : 0;

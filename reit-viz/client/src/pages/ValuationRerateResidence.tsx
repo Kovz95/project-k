@@ -1394,7 +1394,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
       ) : (
       <div className="flex-1 overflow-auto">
         <table className="min-w-full text-xs font-mono">
-          <thead className="sticky top-0 bg-card z-10 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">
+          <thead className="sticky top-0 bg-card z-20 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">
             <tr>
               <th className={`px-1 py-1 w-7 ${STICKY0} z-20`} title="Open in Charts" rowSpan={3} />
               <th className={`px-2 py-1 text-left cursor-pointer hover:text-foreground select-none ${STICKY1} z-20`} onClick={() => toggleSort("ticker", null)} rowSpan={3}>

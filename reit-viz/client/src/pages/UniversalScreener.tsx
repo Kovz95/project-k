@@ -1419,7 +1419,7 @@ export default function UniversalScreener() {
           </div>
         ) : (
           <table className="w-full text-[11px] font-mono border-collapse" data-testid="uhs-results-table">
-            <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
+            <thead className="sticky top-0 bg-card z-20 [&_th]:bg-card">
               <tr className="text-muted-foreground text-[10px] border-b border-border">
                 <th className="text-left py-1 px-2 align-bottom" data-testid="uhs-col-subject">{uhsTh("subject", "left")}</th>
                 <th className="text-left py-1 pr-2 align-bottom" data-testid="uhs-col-family">{uhsTh("family", "left")}</th>

@@ -3162,7 +3162,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             <>
             <ColumnFilterBar cf={earningsCf} shown={filtered.length} total={earningsBaseRows.length} className="px-3 py-1" />
             <table className="w-full text-[11px] font-mono" data-testid="sigma-earnings-table">
-              <thead className="sticky top-0 z-10 bg-card border-b border-border [&_th]:bg-card">
+              <thead className="sticky top-0 z-20 bg-card border-b border-border [&_th]:bg-card">
                 <tr className="text-muted-foreground">
                   {SIGMA_EARNINGS_COLUMNS.map((d) => (
                     <SigmaTh key={d.key} def={d} ctx={earnColCtx} sort={earningsSort} onSort={toggleEarningsSort} filter={ef(d.key)} />
@@ -3302,7 +3302,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             <>
             <ColumnFilterBar cf={liveCf} shown={filtered.length} total={liveBaseRows.length} className="px-3 py-1" />
             <table className="w-full text-[11px] font-mono" data-testid="sigma-live-table">
-              <thead className="sticky top-0 z-10 bg-card border-b border-border [&_th]:bg-card">
+              <thead className="sticky top-0 z-20 bg-card border-b border-border [&_th]:bg-card">
                 {analogDailyOk && (
                   <tr className="text-muted-foreground" data-testid="sigma-live-section-row">
                     <th colSpan={SIGMA_LIVE_COLUMNS.length} />
@@ -3564,7 +3564,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             <>
             <ColumnFilterBar cf={periodCf} shown={filtered.length} total={periodBaseRows.length} className="px-3 py-1" />
             <table className="w-full text-[11px] font-mono" data-testid="sigma-period-table">
-              <thead className="sticky top-0 z-10 bg-card border-b border-border [&_th]:bg-card">
+              <thead className="sticky top-0 z-20 bg-card border-b border-border [&_th]:bg-card">
                 <tr className="text-muted-foreground">
                   {SIGMA_PERIOD_COLUMNS.map((d) => (
                     <SigmaTh key={d.key} def={d} ctx={colCtx} sort={liveSort} onSort={toggleLiveSort} filter={pf(d.key)} />

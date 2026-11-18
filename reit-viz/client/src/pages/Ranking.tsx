@@ -1902,7 +1902,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
           </div>
         ) : (
           <table className="w-full text-[11px]" data-testid="rank-table">
-            <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
+            <thead className="sticky top-0 bg-card z-20 [&_th]:bg-card">
               {(showRevisions || showAttribution) && (
                 <tr className="border-b border-border/30 text-[9px] uppercase tracking-wider text-muted-foreground/70" data-testid="rank-section-row">
                   <th colSpan={4} />

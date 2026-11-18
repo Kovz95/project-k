@@ -284,7 +284,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
       {rows.length > 0 && (
         <div className="overflow-auto max-h-[70vh] border border-border/40 rounded">
           <table className="text-[11px] font-mono w-full" data-testid="rmx-table">
-            <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-10 [&_th]:bg-card">
+            <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-20 [&_th]:bg-card">
               {/* Section row (plan §1.4): the leaf headers below stay short. */}
               <tr data-testid="rmx-sections">
                 <th />

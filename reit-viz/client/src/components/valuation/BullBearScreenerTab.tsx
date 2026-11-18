@@ -439,7 +439,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
           </div>
         ) : (
           <table className="w-full text-[11px]" data-testid="bbs-table">
-            <thead className="sticky top-0 bg-card text-muted-foreground border-b border-border z-10 [&_th]:bg-card">
+            <thead className="sticky top-0 bg-card text-muted-foreground border-b border-border z-20 [&_th]:bg-card">
               <tr>
                 <Th k="ticker" />
                 <Th k="name" />
