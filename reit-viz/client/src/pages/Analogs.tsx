@@ -376,10 +376,12 @@ export default function Analogs() {
       let bench: (number | null)[] | null = null;
       let outcomePrices: number[] | null = null;
       if (outcome) {
-        if (!outcomePts) throw new Error(`Still loading ${outcome.metric}. Try again in a moment.`);
-        if (!outcomePts.length) throw new Error(`No ${outcome.metric} history for ${cfg.ticker}.`);
-        if (outcomeGate?.verdict === "block") throw new Error(`${outcome.metric}: ${outcomeGate.reason}`);
-        outcomePrices = carryForwardOntoDates(outcomePts, barTimes).map((v) => (v == null ? NaN : v));
+        // Run pressed before the background load finished: wait for the series here.
+        const pts = outcomePts ?? (await getMetricSeries(cfg.ticker, outcome.metric).catch(() => [] as { time: string; value: number }[]));
+        if (!pts.length) throw new Error(`No ${outcome.metric} history for ${cfg.ticker}.`);
+        const gate = outcomeGate ?? densityGate("seasonal", pts);
+        if (gate.verdict === "block") throw new Error(`${outcome.metric}: ${gate.reason}`);
+        outcomePrices = carryForwardOntoDates(pts, barTimes).map((v) => (v == null ? NaN : v));
       } else if (cfg.bench) {
         const b = await fetchTickerOHLCV(cfg.bench);
         if (!b.dates.length) throw new Error(`No prices for benchmark ${cfg.bench}.`);
