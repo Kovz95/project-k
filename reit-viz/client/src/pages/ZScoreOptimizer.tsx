@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/ZScoreOptimizer-Dl9PXr46.js on 2026-06-16
-import { useRankWorkspace } from "@/components/RankMinSignals";
+import { useRankWorkspace, rankPresetProps } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import MetricPicker from "@/components/MetricPicker";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -1356,7 +1356,7 @@ export default function ZScoreOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="zscore" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
+          <PresetBar kind="zscore" {...rankPresetProps(captureForPreset, hydrateState, rankBy, setRankBy, RANK_BY_OPTIONS.map((o) => o.value))} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
               <div>

@@ -63,6 +63,30 @@ export function useRankWorkspace(
   return [wsSave, wsLoad];
 }
 
+/** PresetBar props that also save / apply Rank by (and Min signals where the page has it). */
+export function rankPresetProps(
+  capture: () => any,
+  apply: (s: any) => void,
+  rankBy: string,
+  setRankBy: (v: string) => void,
+  allowed: readonly string[],
+  minSignals?: number,
+  setMinSignals?: (n: number) => void,
+): { captureInputs: () => Record<string, unknown>; applyInputs: (s: Record<string, unknown>) => void } {
+  return {
+    captureInputs: () => {
+      const base = capture() ?? {};
+      return minSignals === undefined ? { ...base, rankBy } : { ...base, rankBy, rankMinSignals: minSignals };
+    },
+    applyInputs: (s: any) => {
+      apply(s);
+      if (!s || typeof s !== "object") return;
+      if (typeof s.rankBy === "string" && allowed.includes(s.rankBy)) setRankBy(s.rankBy);
+      if (setMinSignals && typeof s.rankMinSignals === "number" && Number.isFinite(s.rankMinSignals)) setMinSignals(s.rankMinSignals);
+    },
+  };
+}
+
 const HINT = {
   does: "Under Hit Rate, Avg Return or Profit Factor, a config with fewer signals than this ranks below every config that has at least this many.",
   note: "If none of a name's configs has enough, the best of the thin ones is still shown. Composite ignores it. 0 switches the rule off. Each optimizer page keeps its own value, saved with the workspace.",

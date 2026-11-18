@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/MomentumOptimizer-rZsUBkFq.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
@@ -1564,7 +1564,7 @@ export default function MomentumOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="momentum" captureInputs={captureForPreset} applyInputs={hydrateState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
+          <PresetBar kind="momentum" {...rankPresetProps(captureForPreset, hydrateState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals)} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize toolbar */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">

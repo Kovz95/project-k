@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
-import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -2141,7 +2141,7 @@ export default function ROCOptimizer() {
       ) : (
         <>
           {/* PresetBar */}
-          <PresetBar kind="roc" captureInputs={captureInputsForPreset} applyInputs={applyInputsFromPreset} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
+          <PresetBar kind="roc" {...rankPresetProps(captureInputsForPreset, applyInputsFromPreset, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals)} universe={() => (mode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : mode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize controls */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">

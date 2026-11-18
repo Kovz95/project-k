@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { getHint } from "@/lib/hints/types";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -1479,7 +1479,7 @@ export default function RSIRegimeOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="rsi-regime" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
+          <PresetBar kind="rsi-regime" {...rankPresetProps(captureForPreset, restoreWorkspaceState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals)} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize toolbar */}
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">

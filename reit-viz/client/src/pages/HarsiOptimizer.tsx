@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -1768,7 +1768,7 @@ export default function HarsiOptimizer() {
           /></Hinted>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
+          <PresetBar kind="harsi" {...rankPresetProps(captureInputs, applyInputs, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals)} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
         </div>
       </div>
 
@@ -2191,7 +2191,7 @@ export default function HarsiOptimizer() {
               <span className="text-[11px] text-muted-foreground">
                 Heikin Ashi RSI · {SIGNAL_KIND_LABELS[signalKind]}
               </span>
-              <PresetBar kind="harsi" captureInputs={captureInputs} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
+              <PresetBar kind="harsi" {...rankPresetProps(captureInputs, applyInputs, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals)} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
             </div>
 
             {/* Optimize toolbar */}

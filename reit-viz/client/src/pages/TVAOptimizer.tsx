@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/TVAOptimizer-D4A65F3C.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -983,7 +983,7 @@ export default function TVAOptimizer() {
         </>
       ) : (
         <>
-          <PresetBar kind="tva" captureInputs={captureForPreset} applyInputs={restoreWorkspaceState} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
+          <PresetBar kind="tva" {...rankPresetProps(captureForPreset, restoreWorkspaceState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals)} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           {/* Optimize header */}
           <div className="px-4 py-2 border-b border-border flex items-center justify-between bg-card/30 flex-shrink-0">

@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/ComboOptimizer-DeA6DroV.js on 2026-06-11
 
-import { useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
+import { useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -1179,7 +1179,7 @@ export default function ComboOptimizer() {
       {/* ── OPTIMIZE VIEW ──────────────────────────────────────────────────── */}
       {view === "optimize" ? (
         <>
-          <PresetBar kind="combo" captureInputs={captureInputsForPreset} applyInputs={applyInputs} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
+          <PresetBar kind="combo" {...rankPresetProps(captureInputsForPreset, applyInputs, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES)} universe={() => (runMode === "universe" ? pinnedUniverse.map((t: any) => t.ticker) : runMode === "basket" ? basketTickers : null)} pin={universePin} />
 
           <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-card">
             <div className="flex items-center gap-4 flex-wrap">
