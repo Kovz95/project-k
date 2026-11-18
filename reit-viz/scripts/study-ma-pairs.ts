@@ -31,41 +31,108 @@ if (FREQ === "W") {
   const wd = new Date(lastDate + "T00:00:00Z").getUTCDay();
   const running = wd >= 1 && wd <= 4 ? isoWeekOf(lastDate) : "";
   for (const t of Object.values(raw)) {
-    const W = { dates: [] as string[], h: [] as number[], l: [] as number[], c: [] as number[], a: [] as number[] };
+    const W = { dates: [] as string[], o: [] as number[], h: [] as number[], l: [] as number[], c: [] as number[], a: [] as number[] };
     for (let k = 0; k < t.dates.length; k++) {
       const c = t.c[k], a = t.a[k];
       if (!(c > 0) || !(a > 0)) continue;
       const key = isoWeekOf(t.dates[k]);
       if (key === running) continue;
       const j = W.dates.length - 1;
-      if (j < 0 || W.dates[j] !== key) { W.dates.push(key); W.h.push(t.h[k]); W.l.push(t.l[k]); W.c.push(c); W.a.push(a); }
+      if (j < 0 || W.dates[j] !== key) { W.dates.push(key); W.o.push(t.o?.[k] > 0 ? t.o[k] : c); W.h.push(t.h[k]); W.l.push(t.l[k]); W.c.push(c); W.a.push(a); }
       else {
+        // o / h / l are stored unadjusted against the bar's CURRENT close (adjusted later by a / c)
         const fNow = a / c, fW = W.a[j] / W.c[j];
-        const hi = Math.max(W.h[j] * fW, t.h[k] * fNow), lo = Math.min(W.l[j] * fW, t.l[k] * fNow);
-        W.c[j] = c; W.a[j] = a; W.h[j] = hi / fNow; W.l[j] = lo / fNow;
+        const hi = Math.max(W.h[j] * fW, t.h[k] * fNow), lo = Math.min(W.l[j] * fW, t.l[k] * fNow), op = W.o[j] * fW;
+        W.c[j] = c; W.a[j] = a; W.h[j] = hi / fNow; W.l[j] = lo / fNow; W.o[j] = op / fNow;
       }
     }
-    t.dates = W.dates; t.h = W.h; t.l = W.l; t.c = W.c; t.a = W.a;
+    t.dates = W.dates; t.o = W.o; t.h = W.h; t.l = W.l; t.c = W.c; t.a = W.a;
   }
 }
 
 // ── adjusted bars on a shared axis ──
 const axis = [...new Set(Object.values(raw).flatMap((t: any) => t.dates as string[]))].sort();
 const N = axis.length, idxOf = new Map(axis.map((d, i) => [d, i]));
-interface Tk { ticker: string; group: string; close: (number | null)[]; high: (number | null)[]; low: (number | null)[] }
+interface Tk { ticker: string; group: string; close: (number | null)[]; high: (number | null)[]; low: (number | null)[]; open: (number | null)[] }
 const tks: Tk[] = Object.entries(raw).map(([ticker, t]) => {
-  const close = new Array<number | null>(N).fill(null), high = new Array<number | null>(N).fill(null), low = new Array<number | null>(N).fill(null);
+  const close = new Array<number | null>(N).fill(null), high = new Array<number | null>(N).fill(null), low = new Array<number | null>(N).fill(null), open = new Array<number | null>(N).fill(null);
   for (let k = 0; k < t.dates.length; k++) {
     const c = t.c[k], a = t.a[k];
     if (!(c > 0) || !(a > 0)) continue;
     const f = a / c, i = idxOf.get(t.dates[k])!;
-    close[i] = a; high[i] = t.h[k] > 0 ? t.h[k] * f : a; low[i] = t.l[k] > 0 ? t.l[k] * f : a;
+    close[i] = a; high[i] = t.h[k] > 0 ? t.h[k] * f : a; low[i] = t.l[k] > 0 ? t.l[k] * f : a; open[i] = t.o?.[k] > 0 ? t.o[k] * f : a;
   }
-  return { ticker, group: t.meta?.subindustry || "?", close, high, low };
+  return { ticker, group: t.meta?.subindustry || "?", close, high, low, open };
 });
 const T = tks.length, NP = (T * (T - 1)) / 2;
 const pairIdx = (a: number, b: number) => (a < b ? a * T - (a * (a + 1)) / 2 + (b - a - 1) : pairIdx(b, a));
 console.log(`${FREQ}: ${T} names → ${NP} pairs · ${N} bars ${axis[0]} → ${axis[N - 1]}`);
+
+// ── Pair regime from each pair's OWN ratio: ADX(14) direction × ROC(14) sign ──
+// Ratio bars = lib/mtfData.ratioOhlc (copied verbatim below — mtfData.ts imports
+// browser-only fetch modules). For the ratio LONG / SHORT, at bar k of the pair's
+// common bars (daily, or weekly on W):
+//   ADX up = ADX(14)[k] > ADX(14)[k − 14]   (lib/indicators.computeADX, the Charts ADX)
+//   ROC    = close[k] / close[k − 14] − 1
+//   1 trending up (ADX up, ROC > 0)      2 trending down (ADX up, ROC < 0)
+//   3 reversing up (ADX down, ROC > 0)   4 reversing down (ADX down, ROC < 0)   0 = unknown / tie
+// Both orientations are computed: ADX on B/A is close to, but not exactly, ADX on A/B.
+// Known at bar k's close (entry is the next bar, or the signal week's close on W).
+function ratioOhlc(ao: number, ah: number, al: number, ac: number, bo: number, bh: number, bl: number, bc: number): { o: number; h: number; l: number; c: number } | null {
+  if (!(ao > 0) || !(ah > 0) || !(al > 0) || !(ac > 0)) return null;
+  if (!(bo > 0) || !(bh > 0) || !(bl > 0) || !(bc > 0)) return null;
+  const o = ao / bo;
+  const c = ac / bc;
+  const h = Math.max(o, c, ah / bh);
+  const l = Math.min(o, c, al / bl);
+  return { o, h, l, c };
+}
+const PS_LEN = 14;
+const PAIR_STATES = ["trending up", "trending down", "reversing up", "reversing down"];
+function pairStateSeries(x: number, y: number): Int8Array {
+  const out = new Int8Array(N), X = tks[x], Y = tks[y];
+  const bars: OhlcBar[] = [], ix: number[] = [];
+  for (let i = 0; i < N; i++) {
+    const r = ratioOhlc(X.open[i] ?? NaN, X.high[i] ?? NaN, X.low[i] ?? NaN, X.close[i] ?? NaN, Y.open[i] ?? NaN, Y.high[i] ?? NaN, Y.low[i] ?? NaN, Y.close[i] ?? NaN);
+    if (!r) continue;
+    bars.push({ time: axis[i], open: r.o, high: r.h, low: r.l, close: r.c });
+    ix.push(i);
+  }
+  const adx = computeADX(bars, PS_LEN).adx;
+  if (!adx.length) return out;
+  const off = bars.findIndex((b) => b.time === adx[0].time); // adx[j] ↔ bars[j + off]
+  for (let j = PS_LEN; j < adx.length; j++) {
+    const k = j + off;
+    if (k - PS_LEN < 0) continue;
+    const dA = adx[j].value - adx[j - PS_LEN].value, roc = bars[k].close / bars[k - PS_LEN].close - 1;
+    if (dA === 0 || roc === 0 || !Number.isFinite(dA) || !Number.isFinite(roc)) continue;
+    out[ix[k]] = dA > 0 ? (roc > 0 ? 1 : 2) : roc > 0 ? 3 : 4;
+  }
+  return out;
+}
+const pairStateAB: Int8Array[] = new Array(NP), pairStateBA: Int8Array[] = new Array(NP);
+{
+  const t0 = Date.now();
+  for (let a = 0; a < T; a++) for (let b = a + 1; b < T; b++) {
+    const p = pairIdx(a, b);
+    pairStateAB[p] = pairStateSeries(a, b); // ratio a/b
+    pairStateBA[p] = pairStateSeries(b, a); // ratio b/a
+  }
+  // Self-check: A/B and B/A should mirror (1↔2, 3↔4): ROC flips sign exactly; ADX on the
+  // inverted ratio can differ a little. Plus how often each state occurs.
+  const mirror = [0, 2, 1, 4, 3];
+  let both = 0, agree = 0;
+  const cnt = [0, 0, 0, 0, 0];
+  for (let p = 0; p < NP; p++) for (let i = 0; i < N; i++) {
+    const x = pairStateAB[p][i], y = pairStateBA[p][i];
+    cnt[x]++;
+    if (x && y) { both++; if (mirror[x] === y) agree++; }
+  }
+  const known = cnt[1] + cnt[2] + cnt[3] + cnt[4];
+  console.log(`pair ADX/ROC states: ${NP} pairs × 2 orientations in ${((Date.now() - t0) / 1000).toFixed(1)} s · A/B vs B/A mirror agreement ${(agree / both * 100).toFixed(1)}% · share ${PAIR_STATES.map((n, i) => `${n} ${(cnt[i + 1] / known * 100).toFixed(1)}%`).join(", ")}`);
+}
+/** State of the ratio LONG / SHORT at bar t (0 = unknown). */
+const stateOf = (L: number, S: number, t: number) => (L < S ? pairStateAB[pairIdx(L, S)][t] : pairStateBA[pairIdx(L, S)][t]);
 
 function onPresent(tk: Tk, fn: (c: number[], h: number[], l: number[]) => (number | null)[]): (number | null)[] {
   const idx: number[] = [];
@@ -315,12 +382,13 @@ if ((process.argv[5] ?? "").toLowerCase() === "returns") {
 
 const RULES = ["R1_bothAbove_longMoreExtended", "R1b_10plus_vs_2to4_longExtended", "R1c_all_longMoreExtended",
   "R2_sameMomentum_bothAbove_longNearerMA", "R3_bothAbove_longOldCross_vs_fresh", "R4_bothFlipGreen_longAboveMA",
-  "R5_all_longStrongerTrailingReturn"] as const;
+  "R5_all_longStrongerTrailingReturn", "R6_long14dRatioWinner"] as const;
 type Rule = typeof RULES[number];
 type DayPt = { t: number; s: number; w: number; n: number };
 // q[0..4]: pairs whose LONG leg's HARSI RSI is in own-history quintile Q1..Q5;
 // g[0..2]: long leg's quintile minus short leg's: ≥ +2 (long hotter), −1..+1, ≤ −2 (long cooler).
-interface Acc { series: DayPt[]; seriesSame: DayPt[]; q: DayPt[][]; g: DayPt[][]; pairSum: Float64Array; pairN: Uint32Array; pairWin: Uint32Array }
+// ps[0..3]: the pair's own ADX/ROC state seen from the LONG leg (PAIR_STATES order).
+interface Acc { series: DayPt[]; seriesSame: DayPt[]; q: DayPt[][]; g: DayPt[][]; ps: DayPt[][]; pairSum: Float64Array; pairN: Uint32Array; pairWin: Uint32Array }
 const HQ_GAPS = ["long leg hotter (≥ +2 quintiles)", "similar (±1)", "long leg cooler (≤ −2 quintiles)"];
 const results: any[] = [];
 
@@ -341,14 +409,14 @@ for (const [type, len] of CFG.MAS) {
   for (const h of HS) {
     const F = fwd[h];
     const acc = {} as Record<Rule, Acc>;
-    for (const r of RULES) acc[r] = { series: [], seriesSame: [], q: [[], [], [], [], []], g: [[], [], []], pairSum: new Float64Array(NP), pairN: new Uint32Array(NP), pairWin: new Uint32Array(NP) };
+    for (const r of RULES) acc[r] = { series: [], seriesSame: [], q: [[], [], [], [], []], g: [[], [], []], ps: [[], [], [], []], pairSum: new Float64Array(NP), pairN: new Uint32Array(NP), pairWin: new Uint32Array(NP) };
     const cell = () => ({ s: 0, w: 0, n: 0 });
     for (const t of samples) {
       const live: number[] = [];
       for (let k = 0; k < T; k++) if (dist[k][t] != null && F[k][t] != null) live.push(k);
       if (live.length < 15) continue;
       const day = {} as Record<Rule, { s: number; w: number; n: number; ss: number; sw: number; sn: number; q: ReturnType<typeof cell>[]; g: ReturnType<typeof cell>[] }>;
-      for (const r of RULES) day[r] = { s: 0, w: 0, n: 0, ss: 0, sw: 0, sn: 0, q: [cell(), cell(), cell(), cell(), cell()], g: [cell(), cell(), cell()] };
+      for (const r of RULES) day[r] = { s: 0, w: 0, n: 0, ss: 0, sw: 0, sn: 0, q: [cell(), cell(), cell(), cell(), cell()], g: [cell(), cell(), cell()], ps: [cell(), cell(), cell(), cell()] };
       const add = (r: Rule, L: number, S: number, same: boolean) => {
         const sp = (F[L][t] as number) - (F[S][t] as number), d = day[r];
         d.s += sp; d.n++; if (sp > 0) d.w++;
@@ -356,6 +424,8 @@ for (const [type, len] of CFG.MAS) {
         const qL = hq[L][t], qS = hq[S][t];
         if (qL != null) { const c = d.q[qL]; c.s += sp; c.n++; if (sp > 0) c.w++; }
         if (qL != null && qS != null) { const gap = qL - qS, c = d.g[gap >= 2 ? 0 : gap <= -2 ? 2 : 1]; c.s += sp; c.n++; if (sp > 0) c.w++; }
+        const st = stateOf(L, S, t);
+        if (st) { const c = d.ps[st - 1]; c.s += sp; c.n++; if (sp > 0) c.w++; }
         const p = pairIdx(L, S), A = acc[r];
         A.pairSum[p] += L < S ? sp : -sp; A.pairN[p]++; if (sp > 0) A.pairWin[p]++;
       };
@@ -383,6 +453,10 @@ for (const [type, len] of CFG.MAS) {
           }
           const pa = past[a][t], pb = past[b][t];
           if (pa != null && pb != null && pa !== pb) add("R5_all_longStrongerTrailingReturn", pa > pb ? a : b, pa > pb ? b : a, same);
+          // R6 (no MA): long the leg winning the ratio's 14-bar move; its state is then
+          // "trending up" (ADX rising) or "reversing up" (ADX falling) from the long side.
+          const sAB = pairStateAB[pairIdx(a, b)][t];
+          if (sAB) { const longA = sAB === 1 || sAB === 3; add("R6_long14dRatioWinner", longA ? a : b, longA ? b : a, same); }
         }
       }
       for (const r of RULES) {
@@ -391,6 +465,7 @@ for (const [type, len] of CFG.MAS) {
         if (d.sn) acc[r].seriesSame.push({ t, s: d.ss / d.sn, w: d.sw / d.sn, n: d.sn });
         d.q.forEach((c, i) => { if (c.n) acc[r].q[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
         d.g.forEach((c, i) => { if (c.n) acc[r].g[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
+        d.ps.forEach((c, i) => { if (c.n) acc[r].ps[i].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); });
       }
     }
     for (const r of RULES) {
@@ -412,6 +487,7 @@ for (const [type, len] of CFG.MAS) {
         harsiLongLegQ: A.q.map((s, i) => ({ q: i + 1, ...(summ(s) ?? {}) })),
         harsiLongLegQ5minusQ1: diffOf(summ(A.q[4]), summ(A.q[0])),
         harsiGap: A.g.map((s, i) => ({ name: HQ_GAPS[i], ...(summ(s) ?? {}) })),
+        pairState: A.ps.map((s, i) => ({ name: PAIR_STATES[i], ...(summ(s) ?? {}) })),
         pairs: per.length ? {
           covered: per.length,
           pctPairsWinOver50: r2(per.filter((x) => x.win > 0.5).length / per.length * 100),
@@ -429,5 +505,5 @@ function pairName(p: number): string {
   for (let a = 0; a < T; a++) { const rowLen = T - a - 1; if (p < rowLen) return `${tks[a].ticker}/${tks[a + 1 + p].ticker}`; p -= rowLen; }
   return "?";
 }
-fs.writeFileSync(OUT, JSON.stringify({ meta: { freq: FREQ, unit: CFG.unit, names: T, pairs: NP, bars: N, from: axis[0], to: axis[N - 1], samples: samples.length, horizons: HS, regime: regimeMeta }, results }));
+fs.writeFileSync(OUT, JSON.stringify({ meta: { freq: FREQ, unit: CFG.unit, names: T, pairs: NP, bars: N, from: axis[0], to: axis[N - 1], samples: samples.length, horizons: HS, regime: regimeMeta, pairState: { adxPeriod: PS_LEN, rocPeriod: PS_LEN, adxSlopeBars: PS_LEN, states: PAIR_STATES } }, results }));
 console.log(`wrote ${OUT}: ${results.length} cells`);

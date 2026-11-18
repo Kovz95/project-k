@@ -1,4 +1,4 @@
-# MA extension & HARSI-flip study — results (2026-11-18, rev. 5)
+# MA extension & HARSI-flip study — results (2026-11-18, rev. 6)
 
 Plan and method: `docs/ma-extension-study-plan.md`. Scripts (all use the app's
 `maEngine` 12 MA types, `harsi` defaults and `completedWeeks`):
@@ -263,6 +263,95 @@ The gradient is monotonic and holds in both halves.
   - The daily HARSI is a short-term overbought/oversold gauge. Buy the
     extended name after its daily HARSI has cooled, not at the top quintile.
   - The weekly HARSI measures trend strength. A hot weekly HARSI is a plus.
+
+## The pair's own ADX and rate of change (rev. 6)
+
+Each pair's regime comes from **its own ratio**, not from the market.
+
+- **Ratio bars:** `lib/mtfData.ratioOhlc`, copied verbatim: open = A/B opens,
+  close = A/B closes, high/low = A/B highs/lows widened to the open and close.
+- **ADX:** `lib/indicators.computeADX(14)` on those bars.
+- **ROC:** 14-bar rate of change of the ratio.
+- **Bars:** daily for D / DW, weekly (14 weeks) for W.
+- **Read from the long leg's side** (long / short ratio):
+
+  | | ROC > 0 | ROC < 0 |
+  |---|---|---|
+  | **ADX higher than 14 bars ago** | trending up | trending down |
+  | **ADX lower than 14 bars ago** | reversing up | reversing down |
+
+- Shares: trending up 24 %, trending down 23 %, reversing up 26 %, reversing down 27 %.
+- **Both orientations are computed.** A/B and B/A mirror each other on 88 %
+  of days; the rest are ADX turns that land on a slightly different bar on the
+  inverted ratio.
+- Unconditioned results are unchanged: 504/504 cells match rev. 3.
+
+**Rule R6 (benchmark, no MA):** long the leg winning the ratio's 14-bar move.
+- On daily bars the move doesn't persist: −6 bp / 1 w when trending, −5 bp
+  (t −2.4) when reversing.
+- At 3 months: +28 bp (t 1.1) when trending, +1 bp when reversing.
+- On weekly bars: positive but not significant.
+- The pair's ADX + ROC on its own is **not** a tradeable signal.
+
+**Conditioning the MA rules.** The **sign of the ratio's 14-bar move (ROC)**
+matters much more than whether ADX is rising or falling. Daily and weekly
+bars point in **opposite** directions.
+
+### Daily bars (14-day window): enter after the pair has pulled back against the long leg
+
+**Both above, long the more extended** (D EMA 50; DW EMA 10 w agrees):
+
+| State (long leg's side) | Pairs / day | 1 week | 1 month | 3 months |
+|---|---|---|---|---|
+| Trending up | ~330 | −6 bp (t −1.7) | ≈ 0 | +52 bp (t 2.1) |
+| Trending down | ~47 | +11 bp (t 2.7) | **+32 bp (t 3.0)** | **+80 bp (t 3.6)** |
+| Reversing up | ~355 | −4 bp | ≈ 0 | +26 bp (t 1.8), weakest |
+| Reversing down | ~185 | +7 bp (t 1.7) | **+30 bp (t 2.4)** | +60 bp (t 2.4) |
+
+- **Same 3-month return, long the nearer leg:** works only when the nearer
+  leg has been losing for 14 days: +19 bp / 21 d in both down states
+  (t 2.1 / 2.6). When it has been winning: ≈ 0 at 1 month and −40 to −44 bp at
+  3 months in "reversing up" (t −2.3 to −2.5).
+- **Momentum (long the stronger 3-month return):** works over the next month
+  only after a 14-day pullback in the ratio: trending down +29 bp (t 2.8),
+  reversing down +28 bp (t 2.1). Trending up: 0.
+- **≥ 10 % vs 2–4 % (DW EMA 20 w), reversing down** (~10 pairs a day):
+  +33 bp / 1 w (t 3.3), +80 bp / 1 month (t 2.7), +189 bp / 3 months (t 2.6).
+  Trending up: +101 bp / 3 months (t 2.4).
+
+### Weekly bars (14-week window): only with the pair's weekly trend in your favour
+
+**Both above, long the more extended:**
+
+| State | EMA 20 w, 4 w | EMA 40 w, 4 w | 13 w |
+|---|---|---|---|
+| Trending up | +27 bp (t 2.3) | +34 bp (t 3.0) | +55 / +66 bp (t 1.8 / 2.3) |
+| Reversing up | +11 bp | +8 bp | +35 / +38 bp (t 1.8 / 1.9) |
+| Trending down | −40 bp (t −3.0) | −14 bp | negative |
+| Reversing down | −39 bp (t −2.5) | −26 bp (t −1.9) | ≈ 0 |
+
+- Down states also lose in the first week: −13 / −14 bp (t −2.6 / −2.8).
+- ≥ 10 % vs 2–4 % at 13 w: trending up +124 / +136 bp (t 2.2 / 2.9),
+  reversing up +118 / +124 bp (t 2.0 / 2.9).
+- Weekly momentum loses in the first week after a 14-week move against it:
+  trending down −10 bp (t −2.2), reversing down −16 bp (t −3.4).
+- Same 3-month return → long the nearer leg works when the nearer leg's
+  **weekly** ratio is rising: trending up +32 bp, reversing up +26 bp per 4 w
+  (t 2.5 each).
+
+### Read
+
+The ADX direction (trending vs reversing) adds little. The direction of the
+pair's last 14 bars does the work, and it flips with the timeframe. This is
+the same pattern as the HARSI result (rev. 5: daily HARSI cooled is good,
+weekly HARSI hot is good).
+
+- **Daily:** buy the extended / stronger leg **after the pair ratio has
+  pulled back against it** over the last 14 days.
+- **Weekly:** only while the **14-week pair trend is in its favour**.
+
+That is the classic "uptrend on the weekly, pullback on the daily" setup.
+Testing both together as one condition is the obvious next run.
 
 ## Study 2 — HARSI green flip, above vs below the MA
 
