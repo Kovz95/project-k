@@ -1,0 +1,227 @@
+// All-pairs MA / HARSI study (docs/ma-extension-study-plan.md §6): every
+// unordered pair in the universe, every bar, long one leg / short the other by
+// rule, spread return over h bars. Uses the app's maEngine, harsi and
+// completedWeeks.isoWeekOf, same data prep as scripts/study-ma-extension.ts.
+//
+// Run: npx tsx scripts/study-ma-pairs.ts <prices.json> <out.json> [D|W]
+import fs from "fs";
+import { computeMaByType, type MaType } from "../client/src/lib/maEngine";
+import { harsiCompute } from "../client/src/lib/harsi";
+import { isoWeekOf, weeklyBarsFromDaily, projectCompletedWeeks } from "../client/src/lib/completedWeeks";
+
+const [, , PRICES = "prices.json", OUT = "pairs-out.json", FREQ_ARG = "D"] = process.argv;
+// D = daily bars + daily MAs; W = weekly bars + weekly MAs; DW = daily bars vs the last
+// COMPLETED week's MA (lib/completedWeeks projection, no look-ahead).
+const FREQ: "D" | "W" | "DW" = (["D", "W", "DW"] as const).find((f) => f === FREQ_ARG.toUpperCase()) ?? "D";
+const raw: Record<string, any> = JSON.parse(fs.readFileSync(PRICES, "utf8"));
+const WEEKLY_MAS = [["SMA", 10], ["SMA", 20], ["SMA", 40], ["EMA", 10], ["EMA", 20], ["EMA", 40], ["HMA", 10], ["KAMA", 10]] as [MaType, number][];
+const CFG = FREQ === "D"
+  ? { HS: [5, 21, 63], MAS: [["SMA", 20], ["SMA", 50], ["SMA", 200], ["EMA", 20], ["EMA", 50], ["EMA", 200], ["HMA", 50], ["KAMA", 50]] as [MaType, number][],
+      FRESH: 5, OLD: 40, FLIP_WIN: 5, PAST: 63, EL: 1, MOM_TOL: 2, unit: "d" }
+  : FREQ === "DW"
+  ? { HS: [5, 21, 63], MAS: WEEKLY_MAS, FRESH: 5, OLD: 40, FLIP_WIN: 5, PAST: 63, EL: 1, MOM_TOL: 2, unit: "d" }
+  : { HS: [1, 4, 13], MAS: WEEKLY_MAS, FRESH: 1, OLD: 8, FLIP_WIN: 1, PAST: 13, EL: 0, MOM_TOL: 2, unit: "w" };
+
+// ── weekly bars (completed ISO weeks), as in study-ma-extension.ts ──
+if (FREQ === "W") {
+  let lastDate = "";
+  for (const t of Object.values(raw)) { const d = t.dates[t.dates.length - 1]; if (d > lastDate) lastDate = d; }
+  const wd = new Date(lastDate + "T00:00:00Z").getUTCDay();
+  const running = wd >= 1 && wd <= 4 ? isoWeekOf(lastDate) : "";
+  for (const t of Object.values(raw)) {
+    const W = { dates: [] as string[], h: [] as number[], l: [] as number[], c: [] as number[], a: [] as number[] };
+    for (let k = 0; k < t.dates.length; k++) {
+      const c = t.c[k], a = t.a[k];
+      if (!(c > 0) || !(a > 0)) continue;
+      const key = isoWeekOf(t.dates[k]);
+      if (key === running) continue;
+      const j = W.dates.length - 1;
+      if (j < 0 || W.dates[j] !== key) { W.dates.push(key); W.h.push(t.h[k]); W.l.push(t.l[k]); W.c.push(c); W.a.push(a); }
+      else {
+        const fNow = a / c, fW = W.a[j] / W.c[j];
+        const hi = Math.max(W.h[j] * fW, t.h[k] * fNow), lo = Math.min(W.l[j] * fW, t.l[k] * fNow);
+        W.c[j] = c; W.a[j] = a; W.h[j] = hi / fNow; W.l[j] = lo / fNow;
+      }
+    }
+    t.dates = W.dates; t.h = W.h; t.l = W.l; t.c = W.c; t.a = W.a;
+  }
+}
+
+// ── adjusted bars on a shared axis ──
+const axis = [...new Set(Object.values(raw).flatMap((t: any) => t.dates as string[]))].sort();
+const N = axis.length, idxOf = new Map(axis.map((d, i) => [d, i]));
+interface Tk { ticker: string; group: string; close: (number | null)[]; high: (number | null)[]; low: (number | null)[] }
+const tks: Tk[] = Object.entries(raw).map(([ticker, t]) => {
+  const close = new Array<number | null>(N).fill(null), high = new Array<number | null>(N).fill(null), low = new Array<number | null>(N).fill(null);
+  for (let k = 0; k < t.dates.length; k++) {
+    const c = t.c[k], a = t.a[k];
+    if (!(c > 0) || !(a > 0)) continue;
+    const f = a / c, i = idxOf.get(t.dates[k])!;
+    close[i] = a; high[i] = t.h[k] > 0 ? t.h[k] * f : a; low[i] = t.l[k] > 0 ? t.l[k] * f : a;
+  }
+  return { ticker, group: t.meta?.subindustry || "?", close, high, low };
+});
+const T = tks.length, NP = (T * (T - 1)) / 2;
+const pairIdx = (a: number, b: number) => (a < b ? a * T - (a * (a + 1)) / 2 + (b - a - 1) : pairIdx(b, a));
+console.log(`${FREQ}: ${T} names → ${NP} pairs · ${N} bars ${axis[0]} → ${axis[N - 1]}`);
+
+function onPresent(tk: Tk, fn: (c: number[], h: number[], l: number[]) => (number | null)[]): (number | null)[] {
+  const idx: number[] = [];
+  for (let i = 0; i < N; i++) if (tk.close[i] != null) idx.push(i);
+  const r = fn(idx.map((i) => tk.close[i] as number), idx.map((i) => tk.high[i] as number), idx.map((i) => tk.low[i] as number));
+  const out = new Array<number | null>(N).fill(null);
+  idx.forEach((i, k) => { const v = r[k]; out[i] = v == null || !Number.isFinite(v) ? null : v; });
+  return out;
+}
+/** Same-timeframe MA (D, W) or, for DW, the last completed weekly bar's MA projected onto each day. */
+function maSeries(tk: Tk, type: MaType, len: number): (number | null)[] {
+  if (FREQ !== "DW") return onPresent(tk, (c, h, l) => computeMaByType(c, len, type, { highs: h, lows: l }));
+  const idx: number[] = [];
+  for (let i = 0; i < N; i++) if (tk.close[i] != null) idx.push(i);
+  const wk = weeklyBarsFromDaily(idx.map((i) => axis[i]), idx.map((i) => tk.close[i] as number), idx.map((i) => tk.high[i] as number), idx.map((i) => tk.low[i] as number));
+  const proj = projectCompletedWeeks(computeMaByType(wk.closes, len, type, { highs: wk.highs, lows: wk.lows }), wk);
+  const out = new Array<number | null>(N).fill(null);
+  idx.forEach((i, k) => { out[i] = proj[k]; });
+  return out;
+}
+
+const HS = CFG.HS, HMAX = Math.max(...HS), EL = CFG.EL;
+const fwd: Record<number, (number | null)[][]> = {};
+for (const h of HS) fwd[h] = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = 0; i + EL + h < N; i++) { const a = tk.close[i + EL], b = tk.close[i + EL + h]; if (a != null && b != null) r[i] = b / a - 1; } return r; });
+const past = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = CFG.PAST; i < N; i++) { const a = tk.close[i - CFG.PAST], b = tk.close[i]; if (a != null && b != null) r[i] = (b / a - 1) * 100; } return r; });
+// most recent HARSI green flip index (≤ i), per name
+const lastFlip = tks.map((tk) => {
+  const idx: number[] = [];
+  for (let i = 0; i < N; i++) if (tk.close[i] != null) idx.push(i);
+  const r = harsiCompute(idx.map((i) => tk.close[i] as number), idx.map((i) => tk.high[i] as number), idx.map((i) => tk.low[i] as number));
+  const out = new Array<number>(N).fill(-1e9);
+  let prevG: boolean | null = null, last = -1e9;
+  idx.forEach((i, k) => {
+    const c = r.haClose[k], o = r.haOpen[k];
+    const g = c == null || o == null ? null : c > o;
+    if (g === true && prevG === false) last = i;
+    prevG = g; out[i] = last;
+  });
+  for (let i = 1; i < N; i++) if (out[i] === -1e9 && out[i - 1] !== -1e9 && tk.close[i] == null) out[i] = out[i - 1];
+  return out;
+});
+
+const START = axis.findIndex((d) => d >= "2011-01-01"), HALF = axis.findIndex((d) => d >= "2019-01-01");
+const samples: number[] = [];
+for (let i = START; i + EL + HMAX < N; i++) samples.push(i);
+
+const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length;
+function nwT(x: number[], lag: number): number {
+  const n = x.length; if (n < 20) return NaN;
+  const m = mean(x), d = x.map((v) => v - m);
+  const g = (k: number) => { let s = 0; for (let i = k; i < n; i++) s += d[i] * d[i - k]; return s / n; };
+  let v = g(0); for (let k = 1; k <= lag; k++) v += 2 * (1 - k / (lag + 1)) * g(k);
+  return v > 0 ? m / Math.sqrt(v / n) : NaN;
+}
+const bp = (v: number) => Math.round(v * 1e5) / 10, r2 = (v: number) => Math.round(v * 100) / 100;
+
+const RULES = ["R1_bothAbove_longMoreExtended", "R1b_10plus_vs_2to4_longExtended", "R1c_all_longMoreExtended",
+  "R2_sameMomentum_bothAbove_longNearerMA", "R3_bothAbove_longOldCross_vs_fresh", "R4_bothFlipGreen_longAboveMA",
+  "R5_all_longStrongerTrailingReturn"] as const;
+type Rule = typeof RULES[number];
+interface Acc { series: { t: number; s: number; w: number; n: number }[]; seriesSame: { t: number; s: number; w: number; n: number }[]; pairSum: Float64Array; pairN: Uint32Array; pairWin: Uint32Array }
+const results: any[] = [];
+
+for (const [type, len] of CFG.MAS) {
+  const ma = tks.map((tk) => maSeries(tk, type, len));
+  const dist: (number | null)[][] = [], age: (number | null)[][] = [];
+  for (let k = 0; k < T; k++) {
+    const d = new Array<number | null>(N).fill(null), a = new Array<number | null>(N).fill(null);
+    let run = 0, side = 0;
+    for (let i = 0; i < N; i++) {
+      const c = tks[k].close[i], m = ma[k][i];
+      if (c == null || m == null || !(m > 0)) continue;
+      d[i] = (c / m - 1) * 100;
+      const s = c > m ? 1 : -1; if (s === side) run++; else { side = s; run = 1; } a[i] = s * run;
+    }
+    dist.push(d); age.push(a);
+  }
+  for (const h of HS) {
+    const F = fwd[h];
+    const acc = {} as Record<Rule, Acc>;
+    for (const r of RULES) acc[r] = { series: [], seriesSame: [], pairSum: new Float64Array(NP), pairN: new Uint32Array(NP), pairWin: new Uint32Array(NP) };
+    for (const t of samples) {
+      const live: number[] = [];
+      for (let k = 0; k < T; k++) if (dist[k][t] != null && F[k][t] != null) live.push(k);
+      if (live.length < 15) continue;
+      const day = {} as Record<Rule, { s: number; w: number; n: number; ss: number; sw: number; sn: number }>;
+      for (const r of RULES) day[r] = { s: 0, w: 0, n: 0, ss: 0, sw: 0, sn: 0 };
+      const add = (r: Rule, L: number, S: number, same: boolean) => {
+        const sp = (F[L][t] as number) - (F[S][t] as number), d = day[r];
+        d.s += sp; d.n++; if (sp > 0) d.w++;
+        if (same) { d.ss += sp; d.sn++; if (sp > 0) d.sw++; }
+        const p = pairIdx(L, S), A = acc[r];
+        A.pairSum[p] += L < S ? sp : -sp; A.pairN[p]++; if (sp > 0) A.pairWin[p]++;
+      };
+      for (let x = 0; x < live.length; x++) {
+        const a = live[x], da = dist[a][t] as number;
+        for (let y = x + 1; y < live.length; y++) {
+          const b = live[y], db = dist[b][t] as number;
+          const same = tks[a].group === tks[b].group;
+          if (da !== db) {
+            const [hi, lo] = da > db ? [a, b] : [b, a];
+            add("R1c_all_longMoreExtended", hi, lo, same);
+            if (da > 0 && db > 0) add("R1_bothAbove_longMoreExtended", hi, lo, same);
+            const dh = Math.max(da, db), dl = Math.min(da, db);
+            if (dh >= 10 && dl > 2 && dl <= 4) add("R1b_10plus_vs_2to4_longExtended", hi, lo, same);
+            const pa = past[a][t], pb = past[b][t];
+            if (da > 0 && db > 0 && pa != null && pb != null && Math.abs(pa - pb) <= CFG.MOM_TOL) add("R2_sameMomentum_bothAbove_longNearerMA", lo, hi, same);
+          }
+          const aa = age[a][t], ab = age[b][t];
+          if (aa != null && ab != null && aa > 0 && ab > 0) {
+            if (aa >= CFG.OLD && ab <= CFG.FRESH) add("R3_bothAbove_longOldCross_vs_fresh", a, b, same);
+            else if (ab >= CFG.OLD && aa <= CFG.FRESH) add("R3_bothAbove_longOldCross_vs_fresh", b, a, same);
+          }
+          if (t - lastFlip[a][t] < CFG.FLIP_WIN && t - lastFlip[b][t] < CFG.FLIP_WIN && (da > 0) !== (db > 0)) {
+            add("R4_bothFlipGreen_longAboveMA", da > 0 ? a : b, da > 0 ? b : a, same);
+          }
+          const pa = past[a][t], pb = past[b][t];
+          if (pa != null && pb != null && pa !== pb) add("R5_all_longStrongerTrailingReturn", pa > pb ? a : b, pa > pb ? b : a, same);
+        }
+      }
+      for (const r of RULES) {
+        const d = day[r];
+        if (d.n) acc[r].series.push({ t, s: d.s / d.n, w: d.w / d.n, n: d.n });
+        if (d.sn) acc[r].seriesSame.push({ t, s: d.ss / d.sn, w: d.sw / d.sn, n: d.sn });
+      }
+    }
+    for (const r of RULES) {
+      const A = acc[r];
+      const summ = (ser: { t: number; s: number; w: number; n: number }[]) => {
+        if (ser.length < 50) return null;
+        const s = ser.map((x) => x.s), early = ser.filter((x) => x.t < HALF).map((x) => x.s), late = ser.filter((x) => x.t >= HALF).map((x) => x.s);
+        return { spreadBp: bp(mean(s)), t: r2(nwT(s, h)), pairWin: r2(mean(ser.map((x) => x.w)) * 100), barsPos: r2(s.filter((v) => v > 0).length / s.length * 100),
+          pairsPerBar: Math.round(mean(ser.map((x) => x.n))), bars: ser.length,
+          early: early.length > 20 ? bp(mean(early)) : null, earlyT: early.length > 20 ? r2(nwT(early, h)) : null,
+          late: late.length > 20 ? bp(mean(late)) : null, lateT: late.length > 20 ? r2(nwT(late, h)) : null };
+      };
+      // per-pair distribution (pairs that met the rule on ≥ 30 bars), spread in the rule's direction
+      const per: { p: number; m: number; n: number; win: number }[] = [];
+      for (let p = 0; p < NP; p++) if (A.pairN[p] >= 30) per.push({ p, m: A.pairSum[p] / A.pairN[p], n: A.pairN[p], win: A.pairWin[p] / A.pairN[p] });
+      // pairSum is signed toward the lower index; re-sign to the rule direction via win share
+      results.push({
+        type, len, h, rule: r, all: summ(A.series), sameGroup: summ(A.seriesSame),
+        pairs: per.length ? {
+          covered: per.length,
+          pctPairsWinOver50: r2(per.filter((x) => x.win > 0.5).length / per.length * 100),
+          medianPairWin: r2([...per.map((x) => x.win)].sort((a, b) => a - b)[Math.floor(per.length / 2)] * 100),
+          pctPairsWin55: r2(per.filter((x) => x.win >= 0.55).length / per.length * 100),
+          pctPairsWin45: r2(per.filter((x) => x.win <= 0.45).length / per.length * 100),
+        } : null,
+        topPairs: per.filter((x) => x.n >= 100).sort((a, b) => b.win - a.win).slice(0, 10).map((x) => ({ pair: pairName(x.p), win: r2(x.win * 100), n: x.n })),
+      });
+    }
+  }
+  console.log(`done ${type}${len}`);
+}
+function pairName(p: number): string {
+  for (let a = 0; a < T; a++) { const rowLen = T - a - 1; if (p < rowLen) return `${tks[a].ticker}/${tks[a + 1 + p].ticker}`; p -= rowLen; }
+  return "?";
+}
+fs.writeFileSync(OUT, JSON.stringify({ meta: { freq: FREQ, unit: CFG.unit, names: T, pairs: NP, bars: N, from: axis[0], to: axis[N - 1], samples: samples.length, horizons: HS }, results }));
+console.log(`wrote ${OUT}: ${results.length} cells`);

@@ -1,91 +1,158 @@
-# MA extension & HARSI-flip study — results (2026-11-18)
+# MA extension & HARSI-flip study — results (2026-11-18, rev. 3)
 
-Plan and method: `docs/ma-extension-study-plan.md`. Script:
-`scripts/study-ma-extension.ts`, which uses the app's `maEngine` (12 MA types)
-and `harsi` (app defaults).
+Plan and method: `docs/ma-extension-study-plan.md`. Scripts (all use the app's
+`maEngine` 12 MA types, `harsi` defaults and `completedWeeks`):
+- `scripts/study-ma-extension.ts <prices> <out> D|W|DW`: each name vs the universe.
+- `scripts/study-ma-pairs.ts <prices> <out> D|W|DW`: every pair, long one leg, short the other.
 
-**Setup**
-- 75 workbook names: 74 REITs + 1 utility (prod, FactSet mode).
-- Dividend-adjusted daily prices, 2010-01-04 → 2026-11-18.
-- 786 weekly samples, 2011-01-03 → 2026-08-13.
-- Returns are relative to the equal-weight universe, measured from the next
-  day's close.
-- t-stats are Newey-West (Study 1) or calendar-block cluster-robust (Study 2).
-- bp figures are per holding period: 5d ≈ 1 week, 21d ≈ 1 month, 63d ≈ 3 months.
+**Universe**: 75 workbook names (74 REITs + 1 utility, prod FactSet mode),
+dividend-adjusted prices 2010-01-04 → 2026-11-18. Single-name returns are
+measured relative to the equal-weight universe. Pair returns are long-leg
+minus short-leg.
+
+| | D: daily on daily | W: weekly on weekly | DW: daily on weekly |
+|---|---|---|---|
+| Bars / sampling | daily, **every trading day** (3,930 days, 2011-01 → 2026-08) | completed ISO weeks, every week (815) | daily, every trading day (3,930) |
+| MA | daily MA, 10 / 20 / 50 / 100 / 200 d | weekly MA on weekly bars, 10 / 20 / 30 / 40 / 50 w | **weekly MA of the last completed week**, projected onto each day (`projectCompletedWeeks`, no look-ahead; checked by hand on O), 10 / 20 / 30 / 40 / 50 w |
+| Horizons | 5 / 21 / 63 d | 1 / 4 / 13 w | 5 / 21 / 63 d |
+| Entry | next day's close | close of the signal week | next day's close |
+| HARSI | daily candles | weekly candles | daily candles, MA side from the weekly MA |
+
+t-stats: Newey-West with lag = horizon, so overlapping samples are allowed for.
+In the pairs study, each day's pair spreads are averaged first, and the t-stat
+is taken over that daily series.
 
 ## Bottom line for a long/short book
 
-1. **1-week horizon: extension mean-reverts.** The more stretched name lags the
-   next week. Rank IC is negative in 18 of 60 MA cells (|t| > 2, every one
-   negative; ~3 expected by chance), mostly fast MAs (10–50 bars). A fresh cross
-   (≤ 5 bars) beats an old one at 1 week (20-bar SMA/EMA/KAMA: t −2.4 to −3.1).
-2. **1–3 month horizon on slow MAs (50–200): extension wins.** Among names
-   already above the MA, the top third by distance beats the bottom third by
-   +66 to +114 bp per 63 days (SMA 50 t 2.9, SMA 100 t 2.4, EMA 50 t 2.5,
-   EMA 100 t 2.2, SMA 200 t 2.0).
-   - Your exact pair (≥ 10 % above vs 2–4 % above) leans the same way:
-     SMA 50 +147 bp/63d (t 1.5), EMA 50 +270 bp (t 2.0), EMA 100 +112 bp (t 2.1).
-   - **Win rates are only 52–55 %.** It is a magnitude edge (the extended
-     names' winners run), not a hit-rate edge.
-3. **That edge is momentum, not distance.** Put trailing 63-day return into
-   the same weekly regression and distance from the MA turns **negative**:
-   about −45 to −74 bp per 1 sd at 21d for 50/100-bar MAs (t −2.2 to −2.4),
-   while trailing return carries the positive edge (t +2.5 to +2.9).
-   - Read: **between two names with the same trailing return, the one closer
-     to its MA does better** ("more room to run"). Between two names with the
-     same distance, the stronger trailing return does better.
-   - In practice: rank on momentum, then use distance from the MA as a
-     tiebreaker or entry filter that favours the less stretched name.
-4. **The return profile is a U, not a line.** On the 50-bar SMA at 63d:
-   - Names more than 10 % below: +382 bp (t 1.5, ~3 names a week).
-   - Names more than 10 % above: +130 bp (t 1.7).
-   - The crowded middle (−7 % … +2 %): −53 to −94 bp (t −2.1 to −3.6). This
-     part is solid.
-   - Being near the MA in either direction is the weakest place to be.
-5. **Time since cross: depends on horizon.** Fresh beats old at 1 week (see 1).
-   At 3 months an established trend (≥ 40 bars above the 20-bar SMA) beats a
-   fresh cross by +128 bp (t 2.4). On slower MAs the gap isn't significant.
-6. **MA type matters less than length.** SMA / EMA / WMA / T3 / ALMA behave
-   alike. The lag-reduced types (HMA, TEMA, DEMA, LSMA, SLSMA) show more of the
-   1-week reversal and less of the 3-month momentum. KAMA / FRAMA sit in between.
-7. **It is weaker lately.** Signs agree in both halves, but the 63d IC on slow
-   MAs fell from ~0.05–0.07 (2011–18) to ~0.01–0.02 (2019–26). Size positions
-   with that in mind.
+The three setups agree on every point below. Where they differ, the difference is noted.
+
+1. **Short horizon: extension mean-reverts.** The more stretched name lags over
+   the next week.
+   - Single-name rank IC at 5 d / 1 w, cells significantly negative (no
+     significant positive cell anywhere):
+
+     | D | W | DW |
+     |---|---|---|
+     | 19 / 60 | 13 / 60 | 7 / 60 |
+
+   - It sits mostly in fast or lag-reduced MAs (HMA, DEMA, TEMA, LSMA). It is
+     strongest against **daily** MAs. Daily price vs a weekly MA shows less of
+     it, because the weekly MA moves slowly.
+   - **Fresh cross vs old cross at 1 week: fresh wins** (D: 20-bar SMA,
+     single-name t −2.3; all-pairs long-old −26 bp, t −2.3).
+2. **About 3 months: when both names are above the MA, long the more extended
+   one.**
+   - All-pairs rule *"both above the MA → long the more extended leg"*, about
+     900 qualifying pairs a day:
+     - D: SMA 50 +46 bp / 63 d (t 2.4), EMA 50 +48 bp (t 2.7).
+     - W: EMA 20 w +41 bp / 13 w (t 2.4).
+     - DW: SMA / EMA 10 w +44 / +45 bp (t 2.3 / 2.5), 20 w +37 to +39 bp (t 2.3).
+     - **Two thirds of all pairs (65–67 %) win more often than not** under this
+       rule. Per-day win rate is ~51 %; the edge is in the size of the wins.
+     - It held up post-2019, e.g. D SMA 50 early / late +45 / +46 bp. Pure
+       momentum (long the stronger trailing 3-month return) did not:
+       +60 / −7 bp.
+   - **Your exact pair, ≥ 10 % above vs 2–4 % above, long the extended leg**
+     (40–75 such pairs a day):
+
+     | Setup | 3-month spread | Win rate |
+     |---|---|---|
+     | W, EMA 20 w | +144 bp (t 2.7) | 55.5 % |
+     | W, EMA 40 w | +111 bp (t 2.6) | 54 % |
+     | DW, EMA 20 w | +107 bp (t 2.3) | 54 % |
+     | D, EMA 50 | +275 bp (t 1.9) | 54 % |
+
+     - Same sub-industry only: W EMA 20 w +118 bp (t 2.0), DW EMA 20 w
+       +104 bp (t 2.0).
+     - Per pair, 61–71 % of pairs win more often than not.
+   - Single-name confirmation, top vs bottom third of above-MA names over
+     3 months:
+     - D: SMA 50 +103 bp (t 2.9).
+     - W: SMA 20 w +87 bp (t 2.5).
+     - DW: SMA / EMA 10 w +97 / +93 bp (t 2.65 / 2.64).
+     - DW is already positive at 1 month (20–30 w: +28 to +31 bp, t ≈ 2.0),
+       earlier than either D or W.
+3. **About 1 month: same trailing return → long the one nearer its MA.**
+   - All-pairs rule *"both above the MA with trailing 3-month returns within
+     2 pp → long the leg nearer its MA"*:
+     - D: EMA 50 +14 bp / 21 d (t 2.2).
+     - W: EMA 10 w +24 bp / 4 w (t 3.3; same sub-industry t 2.5).
+     - DW: EMA 10 w +15 bp / 21 d (t 2.4).
+   - The single-name regression agrees. With trailing return controlled,
+     distance from the MA is negative at 1 month (D t −2.3 to −3.2, W t −2.5
+     to −3.3, DW t −2.0 to −2.9), and trailing return carries the positive
+     sign (t +2.5 to +3.0).
+   - **This fades by 3 months.** The rule is slightly negative there and not
+     significant, and in the regression neither direction is significant.
+   - Correction to rev. 2: there I said the extension edge "is momentum, not
+     distance". That holds out to about a month. At 3 months, extension pays
+     on top of what trailing return explains (point 2).
+4. **The return profile around the MA is a U.** Over 3 months:
+
+   | | Just below / at the MA (−4 % … 0 %) | > 10 % above | > 10 % below |
+   |---|---|---|---|
+   | D, 50-day SMA | −79 to −89 bp (t −3.1 to −3.6) | +147 bp (t 1.6) | +382 bp (t 1.5, few names) |
+   | W, 10-week SMA | −81 to −91 bp (t −2.7 to −3.2) | +214 bp (t 1.6) | |
+   | DW, 10-week SMA | −75 to −87 bp (t −3.0 to −3.5) | +155 bp (t 1.6) | |
+
+   - With no condition on which side of the MA each leg is, the all-pairs
+     rule "long the more extended leg" shows **nothing**. The two arms of the
+     U cancel, so condition on both legs being above.
+5. **Time since cross: depends on horizon.**
+   - Fresh wins at 1 week (point 1).
+   - An established trend wins later:
+     - D: ≥ 40 days above the 20-SMA vs ≤ 5 days, all-pairs +114 bp / 63 d (t 2.4).
+     - W: ≥ 8 weeks above the 20 w EMA, +48 bp / 4 w (t 2.0).
+   - Daily price vs a weekly MA shows no reliable age effect.
+6. **MA type matters less than length.** SMA / EMA / WMA / T3 / ALMA agree.
+   The lag-reduced types (HMA, DEMA, TEMA, LSMA) carry more of the short-term
+   reversal and less of the 3-month extension edge.
+7. **Single-name ICs are weaker since 2019 in all setups.** The all-pairs
+   extension rule held up better (point 2).
 
 ## Study 2 — HARSI green flip, above vs below the MA
 
-**No usable edge.**
-- Across 12 MAs × 3 horizons, above-MA flips minus below-MA flips are within
-  ±17 bp, and nearly every t is under 1.5.
-- In the same-week pair test (one name flips green above its MA, another below),
-  the above-MA name wins 49–51 % of pairs.
-- Peer-relative (vs sub-industry) cells clearing |t| > 2: 3 of 66 (HMA 50,
-  LSMA 50, SLSMA 50 at 5 days, +8 to +10 bp). That's chance level.
-- HARSI flips green very often (~30 k flips across 75 names in 15 years), so
-  the flip alone carries little information.
-- The only hint repeats Study 1's U-shape: green flips more than 5 % **below**
-  the 50/200-bar MA did best at 21d (+23 to +49 bp, t 1.1 to 1.8). Flips just
-  below or just above the MA did worst. Not significant.
-- Red-flip mirror: when both names flip red the same week, the one **below**
-  its 50-SMA beat the one above by 22 bp over 5 days (t −2.75 for above − below;
-  10d t −1.8). Single cell, treat as a lead only.
+**No edge in any of the three setups.**
+- Single name, above-MA flips minus below-MA flips:
+  - D: −17 … +16 bp.
+  - W: −33 … +14 bp.
+  - DW: −18 … +12 bp.
+  - No raw difference clears |t| > 2.
+- All-pairs rule *"both flip green in the same window → long the above-MA
+  leg"*: nothing at any horizon (D t ≤ 1.5, W ≤ 1.3, DW ≤ 1.4). Pair win
+  rates are 47–53 %.
+- Peer-relative cells clearing |t| > 2 are at chance level (D 3/60, W 0/60,
+  DW 3/60). The ones that clear are the same HMA/LSMA short-horizon cells,
+  +8 to +15 bp.
+- The only hint is the U again: green flips more than 5 % below the MA did
+  best at the longest horizon, but never significantly.
+- **Red-flip mirror, a modest lead that replicates.** When both names flip
+  red in the same week, the leg **below** its MA beats the one above over
+  5 days:
+  - D, 50-day SMA: +22 bp (t 2.7).
+  - DW, 10 w SMA / EMA: +18 / +20 bp (t 2.45 / 2.2).
+  - It doesn't show on weekly candles. For a short book: when two names both
+    turn red, the one still above its MA is the better short over the next week.
 
 ## Caveats
 
-- **Survivorship**: today's names only. Names that failed and dropped out would
-  most likely have hurt the "far below the MA" bucket.
-- **Universe**: ~74 REITs. Results may not carry over to other sectors.
-- **Multiple testing**: 180 Study-1 cells and 66 Study-2 cells. Only patterns
-  that repeat across neighbouring MAs and horizons, and in both halves, are
-  called findings above.
-- **No transaction costs.** The 1-week reversal (5–35 bp/week) is the most
+- **Survivorship**: today's names only.
+- **Universe**: ~74 REITs; results may not carry over to other sectors.
+- **No transaction costs.** The 1-week effects (10–35 bp) are the most
   cost-sensitive.
+- **Multiple testing**: about 180 single-name and 168 all-pairs cells per
+  setup. Only patterns that repeat across neighbouring MAs, horizons and
+  setups are called findings.
+- **Don't use a per-pair leaderboard.** The "most consistent pairs" are
+  dominated by AHR, which listed in 2024 and has a short history in a
+  straight-line run. Daily samples overlap, so 100 observations is only
+  about 5 months.
 
 ## Ideas worth a follow-up run
 
-- Momentum-ranked pairs with a distance tiebreaker, tested as an actual
-  long/short book (monthly rebalance, costs).
-- HARSI as **level/regime** (the app's MTF Deciles) instead of flips,
-  crossed with MA distance.
-- Distance normalised by volatility (distance ÷ ATR %), so 10 % on a calm name
-  and 10 % on a volatile one aren't treated alike.
+- Turn points 2 + 3 into a costed long/short pair book, weekly rebalance:
+  among pairs with both legs above the MA, long the more extended leg for a
+  3-month hold, but prefer the nearer leg when trailing returns are close and
+  the hold is 1 month.
+- HARSI as a **level/regime** (the app's MTF Deciles) crossed with MA distance.
+- Distance normalised by volatility (distance ÷ ATR %).

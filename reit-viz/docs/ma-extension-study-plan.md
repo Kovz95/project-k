@@ -1,6 +1,6 @@
 # MA extension & HARSI-flip relative-performance study — plan
 
-Status: PLAN + first offline run (2026-11-18). Results: `docs/ma-extension-study-results.md`.
+Status: PLAN + offline runs D / W / DW + all-pairs (2026-11-18, rev. 3). Results: `docs/ma-extension-study-results.md`.
 
 ## 1. The questions (long/short framing)
 
@@ -48,9 +48,34 @@ app's defaults), on the app's universe.
 
 ## 4. Method
 
-Sampling: every 5th trading day (weekly) from 2011 on, after MA warm-up.
-Forward returns are measured from the **next day's close** (no same-bar
-look-ahead), over 5 / 21 / 63 trading days.
+Sampling and frequency (rev. 2–3; rev. 1 sampled every 5th day). Three setups:
+- **D**: daily bars, sampled **every trading day** from 2011, daily MAs,
+  entry at the next day's close, horizons 5 / 21 / 63 d.
+- **W**: completed ISO-week bars (`completedWeeks` conventions; the running
+  week is dropped), every week, weekly MAs and weekly HARSI, entry at the
+  signal week's close, horizons 1 / 4 / 13 w.
+- **DW (daily on weekly)**: daily bars sampled every day, against the
+  **weekly MA of the last completed week** (`projectCompletedWeeks`, the same
+  no-look-ahead rule as HARSI Deciles), daily HARSI, horizons 5 / 21 / 63 d.
+
+Newey-West lag = horizon in bars, because every bar is sampled.
+
+### Study 3 — all pairs (rev. 3)
+
+Every unordered pair of the universe (75 names → 2,775 pairs), every bar, in
+all three setups. Each rule picks a long and a short leg, and the result is
+the spread return. Rules:
+- R1: both legs above the MA → long the more extended one.
+  - R1b: the near leg 2–4 % above, the far leg ≥ 10 % → long the extended one.
+  - R1c: no condition on side.
+- R2: both above, trailing 3-month returns within 2 pp → long the leg nearer its MA.
+- R3: both above, one ≥ 40 bars since the cross and the other ≤ 5 → long the old one.
+- R4: both flip HARSI green in the same window, on opposite sides → long the above-MA leg.
+- R5 (benchmark): long the stronger trailing 3-month return.
+
+Statistics: each day's spreads are averaged, then a Newey-West t over days.
+Also reported: the same-sub-industry subset, the early/late halves, and the
+per-pair share of pairs whose rule wins more than half the time.
 
 **Relative return** = the name's return minus the equal-weight universe mean
 that week (and a second version minus its sub-industry mean, for groups of ≥ 3).

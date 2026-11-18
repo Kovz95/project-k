@@ -1,15 +1,60 @@
 // MA extension & HARSI-flip relative-performance study (docs/ma-extension-study-plan.md).
 // Uses the app's own engines: lib/maEngine (12 MA types) and lib/harsi (app defaults).
 //
-// Run: npx tsx scripts/study-ma-extension.ts <prices.json> <out.json>
+// Run: npx tsx scripts/study-ma-extension.ts <prices.json> <out.json> [D|W]
+//   D = daily bars, sampled EVERY trading day; horizons 5 / 21 / 63 days.
+//   W = completed ISO-week bars (lib/completedWeeks conventions: close = last
+//       close, high = max, low = min), sampled every week; horizons 1 / 4 / 13
+//       weeks; MAs and HARSI computed on the weekly candles.
 // prices.json = { TICKER: { meta:{subindustry…}, dates[], o[], h[], l[], c[], a[] } }
 // (Yahoo OHLC + adjusted close, as served by /api/yahoo-prices/:t).
 import fs from "fs";
 import { computeMaByType, MA_TYPES, type MaType } from "../client/src/lib/maEngine";
 import { harsiCompute } from "../client/src/lib/harsi";
+import { isoWeekOf, weeklyBarsFromDaily, projectCompletedWeeks } from "../client/src/lib/completedWeeks";
 
-const [, , PRICES = "prices.json", OUT = "study-out.json"] = process.argv;
+const [, , PRICES = "prices.json", OUT = "study-out.json", FREQ_ARG = "D"] = process.argv;
+// D = daily bars + daily MAs; W = weekly bars + weekly MAs;
+// DW = daily bars (sampled every day, daily horizons, daily HARSI) against a WEEKLY MA —
+//      the last COMPLETED week's MA, projected onto each day (lib/completedWeeks, no look-ahead).
+const FREQ: "D" | "W" | "DW" = (["D", "W", "DW"] as const).find((f) => f === FREQ_ARG.toUpperCase()) ?? "D";
 const raw: Record<string, any> = JSON.parse(fs.readFileSync(PRICES, "utf8"));
+
+// Per-frequency settings. Weekly lengths/horizons are the daily ones ÷ 5 where
+// that is meaningful (40-week ≈ 200-day MA, 13 weeks ≈ 63 days).
+const CFG = FREQ === "D"
+  ? { HS: [5, 21, 63], LENS: [10, 20, 50, 100, 200], S2_HS: [5, 10, 21], S2_LENS: [20, 50, 200], BASE_LEN: 50, FRESH: 5, OLD: 40, PAIR_WIN: 5, MIN_HIST: 0, unit: "d" }
+  : FREQ === "DW"
+  ? { HS: [5, 21, 63], LENS: [10, 20, 30, 40, 50], S2_HS: [5, 10, 21], S2_LENS: [10, 20, 40], BASE_LEN: 10, FRESH: 5, OLD: 40, PAIR_WIN: 5, MIN_HIST: 0, unit: "d" }
+  : { HS: [1, 4, 13], LENS: [10, 20, 30, 40, 50], S2_HS: [1, 2, 4], S2_LENS: [10, 20, 40], BASE_LEN: 10, FRESH: 1, OLD: 8, PAIR_WIN: 1, MIN_HIST: 0, unit: "w" };
+
+// Weekly: collapse each ticker's daily bars into ISO weeks; drop the running (unfinished) week.
+if (FREQ === "W") {
+  let lastDate = "";
+  for (const t of Object.values(raw)) { const d = t.dates[t.dates.length - 1]; if (d > lastDate) lastDate = d; }
+  const lastDay = new Date(lastDate + "T00:00:00Z").getUTCDay(); // 5 = Friday
+  const runningWeek = lastDay >= 1 && lastDay <= 4 ? isoWeekOf(lastDate) : ""; // Mon–Thu: week not finished
+  for (const t of Object.values(raw)) {
+    const W = { dates: [] as string[], o: [] as number[], h: [] as number[], l: [] as number[], c: [] as number[], a: [] as number[], keys: [] as string[] };
+    for (let k = 0; k < t.dates.length; k++) {
+      const c = t.c[k], a = t.a[k];
+      if (!(c > 0) || !(a > 0)) continue;
+      const key = isoWeekOf(t.dates[k]);
+      if (key === runningWeek) continue;
+      const j = W.keys.length - 1;
+      if (j < 0 || W.keys[j] !== key) {
+        W.keys.push(key); W.dates.push(key); W.o.push(t.o[k]); W.h.push(t.h[k]); W.l.push(t.l[k]); W.c.push(c); W.a.push(a);
+      } else {
+        // adjusted high/low use each day's own factor, so keep them in adjusted terms
+        const fNow = a / c, fW = W.a[j] / W.c[j];
+        const hiAdj = Math.max(W.h[j] * fW, t.h[k] * fNow), loAdj = Math.min(W.l[j] * fW, t.l[k] * fNow);
+        W.c[j] = c; W.a[j] = a;
+        W.h[j] = hiAdj / fNow; W.l[j] = loAdj / fNow; // stored unadjusted against the new close
+      }
+    }
+    t.dates = W.dates; t.o = W.o; t.h = W.h; t.l = W.l; t.c = W.c; t.a = W.a;
+  }
+}
 
 // ── Axis + dividend-adjusted OHLC per ticker ──
 const axisSet = new Set<string>();
@@ -46,14 +91,31 @@ function onPresent(tk: Tk, fn: (c: number[], h: number[], l: number[]) => (numbe
   return out;
 }
 
+/** The MA a bar is compared with: same-timeframe MA (D, W), or for DW the MA of
+ *  the weekly bars built from the dailies, each day seeing the last completed week. */
+function maSeries(tk: Tk, type: MaType, len: number): (number | null)[] {
+  if (FREQ !== "DW") return onPresent(tk, (c, h, l) => computeMaByType(c, len, type, { highs: h, lows: l }));
+  const idx: number[] = [];
+  for (let i = 0; i < N; i++) if (tk.close[i] != null) idx.push(i);
+  const c = idx.map((i) => tk.close[i] as number), h = idx.map((i) => tk.high[i] as number), l = idx.map((i) => tk.low[i] as number);
+  const wk = weeklyBarsFromDaily(idx.map((i) => axis[i]), c, h, l);
+  const proj = projectCompletedWeeks(computeMaByType(wk.closes, len, type, { highs: wk.highs, lows: wk.lows }), wk);
+  const out = new Array<number | null>(N).fill(null);
+  idx.forEach((i, k) => { out[i] = proj[k]; });
+  return out;
+}
+
 // ── Forward returns (entry = next bar's close) and universe / group means ──
-const HS = [5, 21, 63];
+const HS = CFG.HS;
+// Entry: daily bars (D, DW) = next day's close (signal uses today's close); weekly = the close
+// of the week the signal formed on (the standard weekly convention; next-bar would skip a week).
+const EL = FREQ === "W" ? 0 : 1;
 const fwd: Record<number, (number | null)[][]> = {};
 for (const h of HS) {
   fwd[h] = tks.map((tk) => {
     const r = new Array<number | null>(N).fill(null);
-    for (let i = 0; i + 1 + h < N; i++) {
-      const a = tk.close[i + 1], b = tk.close[i + 1 + h];
+    for (let i = 0; i + EL + h < N; i++) {
+      const a = tk.close[i + EL], b = tk.close[i + EL + h];
       if (a != null && b != null) r[i] = b / a - 1;
     }
     return r;
@@ -61,9 +123,9 @@ for (const h of HS) {
 }
 // excess vs universe, and vs sub-industry (groups with ≥ 3 names that day)
 const ex: Record<number, (number | null)[][]> = {}, exG: Record<number, (number | null)[][]> = {};
-for (const h of [...HS, 10]) {
+for (const h of [...new Set([...HS, ...CFG.S2_HS])]) {
   if (!fwd[h]) {
-    fwd[h] = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = 0; i + 1 + h < N; i++) { const a = tk.close[i + 1], b = tk.close[i + 1 + h]; if (a != null && b != null) r[i] = b / a - 1; } return r; });
+    fwd[h] = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = 0; i + EL + h < N; i++) { const a = tk.close[i + EL], b = tk.close[i + EL + h]; if (a != null && b != null) r[i] = b / a - 1; } return r; });
   }
   ex[h] = tks.map(() => new Array<number | null>(N).fill(null));
   exG[h] = tks.map(() => new Array<number | null>(N).fill(null));
@@ -86,8 +148,9 @@ for (const h of [...HS, 10]) {
     }
   }
 }
-// trailing 63-day return (for the momentum control)
-const past63 = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = 63; i < N; i++) { const a = tk.close[i - 63], b = tk.close[i]; if (a != null && b != null) r[i] = b / a - 1; } return r; });
+// trailing ~3-month return (63 days / 13 weeks) for the momentum control
+const PAST = FREQ === "W" ? 13 : 63;
+const past63 = tks.map((tk) => { const r = new Array<number | null>(N).fill(null); for (let i = PAST; i < N; i++) { const a = tk.close[i - PAST], b = tk.close[i]; if (a != null && b != null) r[i] = b / a - 1; } return r; });
 
 // ── Stats helpers ──
 const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length;
@@ -114,19 +177,21 @@ function corr(a: number[], b: number[]): number {
   for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
   return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : NaN;
 }
-const lagFor = (h: number) => Math.max(1, Math.ceil(h / 5));
+// every bar is sampled, so h-bar returns overlap for h bars: Newey-West lag = h
+const lagFor = (h: number) => Math.max(1, h);
 const bp = (v: number) => Math.round(v * 1e4 * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 // sample weeks: every 5th bar once 210 bars of history exist, leaving room for the longest horizon
 const START = axis.findIndex((d) => d >= "2011-01-01");
 const weeks: number[] = [];
-for (let i = START; i + 1 + 63 < N; i += 5) weeks.push(i);
+const HMAX = Math.max(...HS);
+for (let i = START; i + EL + HMAX < N; i++) weeks.push(i); // every bar (day or week)
 const HALF = axis.findIndex((d) => d >= "2019-01-01");
 console.log(`${weeks.length} sample weeks ${axis[weeks[0]]} → ${axis[weeks[weeks.length - 1]]}`);
 
 // ── Study 1 ──
-const LENS = [10, 20, 50, 100, 200];
+const LENS = CFG.LENS;
 interface Cell { type: MaType; len: number; h: number; ic: number; icT: number; icPos: number; icEarly: number; icLate: number;
   buckets: Record<string, { bp: number; t: number; n: number }>;
   pair: { spreadBp: number; t: number; win: number; weeks: number } | null;
@@ -153,7 +218,7 @@ for (const type of MA_TYPES) {
     // dist (%) and signed age per ticker
     const dist: (number | null)[][] = [], age: (number | null)[][] = [];
     for (const tk of tks) {
-      const ma = onPresent(tk, (c, h, l) => computeMaByType(c, len, type, { highs: h, lows: l }));
+      const ma = maSeries(tk, type, len);
       const d = new Array<number | null>(N).fill(null), a = new Array<number | null>(N).fill(null);
       let run = 0, side = 0;
       for (let i = 0; i < N; i++) {
@@ -212,8 +277,8 @@ for (const type of MA_TYPES) {
           ter.push({ spread: s / tot, win: wins / tot });
         }
         // time since cross: established (≥ 40 bars above) − fresh (≤ 5 bars above)
-        const fresh = ks.filter((k) => { const a = age[k][w]; return a != null && a > 0 && a <= 5; });
-        const old = ks.filter((k) => { const a = age[k][w]; return a != null && a >= 40; });
+        const fresh = ks.filter((k) => { const a = age[k][w]; return a != null && a > 0 && a <= CFG.FRESH; });
+        const old = ks.filter((k) => { const a = age[k][w]; return a != null && a >= CFG.OLD; });
         if (fresh.length && old.length) {
           let wins = 0, tot = 0, s = 0;
           for (const b of old) for (const a of fresh) { const d = (E[b][w] as number) - (E[a][w] as number); s += d; tot++; if (d > 0) wins++; }
@@ -256,10 +321,10 @@ const harsiGreen = tks.map((tk) => {
   idx.forEach((i, k) => { const c = r.haClose[k], o = r.haOpen[k]; g[i] = c == null || o == null ? null : c > o; });
   return g;
 });
-const S2_HS = [5, 10, 21];
+const S2_HS = CFG.S2_HS;
 const S2_MAS: [MaType, number][] = [];
-for (const t of ["SMA", "EMA", "HMA", "KAMA"] as MaType[]) for (const l of [20, 50, 200]) S2_MAS.push([t, l]);
-for (const t of MA_TYPES) if (!S2_MAS.some(([a, b]) => a === t && b === 50)) S2_MAS.push([t, 50]);
+for (const t of ["SMA", "EMA", "HMA", "KAMA"] as MaType[]) for (const l of CFG.S2_LENS) S2_MAS.push([t, l]);
+for (const t of MA_TYPES) if (!S2_MAS.some(([a, b]) => a === t && b === CFG.BASE_LEN)) S2_MAS.push([t, CFG.BASE_LEN]);
 
 /** Cluster-robust (calendar blocks) mean t and two-group difference t. */
 function clusterMeanT(vals: { y: number; blk: number }[]) {
@@ -285,9 +350,9 @@ function clusterDiffT(a: { y: number; blk: number }[], b: { y: number; blk: numb
 interface S2Cell { flip: "green" | "red"; type: MaType; len: number; h: number; above: any; below: any; diff: any; aboveNear: any; aboveFar: any; belowNear: any; belowFar: any; pair: any; abovePeer: any; belowPeer: any; diffPeer: any }
 const s2: S2Cell[] = [];
 for (const [type, len] of S2_MAS) {
-  const ma = tks.map((tk) => onPresent(tk, (c, h, l) => computeMaByType(c, len, type, { highs: h, lows: l })));
+  const ma = tks.map((tk) => maSeries(tk, type, len));
   for (const flip of ["green", "red"] as const) {
-    if (flip === "red" && !(len === 50 && ["SMA", "EMA"].includes(type))) continue;
+    if (flip === "red" && !(len === CFG.BASE_LEN && ["SMA", "EMA"].includes(type))) continue;
     for (const h of S2_HS) {
       const E = ex[h], EG = exG[h];
       const grp: Record<string, { y: number; blk: number }[]> = { above: [], below: [], aboveNear: [], aboveFar: [], belowNear: [], belowFar: [], abovePeer: [], belowPeer: [] };
@@ -308,7 +373,7 @@ for (const [type, len] of S2_MAS) {
           grp[side + (far ? "Far" : "Near")].push({ y, blk });
           const yg = EG[k][i];
           if (yg != null) grp[side + "Peer"].push({ y: yg, blk });
-          const wkey = Math.floor(i / 5);
+          const wkey = Math.floor(i / CFG.PAIR_WIN);
           const wv = byWindow.get(wkey) ?? { a: [], b: [] };
           (side === "above" ? wv.a : wv.b).push(y);
           byWindow.set(wkey, wv);
@@ -335,5 +400,5 @@ for (const [type, len] of S2_MAS) {
   }
 }
 
-fs.writeFileSync(OUT, JSON.stringify({ meta: { names: T, days: N, from: axis[0], to: axis[N - 1], weeks: weeks.length, firstWeek: axis[weeks[0]], lastWeek: axis[weeks[weeks.length - 1]] }, study1: cells, study2: s2 }));
+fs.writeFileSync(OUT, JSON.stringify({ meta: { freq: FREQ, unit: CFG.unit, horizons: HS, lens: LENS, names: T, days: N, from: axis[0], to: axis[N - 1], weeks: weeks.length, firstWeek: axis[weeks[0]], lastWeek: axis[weeks[weeks.length - 1]] }, study1: cells, study2: s2 }));
 console.log(`wrote ${OUT}: ${cells.length} study-1 cells, ${s2.length} study-2 cells`);
