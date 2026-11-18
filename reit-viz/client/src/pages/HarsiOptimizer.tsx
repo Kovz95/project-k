@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -1483,7 +1483,8 @@ export default function HarsiOptimizer() {
     [restoreWorkspaceState]
   );
 
-  useWorkspaceTab("harsi-optimizer", getWorkspaceState, restoreWorkspaceState);
+  const [wsSave, wsLoad] = useRankWorkspace(getWorkspaceState, restoreWorkspaceState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  useWorkspaceTab("harsi-optimizer", wsSave, wsLoad);
 
   // ── Processed rows ─────────────────────────────────────────────────────────
 

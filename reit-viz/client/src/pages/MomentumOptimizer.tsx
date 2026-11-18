@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/MomentumOptimizer-rZsUBkFq.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
@@ -1134,7 +1134,8 @@ export default function MomentumOptimizer() {
     if ("universePin" in saved) universePin.hydrate(saved.universePin);
   }, [pairComboPicker, setResults, setFrequency, setInputSelection, setBasketMode, cf.setAll, cfScreen.setAll, universePin.hydrate]);
 
-  useWorkspaceTab("momentum-optimizer", serializeState, hydrateState);
+  const [wsSave, wsLoad] = useRankWorkspace(serializeState, hydrateState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  useWorkspaceTab("momentum-optimizer", wsSave, wsLoad);
 
   // Presets capture settings only — not the run target, results, or view state.
   const captureForPreset = useCallback(() => {

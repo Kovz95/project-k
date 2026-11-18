@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/ZScoreOptimizer-Dl9PXr46.js on 2026-06-16
+import { useRankWorkspace } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import MetricPicker from "@/components/MetricPicker";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -1045,7 +1046,8 @@ export default function ZScoreOptimizer() {
     if ("universePin" in saved) universePin.hydrate(saved.universePin);
   }, [setFrequency, setResults, setBasketMode, pairComboPicker, cfScreen.setAll, cfResults.setAll, cfHeatmap.setAll, cfWindows.setAll, universePin.hydrate]);
 
-  useWorkspaceTab("z-optimizer", serializeState, hydrateState);
+  const [wsSave, wsLoad] = useRankWorkspace(serializeState, hydrateState, rankBy, setRankBy, RANK_BY_OPTIONS.map((o) => o.value));
+  useWorkspaceTab("z-optimizer", wsSave, wsLoad);
 
   // Presets capture settings only — not the run target, results, or view state.
   const captureForPreset = useCallback(() => {

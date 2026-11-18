@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -392,7 +392,8 @@ export default function SlowStochOptimizer() {
     setStochCloseOnly(saved.stochCloseOnly === true);
   }, [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll, universePin.hydrate]);
 
-  useWorkspaceTab("slow-stoch-optimizer", serializeState, hydrateState);
+  const [wsSave, wsLoad] = useRankWorkspace(serializeState, hydrateState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  useWorkspaceTab("slow-stoch-optimizer", wsSave, wsLoad);
 
   const captureInputs = useCallback(() => {
     const { selectedTicker: _st, results: _r, expandedTicker: _et, runSort: _rs, ...rest } = serializeState();

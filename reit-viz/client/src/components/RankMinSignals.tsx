@@ -6,6 +6,9 @@ import * as React from "react";
 import { Hinted } from "@/components/Hinted";
 import { RANK_MIN_SIGNALS } from "@/lib/forwardReturns";
 
+/** The shared Rank by values (lib/forwardReturns RANK_BY_OPTIONS). */
+export const OPTIMIZER_RANK_BY_VALUES = ["composite", "hitRate", "avgReturn", "profitFactor"] as const;
+
 const KEY = "optimizer-rank-min-signals";
 const EVT = "optimizer-rank-min-signals-change";
 const clamp = (n: number) => Math.max(0, Math.min(999, Math.round(n)));
@@ -33,6 +36,35 @@ export function useRankMinSignals(): [number, (n: number) => void] {
     window.dispatchEvent(new Event(EVT));
   }, []);
   return [n, set];
+}
+
+/**
+ * Wrap a page's workspace save/restore pair so Rank by (and Min signals, where the page has it)
+ * ride along with the workspace. Restore only applies values that are present and valid, so
+ * workspaces saved before this keep the page's current choice.
+ */
+export function useRankWorkspace(
+  save: () => any,
+  load: (s: any) => void,
+  rankBy: string,
+  setRankBy: (v: string) => void,
+  allowed: readonly string[],
+  minSignals?: number,
+  setMinSignals?: (n: number) => void,
+): [() => any, (s: any) => void] {
+  const allowedKey = allowed.join("|");
+  const wsSave = React.useCallback(() => {
+    const base = save() ?? {};
+    return minSignals === undefined ? { ...base, rankBy } : { ...base, rankBy, rankMinSignals: minSignals };
+  }, [save, rankBy, minSignals]);
+  const wsLoad = React.useCallback((s: any) => {
+    load(s);
+    if (!s || typeof s !== "object") return;
+    if (typeof s.rankBy === "string" && allowedKey.split("|").includes(s.rankBy)) setRankBy(s.rankBy);
+    if (setMinSignals && typeof s.rankMinSignals === "number" && Number.isFinite(s.rankMinSignals)) setMinSignals(s.rankMinSignals);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load, allowedKey]);
+  return [wsSave, wsLoad];
 }
 
 const HINT = {

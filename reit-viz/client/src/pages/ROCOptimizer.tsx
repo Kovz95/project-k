@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -1560,7 +1560,8 @@ export default function ROCOptimizer() {
     [pairComboState, cfMain.setAll, cfGridLong.setAll, cfGridShort.setAll, universePin.hydrate]
   );
 
-  useWorkspaceTab("roc-optimizer", captureInputs, applyInputs);
+  const [wsSave, wsLoad] = useRankWorkspace(captureInputs, applyInputs, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  useWorkspaceTab("roc-optimizer", wsSave, wsLoad);
 
   const captureInputsForPreset = useCallback(() => {
     const all = captureInputs();

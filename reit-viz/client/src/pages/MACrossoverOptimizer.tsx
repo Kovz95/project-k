@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -1394,7 +1394,8 @@ export default function MACrossoverOptimizer() {
     [setInputSelection, pairCombo, setResults, setGridResults, setBasketMode, cf.setAll, cfScreen.setAll, cfGridLong.setAll, cfGridShort.setAll, universePin.hydrate]
   );
 
-  useWorkspaceTab("ma-crossover-optimizer", captureState, restoreState);
+  const [wsSave, wsLoad] = useRankWorkspace(captureState, restoreState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  useWorkspaceTab("ma-crossover-optimizer", wsSave, wsLoad);
 
   const capturePresetInputs = useCallback(() => {
     const all = captureState();

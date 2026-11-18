@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ComboOptimizer-DeA6DroV.js on 2026-06-11
 
+import { useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -390,7 +391,8 @@ export default function ComboOptimizer() {
     if ("universePin" in state) universePin.hydrate(state.universePin);
   }
 
-  useWorkspaceTab("combo-optimizer", captureInputs, applyInputs);
+  const [wsSave, wsLoad] = useRankWorkspace(captureInputs, applyInputs, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES);
+  useWorkspaceTab("combo-optimizer", wsSave, wsLoad);
 
   // Pair combo picker ref (for hydrate)
   const pairComboPickerRef = useRef<any>(null);

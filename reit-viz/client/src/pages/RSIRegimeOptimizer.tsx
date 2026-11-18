@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { getHint } from "@/lib/hints/types";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -944,7 +944,8 @@ export default function RSIRegimeOptimizer() {
     [setFrequency, setInputSelection, cfResults.setAll, universePin.hydrate]
   );
 
-  useWorkspaceTab("rsi-regime-optimizer", getWorkspaceState, restoreWorkspaceState);
+  const [wsSave, wsLoad] = useRankWorkspace(getWorkspaceState, restoreWorkspaceState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  useWorkspaceTab("rsi-regime-optimizer", wsSave, wsLoad);
 
   // Presets capture settings only — not the run target, results, or view state.
   const captureForPreset = useCallback(() => {

@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/Oscillators-BTlPqSR6.js on 2026-06-12
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getHint } from "@/lib/hints/types";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -1340,7 +1340,8 @@ export default function Oscillators() {
     setStochCloseOnly(saved.stochCloseOnly === true);
   }, [cf.setAll, universePin.hydrate]);
 
-  (useWorkspaceTab as any)("oscillators", captureInputs, applyInputs);
+  const [wsSave, wsLoad] = useRankWorkspace(captureInputs, applyInputs, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  (useWorkspaceTab as any)("oscillators", wsSave, wsLoad);
 
   const presetCaptureInputs = useCallback(() => {
     const state = captureInputs();

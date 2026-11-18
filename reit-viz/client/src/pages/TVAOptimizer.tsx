@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/TVAOptimizer-D4A65F3C.js on 2026-06-11
-import { RankMinSignals, useRankMinSignals } from "@/components/RankMinSignals";
+import { RankMinSignals, useRankMinSignals, useRankWorkspace, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -325,7 +325,8 @@ export default function TVAOptimizer() {
     if ("universePin" in state) universePin.hydrate(state.universePin);
   }, [pairComboPicker, setBasketMode, setFrequency, setInputSelection, cfResults.setAll, cfConfigs.setAll, universePin.hydrate]);
 
-  useWorkspaceTab("tva-optimizer", getWorkspaceState, restoreWorkspaceState);
+  const [wsSave, wsLoad] = useRankWorkspace(getWorkspaceState, restoreWorkspaceState, rankBy, setRankBy, OPTIMIZER_RANK_BY_VALUES, rankMinSignals, setRankMinSignals);
+  useWorkspaceTab("tva-optimizer", wsSave, wsLoad);
 
   // Presets capture settings only — not the run target or view state.
   const captureForPreset = useCallback(() => {
