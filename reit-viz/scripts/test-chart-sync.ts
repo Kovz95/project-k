@@ -17,7 +17,7 @@ check("right blank space beyond the source's data", mapLogical(src, late, 29 + 5
 check("fractional edges keep their fraction", Math.abs(mapLogical(src, late, 14.75) - 4.75) < 1e-12);
 const j10 = gappy.index.get("2024-01-10")!;
 check("follower skipping dates: same date maps exactly", mapLogical(src, gappy, 9) === j10);
-check("a date the follower lacks maps to its next bar", mapLogical(src, gappy, 2) === gappy.index.get("2024-01-04"));
+check("a date inside a gap of the follower lands between the bars either side", mapLogical(src, gappy, 2) === 1.5 && mapLogical(src, gappy, 7) === gappy.index.get("2024-01-07")! + 0.5);
 check("round trip on shared dates", mapLogical(late, src, mapLogical(src, late, 20)) === 20);
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

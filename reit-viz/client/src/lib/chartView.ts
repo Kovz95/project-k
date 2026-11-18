@@ -175,6 +175,28 @@ export function syncChartsByTime(charts: any[]): () => void {
       } catch { /* disposed / not ready */ }
     }
   };
+  // Who may drive the group: the chart the user is dragging / wheel-zooming, and the first
+  // chart (the leader) for its own data refits. A follower that moves by itself — e.g. a
+  // just-mounted chart's first fit at zero width, which zoomed every chart out to nothing —
+  // is snapped back to the leader instead of dragging the group along.
+  const leader = charts[0];
+  let active: any = null;
+  let activeAt = 0;
+  const userDriven = (c: any) => c === active && performance.now() - activeAt < 1200;
+  const listeners: { el: HTMLElement; type: string; fn: (e: Event) => void }[] = [];
+  for (const c of charts) {
+    let el: HTMLElement | null = null;
+    try { el = c.chartElement?.() ?? null; } catch { el = null; }
+    if (!el) continue;
+    const mark = (e: Event) => {
+      if (e.type === "pointermove" && !((e as PointerEvent).buttons & 1)) return;
+      active = c; activeAt = performance.now();
+    };
+    for (const type of ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove"]) {
+      el.addEventListener(type, mark, { passive: true, capture: true });
+      listeners.push({ el, type, fn: mark });
+    }
+  }
   for (const source of charts) {
     const fn = (range: any) => {
       if (!range || range.from == null || range.to == null) return;
@@ -183,7 +205,18 @@ export function syncChartsByTime(charts: any[]): () => void {
         expected.delete(source);
         if (near(exp.from, range.from) && near(exp.to, range.to)) return; // our own echo
       }
-      apply(source, range);
+      if (userDriven(source) || source === leader) { apply(source, range); return; }
+      // A follower moved on its own: put it back on the leader's window.
+      try {
+        const lr = leader.timeScale().getVisibleLogicalRange();
+        const src = barTimesOf(leader), fol = barTimesOf(source);
+        if (lr && src && fol) {
+          const next = { from: mapLogical(src, fol, lr.from), to: mapLogical(src, fol, lr.to) };
+          if (near(next.from, range.from) && near(next.to, range.to)) return;
+          expected.set(source, next);
+          source.timeScale().setVisibleLogicalRange(next);
+        }
+      } catch { /* disposed */ }
     };
     try { source.timeScale().subscribeVisibleLogicalRangeChange(fn); subs.push({ chart: source, fn }); } catch { /* disposed */ }
   }
@@ -196,6 +229,7 @@ export function syncChartsByTime(charts: any[]): () => void {
   (window as any).__syncedCharts = charts;
   return () => {
     for (const { chart, fn } of subs) { try { chart.timeScale().unsubscribeVisibleLogicalRangeChange(fn); } catch { /* disposed */ } }
+    for (const { el, type, fn } of listeners) el.removeEventListener(type, fn, { capture: true } as any);
     if ((window as any).__syncedCharts === charts) (window as any).__syncedCharts = undefined;
   };
 }
@@ -250,5 +284,9 @@ export function mapLogical(src: BarTimes, fol: BarTimes, x: number): number {
     const srcLast = src.keys[j] === fLast ? j : j - 1;
     return fol.keys.length - 1 + (k - srcLast) + frac; // after it
   }
-  return lowerBound(fol.keys, t) + frac; // inside its span, not one of its bars: its next bar
+  // Inside its span on a date it lacks (a gap in its data): proportionally between the bars
+  // either side of the gap, counted in the source's bars.
+  const j = lowerBound(fol.keys, t), p = j - 1;
+  const sp = lowerBound(src.keys, fol.keys[p]), sn = lowerBound(src.keys, fol.keys[j]);
+  return sn > sp ? p + (k + frac - sp) / (sn - sp) : j + frac;
 }
