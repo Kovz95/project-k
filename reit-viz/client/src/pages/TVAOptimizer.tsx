@@ -11,6 +11,7 @@ import {
   computeCompositeScore,
   computeForwardProfile,
   pickBestByRankMode,
+  rankValueByMode,
   hitRateColor,
   pctSigned,
   scoreTextColor,
@@ -710,14 +711,15 @@ export default function TVAOptimizer() {
   const rankedResults = useMemo(() => {
     return results.map(e => {
       const sortedConfigs = [...e.configs.map((c: any) => {
-        let best = -Infinity, bestDir = c.directions[0];
+        let best = -Infinity, bestRank = -Infinity, bestDir = c.directions[0];
         for (const dir of c.directions) {
           const side = dir.direction === "long" ? "buy" : "sell";
-          const score = (pickBestByRankMode as any)(dir.summary, dir.composite.score, side, scoreWeights);
-          if (score > best) { best = score; bestDir = dir; }
+          // Rank by picks the direction/config; the shown Score stays the 0–100 blend.
+          const rk = rankValueByMode(dir.summary, dir.composite.score, side, scoreWeights);
+          if (rk > bestRank) { bestRank = rk; best = (pickBestByRankMode as any)(dir.summary, dir.composite.score, side, scoreWeights); bestDir = dir; }
         }
-        return { ...c, bestScore: best, bestDirection: bestDir.direction };
-      })].sort((a: any, b: any) => b.bestScore - a.bestScore);
+        return { ...c, bestScore: best, bestRank, bestDirection: bestDir.direction };
+      })].sort((a: any, b: any) => (b.bestRank ?? b.bestScore) - (a.bestRank ?? a.bestScore));
       const top = sortedConfigs[0];
       return { ...e, configs: sortedConfigs, bestScore: top ? top.bestScore : e.bestScore, bestDirection: top ? top.bestDirection : e.bestDirection, bestConfigLabel: top ? top.configLabel : e.bestConfigLabel };
     });

@@ -7,6 +7,7 @@ import React from "react";
 import {
   getScoreWeights,
   pickBestByRankMode,
+  rankValueByMode,
   scoreTextColor,
   scoreBackgroundColor,
   hitRateColor,
@@ -1490,20 +1491,18 @@ export default function HarsiOptimizer() {
         const findBest = (side: string) => {
           const category = side;
           let bestScore = -Infinity;
+          let bestRank = -Infinity;
           let bestCfg: HarsiConfig | null = null;
           let bestSummary: SignalSummary | null = null;
           let bestComp: CompositeScore | null = null;
           for (const cfg of tr.configs) {
             const cat = cfg.categories.find((c) => c.category === category);
             if (!cat || cat.summary.count === 0) continue;
-            const score = (pickBestByRankMode as any)(
-              cat.summary,
-              cat.composite.score,
-              category,
-              scoreWeights
-            );
-            if (score > bestScore) {
-              bestScore = score;
+            // Rank by picks the config; the shown Score stays the 0–100 blend.
+            const rank = rankValueByMode(cat.summary, cat.composite.score, category, scoreWeights);
+            if (rank > bestRank) {
+              bestRank = rank;
+              bestScore = (pickBestByRankMode as any)(cat.summary, cat.composite.score, category, scoreWeights);
               bestCfg = cfg;
               bestSummary = cat.summary;
               bestComp = cat.composite;

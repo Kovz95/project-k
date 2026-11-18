@@ -75,6 +75,7 @@ import {
   computeCompositeScore,
   getScoreWeights,
   pickBestByRankMode,
+  rankValueByMode,
   isBasketTicker,
   scoreColor,
   scoreTextColor,
@@ -1419,20 +1420,22 @@ export default function MACrossoverOptimizer() {
       results.map((tr) => ({
         ...tr,
         configs: tr.configs.map((cfg: any) => {
-          let bestScore = -Infinity;
+          let bestScore = -Infinity, bestRank = -Infinity;
           let bestCat = cfg.categories[0];
           for (const cat of cfg.categories) {
             const dir =
               cat.category === "golden_cross" || cat.category === "price_above" || cat.category === "combo_bull" || cat.category === "slope_up" || cat.category === "accel_up"
                 ? "buy"
                 : "sell";
-            const sc = pickBestByRankMode(cat.summary, cat.composite.score, dir, scoreWeights);
-            if (sc > bestScore) {
-              bestScore = sc;
+            // Rank by picks the signal; the shown Score stays the 0–100 blend.
+            const rk = rankValueByMode(cat.summary, cat.composite.score, dir, scoreWeights);
+            if (rk > bestRank) {
+              bestRank = rk;
+              bestScore = pickBestByRankMode(cat.summary, cat.composite.score, dir, scoreWeights);
               bestCat = cat;
             }
           }
-          return { ...cfg, bestScore, bestCategory: bestCat.category, _bestCategoryResult: bestCat };
+          return { ...cfg, bestScore, bestRank, bestCategory: bestCat.category, _bestCategoryResult: bestCat };
         }),
       })),
     [results, scoreWeights]
@@ -1444,11 +1447,12 @@ export default function MACrossoverOptimizer() {
         const sideBest = (side: "long" | "short") => {
           let cfg: any = null;
           let cat: any = null;
-          let score = -Infinity;
+          let score = -Infinity, rank = -Infinity;
           for (const c of tr.configs) {
             const found = findSideCategory(c, side);
             if (!found || found.summary.count === 0) continue;
-            if (c.bestScore > score) {
+            if (c.bestRank > rank) {
+              rank = c.bestRank;
               score = c.bestScore;
               cfg = c;
               cat = found;
@@ -3081,7 +3085,7 @@ export default function MACrossoverOptimizer() {
                   (() => {
                     const tr = scoredResults.find((s) => s.ticker === detailTickerForExpanded);
                     if (!tr) return null;
-                    const sortedConfigs = [...tr.configs].sort((a: any, b: any) => b.bestScore - a.bestScore);
+                    const sortedConfigs = [...tr.configs].sort((a: any, b: any) => (b.bestRank ?? b.bestScore) - (a.bestRank ?? a.bestScore));
                     return (
                       <div className="border border-border rounded p-3 bg-card/50 mb-4">
                         <h4 className="text-xs font-bold text-foreground mb-1">

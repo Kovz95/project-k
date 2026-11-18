@@ -4,6 +4,7 @@
 // (grid, zones, transitions) and lib/forwardReturns.ts (hit / composite).
 import { RSI_CATEGORIES, RSI_PERIODS, OS_LEVELS, OB_LEVELS } from "@/lib/rsiRegimeSweep";
 import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+import { RANK_BY_DOES, RANK_BY_NOTE as SHARED_RANK_BY_NOTE } from "./optimizerCommon";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["rsi-regime"],
@@ -18,8 +19,7 @@ const COMPOSITE_RULE =
   "Composite (0–100) = 40 % hit rate (weighted toward 3M / 6M), 25 % average return, 15 % profit factor, 10 % return/risk, 10 % signal-count factor (fewer than 20 signals is penalised, fewer than 3 heavily).";
 const DATE_PRESET_NOTE =
   "Presets subtract 252 calendar days per year from today (not trading days), so 1Y spans roughly eight months; type the dates for an exact span.";
-const RANK_BY_NOTE =
-  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always 0.6 × composite + 0.4 × mean hit rate (as %), on the composite's 0–100 scale.";
+const RANK_BY_NOTE = SHARED_RANK_BY_NOTE;
 const ZONES =
   "Zones from the OS / OB levels and their midpoint: Oversold ≤ OS; Neutral Low below mid − 5; Neutral within ±5 of mid; Neutral High above mid + 5; Overbought ≥ OB.";
 const GRID = `RSI length {${RSI_PERIODS.join(", ")}} × OS {${OS_LEVELS.join(", ")}} × OB {${OB_LEVELS.join(", ")}} = 48 configs per name; each config scores every zone (or transition) separately.`;
@@ -134,7 +134,7 @@ export const RSI_HINTS: HintCatalog = {
   "rsi-sort-rsi": { does: "Order rows by the latest RSI value, highest first." },
   "rsi-sort-signal": { does: "Order rows alphabetically by the Current Signal label." },
   "rsi-sort-ticker": { does: "Order rows by ticker, A→Z." },
-  "rsi-rank-by": { does: "Intended to choose which statistic picks each name's best config and orders the rows.", note: RANK_BY_NOTE },
+  "rsi-rank-by": { does: RANK_BY_DOES, note: RANK_BY_NOTE },
   "export-csv": {
     does: "Download the rows currently shown (after filters and sort) as CSV with the row's statistics per horizon.",
     read: "Here: ticker, name, latest RSI, current signal, best signal, score and the best config's hit rate and average return for 1M and longer.",

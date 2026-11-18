@@ -133,8 +133,8 @@ export const ROC_HINTS: HintCatalog = {
 
   // ── Results toolbar ───────────────────────────────────────────────────────
   "roc-rank-by": {
-    does: "Which statistic is meant to pick a name's best config and category: Composite, Hit Rate or Profit Factor.",
-    note: C.RANK_BY_NOOP_NOTE,
+    does: "Which statistic picks each name's best Long and Short config: Composite, Hit Rate, Avg Return or Profit Factor.",
+    note: "Composite = the composite score these rows show. Hit Rate = mean hit rate; Avg Return = mean forward return in the signal's direction; Profit Factor = mean profit factor (∞ counted as 10). Each averages every horizon. Row order follows the sort you choose.",
   },
   "input-results-filter": C.RESULTS_FILTER,
   "button-clear-results-filter": C.RESULTS_FILTER_CLEAR,

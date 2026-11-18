@@ -3,6 +3,7 @@
 // value; column headers (`slowstoch-col-${key}`) by their base + column key.
 // Engine facts come from lib/slowStochSweep.ts and lib/forwardReturns.ts.
 import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+import { RANK_BY_DOES, RANK_BY_NOTE as SHARED_RANK_BY_NOTE } from "./optimizerCommon";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["slow-stoch-optimizer"],
@@ -19,8 +20,7 @@ const COMPOSITE_RULE =
   "Composite (0–100) = 40 % hit rate (weighted toward 3M / 6M), 25 % average return, 15 % profit factor, 10 % return/risk, 10 % signal-count factor (fewer than 20 signals is penalised, fewer than 3 heavily).";
 const DATE_PRESET_NOTE =
   "Presets subtract 252 calendar days per year from today (not trading days), so 1Y spans roughly eight months; type the dates for an exact span.";
-const RANK_BY_NOTE =
-  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always 0.6 × composite + 0.4 × mean hit rate (as %), on the composite's 0–100 scale.";
+const RANK_BY_NOTE = SHARED_RANK_BY_NOTE;
 
 const PLOT_ROW_HINT = {
   does: "Open this name on Charts as a temporary research view with the row's best-config indicator and, when a Screen run computed them, its dated entries. Charts shows a 'Back to Research' link.",
@@ -156,7 +156,7 @@ export const SLOWSTOCH_HINTS: HintCatalog = {
   "eval-firing-bars": FIRING_BARS_HINT,
   "screen-config-label": SCREEN_LABEL_HINT,
   "slowstoch-rank-by": {
-    does: "Intended to choose which statistic picks each name's best config and orders the rows.",
+    does: RANK_BY_DOES,
     note: RANK_BY_NOTE,
   },
 

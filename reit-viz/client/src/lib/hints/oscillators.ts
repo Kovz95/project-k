@@ -6,6 +6,7 @@
 // here so the coverage test sees them. `eval-firing-*` are page controls (the
 // firing filter), not the shared EvaluatorPanel. Text only, three parts stack.
 import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+import { RANK_BY_DOES, RANK_BY_NOTE as SHARED_RANK_BY_NOTE } from "./optimizerCommon";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["oscillators"],
@@ -257,8 +258,8 @@ export const OSC_HINTS: HintCatalog = {
   "osc-sort-signal": { does: "Order rows alphabetically by the Current Signal badge, grouping like states together." },
   "osc-sort-ticker": { does: "Order rows alphabetically by ticker." },
   "osc-rank-by": {
-    does: "Meant to pick the statistic that re-ranks each name's configs (hit rate, average return, composite, profit factor).",
-    note: "In the current build every option resolves to the same fixed weights, so changing it does not alter the ranking.",
+    does: RANK_BY_DOES,
+    note: SHARED_RANK_BY_NOTE,
   },
   "export-csv": {
     does: "Download the rows currently shown as CSV: ticker, name, current value and %, current signal, best config, best side, score, and hit rate / average return at 1M, 2M, 3M and 6M.",

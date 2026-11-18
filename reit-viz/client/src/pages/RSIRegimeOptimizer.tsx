@@ -11,6 +11,7 @@ import {
   computeCompositeScore,
   getScoreWeights,
   pickBestByRankMode,
+  rankValueByMode,
   scoreTextColor,
   scoreBackgroundColor,
   hitRateColor,
@@ -153,7 +154,7 @@ const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(
 
 /** Best config + its summary for a results row (same pick as the table cells). */
 function rsiRowBest(row: RsiTickerResult) {
-  const bestCfg = row.configs.reduce((a, b) => (a.bestScore > b.bestScore ? a : b), row.configs[0]);
+  const bestCfg = row.configs.reduce((a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), row.configs[0]);
   const summary = (
     bestCfg?.categories.find((c) => c.category === bestCfg.bestCategory) ??
     bestCfg?.categories.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), bestCfg.categories[0])
@@ -956,23 +957,25 @@ export default function RSIRegimeOptimizer() {
         .map((r) => ({
           ...r,
           configs: r.configs.map((cfg) => {
-            let bestScore = -Infinity;
+            let bestScore = -Infinity, bestRank = -Infinity;
             let bestCat = cfg.categories[0];
             for (const cat of cfg.categories) {
               const dir =
                 RSI_CATEGORIES[cat.category as keyof typeof RSI_CATEGORIES]?.direction ?? "buy";
-              const score = (pickBestByRankMode as any)(cat.summary, cat.composite.score, dir, scoreWeights);
-              if (score > bestScore) {
-                bestScore = score;
+              // Rank by picks the signal; the shown Score stays the 0–100 blend.
+              const rk = rankValueByMode(cat.summary, cat.composite.score, dir, scoreWeights);
+              if (rk > bestRank) {
+                bestRank = rk;
+                bestScore = (pickBestByRankMode as any)(cat.summary, cat.composite.score, dir, scoreWeights);
                 bestCat = cat;
               }
             }
-            return { ...cfg, bestScore, bestCategory: bestCat.category };
+            return { ...cfg, bestScore, bestRank, bestCategory: bestCat.category };
           }),
         }))
         .map((r) => {
           const best = r.configs.reduce(
-            (a, b) => (a.bestScore > b.bestScore ? a : b),
+            (a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b),
             r.configs[0]
           );
           return {
@@ -1004,7 +1007,7 @@ export default function RSIRegimeOptimizer() {
   const sort = useTableSort<(typeof sortedResults)[number]>("", "desc", "desc", "rsiregime");
   const rowSummary = (row: (typeof sortedResults)[number]) => {
     const bestCfg = row.configs.reduce(
-      (a, b) => (a.bestScore > b.bestScore ? a : b),
+      (a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b),
       row.configs[0]
     );
     const summary = (
@@ -1049,7 +1052,7 @@ export default function RSIRegimeOptimizer() {
     const horizons = FORWARD_HORIZONS.filter((_, i) => i >= 2);
     const rows = displayRows.map((r) => {
       const bestCfg = r.configs.reduce(
-        (a, b) => (a.bestScore > b.bestScore ? a : b),
+        (a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b),
         r.configs[0]
       );
       const summary = (
@@ -2016,7 +2019,7 @@ export default function RSIRegimeOptimizer() {
                       {displayRows.map((row) => {
                         const isExpanded = expandedTicker === row.ticker;
                         const bestCfg = row.configs.reduce(
-                          (a, b) => (a.bestScore > b.bestScore ? a : b),
+                          (a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b),
                           row.configs[0]
                         );
                         const summary = (

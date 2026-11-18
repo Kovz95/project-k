@@ -2,7 +2,7 @@
 // trigger × filters² sweep can run in a Web Worker
 // (workers/comboSweep.worker.ts) with the same function doubling as the
 // main-thread fallback. Pure compute: no React, no DOM, no fetching.
-import { summarizeSignals, computeForwardProfile, pickBestByRankMode, meanHitRate } from "@/lib/forwardReturns";
+import { summarizeSignals, computeForwardProfile, pickBestByRankMode, meanHitRate, rankValueByMode } from "@/lib/forwardReturns";
 import { computeROC as rocComputeROC } from "@/lib/rocSignalDetect";
 import { weeklyDownsamplePrices as weeklyDownsamplePricesFn, expandWeeklyToDaily as expandWeeklyToDailyFn } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
@@ -20,8 +20,8 @@ export const compareSummaries = ((
   summaryA: any, scoreA: number, summaryB: any, scoreB: number,
   direction: any, weights: any,
 ) =>
-  (pickBestByRankMode as any)(summaryB, scoreB, direction, weights) -
-  (pickBestByRankMode as any)(summaryA, scoreA, direction, weights)) as any;
+  rankValueByMode(summaryB, scoreB, direction, weights) -
+  rankValueByMode(summaryA, scoreA, direction, weights)) as any;
 
 // ── Types ──
 

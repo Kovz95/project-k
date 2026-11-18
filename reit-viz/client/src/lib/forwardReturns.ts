@@ -519,8 +519,44 @@ export function isBasketTicker(ticker: string): boolean {
   return ticker.startsWith("$") || ticker.startsWith("BASKET:");
 }
 
-export function getScoreWeights(rankBy?: string): Record<string, number> {
-  return { hitRate: 0.4, avgReturn: 0.3, profitFactor: 0.2, sharpe: 0.1 };
+export type OptimizerRankBy = "composite" | "hitRate" | "avgReturn" | "profitFactor";
+/** What the optimizers' "Rank by" picks: hitRate = the blend's weight on mean hit rate (Score). */
+export interface ScoreWeights { hitRate: number; rankBy: OptimizerRankBy }
+
+export function getScoreWeights(rankBy?: string): ScoreWeights {
+  const ok = rankBy === "hitRate" || rankBy === "avgReturn" || rankBy === "profitFactor";
+  return { hitRate: 0.4, rankBy: ok ? (rankBy as OptimizerRankBy) : "composite" };
+}
+
+const meanFinite = (rec: any, f: (v: number) => number = (v) => v): number | null => {
+  if (!rec || typeof rec !== "object") return null;
+  const vals = (Object.values(rec) as number[]).filter((v) => typeof v === "number" && !Number.isNaN(v)).map(f);
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+};
+
+/**
+ * The value the optimizers compare when picking the best setup per ticker, honouring
+ * "Rank by" (getScoreWeights): composite → the blended Score; hitRate → mean hit rate (%);
+ * avgReturn → mean direction-adjusted forward return (%); profitFactor → mean profit factor
+ * (∞ capped at 10). Every horizon counts equally. Ties fall back to the blended Score. The
+ * shown Score stays pickBestByRankMode (0–100) whatever the choice; this only orders.
+ */
+export function rankValueByMode(
+  summary: any,
+  compositeScore: number,
+  direction?: string,
+  scoreWeights?: Partial<ScoreWeights> | Record<string, any> | null
+): number {
+  const blended = pickBestByRankMode(summary, compositeScore, direction as any, scoreWeights as any);
+  const mode = (scoreWeights as any)?.rankBy ?? "composite";
+  let v: number | null = null;
+  if (mode === "hitRate") { const h = meanHitRate(summary); v = h == null ? null : 100 * h; }
+  else if (mode === "avgReturn") v = meanFinite(summary?.avgReturn, (r) => (direction === "sell" ? -r : r) * 100);
+  else if (mode === "profitFactor") v = meanFinite(summary?.profitFactor, (p) => Math.min(10, Math.max(0, p)));
+  else return blended;
+  if (v == null || !Number.isFinite(v)) return -1e9 + (Number.isFinite(blended) ? blended : 0);
+  // Tie-break on the blended Score without letting it outweigh the chosen metric.
+  return v + (Number.isFinite(blended) ? blended : 0) * 1e-7;
 }
 
 /** Mean hit rate (0–1) across the summary's horizons; null when it has none. */
@@ -541,7 +577,7 @@ export function pickBestByRankMode(
   summary: any,
   compositeScore: number,
   direction?: "buy" | "sell",
-  scoreWeights?: Record<string, number>
+  scoreWeights?: Partial<ScoreWeights> | Record<string, any> | null
 ): number {
   const h = meanHitRate(summary);
   if (h == null) return compositeScore;

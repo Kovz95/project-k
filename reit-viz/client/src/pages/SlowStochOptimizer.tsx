@@ -9,6 +9,7 @@ import {
   computeCompositeScore,
   getScoreWeights,
   pickBestByRankMode,
+  rankValueByMode,
   scoreTextColor,
   scoreBackgroundColor,
   hitRateColor,
@@ -751,13 +752,14 @@ export default function SlowStochOptimizer() {
       let bestCfg: StochConfigResult | null = null;
       let bestSummary: SignalSummary | null = null;
       let bestComp: CompositeScore | null = null;
-      let bestScore = -Infinity;
+      let bestScore = -Infinity, bestRank = -Infinity;
       for (const cfg of r.configs || []) {
         if (!cfg || !Array.isArray(cfg.categories)) continue;
         const catData = cfg.categories.find(c => c.category === cat);
         if (!catData || catData.summary.count === 0) continue;
-        const score = pickBestByRankMode(catData.summary, catData.composite.score, cat, scoreWeights);
-        if (score > bestScore) { bestScore = score; bestCfg = cfg; bestSummary = catData.summary; bestComp = catData.composite; }
+        // Rank by picks the config; the shown Score stays the 0–100 blend.
+        const rank = rankValueByMode(catData.summary, catData.composite.score, cat, scoreWeights);
+        if (rank > bestRank) { bestRank = rank; bestScore = pickBestByRankMode(catData.summary, catData.composite.score, cat, scoreWeights); bestCfg = cfg; bestSummary = catData.summary; bestComp = catData.composite; }
       }
       return bestCfg && bestSummary && bestComp ? { cfg: bestCfg, summary: bestSummary, score: bestScore, comp: bestComp } : null;
     };

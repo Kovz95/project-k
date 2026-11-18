@@ -9,6 +9,7 @@ import {
   computeCompositeScore,
   getScoreWeights,
   pickBestByRankMode,
+  rankValueByMode,
   scoreTextColor,
   scoreBackgroundColor,
   hitRateColor,
@@ -99,7 +100,7 @@ import { fixedNoNegZero } from "@/lib/dataService";
 
 /** Best config's top-scoring category summary — what the results row's Hit/Avg/PF cells show. */
 function momBestSummary(r: any): any {
-  const bestCfg = r.configs.reduce((a: any, b: any) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
+  const bestCfg = r.configs.reduce((a: any, b: any) => (a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b, r.configs[0]);
   return bestCfg?.categories.reduce((a: any, b: any) => a.composite.score > b.composite.score ? a : b, bestCfg.categories[0])?.summary ?? null;
 }
 const MOM_HORIZONS_SHOWN = FORWARD_HORIZONS.filter((_, i) => i >= 2);
@@ -696,7 +697,7 @@ export default function MomentumOptimizer() {
   const currentEvalCfg = useMemo((): ScreenCfg => ({ signalMode, lookback: momentumLookback, threshold: evalThreshold, side: evalSide, revMetric: evalRevMetric, revLookback: evalRevLookback }),
     [signalMode, momentumLookback, evalThreshold, evalSide, evalRevMetric, evalRevLookback]);
 
-  const bestConfigOf = (r: MomentumTickerResult) => r.configs.reduce((a, b) => (a.bestScore > b.bestScore ? a : b), r.configs[0]);
+  const bestConfigOf = (r: MomentumTickerResult) => r.configs.reduce((a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), r.configs[0]);
   const isBuyCategory = (cat: string) => ["momentum_buy", "reversal_buy", "oversold_quality"].includes(cat);
 
   const handlePlotRow = useCallback((r: MomentumTickerResult) => {
@@ -1141,33 +1142,24 @@ export default function MomentumOptimizer() {
 
   // ── Derived sorted results ──
 
+  // Rank by picks each config's best signal and the ticker's best config (bestRank);
+  // the shown Score (bestScore) stays the 0–100 blend of whatever got picked.
   const scoredResults = useMemo(() =>
-    results.map(r => ({
-      ...r,
-      configs: r.configs.map(cfg => {
-        let bestScore = -Infinity;
+    results.map(r => {
+      const configs = r.configs.map(cfg => {
+        let bestScore = -Infinity, bestRank = -Infinity;
         let bestCategory = cfg.bestCategory;
         for (const cat of cfg.categories) {
           const isBuy = ["momentum_buy", "reversal_buy", "oversold_quality"].includes(cat.category);
           const dir = isBuy ? "buy" : "sell";
-          const s = (pickBestByRankMode as any)(cat.summary, cat.composite.score, dir, scoreWeights);
-          if (s > bestScore) { bestScore = s; bestCategory = cat.category; }
+          const rk = rankValueByMode(cat.summary, cat.composite.score, dir, scoreWeights);
+          if (rk > bestRank) { bestRank = rk; bestScore = (pickBestByRankMode as any)(cat.summary, cat.composite.score, dir, scoreWeights); bestCategory = cat.category; }
         }
-        return { ...cfg, bestScore, bestCategory };
-      }),
-      bestScore: (() => {
-        let best = -Infinity;
-        for (const cfg of r.configs) {
-          for (const cat of cfg.categories) {
-            const isBuy = ["momentum_buy", "reversal_buy", "oversold_quality"].includes(cat.category);
-            const dir = isBuy ? "buy" : "sell";
-            const s = (pickBestByRankMode as any)(cat.summary, cat.composite.score, dir, scoreWeights);
-            if (s > best) best = s;
-          }
-        }
-        return best;
-      })(),
-    })),
+        return { ...cfg, bestScore, bestRank, bestCategory };
+      });
+      const top = configs.reduce<(typeof configs)[number] | null>((a, b) => (!a || b.bestRank > a.bestRank ? b : a), null);
+      return { ...r, configs, bestScore: top ? top.bestScore : -Infinity };
+    }),
     [results, scoreWeights]
   );
 
@@ -1188,7 +1180,7 @@ export default function MomentumOptimizer() {
     if (key === "category") return r.bestCategory;
     if (key === "score") return r.bestScore;
     if (key === "signals") return momBestSummary(r)?.count ?? null;
-    const bestCfg = r.configs.reduce((a, b) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
+    const bestCfg = r.configs.reduce((a, b) => (a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b, r.configs[0]);
     const bestSummary: any = bestCfg?.categories.reduce((a, b) => a.composite.score > b.composite.score ? a : b, bestCfg.categories[0])?.summary;
     if (!bestSummary) return null;
     if (key.startsWith("hit-")) {
@@ -1204,7 +1196,7 @@ export default function MomentumOptimizer() {
     if (!displayResults || displayResults.length === 0) return;
     const horizons = FORWARD_HORIZONS.filter((_, i) => i >= 2);
     const rows = displayResults.map(r => {
-      const bestCfg = r.configs.reduce((a, b) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
+      const bestCfg = r.configs.reduce((a, b) => (a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b, r.configs[0]);
       const bestCatResult = bestCfg?.categories.reduce((a, b) => a.composite.score > b.composite.score ? a : b, bestCfg.categories[0])?.summary;
       const row: Record<string, any> = {
         ticker: r.ticker,
@@ -1920,7 +1912,7 @@ export default function MomentumOptimizer() {
                       )}
                       {displayResults.map(r => {
                         const isExpanded = expandedTicker === r.ticker;
-                        const bestCfg = r.configs.reduce((a, b) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
+                        const bestCfg = r.configs.reduce((a, b) => (a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b, r.configs[0]);
                         const bestSummary = bestCfg?.categories.reduce((a, b) => a.composite.score > b.composite.score ? a : b, bestCfg.categories[0])?.summary;
                         const plottable = !r.ticker.includes("/") && !r.ticker.startsWith("BASKET:");
                         return (
@@ -1981,7 +1973,7 @@ export default function MomentumOptimizer() {
                 {expandedTicker && (() => {
                   const r = scoredResults.find(x => x.ticker === expandedTicker);
                   if (!r) return null;
-                  const bestCfg = r.configs.reduce((a, b) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
+                  const bestCfg = r.configs.reduce((a, b) => (a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b, r.configs[0]);
                   return (
                     <div className="border border-border rounded p-3 bg-card/50 mb-4">
                       <h4 className="text-xs font-bold text-foreground mb-1">{r.ticker} — {r.name}</h4>

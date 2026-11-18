@@ -66,7 +66,7 @@ import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "
 import { TARGET_RETURN_OPTIONS, RETURN_BAND_PRESETS } from "@/lib/optimizerConstants";
 import { scoreTextColor, hitRateColor, pctSigned, profitFactorColor } from "@/lib/forwardReturns";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
-import { getScoreWeights, pickBestByRankMode } from "@/lib/forwardReturns";
+import { getScoreWeights, pickBestByRankMode, rankValueByMode, type ScoreWeights } from "@/lib/forwardReturns";
 import { isBasketTicker } from "@/lib/basketUtils";
 import { refreshTickerData } from "@/lib/dataService";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -152,6 +152,12 @@ interface SortState {
 function getBestCategoryForSide(cfg: ConfigResult, side: "long" | "short"): CategoryResult | null {
   const validCats = side === "long" ? BULL_CATEGORIES : BEAR_CATEGORIES;
   return cfg.categories.find((c) => validCats.includes(c.category)) ?? null;
+}
+
+/** Rank by for the Long/Short rows: Composite ranks by the composite these rows show; the
+ *  other choices by their own metric (rankValueByMode). */
+function rocSideRank(cat: CategoryResult, side: "long" | "short", w: ScoreWeights): number {
+  return w.rankBy === "composite" ? cat.composite.score : rankValueByMode(cat.summary, cat.composite.score, side === "long" ? "buy" : "sell", w);
 }
 
 /** Universe ranking: a config's best-scoring category on a side ("sell" direction = short). */
@@ -1585,17 +1591,18 @@ export default function ROCOptimizer() {
       results.map((tr) => ({
         ...tr,
         configs: tr.configs.map((cfg) => {
-          let bestScore = -Infinity;
+          let bestScore = -Infinity, bestRank = -Infinity;
           let bestCat = cfg.categories[0];
           for (const cat of cfg.categories) {
             const dir = SIGNAL_META[cat.category]?.direction === "sell" ? "sell" : "buy";
-            const score = pickBestByRankMode(cat.summary, cat.composite.score, dir, scoreWeights);
-            if (score > bestScore) {
-              bestScore = score;
+            const rk = rankValueByMode(cat.summary, cat.composite.score, dir, scoreWeights);
+            if (rk > bestRank) {
+              bestRank = rk;
+              bestScore = pickBestByRankMode(cat.summary, cat.composite.score, dir, scoreWeights);
               bestCat = cat;
             }
           }
-          return { ...cfg, bestScore, bestCategory: bestCat.category };
+          return { ...cfg, bestScore, bestRank, bestCategory: bestCat.category };
         }),
       })),
     [results, scoreWeights]
@@ -1605,13 +1612,16 @@ export default function ROCOptimizer() {
     () =>
       resultsWithBest.map((tr) => {
         const getBest = (side: "long" | "short") => {
-          let bestScore = -1;
+          let bestScore = -1, bestRank = -Infinity;
           let bestCfg: ConfigResult | null = null;
           let bestCat: CategoryResult | null = null;
           for (const cfg of tr.configs) {
             const cat = getBestCategoryForSide(cfg, side);
             if (!cat || cat.summary.count === 0) continue;
-            if (cat.composite.score > bestScore) {
+            // Rank by picks the config; the shown score stays the composite.
+            const rk = rocSideRank(cat, side, scoreWeights);
+            if (rk > bestRank) {
+              bestRank = rk;
               bestScore = cat.composite.score;
               bestCfg = cfg as any;
               bestCat = cat;
@@ -1621,7 +1631,7 @@ export default function ROCOptimizer() {
         };
         return { tr, longBest: getBest("long"), shortBest: getBest("short") };
       }),
-    [resultsWithBest]
+    [resultsWithBest, scoreWeights]
   );
 
   const getSortValue = (row: (typeof resultsWithLongShortBest)[0], col: string): any => {
@@ -1726,11 +1736,13 @@ export default function ROCOptimizer() {
       {
         let bestCfg: ConfigResult | null = null;
         let bestCat: CategoryResult | null = null;
-        let bestScore = -1;
+        let bestScore = -1, bestRank = -Infinity;
         for (const cfg of tr.configs) {
           const cat = getBestCategoryForSide(cfg as any, side);
           if (!cat || cat.summary.count === 0) continue;
-          if (cat.composite.score > bestScore) {
+          const rk = rocSideRank(cat, side, scoreWeights);
+          if (rk > bestRank) {
+            bestRank = rk;
             bestScore = cat.composite.score;
             bestCfg = cfg as any;
             bestCat = cat;
@@ -3112,9 +3124,9 @@ export default function ROCOptimizer() {
                         onChange={(e) => setRankBy(e.target.value)}
                         className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
                       >
-                        {/* rank options come from SIGNAL_META or a static list */}
                         <option value="composite">Composite</option>
                         <option value="hitRate">Hit Rate</option>
+                        <option value="avgReturn">Avg Return</option>
                         <option value="profitFactor">Profit Factor</option>
                       </select></Hinted>
                     </div>
@@ -3350,7 +3362,7 @@ export default function ROCOptimizer() {
                     const tickerData = resultsWithBest.find((t) => t.ticker === expandedTicker);
                     if (!tickerData) return null;
                     const sortedConfigs = [...tickerData.configs].sort(
-                      (a, b) => b.bestScore - a.bestScore
+                      (a, b) => b.bestRank - a.bestRank
                     );
                     return (
                       <div className="border border-border rounded p-3 bg-card/50 mb-4">

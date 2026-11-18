@@ -117,6 +117,8 @@ export interface MomentumConfigResult {
   categories: MomentumCategoryResult[];
   bestCategory: string;
   bestScore: number;
+  /** Rank-by value the page recomputes (rankValueByMode); absent on raw sweep output. */
+  bestRank?: number;
 }
 
 // ── Per-ticker sweep (the loop the page used to run inline) ──

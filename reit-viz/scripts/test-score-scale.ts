@@ -2,7 +2,8 @@
 // composite's 0–100 scale (0.6 × composite + 0.4 × 100 × mean hit rate), colours read 0–100,
 // and rankings that only compare hit rates (Combo) keep their order.
 // Run: npx tsx scripts/test-score-scale.ts
-import { pickBestByRankMode, meanHitRate, scoreBackgroundColor, scoreTextColor } from "../client/src/lib/forwardReturns";
+import { pickBestByRankMode, meanHitRate, scoreBackgroundColor, scoreTextColor, rankValueByMode, getScoreWeights } from "../client/src/lib/forwardReturns";
+import { compareSummaries } from "../client/src/lib/comboSweep";
 
 let fails = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };
@@ -24,6 +25,29 @@ check("composite-0 ranking (Combo) still orders by hit rate", pickBestByRankMode
 // Colours read 0–100: background and text agree on a 66 / 45 / 20 score.
 check("background colours read 0–100", scoreBackgroundColor(66) === "rgba(234,179,8,0.15)" && scoreBackgroundColor(75) === "rgba(34,197,94,0.15)" && scoreBackgroundColor(30) === "rgba(239,68,68,0.15)");
 check("text colours already read 0–100", scoreTextColor(75) === "#7ddf7d" && scoreTextColor(20) === "#ff8a8a");
+
+// ── Rank by (rankValueByMode / getScoreWeights) actually changes the pick ──
+const H = ["1W", "2W", "1M", "2M", "3M", "6M"];
+const rec = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+// A: strong composite, modest hit rate, small returns, low PF. B: weaker composite, high hit rate, bigger returns, high PF.
+const A = { hitRate: rec([0.5, 0.5, 0.5, 0.5, 0.5, 0.5]), avgReturn: rec([0.005, 0.005, 0.01, 0.01, 0.01, 0.01]), profitFactor: rec([1.1, 1.1, 1.2, 1.2, 1.2, 1.2]) };
+const B = { hitRate: rec([0.7, 0.7, 0.7, 0.7, 0.7, 0.7]), avgReturn: rec([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]), profitFactor: rec([2, 2, 2, Infinity, 3, 3]) };
+const pick = (mode: string, dir: "buy" | "sell" = "buy") => {
+  const w = getScoreWeights(mode);
+  return rankValueByMode(A, 90, dir, w) > rankValueByMode(B, 40, dir, w) ? "A" : "B";
+};
+check("getScoreWeights keeps the choice", getScoreWeights("hitRate").rankBy === "hitRate" && getScoreWeights("bogus").rankBy === "composite" && getScoreWeights().rankBy === "composite");
+check("Composite picks the higher blended Score (A: 74 vs B: 52)", pick("composite") === "A");
+check("Hit Rate picks the higher mean hit rate (B)", pick("hitRate") === "B");
+check("Avg Return picks the bigger mean return (B)", pick("avgReturn") === "B");
+check("Profit Factor picks the higher mean PF, ∞ capped at 10 (B)", pick("profitFactor") === "B");
+check("Avg Return is direction-adjusted: on a short, the smaller rise wins (A)", pick("avgReturn", "sell") === "A");
+check("Composite rank equals the shown Score", rankValueByMode(A, 90, "buy", getScoreWeights("composite")) === pickBestByRankMode(A, 90, "buy", getScoreWeights("composite")));
+check("the shown Score ignores Rank by", pickBestByRankMode(A, 90, "buy", getScoreWeights("profitFactor")) === pickBestByRankMode(A, 90, "buy", getScoreWeights("composite")));
+check("a missing metric ranks last", rankValueByMode({ hitRate: rec([0.9, 0.9, 0.9, 0.9, 0.9, 0.9]) }, 99, "buy", getScoreWeights("profitFactor")) < rankValueByMode(A, 0, "buy", getScoreWeights("profitFactor")));
+// Combo ranks through compareSummaries with composite 0.
+const sorted = [A, B].sort((x, y) => compareSummaries(x, 0, y, 0, "buy", getScoreWeights("avgReturn")));
+check("Combo's comparator honours Rank by", sorted[0] === B);
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

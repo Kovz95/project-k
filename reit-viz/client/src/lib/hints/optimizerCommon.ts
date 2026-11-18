@@ -25,9 +25,11 @@ export const COMPOSITE_DEF =
 export const PF_DEF =
   "Profit factor = sum of winning returns ÷ sum of losing returns at that horizon (sign flipped for shorts). ∞ = no losing signal; 0 = no winner.";
 
-/** The shared scorer behind RANK BY on MA Cross, ROC, Momentum and Combo. */
-export const RANK_BY_NOOP_NOTE =
-  "In the current build the shared scorer ignores this choice: getScoreWeights() returns the same weights for every option and the 'best' category is always 0.6 × composite + 0.4 × mean hit rate over all horizons (0–100, the composite's scale). Z-Score has its own rank-by and does honour it.";
+/** The shared scorer behind RANK BY on every optimizer except Z-Score (lib/forwardReturns rankValueByMode). */
+export const RANK_BY_DOES =
+  "Which statistic picks each name's best config and signal: Composite, Hit Rate, Avg Return or Profit Factor.";
+export const RANK_BY_NOTE =
+  "Composite = the Score (0.6 × composite + 0.4 × mean hit rate, 0–100). Hit Rate = mean hit rate; Avg Return = mean forward return in the signal's direction; Profit Factor = mean profit factor (∞ counted as 10). Each averages every horizon. The Score shown stays the 0–100 blend whatever you pick, so with another choice the picked config is not always the top-Score one. Row order follows the sort you choose.";
 
 // ── Header / tabs ───────────────────────────────────────────────────────────
 export const VIEW_OPTIMIZE: Hint = {
@@ -137,8 +139,8 @@ export const DATE_PRESET: Hint = {
 
 // ── Results toolbar ─────────────────────────────────────────────────────────
 export const RANK_BY: Hint = {
-  does: "Which statistic is meant to pick a name's best config and category: Hit Rate, Avg Return, Composite or Profit Factor.",
-  note: RANK_BY_NOOP_NOTE,
+  does: RANK_BY_DOES,
+  note: RANK_BY_NOTE,
 };
 export const RESULTS_FILTER: Hint = { does: "Type to keep only rows whose ticker or company name contains this text (case-insensitive); the header count shows kept of total." };
 export const RESULTS_FILTER_CLEAR: Hint = { does: "Empty the ticker / name filter and show every row again." };

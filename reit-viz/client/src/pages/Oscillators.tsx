@@ -14,6 +14,7 @@ import {
   computeCompositeScore,
   getScoreWeights,
   pickBestByRankMode,
+  rankValueByMode,
   hitRateColor,
   profitFactorColor,
   scoreTextColor,
@@ -151,7 +152,7 @@ const ur = RANK_BY_OPTIONS;
 const go = DATE_PRESETS;
 /** Best config (by bestScore) and its best category's summary — what a results row shows. */
 function oscBest(e: any): { bestCfg: any; bestSummary: any } {
-  const bestCfg = e.configs?.reduce((a: any, b: any) => (a.bestScore > b.bestScore ? a : b), e.configs[0]);
+  const bestCfg = e.configs?.reduce((a: any, b: any) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), e.configs[0]);
   const bestSummary = bestCfg?.categories?.reduce((a: any, b: any) => (a.composite.score > b.composite.score ? a : b), bestCfg.categories[0])?.summary;
   return { bestCfg, bestSummary };
 }
@@ -894,14 +895,14 @@ export default function Oscillators() {
 
         if (configs.length === 0) continue;
         const TOP_N = 6;
-        const sortedC = [...configs].sort((a, b) => b.bestScore - a.bestScore);
+        const sortedC = [...configs].sort((a, b) => (b.bestRank ?? b.bestScore) - (a.bestRank ?? a.bestScore));
         const topKeys = new Set(sortedC.slice(0, TOP_N).map((c) => c.configKey));
         for (const c of configs) {
           if (!topKeys.has(c.configKey)) {
             for (const cat of c.categories) cat.profiles = undefined;
           }
         }
-        const bestCfg = configs.reduce((a, b) => (a.bestScore > b.bestScore ? a : b));
+        const bestCfg = configs.reduce((a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b));
         const partsK = bestCfg.configKey.split("_").map(Number);
         const [bKLen, bSK, bSD, bOS, bOB] = partsK;
         const { k: bestK, d: bestD } = Kt(wkHighs!, wkLows!, wkCloses_!, bKLen, bSK, bSD);
@@ -1352,14 +1353,15 @@ export default function Oscillators() {
       results.map((e) => ({
         ...e,
         configs: e.configs.map((cfg: any) => {
-          let bestScore = -Infinity;
+          let bestScore = -Infinity, bestRank = -Infinity;
           let bestCat = cfg.categories[0];
           for (const cat of cfg.categories) {
             const dir = cat.category.startsWith("buy") ? "buy" : "sell";
-            const score = ar(cat.summary, cat.composite.score, dir, scoreWeights);
-            if (score > bestScore) { bestScore = score; bestCat = cat; }
+            // Rank by picks the signal; the shown Score stays the 0–100 blend.
+            const rk = rankValueByMode(cat.summary, cat.composite.score, dir, scoreWeights);
+            if (rk > bestRank) { bestRank = rk; bestScore = ar(cat.summary, cat.composite.score, dir, scoreWeights); bestCat = cat; }
           }
-          return { ...cfg, bestScore, bestCategory: bestCat };
+          return { ...cfg, bestScore, bestRank, bestCategory: bestCat };
         }),
       })),
     [results, scoreWeights]
@@ -1395,12 +1397,12 @@ export default function Oscillators() {
     }
     if (key === "signal") return e.currentSignal;
     if (key === "config") {
-      const bestCfg = e.configs.reduce((a: any, b: any) => (a.bestScore > b.bestScore ? a : b), e.configs[0]);
+      const bestCfg = e.configs.reduce((a: any, b: any) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), e.configs[0]);
       return bestCfg?.configLabel ?? null;
     }
     if (key === "side") return e.bestCategory;
     if (key === "score") return e.bestScore;
-    const bestCfg = e.configs.reduce((a: any, b: any) => (a.bestScore > b.bestScore ? a : b), e.configs[0]);
+    const bestCfg = e.configs.reduce((a: any, b: any) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), e.configs[0]);
     const bestSummary = bestCfg?.categories.reduce((a: any, b: any) => (a.composite.score > b.composite.score ? a : b), bestCfg.categories[0])?.summary;
     if (!bestSummary) return null;
     if (key.startsWith("hit-")) {
@@ -1415,7 +1417,7 @@ export default function Oscillators() {
   const exportCsv = () => {
     const horizons = je.filter((_: any, i: number) => i >= 2);
     const rows = cfResults.map((e) => {
-      const bestCfg = e.configs.reduce((a: any, b: any) => (a.bestScore > b.bestScore ? a : b), e.configs[0]);
+      const bestCfg = e.configs.reduce((a: any, b: any) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), e.configs[0]);
       const bestSummary = bestCfg?.categories.reduce(
         (a: any, b: any) => (a.composite.score > b.composite.score ? a : b),
         bestCfg.categories[0]
@@ -2304,7 +2306,7 @@ export default function Oscillators() {
                       {displayResults.map((e) => {
                         const isExpanded = expandedTicker === e.ticker;
                         const bestCfg = e.configs.reduce(
-                          (a: any, b: any) => (a.bestScore > b.bestScore ? a : b),
+                          (a: any, b: any) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b),
                           e.configs[0]
                         );
                         const bestSummary = bestCfg?.categories.reduce(
@@ -2401,7 +2403,7 @@ export default function Oscillators() {
                   (() => {
                     const e = rankedResults.find((r) => r.ticker === expandedTicker);
                     if (!e) return null;
-                    const sortedCfgs = [...e.configs].sort((a, b) => b.bestScore - a.bestScore);
+                    const sortedCfgs = [...e.configs].sort((a, b) => (b.bestRank ?? b.bestScore) - (a.bestRank ?? a.bestScore));
                     return (
                       <div className="border border-border rounded p-3 bg-card/50 mb-4">
                         <h4 className="text-xs font-bold text-foreground mb-1">

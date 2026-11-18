@@ -102,6 +102,8 @@ export interface RsiConfig {
   categories: RsiCategoryResult[];
   bestCategory: string;
   bestScore: number;
+  /** Rank-by value the page recomputes (rankValueByMode); absent on raw sweep output. */
+  bestRank?: number;
 }
 
 // ── Per-ticker sweep ──
