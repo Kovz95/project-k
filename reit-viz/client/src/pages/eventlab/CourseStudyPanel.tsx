@@ -17,7 +17,7 @@ type Result = { cells: CourseCell[]; names: number; windows: number; testYears: 
 const pct = (v: number | null | undefined, d = 0) => (v == null || !Number.isFinite(v) ? "—" : `${v.toFixed(d)}%`);
 const sgnPctPrice = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 
-function runPairs(bars: Record<string, { date: string; close: number }[]>, opts: SeasonalScanOpts, testYears: number, onProgress: (d: number, t: number) => void): Promise<Result> {
+function runPairs(bars: Record<string, { date: string; close: number }[]>, opts: SeasonalScanOpts, testYears: number, onProgress: (d: number, t: number) => void, bar?: string): Promise<Result> {
   return new Promise((resolve, reject) => {
     let w: Worker;
     try { w = new Worker(new URL("../../workers/seasonalCourse.worker.ts", import.meta.url), { type: "module" }); }
@@ -28,7 +28,7 @@ function runPairs(bars: Record<string, { date: string; close: number }[]>, opts:
       else { w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); }
     };
     w.onerror = (e) => { w.terminate(); reject(new Error(e.message || "worker failed")); };
-    w.postMessage({ bars, opts, testYears });
+    w.postMessage({ bars, opts, testYears, bar });
   });
 }
 
@@ -58,7 +58,7 @@ export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts, mv = PR
   const [err, setErr] = useState("");
   const [res, setRes] = useState<(Result & { subject: string }) | null>(null);
   // A result belongs to the metric it ran on: clear it when the page switches metric / mode.
-  useEffect(() => { setRes(null); }, [mv.metric, mv.mode]);
+  useEffect(() => { setRes(null); }, [mv.metric, mv.mode, mv.bar]);
   const run = async () => {
     if (!scanOpts) return;
     setBusy(true); setErr(""); setProg(null);
@@ -66,7 +66,7 @@ export function CourseStudyPanel({ subject, tickers, pairBars, scanOpts, mv = PR
       let r: Result;
       if (subject === "pairs") {
         if (!pairBars || !Object.keys(pairBars).length) throw new Error("No pair set yet — add pairs with the toolbar's Pairs button");
-        r = await runPairs(pairBars, scanOpts, years, (d, t) => setProg([d, t]));
+        r = await runPairs(pairBars, scanOpts, years, (d, t) => setProg([d, t]), mv.bar);
       } else {
         const resp = await fetch("/api/performance/seasonal-course-study", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...scanOpts, tickers, testYears: years, ...mv.params }) });
         const t = await resp.text();

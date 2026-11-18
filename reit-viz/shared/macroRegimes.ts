@@ -15,6 +15,7 @@
 //  - The luck test shifts the whole regime series in time against the returns,
 //    which keeps both the regimes' run lengths and the returns' own clustering.
 
+import { BARS_PER_YEAR, barsFor, horizonBars, type BarMode } from "./barMode";
 import type { SeasonalCourse } from "./seasonalScan";
 
 export type DriverId =
@@ -466,6 +467,17 @@ export const BLOCK = 21;
 /** Return days a state needs before its annualised return (and the spread) is shown:
  *  annualising a few weeks turns noise into triple-digit rates. */
 export const MIN_DAYS = 126;
+
+// ─── Bar mode (shared/barMode) ───────────────────────────────────────────────
+// The engine runs on any bars: daily (default, unchanged) or weekly / monthly closes.
+// Constants stay daily-denominated and scale here; horizon keys (AFTER_H 5/21/63/126 =
+// 1W/1M/3M/6M) keep their calendar meaning and step barsH(H) bars: 0 when the horizon
+// is shorter than one bar (1W on monthly bars), which yields no value.
+export interface BarScale { block: number; minDays: number; perYear: number; barsH: (h: number) => number }
+export function barScale(bar: BarMode = "daily"): BarScale {
+  if (bar === "daily") return { block: BLOCK, minDays: MIN_DAYS, perYear: 252, barsH: (h) => h };
+  return { block: barsFor(BLOCK, bar), minDays: barsFor(MIN_DAYS, bar), perYear: BARS_PER_YEAR[bar], barsH: (h) => horizonBars(h, bar) };
+}
 /** Fewer spells than this = thin evidence (the page greys it out). */
 export const MIN_EPISODES = 3;
 
@@ -494,7 +506,7 @@ function outChange(a: number, b: number, oc?: OutcomeChange | null): number {
 
 /** Per-state stats. `ret[i]` = return close i−1 → i (NaN if missing); `st[i]` =
  *  state at close i−1, i.e. the state that return is credited to. */
-function statsFor(ret: Float64Array, st: Int8Array, compound: boolean, nStates: number): StateStats[] {
+function statsFor(ret: Float64Array, st: Int8Array, compound: boolean, nStates: number, bs: BarScale = barScale()): StateStats[] {
   const n = ret.length;
   const out: StateStats[] = [];
   for (let s = 0; s < nStates; s++) {
@@ -511,9 +523,9 @@ function statsFor(ret: Float64Array, st: Int8Array, compound: boolean, nStates: 
       days++;
       if (compound) { sumLog += Math.log1p(r); blkAcc *= 1 + r; } else { sum += r; blkAcc += r; }
       blkN++;
-      if (blkN === BLOCK) { blocks.push(compound ? (blkAcc - 1) * 100 : blkAcc * 100); blkAcc = compound ? 1 : 0; blkN = 0; }
+      if (blkN === bs.block) { blocks.push(compound ? (blkAcc - 1) * 100 : blkAcc * 100); blkAcc = compound ? 1 : 0; blkN = 0; }
     }
-    const ann = days >= MIN_DAYS ? (compound ? (Math.exp((sumLog * 252) / days) - 1) * 100 : (sum / days) * 252 * 100) : null;
+    const ann = days >= bs.minDays ? (compound ? (Math.exp((sumLog * bs.perYear) / days) - 1) * 100 : (sum / days) * bs.perYear * 100) : null;
     out.push({
       days, episodes, ann,
       avgBlock: blocks.length ? blocks.reduce((a, b) => a + b, 0) / blocks.length : null,
@@ -526,9 +538,10 @@ function statsFor(ret: Float64Array, st: Int8Array, compound: boolean, nStates: 
 }
 
 /** Two-sided luck of the state-0 minus state-1 mean daily return, by shifting the states in time. */
-export function shiftLuck(ret: Float64Array, st: Int8Array, shifts = 100): number | null {
+export function shiftLuck(ret: Float64Array, st: Int8Array, shifts = 100, bs: BarScale = barScale()): number | null {
   const n = ret.length;
-  if (n < 3 * 252) return null;
+  const py = bs.perYear, minN = bs.block;
+  if (n < 3 * py) return null;
   const gap = (sh: number): number | null => {
     let s0 = 0, n0 = 0, s1 = 0, n1 = 0;
     for (let i = 0; i < n; i++) {
@@ -537,13 +550,13 @@ export function shiftLuck(ret: Float64Array, st: Int8Array, shifts = 100): numbe
       const s = st[(i + sh) % n];
       if (s === 0) { s0 += r; n0++; } else if (s === 1) { s1 += r; n1++; }
     }
-    return n0 >= 21 && n1 >= 21 ? s0 / n0 - s1 / n1 : null;
+    return n0 >= minN && n1 >= minN ? s0 / n0 - s1 / n1 : null;
   };
   const real = gap(0);
   if (real === null) return null;
   let wider = 0, used = 0;
   for (let k = 0; k < shifts; k++) {
-    const sh = 252 + Math.floor((k * (n - 504)) / shifts);
+    const sh = py + Math.floor((k * (n - 2 * py)) / shifts);
     const g = gap(sh);
     if (g === null) continue;
     used++;
@@ -580,10 +593,11 @@ export function statesForReturns(labelsAtClose: Int8Array): Int8Array {
 
 /** `change` = the outcome's change rule: level → the absolute stats are SUMS of level
  *  changes (annualised = mean daily change × 252), like the relative basis always is. */
-export function regimeStats(ret: Float64Array, st: Int8Array, excess: Float64Array | null, opts: { shifts?: number; luck?: boolean; nStates?: number; change?: OutcomeChange | null } = {}): RegimeStats {
+export function regimeStats(ret: Float64Array, st: Int8Array, excess: Float64Array | null, opts: { shifts?: number; luck?: boolean; nStates?: number; change?: OutcomeChange | null; bar?: BarMode } = {}): RegimeStats {
   const nStates = opts.nStates ?? 3;
-  const abs = statsFor(ret, st, !isLevelOutcome(opts.change), nStates);
-  const rel = excess ? statsFor(excess, st, false, nStates) : null;
+  const bs = barScale(opts.bar);
+  const abs = statsFor(ret, st, !isLevelOutcome(opts.change), nStates, bs);
+  const rel = excess ? statsFor(excess, st, false, nStates, bs) : null;
   const diff = (a: StateStats[] | null) => (a && a[0].ann !== null && a[1].ann !== null ? a[0].ann - a[1].ann : null);
   // Luck and spread compare the first two states: meaningful for a single regime only.
   const single = nStates <= 3;
@@ -592,8 +606,8 @@ export function regimeStats(ret: Float64Array, st: Int8Array, excess: Float64Arr
     abs, rel,
     spread: single ? diff(abs) : null,
     spreadRel: single ? diff(rel) : null,
-    luck: doLuck ? shiftLuck(ret, st, opts.shifts ?? 100) : null,
-    luckRel: doLuck && excess ? shiftLuck(excess, st, opts.shifts ?? 100) : null,
+    luck: doLuck ? shiftLuck(ret, st, opts.shifts ?? 100, bs) : null,
+    luckRel: doLuck && excess ? shiftLuck(excess, st, opts.shifts ?? 100, bs) : null,
   };
 }
 
@@ -675,10 +689,12 @@ function fwdRel(ex: Float64Array, i: number, h: number): number {
   return k >= 0.8 * h ? s * 100 : NaN;
 }
 
-function afterCells(fwd: (i: number, h: number) => number, n: number, starts: number[][]): AfterCell[][] {
-  const baseAvg = AFTER_H.map((h) => { let s = 0, k = 0; for (let i = 0; i < n; i++) { const v = fwd(i, h); if (Number.isFinite(v)) { s += v; k++; } } return k ? s / k : null; });
-  return starts.map((idx) => AFTER_H.map((h, hi) => {
-    const v = idx.map((i) => fwd(i, h)).filter(Number.isFinite);
+function afterCells(fwd: (i: number, h: number) => number, n: number, starts: number[][], bs: BarScale = barScale()): AfterCell[][] {
+  // h = the horizon in bars; 0 (shorter than one bar) gives empty cells.
+  const hb = AFTER_H.map((H) => bs.barsH(H));
+  const baseAvg = hb.map((h) => { if (h < 1) return null; let s = 0, k = 0; for (let i = 0; i < n; i++) { const v = fwd(i, h); if (Number.isFinite(v)) { s += v; k++; } } return k ? s / k : null; });
+  return starts.map((idx) => hb.map((h, hi) => {
+    const v = h < 1 ? [] : idx.map((i) => fwd(i, h)).filter(Number.isFinite);
     const avg = v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
     return { n: v.length, avg, med: median(v), win: v.length ? (v.filter((x) => x > 0).length / v.length) * 100 : null, edge: avg !== null && baseAvg[hi] !== null ? avg - baseAvg[hi]! : null };
   }));
@@ -686,14 +702,15 @@ function afterCells(fwd: (i: number, h: number) => number, n: number, starts: nu
 
 /** Forward returns from each start of each state. `lab` = state at each close;
  *  `excess[i]` = daily excess return close i−1 → i. */
-export function afterStats(closes: ArrayLike<number>, lab: Int8Array, excess: Float64Array | null, nStates: number, change?: OutcomeChange | null): AfterStats {
+export function afterStats(closes: ArrayLike<number>, lab: Int8Array, excess: Float64Array | null, nStates: number, change?: OutcomeChange | null, bar?: BarMode): AfterStats {
+  const bs = barScale(bar);
   const starts = Array.from({ length: nStates }, (_, s) => stateStarts(lab, s));
   const lvl = isLevelOutcome(change);
   const fA = lvl ? (i: number, h: number) => (i + h < closes.length ? outChange(closes[i], closes[i + h], change) : NaN) : (i: number, h: number) => fwdAbs(closes, i, h);
   return {
     starts: starts.map((x) => x.length),
-    abs: afterCells(fA, closes.length, starts),
-    rel: excess ? afterCells((i, h) => fwdRel(excess, i, h), excess.length, starts) : null,
+    abs: afterCells(fA, closes.length, starts, bs),
+    rel: excess ? afterCells((i, h) => fwdRel(excess, i, h), excess.length, starts, bs) : null,
   };
 }
 
@@ -807,6 +824,8 @@ export function sensitivityGrid(
   one: number | null,
   /** The outcome's change rule (`ret` already built with it); level → summed absolute stats. */
   change?: OutcomeChange | null,
+  /** Bars the series are on (shared/barMode); absent = daily. */
+  bar?: BarMode,
 ): { axes: SensAxes; cells: SensCell[] } {
   const axes = sensitivityAxes(spec);
   const cells: SensCell[] = [];
@@ -824,7 +843,7 @@ export function sensitivityGrid(
         const sa: number[] = [], sr: number[] = [];
         series.forEach((s, k) => {
           const st = statesForReturns(labelDates(s.dates, tl));
-          const r = regimeStats(s.ret, st, s.excess, { luck: k === one, change });
+          const r = regimeStats(s.ret, st, s.excess, { luck: k === one, change, bar });
           if (r.spread !== null) sa.push(r.spread);
           if (r.spreadRel !== null) sr.push(r.spreadRel);
           if (k === one) cell.one = { spread: r.spread, spreadRel: r.spreadRel, luck: r.luck, luckRel: r.luckRel };
@@ -864,7 +883,7 @@ const scoreOf = (a: BlockAcc | undefined, cfg: RankCfg): RankScore => {
  *  for the state `stateAt[k]`, from blocks completed by that close. `ret[i]` is
  *  close i−1 → i, credited to `st[i]` (the state at close i−1). Block = sum of 21
  *  credited returns inside one spell. */
-export function blockScoresOverTime(ret: Float64Array, st: Int8Array, at: number[], stateAt: number[], nStates: number, cfg: RankCfg = RANK_DEFAULTS): RankScore[] {
+export function blockScoresOverTime(ret: Float64Array, st: Int8Array, at: number[], stateAt: number[], nStates: number, cfg: RankCfg = RANK_DEFAULTS, block = BLOCK): RankScore[] {
   const acc: BlockAcc[] = Array.from({ length: nStates }, () => ({ n: 0, sum: 0, sumSq: 0 }));
   let cur = -1, blk = 0, blkN = 0, k = 0;
   const out: RankScore[] = [];
@@ -873,7 +892,7 @@ export function blockScoresOverTime(ret: Float64Array, st: Int8Array, at: number
     if (s !== cur) { cur = s; blk = 0; blkN = 0; }
     if (s >= 0 && Number.isFinite(r)) {
       blk += r; blkN++;
-      if (blkN === BLOCK) { const a = acc[s]; a.n++; a.sum += blk; a.sumSq += blk * blk; blk = 0; blkN = 0; }
+      if (blkN === block) { const a = acc[s]; a.n++; a.sum += blk; a.sumSq += blk * blk; blk = 0; blkN = 0; }
     }
     while (k < at.length && at[k] === i) { out.push(stateAt[k] >= 0 ? scoreOf(acc[stateAt[k]], cfg) : { score: null, avg: null, n: 0 }); k++; }
   }
@@ -927,21 +946,26 @@ export interface RankValidateResult {
  *  (excess or plain daily returns). `lab` = state at each close on `dates`. */
 export function validateRegimeRank(
   dates: string[], score: Float64Array[], fwd: Float64Array[], lab: Int8Array, nStates: number,
-  opts: { years?: number; horizons?: number[]; shifts?: number; cfg?: RankCfg } = {},
+  opts: { years?: number; horizons?: number[]; shifts?: number; cfg?: RankCfg; bar?: BarMode } = {},
 ): RankValidateResult {
+  const bs = barScale(opts.bar);
+  // Horizons stay daily-denominated keys (21 = 1M) and step bs.barsH(h) bars.
   const horizons = opts.horizons ?? [21, 63];
   const cfg = opts.cfg ?? RANK_DEFAULTS;
   const n = dates.length;
   const startDate = opts.years ? `${+dates[n - 1].slice(0, 4) - opts.years}${dates[n - 1].slice(4)}` : "";
   const reb: number[] = [];
-  for (let i = 0; i < n - 1; i++) if (dates[i].slice(0, 7) !== dates[i + 1].slice(0, 7) && dates[i] >= startDate && i + 21 < n) reb.push(i);
+  const oneMonth = Math.max(1, bs.barsH(21));
+  for (let i = 0; i < n - 1; i++) if (dates[i].slice(0, 7) !== dates[i + 1].slice(0, 7) && dates[i] >= startDate && i + oneMonth < n) reb.push(i);
   const mean = (x: number[]) => (x.length ? x.reduce((a, b) => a + b, 0) / x.length : null);
   const run = (labs: Int8Array): RankHorizon[] => {
     const st = statesForReturns(labs);
     const stateAt = reb.map((d) => labs[d]);
-    const sc = score.map((r) => blockScoresOverTime(r, st, reb, stateAt, nStates, cfg));
-    return horizons.map((h) => {
+    const sc = score.map((r) => blockScoresOverTime(r, st, reb, stateAt, nStates, cfg, bs.block));
+    return horizons.map((hKey) => {
+      const h = bs.barsH(hKey);
       const ics: number[] = [], lss: number[] = [];
+      if (h < 1) return { h: hKey, dates: 0, icMean: null, icT: null, icHit: null, lsMean: null, lsT: null };
       reb.forEach((d, k) => {
         if (d + h >= n) return;
         const xs: number[] = [], ys: number[] = [];
@@ -961,8 +985,8 @@ export function validateRegimeRank(
         const avg = (ix: number[]) => ix.reduce((a, i) => a + ys[i], 0) / ix.length;
         lss.push(avg(order.slice(0, q)) - avg(order.slice(-q)));
       });
-      const lag = Math.max(1, Math.ceil(h / 21));
-      return { h, dates: ics.length, icMean: mean(ics), icT: neweyWestT(ics, lag), icHit: ics.length ? (ics.filter((x) => x > 0).length / ics.length) * 100 : null, lsMean: mean(lss), lsT: neweyWestT(lss, lag) };
+      const lag = Math.max(1, Math.ceil(h / oneMonth));
+      return { h: hKey, dates: ics.length, icMean: mean(ics), icT: neweyWestT(ics, lag), icHit: ics.length ? (ics.filter((x) => x > 0).length / ics.length) * 100 : null, lsMean: mean(lss), lsT: neweyWestT(lss, lag) };
     });
   };
   const real = run(lab);
@@ -982,9 +1006,9 @@ export function validateRegimeRank(
 }
 
 /** Today's rank fields for one name: score / avg block / blocks for state `s` from all blocks to the end. */
-export function rankToday(ret: Float64Array, lab: Int8Array, s: number, nStates: number, cfg: RankCfg = RANK_DEFAULTS): RankScore {
+export function rankToday(ret: Float64Array, lab: Int8Array, s: number, nStates: number, cfg: RankCfg = RANK_DEFAULTS, bar?: BarMode): RankScore {
   if (s < 0 || !ret.length) return { score: null, avg: null, n: 0 };
-  return blockScoresOverTime(ret, statesForReturns(lab), [ret.length - 1], [s], nStates, cfg)[0];
+  return blockScoresOverTime(ret, statesForReturns(lab), [ret.length - 1], [s], nStates, cfg, barScale(bar).block)[0];
 }
 
 // ─── Regime edge series (R5 metric) ──────────────────────────────────────────
@@ -1020,7 +1044,8 @@ export interface RegimeCourse extends SeasonalCourse { dir: 1 | -1 }
 
 /** Per horizon (AFTER_H), absolute and vs-subindustry; null where the current spell is
  *  past the horizon, too young (day 0), or this name has no finished past spells. */
-export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array | null, lab: Int8Array, state: number, change?: OutcomeChange | null): Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> {
+export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array | null, lab: Int8Array, state: number, change?: OutcomeChange | null, bar?: BarMode): Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> {
+  const bs = barScale(bar);
   const out: Record<number, { abs: RegimeCourse | null; rel: RegimeCourse | null }> = {};
   const last = lab.length - 1;
   if (state < 0 || last < 1 || lab[last] !== state) return out;
@@ -1062,6 +1087,7 @@ export function regimeCourseAll(closes: ArrayLike<number>, excess: Float64Array 
       nDeep: deep.length, deepFinished: deep.filter(fin).length, deepRestMean: mean(deep.map(restOf)),
     };
   };
-  for (const H of AFTER_H) out[H] = { abs: build(fAbs, H, !lvl), rel: excess ? build(fRel, H, false) : null };
+  // Keys stay AFTER_H (1W/1M/3M/6M); the horizon steps in bars (none when < 1 bar).
+  for (const H of AFTER_H) { const hb = bs.barsH(H); out[H] = hb < 1 ? { abs: null, rel: null } : { abs: build(fAbs, hb, !lvl), rel: excess ? build(fRel, hb, false) : null }; }
   return out;
 }

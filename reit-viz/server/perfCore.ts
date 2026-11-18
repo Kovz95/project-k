@@ -7,6 +7,25 @@
 import { periodStartDate } from "@shared/periodStart";
 import { scanSeasonalWindows, type SeasonalScanOpts } from "@shared/seasonalScan";
 import { PRICE_CHANGE, changeBy, type ChangeSpec } from "@shared/metricChange";
+import { coarseAxis, coarseIdxMap, type BarMode, type CoarseAxis } from "@shared/barMode";
+
+// ── Daily / Weekly / Monthly bars (shared/barMode) ──
+// Every helper below works on any sorted date axis, so weekly / monthly bars are just a
+// coarser axis + the series re-keyed onto it. Axes are cached per daily-axis array.
+const axisCache = new WeakMap<readonly string[], Map<BarMode, CoarseAxis>>();
+export function perfAxis(dates: readonly string[], bar: BarMode): CoarseAxis {
+  let m = axisCache.get(dates);
+  if (!m) { m = new Map(); axisCache.set(dates, m); }
+  let ax = m.get(bar);
+  if (!ax) { ax = coarseAxis(dates, bar); m.set(bar, ax); }
+  return ax;
+}
+/** The series on `bar` bars: daily returns the inputs untouched. */
+export function perfBars(closeMap: Map<number, number>, dates: string[], bar: BarMode): { closeMap: Map<number, number>; dates: string[] } {
+  if (bar === "daily") return { closeMap, dates };
+  const ax = perfAxis(dates, bar);
+  return { closeMap: coarseIdxMap(closeMap, ax), dates: ax.dates };
+}
 
 // ── Shared performance helpers (price-return computations) ──
 // Reused by /api/performance, monthly-seasonality, event-returns, seasonal.

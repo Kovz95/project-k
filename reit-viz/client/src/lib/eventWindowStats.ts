@@ -36,6 +36,8 @@ export function fillEventStats(
   dateToIdx: Map<string, number>,
   windowsToUse: readonly number[],
   change?: { mode: "pct" | "level"; scale: number } | null,
+  /** Window key (daily-denominated: 5 = 1W) → offset in bars; 0 = no value. Default = the key. */
+  barsOf: (w: number) => number = (w) => w,
 ): void {
   const lvl = change?.mode === "level" ? change.scale : null;
   // For each event date, find the date index, then compute return for each window
@@ -66,7 +68,9 @@ export function fillEventStats(
     for (const w of windowsToUse) {
       if (w > 0) {
         // Post-event: return from event close to future close
-        const futureIdx = eventIdx + w;
+        const off = barsOf(w);
+        if (!off) continue;
+        const futureIdx = eventIdx + off;
         if (futureIdx >= dates.length) continue;
         let futureClose: number | undefined;
         for (let i = futureIdx; i >= Math.max(futureIdx - 3, eventIdx + 1); i--) {
@@ -79,7 +83,9 @@ export function fillEventStats(
         }
       } else {
         // Pre-event: return from past close to event close
-        const pastIdx = eventIdx + w; // w is negative
+        const off = barsOf(w); // negative
+        if (!off) continue;
+        const pastIdx = eventIdx + off;
         if (pastIdx < 0) continue;
         let pastClose: number | undefined;
         for (let i = pastIdx; i <= Math.min(pastIdx + 3, eventIdx - 1); i++) {

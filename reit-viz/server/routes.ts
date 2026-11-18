@@ -49,8 +49,9 @@ import { periodStartDate } from "@shared/periodStart";
 import { parseSeasonalOpts, seasonalWindowPaths } from "@shared/seasonalScan";
 import {
   perfFindDateIdx, perfSubtractDays, perfCloseAt, perfCloseAtForward, PERF_MONTHS, perfPeriodContext, perfFillPeriodRow,
-  perfFillQuarterRel, perfMonthStats, perfFillMonthlyRow, seasonalPricing, perfFillSeasonalRow,
+  perfFillQuarterRel, perfMonthStats, perfFillMonthlyRow, seasonalPricing, perfFillSeasonalRow, perfAxis, perfBars,
 } from "./perfCore";
+import { parseBarMode, coarseIdxMap, type BarMode } from "@shared/barMode";
 import {
   PRICE_CHANGE, changeBy, changeSpec, normalizeMetricParam, parseChangeParam, seriesForWith, type ChangeSpec, type PercentStorage,
 } from "@shared/metricChange";
@@ -1259,11 +1260,17 @@ export async function registerRoutes(server: Server, app: Express) {
   }
   /** `metric` + `change` request params (query for GET, body for POST). Absent → price,
    *  % change: every existing request is unchanged. */
-  function perfMetricParams(src: Record<string, unknown> | null | undefined): { metric: string; isPrice: boolean; cs: ChangeSpec } {
+  function perfMetricParams(src: Record<string, unknown> | null | undefined) {
     const metric = normalizeMetricParam(src?.metric);
     const isPrice = metric === "close";
-    const cs = isPrice ? PRICE_CHANGE : changeSpec(metric, parseChangeParam(src?.change), { percentStorage: serverPercentStorage });
-    return { metric, isPrice, cs };
+    const cs: ChangeSpec = isPrice ? PRICE_CHANGE : changeSpec(metric, parseChangeParam(src?.change), { percentStorage: serverPercentStorage });
+    // bar = daily | weekly | monthly (shared/barMode): absent = daily, the old output.
+    const bar = parseBarMode(src?.bar);
+    /** Bar axis over a daily axis; `barMap` re-keys a {daily idx → value} map onto it. */
+    const barDates = (daily: string[]) => (bar === "daily" ? daily : perfAxis(daily, bar).dates);
+    const barMap = (m: Map<number, number>, daily: string[]) => (bar === "daily" ? m : coarseIdxMap(m, perfAxis(daily, bar)));
+    const bars = (m: Map<number, number>, daily: string[]) => perfBars(m, daily, bar);
+    return { metric, isPrice, cs, bar, barDates, barMap, bars };
   }
 
   // Helper: get value at a specific date index, or last non-null before it
@@ -6043,6 +6050,7 @@ export async function registerRoutes(server: Server, app: Express) {
         if (own) { closeMap = own.closeMap; dates = own.dates; }
       }
       if (!closeMap || !dates.length) return res.status(404).json({ error: `No closes for ${ticker}` });
+      ({ closeMap, dates } = pm.bars(closeMap, dates));
       const { years, asOf, returnFor } = seasonalPricing(closeMap, dates, pm.cs);
       res.json({ ticker, ...seasonalWindowPaths(years, returnFor, start, days, asOf || undefined) });
     } catch (e: any) {
@@ -6070,7 +6078,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const pm = perfMetricParams(req.body as Record<string, unknown>);
       const rows: any[] = [];
       const missing: string[] = [];
-      const fillOwn = (sym: string, closeMap: Map<number, number>, dates: string[]) => {
+      const fillOwn = (sym: string, dailyMap: Map<number, number>, dailyDates: string[]) => {
+        const { closeMap, dates } = pm.bars(dailyMap, dailyDates);
         const row: any = { ticker: sym, yearsOfData: 0 };
         if (view === "monthly") {
           for (const mo of PERF_MONTHS) { row[mo] = null; row[`${mo}Win`] = null; row[`${mo}Med`] = null; row[`${mo}Rel`] = null; row[`${mo}RelMed`] = null; row[`${mo}Hit`] = null; }
@@ -6200,15 +6209,17 @@ export async function registerRoutes(server: Server, app: Express) {
   type RegimeUniverse = { sig: string; dates: string[]; rows: any[]; closes: Float64Array[]; ret: Float64Array[]; excess: (Float64Array | null)[]; change: ChangeSpec };
   const regimeUniverses = new Map<string, RegimeUniverse>();
   const REGIME_UNIVERSE_MAX = 4;
-  async function loadRegimeUniverse(metric = "close", cs: ChangeSpec = PRICE_CHANGE): Promise<RegimeUniverse> {
+  async function loadRegimeUniverse(metric = "close", cs: ChangeSpec = PRICE_CHANGE, bar: BarMode = "daily"): Promise<RegimeUniverse> {
     const tickerDir = path.join(modeDataDir(), "tickers");
     const files = fs.existsSync(tickerDir) ? fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json")) : [];
-    const dates = getDates();
-    const sig = `${modeDataDir()}|${dates.length}|${tickerDataSignature(tickerDir, files)}`;
+    const daily = getDates();
+    // Weekly / monthly bars (shared/barMode): the same universe on period-end closes.
+    const dates = bar === "daily" ? daily : perfAxis(daily, bar).dates;
+    const sig = `${modeDataDir()}|${daily.length}|${tickerDataSignature(tickerDir, files)}`;
     const isPrice = metric === "close";
     const level = !isPrice && cs.mode === "level";
-    // Price keeps its old cache key ("close").
-    const ukey = isPrice ? metric : `${metric}|${cs.mode}|${cs.scale}`;
+    // Price keeps its old cache key ("close"); bar modes add a suffix.
+    const ukey = (isPrice ? metric : `${metric}|${cs.mode}|${cs.scale}`) + (bar === "daily" ? "" : `|${bar}`);
     const cached = regimeUniverses.get(ukey);
     if (cached?.sig === sig) return cached;
     const tickersMeta: any[] = (() => { try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; } })();
@@ -6225,7 +6236,11 @@ export async function registerRoutes(server: Server, app: Express) {
       try {
         const raw = readJSON(path.join(tickerDir, file));
         const enc = seriesFor(raw, metric, ticker);
-        if (enc) { has = true; for (const [i, c] of decodeMetricToMap(enc)) if (i < dates.length && (level ? Number.isFinite(c) : c > 0)) { closes[i] = c; lastClose = c; } }
+        if (enc) {
+          has = true;
+          const m = decodeMetricToMap(enc);
+          for (const [i, c] of bar === "daily" ? m : coarseIdxMap(m, perfAxis(daily, bar))) if (i < dates.length && (level ? Number.isFinite(c) : c > 0)) { closes[i] = c; lastClose = c; }
+        }
       } catch { /* no closes */ }
       rows.push({
         ticker, name: meta.name || "",
@@ -6247,11 +6262,11 @@ export async function registerRoutes(server: Server, app: Express) {
   /** Regime routes' `metric` / `change` (M2): the same rule as the other Performance
    *  routes — an omitted change = the metric's default (level in bp for yields, % for
    *  multiples); price is always % change. */
-  function regimeMetricOf(src: Record<string, unknown> | null | undefined): { metric: string; cs: ChangeSpec } {
+  function regimeMetricOf(src: Record<string, unknown> | null | undefined): { metric: string; cs: ChangeSpec; bar: BarMode } {
     const pm = perfMetricParams(src);
-    return { metric: pm.metric, cs: pm.cs };
+    return { metric: pm.metric, cs: pm.cs, bar: pm.bar };
   }
-  const regimeUniverseFor = (src: Record<string, unknown> | null | undefined) => { const m = regimeMetricOf(src); return loadRegimeUniverse(m.metric, m.cs); };
+  const regimeUniverseFor = (src: Record<string, unknown> | null | undefined) => { const m = regimeMetricOf(src); return loadRegimeUniverse(m.metric, m.cs, m.bar); };
   /** The engine's outcome rule for a universe: undefined for % (price → byte-identical calls). */
   const regimeOutcome = (u: RegimeUniverse) => (u.change.mode === "level" ? u.change : undefined);
 
@@ -6269,12 +6284,12 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const spec = await resolveRegimeSpec(parseRegimeSpec(req.query.spec));
       const spec2 = req.query.spec2 ? await resolveRegimeSpec(parseRegimeSpec(req.query.spec2)) : null;
-      const { metric, cs } = regimeMetricOf(req.query as Record<string, unknown>);
+      const { metric, cs, bar } = regimeMetricOf(req.query as Record<string, unknown>);
       const known = await regimeKnownFor(spec);
       if (!known.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec).label} data on the server yet` });
       const known2 = spec2 ? await regimeKnownFor(spec2) : null;
       if (spec2 && !known2?.length) return res.status(503).json({ error: `No ${regimeDriverOf(spec2).label} data on the server yet` });
-      const u = await loadRegimeUniverse(metric, cs);
+      const u = await loadRegimeUniverse(metric, cs, bar);
       const oc = regimeOutcome(u);
       const last = u.dates.length - 1;
       const tl1 = regimeTimeline(known, spec, regimeToday());
@@ -6287,20 +6302,20 @@ export async function registerRoutes(server: Server, app: Express) {
       for (let k = 0; k < u.rows.length; k++) {
         if (k % 10 === 9) await yieldToLoop();
         // R4: today's macro state, scored on this name's past blocks in it.
-        const ra = rankToday(u.ret[k], lab, summary.today, tl.nStates);
-        const rr = u.excess[k] ? rankToday(u.excess[k]!, lab, summary.today, tl.nStates) : null;
+        const ra = rankToday(u.ret[k], lab, summary.today, tl.nStates, undefined, bar);
+        const rr = u.excess[k] ? rankToday(u.excess[k]!, lab, summary.today, tl.nStates, undefined, bar) : null;
         rows.push({
           ...u.rows[k],
-          ...flattenStats(regimeStats(u.ret[k], st, u.excess[k], { nStates: tl.nStates, luck: single, change: oc })),
-          ...flattenAfter(afterStats(u.closes[k], lab, u.excess[k], tl.nStates, oc), single),
+          ...flattenStats(regimeStats(u.ret[k], st, u.excess[k], { nStates: tl.nStates, luck: single, change: oc, bar })),
+          ...flattenAfter(afterStats(u.closes[k], lab, u.excess[k], tl.nStates, oc, bar), single),
           // Course of the current spell (does it keep its usual direction?), per horizon × basis.
           // Only when the name's prices reach into today's spell (a stale name would measure an older one).
-          course: summary.since && u.dates[last] >= summary.since && (oc ? Number.isFinite(u.closes[k][last]) : u.closes[k][last] > 0) ? regimeCourseAll(u.closes[k], u.excess[k], lab, summary.today, oc) : {},
+          course: summary.since && u.dates[last] >= summary.since && (oc ? Number.isFinite(u.closes[k][last]) : u.closes[k][last] > 0) ? regimeCourseAll(u.closes[k], u.excess[k], lab, summary.today, oc, bar) : {},
           rankScore: ra.score, rankAvg: ra.avg, rankBlocks: ra.n,
           rankScoreRel: rr?.score ?? null, rankAvgRel: rr?.avg ?? null, rankBlocksRel: rr?.n ?? null,
         });
       }
-      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary, asOf: u.dates[u.dates.length - 1] ?? null, rows, ...(metric === "close" ? {} : { metric, change: cs.mode, unit: cs.unit }) });
+      res.json({ spec, spec2, names: tl.names, nStates: tl.nStates, valid: tl.valid, cross: tl.cross ?? null, summary, asOf: u.dates[u.dates.length - 1] ?? null, rows, ...(bar === "daily" ? {} : { bar }), ...(metric === "close" ? {} : { metric, change: cs.mode, unit: cs.unit }) });
     } catch (e: any) {
       regimeErr(res, e, "regimes failed");
     }
@@ -6328,7 +6343,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const years = Number.isFinite(+req.body?.years) && +req.body.years > 0 ? Math.min(30, +req.body.years) : 0;
       await yieldToLoop();
       const t0 = Date.now();
-      const result = validateRegimeRank(u.dates, series, series, lab, tl.nStates, { years, horizons: [21, 63], shifts: 5 });
+      const result = validateRegimeRank(u.dates, series, series, lab, tl.nStates, { years, horizons: [21, 63], shifts: 5, bar: regimeMetricOf(req.body).bar });
       res.json({ ...result, basis: rel ? "rel" : "abs", ms: Date.now() - t0, ...(u.change.mode === "level" || u.change.unit !== "%" ? { unit: u.change.unit } : {}) });
     } catch (e: any) {
       regimeErr(res, e, "regime validate failed");
@@ -6347,7 +6362,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const oneT = typeof req.body?.ticker === "string" ? req.body.ticker : null;
       const one = oneT ? idx.findIndex((k) => u.rows[k].ticker === oneT) : -1;
       await yieldToLoop();
-      res.json({ spec, ...sensitivityGrid(known, spec, regimeToday(), series, one >= 0 ? one : null, regimeOutcome(u)), names: series.length, ticker: one >= 0 ? oneT : null });
+      res.json({ spec, ...sensitivityGrid(known, spec, regimeToday(), series, one >= 0 ? one : null, regimeOutcome(u), regimeMetricOf(req.body).bar), names: series.length, ticker: one >= 0 ? oneT : null });
     } catch (e: any) {
       regimeErr(res, e, "regime sensitivity failed");
     }
@@ -6366,7 +6381,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const pm = perfMetricParams(req.query as Record<string, unknown>);
 
       const tickerDir = path.join(modeDataDir(), "tickers");
-      const dates = getDates();
+      const daily = getDates();
+      const dates = pm.barDates(daily);
       const tickersMeta: any[] = (() => {
         try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
@@ -6405,7 +6421,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const raw = readJSON(path.join(tickerDir, file));
           const enc = seriesFor(raw, pm.metric, ticker);
           if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
-          yqByTicker.set(ticker, perfFillPeriodRow(row, decodeMetricToMap(enc), dates, ctx, pm.cs));
+          yqByTicker.set(ticker, perfFillPeriodRow(row, pm.barMap(decodeMetricToMap(enc), daily), dates, ctx, pm.cs));
         } catch { /* skip */ }
         rows.push(row);
       }
@@ -6433,7 +6449,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const noMetric = new Set<string>();
       const MONTHS = PERF_MONTHS;
       const tickerDir = path.join(modeDataDir(), "tickers");
-      const dates = getDates();
+      const daily = getDates();
+      const dates = pm.barDates(daily);
       const tickersMeta: any[] = (() => {
         try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
@@ -6457,7 +6474,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const raw = readJSON(path.join(tickerDir, file));
           const enc = seriesFor(raw, pm.metric, ticker);
           if (!enc) { if (!pm.isPrice) noMetric.add(ticker); perTicker.set(ticker, { ymRet: new Map(), ymMaxRet: new Map(), years: 0 }); continue; }
-          const closeMap = decodeMetricToMap(enc);
+          const closeMap = pm.barMap(decodeMetricToMap(enc), daily);
           perTicker.set(ticker, perfMonthStats(closeMap, dates, pm.cs));
         } catch {
           perTicker.set(ticker, { ymRet: new Map(), ymMaxRet: new Map(), years: 0 });
@@ -6623,7 +6640,8 @@ export async function registerRoutes(server: Server, app: Express) {
       // metric / change (§1.1): absent = price, % change.
       const pm = perfMetricParams(req.query as Record<string, unknown>);
       const tickerDir = path.join(modeDataDir(), "tickers");
-      const dates = getDates();
+      const daily = getDates();
+      const dates = pm.barDates(daily);
       const tickersMeta: any[] = (() => {
         try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
@@ -6645,7 +6663,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const raw = readJSON(path.join(tickerDir, file));
           const enc = seriesFor(raw, pm.metric, ticker);
           if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
-          perfFillSeasonalRow(row, decodeMetricToMap(enc), dates, seasonalOpts, pm.cs);
+          perfFillSeasonalRow(row, pm.barMap(decodeMetricToMap(enc), daily), dates, seasonalOpts, pm.cs);
         } catch { /* skip */ }
         rows.push(row);
       }
@@ -6668,7 +6686,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const pm = perfMetricParams(req.body as Record<string, unknown>);
       const want: Set<string> | null = Array.isArray(req.body?.tickers) && req.body.tickers.length ? new Set(req.body.tickers.map(String)) : null;
       const tickerDir = path.join(modeDataDir(), "tickers");
-      const dates = getDates();
+      const daily = getDates();
+      const dates = pm.barDates(daily);
       if (!fs.existsSync(tickerDir) || !dates.length) return res.status(503).json({ error: "No price data on the server" });
       const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json") && (!want || want.has(f.replace(".json", ""))));
       const t0 = Date.now();
@@ -6679,7 +6698,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const raw = readJSON(path.join(tickerDir, file));
           const enc = seriesFor(raw, pm.metric, file.replace(".json", ""));
           if (!enc) continue;
-          const { years, asOf, returnFor } = seasonalPricing(decodeMetricToMap(enc), dates, pm.cs);
+          const { years, asOf, returnFor } = seasonalPricing(pm.barMap(decodeMetricToMap(enc), daily), dates, pm.cs);
           if (years.length < opts.minYears + 2) continue;
           parts.push(courseStudy(years, returnFor, opts, { testYears, asOf, seed: 7 + i }));
         } catch { /* skip */ }

@@ -36,6 +36,7 @@ import { Sparkline } from "@/components/perf/Sparkline";
 import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { checkWindowRelevance, seasonalStrength, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
+import { resampleBars, barsFor } from "@shared/barMode";
 import { SR_HORIZONS, SR_DEFAULTS, barsReturnFor, doyIndex, mmddOfDoy, liveAndUpcomingNet, srHorizon, type SRBar, type SRHorizonKey } from "@shared/seasonalRank";
 import {
   rankSeasonal, validateSeasonal, packBars, SR_VALIDATE_DEFAULTS,
@@ -446,8 +447,12 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
   const [bars, setBars] = useState<Map<string, SRBar[]>>(new Map());
   const [loadProg, setLoadProg] = useState<[number, number] | null>(null);
   const tickKey = tickers.join(",");
+  // Weekly / monthly bars (shared/barMode): closes resampled here; the 300-daily-close history
+  // floor scales with them.
+  const bar = mv.bar ?? "daily";
+  const minBars = bar === "daily" ? 300 : barsFor(300, bar);
   useEffect(() => {
-    if (pairBars) { setBars(new Map(tickers.map((t) => [t, pairBars[t].filter((b) => b.close > 0)]))); setLoadProg(null); return; }
+    if (pairBars) { setBars(new Map(tickers.map((t) => [t, resampleBars(pairBars[t].filter((b) => b.close > 0), bar)]))); setLoadProg(null); return; }
     let cancelled = false;
     const out = new Map<string, SRBar[]>();
     let i = 0, done = 0;
@@ -456,13 +461,13 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
       for (;;) {
         const k = i++; if (k >= tickers.length || cancelled) return;
         // The page's metric (price keeps its > 0 filter; a metric keeps every finite value).
-        const b = await seasonalBars(tickers[k], mv.metric); if (b.length > 300) out.set(tickers[k], b);
+        const b = resampleBars(await seasonalBars(tickers[k], mv.metric), bar); if (b.length > minBars) out.set(tickers[k], b);
         done++; if (done % 5 === 0 || done === tickers.length) setLoadProg([done, tickers.length]);
       }
     };
     void Promise.all(Array.from({ length: 8 }, lane)).then(() => { if (!cancelled) { setBars(out); setLoadProg(null); } });
     return () => { cancelled = true; };
-  }, [tickKey, pairBars, mv.metric]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tickKey, pairBars, mv.metric, bar]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const input = useMemo<SRInput | null>(() => {
     const names = tickers.filter((t) => bars.has(t));
@@ -476,8 +481,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
       if (!ids.has(g)) ids.set(g, ids.size);
       return ids.get(g)!;
     });
-    return { names, bars: names.map((t) => bars.get(t)!), groups, opts: { horizonDays: h.days, minYears: cfg.minYears, lookback: cfg.lookback, shrinkK: cfg.shrinkK }, peers: pairs ? false : cfg.peers, minPeers: 3, calendarOnly: cfg.calendarOnly, ...(srChange ? { change: srChange } : {}) };
-  }, [tickers, bars, rowBy, cfg.peerLevel, cfg.peers, cfg.calendarOnly, cfg.minYears, cfg.lookback, cfg.shrinkK, h.days, pairs, srChange]);
+    return { names, bars: names.map((t) => bars.get(t)!), groups, opts: { horizonDays: h.days, minYears: cfg.minYears, lookback: cfg.lookback, shrinkK: cfg.shrinkK, ...(bar !== "daily" ? { bar } : {}) }, peers: pairs ? false : cfg.peers, minPeers: 3, calendarOnly: cfg.calendarOnly, ...(srChange ? { change: srChange } : {}) };
+  }, [tickers, bars, rowBy, cfg.peerLevel, cfg.peers, cfg.calendarOnly, cfg.minYears, cfg.lookback, cfg.shrinkK, h.days, pairs, srChange, bar]);
 
   // ── Rank ──
   const [res, setRes] = useState<SRRankResult | null>(null);
@@ -813,9 +818,9 @@ function RowDetail({ v, asOf, days, adjusted, bars, onClose, mv = PRICE_VIEW }: 
           </div>
         ))}
       </div>
-      {bars.length > 300 && (
+      {bars.length > (mv.bar && mv.bar !== "daily" ? barsFor(300, mv.bar) : 300) && (
         <SeasonalPathPanel ticker={v.ticker} name={v.name} window={w} direction={v.r.raw.mean >= 0 ? "bullish" : "bearish"}
-          load={async () => { const { years: ys, asOf: ao, returnFor } = barsReturnFor(bars, change); return seasonalWindowPaths(ys, returnFor, startMMDD, days, ao); }}
+          load={async () => { const { years: ys, asOf: ao, returnFor } = barsReturnFor(bars, change, mv.bar); return seasonalWindowPaths(ys, returnFor, startMMDD, days, ao); }}
           onClose={onClose} unit={mv.unit} metricKey={mv.isPrice ? "" : `srk|${mv.metric}|${mv.mode}`} />
       )}
     </div>

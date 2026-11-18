@@ -3,6 +3,7 @@
 // Price is the default and resolves to exactly the old behaviour: % change, "%" units,
 // Bullish / Bearish, green = up.
 import { isPriceMetric, type ChangeMode, type ChangeSpec, type ChangeUnitLabel } from "@shared/metricChange";
+import type { BarMode } from "@shared/barMode";
 import { clientSeriesChangeSpec, clientDefaultChangeMode } from "@/lib/metricChangeClient";
 import { directionWords, type DirectionWords } from "@/lib/metricDirection";
 
@@ -20,9 +21,19 @@ export interface MetricView {
   upGreen: boolean;
   /** Title fragment: "price" or "P/FFO FY2 (% change)" / "Dividend Yield (level change, bp)". */
   label: string;
-  /** Server params: {} for price, else { metric, change } (absent = price on every route). */
+  /** Server params: {} for price, else { metric, change } (absent = price on every route);
+   *  plus `bar` when the view runs on weekly / monthly bars. */
   params: Record<string, string>;
+  /** Bars the view runs on (shared/barMode); absent = daily. Set by withBar. */
+  bar?: BarMode;
 }
+
+/** The view on weekly / monthly bars: adds `bar` to the server params (daily = unchanged). */
+export function withBar(mv: MetricView, bar: BarMode): MetricView {
+  return bar === "daily" ? mv : { ...mv, bar, params: { ...mv.params, bar } };
+}
+/** True when the view runs on weekly / monthly bars. */
+export const isCoarse = (mv: { bar?: BarMode } | null | undefined): boolean => !!mv?.bar && mv.bar !== "daily";
 
 export function metricView(metric: string | null | undefined, changeMode?: ChangeMode): MetricView {
   const isPrice = isPriceMetric(metric);

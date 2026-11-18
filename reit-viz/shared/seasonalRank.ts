@@ -14,6 +14,7 @@
 // and the end must have a bar (finished span). % returns.
 //
 // Pure — shared by the page worker, the derived metrics and the alert runner.
+import type { BarMode } from "./barMode";
 import { isoAddDays, scanSeasonalWindows, type SeasonalScanOpts } from "./seasonalScan";
 
 export interface SRBar { date: string; close: number }
@@ -47,6 +48,9 @@ export const srHorizon = (key: string) => SR_HORIZONS.find((h) => h.key === key)
 
 export interface SROpts {
   horizonDays: number;
+  /** Bars the closes are on (shared/barMode): weekly / monthly price each span from the bar
+   *  on or before its start to the bar on or before its end. Absent = daily (unchanged). */
+  bar?: BarMode;
   /** Fewer finished prior years than this → no score. */
   minYears: number;
   /** Use only the last N prior years (0 = all). */
@@ -96,6 +100,11 @@ export function liveAndUpcomingNet(
   return { live, liveT, liveLabel, next };
 }
 
+function lastAtOrBefore(dates: string[], iso: string): number {
+  let lo = 0, hi = dates.length - 1, best = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (dates[mid] <= iso) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+  return best;
+}
 function firstAtOrAfter(dates: string[], iso: string): number {
   let lo = 0, hi = dates.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (dates[mid] < iso) lo = mid + 1; else hi = mid; }
@@ -121,7 +130,9 @@ export function yearAxis(barsList: SRBar[][]): { firstYear: number; lastYear: nu
 
 /** Every span's return for one name (bars sorted by date, closes > 0). `change`
  *  (default pct) measures a metric's span in level mode: (b − a) × scale. */
-export function buildReturnTable(bars: SRBar[], horizonDays: number, axis?: { firstYear: number; lastYear: number }, change?: SRChange | null): ReturnTable {
+export function buildReturnTable(bars: SRBar[], horizonDays: number, axis?: { firstYear: number; lastYear: number }, change?: SRChange | null, bar: BarMode = "daily"): ReturnTable {
+  const coarse = bar !== "daily";
+  const slack = bar === "monthly" ? 35 : 10;
   const lvl = isLevel(change);
   const ax = axis ?? yearAxis([bars]);
   const Y = Math.max(0, ax.lastYear - ax.firstYear + 1);
@@ -134,10 +145,21 @@ export function buildReturnTable(bars: SRBar[], horizonDays: number, axis?: { fi
     const yi = y - ax.firstYear;
     for (let d = 0; d < 366; d++) {
       const s = spanStart(y, d);
-      const si = firstAtOrAfter(dates, s);
-      if (si >= n || dates[si] > isoAddDays(s, 7)) continue;
-      const ei = firstAtOrAfter(dates, isoAddDays(s, horizonDays));
-      if (ei >= n || ei <= si) continue;
+      let si: number, ei: number;
+      if (coarse) {
+        // Weekly / monthly bars: the bar on or before each end; the span must have finished.
+        const e = isoAddDays(s, horizonDays);
+        if (e > dates[n - 1]) continue;
+        si = lastAtOrBefore(dates, s);
+        if (si < 0 || dates[si] < isoAddDays(s, -slack)) continue;
+        ei = lastAtOrBefore(dates, e);
+        if (ei <= si) continue;
+      } else {
+        si = firstAtOrAfter(dates, s);
+        if (si >= n || dates[si] > isoAddDays(s, 7)) continue;
+        ei = firstAtOrAfter(dates, isoAddDays(s, horizonDays));
+        if (ei >= n || ei <= si) continue;
+      }
       const a = bars[si].close, b = bars[ei].close;
       if (lvl) { if (Number.isFinite(a) && Number.isFinite(b)) R[d * Y + yi] = (b - a) * change.scale; }
       else if (a > 0 && b > 0) R[d * Y + yi] = (b / a - 1) * 100;
@@ -336,9 +358,21 @@ export const isSeasonalMetric = (metric: string): boolean => parseSeasonalMetric
 
 /** The Seasonal Patterns client pricing for a bar series (years, last date,
  *  returnFor) — for the in-window path chart of a ranked span. */
-export function barsReturnFor(bars: SRBar[], change?: SRChange | null): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
+export function barsReturnFor(bars: SRBar[], change?: SRChange | null, bar: BarMode = "daily"): { years: number[]; asOf: string; returnFor: (s: string, e: string) => number | null } {
   const dates = bars.map((b) => b.date);
   const years = [...new Set(dates.map((d) => +d.slice(0, 4)))].sort((a, b) => a - b);
+  const last = dates[dates.length - 1] ?? "";
+  if (bar !== "daily") {
+    // Weekly / monthly bars: the bar on or before each date (as buildReturnTable).
+    const slack = bar === "monthly" ? 35 : 10;
+    const coarseFor = (s: string, e: string): number | null => {
+      if (e > last) return null;
+      const si = lastAtOrBefore(dates, s), ei = lastAtOrBefore(dates, e);
+      if (si < 0 || ei <= si || dates[si] < isoAddDays(s, -slack)) return null;
+      return srChange(bars[si].close, bars[ei].close, change);
+    };
+    return { years, asOf: last, returnFor: coarseFor };
+  }
   const returnFor = (s: string, e: string): number | null => {
     const si = firstAtOrAfter(dates, s), ei = firstAtOrAfter(dates, e);
     if (si >= dates.length || ei >= dates.length || ei <= si || dates[si] > isoAddDays(s, 7)) return null;

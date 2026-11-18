@@ -99,7 +99,8 @@ import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 // Metric runs (docs/metric-expansion-plan.md M1): Seasonal Patterns / Upcoming / path /
 // Seasonal Rank / their group calls run on any metric; the other views stay on price (M2).
 import MetricChangeControl from "@/components/MetricChangeControl";
-import { metricView, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, heatSpan, type MetricView } from "@/lib/metricView";
+import { metricView, withBar, isCoarse, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, heatSpan, type MetricView } from "@/lib/metricView";
+import { resampleBars, parseBarMode, BAR_MODES, type BarMode } from "@shared/barMode";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { classifyDensity, densityGate, type DensityInfo, type GateResult } from "@shared/metricDensity";
 import { excessVsOthersLevelBars } from "@/lib/excessBars";
@@ -166,6 +167,13 @@ function isoSubtractDays(iso: string, days: number): string {
 }
 
 /** First bar index with date >= iso (or -1). */
+/** Last bar on or before `iso` (-1 if none): weekly / monthly bars price a period from
+ *  the bar that closed before it starts (shared/barMode). */
+function lastBarAtOrBefore(bars: BasketBar[], iso: string): number {
+  let lo = 0, hi = bars.length - 1, best = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (bars[mid].date <= iso) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+  return best;
+}
 function firstBarAtOrAfter(bars: BasketBar[], iso: string): number {
   let lo = 0, hi = bars.length - 1, ans = -1;
   while (lo <= hi) {
@@ -221,15 +229,16 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
     }
     return max === -Infinity ? null : { max, min };
   };
+  const coarse = isCoarse(mv);
   for (const [key, days] of Object.entries(periodOffsets)) {
-    const fromIdx = firstBarAtOrAfter(bars, isoSubtractDays(lastDate, days));
+    const fromIdx = coarse ? lastBarAtOrBefore(bars, isoSubtractDays(lastDate, days)) : firstBarAtOrAfter(bars, isoSubtractDays(lastDate, days));
     row[key] = barReturn(bars, fromIdx, lastIdx, mv);
     const exc = excursion(fromIdx, lastIdx);
     row[`${key}Max`] = exc ? exc.max : null;
     row[`${key}Min`] = exc ? exc.min : null;
   }
   if (customStart && customEnd) {
-    const fromIdx = firstBarAtOrAfter(bars, customStart);
+    const fromIdx = coarse ? lastBarAtOrBefore(bars, customStart) : firstBarAtOrAfter(bars, customStart);
     let toIdx = firstBarAtOrAfter(bars, customEnd);
     if (toIdx < 0) toIdx = lastIdx;
     else if (bars[toIdx].date > customEnd) toIdx--;
@@ -248,7 +257,8 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
     while (j + 1 < bars.length &&
       bars[j + 1].date.slice(0, 4) === y &&
       Math.floor((Number(bars[j + 1].date.slice(5, 7)) - 1) / 3) + 1 === q) j++;
-    const ret = barReturn(bars, i, j, mv);
+    // Weekly / monthly bars: from the previous quarter's last bar (one bar can't span a quarter).
+    const ret = coarse ? (i > 0 ? barReturn(bars, i - 1, j, mv) : null) : barReturn(bars, i, j, mv);
     if (ret !== null) qReturns[q].push(ret);
     i = j + 1;
   }
@@ -270,19 +280,22 @@ function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3, mv: M
   const byMonth: Record<number, number[]> = {};
   const maxByMonth: Record<number, number[]> = {};
   const years = new Set<string>();
+  const coarse = isCoarse(mv);
   let i = 0;
   while (i < bars.length) {
     const ym = bars[i].date.slice(0, 7);
     let j = i;
     while (j + 1 < bars.length && bars[j + 1].date.slice(0, 7) === ym) j++;
-    const ret = barReturn(bars, i, j, mv);
+    // Weekly / monthly bars: the month runs from the previous month's last bar.
+    const base = coarse ? i - 1 : i;
+    const ret = base >= 0 ? barReturn(bars, base, j, mv) : null;
     if (ret !== null) {
       const m = Number(ym.slice(5, 7)) - 1;
       (byMonth[m] ??= []).push(ret);
-      // Intra-month peak vs the month's first bar.
+      // Intra-month peak vs the month's base bar.
       let hi = -Infinity;
-      for (let k = i + 1; k <= j; k++) {
-        const r = lvl !== null ? (bars[k].close - bars[i].close) * lvl : (bars[k].close / bars[i].close - 1) * 100;
+      for (let k = (coarse ? i : i + 1); k <= j; k++) {
+        const r = lvl !== null ? (bars[k].close - bars[base].close) * lvl : (bars[k].close / bars[base].close - 1) * 100;
         if (r > hi) hi = r;
       }
       if (hi !== -Infinity) (maxByMonth[m] ??= []).push(hi);
@@ -324,6 +337,19 @@ function basketSeasonalRow(basket: Basket, bars: BasketBar[], opts: SeasonalScan
  *  scan and the in-window path chart both price with this. */
 function barsSeasonalPricing(bars: BasketBar[], mv: MetricView = PRICE_VIEW) {
   const years = [...new Set(bars.map((b) => parseInt(b.date.slice(0, 4))))].sort();
+  const asOfBar = bars[bars.length - 1].date;
+  // Weekly / monthly bars: the server's rule (bar on or before each date, nothing past the
+  // last bar); the start bar must sit within one bar of the date (history check).
+  const slack = mv.bar === "monthly" ? 35 : 10;
+  const coarseReturnFor = (sDate: string, eDate: string): number | null => {
+    if (eDate > asOfBar) return null;
+    const si = lastBarAtOrBefore(bars, sDate);
+    const ei = lastBarAtOrBefore(bars, eDate);
+    if (si < 0 || ei <= si) return null;
+    if (bars[si].date < isoSubtractDays(sDate, slack)) return null;
+    return barReturn(bars, si, ei, mv);
+  };
+  if (isCoarse(mv)) return { years, asOf: asOfBar, returnFor: coarseReturnFor };
   const returnFor = (sDate: string, eDate: string): number | null => {
     const si = firstBarAtOrAfter(bars, sDate);
     const ei = firstBarAtOrAfter(bars, eDate);
@@ -349,8 +375,10 @@ async function loadSeasonalPaths(
 ): Promise<SeasonalPaths> {
   const days = w.calendarDays ?? 30;
   if (row.isBasket || row.isPair) {
-    const bars = barsByName?.[row.ticker];
-    if (!bars?.length) throw new Error("This composite's bars aren't loaded yet");
+    const daily = barsByName?.[row.ticker];
+    if (!daily?.length) throw new Error("This composite's bars aren't loaded yet");
+    // The table's bars (barsByName holds daily closes).
+    const bars = mv.bar ? resampleBars(daily, mv.bar) : daily;
     const { years, asOf, returnFor } = barsSeasonalPricing(bars, mv);
     return seasonalWindowPaths(years, returnFor, w.startMMDD, days, asOf);
   }
@@ -982,7 +1010,10 @@ export default function PerfFamily() {
   // for every view: Periods, Quarterly, Monthly, Event Returns, Seasonal Patterns / Rank and Regimes.
   const [metric, setMetric] = useState("close");
   const [changeMode, setChangeMode] = useState<ChangeMode | undefined>(undefined);
-  const metricMv = useMemo(() => metricView(metric, changeMode), [metric, changeMode]);
+  // Daily / Weekly / Monthly bars for every view (shared/barMode): weekly / monthly run each
+  // view on period-end closes. Rides the MetricView (mv.bar + mv.params.bar).
+  const [barMode, setBarMode] = useState<BarMode>("daily");
+  const metricMv = useMemo(() => withBar(metricView(metric, changeMode), barMode), [metric, changeMode, barMode]);
   // Opened from a Seasonality alert: run on the alert's metric (config.metric, else the spec's;
   // absent = price) and hand the Upcoming panel its settings (it applies them once mounted).
   const [upcomingAlertCfg, setUpcomingAlertCfg] = useState<unknown>(null);
@@ -1010,7 +1041,7 @@ export default function PerfFamily() {
   const seasonalViewOn = viewMode === "seasonal-patterns" || viewMode === "seasonal-rank";
   /** What every view's data runs on (price = PRICE_VIEW, exactly the old requests). */
   const mv = metricMv;
-  const mvKey = mv.isPrice ? "" : `${mv.metric}|${mv.mode}`;
+  const mvKey = (mv.isPrice ? "" : `${mv.metric}|${mv.mode}`) + (barMode === "daily" ? "" : `@${barMode}`);
   /** Column-catalog context: nothing on price, so price headers are unchanged. */
   const pcx = useMemo<PerfColCtx | undefined>(() => (mv.isPrice ? undefined : swCtxOf(mv)), [mv]);
   /** The change rule for client-side pricing (scale in client-loaded units); undefined on price. */
@@ -1099,8 +1130,10 @@ export default function PerfFamily() {
       showPaths,
       // Absent = price (so templates / workspaces saved on price look exactly as before).
       ...(metric !== "close" ? { metric, ...(changeMode ? { changeMode } : {}) } : {}),
+      // Absent = daily (every save before the bar switch).
+      ...(barMode !== "daily" ? { barMode } : {}),
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, quarterStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, regimeCfg, showPaths, metric, changeMode]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonal, showBaskets, pairSet.state, pairsOnly, monthlyStat, quarterStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters, cfBull.filters, cfBear.filters, seasonalRank, regimeCfg, showPaths, metric, changeMode, barMode]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -1123,6 +1156,7 @@ export default function PerfFamily() {
     // A missing metric means price (every save before M1); a missing mode = the metric's default.
     setMetric(normalizeMetricParam(state.metric));
     setChangeMode(parseChangeParam(state.changeMode));
+    setBarMode(parseBarMode(state.barMode));
     if (state.seasonalRank && typeof state.seasonalRank === "object") setSeasonalRank({ ...SEASONAL_RANK_DEFAULTS, ...state.seasonalRank });
     if (state.regimes && typeof state.regimes === "object") setRegimeCfg(hydrateRegimeCfg(state.regimes));
     if (state.showBaskets !== undefined) setShowBaskets(state.showBaskets);
@@ -1258,7 +1292,7 @@ export default function PerfFamily() {
   });
   const { data: eventData, isLoading: eventLoading } = useQuery({
     queryKey: ["/event-returns-local", eventType, mvKey, mvChange?.scale ?? 1],
-    queryFn: () => getEventReturns(eventType as EventType, mvChange ? { metric: mv.metric, change: mvChange } : null),
+    queryFn: () => getEventReturns(eventType as EventType, mvChange ? { metric: mv.metric, change: mvChange } : null, barMode),
     enabled: viewMode === "events",
   });
   // Periods / Quarterly on a metric (the price feed above keeps serving scope, classification
@@ -1266,7 +1300,7 @@ export default function PerfFamily() {
   const { data: perfMetricData, isLoading: perfMetricLoading } = useQuery({
     queryKey: ["/perf-data-metric", customStart, customEnd, mvKey],
     queryFn: () => fetchPerfData(customStart || undefined, customEnd || undefined, mv.params),
-    enabled: !mv.isPrice && (viewMode === "periods" || viewMode === "seasonality"),
+    enabled: (!mv.isPrice || isCoarse(mv)) && (viewMode === "periods" || viewMode === "seasonality"),
   });
 
   // Keeps the last scan on screen while a new one runs, so changing a setting
@@ -1318,9 +1352,12 @@ export default function PerfFamily() {
               bars = pts.filter((p) => Number.isFinite(p.value) && (mv.mode === "level" || p.value > 0)).map((p) => ({ date: p.time.slice(0, 10), close: p.value }));
               if (bars.length < 30) continue;
             }
-            perf.push(basketPerfRow(b, bars, customStart || undefined, customEnd || undefined, mv));
-            monthly.push(basketMonthlyRow(b, bars, touchNum, mv));
-            seasonal.push(basketSeasonalRow(b, bars, seasonalScan, mv));
+            // Rows on the page's bars; barsByName keeps the DAILY bars (sparklines, Seasonal Rank,
+            // Regimes and the path loader resample them themselves).
+            const cb = resampleBars(bars, barMode);
+            perf.push(basketPerfRow(b, cb, customStart || undefined, customEnd || undefined, mv));
+            monthly.push(basketMonthlyRow(b, cb, touchNum, mv));
+            seasonal.push(basketSeasonalRow(b, cb, seasonalScan, mv));
             barsByName[b.name] = bars;
           } catch { /* skip basket */ }
         }
@@ -1345,9 +1382,19 @@ export default function PerfFamily() {
       return { def, legs: ab, bars: sa?.length && sb?.length ? ratioBars(sa, sb) : [] };
     });
   }, []);
-  const { data: pairRowData, isFetching: pairsComputing } = useQuery({
-    queryKey: ["/perf-pair-rows", pairDefs.join("|"), customStart, customEnd, seasonalScanKey, touchNum],
+  // Leg closes load once per pair set; the rows below rebuild from them (a bar / scan / date
+  // change doesn't refetch every leg).
+  const pairBarsQ = useQuery({
+    queryKey: ["/perf-pair-bars", pairDefs.join("|")],
     enabled: pairDefs.length > 0,
+    staleTime: 10 * 60 * 1000,
+    queryFn: () => loadPairBars(pairDefs, pairSet.legs),
+  });
+  const { data: pairRowData, isFetching: pairRowsComputing } = useQuery({
+    queryKey: ["/perf-pair-rows", pairDefs.join("|"), customStart, customEnd, seasonalScanKey, touchNum, barMode],
+    enabled: pairDefs.length > 0 && !!pairBarsQ.data,
+    // Same bars only: never show daily rows under a weekly / monthly switch.
+    placeholderData: (prev: any, prevQuery: any) => (prevQuery?.queryKey?.[6] === barMode ? prev : undefined),
     queryFn: async () => {
       const perf: any[] = [];
       const monthly: any[] = [];
@@ -1355,38 +1402,43 @@ export default function PerfFamily() {
       const barsByName: Record<string, BasketBar[]> = {}; // in-window path chart
       const skipped: string[] = [];
       setPairProgress([0, pairDefs.length]);
-      const all = await loadPairBars(pairDefs, pairSet.legs);
+      const all = pairBarsQ.data!;
+      // Pairs run on price; weekly / monthly bars resample the ratio.
+      const pmv = withBar(PRICE_VIEW, barMode);
       for (let i = 0; i < all.length; i++) {
-        const { def, legs, bars } = all[i];
+        const { def, legs } = all[i];
+        const bars = resampleBars(all[i].bars, barMode);
         // Keep the tab responsive while hundreds of rows build.
         if (i % 25 === 24) { setPairProgress([i, all.length]); await yieldMain(); }
         if (!legs || bars.length < 30) { skipped.push(def); continue; }
         try {
           const pseudo: any = { id: `PAIR:${def}`, name: def, tickers: legs };
           const brand = (row: any) => row && Object.assign(row, { name: "Pair · ratio", isPair: true });
-          perf.push(brand(basketPerfRow(pseudo, bars as BasketBar[], customStart || undefined, customEnd || undefined)));
-          monthly.push(brand(basketMonthlyRow(pseudo, bars as BasketBar[], touchNum)));
-          seasonal.push(brand(basketSeasonalRow(pseudo, bars as BasketBar[], seasonalScan)));
-          barsByName[def] = bars as BasketBar[];
+          perf.push(brand(basketPerfRow(pseudo, bars as BasketBar[], customStart || undefined, customEnd || undefined, pmv)));
+          monthly.push(brand(basketMonthlyRow(pseudo, bars as BasketBar[], touchNum, pmv)));
+          seasonal.push(brand(basketSeasonalRow(pseudo, bars as BasketBar[], seasonalScan, pmv)));
+          barsByName[def] = all[i].bars as BasketBar[]; // daily (see the basket rows)
         } catch { skipped.push(def); }
       }
       setPairProgress(null);
       return { perf: perf.filter(Boolean), monthly: monthly.filter(Boolean), seasonal: seasonal.filter(Boolean), skipped, barsByName };
     },
   });
+  const pairsComputing = pairBarsQ.isFetching || pairRowsComputing;
   // Events view: macro calendars are shared, company events are leg A's.
   const { data: pairEventRows } = useQuery({
-    queryKey: ["/perf-pair-events", pairDefs.join("|"), eventType],
-    enabled: pairDefs.length > 0 && viewMode === "events",
+    queryKey: ["/perf-pair-events", pairDefs.join("|"), eventType, barMode],
+    enabled: pairDefs.length > 0 && viewMode === "events" && !!pairBarsQ.data,
     queryFn: async () => {
-      const all = await loadPairBars(pairDefs, pairSet.legs);
+      const all = pairBarsQ.data!;
       const usable = all.filter((p) => p.legs && p.bars.length >= 30).map((p) => ({ key: p.def, legA: p.legs![0], bars: p.bars }));
-      const rows = await getPairEventReturns(eventType as EventType, usable);
+      const rows = await getPairEventReturns(eventType as EventType, usable, barMode);
       return rows.map((r) => Object.assign(r, { isPair: true }));
     },
   });
 
-  const periodsOnMetric = !mv.isPrice && (viewMode === "periods" || viewMode === "seasonality");
+  // Weekly / monthly bars also read the param'd feed (the price feed stays daily for scope).
+  const periodsOnMetric = (!mv.isPrice || isCoarse(mv)) && (viewMode === "periods" || viewMode === "seasonality");
   const isLoading =
     periodsOnMetric
       ? perfMetricLoading || perfLoading
@@ -2065,6 +2117,21 @@ export default function PerfFamily() {
             {!metricMv.isPrice && gateBusy && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
           </div>
 
+          {/* Daily / Weekly / Monthly bars (shared/barMode): every view recomputes on period-end closes. */}
+          <div className="flex items-center bg-muted rounded p-0.5" data-testid="perf-bars" title="Bars every view runs on. Weekly / Monthly use each week's / month's last close: windows, horizons and Max / Min / Hit are measured on those closes, and a period prices from the bar before it starts.">
+            {BAR_MODES.map((b) => (
+              <button
+                key={b}
+                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${barMode === b ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                onClick={() => setBarMode(b)}
+                aria-pressed={barMode === b}
+                data-testid={`perf-bars-${b}`}
+              >
+                {b === "daily" ? "Daily" : b === "weekly" ? "Weekly" : "Monthly"}
+              </button>
+            ))}
+          </div>
+
           {/* Period statistic toggle */}
           {viewMode === "periods" && (
             <div className="flex items-center bg-muted rounded p-0.5">
@@ -2711,7 +2778,7 @@ export default function PerfFamily() {
                         name={row.name}
                         title={viewMode === "periods" ? (pathOpen.key === "custom" ? "Custom range" : `Last ${pathOpen.key}`) : viewMode === "events" ? `Around ${String(eventType).replace("_", "-")}` : pathOpen.key}
                         subtitle={viewMode === "periods" ? "daily path, highest / lowest close marked" : viewMode === "events" ? "−1M … +3M trading days, rebased at the event close" : "every year's path through it"}
-                        queryKey={["/perf-path", viewMode, row.ticker, pathOpen.key, customStart, customEnd, eventType, row.isBasket || row.isPair ? "c" : row.priceOnly ? "y" : "w", ...(mv.isPrice ? [] : [mvKey, mv.spec.scale])]}
+                        queryKey={["/perf-path", viewMode, row.ticker, pathOpen.key, customStart, customEnd, eventType, row.isBasket || row.isPair ? "c" : row.priceOnly ? "y" : "w", ...(mv.isPrice ? [] : [mvKey, mv.spec.scale]), barMode]}
                         load={() => pathDetailFor(pathView, row, pathOpen.key, pathOpts)}
                         unit={mv.unit}
                         metric={mv.isPrice ? undefined : mv.metric}

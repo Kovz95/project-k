@@ -40,8 +40,9 @@ export async function fetchPerfData(
     for (const [k, v] of Object.entries(opts)) params.set(k, String(v));
   }
   const qs = params.toString();
-  // A metric run (docs/metric-expansion-plan.md M2) never reads the price-only static file.
-  const isMetric = !!opts?.metric && opts.metric !== "close";
+  // A metric run (docs/metric-expansion-plan.md M2) or weekly / monthly bars never read the
+  // daily price-only static file.
+  const isMetric = (!!opts?.metric && opts.metric !== "close") || !!opts?.bar;
   return (
     (isMetric ? null : await fetchJsonArray("/data/performance.json")) ??
     (await fetchJsonArray(`/api/performance${qs ? `?${qs}` : ""}`)) ??
@@ -55,7 +56,8 @@ export async function fetchPerfData(
 export async function fetchMonthlySeasonality(touchPct?: number | string, metricParams?: Record<string, string>): Promise<any[]> {
   const params = new URLSearchParams();
   if (typeof touchPct === "number" && Number.isFinite(touchPct)) params.set("touch", String(touchPct));
-  const isMetric = !!metricParams?.metric && metricParams.metric !== "close";
+  // Weekly / monthly bars (`bar`) skip the daily static file like a metric run.
+  const isMetric = (!!metricParams?.metric && metricParams.metric !== "close") || !!metricParams?.bar;
   if (isMetric) for (const [k, v] of Object.entries(metricParams!)) params.set(k, v);
   const qs = params.toString() ? `?${params.toString()}` : "";
   return (
@@ -79,15 +81,18 @@ export async function fetchSeasonalPatterns(
   minDays?: number,
   maxDays?: number,
   /** Scan grid + pool (shared/seasonalScan); omitted = the server's old defaults. */
-  extra?: { steps?: number; grid?: string; top?: number; distinct?: boolean; metric?: string; change?: string }
+  extra?: { steps?: number; grid?: string; top?: number; distinct?: boolean; metric?: string; change?: string; bar?: string }
 ): Promise<any[]> {
   const params = new URLSearchParams();
-  // A metric run (docs/metric-expansion-plan.md M1) never reads the price-only static file.
-  const isMetric = !!extra?.metric && extra.metric !== "close";
-  if (isMetric) {
+  // A metric run (docs/metric-expansion-plan.md M1) or weekly / monthly bars never read the
+  // daily price-only static file.
+  const onMetric = !!extra?.metric && extra.metric !== "close";
+  const isMetric = onMetric || !!extra?.bar;
+  if (onMetric) {
     params.set("metric", extra!.metric!);
     if (extra?.change) params.set("change", extra.change);
   }
+  if (extra?.bar) params.set("bar", extra.bar);
   if (minYears !== undefined) params.set("minYears", String(minYears));
   if (minDays !== undefined) params.set("minDays", String(minDays));
   if (maxDays !== undefined) params.set("maxDays", String(maxDays));

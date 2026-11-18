@@ -5,6 +5,7 @@
 // regime parameter is editable and a sensitivity grid shows how the result moves.
 // Workbook names come from the server (with vs-subindustry); baskets, pairs and
 // names outside the workbook run the same engine in a worker (absolute only).
+import { resampleBars, resampleSeries, barsFor } from "@shared/barMode";
 import { usePersistedSort } from "@/lib/useTableSort";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -146,7 +147,7 @@ function runRegimeWorker<T>(type: "stats" | "sens", payload: any): Promise<T> {
     const m = await import("@/lib/macroRegimesClient");
     if (type === "stats") return m.computeRegimeRows(payload) as T;
     const oc = payload.change?.mode === "level" ? payload.change : undefined;
-    return m.sensitivityGrid(payload.known, payload.spec, payload.end, [{ dates: payload.item.dates, ret: m.dailyReturns(payload.item.closes, oc), excess: null }], 0, oc) as T;
+    return m.sensitivityGrid(payload.known, payload.spec, payload.end, [{ dates: payload.item.dates, ret: m.dailyReturns(payload.item.closes, oc), excess: null }], 0, oc, payload.bar) as T;
   };
   return new Promise<T>((resolve, reject) => {
     let w: Worker;
@@ -190,8 +191,10 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   // Outcome metric (M2). Price = every request, header and number exactly as before.
   const mv = mvIn ?? PRICE_VIEW;
   const onMetric = !mv.isPrice;
-  const mKey = onMetric ? `${mv.metric}|${mv.mode}` : "";
-  const mQuery = onMetric ? `&${new URLSearchParams(mv.params).toString()}` : "";
+  // Weekly / monthly bars (shared/barMode) ride mv.params (`bar`) and key every query.
+  const bar = mv.bar ?? "daily";
+  const mKey = (onMetric ? `${mv.metric}|${mv.mode}` : "") + (bar === "daily" ? "" : `@${bar}`);
+  const mQuery = Object.keys(mv.params).length ? `&${new URLSearchParams(mv.params).toString()}` : "";
   /** Client-side change rule (getMetricSeries units); undefined on price. */
   const cChange = useMemo(() => (onMetric ? { mode: mv.mode, scale: mv.spec.scale } : undefined), [onMetric, mv.mode, mv.spec.scale]);
   const fv = useMemo(() => pctU(mv.unit), [mv.unit]);
@@ -219,7 +222,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
 
   // ── Data ──
   const serverQ = useQuery({
-    queryKey: ["/perf-regimes", dSpecKey, dSpec2Key, ...(onMetric ? [mKey] : [])],
+    queryKey: ["/perf-regimes", dSpecKey, dSpec2Key, ...(mKey ? [mKey] : [])],
     staleTime: 10 * 60 * 1000,
     // Keep the old rows only while re-running the SAME outcome (never price rows under a metric's headers).
     placeholderData: (prev: any, prevQuery: any) => ((prevQuery?.queryKey?.[3] ?? "") === mKey ? prev : undefined),
@@ -241,30 +244,30 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const priceOnly = useMemo(() => rows.filter((r) => r.priceOnly).map((r) => String(r.ticker)), [rows]);
   // Names outside the workbook have price only: a metric run leaves them out (listed in the note).
   const poQ = useQuery({
-    queryKey: ["/perf-regimes-po", priceOnly.join(",")],
+    queryKey: ["/perf-regimes-po", priceOnly.join(","), bar],
     enabled: priceOnly.length > 0 && !onMetric,
     staleTime: 30 * 60 * 1000,
     queryFn: async () => {
       const out: { key: string; dates: string[]; closes: number[] }[] = [];
       await mapPool(priceOnly, 6, async (sym) => {
         const pts = await loadLegCloses(sym).catch(() => []);
-        if (pts.length > 250) out.push({ key: sym, dates: pts.map((p) => p.time), closes: pts.map((p) => p.value) });
+        if (pts.length > 250) { const r = resampleSeries(pts.map((p) => p.time), pts.map((p) => p.value), bar); out.push({ key: sym, dates: r.dates, closes: r.values as number[] }); }
       });
       return out;
     },
   });
   const items = useMemo(() => [
     ...(onMetric ? [] : poQ.data ?? []),
-    ...composites.filter((c) => c.bars.length > 250).map((c) => ({ key: c.key, dates: c.bars.map((b) => b.date), closes: c.bars.map((b) => b.close) })),
-  ], [poQ.data, composites, onMetric]);
+    ...composites.filter((c) => c.bars.length > 250).map((c) => { const b = resampleBars(c.bars, bar); return { key: c.key, dates: b.map((x) => x.date), closes: b.map((x) => x.close) }; }),
+  ], [poQ.data, composites, onMetric, bar]);
   const itemsKey = useMemo(() => items.map((i) => `${i.key}:${i.dates.length}`).join("|"), [items]);
   const workerQ = useQuery({
-    queryKey: ["/perf-regimes-w", dSpecKey, dSpec2Key, itemsKey, ...(onMetric ? [mKey] : [])],
+    queryKey: ["/perf-regimes-w", dSpecKey, dSpec2Key, itemsKey, ...(mKey ? [mKey] : [])],
     enabled: !!k1.data && (!dSpec2 || !!k2.data) && items.length > 0,
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev: any) => prev,
     // Composite (basket) bars on a metric run are the basket's metric: the same change rule.
-    queryFn: () => runRegimeWorker<Record<string, Record<string, number | null>>>("stats", { known: k1.data!.known, spec: rSpec, known2: k2.data?.known ?? null, spec2: rSpec2, end, items, ...(cChange ? { change: cChange } : {}) }),
+    queryFn: () => runRegimeWorker<Record<string, Record<string, number | null>>>("stats", { known: k1.data!.known, spec: rSpec, known2: k2.data?.known ?? null, spec2: rSpec2, end, items, ...(cChange ? { change: cChange } : {}), ...(bar !== "daily" ? { bar } : {}) }),
   });
 
   // ── Rows ──
@@ -378,17 +381,17 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const scopeTickers = useMemo(() => rows.filter((r) => !r.priceOnly).map((r) => String(r.ticker)), [rows]);
   const showSens = cfg.showSens && !cross;
   const sensQ = useQuery({
-    queryKey: ["/perf-regimes-sens", dSpecKey, scopeTickers.join(","), selItem ? "" : sel, ...(onMetric ? [mKey] : [])],
+    queryKey: ["/perf-regimes-sens", dSpecKey, scopeTickers.join(","), selItem ? "" : sel, ...(mKey ? [mKey] : [])],
     enabled: showSens,
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev: any) => prev,
     queryFn: () => getJson("/api/performance/regimes/sensitivity", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, tickers: scopeTickers, ticker: selItem ? undefined : sel || undefined, ...mv.params }) }) as Promise<{ axes: SensAxes; cells: SensCell[]; names: number; ticker: string | null }>,
   });
   const sensOneQ = useQuery({
-    queryKey: ["/perf-regimes-sens-one", dSpecKey, selItem?.key ?? "", ...(onMetric ? [mKey] : [])],
+    queryKey: ["/perf-regimes-sens-one", dSpecKey, selItem?.key ?? "", ...(mKey ? [mKey] : [])],
     enabled: showSens && !!selItem && !!k1.data,
     staleTime: 10 * 60 * 1000,
-    queryFn: () => runRegimeWorker<{ axes: SensAxes; cells: SensCell[] }>("sens", { known: k1.data!.known, spec: rSpec, end, item: selItem, ...(cChange ? { change: cChange } : {}) }),
+    queryFn: () => runRegimeWorker<{ axes: SensAxes; cells: SensCell[] }>("sens", { known: k1.data!.known, spec: rSpec, end, item: selItem, ...(cChange ? { change: cChange } : {}), ...(bar !== "daily" ? { bar } : {}) }),
   });
 
   const loadPath = async (r: any, k: number) => {
@@ -396,15 +399,16 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     const it = items.find((i) => i.key === r.ticker);
     let dates: string[], closes: number[];
     if (it) { dates = it.dates; closes = it.closes; }
-    else { const pts = await loadLegCloses(r.ticker, mv.metric); dates = pts.map((p) => p.time); closes = pts.map((p) => p.value); }
+    else { const pts = await loadLegCloses(r.ticker, mv.metric); const rs = resampleSeries(pts.map((p) => p.time), pts.map((p) => p.value), bar); dates = rs.dates; closes = rs.values as number[]; }
     if (!dates.length) return null;
-    return episodePaths(dates, closes, labelDates(dates, tl), k, names[k], 21, 126, cChange?.mode === "level" ? cChange : undefined);
+    // 1M before → 6M after the start, in this view's bars.
+    return episodePaths(dates, closes, labelDates(dates, tl), k, names[k], barsFor(21, bar), barsFor(126, bar), cChange?.mode === "level" ? cChange : undefined);
   };
 
   usePublishRankSettings("regime", { spec, spec2, basis: cfg.basis }, "Regimes");
   const [valYears, setValYears] = useState(10);
   const valQ = useQuery({
-    queryKey: ["/perf-regimes-validate", dSpecKey, dSpec2Key, scopeTickers.join(","), valYears, cfg.basis, ...(onMetric ? [mKey] : [])],
+    queryKey: ["/perf-regimes-validate", dSpecKey, dSpec2Key, scopeTickers.join(","), valYears, cfg.basis, ...(mKey ? [mKey] : [])],
     enabled: false,
     queryFn: () => getJson("/api/performance/regimes/validate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: dSpec, spec2: dSpec2, tickers: scopeTickers, years: valYears, basis: cfg.basis, ...mv.params }) }) as Promise<RankValidateResult & { basis: string; ms: number }>,
   });

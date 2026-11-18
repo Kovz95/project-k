@@ -6,6 +6,7 @@
  * Example: "close": [[0, 23.29], [1, 23.73], ...]
  */
 
+import { coarseAxis, coarseIdxMap, horizonBars, type BarMode, type CoarseAxis } from "@shared/barMode";
 import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
 import { computeRevisionMomentum } from "@shared/revisionMomentum";
 import { periodStartDate } from "@shared/periodStart";
@@ -2733,11 +2734,37 @@ export async function getEventDatesFor(ticker: string, eventType: EventType): Pr
 
 // fillEventStats: lib/eventWindowStats (pure; metric runs pass a change rule).
 
+/** Event stats on weekly / monthly bars (shared/barMode): the series re-keyed onto the coarse
+ *  axis; the event lands on the bar containing it and each window key (5 = +1W …) steps
+ *  horizonBars(w) bars (none when shorter than a bar). Daily = fillEventStats as before. */
+function fillEventStatsOn(
+  bar: BarMode, row: EventReturnRow, closeMap: Map<number, number>, eventDates: string[], dates: string[],
+  dateToIdx: Map<string, number>, windowsToUse: readonly number[], change?: { mode: "pct" | "level"; scale: number } | null,
+): void {
+  if (bar === "daily") { fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse, change); return; }
+  const ax = eventAxisFor(dates, bar);
+  fillEventStats(row, coarseIdxMap(closeMap, ax.axis), eventDates, ax.axis.dates, ax.idx, windowsToUse, change, (w) => horizonBars(w, bar));
+}
+const eventAxes = new WeakMap<string[], Map<BarMode, { axis: CoarseAxis; idx: Map<string, number> }>>();
+function eventAxisFor(dates: string[], bar: BarMode) {
+  let m = eventAxes.get(dates);
+  if (!m) { m = new Map(); eventAxes.set(dates, m); }
+  let a = m.get(bar);
+  if (!a) {
+    const axis = coarseAxis(dates, bar);
+    a = { axis, idx: new Map(axis.dates.map((d, i) => [d, i])) };
+    m.set(bar, a);
+  }
+  return a;
+}
+
 /** Event returns of ratio series. Macro events share one calendar; a company
  *  event (earnings, ex-div) is leg A's. */
 export async function getPairEventReturns(
   eventType: EventType,
   pairs: ReadonlyArray<{ key: string; legA: string; bars: ReadonlyArray<{ date: string; close: number }> }>,
+  /** Weekly / monthly bars (shared/barMode); absent = daily. */
+  bar: BarMode = "daily",
 ): Promise<EventReturnRow[]> {
   const dates = await getDates();
   const allEvents = await getEvents();
@@ -2766,7 +2793,7 @@ export async function getPairEventReturns(
       const jsonKey = eventType === "ex_div" ? "ex_dividend" : eventType;
       eventDates = (ev[jsonKey] || ev[eventType] || []).map(convertEventDate);
     }
-    if (eventDates.length) fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse);
+    if (eventDates.length) fillEventStatsOn(bar, row, closeMap, eventDates, dates, dateToIdx, windowsToUse);
     return row;
   });
 }
@@ -2775,7 +2802,7 @@ export async function getPairEventReturns(
  *  metric (its own dates, on the global axis) with the change rule given; a name without the
  *  metric comes back with `noMetric: true` and no stats (never a price fallback). Omitted =
  *  price, exactly as before. */
-export async function getEventReturns(eventType: EventType, metricRun?: { metric: string; change: { mode: "pct" | "level"; scale: number } } | null): Promise<EventReturnRow[]> {
+export async function getEventReturns(eventType: EventType, metricRun?: { metric: string; change: { mode: "pct" | "level"; scale: number } } | null, bar: BarMode = "daily"): Promise<EventReturnRow[]> {
   const tickersMeta = await getTickers();
   const dates = await getDates();
   const allEvents = await getEvents();
@@ -2858,7 +2885,7 @@ export async function getEventReturns(eventType: EventType, metricRun?: { metric
 
           if (eventDates.length === 0) return row;
 
-          fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse, metricMaps ? metricRun!.change : undefined);
+          fillEventStatsOn(bar, row, closeMap, eventDates, dates, dateToIdx, windowsToUse, metricMaps ? metricRun!.change : undefined);
         } catch { /* skip */ }
         return row;
       })

@@ -6,6 +6,9 @@ import {
   minedScoreAt, yearAxis, type ReturnTable, type SRBar, type SROpts, type SRStats, type SRChange,
 } from "@shared/seasonalRank";
 import { SEASONAL_SCAN_DEFAULTS, type SeasonalScanOpts } from "@shared/seasonalScan";
+import { horizonBars, type BarMode } from "@shared/barMode";
+/** Validate horizons are daily-denominated (21 = 1M); on weekly / monthly bars they step in bars. */
+const barHorizons = (hs: number[], bar?: BarMode) => (bar && bar !== "daily" ? hs.map((h) => Math.max(1, horizonBars(h, bar))) : hs);
 import { runRankValidate, rebalanceIndices, DEFAULT_RV_CFG, type RankPanel, type RankValidateResult } from "@/lib/rankValidate";
 
 export interface SRInput {
@@ -50,7 +53,7 @@ export function scoreTablesOf(raw: ReturnTable[], input: Pick<SRInput, "peers" |
 
 function tablesFor(input: SRInput): { raw: ReturnTable[]; adj: ReturnTable[]; firstYear: number; lastYear: number } {
   const ax = yearAxis(input.bars);
-  const raw = input.bars.map((b) => buildReturnTable(b, input.opts.horizonDays, ax, input.change));
+  const raw = input.bars.map((b) => buildReturnTable(b, input.opts.horizonDays, ax, input.change, input.opts.bar));
   return { raw, adj: scoreTablesOf(raw, input), ...ax };
 }
 
@@ -123,7 +126,7 @@ function validateTables(names: string[], bars: SRBar[][], tables: ReturnTable[],
     return row;
   });
   const panel: RankPanel = { tickers: names, dates, closes, metrics: ["Seasonal score"], values: [values], ...fwdLevelOf(change) };
-  return runRankValidate(panel, { ...DEFAULT_RV_CFG, weights: [1], dirs: [1], alpha: 1, every: cfg.every, years: cfg.years, nBuckets: cfg.nBuckets, horizons: cfg.horizons, minNames: 5, ...(groups ? { groups } : {}) });
+  return runRankValidate(panel, { ...DEFAULT_RV_CFG, weights: [1], dirs: [1], alpha: 1, every: cfg.every, years: cfg.years, nBuckets: cfg.nBuckets, horizons: barHorizons(cfg.horizons, opts.bar), minNames: 5, ...(groups ? { groups } : {}) });
 }
 /** The Validate outcome follows the change definition: level mode scores forward level changes. */
 const fwdLevelOf = (change?: SRChange): { fwdLevel?: number } => (change?.mode === "level" ? { fwdLevel: change.scale } : {});
@@ -145,7 +148,7 @@ export function validateSeasonal(input: SRInput, cfg: SRValidateCfg, onStage?: (
     onStage?.("random walks");
     const rw = input.bars.map((b, i) => randomWalkBars(b.map((x) => x.date), dailyVol(b, ch), 5000 + i, ch));
     const ax = yearAxis(rw);
-    out.randomWalk = validateTables(input.names, rw, scoreTables(rw.map((b) => buildReturnTable(b, input.opts.horizonDays, ax, ch))), input.opts, cfg, groupsFor, ch);
+    out.randomWalk = validateTables(input.names, rw, scoreTables(rw.map((b) => buildReturnTable(b, input.opts.horizonDays, ax, ch, input.opts.bar))), input.opts, cfg, groupsFor, ch);
   }
   if (cfg.mined) {
     // The scan's live windows as a score, rebuilt at each rebalance date: out of
@@ -163,7 +166,7 @@ export function validateSeasonal(input: SRInput, cfg: SRValidateCfg, onStage?: (
         return row;
       });
       const panel: RankPanel = { tickers: input.names, dates, closes, metrics: ["Mined window score"], values: [values], ...fwdLevelOf(ch) };
-      const res = runRankValidate(panel, { ...DEFAULT_RV_CFG, weights: [1], dirs: [1], alpha: 1, every: cfg.every, years: cfg.years, nBuckets: cfg.nBuckets, horizons: cfg.horizons, minNames: 5, ...(groupsFor ? { groups: groupsFor } : {}) });
+      const res = runRankValidate(panel, { ...DEFAULT_RV_CFG, weights: [1], dirs: [1], alpha: 1, every: cfg.every, years: cfg.years, nBuckets: cfg.nBuckets, horizons: barHorizons(cfg.horizons, input.opts.bar), minNames: 5, ...(groupsFor ? { groups: groupsFor } : {}) });
       if (oos) out.minedOOS = res; else out.minedIS = res;
     }
   }
