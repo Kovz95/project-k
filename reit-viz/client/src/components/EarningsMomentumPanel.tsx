@@ -118,7 +118,7 @@ export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { ti
             <>
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="em-table">
-                  <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+                  <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                     {th("rank", "Rank", { does: "Position by momentum score.", read: "— = not scored." })}{th("ticker", "Ticker", "The stock.", "left")}
                     {th("score", "Momentum score (0–100)", { does: "Mean percentile (within this scope) of the enabled parts: reaction, surprise, drift since and guidance.", read: "Higher = a better latest print." })}
                     {th("print", "Last report", "Report date of the latest print.")}

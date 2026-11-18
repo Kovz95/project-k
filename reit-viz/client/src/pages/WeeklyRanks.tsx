@@ -873,7 +873,7 @@ export default function WeeklyRanks() {
             <>
             <ColumnFilterBar cf={cf} shown={filteredOrder.length} total={order.length} className="px-2 py-1 border-b border-border bg-card/30" />
             <table className="w-full text-xs border-collapse">
-              <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
+              <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground [&_th]:bg-card">
                 <tr className="border-b border-border">
                   <th className="w-8 py-1 text-right pr-1 align-bottom" data-testid="wr-col-rank" data-col="rank"><Hinted id="wr-col-rank" span><span>Rank</span></Hinted></th>
                   <th className="w-6"></th>

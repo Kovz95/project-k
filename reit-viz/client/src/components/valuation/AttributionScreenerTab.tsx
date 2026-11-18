@@ -1241,7 +1241,7 @@ function StudyPanel(props: StudyPanelProps) {
                 </div>
                 <div className="max-h-[420px] overflow-y-auto">
                   <table className="w-full text-[11px]" data-testid="ascr-bd-table">
-                    <thead className="bg-card/40 sticky top-0">
+                    <thead className="bg-card sticky top-0 z-20 [&_th]:bg-card">
                       <tr>
                         {([
                           ["key", breakdownTab === "group" ? "Group" : breakdownTab === "ticker" ? "Name" : "Year", "left", { does: breakdownTab === "group" ? "Peer group of the triggering names." : breakdownTab === "ticker" ? "Triggering name. Click to filter the event list to it." : "Calendar year of the trigger." }],
@@ -1306,7 +1306,7 @@ function StudyPanel(props: StudyPanelProps) {
                 </div>
                 <div className="max-h-[420px] overflow-y-auto">
                   <table className="w-full text-[11px]" data-testid="ascr-events-table">
-                    <thead className="bg-card/40 sticky top-0">
+                    <thead className="bg-card sticky top-0 z-20 [&_th]:bg-card">
                       <tr className="text-muted-foreground">
                         <th className="px-2 py-1 text-left">Date</th>
                         <th className="px-2 py-1 text-left">Name</th>

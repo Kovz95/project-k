@@ -463,7 +463,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
           </div>
         ) : (
           <table className="w-full text-[11px] font-mono">
-            <thead className="sticky top-0 bg-card/95 backdrop-blur text-muted-foreground border-b border-border">
+            <thead className="sticky top-0 z-20 bg-card text-muted-foreground border-b border-border [&_th]:bg-card">
               <tr>
                 {SortTh({ k: "ticker", label: "Ticker" })}
                 {SortTh({ k: "name", label: "Name" })}

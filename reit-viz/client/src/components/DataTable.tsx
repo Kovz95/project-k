@@ -187,7 +187,7 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
       {isOpen && (
         <div ref={scrollRef} className="max-h-[200px] overflow-auto">
           <table className="w-full text-[11px]">
-            <thead className="sticky top-0 bg-card z-10">
+            <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
               <tr>
                 <th className="text-left px-2 py-1 font-medium text-muted-foreground border-b border-border">
                   <span className="inline-flex items-center gap-1">

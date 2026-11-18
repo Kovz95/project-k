@@ -127,7 +127,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
           </div>
           <div className="overflow-auto max-h-[480px] border border-border/40 rounded">
             <table className="text-[11px] font-mono w-full" data-testid="sr-table">
-              <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+              <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                 {th("rank", "Rank", { does: "Position by the rank-by stat.", read: "— = not scored (fewer past picks than the minimum)." })}
                 {th("ticker", "Ticker", "The stock.", "left")}
                 {th("signal", "Live signal (pick)", "The signal setting picked for this stock today: the best-scoring live signal on trades finished so far.", "left")}

@@ -143,7 +143,7 @@ export default function FundamentalsTable({ ticker }: { ticker: string }) {
       {open && (
         <div className="max-h-[420px] overflow-auto border-t border-border">
           <table className="text-[11px] whitespace-nowrap">
-            <thead className="sticky top-0 bg-muted text-muted-foreground">
+            <thead className="sticky top-0 z-20 bg-muted text-muted-foreground [&_th]:bg-muted">
               <tr>
                 <th className="sticky left-0 bg-muted px-2 py-1 text-left font-medium">Metric</th>
                 <th className="px-1.5 py-1 text-left font-medium">Units</th>

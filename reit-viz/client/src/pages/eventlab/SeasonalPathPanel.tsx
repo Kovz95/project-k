@@ -255,7 +255,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
               <div className="text-[10px] text-muted-foreground mb-0.5">Year by year (newest first)</div>
               <div className="max-h-[150px] overflow-y-auto rounded border border-border/50">
                 <table className="w-full text-[10px]" data-testid="seasonal-path-years">
-                  <thead className="sticky top-0 bg-card">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                     <tr className="text-muted-foreground">
                       <th className="text-left px-1.5 py-0.5 font-medium">Year</th>
                       <th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="spp-col-final" span hint={{ does: "That year's return over the whole window (start → end).", read: "✓ = went the pattern's way, ✗ = did not." }}><span>{`Window${uSfx}`}</span></Hinted></th>

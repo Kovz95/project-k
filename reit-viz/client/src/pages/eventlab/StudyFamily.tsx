@@ -822,7 +822,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
             <ColumnFilterBar cf={cf} shown={filteredEvents.length} total={result.events.length} className="mb-1.5" />
             <div className="max-h-96 overflow-auto">
               <table className="w-full text-xs border-collapse" data-testid={isPairs ? "study-pairs-event-log" : "study-event-log"}>
-                <thead className="sticky top-0 bg-card z-10">
+                <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
                   <tr className="text-left text-muted-foreground border-b border-border">
                     <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("date")} filter={<ColumnFilterButton cf={cf} columnKey="date" rows={result.events} />} /></th>
                     <th className="py-1.5 pr-3 font-medium align-bottom"><ColHead {...studyHead("trigger")} filter={<ColumnFilterButton cf={cf} columnKey="trigger" rows={result.events} />} /></th>
@@ -1995,7 +1995,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               <ColumnFilterBar cf={cfCross} shown={sortedCrossResults.length} total={crossResults?.length ?? 0} className="mb-1.5" />
               <div className="max-h-[600px] overflow-auto">
                 <table className="w-full text-xs border-collapse" data-testid="study-cross-table">
-                  <thead className="sticky top-0 bg-card">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                     <tr className="text-left text-muted-foreground border-b border-border">
                       <th className="py-1.5 pr-1 font-medium w-6"></th>
                       {(["ticker", "name", "events", "mean", "median", "pUp", "baseMean", "edge"] as const).map(k => (
@@ -2079,7 +2079,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                                   <ColumnFilterBar cf={cfCrossEvents} shown={crossEventRows.length} total={row.eventRows.length} className="mb-1" />
                                   <div className="max-h-60 overflow-auto border border-border/50 rounded">
                                     <table className="w-full text-[11px] border-collapse" data-testid={`study-cross-events-${row.ticker}`}>
-                                      <thead className="sticky top-0 bg-card z-10">
+                                      <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
                                         <tr className="text-left text-muted-foreground border-b border-border">
                                           <th className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("date")} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey="date" rows={row.eventRows} />} /></th>
                                           <th className="py-1 px-2 font-medium align-bottom"><ColHead {...studyHead("trigger")} filter={<ColumnFilterButton cf={cfCrossEvents} columnKey="trigger" rows={row.eventRows} />} /></th>
@@ -2474,7 +2474,7 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
             <ColumnFilterBar cf={cfMoves} shown={displaySorted.length} total={baseMoves.length} className="mb-1.5" />
             <div className="max-h-[400px] overflow-auto">
               <table className="w-full text-xs border-collapse" data-testid="study-moves-table">
-                <thead className="sticky top-0 bg-card z-10">
+                <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
                   <tr className="text-left text-muted-foreground border-b border-border">
                     {([["ticker", "mv-ticker"], ["name", "mv-name"], ["date", "mv-date"], ["pct", "pct"], ["sigma", "sigma"], ["pctile", "pctile"], ["freq", "freq"], ["gap", "gap"], ["gapSigma", "gapSigma"]] as const).map(([key, cat]) => {
                       const h = studyHead(cat, moveColCtx);

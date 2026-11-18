@@ -131,7 +131,7 @@ export default function FundamentalsConceptEditor({ companies }: { companies: st
           </div>
           <div className="rounded border border-border overflow-auto max-h-[360px]">
             <table className="w-full text-[11px]">
-              <thead className="sticky top-0 bg-muted text-muted-foreground">
+              <thead className="sticky top-0 z-20 bg-muted text-muted-foreground [&_th]:bg-muted">
                 <tr>
                   <th className="px-1.5 py-1 text-left font-medium"><ColHead label="Concept" col="concept" hintId="fund-concepts-col-concept"
                     hint={{ does: "Cross-company line (e.g. same-store NOI growth) that peers are compared on; the unit is in brackets. Hover a concept for its definition." }} /></th>

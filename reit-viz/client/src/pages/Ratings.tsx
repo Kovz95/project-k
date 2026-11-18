@@ -579,7 +579,7 @@ export default function Ratings() {
       </div>
       <div className="flex-1 overflow-auto">
         <table className="w-full text-xs border-collapse">
-          <thead className="sticky top-0 z-10 bg-card border-b border-border">
+          <thead className="sticky top-0 z-10 bg-card border-b border-border [&_th]:bg-card">
             <tr>
               {SortHeader({ field: "ticker", className: "text-left w-16" })}
               {SortHeader({ field: "name", className: "text-left w-36" })}

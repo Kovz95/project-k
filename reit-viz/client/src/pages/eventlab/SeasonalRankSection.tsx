@@ -697,7 +697,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
       <ColumnFilterBar cf={cf} shown={shown.length} total={view.length} className="px-3 py-1 border-b border-border bg-card/30" />
 
       <table className="w-full text-xs" data-testid="srk-table">
-        <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground">
+        <thead className="sticky top-0 bg-card border-b border-border z-10 text-muted-foreground [&_th]:bg-card">
           <tr>
             {th("rank", swHeader("rank"), "text-right", undefined, FORECAST_RANK_HINT)}
             {th("ticker", "Ticker", "text-left")}

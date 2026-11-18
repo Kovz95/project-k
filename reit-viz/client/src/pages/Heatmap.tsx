@@ -1245,7 +1245,7 @@ export default function Heatmap() {
             </div>
           ) : (
             <table className="border-collapse text-[10px]">
-              <thead className="sticky top-0 z-20 bg-card">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                 <tr>
                   <th className="px-1.5 py-1 text-[10px] font-semibold text-muted-foreground sticky left-0 top-0 z-30 bg-card">
                     <Hinted id="heatmap-matrix-corner" hint={{ does: "Each cell = row ticker ÷ column ticker (the price ratio), shown as the ratio's z-score, percentile or raw value per the Display setting.", read: "Click a cell to open that pair's detail." }} span><span>Row ÷ column</span></Hinted>
@@ -1450,7 +1450,7 @@ export default function Heatmap() {
           </div>
         ) : (
           <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 z-20 bg-card">
+            <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
               {/* Metric-family section row (plain-English plan §1.4 / §C13). */}
               <tr className="border-b border-border/40" data-testid="heatmap-section-row">
                 <th colSpan={4} className="sticky left-0 bg-card z-30 border-r border-border/40" />

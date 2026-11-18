@@ -1713,7 +1713,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
           <ColumnFilterBar cf={cf} shown={filteredSignals.length} total={signals.length} className="mb-2" />
           <div className="overflow-x-auto max-h-[420px]">
             <table className="w-full text-[11px] font-mono">
-              <thead className="sticky top-0 bg-card">
+              <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                 <tr className="text-muted-foreground border-b border-border">
                   <th
                     className="text-right px-2 py-1 cursor-pointer hover:text-foreground"

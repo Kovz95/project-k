@@ -136,7 +136,7 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
           </div>
           <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
             <table className="text-[11px] font-mono w-full" data-testid="lr-table">
-              <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+              <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                 {th("rank", "Rank", "Position in the list, in the order chosen above.")}{th("ticker", "Ticker", "The stock.", "left")}{th("close", "Close", "Latest close.")}
                 {th("support", "Support", "Nearest key level below price (S/R, trendline, Fibonacci or open gap).")}
                 {th("sup-pct", "% to support", "Distance from price down to the nearest support, as % of price.")}

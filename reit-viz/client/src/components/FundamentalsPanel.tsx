@@ -115,7 +115,7 @@ function UploadedWorkbooks({ status }: { status: Status | null }) {
           </select>
           <div className="rounded border border-border overflow-auto max-h-48">
             <table className="w-full text-[11px]">
-              <thead className="sticky top-0 bg-muted text-muted-foreground">
+              <thead className="sticky top-0 z-20 bg-muted text-muted-foreground [&_th]:bg-muted">
                 <tr>
                   <th className="px-1.5 py-1 text-left font-medium">Company</th>
                   {!selected && <th className="px-1.5 py-1 text-left font-medium">From workbook</th>}
@@ -149,7 +149,7 @@ function UploadedWorkbooks({ status }: { status: Status | null }) {
           {historyOpen && (
             <div className="rounded border border-border overflow-auto max-h-40">
               <table className="w-full text-[11px]">
-                <thead className="sticky top-0 bg-muted text-muted-foreground">
+                <thead className="sticky top-0 z-20 bg-muted text-muted-foreground [&_th]:bg-muted">
                   <tr>
                     <th className="px-1.5 py-1 text-left font-medium">Workbook</th>
                     <th className="px-1.5 py-1 text-left font-medium">Uploaded</th>
@@ -477,7 +477,7 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
             </div>
             <div className="max-h-48 overflow-auto rounded border border-border">
               <table className="w-full text-[11px]">
-                <thead className="sticky top-0 bg-muted text-muted-foreground">
+                <thead className="sticky top-0 z-20 bg-muted text-muted-foreground [&_th]:bg-muted">
                   <tr>
                     <th className="px-1.5 py-1 text-left font-medium">Ticker</th>
                     <th className="px-1.5 py-1 text-left font-medium">Sheet</th>

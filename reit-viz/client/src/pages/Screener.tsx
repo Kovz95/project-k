@@ -2131,7 +2131,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                 ) : (
                   <div className="overflow-auto flex-1 min-h-0">
                     <table className="w-full text-xs border-separate border-spacing-0">
-                      <thead className="sticky top-0 z-10 bg-background">
+                      <thead className="sticky top-0 z-10 bg-background [&_th]:bg-background">
                         <tr className="border-b border-border">
                           {ColHeader({ label: "Ticker", sortKey: "ticker" })}
                           {ColHeader({ label: "Name", sortKey: "name" })}
@@ -2741,7 +2741,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                 ) : (
                   <div className="overflow-auto flex-1 min-h-0">
                     <table className="w-full text-xs border-separate border-spacing-0">
-                      <thead className="sticky top-0 z-10 bg-background">
+                      <thead className="sticky top-0 z-10 bg-background [&_th]:bg-background">
                         <tr className="border-b border-border">
                           {pairsColDefs.map((col) => (
                             <th

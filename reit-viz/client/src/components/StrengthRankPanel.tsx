@@ -127,7 +127,7 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
             <>
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="str-table">
-                  <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+                  <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                     {th("rank", "Rank", "Position by strength score.")}{th("ticker", "Ticker", "The stock.", "left")}
                     {th("score", "Strength score (0–100)", "Weighted composite of the enabled components, 0–100. Higher = technically stronger.")}
                     {th("tt-d", "Trend Template daily (of 7)", "Minervini Trend Template criteria C1–C7 met on daily bars.")}

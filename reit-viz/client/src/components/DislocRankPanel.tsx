@@ -149,7 +149,7 @@ export function DislocRankPanel({ rows, scopeMeta, onPin }: {
           <div className="text-[10px] text-muted-foreground" data-testid="disloc-rank-read">{scored.length} of {ranked.length} pairs have ≥ {cfg.minEpisodes} past episodes on today's side. Fade = long the cheap leg, short the rich one; returns are the log spread change over {cfg.h} days.</div>
           <div className="overflow-auto max-h-[460px]">
             <table className="text-[11px] font-mono w-full" data-testid="disloc-rank-table">
-              <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+              <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                 {th("rank", "Rank", { does: "Position by the rank-by stat.", read: "— = not scored (too few past episodes)." })}
                 {th("pair", "Pair", "The two names, A/B.", "left")}
                 {th("fade", "Fade trade", "Long the cheap leg / short the rich leg on today's side.", "left")}

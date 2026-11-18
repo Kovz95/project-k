@@ -928,7 +928,7 @@ export default function MTFSetups() {
             <ColumnFilterBar cf={cf} shown={visibleRows.length} total={baseRows.length} className="mb-1" />
             <TableWindow count={visibleRows.length} threshold={300} testId="mtf-results-window">{(w) => (
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="mtf-results-table">
-              <thead className="sticky top-0 bg-card z-10">
+              <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
                   <th className="text-left py-1 px-2" data-testid="mtf-col-symbol"><SortHeader label={mtfL.symbol} columnKey="symbol" sort={sort} hint={getHint("mtf-col-symbol")} hintId="mtf-col-symbol" filter={<ColumnFilterButton cf={cf} columnKey="symbol" rows={baseRows} />} /></th>
                   <th className="text-left py-1 px-2" data-testid="mtf-col-setup"><SortHeader label={mtfL.legs} columnKey="legs" sort={sort} hint={getHint("mtf-col-setup")} hintId="mtf-col-setup" filter={<ColumnFilterButton cf={cf} columnKey="legs" rows={baseRows} />} /></th>

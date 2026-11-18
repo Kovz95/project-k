@@ -2143,7 +2143,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="px-2 py-1 border-b border-border bg-card/30" />
           <TableWindow count={rankLines.count} threshold={400} testId="prk-rank-window">{(w) => (
           <table className="w-full text-xs border-collapse" data-testid="prk-rank-table">
-            <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
+            <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground [&_th]:bg-card">
               {/* Section row (plan §1.4): names the context so the leaf headers can stay short. */}
               {(() => {
                 const nGroup = pooled ? 3 : altRanks ? 3 : result.groups ? 1 : 0;
@@ -2624,7 +2624,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                   {en.pw && <PairLevelValidation pw={en.pw} freq={en.freq} />}
                   <div className="max-h-[360px] overflow-auto border-t border-border">
                     <table className="w-full text-[11px]">
-                      <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground"><tr>
+                      <thead className="sticky top-0 z-20 bg-card text-[10px] text-muted-foreground [&_th]:bg-card"><tr>
                         {(() => { const r1: PrkValCtx = { h: horizonLabel(wf.summaries[0].horizon, en.freq) }, r2: PrkValCtx = { h: horizonLabel(wf.summaries[1]?.horizon ?? 0, en.freq) }; return (<>
                         <th className="text-left px-2 py-1"><VH k="rebalance" ctx={r1} align="left" /></th><th className="text-right px-2"><VH k="nScored" ctx={r1} /></th>
                         <th className="text-right px-2"><VH k="ic" ctx={r1} /></th><th className="text-right px-2"><VH k="topFifth" ctx={r1} /></th><th className="text-right px-2"><VH k="bottomFifth" ctx={r1} /></th><th className="text-right px-2"><VH k="spreadDate" ctx={r1} /></th>

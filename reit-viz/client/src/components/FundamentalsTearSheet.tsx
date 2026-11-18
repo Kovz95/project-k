@@ -249,7 +249,7 @@ export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: stri
           )}
           <div className="max-h-[420px] overflow-auto">
             <table className="text-[11px] whitespace-nowrap w-full">
-              <thead className="sticky top-0 bg-muted text-muted-foreground">
+              <thead className="sticky top-0 z-20 bg-muted text-muted-foreground [&_th]:bg-muted">
                 <tr>
                   <th className="px-2 py-1 text-left font-medium align-bottom"><ColHead label="Line item" col="row" hintId="fund-sheet-col-row"
                     hint={{ does: "Metric row from the company's fundamentals sheet, grouped by the sheet's category and sub-category." }} /></th>

@@ -639,7 +639,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
           {baseWindows.length > 0 ? (
             <div className={`${tall || openPath ? "max-h-[70vh]" : "max-h-[38vh]"} overflow-y-auto rounded border border-border/50`}>
               <table className="w-full text-xs" data-testid="upcoming-windows-table">
-                <thead className="sticky top-0 bg-card border-b border-border/50 z-10">
+                <thead className="sticky top-0 bg-card border-b border-border/50 z-10 [&_th]:bg-card">
                   <tr>
                     {sortableTh("status", "Status", "text-left w-12")}
                     {sortableTh("ticker", "Ticker", "text-left w-16")}

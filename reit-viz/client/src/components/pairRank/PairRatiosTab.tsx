@@ -1168,7 +1168,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
             <ColumnFilterBar cf={cf} shown={colFilteredPairs.length} total={searchFilteredPairs.length} className="px-3 py-1 border-b border-border bg-card/30" />
             <div className="flex-1 overflow-auto">
               <table className="w-full table-fixed text-[11px] font-mono">
-                <thead className="sticky top-0 z-10 bg-card border-b border-border">
+                <thead className="sticky top-0 z-10 bg-card border-b border-border [&_th]:bg-card">
                   <tr>
                     <th className={`text-left px-3 py-2 font-semibold text-muted-foreground ${legKeys.length ? "w-[260px]" : "w-[140px]"}`}><SortHeader label={rc.pair.label} hint={rc.pair.hint} columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground align-bottom w-[90px]"><SortHeader label={rc.ratio.label} hint={rc.ratio.hint} columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>

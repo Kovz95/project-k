@@ -152,7 +152,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
             <>
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="prr-table">
-                  <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+                  <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                     {th("rank", "Rank", "Position in the list.")}{th("ticker", "Ticker", "The stock.", "left")}
                     {th("s", "Residual z (s)", { does: "(Residual level − its mean) ÷ equilibrium σ: how far the name has drifted from its factor-predicted path.", read: "Above 0 = rich vs the factors, below 0 = cheap." })}
                     {th("signal", "Trade signal", `Long if s ≤ −${cfg.sEntry}, Short if s ≥ +${cfg.sEntry}; blank otherwise.`, "left")}

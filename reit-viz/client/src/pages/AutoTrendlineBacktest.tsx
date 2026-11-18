@@ -1071,7 +1071,7 @@ export default function AutoTrendlineBacktest() {
             <div data-testid="atb-signal-note" className="px-2 py-0.5 text-[10px] font-mono text-amber-300">{signalNote(inputSelection)}</div>
           )}
           <table className="w-full text-[11px] font-mono border-collapse">
-            <thead className="bg-muted/30 sticky top-0 z-10">
+            <thead className="bg-card sticky top-0 z-10 [&_th]:bg-card">
               <tr className="border-b border-border">
                 {(["ticker", "name", "n", "kind", "direction", "count", "barsSinceLast", "lastSignalDate", "hitRate", "avgReturn", ...HORIZONS.map((h) => "horizon_" + h.label)]).map((k) => {
                   const align = k === "direction" ? "center" : k === "ticker" || k === "name" || k === "kind" ? "left" : "right";

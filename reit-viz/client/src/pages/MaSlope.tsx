@@ -1404,7 +1404,7 @@ export default function MaSlope() {
           <ColumnFilterBar cf={cfScan} shown={visibleScanRows.length} total={baseScanRows.length} className="px-3 py-1 border-b border-border" />
           <TableWindow count={visibleScanRows.length} rowHeight={27} testId="ma-slope-scan-window">{(w) => (
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="ma-slope-scan-table">
-              <thead className="sticky top-0 bg-card z-20">
+              <thead className="sticky top-0 bg-card z-20 [&_th]:bg-card">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
                   <th className="text-left py-1 px-2"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="ticker" rows={baseScanRows} />} /></th>
                   <th className="text-left py-1 px-2"><SortHeader label="Config" hint={msHelp("config", msCtx)} columnKey="config" sort={sort} filter={<ColumnFilterButton cf={cfScan} columnKey="config" rows={baseScanRows} />} /></th>
@@ -1615,7 +1615,7 @@ export default function MaSlope() {
                 <ColumnFilterBar cf={cfConfigs} shown={shownDdResults.length} total={ddResults.length} className="px-3 py-1 border-b border-border" />
                 <div className="overflow-y-auto max-h-[540px]">
                   <table className="w-full text-[11px] font-mono border-collapse" data-testid="dd-config-table">
-                    <thead className="sticky top-0 bg-card z-10">
+                    <thead className="sticky top-0 bg-card z-10 [&_th]:bg-card">
                       <tr className="text-muted-foreground text-[10px] border-b border-border">
                         <th className="text-left py-1 px-2 align-bottom"><ColHead col="config" label={msHeader("config", ddCtx)} hint={msHelp("config", ddCtx)} align="left" filter={<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={ddResults} />} /></th>
                         <th className="text-right py-1 px-2 align-bottom"><ColHead col="nUp" label={msHeader("nUp", ddCtx)} hint={msHelp("nUp", ddCtx)} align="right" filter={<ColumnFilterButton cf={cfConfigs} columnKey="nUp" rows={ddResults} />} /></th>
@@ -1825,7 +1825,7 @@ export default function MaSlope() {
                     <ColumnFilterBar cf={cfEvents} shown={eventRowsShown.length} total={eventRowsAll.length} className="px-3 py-1 border-b border-border" />
                     <div className="overflow-y-auto max-h-56">
                       <table className="w-full text-[10px] font-mono border-collapse">
-                        <thead className="sticky top-0 bg-card">
+                        <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                           <tr className="text-muted-foreground border-b border-border">
                             <th className="text-left py-1 px-3"><span className="inline-flex items-center gap-0.5">Date<ColumnFilterButton cf={cfEvents} columnKey="date" rows={eventRowsAll} /></span></th>
                             <th className="text-right py-1 px-3"><span className="inline-flex items-center gap-0.5">Slope (bps/bar)<ColumnFilterButton cf={cfEvents} columnKey="slope" rows={eventRowsAll} /></span></th>

@@ -49,7 +49,7 @@ function AgreementTable({ title, rows, testId }: { title: string; rows: Row[]; t
       </summary>
       <div className="mt-1 max-h-64 overflow-auto rounded border border-border">
         <table className="w-full">
-          <thead className="sticky top-0 bg-muted text-muted-foreground">
+          <thead className="sticky top-0 z-20 bg-muted text-muted-foreground [&_th]:bg-muted">
             <tr>
               <th className="px-1.5 py-1 text-left font-medium">Ratio</th>
               <th className="px-1.5 py-1 text-right font-medium"><ColHead label="Tickers compared" col="names" align="right" hintId="ratio-agree-col-names"

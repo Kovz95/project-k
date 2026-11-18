@@ -617,7 +617,7 @@ export function ChartsSimilarSetupsPanel({
               <div className="px-3 pb-2 overflow-x-auto max-h-64">
                 <ColumnFilterBar cf={cf} shown={filteredMatches.length} total={baseMatches.length} className="py-1" />
                 <table className="w-full text-[10px] font-mono">
-                  <thead className="sticky top-0 bg-card">
+                  <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                     <tr className="text-muted-foreground/70">
                       <th className="text-left font-normal pr-3 py-1"><SortHeader label={CSS_COLS.date.label} hint={CSS_COLS.date.hint} hintId="col-css-date" columnKey="date" sort={sort} filter={fb("date")} /></th>
                       {result.enabledList.map((key) => (

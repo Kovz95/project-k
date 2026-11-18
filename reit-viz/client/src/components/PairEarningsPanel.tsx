@@ -140,7 +140,7 @@ export function PairEarningsPanel({ scope, pairSet, surprise, surpriseLabel }: {
             <>
               <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
                 <table className="text-[11px] font-mono w-full" data-testid="pe-table">
-                  <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+                  <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                     {th("rank", "Rank", "Position by reaction gap.")}
                     {th("lead", "Lead", "The leg that reacted better to its latest print.", "left")}
                     {th("lag", "Lag", "The leg that reacted worse.", "left")}

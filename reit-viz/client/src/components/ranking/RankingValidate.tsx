@@ -392,7 +392,7 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
 
       <div className="max-h-[360px] overflow-auto border-t border-border">
         <table className="w-full">
-          <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground"><tr>
+          <thead className="sticky top-0 z-20 bg-card text-[10px] text-muted-foreground [&_th]:bg-card"><tr>
             <th className="text-left px-2 py-1 align-bottom font-normal">{ch("d-date", "Date", "Rebalance date.", "left")}</th>
             <th className="text-right px-2 align-bottom font-normal">{ch("d-n", "Names", "Names scored on that date.")}</th>
             {r.labels.map((l) => [

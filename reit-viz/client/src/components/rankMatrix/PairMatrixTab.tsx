@@ -150,7 +150,7 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
       {rows.length > 0 && (
         <div className="overflow-auto max-h-[70vh] border border-border/40 rounded">
           <table className="text-[11px] font-mono w-full" data-testid="rmxp-table">
-            <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-10"><tr>
+            <thead className="sticky top-0 bg-card text-muted-foreground text-[10px] z-10 [&_th]:bg-card"><tr>
               <th className="px-1.5 text-left align-bottom font-normal cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "pair", dir: s.k === "pair" ? (-s.dir as 1 | -1) : 1 }))} data-testid="rmxp-sort-pair" data-col="pair"><ColHead col="pair" hintId="rmxp-col-pair" hint={RMX_HINTS["rmxp-col-pair"]} label={<>Pair{sort.k === "pair" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</>} /></th>
               {th("consensus", "Consensus long (strength 0–100)", "The leg the average call favours, and how strongly (0–100). The small number = rankings calling.")}
               {th("split", "Disagreement", "Max − min call position: high = the rankings point at different legs. (Not the same as Split on the Stocks tab.)")}

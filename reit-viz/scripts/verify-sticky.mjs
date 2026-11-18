@@ -4,6 +4,11 @@
 //   baseUrl defaults to http://localhost:5210 (verify server proxied to prod API).
 //   filter: only run targets whose name contains it.
 //
+//   node scripts/verify-sticky.mjs [baseUrl] --crawl [route ...]
+//   Crawl mode: open every route (or the ones given) in its default state and check EVERY
+//   visible table with a <thead>. Reports per table: PASS / short / FAIL, plus "unfrozen"
+//   for a tall table (>60% of the viewport, >15 rows) whose header doesn't stick at all.
+//
 // For each target: open the route, run its setup, find the header's real sticky
 // container, scroll it, and check:
 //   pinned  - the header's top stays at the container's top
@@ -65,10 +70,10 @@ const TARGETS = [
   { name: "corr-disloc-pairs", route: "correlation", root: '[data-testid="disloc-results"]', setup: [clickId("disloc-mode-crosstf"), clickId("run-disloc-scan"), waitRows('[data-testid="disloc-results"]', 30, 300000)] },
   { name: "corr-disloc-idio", route: "correlation", root: '[data-testid="disloc-idio-results"]', setup: [clickId("disloc-mode-idio"), clickId("run-disloc-scan"), waitRows('[data-testid="disloc-idio-results"]', 30, 300000)] },
   // S3: optimizer results — frozen header AND frozen ticker column. Narrow window forces sideways scroll.
-  { name: "opt-dualma", route: "dual-ma-optimizer", width: 1100, frozenCol: true, root: '[data-testid="dualma-results-table"]', setup: [clickId("dualma-run"), waitRows('[data-testid="dualma-results-table"]', 30, 480000)] },
-  { name: "opt-zscore", route: "z-optimizer", width: 1100, frozenCol: true, root: '[data-testid="z-heatmap-table"]', setup: [clickId("optimizer-run"), waitRows('[data-testid="z-heatmap-table"]', 30, 480000)] },
-  { name: "opt-oscillators", route: "oscillators", width: 1100, frozenCol: true, root: 'table:has([data-testid="osc-col-ticker"])', setup: [clickId("oscillators-run"), waitRows('table:has([data-testid="osc-col-ticker"])', 30, 480000)] },
-  { name: "opt-rsi", route: "rsi-regime", width: 1100, frozenCol: true, root: 'table:has([data-testid="rsi-col-ticker"])', setup: [clickId("rsi-run"), waitRows('table:has([data-testid="rsi-col-ticker"])', 30, 480000)] },
+  { name: "opt-dualma", route: "dual-ma-optimizer", width: 1100, frozenCol: true, root: '[data-testid="dualma-results-table"]', setup: [clickId("dualma-mode-universe"), clickId("dualma-run"), waitRows('[data-testid="dualma-results-table"]', 30, 480000)] },
+  { name: "opt-zscore", route: "z-optimizer", width: 1100, frozenCol: true, root: '[data-testid="z-heatmap-table"]', setup: [clickId("z-view-optimize"), clickId("optimizer-mode-universe"), clickId("optimizer-run"), waitRows('[data-testid="z-heatmap-table"]', 30, 480000)] },
+  { name: "opt-oscillators", route: "oscillators", width: 1100, frozenCol: true, root: 'table:has([data-testid="osc-col-ticker"])', setup: [clickId("osc-view-optimize"), clickId("optimizer-mode-universe"), clickId("oscillators-run"), waitRows('table:has([data-testid="osc-col-ticker"])', 30, 480000)] },
+  { name: "opt-rsi", route: "rsi-regime", width: 1100, frozenCol: true, root: 'table:has([data-testid="rsi-col-ticker"])', setup: [clickId("rsi-view-optimize"), clickId("optimizer-mode-universe"), clickId("rsi-run"), waitRows('table:has([data-testid="rsi-col-ticker"])', 30, 480000)] },
   { name: "opt-pair", route: "pair-optimizer", width: 1100, frozenCol: true, root: 'table:has([data-testid="pairopt-col-pair"])', setup: [clickId("pair-opt-run"), waitRows('table:has([data-testid="pairopt-col-pair"])', 30, 480000)] },
 ];
 
@@ -146,6 +151,68 @@ function measure(rootSel, frozenCol) {
     c.scrollLeft = 0;
   }
   return { pinned, headTop: Math.round(hr.top - cr.top), scrollTop: Math.round(c.scrollTop), seeThrough: seeThrough.slice(0, 6), seeThroughN: seeThrough.length, covered: covered.slice(0, 6), coveredN: covered.length, column };
+}
+
+const CRAWL_ROUTES = ["universe", "global-universe", "baskets", "ranking", "relative-strength", "weekly-ranks", "market-hours", "pair-rank", "alerts", "pairs", "pair-ratios", "pair-screener", "scanner", "regime", "yield-correlation", "macro-sensitivity", "correlation", "premium-discount", "pd-screener", "distributions", "val-rerate", "heatmap", "event-lab", "performance", "short-interest", "research", "universal-screener", "ma-slope", "gap-analysis", "gap-fill", "fib-analysis", "trend-template", "rank-matrix", "liquidity-capacity", "screener", "ratings", "setups-screener", "pattern-screener", "z-optimizer", "pair-optimizer", "momentum", "ma-crossover", "rsi-regime", "combo-optimizer", "roc-optimizer", "oscillators", "range-optimizer", "harsi-optimizer", "slow-stoch-optimizer", "dual-ma-optimizer", "tva-optimizer", "levels", "auto-trendline-backtest", "price-action", "sigma-move", "earnings-reaction", "guidance-walk", "fundamental-drivers", "valuation-workbench", "attribution", "valuation-screener", "attribution-screener", "similar-setups", "mtf-setups", "analogs", "data", "pca"];
+
+// Tag every visible, non-nested table that has a header; return how many.
+function tagTables() {
+  const ts = [...document.querySelectorAll("table")].filter((t) => t.offsetParent && t.querySelector("thead") && !t.parentElement.closest("td") && t.querySelectorAll("tbody tr").length > 0);
+  ts.forEach((t, i) => t.setAttribute("data-sticky-idx", String(i)));
+  return ts.map((t) => (t.closest("[data-testid]")?.getAttribute("data-testid") || t.querySelector("th")?.innerText.trim().slice(0, 24) || "?"));
+}
+function resetScroll(sel) {
+  const t = document.querySelector(sel); let c = t?.parentElement;
+  while (c && c !== document.documentElement) { if (c.scrollTop) c.scrollTop = 0; if (c.scrollLeft) c.scrollLeft = 0; c = c.parentElement; }
+}
+
+if (process.argv.includes("--crawl")) {
+  const given = process.argv.slice(process.argv.indexOf("--crawl") + 1);
+  const routes = given.length ? given : CRAWL_ROUTES;
+  const browser = await puppeteer.launch({ executablePath: "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: "new", args: ["--window-size=1900,1100"] });
+  const all = [];
+  const queue = [...routes];
+  const worker = async () => {
+    while (queue.length) {
+      const route = queue.shift();
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1900, height: 1100 });
+      try {
+        await page.goto(`${BASE}/#/${route}`, { waitUntil: "domcontentloaded" });
+        await sleep(12000);
+        const labels = await page.evaluate(tagTables);
+        for (let i = 0; i < labels.length; i++) {
+          const sel = `[data-sticky-idx="${i}"]`;
+          const out = { route, table: labels[i] };
+          const p = await page.evaluate(probe, sel);
+          Object.assign(out, { rows: p.rows, container: p.container });
+          if (p.status !== "ok") out.verdict = `FAIL: ${p.status}`;
+          else if (!p.headSticky) out.verdict = p.tableTall && p.rows > 15 ? "unfrozen" : "short";
+          else if (!p.vScroll && !(p.tableTall && p.outerScrolls)) out.verdict = "short";
+          else if (!p.vScroll) out.verdict = "FAIL: sticky container does not scroll";
+          else {
+            await page.evaluate(scrollAndCheck, sel); await sleep(300);
+            const m = await page.evaluate(measure, sel, false);
+            const bad = [];
+            if (!m.pinned) bad.push(`not pinned (headTop ${m.headTop}, scrollTop ${m.scrollTop})`);
+            if (m.coveredN) bad.push(`covered: ${m.covered.join("|")}`);
+            if (m.seeThroughN) bad.push(`see-through: ${m.seeThrough.join("|")}`);
+            out.verdict = bad.length ? `FAIL: ${bad.join(", ")}` : "PASS";
+            await page.evaluate(resetScroll, sel);
+          }
+          console.log(JSON.stringify(out)); all.push(out);
+        }
+        if (!labels.length) { const o = { route, verdict: "no tables" }; console.log(JSON.stringify(o)); all.push(o); }
+      } catch (e) { const o = { route, verdict: `ERROR: ${String(e).slice(0, 120)}` }; console.log(JSON.stringify(o)); all.push(o); }
+      await page.close();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  await browser.close();
+  const count = (re) => all.filter((r) => re.test(r.verdict)).length;
+  console.log(`
+crawl: ${routes.length} routes, ${all.filter((r) => r.table).length} tables: PASS ${count(/^PASS/)}, short ${count(/^short/)}, unfrozen ${count(/^unfrozen/)}, FAIL ${count(/^(FAIL|ERROR)/)}`);
+  process.exit(count(/^(FAIL|ERROR)/) ? 1 : 0);
 }
 
 const browser = await puppeteer.launch({ executablePath: "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: "new", args: ["--window-size=1900,1100"] });

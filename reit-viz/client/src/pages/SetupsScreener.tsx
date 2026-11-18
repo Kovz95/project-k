@@ -733,7 +733,7 @@ export default function SetupsScreener() {
           <>
           <ColumnFilterBar cf={cf} shown={sortedResults.length} total={resultsWithComposite.length} className="px-3 py-1 border-b border-border" />
           <table className="w-full text-[10px] font-mono">
-            <thead className="sticky top-0 bg-card border-b border-border z-10">
+            <thead className="sticky top-0 bg-card border-b border-border z-10 [&_th]:bg-card">
               <tr className="text-muted-foreground/80">
                 {sortHeader("ticker", "left")}
                 {sortHeader("composite")}

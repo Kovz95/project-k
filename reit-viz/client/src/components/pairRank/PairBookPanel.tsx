@@ -199,7 +199,7 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
       )}
       <div className="max-h-[520px] overflow-auto">
         <table className="text-[11px] font-mono w-full" data-testid="prk-book-table">
-          <thead className="sticky top-0 bg-card text-muted-foreground text-[10px]"><tr>
+          <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
             <th className="px-1.5 text-right align-bottom"><ColHead col="rank" label="Rank" align="right" hint={{ does: "Position in the book under the current sort." }} /></th>
             <th className="px-1.5 text-left align-bottom"><ColHead col="pair" label="Long / short" hint={{ does: "Green leg = long, red leg = short. Click to open the pair detail.", read: "\"vs order\" = the name ranking puts the short leg higher." }} /></th>
             {th("delta", "Rank chg vs snapshot", { does: `Rank change on the ${basis === "e" ? "Excess" : "Direct"} list vs the comparison snapshot (uncapped rank).`, read: `▲ = moved up. NEW = not in the snapshot's top ${BOOK_SNAP_K}.` })}

@@ -599,7 +599,7 @@ export function WindowsSection({
         <>
           <ColumnFilterBar cf={cfWin} shown={windowCount} total={pool.length} className="px-3 py-1 border-b border-border bg-card/30" />
           <table className="w-full text-xs" data-testid={`seasonal-${side}-table`}>
-            <thead className="sticky top-0 bg-card border-b border-border z-10">
+            <thead className="sticky top-0 bg-card border-b border-border z-10 [&_th]:bg-card">
               <tr>
                 {th("ticker", "Ticker", "left", tf("ticker"))}
                 {th("name", "Name", "left", tf("name"))}

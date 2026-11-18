@@ -1037,7 +1037,7 @@ function PerTickerTable({
       <ColumnFilterBar cf={cf} shown={rows.length} total={allRows.length} className="px-3 py-1" />
       <div className="px-3 pb-2 overflow-x-auto max-h-[72vh]">
         <table className="w-full text-[11px] font-mono" data-testid="ss-per-ticker-table">
-          <thead className="sticky top-0 bg-card text-muted-foreground/70">
+          <thead className="sticky top-0 z-20 bg-card text-muted-foreground/70 [&_th]:bg-card">
             <tr>
               {sortTh("ticker", "left")}
               {sortTh("nMatches")}
@@ -2865,7 +2865,7 @@ export default function SimilarSetups() {
                 <ColumnFilterBar cf={matchCf} shown={sortedMatches.length} total={matchBaseRows.length} className="px-3 py-1" />
                 <div className="px-3 pb-2 overflow-x-auto max-h-[60vh]">
                   <table className="w-full text-[10px] font-mono" data-testid="ss-matches-table">
-                    <thead className="sticky top-0 bg-card">
+                    <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                       <tr className="text-muted-foreground/70">
                         <th
                           data-col="date"
