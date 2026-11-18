@@ -811,6 +811,7 @@ export default function MomentumOptimizer() {
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
     { key: "signal", type: "cat", label: optFilterLabel("signalNow"), get: (r) => r.currentSignal },
     { key: "category", type: "cat", label: optFilterLabel("bestSignal"), get: (r) => r.bestCategory },
+    { key: "signals", type: "num", label: optFilterLabel("signals"), get: (r) => momBestSummary(r)?.count ?? null },
     ...MOM_HORIZONS_SHOWN.map((h): FilterColumn<any> => ({
       key: `hit-${h.label}`, type: "num", label: optFilterLabel("hit", { h: h.label, band: returnMode === "band" }),
       get: (r) => { const s = momBestSummary(r); return s ? x100(returnMode === "band" ? (s.bandHitRate?.[h.label] ?? s.hitRate[h.label]) : s.hitRate[h.label]) : null; },
@@ -1186,6 +1187,7 @@ export default function MomentumOptimizer() {
     if (key === "signal") return r.currentSignal;
     if (key === "category") return r.bestCategory;
     if (key === "score") return r.bestScore;
+    if (key === "signals") return momBestSummary(r)?.count ?? null;
     const bestCfg = r.configs.reduce((a, b) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
     const bestSummary: any = bestCfg?.categories.reduce((a, b) => a.composite.score > b.composite.score ? a : b, bestCfg.categories[0])?.summary;
     if (!bestSummary) return null;
@@ -1209,6 +1211,7 @@ export default function MomentumOptimizer() {
         name: r.name,
         currentSignal: r.currentSignal,
         bestCategory: r.bestCategory,
+        signals: bestCatResult?.count ?? null,
         bestScore: r.bestScore,
       };
       horizons.forEach(h => {
@@ -1895,6 +1898,7 @@ export default function MomentumOptimizer() {
                         <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} hint={MOM_COL.ticker} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
                         <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("signalNow")} columnKey="signal" sort={headerSort} hint={MOM_COL.signal} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
                         <th className="text-center px-2 py-1 font-bold"><SortHeader label={optHeader("bestSignal")} columnKey="category" sort={headerSort} hint={MOM_COL.category} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold" data-testid="mom-col-signals-main"><SortHeader label={optHeader("signals")} columnKey="signals" sort={headerSort} hint={optHelp("signals")} filter={<ColumnFilterButton cf={cf} columnKey="signals" rows={sortedResults} />} align="center" /></th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
                           <th key={h.label} className="text-center px-2 py-1 font-bold">
                             <SortHeader label={optHeader("hit", { h: h.label, band: returnMode === "band" })} columnKey={`hit-${h.label}`} sort={headerSort} hint={MOM_COL.hit} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
@@ -1912,7 +1916,7 @@ export default function MomentumOptimizer() {
                     </thead>
                     <tbody>
                       {displayResults.length === 0 && (
-                        <tr><td colSpan={5 + MOM_HORIZONS_SHOWN.length * 3} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                        <tr><td colSpan={6 + MOM_HORIZONS_SHOWN.length * 3} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
                       )}
                       {displayResults.map(r => {
                         const isExpanded = expandedTicker === r.ticker;
@@ -1932,6 +1936,7 @@ export default function MomentumOptimizer() {
                               </span>
                             </td>
                             <td className="text-center px-2 py-1 text-primary font-bold">{r.bestCategory}</td>
+                            <td className={`text-center px-2 py-1 tabular-nums ${bestSummary && bestSummary.count < 10 ? "text-muted-foreground" : ""}`} data-testid={`mom-signals-${r.ticker}`}>{bestSummary ? bestSummary.count : "–"}</td>
                             {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => {
                               const val = bestSummary ? (returnMode === "band" ? (bestSummary.bandHitRate?.[h.label] ?? bestSummary.hitRate[h.label]) : bestSummary.hitRate[h.label]) : 0;
                               return (

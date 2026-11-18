@@ -295,7 +295,8 @@ Commits: pilot 32985f4 · P0 24fa7a7 · P1 bef99fa · P2 825c9c8 · P3 f23ac70 �
 23. **FIXED 1b12b01.** Z-Score PF column shows the buy side if there are buys, otherwise the sell side.
 
 **Smaller**
-24. Momentum results table has no Signals (n) column. Liquidity "Mean $ ADV" in Global mode falls back to the FactSet snapshot.
+24. **FIXED (2026-11-18).** Momentum results table has no Signals (n) column. Liquidity "Mean $ ADV" in Global mode falls back to the FactSet snapshot.
+    > Momentum: "Signals (n)" after Best signal type (best config's best class `summary.count`; sorts, filters, CSV `signals`; under 10 dimmed). Liquidity: the fallback stays (names the nightly Yahoo job can't reach — on prod 422 of 9,414; 8,992 are live) but is now explicit: row `advSource` live / snapshot, a "snap" tag on the Mean cell, an "ADV source" column filter in Global, CSV `adv_source`, and the live count reads advSource. (Local 5210 shows only 71 live because its verify middleware answers /api/liquidity/adv-bulk from the local cache.)
 25. **FIXED 1b12b01.** Earnings upcoming verdict treats a missing run-up as "down". Pair Rank Agree% shows 0% instead of a dash when the value is null.
 26. **FIXED 1b12b01.** Find Best MA `MODE_LABELS` (Hug / S/R / Trend) disagree with the panel headers. Global filter labels keep FactSet spellings in BICS mode.
 

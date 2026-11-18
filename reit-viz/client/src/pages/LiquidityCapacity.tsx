@@ -93,7 +93,7 @@ const LIQ_PAIR_COLS: Record<string, { label: string; hint: Hint }> = {
 const LIQ_NAME_COLS: Record<string, { label: string; hint: Hint }> = {
   bucket: { label: "Size tier", hint: { does: "Largest sizing tier this name's $ ADV (your ADV basis, after the stress haircut) clears at your build/exit settings.", read: "\"Below floor\" = clears no tier." } },
   medianMM: { label: "Median $ ADV 3M ($M)", hint: { does: `Median daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, read: "Resists one-off volume spikes.", note: "Blank = the name is still on the snapshot fallback." } },
-  meanMM: { label: "Mean $ ADV 3M ($M)", hint: { does: `Mean daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, note: "Global mode: names Yahoo can't resolve show the FactSet snapshot mean instead." } },
+  meanMM: { label: "Mean $ ADV 3M ($M)", hint: { does: `Mean daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, note: "Global mode: a name the nightly live Yahoo job hasn't reached shows the FactSet snapshot mean instead, tagged \"snap\" (a different source and window). Its size tier and max position use that snapshot too, whatever the ADV basis. Filter on ADV source to see or drop them." } },
   p25MM: { label: "Quiet-day $ ADV 3M ($M)", hint: { does: `25th-percentile daily $ volume over the last ${ADV_WINDOW} sessions.`, read: "What a quiet tape offers: 3 days in 4 trade more than this." } },
   maxPosPct: { label: "Max position (% AUM)", hint: { does: "Largest position this name's $ ADV supports at your build days, participation and exit settings, as % of AUM." } },
   maxPosMM: { label: "Max position ($M)", hint: { does: "The same max position, in dollars (max position % × AUM)." } },
@@ -126,6 +126,9 @@ interface Row {
   /** Days to exit a position at the bucketed tier's size, at exit participation. */
   exitDays: number | null;
   delisted: boolean;
+  /** Where the sizing $ ADV came from: live = the 63-day Yahoo figure on your basis; snapshot =
+   *  the FactSet snapshot mean (Global names the nightly job hasn't reached); null = none. */
+  advSource: "live" | "snapshot" | null;
 }
 
 function basisValue(entry: AdvEntry | undefined, basis: AdvBasis): number | null {
@@ -318,6 +321,7 @@ export default function LiquidityCapacity() {
     { key: "maxPosPct", type: "num", label: LIQ_NAME_COLS.maxPosPct.label, get: (r) => r.maxPosPct },
     { key: "maxPosMM", type: "num", label: LIQ_NAME_COLS.maxPosMM.label, scale: 1e6, get: (r) => r.maxPosMM },
     { key: "exitDays", type: "num", label: LIQ_NAME_COLS.exitDays.label, get: (r) => r.exitDays },
+    ...(isGlobal ? [{ key: "advSource", type: "cat", label: "ADV source", get: (r: Row) => (r.advSource === "live" ? "Live (Yahoo 63d)" : r.advSource === "snapshot" ? "FactSet snapshot" : null) } as FilterColumn<Row>] : []),
   ], [isGlobal, groupBy, filterBucketLabel]);
   const cf = useColumnFilters(nameFilterColumns, { persistKey: "liquidity-names" });
   // Corr / spread z live in pairStats (computed further down) — read via ref.
@@ -385,7 +389,8 @@ export default function LiquidityCapacity() {
       // A name that stopped trading (server-flagged stale ADV) has no current
       // liquidity — don't fall back to the old baked snapshot either.
       const snapshotMM = !entry?.stale && isGlobal && Number.isFinite(g.dollarVolMM as number) ? (g.dollarVolMM as number) : null;
-      const basisMM = entry ? basisValue(entry, effBasis) ?? snapshotMM : snapshotMM;
+      const liveMM = entry ? basisValue(entry, effBasis) : null;
+      const basisMM = liveMM ?? snapshotMM;
       const eff = effectiveAdvMM(cfg, basisMM);
       const bucket = bucketIndex(thresholds, eff);
       const tierPct = bucket >= 0 && bucket < thresholds.length ? thresholds[bucket].tier.pct : null;
@@ -412,13 +417,14 @@ export default function LiquidityCapacity() {
         bucket,
         exitDays: tierPct == null ? null : exitDaysFor(cfg, tierPct, eff),
         delisted: entry?.delisted === true,
+        advSource: liveMM != null ? "live" : snapshotMM != null ? "snapshot" : null,
       };
     });
   }, [poolMeta, advMap, bulkMap, cfg, thresholds, isGlobal, effBasis]);
 
   // How many in-scope names ride on live nightly ADV vs the snapshot fallback.
   const liveCount = useMemo(
-    () => (isGlobal ? rows.filter((r) => r.medianMM != null).length : rows.length),
+    () => (isGlobal ? rows.filter((r) => r.advSource === "live").length : rows.length),
     [rows, isGlobal],
   );
 
@@ -729,11 +735,11 @@ export default function LiquidityCapacity() {
   const exportCsv = useCallback(() => {
     const flat = groups.flatMap((g) => g.rows);
     if (flat.length === 0) return;
-    const headers = ["ticker", "name", "country", "sector", "subsector", "bucket", "median_adv_mm", "mean_adv_mm", "p25_adv_mm", "eff_adv_mm", "max_pos_pct", "max_pos_mm", "exit_days"];
+    const headers = ["ticker", "name", "country", "sector", "subsector", "bucket", "median_adv_mm", "mean_adv_mm", "p25_adv_mm", "eff_adv_mm", "max_pos_pct", "max_pos_mm", "exit_days", "adv_source"];
     const dataRows = flat.map((r) => [
       r.display, `"${r.name.replace(/"/g, '""')}"`, `"${r.nation}"`, `"${r.sector}"`, `"${r.subsector}"`, bucketName(r.bucket),
       r.medianMM?.toFixed(2) ?? "", r.meanMM?.toFixed(2) ?? "", r.p25MM?.toFixed(2) ?? "", r.effAdvMM?.toFixed(2) ?? "",
-      r.maxPosPct?.toFixed(3) ?? "", r.maxPosMM?.toFixed(1) ?? "", r.exitDays?.toFixed(2) ?? "",
+      r.maxPosPct?.toFixed(3) ?? "", r.maxPosMM?.toFixed(1) ?? "", r.exitDays?.toFixed(2) ?? "", r.advSource ?? "",
     ]);
     const csv = [headers.join(","), ...dataRows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -758,7 +764,7 @@ export default function LiquidityCapacity() {
             <h1 className="text-base font-bold">Liquidity Capacity</h1>
             <p className="text-[10px] text-muted-foreground">
               Required ADV per sizing tier = AUM × position% ÷ (days × participation); each name is bucketed by the largest
-              tier its real {ADV_WINDOW}-day {effBasis} $ ADV clears{isGlobal ? " (snapshot-mean fallback for names Yahoo can't resolve)" : ""}.
+              tier its real {ADV_WINDOW}-day {effBasis} $ ADV clears{isGlobal ? " (names the nightly live job hasn't reached use the FactSet snapshot mean, tagged \"snap\")" : ""}.
               "Size for the exit" also requires the position to clear in the exit window — the binding (larger) requirement wins.
             </p>
           </div>
@@ -1242,7 +1248,7 @@ function NameRow({ row, groupBy, bucketName, isGlobal }: {
           <td className="px-2 py-1 text-muted-foreground">{row.subsector}</td>
           {groupBy !== "bucket" && <td className="px-2 py-1">{bucketName(row.bucket)}</td>}
           <td className="px-2 py-1 text-right font-bold">{fmtUsdMM(row.medianMM)}</td>
-          <td className="px-2 py-1 text-right text-muted-foreground">{fmtUsdMM(row.meanMM)}</td>
+          <td className="px-2 py-1 text-right text-muted-foreground whitespace-nowrap">{fmtUsdMM(row.meanMM)}{row.advSource === "snapshot" && <span className="ml-1 px-1 rounded text-[9px] bg-amber-500/15 text-amber-300" title="FactSet snapshot mean $ ADV — the nightly live Yahoo figure isn't available for this name yet" data-testid={`liqcap-snap-${row.ticker}`}>snap</span>}</td>
           <td className="px-2 py-1 text-right text-muted-foreground">{fmtUsdMM(row.p25MM)}</td>
           <td className="px-2 py-1 text-right font-bold">{row.maxPosPct == null ? "—" : `${row.maxPosPct.toFixed(2)}%`}</td>
           <td className="px-2 py-1 text-right text-muted-foreground">{fmtUsdMM(row.maxPosMM)}</td>
