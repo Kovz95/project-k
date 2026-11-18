@@ -95,7 +95,10 @@ export const COMBO_HINTS: HintCatalog = {
   // ── Results toolbar ───────────────────────────────────────────────────────
   "combo-results-filter": { does: "Type to keep only rows whose ticker contains this text; the count beside shows how many names remain." },
   "combo-results-filter-clear": C.RESULTS_FILTER_CLEAR,
-  "combo-rank-by": C.RANK_BY,
+  "combo-rank-by": {
+    does: "Which statistic orders the qualifying combos: Composite, Hit Rate, Avg Return or Profit Factor.",
+    note: "Composite and Hit Rate both order by mean hit rate here (combos have no composite). Avg Return = mean forward return in the trade's direction; Profit Factor = mean profit factor (∞ counted as 10). Each averages every horizon. Small samples are handled by Min signals, not by Rank by.",
+  },
   "combo-export-csv": {
     does: "Download every name's top combos as CSV: ticker, trigger, filters, direction, N, hit, baseline, lift, average and PF at the chosen horizon.",
   },

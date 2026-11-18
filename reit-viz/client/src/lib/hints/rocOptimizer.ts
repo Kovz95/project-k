@@ -134,7 +134,7 @@ export const ROC_HINTS: HintCatalog = {
   // ── Results toolbar ───────────────────────────────────────────────────────
   "roc-rank-by": {
     does: "Which statistic picks each name's best Long and Short config: Composite, Hit Rate, Avg Return or Profit Factor.",
-    note: "Composite = the composite score these rows show. Hit Rate = mean hit rate; Avg Return = mean forward return in the signal's direction; Profit Factor = mean profit factor (∞ counted as 10). Each averages every horizon. Row order follows the sort you choose.",
+    note: "Composite = the composite score these rows show. Hit Rate = mean hit rate; Avg Return = mean forward return in the signal's direction; Profit Factor = mean profit factor (∞ counted as 10). Each averages every horizon. Under the last three, a config with fewer than 10 signals ranks below every config with 10 or more (if none has 10, the best thin one is still shown). Row order follows the sort you choose.",
   },
   "input-results-filter": C.RESULTS_FILTER,
   "button-clear-results-filter": C.RESULTS_FILTER_CLEAR,

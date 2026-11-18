@@ -521,11 +521,14 @@ export function isBasketTicker(ticker: string): boolean {
 
 export type OptimizerRankBy = "composite" | "hitRate" | "avgReturn" | "profitFactor";
 /** What the optimizers' "Rank by" picks: hitRate = the blend's weight on mean hit rate (Score). */
-export interface ScoreWeights { hitRate: number; rankBy: OptimizerRankBy }
+export interface ScoreWeights { hitRate: number; rankBy: OptimizerRankBy; minSignals: number }
+/** Hit Rate / Avg Return / Profit Factor: a config with fewer signals than this ranks below every
+ *  config that has enough (still ordered among the thin ones, so a name never loses its row). */
+export const RANK_MIN_SIGNALS = 10;
 
 export function getScoreWeights(rankBy?: string): ScoreWeights {
   const ok = rankBy === "hitRate" || rankBy === "avgReturn" || rankBy === "profitFactor";
-  return { hitRate: 0.4, rankBy: ok ? (rankBy as OptimizerRankBy) : "composite" };
+  return { hitRate: 0.4, rankBy: ok ? (rankBy as OptimizerRankBy) : "composite", minSignals: RANK_MIN_SIGNALS };
 }
 
 const meanFinite = (rec: any, f: (v: number) => number = (v) => v): number | null => {
@@ -538,7 +541,8 @@ const meanFinite = (rec: any, f: (v: number) => number = (v) => v): number | nul
  * The value the optimizers compare when picking the best setup per ticker, honouring
  * "Rank by" (getScoreWeights): composite → the blended Score; hitRate → mean hit rate (%);
  * avgReturn → mean direction-adjusted forward return (%); profitFactor → mean profit factor
- * (∞ capped at 10). Every horizon counts equally. Ties fall back to the blended Score. The
+ * (∞ capped at 10). Every horizon counts equally. For those three, a config with fewer than
+ * scoreWeights.minSignals signals ranks below every config that has enough. Ties fall back to the blended Score. The
  * shown Score stays pickBestByRankMode (0–100) whatever the choice; this only orders.
  */
 export function rankValueByMode(
@@ -555,8 +559,11 @@ export function rankValueByMode(
   else if (mode === "profitFactor") v = meanFinite(summary?.profitFactor, (p) => Math.min(10, Math.max(0, p)));
   else return blended;
   if (v == null || !Number.isFinite(v)) return -1e9 + (Number.isFinite(blended) ? blended : 0);
+  // Too few signals: below every config with enough, still ordered among the thin ones.
+  const minN = (scoreWeights as any)?.minSignals ?? 0;
+  const thin = minN > 0 && typeof summary?.count === "number" && summary.count < minN ? 1e6 : 0;
   // Tie-break on the blended Score without letting it outweigh the chosen metric.
-  return v + (Number.isFinite(blended) ? blended : 0) * 1e-7;
+  return v - thin + (Number.isFinite(blended) ? blended : 0) * 1e-7;
 }
 
 /** Mean hit rate (0–1) across the summary's horizons; null when it has none. */

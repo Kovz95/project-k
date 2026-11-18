@@ -49,5 +49,16 @@ check("a missing metric ranks last", rankValueByMode({ hitRate: rec([0.9, 0.9, 0
 const sorted = [A, B].sort((x, y) => compareSummaries(x, 0, y, 0, "buy", getScoreWeights("avgReturn")));
 check("Combo's comparator honours Rank by", sorted[0] === B);
 
+// ── Minimum signals: under Hit Rate / Avg Return / Profit Factor, < 10 signals ranks below ≥ 10 ──
+const thinA = { ...B, count: 3 }, fullA = { ...A, count: 12 };
+check("min signals is 10 by default", getScoreWeights("hitRate").minSignals === 10);
+for (const m of ["hitRate", "avgReturn", "profitFactor"]) {
+  const w = getScoreWeights(m);
+  check(`${m}: 12-signal config beats a better 3-signal one`, rankValueByMode(fullA, 90, "buy", w) > rankValueByMode(thinA, 40, "buy", w));
+}
+check("thin configs still order among themselves", rankValueByMode({ ...B, count: 4 }, 40, "buy", getScoreWeights("hitRate")) > rankValueByMode({ ...A, count: 4 }, 90, "buy", getScoreWeights("hitRate")));
+check("Composite ignores the sample rule", rankValueByMode(thinA, 40, "buy", getScoreWeights("composite")) === pickBestByRankMode(thinA, 40, "buy"));
+check("minSignals 0 (Combo) switches the rule off", rankValueByMode(thinA, 40, "buy", { ...getScoreWeights("hitRate"), minSignals: 0 }) > rankValueByMode(fullA, 90, "buy", { ...getScoreWeights("hitRate"), minSignals: 0 }));
+
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

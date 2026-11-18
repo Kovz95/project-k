@@ -238,7 +238,8 @@ export default function ComboOptimizer() {
   const { baskets } = useBaskets();
   const [horizon, setHorizon] = useState<"1M" | "2M" | "3M" | "6M">("3M");
   const [rankBy, setRankBy] = useState("composite");
-  const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
+  // Combo filters by its own Min signals control, so no extra Rank by sample rule here.
+  const scoreWeights = useMemo(() => ({ ...getScoreWeights(rankBy), minSignals: 0 }), [rankBy]);
   const [direction, setDirection] = useState<"both" | "buy" | "sell">("both");
   const [maxFilters, setMaxFilters] = useState(2);
   const [targetReturn, setTargetReturn] = useState(0.05);
