@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/Oscillators-BTlPqSR6.js on 2026-06-12
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getHint } from "@/lib/hints/types";
@@ -291,7 +292,7 @@ export default function Oscillators() {
     useRunResultsState<any>("osc:results", (rows) => slimOptimizerRows(rows, { maxConfigs: 24 }));
   const rank = useUniverseRanking({ storageKey: "osc:pairRanking", results, running: isRunning, extract: oscRankEntries, signalType: subMode });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
+  const [expandedKeys, setExpandedKeys] = usePersistedExpanded<Set<string>>("osc-keys", new Set<string>());
   const toggleExpandedKey = useCallback((key: string) => {
     setExpandedKeys((prev) => {
       const next = new Set(prev);

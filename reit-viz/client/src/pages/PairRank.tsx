@@ -9,6 +9,7 @@
 // (workers/pairRank.worker.ts, kernel lib/pairRank.ts); aggregation and the
 // triangle census run on the main thread (µs at N=60).
 // See docs/pair-rank-plan.md.
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useMemo, useEffect, useRef, useCallback, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -1305,7 +1306,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
   // ── Ranking table ────────────────────────────────────────────────────────
   const [tab, setTab] = useState<Tab>("rank");
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = usePersistedExpanded<string | null>("pair-rank", null);
   const sort = useTableSort<any>("", "asc", "desc", "pair-rank");
   const grpCollapse = useCollapsedGroups("reit-viz:pair-rank:collapsed-v1");
   // Live seasonal windows + their course (shared scan with Seasonal Patterns; lib/liveCourse).

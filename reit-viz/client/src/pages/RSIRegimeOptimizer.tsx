@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { getHint } from "@/lib/hints/types";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -217,7 +218,7 @@ export default function RSIRegimeOptimizer() {
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<RsiTickerResult>("rsi:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as RsiTickerResult[]);
   const rank = useUniverseRanking({ storageKey: "rsi:pairRanking", results, running, extract: rsiRankEntries });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
-  const [expandedConfigs, setExpandedConfigs] = useState<Set<string>>(new Set());
+  const [expandedConfigs, setExpandedConfigs] = usePersistedExpanded<Set<string>>("rsi-configs", new Set<string>());
   const toggleExpandedConfig = useCallback((key: string) => {
     setExpandedConfigs((prev) => {
       const next = new Set(prev);

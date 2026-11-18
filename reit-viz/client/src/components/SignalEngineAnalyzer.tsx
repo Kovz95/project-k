@@ -3,6 +3,7 @@
 // Analyzer math: fqe + Ah/Wie + indicator helpers (WWe/e5/XW/qWe/HWe/YWe/JW/GWe/KWe/XWe)
 // + bucket tables (lqe) + trigger detection (cqe) + firing (uqe) + bucket ranges (aqe).
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useMetricCoverage } from "@/lib/useMetricCoverage";
 import { Hinted } from "@/components/Hinted";
 import {
@@ -1207,7 +1208,7 @@ export default function SignalEngineAnalyzer({
     `signal-engine:${ticker}:enabled-on-chart`,
     []
   );
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = usePersistedExpanded<string | null>("signal-engine", null);
 
   // Fetch price history (bundle `Vp`, requires >=250 valid bars)
   useEffect(() => {

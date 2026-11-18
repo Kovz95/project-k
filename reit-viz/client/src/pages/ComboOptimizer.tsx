@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ComboOptimizer-DeA6DroV.js on 2026-06-11
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
@@ -255,7 +256,7 @@ export default function ComboOptimizer() {
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<ComboResult>("combo:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as ComboResult[]);
   const [filterText, setFilterText] = useState("");
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
-  const [expandedHCKeys, setExpandedHCKeys] = useState<Set<string>>(new Set());
+  const [expandedHCKeys, setExpandedHCKeys] = usePersistedExpanded<Set<string>>("combo-hc", new Set<string>());
   const toggleHCKey = useCallback((key: string) => {
     setExpandedHCKeys(prev => {
       const next = new Set(prev);

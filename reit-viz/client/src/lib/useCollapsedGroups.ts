@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { usePersistedState } from "@/lib/persistedState";
+import { useWorkspaceSync } from "@/lib/workspaceContext";
 
 /**
  * Collapsible-group state for tables that render repeating group-header rows
@@ -9,6 +10,11 @@ import { usePersistedState } from "@/lib/persistedState";
  */
 export function useCollapsedGroups(storageKey: string) {
   const [keys, setKeys] = usePersistedState<string[]>(storageKey, []);
+  // Collapsed groups also ride the workspace (entry `groups:<storageKey>`).
+  useWorkspaceSync<string[]>("groups:" + storageKey, keys, setKeys, {
+    valid: (v): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string"),
+    isDefault: (v) => v.length === 0,
+  });
   const collapsed = useMemo(() => new Set(keys), [keys]);
   const toggle = useCallback(
     (key: string) => setKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key])),

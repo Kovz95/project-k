@@ -5,6 +5,7 @@
 // how that level has historically behaved (touches, bounce rate, holds).
 // Screen for names sitting on a fib level or bouncing off one.
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
@@ -367,7 +368,7 @@ export default function FibScreener() {
   });
 
   // ── Row expand (all-levels mini table)
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = usePersistedExpanded<Set<string>>("fib-screener", new Set<string>());
   const toggleExpanded = useCallback((key: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);

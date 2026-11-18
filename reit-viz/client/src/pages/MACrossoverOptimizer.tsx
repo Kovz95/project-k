@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
@@ -450,7 +451,7 @@ export default function MACrossoverOptimizer() {
     try { if (r) localStorage.setItem(RANK_KEY, JSON.stringify(r)); else localStorage.removeItem(RANK_KEY); } catch { /* quota */ }
   }, []);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
-  const [expandedHits, setExpandedHits] = useState<Set<string>>(new Set());
+  const [expandedHits, setExpandedHits] = usePersistedExpanded<Set<string>>("ma-hits", new Set<string>());
   const toggleHits = useCallback((key: string) => {
     setExpandedHits((prev) => {
       const next = new Set(prev);

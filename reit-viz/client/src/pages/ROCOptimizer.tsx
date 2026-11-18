@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
@@ -510,7 +511,7 @@ export default function ROCOptimizer() {
     slimOptimizerRows((r as TickerResult[]).map((x) => (x?.priceContext?.dates ? { ...x, axisTail: (x.priceContext.dates as string[]).slice(-300) } : x)), { maxConfigs: 24 }) as TickerResult[]);
   const rank = useUniverseRanking({ storageKey: "roc:pairRanking", results, running, extract: rocRankExtract, partialNote: "from the saved run (each name's top 24 configs only): re-run for the full ranking" });
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
-  const [expandedSignals, setExpandedSignals] = useState<Set<string>>(() => new Set());
+  const [expandedSignals, setExpandedSignals] = usePersistedExpanded<Set<string>>("roc-signals", new Set<string>());
   const toggleExpandedSignal = useCallback((key: string) => {
     setExpandedSignals((prev) => {
       const next = new Set(prev);
@@ -537,7 +538,7 @@ export default function ROCOptimizer() {
   // their results, so a price run never lands under a metric caption or vice versa.
   const inputRunRef = useRef(0);
   const tickerSetRef = useRef(false);
-  const [expandedSignalsSet, setExpandedSignalsSet] = useState<Set<string>>(() => new Set());
+  const [expandedSignalsSet, setExpandedSignalsSet] = usePersistedExpanded<Set<string>>("roc-signals-set", new Set<string>());
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("roc:evalResult", null);

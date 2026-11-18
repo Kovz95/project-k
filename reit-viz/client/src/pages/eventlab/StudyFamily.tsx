@@ -4,6 +4,7 @@
 // month / yearly-window) plus a per-condition ±bars smear.
 // Deliberate deviations from PriceAction: dead chat event bus removed,
 // duplicated math replaced by lib imports, calendar condition support added.
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import * as React from "react";
@@ -954,7 +955,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const { hydrate: hydratePairSet } = pairSet;
   const [crossSkipped, setCrossSkipped] = useState<string[]>([]);
   const [isCrossRunning, setIsCrossRunning] = useState(false);
-  const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
+  const [expandedTicker, setExpandedTicker] = usePersistedExpanded<string | null>("study-cross", null);
   const [showAllSingleEvents, setShowAllSingleEvents] = useState(false);
   // Outcome (docs/metric-expansion-plan.md §3.9 a): price by default. Event dates still come
   // from the trigger; the forward stats measure this metric's change.

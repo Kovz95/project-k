@@ -6,6 +6,7 @@
 // headline surprise and what the latest print's reading alone implied. The
 // group view pools the covered names of a scope after a within-ticker z of the
 // KPI. Everything comes from lib/fundamentalDrivers (kernel + loader).
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { useQuery } from "@tanstack/react-query";
@@ -190,7 +191,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   const shown = useMemo(() => sort.apply(cf.apply(rows), (r, k) => { const c = cols.find((x) => x.key === k); const v = c ? c.get(r) : null; return typeof v === "number" || typeof v === "string" || v == null ? (v as any) : String(v); }), [rows, cf, sort, cols]);
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = usePersistedExpanded<Set<string>>("drivers", new Set<string>());
   const selected = useMemo(() => rows.find((r) => rowKey(r) === selectedKey) ?? shown[0] ?? null, [rows, shown, selectedKey]);
   useEffect(() => { setSelectedKey(null); setExpanded(new Set()); }, [runKey, view]);
   const subRows = useCallback((r: DriverRow) => (inputs ? tickerRowsFor(inputs, r.concept, r.measure, cfg) : []), [inputs, cfg]);

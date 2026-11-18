@@ -10,6 +10,7 @@
 //
 // Math in lib/maSlope, data in lib/maSlopeData, kernels in lib/maSlopeSweep.
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
@@ -530,7 +531,7 @@ export default function MaSlope() {
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<[number, number] | null>(null);
   const [freshOnly, setFreshOnly] = useState(false);
-  const [expandedRow, setExpandedRow] = useState<string | null>(null);
+  const [expandedRow, setExpandedRow] = usePersistedExpanded<string | null>("ma-slope", null);
   const scanCancel = useRef({ current: false });
   const sort = useTableSort<ScanRow>("score", "desc", "desc", "ma-slope-scan");
   // Hit%/Mean read the primary horizon, so the getters follow primaryH; the OOS

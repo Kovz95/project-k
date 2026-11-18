@@ -9,6 +9,7 @@
 // lib/mtfEngine, conditions in lib/mtfConditions, data + no-lookahead
 // alignment in lib/mtfData.
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
@@ -501,7 +502,7 @@ export default function MTFSetups() {
   // ── Table ──────────────────────────────────────────────────────────────────
   const sort = useTableSort<MtfSetupRow>("hitRate", "desc", "desc", "mtf-setups");
   const sortApply = sort.apply;
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [expandedKey, setExpandedKey] = usePersistedExpanded<string | null>("mtf-setups", null);
   const [onlyActive, setOnlyActive] = useState(false);
   // Horizon the shown stats were computed at (set when a scan runs; falls back to the setting).
   const [scanHorizon, setScanHorizon] = useState<string | null>(null);

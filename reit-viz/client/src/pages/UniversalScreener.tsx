@@ -8,6 +8,7 @@
 // Evaluation runs through the shared buildBacktestResult kernel via
 // lib/universalSweep; signal definitions live in lib/universalSignalCatalog.
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { SignalRankPanel } from "@/components/SignalRankPanel";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { splitPairSymbol } from "@/lib/pairSymbol";
@@ -763,7 +764,7 @@ export default function UniversalScreener() {
 
   // ── View + sort ────────────────────────────────────────────────────────────
   const [view, setView] = useState<"firing" | "library" | "rank">("firing");
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [expandedKey, setExpandedKey] = usePersistedExpanded<string | null>("universal", null);
   const [signalPickerOpen, setSignalPickerOpen] = useState(false);
   const sort = useTableSort<QualifiedSetup>("hitRate", "desc", "desc", "universal-screener");
 

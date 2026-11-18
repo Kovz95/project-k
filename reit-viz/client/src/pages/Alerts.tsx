@@ -1,6 +1,7 @@
 // Alerts inbox (docs/screen-alerts-plan.md): the nightly runs' NEW hits by
 // day, plus every alert's settings (on/off, mode, cooldown), last-run status
 // and Run now. Clicking a hit opens its screen with the alert's settings.
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { Bell, BarChart3, CheckCheck, History, Loader2, Pencil, Play, Trash2 } from "lucide-react";
@@ -88,7 +89,7 @@ export default function Alerts() {
     dir: dirSel !== "all" ? dirSel : undefined,
     q: qDebounced.trim() || undefined,
   }), [filter, screenSel, dirSel, qDebounced]);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = usePersistedExpanded<Set<string>>("alerts", new Set<string>());
   const GROUP_CAP = 25;
   const [renaming, setRenaming] = useState<number | null>(null);
   const [historyFor, setHistoryFor] = useState<number | null>(null);
