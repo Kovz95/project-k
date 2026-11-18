@@ -20,7 +20,7 @@ const COMPOSITE_RULE =
 const DATE_PRESET_NOTE =
   "Presets subtract 252 calendar days per year from today (not trading days), so 1Y spans roughly eight months; type the dates for an exact span.";
 const RANK_BY_NOTE =
-  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always ½ composite + 0.4 × mean hit rate.";
+  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always 0.6 × composite + 0.4 × mean hit rate (as %), on the composite's 0–100 scale.";
 
 const PLOT_ROW_HINT = {
   does: "Open this name on Charts as a temporary research view with the row's best-config indicator and, when a Screen run computed them, its dated entries. Charts shows a 'Back to Research' link.",
@@ -166,7 +166,7 @@ export const SLOWSTOCH_HINTS: HintCatalog = {
   "slowstoch-col-slowK": { does: "%K now: the latest Slow %K of the best config (0–100)." },
   "slowstoch-col-slowD": { does: "%D now: the latest %D of the best config (0–100)." },
   "slowstoch-col-score": {
-    does: "The row score of the displayed side: ½ × composite + 0.4 × mean hit rate across the six horizons.",
+    does: "The row score of the displayed side: 0.6 × composite + 0.4 × mean hit rate across the six horizons, on the composite's 0–100 scale (70 composite + 60% hit = 66).",
     read: COMPOSITE_RULE,
   },
   "slowstoch-col-bestConfig": { does: "The best config's label: kind(K, Smooth K, Smooth D) and, where used, OB/OS levels." },

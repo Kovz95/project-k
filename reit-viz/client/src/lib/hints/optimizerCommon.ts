@@ -27,7 +27,7 @@ export const PF_DEF =
 
 /** The shared scorer behind RANK BY on MA Cross, ROC, Momentum and Combo. */
 export const RANK_BY_NOOP_NOTE =
-  "In the current build the shared scorer ignores this choice: getScoreWeights() returns the same weights for every option and the 'best' category is always composite × 0.5 + 0.4 × mean hit rate over all horizons. Z-Score has its own rank-by and does honour it.";
+  "In the current build the shared scorer ignores this choice: getScoreWeights() returns the same weights for every option and the 'best' category is always 0.6 × composite + 0.4 × mean hit rate over all horizons (0–100, the composite's scale). Z-Score has its own rank-by and does honour it.";
 
 // ── Header / tabs ───────────────────────────────────────────────────────────
 export const VIEW_OPTIMIZE: Hint = {

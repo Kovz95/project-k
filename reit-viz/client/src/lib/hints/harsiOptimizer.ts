@@ -19,7 +19,7 @@ const COMPOSITE_RULE =
 const DATE_PRESET_NOTE =
   "Presets subtract 252 calendar days per year from today (not trading days), so 1Y spans roughly eight months; type the dates for an exact span.";
 const RANK_BY_NOTE =
-  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always ½ composite + 0.4 × mean hit rate.";
+  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always 0.6 × composite + 0.4 × mean hit rate (as %), on the composite's 0–100 scale.";
 const SCALE =
   "Everything is centred at 0: the RSI of the Heikin-Ashi close is rescaled to ±Stoch fit ((RSI − 50) × fit / 50) and the HA stochastic %K / %D run from −50 to +50, so OB thresholds are positive and OS thresholds negative (with fit 80, OB 20 ≈ RSI 62.5 and OS −20 ≈ RSI 37.5).";
 
@@ -193,7 +193,7 @@ export const HARSI_HINTS: HintCatalog = {
   "harsi-col-k": { does: "HA Stoch %K now: the latest HA stochastic %K (−50 to +50)." },
   "harsi-col-d": { does: "HA Stoch %D now: the latest HA stochastic %D (−50 to +50)." },
   "harsi-col-ha": { does: "HA close now: the latest smoothed Heikin-Ashi close." },
-  "harsi-col-score": { does: "The row score of the displayed side: ½ × composite + 0.4 × mean hit rate across the six horizons.", read: COMPOSITE_RULE },
+  "harsi-col-score": { does: "The row score of the displayed side: 0.6 × composite + 0.4 × mean hit rate across the six horizons, on the composite's 0–100 scale (70 composite + 60% hit = 66).", read: COMPOSITE_RULE },
   "harsi-col-sigs": { does: "Signals (n): the number of signals the best config produced on that side after the min-hold cooldown.", note: "Fewer than 20 signals lowers the composite; fewer than 10 noticeably." },
   "harsi-col-hit": { does: "The share of the best config's signals that were hits within this horizon.", read: HIT_RULE },
   "harsi-col-avg": { does: "The mean point-to-point return of the best config's signals at this horizon (signed, not direction-adjusted)." },

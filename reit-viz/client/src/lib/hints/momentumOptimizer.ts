@@ -29,7 +29,7 @@ export const MOM_COL: Record<string, Hint> = {
   hit: { does: "Share of the best class's signals whose forward path reached the target (or entered the band) within this horizon.", read: C.HIT_DEF, note: C.HORIZONS_NOTE },
   avg: C.COL_AVG,
   pf: C.COL_PF,
-  // Score here is pickBestByRankMode (½ composite + 0.4 × mean hit), not the raw composite.
+  // Score here is pickBestByRankMode (0.6 × composite + 0.4 × mean hit %, 0–100), not the raw composite.
   score: scoreHelp("blend", "config"),
   charts: { does: "Actions: Plot = open the best config's momentum series on Charts with its signal dates; Screen = run this config over the scope and list the names in the class now." },
 };

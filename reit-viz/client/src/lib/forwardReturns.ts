@@ -523,25 +523,35 @@ export function getScoreWeights(rankBy?: string): Record<string, number> {
   return { hitRate: 0.4, avgReturn: 0.3, profitFactor: 0.2, sharpe: 0.1 };
 }
 
+/** Mean hit rate (0–1) across the summary's horizons; null when it has none. */
+export function meanHitRate(summary: any): number | null {
+  if (!summary || typeof summary.hitRate !== "object" || !summary.hitRate) return null;
+  const vals = (Object.values(summary.hitRate as Record<string, number>)).filter((v) => Number.isFinite(v));
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+
+/**
+ * The optimizers' row Score, on the SAME 0–100 scale as the composite (docs/plain-english-
+ * headers-plan.md §4b #19): (1 − w) × composite + w × 100 × mean hit rate, w = 0.4 — so a
+ * 70 composite with a 60% mean hit rate scores 0.6·70 + 0.4·60 = 66. (It was ½ × composite +
+ * 0.4 × the hit FRACTION: ≈ 0–50, with hit rate adding at most 0.4 points.) Callers rank
+ * categories by it and show it next to the composite.
+ */
 export function pickBestByRankMode(
   summary: any,
   compositeScore: number,
   direction?: "buy" | "sell",
   scoreWeights?: Record<string, number>
 ): number {
-  // Returns a numeric score for ranking; callers compare scores across categories
-  if (!summary) return compositeScore;
-  const weights = scoreWeights ?? { hitRate: 0.4, avgReturn: 0.3, profitFactor: 0.2, sharpe: 0.1 };
-  let score = compositeScore * 0.5;
-  if (typeof summary.hitRate === "object" && summary.hitRate) {
-    const hitVals = Object.values(summary.hitRate as Record<string, number>);
-    if (hitVals.length) score += (weights.hitRate ?? 0.4) * hitVals.reduce((a, b) => a + b, 0) / hitVals.length;
-  }
-  return score;
+  const h = meanHitRate(summary);
+  if (h == null) return compositeScore;
+  const w = Math.max(0, Math.min(1, scoreWeights?.hitRate ?? 0.4));
+  return (1 - w) * compositeScore + w * 100 * h;
 }
 
+/** Background for a 0–100 score badge (composite or row Score). */
 export function scoreBackgroundColor(score: number): string {
-  if (score >= 0.7) return "rgba(34,197,94,0.15)";
-  if (score >= 0.5) return "rgba(234,179,8,0.15)";
+  if (score >= 70) return "rgba(34,197,94,0.15)";
+  if (score >= 50) return "rgba(234,179,8,0.15)";
   return "rgba(239,68,68,0.15)";
 }

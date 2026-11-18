@@ -18,7 +18,7 @@ const COMPOSITE_RULE =
 const DATE_PRESET_NOTE =
   "Presets subtract 252 calendar days per year from today (not trading days), so 1Y spans roughly eight months; type the dates for an exact span.";
 const RANK_BY_NOTE =
-  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always ½ composite + 0.4 × mean hit rate.";
+  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always 0.6 × composite + 0.4 × mean hit rate (as %), on the composite's 0–100 scale.";
 const TVA_MATH =
   "os_raw = VWMA(close, length) − SMA(close, length); os = EMA(os_raw, smo); σ = rolling std of os_raw over length; bull pressure = EMA(os_raw + mult·σ, smo), bear pressure = EMA(os_raw − mult·σ, smo).";
 
@@ -150,7 +150,7 @@ export const TVA_HINTS: HintCatalog = {
   // ── Rows ──────────────────────────────────────────────────────────────────
   "tva-row": {
     does: "Expand this name to see its top 6 configs with per-direction signal counts, score and 1W–6M hit % / returns.",
-    read: "Sig = sign of os for the best config on the latest bar; Dir = the better-scoring side of the best config; Score = ½ composite + 0.4 × mean hit rate.",
+    read: "Sig = sign of os for the best config on the latest bar; Dir = the better-scoring side of the best config; Score = 0.6 × composite + 0.4 × mean hit rate (as %), on the composite's 0–100 scale.",
   },
   "plot-on-charts-row": PLOT_ROW_HINT,
   "screen-config-row": SCREEN_ROW_HINT,

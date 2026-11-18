@@ -1492,7 +1492,7 @@ function ExpandedDetail({ tr, horizons, useBand, priceContext, hitConditionsOpen
           <tr className="border-b border-border">
             <th className="text-left px-2 py-1"><Hinted id="slowstoch-opt-col-config" hint={optHelp("config")} span><span>{optHeader("config")}</span></Hinted></th>
             <th className="text-left px-2 py-1"><Hinted id="slowstoch-opt-col-side" hint={optHelp("side")} span><span>{optHeader("side")}</span></Hinted></th>
-            {/* Composite (0–100) here; the results table's Rank score is the ½-composite blend. */}
+            {/* Composite (0–100) here; the results table's Rank score is the 0.6 composite + 0.4 hit blend, same 0–100 scale. */}
             <th className="text-right px-2 py-1"><Hinted id="slowstoch-opt-col-score" hint={optHelp("score", { score: "composite" })} span><span>Composite score</span></Hinted></th>
             <th className="text-right px-2 py-1"><Hinted id="slowstoch-opt-col-signals" hint={optHelp("signals")} span><span>{optHeader("signals")}</span></Hinted></th>
             {horizons.map((h: any) => <th key={"hh" + h.label} className="text-right px-1.5 py-1"><Hinted id="slowstoch-opt-col-hit" hint={optHelp("hit", { h: h.label, band: useBand })} span><span>{optHeader("hit", { h: h.label, band: useBand })}</span></Hinted></th>)}

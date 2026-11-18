@@ -18,7 +18,7 @@ import type { Hint } from "./hints/types";
 export type OptScoreKind =
   /** forwardReturns.computeCompositeScore, 0–100. */
   | "composite"
-  /** pickBestByRankMode: ½ × composite + 0.4 × mean hit rate (hit as a 0–1 fraction), so ≈ 0–50. */
+  /** pickBestByRankMode: 0.6 × composite + 0.4 × mean hit rate (as %), 0–100 like the composite. */
   | "blend"
   /** Z-Score: mean of the buy / sell (and reversion) composites, 0–100. */
   | "zscore";
@@ -48,9 +48,9 @@ export const COMPOSITE_TEXT =
 
 export function scoreHelp(kind: OptScoreKind = "composite", what = "config"): Hint {
   if (kind === "blend") return {
-    does: `Score the page ranks by for the best ${what} on this side: ½ × the composite score + 0.4 × the mean hit rate across horizons (hit rate as a 0–1 fraction), so it runs about 0–50.`,
+    does: `Score the page ranks by for the best ${what} on this side: 0.6 × the composite score + 0.4 × the mean hit rate across horizons (as a %), so it runs 0–100 like the composite: a 70 composite with a 60% mean hit rate scores 66.`,
     read: COMPOSITE_TEXT,
-    note: "The hit-rate term adds at most 0.4 points, so in practice this is half the composite. Compare scores only within this page.",
+    note: "Same scale as the composite, so the two can sit side by side; a score above the composite means the hit rate is above it. Compare scores only within this page.",
   };
   if (kind === "zscore") return {
     does: "Average of the buy-side and sell-side composite scores (0–100) for this z-window, over the sides that fired (plus the reversion rows in Breakout + Reversion mode).",

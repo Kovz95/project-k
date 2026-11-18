@@ -362,7 +362,7 @@ function HarsiDetailPanel({
           <tr className="border-b border-border">
             <th className="text-left px-2 py-1"><Hinted id="harsi-opt-col-config" hint={optHelp("config")} span><span>{optHeader("config")}</span></Hinted></th>
             <th className="text-left px-2 py-1"><Hinted id="harsi-opt-col-side" hint={optHelp("side")} span><span>{optHeader("side")}</span></Hinted></th>
-            {/* Composite (0–100) here; the results table's Rank score is the ½-composite blend. */}
+            {/* Composite (0–100) here; the results table's Rank score is the 0.6 composite + 0.4 hit blend, same 0–100 scale. */}
             <th className="text-right px-2 py-1"><Hinted id="harsi-opt-col-score" hint={optHelp("score", { score: "composite" })} span><span>Composite score</span></Hinted></th>
             <th className="text-right px-2 py-1"><Hinted id="harsi-opt-col-signals" hint={optHelp("signals")} span><span>{optHeader("signals")}</span></Hinted></th>
             {horizons.map((h) => (

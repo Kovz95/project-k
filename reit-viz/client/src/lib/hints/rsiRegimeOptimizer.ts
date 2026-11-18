@@ -19,7 +19,7 @@ const COMPOSITE_RULE =
 const DATE_PRESET_NOTE =
   "Presets subtract 252 calendar days per year from today (not trading days), so 1Y spans roughly eight months; type the dates for an exact span.";
 const RANK_BY_NOTE =
-  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always ½ composite + 0.4 × mean hit rate.";
+  "In the current build every option maps to the same weights (getScoreWeights ignores the choice), so switching it changes nothing; the row score is always 0.6 × composite + 0.4 × mean hit rate (as %), on the composite's 0–100 scale.";
 const ZONES =
   "Zones from the OS / OB levels and their midpoint: Oversold ≤ OS; Neutral Low below mid − 5; Neutral within ±5 of mid; Neutral High above mid + 5; Overbought ≥ OB.";
 const GRID = `RSI length {${RSI_PERIODS.join(", ")}} × OS {${OS_LEVELS.join(", ")}} × OB {${OB_LEVELS.join(", ")}} = 48 configs per name; each config scores every zone (or transition) separately.`;
@@ -152,7 +152,7 @@ export const RSI_HINTS: HintCatalog = {
   "rsi-col-hit": { does: "The share of the best signal's occurrences that were hits within this horizon (1M and longer are shown).", read: HIT_RULE },
   "rsi-col-avg": { does: "The mean point-to-point return of the best signal's occurrences at this horizon (signed, not direction-adjusted)." },
   "rsi-col-pf": { does: "Profit factor at this horizon: winning returns ÷ losing returns in the signal's direction. ∞ = no losers." },
-  "rsi-col-score": { does: "The row score: ½ × composite + 0.4 × mean hit rate across the six horizons.", read: COMPOSITE_RULE },
+  "rsi-col-score": { does: "The row score: 0.6 × composite + 0.4 × mean hit rate across the six horizons, on the composite's 0–100 scale (70 composite + 60% hit = 66).", read: COMPOSITE_RULE },
   "plot-on-charts-row": PLOT_ROW_HINT,
   "screen-config-row": SCREEN_ROW_HINT,
   "rsi-hc": {

@@ -87,7 +87,7 @@ export const COMBO_HINTS: HintCatalog = {
   "combo-top-n": { does: "Keep this many of the best combos per name (1–50) after the Min N and Min Lift filters; the row shows the best, expanding shows the rest." },
   "combo-cancel": C.CANCEL,
   "combo-run": {
-    does: "For every name in scope: detect each trigger's bars, apply every allowed filter set, measure hit rate / average / PF at the chosen horizon, drop thin or low-lift combos, and keep the top N ranked by composite × 0.5 + 0.4 × mean hit rate.",
+    does: "For every name in scope: detect each trigger's bars, apply every allowed filter set, measure hit rate / average / PF at the chosen horizon, drop thin or low-lift combos, and keep the top N ranked by 0.6 × composite + 0.4 × mean hit rate (0–100).",
     read: TRIGGERS_NOTE + " " + FILTERS_NOTE,
     note: C.COMPOSITE_DEF,
   },
