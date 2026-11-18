@@ -19,7 +19,8 @@
 // The accessor may return number | string | null | undefined; non-finite numbers
 // and nullish values are treated as "missing" and pushed to the bottom.
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { useWorkspaceContext } from "@/lib/workspaceContext";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Hinted } from "@/components/Hinted";
@@ -45,13 +46,16 @@ function isMissing(v: SortValue): boolean {
 
 // Sort state persists to sessionStorage (survives in-app tab switches AND a
 // full page refresh in the same tab) when a persistKey is supplied.
+function validSort(p: any): { key: string; dir: SortDir } | null {
+  return p && typeof p.key === "string" && (p.dir === "asc" || p.dir === "desc") ? { key: p.key, dir: p.dir } : null;
+}
+
 function loadPersistedSort(persistKey?: string): { key: string; dir: SortDir } | null {
   if (!persistKey) return null;
   try {
     const raw = sessionStorage.getItem("tblsort:" + persistKey);
     if (!raw) return null;
-    const p = JSON.parse(raw);
-    if (p && typeof p.key === "string" && (p.dir === "asc" || p.dir === "desc")) return p;
+    return validSort(JSON.parse(raw));
   } catch {}
   return null;
 }
@@ -69,15 +73,37 @@ export function useTableSort<T>(
   startDir: SortDir = "desc",
   persistKey?: string,
 ): TableSort<T> {
-  const [sortKey, setSortKey] = useState(() => loadPersistedSort(persistKey)?.key ?? initialKey);
-  const [sortDir, setSortDir] = useState<SortDir>(() => loadPersistedSort(persistKey)?.dir ?? initialDir);
+  // With a persistKey the sort also rides the workspace (entry `tblsort:<key>`): the workspace
+  // cache wins over sessionStorage on mount, and a workspace load re-applies it.
+  const ws = useWorkspaceContext();
+  const wsKey = persistKey ? "tblsort:" + persistKey : "";
+  const initial = () => validSort(wsKey ? ws.getCachedState(wsKey) : null) ?? loadPersistedSort(persistKey);
+  const [sortKey, setSortKey] = useState(() => initial()?.key ?? initialKey);
+  const [sortDir, setSortDir] = useState<SortDir>(() => initial()?.dir ?? initialDir);
 
   useEffect(() => {
     if (!persistKey) return;
     try {
       sessionStorage.setItem("tblsort:" + persistKey, JSON.stringify({ key: sortKey, dir: sortDir }));
     } catch {}
+    // Workspace: skip a never-sorted table (nothing cached, still on the initial sort) and
+    // unchanged values, so mounting tables doesn't trigger autosaves.
+    const cached = validSort(ws.getCachedState(wsKey));
+    if (!cached && sortKey === initialKey && sortDir === initialDir) return;
+    if (cached && cached.key === sortKey && cached.dir === sortDir) return;
+    ws.pushState(wsKey, { key: sortKey, dir: sortDir });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [persistKey, sortKey, sortDir]);
+
+  // A workspace load (restoreGen bump) re-applies the saved sort.
+  const lastGen = useRef(ws.restoreGen);
+  useEffect(() => {
+    if (!wsKey || ws.restoreGen === lastGen.current) return;
+    lastGen.current = ws.restoreGen;
+    const s = validSort(ws.getCachedState(wsKey));
+    if (s) { setSortKey(s.key); setSortDir(s.dir); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ws.restoreGen, wsKey]);
 
   const onSort = useCallback((key: string) => {
     setSortKey((prevKey) => {

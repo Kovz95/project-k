@@ -306,6 +306,8 @@ export default function ZScoreOptimizer() {
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<"bestScore" | "ticker">("bestScore");
   const [rankBy, setRankBy] = useState("composite");
+  // Window-matrix column sort (declared here so the workspace save can carry it).
+  const [matrixSort, setMatrixSort] = useState<{ key: number | "ticker"; asc: boolean } | null>(null);
   const scoreWeights = useMemo(() => getScoreWeights(rankBy), [rankBy]);
   const [hitConditionsOpen, setHitConditionsOpen] = useState<Set<string>>(new Set());
   const toggleHitConditions = useCallback((key: string) => {
@@ -1012,7 +1014,8 @@ export default function ZScoreOptimizer() {
     colFiltersHeatmap: cfHeatmap.filters,
     colFiltersWindows: cfWindows.filters,
     universePin: universePin.serialize(),
-  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker, cfScreen.filters, cfResults.filters, cfHeatmap.filters, cfWindows.filters, universePin.serialize, basketSourceId]);
+    matrixSort,
+  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker, cfScreen.filters, cfResults.filters, cfHeatmap.filters, cfWindows.filters, universePin.serialize, basketSourceId, matrixSort]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -1036,6 +1039,7 @@ export default function ZScoreOptimizer() {
     if (Array.isArray(saved.results)) setResults(saved.results);
     if (saved.expandedTicker !== undefined) setExpandedTicker(saved.expandedTicker);
     if (saved.sortBy) setSortBy(saved.sortBy);
+    if (saved.matrixSort === null || (saved.matrixSort && (typeof saved.matrixSort.key === "number" || saved.matrixSort.key === "ticker") && typeof saved.matrixSort.asc === "boolean")) setMatrixSort(saved.matrixSort);
     if (saved.signalType) setSignalType(saved.signalType);
     if (saved.frequency === "daily" || saved.frequency === "weekly" || saved.frequency === "monthly" || saved.frequency === "weekly_on_daily" || saved.frequency === "monthly_on_daily") setFrequency(saved.frequency);
     else if (saved.timeframe === "weekly") setFrequency("weekly");
@@ -1051,7 +1055,7 @@ export default function ZScoreOptimizer() {
 
   // Presets capture settings only — not the run target, results, or view state.
   const captureForPreset = useCallback(() => {
-    const { selectedTicker: _t, pairTickerA: _a, pairTickerB: _b, results: _r, expandedTicker: _e, sortBy: _s, ...rest } = serializeState() as any;
+    const { selectedTicker: _t, pairTickerA: _a, pairTickerB: _b, results: _r, expandedTicker: _e, sortBy: _s, matrixSort: _m, ...rest } = serializeState() as any;
     return rest;
   }, [serializeState]);
 
@@ -1115,7 +1119,6 @@ export default function ZScoreOptimizer() {
 
   // Heatmap column sort: click a window header to rank tickers by that
   // window's score; "ticker" = A→Z; null = keep best-score order.
-  const [matrixSort, setMatrixSort] = useState<{ key: number | "ticker"; asc: boolean } | null>(null);
   const toggleMatrixSort = (key: number | "ticker") =>
     setMatrixSort((prev) => (prev && prev.key === key ? { key, asc: !prev.asc } : { key, asc: key === "ticker" }));
   const sortedMatrix = useMemo(() => {
