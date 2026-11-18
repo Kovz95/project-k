@@ -7,6 +7,7 @@
 //  - the luck test shifts every name's episodes by the same number of bars, so
 //    the random version keeps the same clustering across names and through time.
 import type { OhlcBar } from "@/lib/indicators";
+import { outcomeChangeFn, type OutcomeChange } from "@/lib/analogEngine";
 import { MEASURE_BY_ID, carryOnto, type ParamValue } from "@/lib/analogMeasures";
 import {
   addNameToRegime, calendarPositions, regimeCalendar, regimeLabels, regimePoolAcc, summarizeRegimePool,
@@ -27,7 +28,9 @@ export interface PoolBand {
   extra?: { time: string; value: number }[];
 }
 
-export interface PoolName { label: string; bars: OhlcBar[]; prices: number[] }
+/** `change` set = `prices` holds a METRIC on these bars (NaN before it exists) and returns are
+ *  that metric's change (docs/metric-expansion-partial-plan.md P10); absent = price, verbatim. */
+export interface PoolName { label: string; bars: OhlcBar[]; prices: number[]; change?: OutcomeChange | null }
 
 export interface PoolHorizon {
   /** Return from each counted episode, and the same less that name's normal. */
@@ -122,6 +125,7 @@ function medianOf(a: number[]): number | null {
 
 export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[], gap: number, shifts: number[], regime?: RegimePoolAcc | null): NameResult | null {
   const { bars, prices, label } = name;
+  const fn = name.change ? outcomeChangeFn(name.change) : null;
   const n = bars.length;
   if (n < MIN_BARS) return null;
   const today = n - 1;
@@ -142,6 +146,13 @@ export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[
     const flat: number[] = [];
     const posOf = new Int32Array(n).fill(-1);
     for (let i = 0; i + h < n; i++) {
+      if (fn) {
+        const r = fn(prices[i], prices[i + h]);
+        if (!Number.isFinite(r) || !series.every((s) => Number.isFinite(s[i]))) continue;
+        posOf[i] = flat.length;
+        flat.push(r);
+        continue;
+      }
       if (!(prices[i] > 0) || !(prices[i + h] > 0) || !series.every((s) => Number.isFinite(s[i]))) continue;
       posOf[i] = flat.length;
       flat.push((prices[i + h] / prices[i] - 1) * 100);

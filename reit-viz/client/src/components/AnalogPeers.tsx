@@ -1,5 +1,8 @@
 // Analogs › Across peers. The anchor stock's bands, tested on every name in a
 // group. Group scope picks the names; lib/analogPool does the statistics.
+import type { ChangeUnitLabel } from "@shared/metricChange";
+import { fmtOutcome, outUnit, diffUnit, type AnalogOutcome } from "@/lib/analogOutcome";
+import { getMetricSeriesForTickers } from "@/lib/dataService";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +26,8 @@ const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-e
 /** Plain-English header with a hover definition (docs/plain-english-headers-plan.md §E14). */
 const pth = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} className="py-1" hintId={`analogs-peers-col-${col}`} />;
 
-function peerRead(r: PoolResult["rows"][number], label: string): string {
+function peerRead(r: PoolResult["rows"][number], label: string, u: ChangeUnitLabel = "%"): string {
+  const pct = (v: number | null | undefined) => fmtOutcome(v, u);
   if (!r.n) return `No finished episodes at ${label}.`;
   const start = `${r.n} episodes across ${r.names} names and ${r.months} months: ${pct(r.vsNormal)} vs each name's normal over ${label}.`;
   if (r.months < THIN_N) return `${start} Too few separate months to lean on.`;
@@ -33,7 +37,7 @@ function peerRead(r: PoolResult["rows"][number], label: string): string {
 }
 
 export function AnalogPeers({
-  ticker, tickers, conditions, readings, extra, freq, asOf, horizons, hPick, savedScope, onScopeChange, regime, regimeName, barTimes,
+  ticker, tickers, conditions, readings, extra, freq, asOf, horizons, hPick, savedScope, onScopeChange, regime, regimeName, barTimes, outcome,
 }: {
   ticker: string;
   tickers: TickerMeta[];
@@ -50,7 +54,11 @@ export function AnalogPeers({
   regimeName: string;
   /** The anchor stock's bar dates; regime dates come from these. */
   barTimes: string[];
+  /** Forward stats on a metric's change (P10): peers without that metric are left out. */
+  outcome?: AnalogOutcome | null;
 }) {
+  const pct = (v: number | null | undefined, d = 1) => fmtOutcome(v, outcome?.unit, d);
+  const U = outUnit(outcome?.unit), D = diffUnit(outcome?.unit);
   const group = useGroupScope(tickers as ScopeRow[], "analogs-peers");
   const [result, setResult] = useState<PoolResult | null>(null);
   const [ranKey, setRanKey] = useState("");
@@ -71,7 +79,7 @@ export function AnalogPeers({
   const filtered = Object.values(group.filters).some((s) => s && s.size > 0) || group.manual.size > 0;
   const bands = useMemo(() => bandsFrom(conditions, readings, extra), [conditions, readings, extra]);
   const left = conditions.length - bands.length;
-  const key = JSON.stringify([bands.map(({ extra: _e, ...b }) => b), freq, asOf, peers.map((p) => p.ticker), regime]);
+  const key = JSON.stringify([bands.map(({ extra: _e, ...b }) => b), freq, asOf, peers.map((p) => p.ticker), regime, ...(outcome ? [outcome.metric, outcome.change] : [])]);
   const ready = readings.length === conditions.length && conditions.length > 0 && readings.every((r) => r.today != null);
 
   const useOwnGroup = () => {
@@ -88,7 +96,16 @@ export function AnalogPeers({
       const ids = peers.map((m) => ({ id: m.inWorkbook ? m.ticker : scopeLabel(m), label: scopeLabel(m) }));
       const split = await loadRegime(regime, ticker, barTimes, freq);
       setRegimeMissing(regime.series && !split ? regime.series : "");
-      const task = { type: "pool", ids, bands, horizons: horizons.map((h) => h.bars), gap: 3, trials: 500, freq, asOf, origin: self.location.origin, regime: split ? { ...split, times: barTimes } : null };
+      // A metric outcome: workbook peers' metric, batch-loaded (never name by name); the rest have none.
+      let outcomeMsg: { change: AnalogOutcome["change"]; series: Record<string, { time: string; value: number }[]> } | undefined;
+      if (outcome) {
+        const book = peers.filter((m) => m.inWorkbook).map((m) => m.ticker);
+        const got = book.length ? await getMetricSeriesForTickers(book, [outcome.metric]) : {};
+        const series: Record<string, { time: string; value: number }[]> = {};
+        for (const t of book) { const pts = Object.values(got[t] ?? {})[0]; if (pts?.length) series[t.toUpperCase()] = pts; }
+        outcomeMsg = { change: outcome.change, series };
+      }
+      const task = { type: "pool", ids, bands, horizons: horizons.map((h) => h.bars), gap: 3, trials: 500, freq, asOf, origin: self.location.origin, regime: split ? { ...split, times: barTimes } : null, ...(outcomeMsg ? { outcome: outcomeMsg } : {}) };
       const out = await untilAborted(pool.run<PoolResult>(task, async () => { throw new Error("Workers are unavailable here."); }, (m) => setProgress(m)) as Promise<PoolResult>, ctl.signal);
       setResult(out);
       setRanKey(key);
@@ -99,7 +116,7 @@ export function AnalogPeers({
       setRunning(false);
       abortRef.current = null;
     }
-  }, [peers, bands, horizons, freq, asOf, key, regime, ticker, barTimes]);
+  }, [peers, bands, horizons, freq, asOf, key, regime, ticker, barTimes, outcome]);
 
   const current = result && ranKey === key ? result : null;
   const inNow = current?.byName.filter((n) => n.inNow) ?? [];
@@ -130,7 +147,7 @@ export function AnalogPeers({
 
       {current && !running && (
         <div className="space-y-2" data-testid="analogs-peers-results">
-          <div className="text-[11px]" data-testid="analogs-peers-read"><span className="font-medium">At {hLabel}.</span> {peerRead(current.rows[hPick], hLabel)}</div>
+          <div className="text-[11px]" data-testid="analogs-peers-read"><span className="font-medium">At {hLabel}.</span> {peerRead(current.rows[hPick], hLabel, outcome?.unit)}</div>
           <div className="overflow-x-auto">
             <table className="text-[11px] w-full" data-testid="analogs-peers-table">
               <thead>
@@ -139,9 +156,9 @@ export function AnalogPeers({
                   {pth("n", "Episodes counted", "Finished, non-overlapping episodes at this horizon, summed over every peer.")}
                   {pth("names", "Names with episodes", "Peers that had at least one counted episode at this horizon.")}
                   {pth("months", "Separate months", { does: "Distinct calendar months the episodes fall in.", read: "Peers move together, so this, not the episode count, is the real sample size." })}
-                  {pth("median", "Median fwd %", "Median forward return across every peer episode at this horizon.")}
+                  {pth("median", `Median fwd ${U}`, "Median forward return across every peer episode at this horizon.")}
                   {pth("hit", G.pctUp(), GH.pctUp())}
-                  {pth("vsNormal", `${G.vsNormal()} (pp)`, { does: "Average return after the episodes minus each name's own every-day average return at this horizon.", read: "Positive = the setup beat an ordinary day for these names." })}
+                  {pth("vsNormal", `${G.vsNormal()} (${D})`, { does: "Average return after the episodes minus each name's own every-day average return at this horizon.", read: "Positive = the setup beat an ordinary day for these names." })}
                   {pth("t", `${G.tStat} (by month)`, { does: "t-statistic of the vs-normal return, with episodes grouped by calendar month first.", read: "Grouping by month stops a day when every peer matched from counting many times. |t| ≥ 2 is the usual bar." })}
                   {pth("luck", "Luck odds (shifted dates)", { does: "Slides every name's episode dates by the same amount, which keeps the clustering, and asks how often the result was this strong.", read: "Lower is better: below 5% is unlikely to be luck." })}
                   {pth("q", "Luck odds (adj. for horizons)", { does: "The shifted-date luck odds adjusted for testing every horizon in this table.", read: "Below 10% is the stronger evidence." })}
@@ -168,7 +185,7 @@ export function AnalogPeers({
               Peers move together, so these count months, not just episodes. "Luck odds (shifted dates)" slides every name's dates by the same amount, which keeps that clustering, and asks how often the result was this strong. Peer prices come from Yahoo, in local currency, with dividends.
             </div>
           </div>
-          {current.regime && <AnalogPeerRegimeTable regime={current.regime} seriesName={regimeName} horizons={horizons} hPick={hPick} />}
+          {current.regime && <AnalogPeerRegimeTable regime={current.regime} seriesName={regimeName} horizons={horizons} hPick={hPick} u={outcome?.unit} />}
           {regimeMissing && <div className="text-[11px] text-yellow-400" data-testid="analogs-peers-regime-missing">Couldn't load {regimeMissing}, so the peers aren't split.</div>}
           {inNow.length > 0 && (
             <div className="text-[11px]" data-testid="analogs-peers-now"><span className="font-medium">In this setup today:</span> {inNow.map((n) => n.label).join(", ")}</div>
@@ -182,7 +199,7 @@ export function AnalogPeers({
                     {pth("name", "Name", "Peer ticker; the chart button opens it on Charts.", "left")}
                     {pth("now", "In setup today", { does: `"In" = this peer's readings today sit inside ${ticker}'s match ranges.` })}
                     {pth("episodes", "Episodes (all)", "This peer's separate matching runs, each counted once at its first day.")}
-                    {horizons.map((h) => <Fragment key={h.bars}>{pth(`median-${h.label}`, `Median fwd ${h.label} %`, `Median ${h.label} forward return after this peer's episodes.`)}</Fragment>)}
+                    {horizons.map((h) => <Fragment key={h.bars}>{pth(`median-${h.label}`, `Median fwd ${h.label} ${U}`, `Median ${h.label} forward return after this peer's episodes.`)}</Fragment>)}
                   </tr>
                 </thead>
                 <tbody>

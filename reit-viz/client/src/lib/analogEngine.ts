@@ -30,8 +30,12 @@ export interface AnalogRequest {
   bars: OhlcBar[];
   /** Prices forward returns are measured on, one per bar. */
   prices: number[];
-  /** Benchmark prices on the same bars; returns become relative to it. */
+  /** Benchmark prices on the same bars; returns become relative to it. Ignored with `change`. */
   bench?: (number | null)[] | null;
+  /** Outcome on a METRIC (docs/metric-expansion-partial-plan.md P10): `prices` then holds the
+   *  metric on these bars (NaN where it has no value yet) and changes follow this spec. Absent =
+   *  price, measured exactly as before. */
+  change?: OutcomeChange | null;
   /** Readings for macro and metric conditions, by condition id, on these bars. */
   extra?: Record<string, { time: string; value: number }[]>;
   /** Splits the results by a macro regime; the points are already on these bars. */
@@ -41,6 +45,17 @@ export interface AnalogRequest {
   /** Matching bars this close together are one episode. */
   mergeGap?: number;
   trials?: number;
+}
+
+/** How a metric outcome's change is measured: "pct" = (b/a − 1) × 100, "level" = (b − a) × scale
+ *  (bp for a yield in getMetricSeries units = scale 100). */
+export interface OutcomeChange { mode: "pct" | "level"; scale: number }
+
+/** A metric outcome's change from a to b, or NaN when it isn't defined (missing values; a
+ *  non-positive base in pct mode). Never used for price, whose code paths stay verbatim. */
+export function outcomeChangeFn(c: OutcomeChange): (a: number, b: number) => number {
+  if (c.mode === "level") return (a, b) => (Number.isFinite(a) && Number.isFinite(b) ? (b - a) * c.scale : NaN);
+  return (a, b) => (a > 0 && b > 0 ? (b / a - 1) * 100 : NaN);
 }
 
 export interface Reading {
@@ -290,6 +305,11 @@ function forwardReturns(req: AnalogRequest, h: number): Float64Array {
   const { prices, bench } = req;
   const n = prices.length;
   const out = new Float64Array(n).fill(NaN);
+  if (req.change) {
+    const fn = outcomeChangeFn(req.change);
+    for (let i = 0; i + h < n; i++) out[i] = fn(prices[i], prices[i + h]);
+    return out;
+  }
   for (let i = 0; i + h < n; i++) {
     const a = prices[i], b = prices[i + h];
     if (!(a > 0) || !(b > 0)) continue;
@@ -305,11 +325,12 @@ function forwardReturns(req: AnalogRequest, h: number): Float64Array {
 }
 
 /** Worst and best close inside the window, from the entry close. */
-function excursion(prices: number[], i: number, h: number): [number, number] {
+function excursion(prices: number[], i: number, h: number, fn?: ((a: number, b: number) => number) | null): [number, number] {
   let lo = 0, hi = 0;
   const p = prices[i];
   for (let k = i + 1; k <= i + h && k < prices.length; k++) {
-    const r = (prices[k] / p - 1) * 100;
+    const r = fn ? fn(p, prices[k]) : (prices[k] / p - 1) * 100;
+    if (fn && !Number.isFinite(r)) continue;
     if (r < lo) lo = r;
     if (r > hi) hi = r;
   }
@@ -359,7 +380,7 @@ function buildSet(s: SetInput, req: AnalogRequest, rets: Float64Array[], valid: 
     const mean = avg(vals);
     const base = normal[hi];
     const sd = n > 1 ? Math.sqrt(vals.reduce((a, v) => a + (v - mean) ** 2, 0) / (n - 1)) : 0;
-    const exc = picks.map((i) => excursion(req.prices, i, h));
+    const exc = picks.map((i) => excursion(req.prices, i, h, req.change ? outcomeChangeFn(req.change) : null));
     const drops = exc.map((e) => e[0]).sort((a, b) => a - b);
     const rises = exc.map((e) => e[1]).sort((a, b) => a - b);
     const excess = vals.map((v) => v - base);
@@ -409,7 +430,10 @@ function buildSet(s: SetInput, req: AnalogRequest, rets: Float64Array[], valid: 
   const last = req.prices.length - 1;
   for (let d = 0; d <= maxH; d += step) {
     const v: number[] = [];
-    for (const i of starts) if (i + d <= last) v.push((req.prices[i + d] / req.prices[i] - 1) * 100);
+    if (req.change) {
+      const fn = outcomeChangeFn(req.change);
+      for (const i of starts) if (i + d <= last) { const r = fn(req.prices[i], req.prices[i + d]); if (Number.isFinite(r)) v.push(r); }
+    } else for (const i of starts) if (i + d <= last) v.push((req.prices[i + d] / req.prices[i] - 1) * 100);
     if (!v.length) continue;
     v.sort((a, b) => a - b);
     path.push({ d, median: q(v, 0.5), p25: q(v, 0.25), p75: q(v, 0.75), n: v.length });
@@ -473,7 +497,7 @@ export function runAnalogs(req: AnalogRequest): AnalogResult {
   const normalRows: HorizonRow[] = horizons.map((h, k) => {
     const vals = valid[k].map((i) => rets[k][i]);
     const sorted = [...vals].sort((a, b) => a - b);
-    const exc = valid[k].filter((_, j) => j % Math.max(1, Math.floor(h / 2)) === 0).map((i) => excursion(req.prices, i, h));
+    const exc = valid[k].filter((_, j) => j % Math.max(1, Math.floor(h / 2)) === 0).map((i) => excursion(req.prices, i, h, req.change ? outcomeChangeFn(req.change) : null));
     const drops = exc.map((e) => e[0]).sort((a, b) => a - b), rises = exc.map((e) => e[1]).sort((a, b) => a - b);
     return {
       h, n: vals.length, open: 0, mean: vals.length ? avg(vals) : null, median: finiteOrNull(q(sorted, 0.5)), p25: finiteOrNull(q(sorted, 0.25)),
@@ -487,7 +511,10 @@ export function runAnalogs(req: AnalogRequest): AnalogResult {
   const normalPath: PathPoint[] = [];
   for (let d = 0; d <= maxH; d += step) {
     const v: number[] = [];
-    for (let i = 0; i + d < n; i += 3) if (covered[i]) v.push((req.prices[i + d] / req.prices[i] - 1) * 100);
+    if (req.change) {
+      const fn = outcomeChangeFn(req.change);
+      for (let i = 0; i + d < n; i += 3) if (covered[i]) { const r = fn(req.prices[i], req.prices[i + d]); if (Number.isFinite(r)) v.push(r); }
+    } else for (let i = 0; i + d < n; i += 3) if (covered[i]) v.push((req.prices[i + d] / req.prices[i] - 1) * 100);
     if (!v.length) continue;
     v.sort((a, b) => a - b);
     normalPath.push({ d, median: q(v, 0.5), p25: q(v, 0.25), p75: q(v, 0.75), n: v.length });

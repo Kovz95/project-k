@@ -82,6 +82,23 @@ Each phase: build → regression test (price bit-identical, metric correctness, 
 - **Tests:** synthetic Y = 2 × X-z gives slope ≈ 2 in metric units; the price path is bit-identical.
 
 ### P3. PCA: returns mode on metric changes (R3)
+
+> **R3 SHIPPED (2026-11-18)** with P10.
+> - **PCA:** returns modes (Factors / Clustering / Residual) get a **Series** control (Price default; `pca-series-*`).
+>   - Metric runs are workbook-only, with one batch load (`buildMetricMatrix`).
+>   - Changes come from `toMetricChanges`: % mode is exactly the price path's log changes, level mode is Δ × scale (bp for yields).
+>   - Names are dropped (and listed) when the density gate blocks them (quarterly / monthly / barely moving) or when their own observations cover under 70% of the common window (`thinCoverage`).
+>   - Loadings, scree and residual s-score / half-life all run on the metric.
+> - **Analogs:** an **Outcome measured on** control (`analogs-outcome-*`).
+>   - Forward stats, path, histogram, the regime split and peers all measure the metric's change in its unit, and "vs normal" is the metric's own every-day change.
+>   - Compare with is off on a metric, and a pair run stays price.
+>   - Peers batch-load the metric, and non-workbook peers are left out.
+>   - Quarterly series are refused.
+> - **Tests:** `scripts/test-metric-r3.ts`, 24 checks.
+>   - Price is bit-identical to the pre-R3 engine and pool (fixtures in `scripts/fixtures/metric-r3-old/`).
+>   - Planted % and bp outcomes are exact, a planted PCA factor is recovered (|corr| 0.998), and the ×100 gotcha is covered.
+> - **Local browser check:** PCA on P/FFO FY2 (72 names) and Dividend Yield (bp; AHR, LINE dropped as sparse); Analogs on both.
+> - **Known:** P/FFO loadings sit close to price, because FY2 FFO is step-held, so the multiple's daily moves are mostly price.
 - **Now:** pages/PCA.tsx loads closes (~873, `getMetricSeries(..., "close")`); the residual table now has the OU s-score (07ec643).
 - **Change:**
   - In returns mode, the "Series" picker (Price default) runs PCA on the chosen metric's changes per the change rule, after aligning names on common dates.

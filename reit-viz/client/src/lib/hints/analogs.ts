@@ -53,6 +53,12 @@ export const ANALOGS_HINTS: HintCatalog = {
   },
   "analogs-bench": {
     does: "Measure returns relative to this symbol, such as SPY or VNQ. Blank shows plain returns.",
+    note: "Off when the outcome is a metric.",
+  },
+  "analogs-outcome": {
+    does: "What the forward statistics measure: the stock's price return (default) or a workbook metric's change after each match, e.g. what P/FFO FY2 did after setups like today's.",
+    read: "On a metric every forward column (median, average, % up, vs normal, worst drop / best rise, luck odds, the path and the histogram) is that metric's change in its own unit: % for multiples, bp for yields (4.00% → 4.40% = +40bp), own units for series that can go below zero; the toggle overrides it. \"Vs normal\" compares with the metric's own every-day change. The metric is read as of each date, never ahead.",
+    note: "Conditions are unchanged. Compare with is off on a metric; peers outside the workbook have no metric and are left out; a ratio (pair) run stays on the ratio. Quarterly series are refused.",
   },
   "analogs-add": {
     does: "Add an indicator, a macro series or a workbook metric. Each one is matched on its own and as part of the combination.",

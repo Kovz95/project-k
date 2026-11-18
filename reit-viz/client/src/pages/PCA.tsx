@@ -51,6 +51,10 @@ import { usePersistedState } from "@/lib/persistedState";
 import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import MetricPicker from "@/components/MetricPicker";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { metricView } from "@/lib/metricView";
+import { normalizeMetricParam, type ChangeMode } from "@shared/metricChange";
+import { densityGate } from "@shared/metricDensity";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -67,6 +71,10 @@ import {
   factorModelResiduals,
   GROUP_PCA_BARS,
   buildFundamentalsMatrix,
+  buildMetricMatrix,
+  selectColumns,
+  toMetricChanges,
+  thinCoverage,
   type PcaResult,
   type PcaStandardizeMode,
   type ResidualRow,
@@ -154,7 +162,13 @@ interface PcaRun {
   dropped: string[];
   /** Group runs only: what was left out and why. */
   report?: { missing: string[]; tooShort: string[]; stale: string[]; bars: number };
+  /** Returns modes on a METRIC (docs/metric-expansion-partial-plan.md P3): what was measured and
+   *  who was left out. Absent on price runs. */
+  metric?: { label: string; metric: string; sparse: string[]; thin: string[]; offBook: number };
 }
+
+/** A METRIC's own observations must cover this share of the common window (P3). */
+const METRIC_MIN_COVERAGE = 0.7;
 
 // ── Color helpers ──
 
@@ -721,6 +735,11 @@ export default function PCA() {
     "pca.metrics",
     DEFAULT_FUNDAMENTAL_METRICS.slice(0, 6),
   );
+  // Returns modes run on price by default, or on a metric's changes (P3).
+  const [seriesMetric, setSeriesMetric] = usePersistedState<string>("pca.seriesMetric", "close");
+  const [seriesChange, setSeriesChange] = usePersistedState<ChangeMode | undefined>("pca.seriesChange", undefined);
+  const sv = metricView(seriesMetric, seriesChange);
+  const metricRun = mode !== "fundamentals" && !sv.isPrice;
 
   const [availableMetrics, setAvailableMetrics] = useState<string[]>(DEFAULT_FUNDAMENTAL_METRICS);
   const [running, setRunning] = useState(false);
@@ -762,8 +781,9 @@ export default function PCA() {
     basketId: basketScope.basketId,
     groupScope: scopeSerialize(),
     universePin: universePin.serialize(),
+    ...(sv.isPrice ? {} : { seriesMetric: sv.metric, seriesChange }),
   }), [mode, minObs, numComponents, standardizeMode, kClusters, selectedMetrics, pcX, pcY, residualTicker, maximized,
-    residSortKey, residSortDir, residCf.filters, basketScope.basketId, scopeSerialize, universePin.serialize]);
+    residSortKey, residSortDir, residCf.filters, basketScope.basketId, scopeSerialize, universePin.serialize, sv.isPrice, sv.metric, seriesChange]);
   const { setBasketId: setPcaBasketId } = basketScope;
   const restorePca = useCallback((s: any) => {
     if (!s) return;
@@ -774,6 +794,9 @@ export default function PCA() {
     if (s.standardizeMode === "correlation" || s.standardizeMode === "covariance") setStandardizeMode(s.standardizeMode);
     if (num(s.kClusters)) setKClusters(s.kClusters);
     if (Array.isArray(s.selectedMetrics)) setSelectedMetrics(s.selectedMetrics.filter((m: any) => typeof m === "string"));
+    // Older saves have no series: they were price runs.
+    setSeriesMetric(normalizeMetricParam(s.seriesMetric));
+    setSeriesChange(s.seriesChange === "pct" || s.seriesChange === "level" ? s.seriesChange : undefined);
     if (num(s.pcX)) setPcX(s.pcX);
     if (num(s.pcY)) setPcY(s.pcY);
     if (typeof s.residualTicker === "string") setResidualTicker(s.residualTicker);
@@ -861,6 +884,64 @@ export default function PCA() {
     cancelRef.current = false;
     try {
       if (mode === "fundamentals" && global) throw new Error("Fundamentals needs workbook data. Switch Source to Workbook.");
+      if (metricRun) {
+        // PCA of a metric's changes: workbook names only (other names carry no metric), one batch load.
+        if (global) throw new Error(`${sv.metric} needs workbook data. Switch Source to Workbook, or set Series back to Price.`);
+        const tickers = universeTickers;
+        const offBook = scopeNames.length - tickers.length;
+        if (tickers.length < 3) throw new Error("Need at least 3 workbook names in scope.");
+        setProgress({ current: 0, total: 1 });
+        const raw = await buildMetricMatrix(tickers, sv.metric);
+        if (cancelRef.current) return;
+        // Density guard: a quarterly (or monthly) series' daily changes are mostly zero, then a jump.
+        const sparse: string[] = [];
+        let firstReason = "";
+        for (let c = 0; c < raw.tickers.length; c++) {
+          const pts: { time: string; value: number }[] = [];
+          for (let r = 0; r < raw.dates.length; r++) { const v = raw.prices[r][c]; if (v !== null) pts.push({ time: raw.dates[r], value: v }); }
+          const g = pts.length ? densityGate("seasonal", pts) : null;
+          if (!g || g.verdict === "block") { sparse.push(raw.tickers[c]); if (g && !firstReason) firstReason = g.reason; }
+        }
+        const dense = new Set(raw.tickers.filter((t) => !sparse.includes(t)));
+        if (dense.size < 3) throw new Error(`${sv.metric}: ${firstReason || "no usable history"} PCA needs daily changes.`);
+        let pm = selectColumns(raw, dense);
+        let cleaned = alignAndClean(pm, minObs);
+        const thin = thinCoverage(raw, cleaned.dates, cleaned.tickers, METRIC_MIN_COVERAGE);
+        if (thin.length) {
+          const keep = new Set(cleaned.tickers.filter((t) => !thin.includes(t)));
+          pm = selectColumns(pm, keep);
+          cleaned = alignAndClean(pm, minObs);
+        }
+        if (cleaned.tickers.length < 3) throw new Error(`Too few names with enough ${sv.metric} history (need 3).`);
+        if (cleaned.prices.length < numComponents + 2) throw new Error("Not enough observations for the requested components.");
+        const changes = toMetricChanges(cleaned.prices, sv.spec);
+        const obsDates = cleaned.dates.slice(1);
+        const pca = computePCA(
+          { rowLabels: obsDates, colLabels: cleaned.tickers, matrix: changes },
+          { mode: standardizeMode, maxComponents: Math.min(cleaned.tickers.length, 10) },
+        );
+        let clusters: number[] | undefined;
+        let colorKey: string[];
+        if (mode === "clustering") {
+          clusters = clusterLoadings(pca.loadings, Math.max(2, numComponents), kClusters);
+          colorKey = clusters.map((c) => `Cluster ${c + 1}`);
+        } else {
+          colorKey = cleaned.tickers.map((t) => sectorByTicker[t] || "—");
+        }
+        let residuals: ResidualRow[] | undefined;
+        if (mode === "residual") {
+          residuals = factorModelResiduals(changes, pca.scores, numComponents, cleaned.tickers);
+          const top = [...residuals].sort((a, b) => absOrNeg(b.residualZ) - absOrNeg(a.residualZ))[0];
+          if (top) setResidualTicker(top.ticker);
+        }
+        setResult({
+          mode, pca, obsDates, pointLabels: cleaned.tickers, scatterSource: pca.loadings, colorKey, clusters, residuals, numComponents,
+          dropped: cleaned.dropped.filter((t) => !thin.includes(t)),
+          metric: { label: sv.label, metric: sv.metric, sparse, thin, offBook },
+        });
+        setProgress({ current: 1, total: 1 });
+        return;
+      }
       if (mode !== "fundamentals" && groupRun) {
         if (scopeNames.length < 3) throw new Error("Need at least 3 names in scope.");
         setProgress({ current: 0, total: scopeNames.length });
@@ -998,6 +1079,10 @@ export default function PCA() {
     standardizeMode,
     kClusters,
     selectedMetrics,
+    metricRun,
+    sv.metric,
+    sv.label,
+    sv.spec,
     sectorByTicker,
   ]);
   useOptimizerRunAll(run); // unified /optimizers "Run selected" fan-out
@@ -1112,6 +1197,25 @@ export default function PCA() {
               className="h-6 w-[140px] text-[10px] font-mono"
             />
           </label>
+          {mode !== "fundamentals" && (
+            <span className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider" data-testid="pca-series-wrap">
+              Series
+              <MetricChangeControl
+                metric={sv.metric}
+                changeMode={seriesChange}
+                onChange={(v) => {
+                  const m = normalizeMetricParam(v.metric);
+                  if (m === sv.metric && v.changeMode === seriesChange) return;
+                  setSeriesMetric(m);
+                  setSeriesChange(m === "close" ? undefined : v.changeMode);
+                  setResult(null);
+                  setGroupResult(null);
+                }}
+                testIdPrefix="pca-series"
+                className="normal-case tracking-normal"
+              />
+            </span>
+          )}
           {mode !== "fundamentals" && (
             <label className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
               Min obs
@@ -1262,7 +1366,7 @@ export default function PCA() {
         {!result && !error && global && group.isBlank && !basketScope.members && !running && <GroupBlankNote scope={group} className="h-full" />}
         {!result && !error && !(global && group.isBlank && !basketScope.members && !running) && (
           <div className="h-full flex items-center justify-center text-muted-foreground text-xs font-mono">
-            {running ? "Loading price history…" : `Run PCA over ${(mode === "fundamentals" ? universeTickers.length : scopeNames.length).toLocaleString()} ${global ? "names" : "tickers"} in scope.`}
+            {running ? (metricRun ? `Loading ${sv.metric}…` : "Loading price history…") : `Run PCA over ${(mode === "fundamentals" ? universeTickers.length : scopeNames.length).toLocaleString()} ${global ? "names" : "tickers"} in scope.`}
           </div>
         )}
 
@@ -1273,6 +1377,14 @@ export default function PCA() {
                 Excluded {result.dropped.length} ticker{result.dropped.length > 1 ? "s" : ""} (insufficient
                 data): {result.dropped.slice(0, 20).join(", ")}
                 {result.dropped.length > 20 ? "…" : ""}
+              </div>
+            )}
+            {result.metric && (
+              <div className="text-[10px] font-mono space-y-0.5" data-testid="pca-series-note">
+                <div className="text-foreground/80">Factors of {result.metric.label}: {result.pointLabels.length} names, {result.obsDates.length.toLocaleString()} daily changes. Loadings, variance explained and residuals all describe {result.metric.metric}, not price.</div>
+                {result.metric.sparse.length > 0 && <div className="text-yellow-400">Left out {result.metric.sparse.length} where {result.metric.metric} updates quarterly or less often, or barely moves: {result.metric.sparse.slice(0, 12).join(", ")}{result.metric.sparse.length > 12 ? "…" : ""}</div>}
+                {result.metric.thin.length > 0 && <div className="text-yellow-400">Left out {result.metric.thin.length} with {result.metric.metric} on fewer than {Math.round(METRIC_MIN_COVERAGE * 100)}% of the common dates: {result.metric.thin.slice(0, 12).join(", ")}{result.metric.thin.length > 12 ? "…" : ""}</div>}
+                {result.metric.offBook > 0 && <div className="text-muted-foreground">{result.metric.offBook} name{result.metric.offBook === 1 ? "" : "s"} outside the workbook have no {result.metric.metric} and were skipped.</div>}
               </div>
             )}
             {result.report && (

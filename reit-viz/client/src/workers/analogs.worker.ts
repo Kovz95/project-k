@@ -3,17 +3,20 @@
 //
 // Protocol:
 //   in:  { type: "run", payload: AnalogRequest } | { type: "read", bars, conditions }
-//        { type: "pool", ids, bands, horizons, gap, trials, freq, asOf, origin, regime? }
+//        { type: "pool", ids, bands, horizons, gap, trials, freq, asOf, origin, regime?, outcome? }
+//        outcome = { change, series: { [ID]: {time,value}[] } }: forward changes of that METRIC
+//        (docs/metric-expansion-partial-plan.md P10); a name with no series is left out.
 //   out: { type: "progress", done, total } | { type: "result", result } | { type: "error", error }
 import { readToday, runAnalogs } from "@/lib/analogEngine";
 import { analyzeName, makeShifts, poolRegime, summarizePool, type NameResult } from "@/lib/analogPool";
 import { loadBars } from "@/lib/yahooBars";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import type { OhlcBar } from "@/lib/indicators";
+import { carryForwardOntoDates } from "@shared/metricChange";
 import { rankName, validateAnalogRank, analogScorePanels, type AnalogRankRow, type RankName } from "@/lib/analogRank";
 
 async function runPool(msg: any) {
-  const { ids, bands, horizons, gap, trials, freq, asOf, origin, regime } = msg;
+  const { ids, bands, horizons, gap, trials, freq, asOf, origin, regime, outcome } = msg;
   const shifts = makeShifts(trials, Math.max(...horizons), 3000);
   const split = regime ? poolRegime(regime.times, regime.points, regime.spec, horizons, trials) : null;
   const labels = new Map<string, string>((ids as { id: string; label: string }[]).map((x) => [x.id.toUpperCase(), x.label]));
@@ -28,9 +31,17 @@ async function runPool(msg: any) {
         const daily: OhlcBar[] = dates.map((time, i) => ({ time, open: r.opens![i], high: r.highs![i], low: r.lows![i], close: r.closes![i] }));
         const adj = dates.map((time, i) => ({ time, value: r.adjCloses![i] }));
         const bars = freq === "daily" ? daily : downsampleOhlc(daily, freq);
-        const prices = (freq === "daily" ? adj : downsampleSeries(adj, freq)).map((p) => p.value);
         const label = labels.get(sym) ?? sym;
-        const out = analyzeName({ label, bars, prices }, bands, horizons, gap, shifts, split);
+        let out;
+        if (outcome) {
+          const pts = outcome.series?.[sym.toUpperCase()];
+          if (!pts?.length) { short.push(label); continue; }
+          const metric = carryForwardOntoDates(pts, bars.map((b) => String(b.time))).map((v) => (v == null ? NaN : v));
+          out = analyzeName({ label, bars, prices: metric, change: outcome.change }, bands, horizons, gap, shifts, split);
+        } else {
+          const prices = (freq === "daily" ? adj : downsampleSeries(adj, freq)).map((p) => p.value);
+          out = analyzeName({ label, bars, prices }, bands, horizons, gap, shifts, split);
+        }
         if (out) results.push(out); else short.push(label);
       }
       (self as any).postMessage({ type: "progress", done, total });

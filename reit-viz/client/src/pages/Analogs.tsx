@@ -25,6 +25,11 @@ import { bandsFrom } from "@/lib/analogPool";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { getMetricSeries } from "@/lib/dataService";
 import MetricPicker from "@/components/MetricPicker";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { metricView } from "@/lib/metricView";
+import { normalizeMetricParam, carryForwardOntoDates, type ChangeMode, type ChangeUnitLabel } from "@shared/metricChange";
+import { densityGate } from "@shared/metricDensity";
+import { fmtOutcome, outUnit, diffUnit, type AnalogOutcome } from "@/lib/analogOutcome";
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import { usePersistedState } from "@/lib/persistedState";
@@ -67,6 +72,9 @@ interface Config {
   /** Analogs › Rank the group scope. */
   rankScope?: unknown;
   regime?: RegimeConfig;
+  /** Forward stats measured on this metric's change (P10). Absent / "close" = price. */
+  outcome?: string;
+  outcomeChange?: ChangeMode;
 }
 
 let nextId = 1;
@@ -107,9 +115,9 @@ function withWorker<T>(task: object, inline: () => T, signal?: AbortSignal): Pro
 }
 
 /** The one-line reading of a result. */
-function plainRead(row: HorizonRow, label: string, normal: HorizonRow | undefined): string {
+function plainRead(row: HorizonRow, label: string, normal: HorizonRow | undefined, u: ChangeUnitLabel = "%"): string {
   if (!row.n) return `No finished episodes at ${label} yet.`;
-  const start = `${row.n} episode${row.n === 1 ? "" : "s"}: median ${pct(row.median)} over ${label}, against ${pct(normal?.median)} on an ordinary day.`;
+  const start = `${row.n} episode${row.n === 1 ? "" : "s"}: median ${fmtOutcome(row.median, u)} over ${label}, against ${fmtOutcome(normal?.median, u)} on an ordinary day.`;
   if (row.n < THIN_N) return `${start} That's too few to lean on.`;
   if (row.q != null && row.q < 0.1) return `${start} Unlikely to be luck, even after allowing for everything tested here.`;
   if (row.luck == null) return `${start} The luck test couldn't run on this one.`;
@@ -117,7 +125,7 @@ function plainRead(row: HorizonRow, label: string, normal: HorizonRow | undefine
   return `${start} Random dates did about as well, so this isn't evidence of an edge.`;
 }
 
-function LineChart({ sets, unit }: { sets: AnalogSet[]; unit: string }) {
+function LineChart({ sets, unit, u = "%" }: { sets: AnalogSet[]; unit: string; u?: ChangeUnitLabel }) {
   const W = 620, H = 200, L = 44, B = 18;
   const pts = sets.flatMap((s) => s.path);
   if (!pts.length) return null;
@@ -132,8 +140,8 @@ function LineChart({ sets, unit }: { sets: AnalogSet[]; unit: string }) {
     <div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full max-w-[640px]" data-testid="analogs-path">
         <line x1={L} x2={W - 8} y1={y(0)} y2={y(0)} stroke="currentColor" opacity={0.25} />
-        <text x={L - 4} y={y(hi) + 8} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{pct(hi)}</text>
-        <text x={L - 4} y={y(lo)} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{pct(lo)}</text>
+        <text x={L - 4} y={y(hi) + 8} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{fmtOutcome(hi, u)}</text>
+        <text x={L - 4} y={y(lo)} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{fmtOutcome(lo, u)}</text>
         <text x={W - 8} y={H - 4} fontSize="9" textAnchor="end" fill="currentColor" opacity={0.6}>{maxD} {unit}</text>
         {sets.map((s, i) => (
           <polyline
@@ -158,7 +166,7 @@ function LineChart({ sets, unit }: { sets: AnalogSet[]; unit: string }) {
   );
 }
 
-function Histogram({ values }: { values: number[] }) {
+function Histogram({ values, u = "%" }: { values: number[]; u?: ChangeUnitLabel }) {
   const bins = useMemo(() => buildHistogram(values, 16), [values]);
   if (!bins.length) return <div className="text-[11px] text-muted-foreground">Not enough episodes to chart.</div>;
   const top = Math.max(...bins.map((b) => b.count), 1);
@@ -166,10 +174,10 @@ function Histogram({ values }: { values: number[] }) {
     <div data-testid="analogs-histogram">
       <div className="flex items-end gap-px h-24">
         {bins.map((b) => (
-          <div key={b.lo} title={`${b.lo.toFixed(1)}% to ${b.hi.toFixed(1)}%: ${b.count}`} className={`flex-1 ${b.hi <= 0 ? "bg-rose-500/70" : b.lo >= 0 ? "bg-emerald-500/70" : "bg-slate-500/70"}`} style={{ height: `${(b.count / top) * 100}%`, minHeight: b.count ? 2 : 0 }} />
+          <div key={b.lo} title={`${fmtOutcome(b.lo, u).replace(/^\+/, "")} to ${fmtOutcome(b.hi, u).replace(/^\+/, "")}: ${b.count}`} className={`flex-1 ${b.hi <= 0 ? "bg-rose-500/70" : b.lo >= 0 ? "bg-emerald-500/70" : "bg-slate-500/70"}`} style={{ height: `${(b.count / top) * 100}%`, minHeight: b.count ? 2 : 0 }} />
         ))}
       </div>
-      <div className="flex justify-between text-[9px] text-muted-foreground font-mono"><span>{pct(bins[0].lo)}</span><span>{pct(bins[bins.length - 1].hi)}</span></div>
+      <div className="flex justify-between text-[9px] text-muted-foreground font-mono"><span>{fmtOutcome(bins[0].lo, u)}</span><span>{fmtOutcome(bins[bins.length - 1].hi, u)}</span></div>
     </div>
   );
 }
@@ -273,9 +281,29 @@ export default function Analogs() {
   const pairB = (cfg.pairB ?? "").trim();
   const dataKey = `${cfg.ticker}|${pairB}|${cfg.freq}|${cfg.asOf}`;
   const regime = cfg.regime ?? DEFAULT_REGIME;
-  const runKey = JSON.stringify([dataKey, cfg.bench, cfg.conditions, regime]);
+  // Price runs keep the old key; a metric outcome adds its own entries, so a switch hides stale results.
+  const outcomeTag = pairB || normalizeMetricParam(cfg.outcome) === "close" ? [] : [normalizeMetricParam(cfg.outcome), cfg.outcomeChange ?? null];
+  const runKey = JSON.stringify([dataKey, cfg.bench, cfg.conditions, regime, ...outcomeTag]);
   const barTimes = useMemo(() => (series?.bars ?? []).map((b) => String(b.time)), [series]);
   const regimeName = macro.find((s) => s.id === regime.series)?.label ?? regime.series;
+  // Outcome on a metric (P10): a ratio run stays on its own ratio, so pairs are price-only.
+  const outcomeMetric = pairB ? "close" : normalizeMetricParam(cfg.outcome);
+  const ov = metricView(outcomeMetric, cfg.outcomeChange);
+  const outcome: AnalogOutcome | null = useMemo(
+    () => (ov.isPrice ? null : { metric: ov.metric, label: ov.label, unit: ov.unit, change: { mode: ov.spec.mode, scale: ov.spec.scale } }),
+    [ov.isPrice, ov.metric, ov.label, ov.unit, ov.spec.mode, ov.spec.scale],
+  );
+  const [outcomeSeries, setOutcomeSeries] = useState<{ key: string; pts: { time: string; value: number }[] } | null>(null);
+  const outcomeKey = `${cfg.ticker}|${outcomeMetric}`;
+  useEffect(() => {
+    let live = true;
+    if (ov.isPrice || !cfg.ticker) { setOutcomeSeries(null); return; }
+    setOutcomeSeries(null);
+    getMetricSeries(cfg.ticker, outcomeMetric).then((pts) => { if (live) setOutcomeSeries({ key: outcomeKey, pts }); }).catch(() => { if (live) setOutcomeSeries({ key: outcomeKey, pts: [] }); });
+    return () => { live = false; };
+  }, [outcomeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const outcomePts = outcomeSeries?.key === outcomeKey ? outcomeSeries.pts : null;
+  const outcomeGate = useMemo(() => (outcomePts?.length ? densityGate("seasonal", outcomePts) : null), [outcomePts]);
 
   // Bars for this stock, cut at the as-of date so nothing later is visible.
   useEffect(() => {
@@ -346,14 +374,22 @@ export default function Analogs() {
     setError("");
     try {
       let bench: (number | null)[] | null = null;
-      if (cfg.bench) {
+      let outcomePrices: number[] | null = null;
+      if (outcome) {
+        if (!outcomePts) throw new Error(`Still loading ${outcome.metric}. Try again in a moment.`);
+        if (!outcomePts.length) throw new Error(`No ${outcome.metric} history for ${cfg.ticker}.`);
+        if (outcomeGate?.verdict === "block") throw new Error(`${outcome.metric}: ${outcomeGate.reason}`);
+        outcomePrices = carryForwardOntoDates(outcomePts, barTimes).map((v) => (v == null ? NaN : v));
+      } else if (cfg.bench) {
         const b = await fetchTickerOHLCV(cfg.bench);
         if (!b.dates.length) throw new Error(`No prices for benchmark ${cfg.bench}.`);
         bench = benchOn(series.bars, b.dates, b.adjCloses);
       }
       const split = await loadRegime(regime, cfg.ticker, barTimes, cfg.freq);
       setRegimeMissing(regime.series && !split ? regime.series : "");
-      const payload: AnalogRequest = { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, extra, regime: split, horizons: horizons.map((h) => h.bars), trials: 1000 };
+      const payload: AnalogRequest = outcomePrices && outcome
+        ? { bars: series.bars, prices: outcomePrices, bench: null, change: outcome.change, conditions: cfg.conditions, extra, regime: split, horizons: horizons.map((h) => h.bars), trials: 1000 }
+        : { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, extra, regime: split, horizons: horizons.map((h) => h.bars), trials: 1000 };
       const out = await withWorker<AnalogResult>({ type: "run", payload }, () => runAnalogs(payload), ctl.signal);
       setResult(out);
       setRanKey(runKey);
@@ -363,7 +399,7 @@ export default function Analogs() {
       setRunning(false);
       abortRef.current = null;
     }
-  }, [series, cfg.conditions, cfg.bench, cfg.freq, cfg.ticker, regime, barTimes, horizons, runKey, extra]);
+  }, [series, cfg.conditions, cfg.bench, cfg.freq, cfg.ticker, regime, barTimes, horizons, runKey, extra, outcome, outcomePts, outcomeGate]);
 
   const addMeasure = (id: string) => {
     const m = MEASURE_BY_ID.get(id);
@@ -376,6 +412,9 @@ export default function Analogs() {
   useWorkspaceTab("analogs", serialize, restore);
 
   const current = result && ranKey === runKey ? result : null;
+  // Outcome units: price keeps "%" / "pp" and the old formatter exactly (P10).
+  const pct = (v: number | null | undefined, d = 1) => fmtOutcome(v, outcome?.unit, d);
+  const U = outUnit(outcome?.unit), D = diffUnit(outcome?.unit);
   const unit = cfg.freq === "daily" ? "bars" : cfg.freq === "weekly" ? "weeks" : "months";
   const barWord = barWordOf(cfg.freq);
   const hLabel = horizons[hPick]?.label ?? "";
@@ -447,9 +486,26 @@ export default function Analogs() {
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Compare with
           <Hinted id="analogs-bench">
-            <Input value={cfg.bench} onChange={(e) => patch({ bench: e.target.value.toUpperCase().trim() })} placeholder="None, or SPY, VNQ…" className="h-7 w-32 text-[11px] font-mono" data-testid="analogs-bench" />
+            <Input value={cfg.bench} onChange={(e) => patch({ bench: e.target.value.toUpperCase().trim() })} placeholder="None, or SPY, VNQ…" className="h-7 w-32 text-[11px] font-mono" data-testid="analogs-bench"
+              disabled={!!outcome} title={outcome ? "Off when the outcome is a metric: a metric's change minus a benchmark's price move isn't meaningful." : undefined} />
           </Hinted>
         </label>
+        {!pairB && (
+          <div className="flex flex-col gap-0.5 text-[10px] text-muted-foreground" data-testid="analogs-outcome-wrap">
+            <Hinted id="analogs-outcome" span><span>Outcome measured on</span></Hinted>
+            <MetricChangeControl
+              metric={outcomeMetric}
+              changeMode={cfg.outcomeChange}
+              onChange={(v) => {
+                const m = normalizeMetricParam(v.metric);
+                if (m === outcomeMetric && v.changeMode === cfg.outcomeChange) return;
+                patch(m === "close" ? { outcome: undefined, outcomeChange: undefined } : { outcome: m, outcomeChange: v.changeMode });
+              }}
+              density={outcomeGate}
+              testIdPrefix="analogs-outcome"
+            />
+          </div>
+        )}
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Add indicator
           <Hinted id="analogs-add">
@@ -491,7 +547,7 @@ export default function Analogs() {
       {pairB ? <div className="text-[11px] text-muted-foreground" data-testid="analogs-pair-note">Running on the {cfg.ticker} / {pairB} ratio. A ratio has one value a day, so range-based indicators such as ATR read on closes only. Workbook metrics and peers don't apply.</div> : <AnalogPeers
         ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} readings={readings} freq={cfg.freq} asOf={cfg.asOf}
         extra={extra} horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
-        regime={regime} regimeName={regimeName} barTimes={barTimes}
+        regime={regime} regimeName={regimeName} barTimes={barTimes} outcome={outcome}
       />}
       {!pairB && (
         <AnalogRank
@@ -507,7 +563,9 @@ export default function Analogs() {
       {current && !running && (
         <div className="space-y-3" data-testid="analogs-results">
           <div className="text-[11px] text-muted-foreground">
-            {current.bars.toLocaleString()} bars from {current.from} to {current.asOf}. Returns are from each episode's first bar{cfg.bench ? `, relative to ${cfg.bench}` : ""}. Workbook names use price returns; names from Yahoo include dividends.
+            {current.bars.toLocaleString()} bars from {current.from} to {current.asOf}. {outcome
+              ? <span data-testid="analogs-outcome-note">Outcomes are the change in {outcome.label} from each episode's first bar, carried as of each date; "vs normal" is against its own every-day change.</span>
+              : <>Returns are from each episode's first bar{cfg.bench ? `, relative to ${cfg.bench}` : ""}. Workbook names use price returns; names from Yahoo include dividends.</>}
           </div>
 
           <div className="overflow-x-auto">
@@ -519,7 +577,7 @@ export default function Analogs() {
                   {hth("episodes", "Episodes (all)", { does: `Separate runs of matching ${barWord}. A run counts once, at its first ${barWord.slice(0, -1)}.`, read: "Includes recent episodes whose windows haven't finished, so it can exceed the small per-horizon counts." })}
                   {horizons.map((h, i) => (
                     <th key={h.bars} className="py-1 px-2 text-right align-bottom font-medium whitespace-normal" data-col={`h-${h.label}`}>
-                      <Hinted id="analogs-horizon"><button onClick={() => setHIdx(i)} className={`inline-block max-w-[6rem] leading-tight ${i === hPick ? "text-primary font-semibold" : "hover:text-foreground"}`} data-testid={`analogs-horizon-${h.label}`}>Median fwd {h.label} %</button></Hinted>
+                      <Hinted id="analogs-horizon"><button onClick={() => setHIdx(i)} className={`inline-block max-w-[6rem] leading-tight ${i === hPick ? "text-primary font-semibold" : "hover:text-foreground"}`} data-testid={`analogs-horizon-${h.label}`}>Median fwd {h.label} {U}</button></Hinted>
                     </th>
                   ))}
                 </tr>
@@ -544,7 +602,7 @@ export default function Analogs() {
 
           <div className="space-y-1" data-testid="analogs-reads">
             {current.sets.filter((s) => s.kind !== "normal").map((s) => (
-              <div key={s.key} className="text-[11px]"><span className="font-medium">{s.label}.</span> {plainRead(s.rows[hPick], hLabel, normal?.rows[hPick])}</div>
+              <div key={s.key} className="text-[11px]"><span className="font-medium">{s.label}.</span> {plainRead(s.rows[hPick], hLabel, normal?.rows[hPick], outcome?.unit)}</div>
             ))}
           </div>
 
@@ -554,16 +612,16 @@ export default function Analogs() {
                 <tr className="text-muted-foreground text-left border-b border-border/40">
                   {hth("setup", `Setup (fwd ${hLabel})`, `Each row is a set of conditions; every column is measured at the ${hLabel} horizon picked above.`, "left")}
                   {hth("n", `Episodes counted ${hLabel}`, { does: `Finished, non-overlapping episodes at ${hLabel}: the sample behind this row.`, read: `Fewer than ${THIN_N} is too few to lean on.` })}
-                  {hth("median", `Median fwd ${hLabel} %`, `Median ${hLabel} forward return after the episodes, from each one's first bar.`)}
-                  {hth("mean", `Avg fwd ${hLabel} %`, `Average ${hLabel} forward return after the episodes.`)}
+                  {hth("median", `Median fwd ${hLabel} ${U}`, `Median ${hLabel} forward return after the episodes, from each one's first bar.`)}
+                  {hth("mean", `Avg fwd ${hLabel} ${U}`, `Average ${hLabel} forward return after the episodes.`)}
                   {hth("hit", G.pctUp(hLabel), GH.pctUp(hLabel))}
-                  {hth("vsNormal", `${G.vsNormal(hLabel)} (pp)`, { does: `Average ${hLabel} return after the episodes minus the stock's average ${hLabel} return on every day over the same years.`, read: "Positive = better than an ordinary day. This is the number the luck test checks." })}
-                  {hth("maxDrop", `Typical worst drop ${hLabel} %`, `Median, across episodes, of the deepest fall below the entry price inside the ${hLabel} window.`)}
-                  {hth("maxRise", `Typical best rise ${hLabel} %`, `Median, across episodes, of the highest rise above the entry price inside the ${hLabel} window.`)}
+                  {hth("vsNormal", `${G.vsNormal(hLabel)} (${D})`, { does: `Average ${hLabel} return after the episodes minus the stock's average ${hLabel} return on every day over the same years.`, read: "Positive = better than an ordinary day. This is the number the luck test checks." })}
+                  {hth("maxDrop", `Typical worst drop ${hLabel} ${U}`, `Median, across episodes, of the deepest fall below the entry price inside the ${hLabel} window.`)}
+                  {hth("maxRise", `Typical best rise ${hLabel} ${U}`, `Median, across episodes, of the highest rise above the entry price inside the ${hLabel} window.`)}
                   {hth("luck", G.luckOdds, { does: "How often the same number of random dates landed at least this far from normal, on the same side.", read: "Lower is better: below 5% is unlikely to be luck; around 50% means no edge.", note: "1,000 random samples, spaced like the episodes." })}
                   {hth("q", `Luck odds (adj. for ${current.tests} tests)`, { does: `The luck odds adjusted for multiple testing: allows for all ${current.tests} setup × horizon results checked in this run.`, read: "Testing many things always finds something by luck. Below 10% here is the stronger evidence." })}
-                  {hth("firstHalf", "1st half vs normal (pp)", "The earlier half of the episodes: average return minus normal. Compare with the 2nd half to see whether the effect has held up.")}
-                  {hth("secondHalf", "2nd half vs normal (pp)", "The later half of the episodes: average return minus normal.")}
+                  {hth("firstHalf", `1st half vs normal (${D})`, "The earlier half of the episodes: average return minus normal. Compare with the 2nd half to see whether the effect has held up.")}
+                  {hth("secondHalf", `2nd half vs normal (${D})`, "The later half of the episodes: average return minus normal.")}
                   {hth("walk", "Called right (walk-fwd)", { does: "k of n: at each episode, did the earlier finished episodes (at least 5) call its direction against normal correctly?", read: "Uses only what was known then, with normal measured up to that date. Well above half = the pattern has predicted out of sample." })}
                 </tr>
               </thead>
@@ -596,17 +654,17 @@ export default function Analogs() {
             </div>
           </div>
 
-          {current.regime && <AnalogRegimeTable regime={current.regime} seriesName={regimeName} hPick={hPick} hLabel={hLabel} />}
+          {current.regime && <AnalogRegimeTable regime={current.regime} seriesName={regimeName} hPick={hPick} hLabel={hLabel} u={outcome?.unit} />}
           {regimeMissing && <div className="text-[11px] text-yellow-400" data-testid="analogs-regime-missing">Couldn't load {regimeMissing}, so the results aren't split.</div>}
 
           <div className="grid gap-3 lg:grid-cols-2">
             <div className="border border-border/30 rounded p-2">
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider mb-1">Median path after a match</div>
-              <LineChart sets={current.sets} unit={unit} />
+              <LineChart sets={current.sets} unit={unit} u={outcome?.unit} />
             </div>
             <div className="border border-border/30 rounded p-2">
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider mb-1">{headline?.label ?? ""}: outcomes at {hLabel}</div>
-              <Histogram values={current.returnsByHorizon[hPick] ?? []} />
+              <Histogram values={current.returnsByHorizon[hPick] ?? []} u={outcome?.unit} />
               {headline && headline.byYear.length > 0 && (
                 <div className="mt-2" data-testid="analogs-years">
                   <div className="text-[10px] text-muted-foreground mb-0.5">Episodes by year</div>
@@ -647,7 +705,7 @@ export default function Analogs() {
                       {hth("date", "Date", "The episode's first matching bar.", "left")}
                       {hth("days", `Matching ${barWord} in run`, `How many ${barWord} in a row matched, starting on this date. The run counts as one episode.`)}
                       {current.readings.map((r) => <th key={r.id} className="py-1 px-2 text-right font-medium whitespace-nowrap">{r.name}</th>)}
-                      {horizons.map((h) => <Fragment key={h.bars}>{hth(`fwd-${h.label}`, `Fwd ${h.label} %`, `Return over ${h.label} from this episode's first bar. Faded = overlaps an earlier episode's window, so the statistics leave it out.`)}</Fragment>)}
+                      {horizons.map((h) => <Fragment key={h.bars}>{hth(`fwd-${h.label}`, `Fwd ${h.label} ${U}`, `Return over ${h.label} from this episode's first bar. Faded = overlaps an earlier episode's window, so the statistics leave it out.`)}</Fragment>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -681,7 +739,7 @@ export default function Analogs() {
                       <tr className="text-muted-foreground text-left border-b border-border/40">
                         {hth("date", "Date", "A date that matched every condition but one.", "left")}
                         {hth("missed", "Missed condition", "The one condition this date failed.", "left")}
-                        {horizons.map((h) => <Fragment key={h.bars}>{hth(`fwd-${h.label}`, `Fwd ${h.label} %`, `Return over ${h.label} from this date.`)}</Fragment>)}
+                        {horizons.map((h) => <Fragment key={h.bars}>{hth(`fwd-${h.label}`, `Fwd ${h.label} ${U}`, `Return over ${h.label} from this date.`)}</Fragment>)}
                       </tr>
                     </thead>
                     <tbody>

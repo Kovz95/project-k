@@ -149,6 +149,45 @@ export function toLogReturns(prices: number[][]): number[][] {
   return out;
 }
 
+/** Per-step changes of an aligned matrix for PCA on a METRIC (docs/metric-expansion-partial-plan.md
+ *  P3). "pct" is the price path itself (log changes, toLogReturns); "level" is (cur − prev) × scale
+ *  (bp for a yield, the metric's own units for a series that can go ≤ 0). */
+export function toMetricChanges(prices: number[][], spec: { mode: "pct" | "level"; scale: number }): number[][] {
+  if (spec.mode === "pct") return toLogReturns(prices);
+  const out: number[][] = [];
+  for (let r = 1; r < prices.length; r++) {
+    const prev = prices[r - 1];
+    const cur = prices[r];
+    const row = new Array<number>(cur.length);
+    for (let c = 0; c < cur.length; c++) {
+      const d = (cur[c] - prev[c]) * spec.scale;
+      row[c] = Number.isFinite(d) ? d : 0;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+/** Names whose OWN observations (before forward-fill) cover less than `minShare` of the common
+ *  window [first, last] of `window` dates. A metric that only reports now and then is carried flat
+ *  by alignAndClean, which would make it look like a quiet name rather than a missing one. */
+export function thinCoverage(pm: PriceMatrix, window: string[], tickers: string[], minShare: number): string[] {
+  if (!window.length) return [];
+  const lo = window[0], hi = window[window.length - 1];
+  const rows: number[] = [];
+  for (let r = 0; r < pm.dates.length; r++) if (pm.dates[r] >= lo && pm.dates[r] <= hi) rows.push(r);
+  const col = new Map(pm.tickers.map((t, i) => [t, i] as const));
+  const thin: string[] = [];
+  for (const t of tickers) {
+    const c = col.get(t);
+    if (c === undefined) continue;
+    let have = 0;
+    for (const r of rows) if (pm.prices[r][c] !== null) have++;
+    if (rows.length && have / rows.length < minShare) thin.push(t);
+  }
+  return thin;
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // 2. Core PCA
 // ────────────────────────────────────────────────────────────────────────────

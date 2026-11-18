@@ -1,5 +1,5 @@
 // PCA data assembly. The math lives in lib/pcaMath.ts, so workers can run it.
-import { getDates, getMetricSeries, getMultiMetricForAllTickers } from "./dataService";
+import { getDates, getMetricSeries, getMetricSeriesForTickers, getMultiMetricForAllTickers } from "./dataService";
 import type { PriceMatrix } from "./pcaMath";
 
 export * from "./pcaMath";
@@ -37,6 +37,30 @@ export async function buildPriceMatrix(
   );
 
   return { dates, tickers, prices };
+}
+
+/** The returns-mode matrix on a METRIC (docs/metric-expansion-partial-plan.md P3): one batch load
+ *  for every name (never name by name), placed on the workbook dates. Values arrive in
+ *  getMetricSeries units (decimal-percent metrics ×100). */
+export async function buildMetricMatrix(tickers: string[], metric: string): Promise<PriceMatrix> {
+  const [dates, got] = await Promise.all([getDates(), getMetricSeriesForTickers(tickers, [metric])]);
+  const dateIndex = new Map<string, number>();
+  for (let i = 0; i < dates.length; i++) dateIndex.set(dates[i], i);
+  const prices: (number | null)[][] = Array.from({ length: dates.length }, () => new Array<number | null>(tickers.length).fill(null));
+  tickers.forEach((t, col) => {
+    const series = Object.values(got[t] ?? {})[0] ?? [];
+    for (const pt of series) {
+      const idx = dateIndex.get(pt.time);
+      if (idx !== undefined && Number.isFinite(pt.value)) prices[idx][col] = pt.value;
+    }
+  });
+  return { dates, tickers, prices };
+}
+
+/** The matrix restricted to `keep` (same dates, column order preserved). */
+export function selectColumns(pm: PriceMatrix, keep: Set<string>): PriceMatrix {
+  const cols = pm.tickers.map((t, i) => (keep.has(t) ? i : -1)).filter((i) => i >= 0);
+  return { dates: pm.dates, tickers: cols.map((i) => pm.tickers[i]), prices: pm.prices.map((row) => cols.map((i) => row[i])) };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
