@@ -141,30 +141,114 @@ export function seriesFingerprint(
 }
 
 /** Keep several charts on the same DATE window as the user pans / zooms any of
- *  them. Syncing by logical range (bar index) is only right when every chart
- *  has the same bars; series that start on different dates (a premium series
- *  from 2012 next to a return series from 2009) drifted years apart and the
- *  later charts never reached today. Returns the unsubscribe. */
+ *  them. Charts can hold different bars (a premium series from 2012 next to a
+ *  return series from 2009), so a source chart's visible logical range is mapped
+ *  to each follower THROUGH THE DATES: each edge's bar → its date → the follower's
+ *  bar on that date, extrapolated bar-for-bar past either end of the follower's
+ *  data. Followers get a logical range (blank space allowed), so a chart whose
+ *  data starts later shows empty space instead of clamping and dragging the
+ *  others back. Only a follower's echo of the exact range it was given is
+ *  ignored — every move of the chart being dragged propagates (a one-frame lock
+ *  used to drop the last pan / zoom events, leaving the charts misaligned).
+ *  Returns the unsubscribe. */
 export function syncChartsByTime(charts: any[]): () => void {
-  let syncing = false;
   const subs: { chart: any; fn: (r: any) => void }[] = [];
+  const expected = new Map<any, { from: number; to: number }>();
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
+  const apply = (source: any, range: { from: number; to: number }) => {
+    const src = barTimesOf(source);
+    for (const ch of charts) {
+      if (ch === source) continue;
+      try {
+        const fol = src ? barTimesOf(ch) : null;
+        if (src && fol) {
+          const next = { from: mapLogical(src, fol, range.from), to: mapLogical(src, fol, range.to) };
+          const cur = ch.timeScale().getVisibleLogicalRange();
+          if (cur && near(cur.from, next.from) && near(cur.to, next.to)) continue;
+          expected.set(ch, next);
+          ch.timeScale().setVisibleLogicalRange(next);
+        } else {
+          // No readable series data: fall back to the date range.
+          const tr = source.timeScale().getVisibleRange();
+          if (tr) ch.timeScale().setVisibleRange(tr);
+        }
+      } catch { /* disposed / not ready */ }
+    }
+  };
   for (const source of charts) {
     const fn = (range: any) => {
-      if (syncing || !range || range.from == null || range.to == null) return;
-      syncing = true;
-      for (const ch of charts) {
-        if (ch === source) continue;
-        try { ch.timeScale().setVisibleRange(range); } catch { /* range outside this chart's data */ }
+      if (!range || range.from == null || range.to == null) return;
+      const exp = expected.get(source);
+      if (exp) {
+        expected.delete(source);
+        if (near(exp.from, range.from) && near(exp.to, range.to)) return; // our own echo
       }
-      // LWC re-emits the follower charts' changes asynchronously — hold the lock a frame.
-      requestAnimationFrame(() => { syncing = false; });
+      apply(source, range);
     };
-    try { source.timeScale().subscribeVisibleTimeRangeChange(fn); subs.push({ chart: source, fn }); } catch { /* disposed */ }
+    try { source.timeScale().subscribeVisibleLogicalRangeChange(fn); subs.push({ chart: source, fn }); } catch { /* disposed */ }
   }
   // Start aligned: every chart on the first chart's window (each had fitted its own data).
   try {
-    const r = charts[0]?.timeScale().getVisibleRange();
-    if (r) { syncing = true; for (const ch of charts.slice(1)) { try { ch.timeScale().setVisibleRange(r); } catch { /* outside data */ } } requestAnimationFrame(() => { syncing = false; }); }
+    const r = charts[0]?.timeScale().getVisibleLogicalRange();
+    if (r) apply(charts[0], r);
   } catch { /* not ready */ }
-  return () => { for (const { chart, fn } of subs) { try { chart.timeScale().unsubscribeVisibleTimeRangeChange(fn); } catch { /* disposed */ } } };
+  // Probe handle (the latest synced group), like Charts' __chartsPanes; cleared with it.
+  (window as any).__syncedCharts = charts;
+  return () => {
+    for (const { chart, fn } of subs) { try { chart.timeScale().unsubscribeVisibleLogicalRangeChange(fn); } catch { /* disposed */ } }
+    if ((window as any).__syncedCharts === charts) (window as any).__syncedCharts = undefined;
+  };
+}
+
+/** A chart's bar dates (first series of its first pane), as sortable keys. */
+export interface BarTimes { keys: string[]; index: Map<string, number> }
+const barTimesCache = new WeakMap<object, { sig: string; times: BarTimes }>();
+function timeKey(t: unknown): string {
+  if (typeof t === "string") return t;
+  if (typeof t === "number") return new Date(t * 1000).toISOString();
+  if (t && typeof t === "object" && "year" in (t as any)) {
+    const b = t as { year: number; month: number; day: number };
+    return `${b.year}-${String(b.month).padStart(2, "0")}-${String(b.day).padStart(2, "0")}`;
+  }
+  return String(t);
+}
+export function barTimesFromKeys(keys: string[]): BarTimes {
+  const index = new Map<string, number>();
+  keys.forEach((k, i) => index.set(k, i));
+  return { keys, index };
+}
+function barTimesOf(chart: any): BarTimes | null {
+  let data: any[] | undefined;
+  try { data = chart.panes?.()[0]?.getSeries?.()[0]?.data?.(); } catch { data = undefined; }
+  if (!data || data.length === 0) return null;
+  const sig = `${data.length}|${timeKey(data[0].time)}|${timeKey(data[data.length - 1].time)}`;
+  const hit = barTimesCache.get(chart);
+  if (hit && hit.sig === sig) return hit.times;
+  const times = barTimesFromKeys(data.map((d) => timeKey(d.time)));
+  barTimesCache.set(chart, { sig, times });
+  return times;
+}
+/** First index with keys[i] >= k (keys ascending). */
+function lowerBound(keys: string[], k: string): number {
+  let lo = 0, hi = keys.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] < k) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+/** The follower's logical position for the source's logical position x (through the dates;
+ *  bar-for-bar past either end of either chart's data). Exported for tests. */
+export function mapLogical(src: BarTimes, fol: BarTimes, x: number): number {
+  const n = src.keys.length;
+  const k = Math.max(0, Math.min(n - 1, Math.round(x)));
+  const frac = x - k;
+  const t = src.keys[k];
+  const exact = fol.index.get(t);
+  if (exact !== undefined) return exact + frac;
+  const fFirst = fol.keys[0], fLast = fol.keys[fol.keys.length - 1];
+  if (t < fFirst) return -(lowerBound(src.keys, fFirst) - k) + frac; // before the follower's data
+  if (t > fLast) {
+    const j = lowerBound(src.keys, fLast);
+    const srcLast = src.keys[j] === fLast ? j : j - 1;
+    return fol.keys.length - 1 + (k - srcLast) + frac; // after it
+  }
+  return lowerBound(fol.keys, t) + frac; // inside its span, not one of its bars: its next bar
 }
