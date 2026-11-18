@@ -1,4 +1,4 @@
-# MA extension & HARSI-flip study — results (2026-11-18, rev. 3)
+# MA extension & HARSI-flip study — results (2026-11-18, rev. 4)
 
 Plan and method: `docs/ma-extension-study-plan.md`. Scripts (all use the app's
 `maEngine` 12 MA types, `harsi` defaults and `completedWeeks`):
@@ -109,6 +109,55 @@ The three setups agree on every point below. Where they differ, the difference i
    reversal and less of the 3-month extension edge.
 7. **Single-name ICs are weaker since 2019 in all setups.** The all-pairs
    extension rule held up better (point 2).
+
+## Distance × trailing return, several lookbacks (rev. 4)
+
+Run: `npx tsx scripts/study-ma-pairs.ts <prices> <out> D|W|DW returns`.
+
+The test takes pairs with **both legs above the MA** and a distance gap of at
+least 3 pp, and goes **long the more extended leg**. Pairs are bucketed by
+Δret = trailing return of the extended leg minus the other's. Lookbacks:
+1 / 3 / 6 / 12 months and 12-1 (12 months, skipping the latest month).
+MAs: D SMA 50 / EMA 50 / SMA 200; W EMA 10 / 20 / 40 w; DW SMA 10 / EMA 10 / EMA 20 w.
+
+**3-month lookback.** Most qualifying pairs (~75 %) have the extended leg
+ahead on 3-month return.
+
+| Extended leg's 3-month return vs the other's (share of pairs) | 1-month hold | 3-month hold |
+|---|---|---|
+| ≥ 10 pp better (~40 %) | **+28 to +48 bp** (t 1.6–2.3) | **+80 to +126 bp** (t 1.9–2.6), win 53–54 % |
+| 2–10 pp better (~30 %) | ≈ 0 | +35 to +53 bp (t 1.3–2.1) |
+| Within ±2 pp (~10 %) | **−20 to −44 bp** (t −1.3 to −2.7) on 50-day / 10–20 w MAs; ≈ 0 on 200-day / 40 w | ≈ 0 |
+| ≥ 2 pp worse (~15 %) | −12 to −51 bp (t −0.6 to −2.0); much worse up to −190 bp, few pairs | no reliable edge |
+
+- When the extended leg is also ≥ 10 pp ahead, the bucket beats plain
+  momentum on the same pairs (long the better 3-month return, ignoring
+  distance): D EMA 50 +99 vs +62 bp, W EMA 10 w +126 vs +78 bp per quarter.
+- Read: extra distance from the MA is good news **when the extra 3-month
+  return backs it up**. When it doesn't (the distance comes from a recent
+  spike), the next month goes against it.
+
+**Other lookbacks**
+- **The 1-month "spike gives back" effect is specific to the 3-month window.**
+  With 6M / 12M / 12-1M returns as the control, 1-month results are flat.
+  For example, D SMA 50, distance given return at 21 d: 3M −47 bp/sd (t −2.8);
+  6M / 12M / 12-1M −11 / −11 / −5 (t −1.0 / −1.1 / −0.6). W EMA 10 w at 4 w:
+  t −3.3 with 3M vs −1.4 to −1.9 with the others. The comparison that matters
+  is the last few weeks against the last ~3 months.
+- **1-month return: short-term reversal, then follow-through.**
+  - On weekly bars, last month's winners lag over the next week (t −2.6 to −2.7)
+    and over the next 4 weeks once distance is controlled (t −2.1 to −2.3).
+  - Within the both-above pairs, the leg with the better 1-month return wins
+    over 3 months: +51 to +81 bp (t 2.0–2.7).
+- **Classic 12-month momentum** (with or without skipping the latest month)
+  has no reliable edge on its own in this universe at any horizon (t ≤ 1.7).
+  Single-name, at 63 d: +3 to +4 bp/sd (t 0.1).
+- **A lead, 6-month lookback, 3-month hold.** The more extended leg also won
+  when its 6-month return was **worse**: D SMA 200 +110 bp (t 2.5), W EMA 40 w
+  +109 bp (t 2.6), DW EMA 20 w +93 bp (t 2.6). The other MAs are positive but
+  not significant. That is a turnaround: a name that lagged over six months
+  but now sits further above its MA beat the six-month leader sitting
+  closer to its MA.
 
 ## Study 2 — HARSI green flip, above vs below the MA
 

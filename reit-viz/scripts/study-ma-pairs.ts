@@ -120,6 +120,109 @@ function nwT(x: number[], lag: number): number {
 }
 const bp = (v: number) => Math.round(v * 1e5) / 10, r2 = (v: number) => Math.round(v * 100) / 100;
 
+/** % distance from the MA per name (shared by both modes). */
+function distFor(type: MaType, len: number): (number | null)[][] {
+  const ma = tks.map((tk) => maSeries(tk, type, len));
+  return tks.map((tk, k) => {
+    const d = new Array<number | null>(N).fill(null);
+    for (let i = 0; i < N; i++) { const c = tk.close[i], m = ma[k][i]; if (c != null && m != null && m > 0) d[i] = (c / m - 1) * 100; }
+    return d;
+  });
+}
+
+// ── MODE "returns": distance × trailing-return interaction, several lookbacks ──
+// Pairs with BOTH legs above the MA and a distance gap ≥ 3 pp ("one is way more
+// above"): long the MORE extended leg, bucketed by how its trailing return compares
+// with the other leg's (Δret = ret(extended) − ret(other), in pp). Lookbacks 1/3/6/12
+// months and 12-1 (12 months skipping the latest month). Plus a per-day
+// cross-sectional regression (Fama-MacBeth) of next return on z(dist) + z(ret_L).
+// Run: npx tsx scripts/study-ma-pairs.ts <prices> <out> D|W|DW returns
+if ((process.argv[5] ?? "").toLowerCase() === "returns") {
+  const LBS = FREQ === "W"
+    ? [{ name: "1M", L: 4, skip: 0 }, { name: "3M", L: 13, skip: 0 }, { name: "6M", L: 26, skip: 0 }, { name: "12M", L: 52, skip: 0 }, { name: "12-1M", L: 52, skip: 4 }]
+    : [{ name: "1M", L: 21, skip: 0 }, { name: "3M", L: 63, skip: 0 }, { name: "6M", L: 126, skip: 0 }, { name: "12M", L: 252, skip: 0 }, { name: "12-1M", L: 252, skip: 21 }];
+  const MAS_R: [MaType, number][] = FREQ === "D" ? [["SMA", 50], ["EMA", 50], ["SMA", 200]] : FREQ === "W" ? [["EMA", 10], ["EMA", 20], ["EMA", 40]] : [["SMA", 10], ["EMA", 10], ["EMA", 20]];
+  const GAP = 3;
+  const BUCKETS = ["ext much worse (Δ≤−10)", "ext worse (−10<Δ≤−2)", "similar (|Δ|<2)", "ext better (2≤Δ<10)", "ext much better (Δ≥10)"];
+  const bucketOf = (d: number) => (d <= -10 ? 0 : d <= -2 ? 1 : d < 2 ? 2 : d < 10 ? 3 : 4);
+  const ret = LBS.map((lb) => tks.map((tk) => {
+    const r = new Array<number | null>(N).fill(null);
+    for (let i = lb.L; i < N; i++) { const a = tk.close[i - lb.L], b = tk.close[i - lb.skip]; if (a != null && b != null) r[i] = (b / a - 1) * 100; }
+    return r;
+  }));
+  type Pt = { t: number; s: number; w: number; n: number };
+  const summ = (ser: Pt[], h: number) => {
+    if (ser.length < 50) return null;
+    const s = ser.map((x) => x.s), e = ser.filter((x) => x.t < HALF).map((x) => x.s), l = ser.filter((x) => x.t >= HALF).map((x) => x.s);
+    return { spreadBp: bp(mean(s)), t: r2(nwT(s, h)), pairWin: r2(mean(ser.map((x) => x.w)) * 100), pairsPerDay: Math.round(mean(ser.map((x) => x.n))), days: ser.length,
+      early: e.length > 20 ? bp(mean(e)) : null, earlyT: e.length > 20 ? r2(nwT(e, h)) : null, late: l.length > 20 ? bp(mean(l)) : null, lateT: l.length > 20 ? r2(nwT(l, h)) : null };
+  };
+  /** OLS of y on z(x1), z(x2) (+ intercept); coefficients = return per 1 sd. Also y on z(x2) alone. */
+  const fm2 = (y: number[], x1: number[], x2: number[]) => {
+    const z = (v: number[]) => { const m = mean(v), s = Math.sqrt(mean(v.map((x) => (x - m) ** 2))) || 1; return v.map((x) => (x - m) / s); };
+    const a = z(x1), b = z(x2), my = mean(y), yc = y.map((v) => v - my);
+    const saa = mean(a.map((v) => v * v)), sbb = mean(b.map((v) => v * v)), sab = mean(a.map((v, i) => v * b[i]));
+    const say = mean(a.map((v, i) => v * yc[i])), sby = mean(b.map((v, i) => v * yc[i])), det = saa * sbb - sab * sab;
+    if (!(det > 1e-9)) return null;
+    return { dist: (sbb * say - sab * sby) / det, ret: (saa * sby - sab * say) / det, retAlone: sby / sbb, distAlone: say / saa };
+  };
+  const out: any[] = [];
+  for (const [type, len] of MAS_R) {
+    const dist = distFor(type, len);
+    for (const h of HS) {
+      const F = fwd[h];
+      const ser = LBS.map(() => BUCKETS.map(() => [] as Pt[]));
+      const momSer = LBS.map(() => [] as Pt[]);
+      const fmAcc = LBS.map(() => ({ all: { d: [] as number[], r: [] as number[], rA: [] as number[], dA: [] as number[] }, above: { d: [] as number[], r: [] as number[], rA: [] as number[], dA: [] as number[] } }));
+      for (const t of samples) {
+        const live: number[] = [];
+        for (let k = 0; k < T; k++) if (dist[k][t] != null && F[k][t] != null) live.push(k);
+        if (live.length < 15) continue;
+        const day = LBS.map(() => BUCKETS.map(() => ({ s: 0, w: 0, n: 0 })));
+        const dayMom = LBS.map(() => ({ s: 0, w: 0, n: 0 }));
+        for (let x = 0; x < live.length; x++) {
+          const a = live[x], da = dist[a][t] as number;
+          if (!(da > 0)) continue;
+          for (let y = x + 1; y < live.length; y++) {
+            const b = live[y], db = dist[b][t] as number;
+            if (!(db > 0) || Math.abs(da - db) < GAP) continue;
+            const [hi, lo] = da > db ? [a, b] : [b, a];
+            const sp = (F[hi][t] as number) - (F[lo][t] as number);
+            for (let li = 0; li < LBS.length; li++) {
+              const rh = ret[li][hi][t], rl = ret[li][lo][t];
+              if (rh == null || rl == null) continue;
+              const dlt = rh - rl, c = day[li][bucketOf(dlt)];
+              c.s += sp; c.n++; if (sp > 0) c.w++;
+              if (dlt !== 0) { const m = dayMom[li], ms = dlt > 0 ? sp : -sp; m.s += ms; m.n++; if (ms > 0) m.w++; }
+            }
+          }
+        }
+        for (let li = 0; li < LBS.length; li++) {
+          for (let bi = 0; bi < BUCKETS.length; bi++) { const c = day[li][bi]; if (c.n) ser[li][bi].push({ t, s: c.s / c.n, w: c.w / c.n, n: c.n }); }
+          const m = dayMom[li]; if (m.n) momSer[li].push({ t, s: m.s / m.n, w: m.w / m.n, n: m.n });
+          for (const which of ["all", "above"] as const) {
+            const rows = live.filter((k) => ret[li][k][t] != null && (which === "all" || (dist[k][t] as number) > 0));
+            if (rows.length < 15) continue;
+            const r = fm2(rows.map((k) => F[k][t] as number), rows.map((k) => dist[k][t] as number), rows.map((k) => ret[li][k][t] as number));
+            if (r) { const A = fmAcc[li][which]; A.d.push(r.dist); A.r.push(r.ret); A.rA.push(r.retAlone); A.dA.push(r.distAlone); }
+          }
+        }
+      }
+      LBS.forEach((lb, li) => {
+        const fmS = (A: { d: number[]; r: number[]; rA: number[]; dA: number[] }) => A.d.length > 50
+          ? { distGivenRet: bp(mean(A.d)), distGivenRetT: r2(nwT(A.d, h)), retGivenDist: bp(mean(A.r)), retGivenDistT: r2(nwT(A.r, h)), retAlone: bp(mean(A.rA)), retAloneT: r2(nwT(A.rA, h)), distAlone: bp(mean(A.dA)), distAloneT: r2(nwT(A.dA, h)) }
+          : null;
+        out.push({ type, len, h, lookback: lb.name, buckets: BUCKETS.map((name, bi) => ({ name, ...(summ(ser[li][bi], h) ?? {}) })),
+          momentumBothAbove: summ(momSer[li], h), fmAll: fmS(fmAcc[li].all), fmAboveOnly: fmS(fmAcc[li].above) });
+      });
+    }
+    console.log(`returns mode: done ${type}${len}`);
+  }
+  fs.writeFileSync(OUT, JSON.stringify({ meta: { mode: "returns", freq: FREQ, unit: CFG.unit, names: T, pairs: NP, samples: samples.length, horizons: HS, gapPp: GAP, lookbacks: LBS }, results: out }));
+  console.log(`wrote ${OUT}: ${out.length} cells`);
+  process.exit(0);
+}
+
 const RULES = ["R1_bothAbove_longMoreExtended", "R1b_10plus_vs_2to4_longExtended", "R1c_all_longMoreExtended",
   "R2_sameMomentum_bothAbove_longNearerMA", "R3_bothAbove_longOldCross_vs_fresh", "R4_bothFlipGreen_longAboveMA",
   "R5_all_longStrongerTrailingReturn"] as const;
