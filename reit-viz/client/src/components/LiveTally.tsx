@@ -1,6 +1,7 @@
 // Share of a table's live windows moving the expected way vs against it, so far.
 // Fed by liveTrack (seasonal windows) or a course's `against` flag (regime spells /
 // name-ranked tables). Counts the rows the table currently shows (after its filters).
+import { Loader2 } from "lucide-react";
 import type { LiveTrack } from "@/lib/seasonalWindows";
 
 export interface LiveTallyCounts { with: number; against: number; flat: number }
@@ -18,7 +19,7 @@ export function tallyLive(tracks: Iterable<LiveTrack | undefined>): LiveTallyCou
 /** Course (`against` flag) → LiveTrack, for tables that carry a course instead of a window. */
 export const trackOfCourse = (c: { against: boolean } | null | undefined): LiveTrack => (c ? (c.against ? "against" : "with") : null);
 
-export function LiveTally({ counts, noun = "live windows", expected = "the pattern's way", testId, className = "" }: {
+export function LiveTally({ counts, noun = "live windows", expected = "the pattern's way", testId, className = "", updating = false }: {
   counts: LiveTallyCounts;
   /** What is being counted ("live windows", "current spells", …). */
   noun?: string;
@@ -26,9 +27,11 @@ export function LiveTally({ counts, noun = "live windows", expected = "the patte
   expected?: string;
   testId?: string;
   className?: string;
+  /** The table's rows are still (re)building (a new bar / scan setting, pair rows): the count is partial. */
+  updating?: boolean;
 }) {
   const n = counts.with + counts.against;
-  if (!n && !counts.flat) return null;
+  if (!n && !counts.flat && !updating) return null;
   const pw = n ? Math.round((counts.with / n) * 100) : 0;
   const pa = n ? 100 - pw : 0;
   const title = [
@@ -37,6 +40,7 @@ export function LiveTally({ counts, noun = "live windows", expected = "the patte
     `  ${counts.against} (${pa}%) going against it`,
     counts.flat ? `${counts.flat} more are live with no close after the start yet (not counted).` : "",
     "Counts the rows the table shows now, after its filters. Early in a window this is mostly noise.",
+    updating ? "UPDATING: the table's rows are still being rebuilt, so this count is partial until the spinner goes away." : "",
   ].filter(Boolean).join("\n");
   return (
     <span
@@ -45,7 +49,14 @@ export function LiveTally({ counts, noun = "live windows", expected = "the patte
       data-testid={testId}
       data-with={counts.with}
       data-against={counts.against}
+      data-updating={updating ? "true" : undefined}
     >
+      {updating && (
+        <span className="inline-flex items-center gap-0.5 text-muted-foreground font-sans" data-testid={testId ? `${testId}-updating` : undefined}>
+          <Loader2 className="w-3 h-3 animate-spin" />updating…
+        </span>
+      )}
+      <span className={`inline-flex items-center gap-1.5 ${updating ? "opacity-50" : ""}`}>
       <span className="text-muted-foreground font-sans">{n} live:</span>
       <span className="text-emerald-400" data-testid={testId ? `${testId}-with` : undefined}>{pw}% with</span>
       <span className="text-muted-foreground/60">·</span>
@@ -55,6 +66,7 @@ export function LiveTally({ counts, noun = "live windows", expected = "the patte
           <span className="h-full bg-emerald-500/80" style={{ width: `${pw}%` }} />
         </span>
       )}
+      </span>
     </span>
   );
 }

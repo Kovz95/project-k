@@ -526,7 +526,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
             ))}
           </span>
         )}
-        {!loading && !err && <LiveTally counts={tallyLive(shown.map((r) => trackOfCourse(courseOf(r))))} noun={`current spells (+${AFTER_LABEL[H]} horizon)`} expected="each name's usual move in this state" testId="rg-live-tally" />}
+        {!loading && !err && <LiveTally counts={tallyLive(shown.map((r) => trackOfCourse(courseOf(r))))} noun={`current spells (+${AFTER_LABEL[H]} horizon)`} expected="each name's usual move in this state" testId="rg-live-tally" updating={busy} />}
         {cross && !rank && (
           <label className="flex items-center gap-1 text-[11px] text-muted-foreground">cells show
             <select value={crossStat} onChange={(e) => setCfg({ crossStat: e.target.value })} className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground" data-testid="rg-cross-stat">

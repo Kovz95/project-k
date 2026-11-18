@@ -398,7 +398,9 @@ const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret
 
 /** `data` = the visible rows (filters / rank / Show N applied); `scan` + `view`
  *  go into an alert's spec so the nightly run sees the same windows. */
-function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, showPaths = false, mv = PRICE_VIEW, alertRestore, onAlertRestored }: {
+function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, showPaths = false, mv = PRICE_VIEW, alertRestore, onAlertRestored, updating = false }: {
+  /** Rows still rebuilding: the live tally shows "updating…". */
+  updating?: boolean;
   data: SeasonalPatternRow[]; scan: SeasonalScanOpts; view: SeasonalView;
   /** A Seasonality alert's panel config, held by the page until this panel applies it (the
    *  page consumes the alert because the metric lives there, and a metric switch reloads —
@@ -663,7 +665,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
             >
               {tall ? "Compact" : "Expand"}
             </button>
-            <LiveTally counts={tallyLive(windows.map((r: any) => (r.isActive ? liveTrack(r.window, r.direction === "bullish") : null)))} testId="upcoming-live-tally" />
+            <LiveTally counts={tallyLive(windows.map((r: any) => (r.isActive ? liveTrack(r.window, r.direction === "bullish") : null)))} testId="upcoming-live-tally" updating={updating} />
             <span className="text-[10px] text-muted-foreground ml-auto">
               {windows.length} window{windows.length !== 1 ? "s" : ""} · click a row for its in-window path · click a ticker for Charts
             </span>
@@ -1427,6 +1429,8 @@ export default function PerfFamily() {
     },
   });
   const pairsComputing = pairBarsQ.isFetching || pairRowsComputing;
+  /** Seasonal Patterns rows still (re)building — the server scan, basket rows or pair rows. */
+  const seasonalRowsUpdating = seasonalFetching || basketsComputing || pairsComputing;
   // Events view: macro calendars are shared, company events are leg A's.
   const { data: pairEventRows } = useQuery({
     queryKey: ["/perf-pair-events", pairDefs.join("|"), eventType, barMode],
@@ -2514,9 +2518,9 @@ export default function PerfFamily() {
                 onToggle={() => setSettingsCollapsed((c) => !c)}
               />
               <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
-              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} mv={mv} alertRestore={upcomingAlertCfg ?? undefined} onAlertRestored={clearUpcomingAlertCfg} />
-              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} />
-              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} />
+              <UpcomingWindowsPanel data={seasonalVisible} scan={seasonalScan} view={seasonalView} barsByName={seasonalBarsByName} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} mv={mv} alertRestore={upcomingAlertCfg ?? undefined} onAlertRestored={clearUpcomingAlertCfg} updating={seasonalRowsUpdating} />
+              <WindowsSection side="bull" rows={seasonalVisible} pool={seasonalPools.bull} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBull} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} updating={seasonalRowsUpdating} />
+              <WindowsSection side="bear" rows={seasonalVisible} pool={seasonalPools.bear} tickerPool={baseRows} cfTicker={cfSeasonal} cfWin={cfBear} rankBy={seasonal.rankBy} showN={seasonal.showN} poolSize={SEASONAL_POOL} minAbsT={seasonal.minAbsT} loadPaths={loadPathsFor} basketIdByName={basketIdByName} showPaths={showSeasonalPaths} barsByName={seasonalBarsByName} mv={mv} updating={seasonalRowsUpdating} />
               {displayRows.length === 0 && !isLoading && (
                 <div className="text-center py-8 text-muted-foreground text-xs">
                   {baseRows.length > 0 ? "No names match the ticker filters." : "No tickers match the current filters"}

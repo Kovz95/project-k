@@ -182,7 +182,7 @@ export function SeasonalRankSection(props: SectionProps) {
         <div className="px-3 py-4 text-[11px] text-muted-foreground flex items-center gap-1" data-testid="srk-pairs-busy"><Loader2 className="w-3 h-3 animate-spin" />Scanning {props.pairCount?.toLocaleString()} pair ratios…</div>
       ) : cfg.mode === "windows"
         ? <WindowsRank {...props} windowRows={pairsMode ? props.pairRows : props.windowRows} pairsMode={pairsMode} />
-        : <ForecastRank rows={props.rows} scanRows={pairsMode ? props.pairRows : props.scanRows} cfg={cfg} setCfg={setCfg} pairBars={pairsMode ? props.pairBars : undefined} mv={pairsMode ? PRICE_VIEW : props.mv ?? PRICE_VIEW} />}
+        : <ForecastRank rows={props.rows} scanRows={pairsMode ? props.pairRows : props.scanRows} cfg={cfg} setCfg={setCfg} pairBars={pairsMode ? props.pairBars : undefined} mv={pairsMode ? PRICE_VIEW : props.mv ?? PRICE_VIEW} scanBusy={pairsMode ? props.pairsBusy : props.scanBusy} />}
     </div>
   );
 }
@@ -241,7 +241,9 @@ const FORECAST_COURSE_HINT: Hint = {
   note: "Latest date only: blank on an as-of date. The window was picked because it worked in most years, so these counts flatter it.",
 };
 
-function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false, pairBars, scanOpts, mv: mvIn }: SectionProps & { pairsMode?: boolean }) {
+function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPaths, showPaths = false, barsByName, cfg, setCfg, pairsMode = false, pairBars, scanOpts, mv: mvIn }: SectionProps & { pairsMode?: boolean }) {
+  /** Rows still rebuilding (the scan, or the pair rows in pairs mode): tallies say "updating…". */
+  const updating = !!(pairsMode ? pairsBusy : scanBusy);
   // Pairs are price only for now (the section shows a note instead on a metric run).
   const mv = pairsMode ? PRICE_VIEW : mvIn ?? PRICE_VIEW;
   const { swHeader, swHint } = swOf(mv);
@@ -336,7 +338,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
     const sideGreen = bull === mv.upGreen;
     return (
       <div className="min-w-0 overflow-auto max-h-[70vh]" data-scroll-table="" data-testid={`srk-w-${side}`}>
-        <div className={`px-3 py-1 font-semibold ${sideGreen ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : `Top ${bull ? upWord : downWord} stocks${mv.isPrice ? "" : ` (${mv.metric} ${bull ? "rises" : "falls"})`}`} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span> <LiveTally counts={tallyLive(list.map((p) => (p.status?.live ? liveTrack(p.w, bull) : null)))} testId={`srk-w-live-tally-${side}`} className="ml-1 font-normal" /></div>
+        <div className={`px-3 py-1 font-semibold ${sideGreen ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : `Top ${bull ? upWord : downWord} stocks${mv.isPrice ? "" : ` (${mv.metric} ${bull ? "rises" : "falls"})`}`} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span> <LiveTally counts={tallyLive(list.map((p) => (p.status?.live ? liveTrack(p.w, bull) : null)))} testId={`srk-w-live-tally-${side}`} className="ml-1 font-normal" updating={updating} /></div>
         <table className="w-full text-xs">
           <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground border-b border-border"><tr>
             {wth("rank", swHeader("rank"), "text-right", undefined, "rank")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "The name's strongest qualifying window on this side (picked by the rank-by stat), start → end. Sorts by calendar start date; the filter matches the label text.")}{showPaths && <th className="px-1 text-left"><Hinted id="srk-w-col-path" span hint={{ does: "Average path through the window across finished years.", read: "Ends on the Avg window % value." }}><span>Path</span></Hinted></th>}{wth("when", swHeader("starts"), "text-left", undefined, "starts")}
@@ -420,7 +422,9 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
   );
 }
 
-function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = PRICE_VIEW }: {
+function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = PRICE_VIEW, scanBusy = false }: {
+  /** The scan (or pair rows) behind the Course column is still rebuilding: the tally says "updating…". */
+  scanBusy?: boolean;
   /** The page's metric + change mode (§3.3): bars, tables, Validate and units follow it. */
   mv?: MetricView;
   /** Pairs mode: each pair's ratio bars (A ÷ B); the scope's stocks are ignored and peers are off. */
@@ -700,7 +704,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
             </svg>
             <span data-testid="srk-strong">{hist.strong} of {hist.n} with |score| ≥ 2</span>
           </span>
-          {atLatest && <LiveTally counts={tallyLive(shown.map((v) => trackOfCourse(courseFor(v)?.c)))} noun="names' live windows (forecast side)" expected="the forecast's way" testId="srk-live-tally" />}
+          {atLatest && <LiveTally counts={tallyLive(shown.map((v) => trackOfCourse(courseFor(v)?.c)))} noun="names' live windows (forecast side)" expected="the forecast's way" testId="srk-live-tally" updating={busy || !!loadProg || !!scanBusy} />}
         </div>
       )}
       {err && <div className="px-3 py-1 text-rose-400 text-[11px]">{err}</div>}

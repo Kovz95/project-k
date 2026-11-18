@@ -317,8 +317,10 @@ export function compositeChartSymbol(
 }
 
 export function WindowsSection({
-  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths, basketIdByName, showPaths = false, barsByName, mv = PRICE_VIEW,
+  side, rows, pool, tickerPool, cfTicker, cfWin, rankBy, showN, poolSize, minAbsT = 0, loadPaths, basketIdByName, showPaths = false, barsByName, mv = PRICE_VIEW, updating = false,
 }: {
+  /** Rows still rebuilding (scan / baskets / pairs): the live tally shows "updating…". */
+  updating?: boolean;
   /** The page's metric + change mode (docs/metric-expansion-plan.md M1): units, direction words
    *  and colours. "bull" stays the side where the metric RISES on average. Default price. */
   mv?: MetricView;
@@ -576,7 +578,7 @@ export function WindowsSection({
           <>
             <Badge tone={sideGreen ? "bull" : "bear"}>{withWindows.length} names</Badge>
             <Badge>{windowCount} windows</Badge>
-            <LiveTally counts={liveCounts} testId={`seasonal-${side}-live-tally`} />
+            <LiveTally counts={liveCounts} testId={`seasonal-${side}-live-tally`} updating={updating} />
             {cfWin.active.length > 0 && <Badge tone="amber">{cfWin.active.length} filter{cfWin.active.length === 1 ? "" : "s"}</Badge>}
             {weakHidden > 0 && (
               <span data-testid={`seasonal-${side}-weak-hidden`}>
