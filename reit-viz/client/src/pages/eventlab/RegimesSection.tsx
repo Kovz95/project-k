@@ -5,6 +5,7 @@
 // regime parameter is editable and a sensitivity grid shows how the result moves.
 // Workbook names come from the server (with vs-subindustry); baskets, pairs and
 // names outside the workbook run the same engine in a worker (absolute only).
+import { usePersistedSort } from "@/lib/useTableSort";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarRange, Download, ExternalLink, Loader2, Play, Plus, SlidersHorizontal, X } from "lucide-react";
@@ -333,8 +334,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     return cols;
   }, [visible, statsList, cross, crossStat, names, rel, after, rank, H, basisLbl, spreadField, luckField, mKey, mv.unit]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-regimes" });
-  const [sortKey, setSortKey] = useState("spread");
-  const [sortAsc, setSortAsc] = useState(false);
+  const [sortKey, setSortKey] = usePersistedSort("regimes:key", "spread");
+  const [sortAsc, setSortAsc] = usePersistedSort("regimes:asc", false);
   const effSortKey = filterCols.some((c) => c.key === sortKey) ? sortKey : rank ? "rankScore" : cross ? (filterCols[2]?.key ?? "ticker") : "spread";
   const sortVal = (r: any, k: string): number | string | null => {
     if (k === "ticker" || k === "name") return String(r[k] ?? "");

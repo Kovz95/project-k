@@ -1,3 +1,4 @@
+import { usePersistedSort } from "@/lib/useTableSort";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { ChevronUp, ChevronDown, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,7 @@ const FREQ_RANK: Record<string, number> = { daily: 0, weekly: 1, monthly: 2 };
 
 export default function DataTable({ plottedSeries, crosshairTime, frequency, panes, persistKey = "charts-data-table" }: DataTableProps) {
   const [isOpen, setIsOpen] = useState(true);
-  const [sortAsc, setSortAsc] = useState(false);
+  const [sortAsc, setSortAsc] = usePersistedSort(`${persistKey}:sortAsc`, false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const highlightRowRef = useRef<HTMLTableRowElement>(null);
 

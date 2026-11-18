@@ -7,6 +7,7 @@
 // forward (lib/rankValidate) next to two placebos — a calendar-shuffled score
 // and the whole pipeline on random walks — and, optionally, the scan's mined
 // windows in and out of sample.
+import { usePersistedSort } from "@/lib/useTableSort";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Download, ChevronDown, ChevronRight, LayoutGrid as WallIcon, ListOrdered, Play, Square } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -269,8 +270,8 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, loadPaths, showPa
 
   // Column filters (shared by both sides) + header sort; # stays the rank-by position.
   const cf = useColumnFilters(W_FILTER_COLS, { persistKey: "perf-seasonal-rank-windows" });
-  const [wSortKey, setWSortKey] = useState<WSortKey>("rank");
-  const [wSortAsc, setWSortAsc] = useState(true);
+  const [wSortKey, setWSortKey] = usePersistedSort<WSortKey>("seasonal-rank-windows:key", "rank");
+  const [wSortAsc, setWSortAsc] = usePersistedSort("seasonal-rank-windows:asc", true);
   const ranked = useMemo(() => ({
     bull: picks.bull.map((p, i): RankedPick => ({ ...p, rank: i + 1 })),
     bear: picks.bear.map((p, i): RankedPick => ({ ...p, rank: i + 1 })),
@@ -562,8 +563,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
   ], [liveBy, courseBy, atLatest, expHeader, cfg.soonDays, mv]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-seasonal-rank" });
 
-  const [sortKey, setSortKey] = useState<SortKey>("rank");
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortKey, setSortKey] = usePersistedSort<SortKey>("seasonal-rank:key", "rank");
+  const [sortAsc, setSortAsc] = usePersistedSort("seasonal-rank:asc", true);
   const sortVal = (v: View, k: SortKey): number | string | null => {
     switch (k) {
       case "rank": return v.rank || null;

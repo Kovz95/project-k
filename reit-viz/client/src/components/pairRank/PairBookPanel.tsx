@@ -3,6 +3,7 @@
 // name ranking explains (implied) and the pair-specific remainder (excess);
 // sort by Direct, Excess or Tradable (return correlation, ratio half-life,
 // liquidity). Kernel lib/pairBook.
+import { usePersistedSort } from "@/lib/useTableSort";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -58,7 +59,7 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
   const autoRev = useMemo(() => isReversionRun(specs), [specs]);
   const [revOverride, setRevOverride] = useState<boolean | null>(null);
   const reversion = revOverride ?? autoRev;
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "score", dir: -1 });
+  const [sort, setSort] = usePersistedSort<{ key: SortKey; dir: 1 | -1 }>("pair-book", { key: "score", dir: -1 });
 
   const dec = useMemo(() => decomposeVerdicts(matrix, confMin), [matrix, confMin]);
 

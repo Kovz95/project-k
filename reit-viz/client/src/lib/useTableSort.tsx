@@ -19,7 +19,7 @@
 // The accessor may return number | string | null | undefined; non-finite numbers
 // and nullish values are treated as "missing" and pushed to the bottom.
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { useWorkspaceContext } from "@/lib/workspaceContext";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -58,6 +58,54 @@ function loadPersistedSort(persistKey?: string): { key: string; dir: SortDir } |
     return validSort(JSON.parse(raw));
   } catch {}
   return null;
+}
+
+/** Same shape as the initial value: same typeof, and for objects the same keys with same types. */
+function sameShape(v: unknown, init: unknown): boolean {
+  if (init === null) return v === null || typeof v === "object";
+  if (v === null || typeof v !== typeof init) return false;
+  if (typeof init !== "object") return true;
+  const a = init as Record<string, unknown>, b = v as Record<string, unknown>;
+  return Object.keys(a).every((k) => typeof b[k] === typeof a[k]);
+}
+
+/**
+ * useState for a hand-rolled table sort that survives tab switches/refresh (sessionStorage
+ * `tblsort:<key>`) and rides the workspace (entry `tblsort:<key>`), like useTableSort with a
+ * persistKey. The value must be JSON-able; a stored value of another shape is ignored.
+ */
+export function usePersistedSort<S>(persistKey: string, initial: S): [S, Dispatch<SetStateAction<S>>] {
+  const ws = useWorkspaceContext();
+  const key = "tblsort:" + persistKey;
+  const read = (): S => {
+    const c = ws.getCachedState(key);
+    if (c !== undefined && sameShape(c, initial)) return c as S;
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (raw != null) { const p = JSON.parse(raw); if (sameShape(p, initial)) return p as S; }
+    } catch {}
+    return initial;
+  };
+  const [value, setValue] = useState<S>(read);
+  const initialJson = useRef(JSON.stringify(initial));
+  useEffect(() => {
+    const json = JSON.stringify(value);
+    try { sessionStorage.setItem(key, json); } catch {}
+    const cached = ws.getCachedState(key);
+    if (cached === undefined && json === initialJson.current) return; // never changed: don't write
+    if (cached !== undefined && JSON.stringify(cached) === json) return;
+    ws.pushState(key, value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, value]);
+  const lastGen = useRef(ws.restoreGen);
+  useEffect(() => {
+    if (ws.restoreGen === lastGen.current) return;
+    lastGen.current = ws.restoreGen;
+    const c = ws.getCachedState(key);
+    if (c !== undefined && sameShape(c, initial)) setValue(c as S);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ws.restoreGen, key]);
+  return [value, setValue];
 }
 
 /**

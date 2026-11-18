@@ -5,6 +5,7 @@
 // Charts + panels: components/valuation/AttributionLens.tsx; the Premium ÷ Discount
 // lens hosts the former Premium / Discount page body (PremiumDiscountLens).
 // Aliases: /attribution → Attribution lens, /premium-discount → P/D lens.
+import { usePersistedSort } from "@/lib/useTableSort";
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useAppContext } from "@/lib/appContext";
@@ -89,8 +90,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   const [loadingTable, setLoadingTable] = useState(false);
   const [tableProgress, setTableProgress] = useState<{ done: number; total: number } | null>(null);
   const [activeTicker, setActiveTicker] = useState("");
-  const [sortKey, setSortKey] = useState("multipleShare");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [sortKey, setSortKey] = usePersistedSort("valuation-workbench:key", "multipleShare");
+  const [sortDir, setSortDir] = usePersistedSort<"asc" | "desc">("valuation-workbench:dir", "desc");
   // Per-column filters: universe/basket table + the Runs comparison table.
   const cf = useColumnFilters(ATTR_TABLE_COLUMNS, { persistKey: "attribution" });
   const cfRuns = useColumnFilters(RUN_TABLE_COLUMNS, { persistKey: "attribution-runs" });

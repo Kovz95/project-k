@@ -6,6 +6,7 @@
 // sub-industry still compares each name with its full peer group.
 // Data: lib/bullBearData (session-cached); compute: workers/bullBear.worker.ts, with a
 // main-thread fallback (chunked) if the worker fails or stalls.
+import { usePersistedSort } from "@/lib/useTableSort";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Download, ExternalLink, Filter, FlaskConical, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -226,7 +227,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
   const [ui, setUi] = useState<BBUiSettings>(DEFAULT_UI);
   const set = <K extends keyof BBUiSettings>(k: K) => (v: BBUiSettings[K]) => setUi((p) => ({ ...p, [k]: v }));
   const [showAnchors, setShowAnchors] = useState(false);
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "skew", dir: -1 });
+  const [sort, setSort] = usePersistedSort<{ key: SortKey; dir: 1 | -1 }>("bullbear-screener", { key: "skew", dir: -1 });
   const cf = useColumnFilters(BBS_COLUMNS, { persistKey: "bullbear-screener" });
 
   // ── Results (persisted via useWorkspaceState, never usePersistedState) ──

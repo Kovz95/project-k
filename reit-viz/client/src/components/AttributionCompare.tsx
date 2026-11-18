@@ -13,6 +13,7 @@
  *  - Scatter:  one dot per symbol over the window — x = multiple
  *              contribution, y = estimate contribution.
  */
+import { usePersistedSort } from "@/lib/useTableSort";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { createChart, ColorType, CrosshairMode, LineSeries, LineStyle } from "lightweight-charts";
@@ -741,7 +742,7 @@ const VAL_COLUMNS: FilterColumn<CompareEntry>[] = [
 function ValuationView({ entries, windowDays, onOpenSingle }: {
   entries: CompareEntry[]; windowDays: number; onOpenSingle: (sym: string) => void;
 }) {
-  const [sort, setSort] = useState<{ key: ValSortKey; dir: 1 | -1 }>({ key: "z", dir: -1 });
+  const [sort, setSort] = usePersistedSort<{ key: ValSortKey; dir: 1 | -1 }>("attr-compare-val", { key: "z", dir: -1 });
   const [hover, setHover] = useState<string | null>(null);
   const cf = useColumnFilters(VAL_COLUMNS, { persistKey: "attribution-compare" });
   const baseRows = useMemo(() => entries.filter((e) => e.val), [entries]);

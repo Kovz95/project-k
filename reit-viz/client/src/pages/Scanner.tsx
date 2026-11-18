@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/Scanner-d2v1M_Z9.js on 2026-06-11
+import { usePersistedSort } from "@/lib/useTableSort";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useBaskets } from "@/lib/basketsContext";
@@ -614,8 +615,8 @@ export default function Scanner() {
   const cancelRef = useRef(false);
   const [drillTicker, setDrillTicker] = useState<string | null>(null);
   const [drillPair, setDrillPair] = useState<{ a: string; b: string } | null>(null);
-  const [singleSort, setSingleSort] = useState<SortState>({ key: "quality", dir: -1 });
-  const [pairSort, setPairSort] = useState<SortState>({ key: "quality", dir: -1 });
+  const [singleSort, setSingleSort] = usePersistedSort<SortState>("scanner-single", { key: "quality", dir: -1 });
+  const [pairSort, setPairSort] = usePersistedSort<SortState>("scanner-pair", { key: "quality", dir: -1 });
   const [minN, setMinN] = useState(20);
   // What a pair alert needs to fire. Only alerts use it; the table isn't filtered.
   const [pairRule, setPairRule] = useState(SCANNER_PAIR_ALERT);
