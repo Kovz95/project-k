@@ -2,6 +2,7 @@
 // the Single / Side-by-Side / Table panels, their synced lightweight-charts and the
 // Δln(P) = Δln(M) + Δln(E) view helpers. The page shell is pages/ValuationWorkbench.tsx.
 // (Body reconstructed from recovered-bundle/Attribution-DFOfL3Ra.js on 2026-06-11.)
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
@@ -864,7 +865,7 @@ export function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, fr
     } catch {}
     return DEFAULT_CHART_HEIGHTS;
   });
-  const [expanded, setExpanded] = useState<"cum" | "roll" | "share" | "mult" | null>(null);
+  const [expanded, setExpanded] = usePersistedExpanded<"cum" | "roll" | "share" | "mult" | null>("attribution-single-panel", null);
   const heightsRef = useRef(heights);
   heightsRef.current = heights;
   // Auto-size: restore default heights + un-maximize (charts refit themselves

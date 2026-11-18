@@ -1,3 +1,4 @@
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { OPEN_DATA_MANAGER_EVENT } from "@/components/StaleDataBanner";
@@ -87,7 +88,7 @@ export default function DataManager() {
   const [sourcesData, setSourcesData] = useState<SourcesData | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesFilter, setSourcesFilter] = useState("");
-  const [expandedWorkbooks, setExpandedWorkbooks] = useState<Set<string>>(new Set());
+  const [expandedWorkbooks, setExpandedWorkbooks] = usePersistedExpanded<Set<string>>("data-manager-workbooks", new Set<string>());
   // Ticker table sort (shared across workbook tables) — default alphabetical.
   const tickerSort = useTableSort<string>("ticker", "asc", "desc", "datamanager-sources");
 

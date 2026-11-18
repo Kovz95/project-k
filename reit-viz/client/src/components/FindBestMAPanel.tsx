@@ -3,6 +3,7 @@
 // ranks them by hug / support-resistance / trend-regime / composite score, with
 // one-click "add to chart". Lives in the IndicatorsPanel "Moving Averages" block.
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { Sparkles, ChevronUp, ChevronDown, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,7 @@ export function FindBestMAPanel({
   activeIndicators: ActiveIndicators;
   onChangeIndicators: (i: ActiveIndicators) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = usePersistedExpanded<boolean>("find-best-ma", false);
   const [input, setInput] = useState<FindBestMaInput>({ kind: "close" });
   const [mode, setMode] = useState<RankMode>("composite");
   const [running, setRunning] = useState(false);

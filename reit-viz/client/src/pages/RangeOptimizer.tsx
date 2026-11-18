@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/RangeOptimizer-zhHihrAX.js on 2026-06-12
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { G } from "@/lib/columns/glossary";
 import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
 import { getHint } from "@/lib/hints/types";
@@ -664,7 +665,7 @@ function IndicatorPanel({
   onEdit: (ind: Indicator) => void;
   disabled: boolean;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = usePersistedExpanded<boolean>("range-indicators", true);
   const [addOpen, setAddOpen] = useState(false);
   const selectedCount = selectedIds.size;
 

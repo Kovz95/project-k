@@ -5,6 +5,7 @@
 // useBaskets().updateBasket. An "Inspect" button opens BasketMetricInspector so
 // the actual per-metric aggregation math is visible on this page too.
 
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
@@ -119,7 +120,7 @@ function BasketCard({
   onToggleSelect: (id: string) => void;
 }) {
   const { baskets, updateBasket, deleteBasket, addBasket } = useBaskets();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = usePersistedExpanded<boolean>(`basket-card:${basket.id}`, false);
   // Baskets saved with row ids (054052) still read as listings.
   const { metas } = useGlobalUniverse();
   const labels = useMemo(() => listingLabels(metas as ScopeRow[]), [metas]);
@@ -593,7 +594,7 @@ function AutoBasketCard({
   onToggleSelect: (id: string) => void;
 }) {
   const { baskets, addBasket } = useBaskets();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = usePersistedExpanded<boolean>(`auto-basket-card:${basket.id}`, false);
 
   const duplicate = useCallback(() => {
     const names = new Set(baskets.map((b) => b.name));

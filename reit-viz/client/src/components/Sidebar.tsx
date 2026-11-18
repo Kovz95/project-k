@@ -1,3 +1,4 @@
+import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useClassTaxonomy, useVisibleLevels } from "@/lib/classLevels";
 import { GridLinesRows } from "@/components/GridLinesRows";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
@@ -265,7 +266,7 @@ export default function Sidebar({
   const classTax = useClassTaxonomy();
   const groupingOptions = useVisibleLevels(GROUPING_OPTIONS);
   const [metricSearch, setMetricSearch] = useState("");
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [expandedGroups, setExpandedGroups] = usePersistedExpanded<Set<string>>("sidebar-groups", new Set<string>());
   const [loading, setLoading] = useState(false);
 
   // ── Yahoo free-form ticker search/add ──
