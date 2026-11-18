@@ -243,7 +243,7 @@ function eventIndex(dates: readonly string[], dateToIdx: Map<string, number>, c:
  *  Post-event point k = the table's +k window return for that event exactly; a
  *  pre-event point is the move FROM the event back to that day (the table's −k
  *  window, past → event, is 100 / (1 + v/100) − 100 of it). */
-export function eventDetail(dates: readonly string[], c: Float64Array, eventDates: readonly string[], pre = EVENT_PRE, post = EVENT_POST, ch?: PathChange | null): PathSet | null {
+export function eventDetail(dates: readonly string[], c: Float64Array, eventDates: readonly string[], pre = EVENT_PRE, post = EVENT_POST, ch?: PathChange | null, unit = "d"): PathSet | null {
   const dateToIdx = new Map(dates.map((d, i) => [d, i] as [string, number]));
   const inst: PathInstance[] = [];
   const lv = lvlOf(ch);
@@ -269,7 +269,7 @@ export function eventDetail(dates: readonly string[], c: Float64Array, eventDate
     inst.push({ label: dates[ei], points: pts, final: lastFinite, live: !Number.isFinite(pts[pts.length - 1]) });
   }
   if (!inst.length) return null;
-  return { title: "Around the event", xLabels: Array.from({ length: pre + post + 1 }, (_, i) => `${i - pre >= 0 ? "+" : ""}${i - pre}d`), zeroIndex: pre, instances: inst, mean: meanPath(inst.map((i) => i.points)) };
+  return { title: "Around the event", xLabels: Array.from({ length: pre + post + 1 }, (_, i) => `${i - pre >= 0 ? "+" : ""}${i - pre}${unit}`), zeroIndex: pre, instances: inst, mean: meanPath(inst.map((i) => i.points)) };
 }
 
 // ── Seasonal windows (server seasonal pricing) ──────────────────────────────

@@ -9,6 +9,7 @@
 // Placebo: for every picked window, a window of the same length and side with a
 // random start — what a "window" with no seasonal history does in the same spot.
 import { scanSeasonalWindows, seasonalStarts, isoAddDays, type SeasonalScanOpts } from "./seasonalScan";
+import type { BarMode } from "./barMode";
 
 export const COURSE_CHECKPOINTS = [0.25, 0.5, 0.75] as const;
 
@@ -144,4 +145,24 @@ export function barsPricing(bars: { date: string; close: number }[], change?: { 
     return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
   };
   return { years, asOf: bars.length ? bars[bars.length - 1].date : "", returnFor };
+}
+
+/** barsPricing on weekly / monthly bars (shared/barMode): the bar on or before each date, the
+ *  start bar within one bar of it, nothing past the last bar. Daily / absent = barsPricing. */
+export function barsPricingOn(bars: { date: string; close: number }[], change?: { mode: "pct" | "level"; scale: number } | null, bar?: BarMode | null) {
+  if (!bar || bar === "daily") return barsPricing(bars, change);
+  const lvl = change?.mode === "level" ? change.scale : null;
+  const slack = bar === "monthly" ? 35 : 10;
+  const last = (iso: string) => { let lo = 0, hi = bars.length - 1, ans = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (bars[m].date <= iso) { ans = m; lo = m + 1; } else hi = m - 1; } return ans; };
+  const years = [...new Set(bars.map((b) => parseInt(b.date.slice(0, 4))))].sort((a, b) => a - b);
+  const asOf = bars.length ? bars[bars.length - 1].date : "";
+  const returnFor = (sDate: string, eDate: string): number | null => {
+    if (eDate > asOf) return null;
+    const si = last(sDate), ei = last(eDate);
+    if (si < 0 || ei <= si || bars[si].date < isoAddDays(sDate, -slack)) return null;
+    const a = bars[si].close, b = bars[ei].close;
+    if (lvl !== null) return Number.isFinite(a) && Number.isFinite(b) ? (b - a) * lvl : null;
+    return a > 0 && b > 0 ? (b / a - 1) * 100 : null;
+  };
+  return { years, asOf, returnFor };
 }

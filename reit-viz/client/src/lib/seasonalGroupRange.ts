@@ -5,7 +5,8 @@
 // the group's equal-weight mean EXCESS return over the span (members ÷ the equal-weight rest of
 // scope, lib/excessBars). Bear / mid / bull = the q_lo / median / q_hi of those years.
 // Widening (as in Bull / Bear): bear' = (1 + bear)^k − 1 in log space, only when bear < 0.
-import { barsPricing } from "@shared/seasonalCourse";
+import { barsPricingOn } from "@shared/seasonalCourse";
+import type { BarMode } from "@shared/barMode";
 import { isoAddDays } from "@shared/seasonalScan";
 import { widenBear } from "./bullBearMultiple";
 
@@ -18,17 +19,17 @@ const shiftYears = (iso: string, j: number) => `${+iso.slice(0, 4) - j}${iso.sli
 /** A metric's change definition (docs/metric-expansion-plan.md §3.5); omitted = % change (price). */
 export type RangeChange = { mode: "pct" | "level"; scale: number } | null | undefined;
 /** Pricing per name, cached by the bars object (and the change definition). */
-const pricingCache = new WeakMap<Bars, Map<string, ReturnType<typeof barsPricing>>>();
-function pricing(b: Bars, change?: RangeChange) {
-  const key = change?.mode === "level" ? `l${change.scale}` : "p";
+const pricingCache = new WeakMap<Bars, Map<string, ReturnType<typeof barsPricingOn>>>();
+function pricing(b: Bars, change?: RangeChange, bar?: BarMode) {
+  const key = (change?.mode === "level" ? `l${change.scale}` : "p") + (bar && bar !== "daily" ? `|${bar}` : "");
   let m = pricingCache.get(b); if (!m) { m = new Map(); pricingCache.set(b, m); }
-  let p = m.get(key); if (!p) { p = barsPricing(b, change); m.set(key, p); } return p;
+  let p = m.get(key); if (!p) { p = barsPricingOn(b, change, bar); m.set(key, p); } return p;
 }
 
 /** The group's mean excess % return over [s, e] (null when fewer than half the members price it). */
-export function groupSpanReturn(bars: Record<string, Bars>, members: string[], s: string, e: string, change?: RangeChange): number | null {
+export function groupSpanReturn(bars: Record<string, Bars>, members: string[], s: string, e: string, change?: RangeChange, bar?: BarMode): number | null {
   const xs: number[] = [];
-  for (const t of members) { const b = bars[t]; if (!b?.length) continue; const r = pricing(b, change).returnFor(s, e); if (r != null && Number.isFinite(r)) xs.push(r); }
+  for (const t of members) { const b = bars[t]; if (!b?.length) continue; const r = pricing(b, change, bar).returnFor(s, e); if (r != null && Number.isFinite(r)) xs.push(r); }
   return xs.length >= Math.max(2, Math.ceil(members.length / 2)) ? xs.reduce((a, c) => a + c, 0) / xs.length : null;
 }
 
@@ -37,12 +38,12 @@ export function groupSpanReturn(bars: Record<string, Bars>, members: string[], s
  * years whose shifted span ENDED before `before` count (point-in-time in the walk-forward; today
  * on the panel). Null with fewer than `minYears` years.
  */
-export function groupPeriodRange(bars: Record<string, Bars>, members: string[], start: string, end: string, before: string, qLo = 0.2, minYears = 5, maxYears = 20, change?: RangeChange): GroupRange | null {
+export function groupPeriodRange(bars: Record<string, Bars>, members: string[], start: string, end: string, before: string, qLo = 0.2, minYears = 5, maxYears = 20, change?: RangeChange, bar?: BarMode): GroupRange | null {
   const vals: number[] = [];
   for (let j = 1; j <= maxYears; j++) {
     const s = shiftYears(start, j), e = shiftYears(end, j);
     if (e >= before) continue;
-    const v = groupSpanReturn(bars, members, s, e, change);
+    const v = groupSpanReturn(bars, members, s, e, change, bar);
     if (v !== null) vals.push(v);
   }
   if (vals.length < minYears) return null;

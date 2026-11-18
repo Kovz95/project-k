@@ -13,7 +13,8 @@
 // Placebos: (a) the same call six months later (does the group just always win?), and
 // (b) a random group of the same size over the same period (is the period just good for
 // whoever?).
-import { barsPricing } from "@shared/seasonalCourse";
+import { barsPricingOn } from "@shared/seasonalCourse";
+import type { BarMode } from "@shared/barMode";
 import { scanSeasonalWindows, isoAddDays, type SeasonalScanOpts } from "@shared/seasonalScan";
 import { checkWindowRelevance, visibleSeasonalRows, type SeasonalPatternRow, type SeasonalView } from "./seasonalWindows";
 import { groupCalls, type SGMeta, type SGWindowIn, type SGStatus } from "./seasonalGroupCalls";
@@ -38,6 +39,8 @@ export interface SGValidateInput {
   /** A metric's change definition (docs/metric-expansion-plan.md §3.5): the bars are then
    *  metric excess series and every window / outcome uses it. Omitted = % change (price). */
   change?: { mode: "pct" | "level"; scale: number };
+  /** Weekly / monthly excess bars (shared/barMode): spans price bar-on-or-before. Absent = daily. */
+  bar?: BarMode;
 }
 
 export interface SGOutcomeStat { n: number; hit: number; mean: number; t: number | null }
@@ -74,7 +77,7 @@ function stat(xsByDate: Map<string, number[]>): SGOutcomeStat {
 export function runGroupValidation(p: SGValidateInput, onProgress?: (done: number, total: number) => void): SGValidateResult {
   const names = p.scope.filter((t) => p.bars[t]?.length);
   const lvl = p.change?.mode === "level";
-  const pricing = new Map(names.map((t) => [t, barsPricing(p.bars[t], p.change)]));
+  const pricing = new Map(names.map((t) => [t, barsPricingOn(p.bars[t], p.change, p.bar)]));
   const allYears = [...new Set(names.flatMap((t) => pricing.get(t)!.years))].sort((a, b) => a - b);
   const lastDate = names.reduce((m, t) => { const b = p.bars[t]; const d = b[b.length - 1].date; return d > m ? d : m; }, "");
   const lastYear = parseInt(lastDate.slice(0, 4));
@@ -146,7 +149,7 @@ export function runGroupValidation(p: SGValidateInput, onProgress?: (done: numbe
         if ((rangeLastEnd.get(rk) ?? "") >= s) continue;
         const members = names.filter((t) => metaBy.get(t)?.[c.level] === c.group);
         const real = groupMean(members, s, e);
-        const rg0 = real === null ? null : groupPeriodRange(p.bars, members, s, e, D, 0.2, 5, 20, p.change);
+        const rg0 = real === null ? null : groupPeriodRange(p.bars, members, s, e, D, 0.2, 5, 20, p.change, p.bar);
         if (real === null || !rg0) continue;
         rangeLastEnd.set(rk, e);
         tallyR(rangeRaw, real, rg0.bear, rg0.bull);

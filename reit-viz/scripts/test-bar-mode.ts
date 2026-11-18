@@ -7,6 +7,9 @@ import { perfBars, perfMonthStats, perfPeriodContext, perfFillPeriodRow, perfFil
 import { afterStats, regimeStats, statesForReturns, dailyReturns, rankToday, regimeCourseAll, AFTER_H, barScale } from "../shared/macroRegimes";
 import { buildReturnTable, yearAxis } from "../shared/seasonalRank";
 import { fillEventStats } from "../client/src/lib/eventWindowStats";
+import { monthDetail, periodDetail, quarterDetail, eventDetail } from "../shared/perfPaths";
+import { monthTable, eventReaction, momentumScores } from "../client/src/lib/perfGroupScores";
+import { barsPricingOn } from "../shared/seasonalCourse";
 
 let fails = 0;
 const ok = (cond: boolean, msg: string) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) fails++; };
@@ -121,6 +124,38 @@ const febEnd = axM.dates.filter((d) => d.startsWith("2019-02")).pop()!, mayE = a
 const row1: any = { eventCount: 0, avg: {}, winRate: {}, median: {} };
 fillEventStats(row1, mM, ["2019-02-20"], axM.dates, idxM, [63], null, (w) => horizonBars(w, "monthly"));
 ok(close(row1.avg[63], (mM.get(idxM.get(mayE)!)! / mM.get(idxM.get(febEnd)!)! - 1) * 100), "monthly +3M from the event's month bar");
+
+// ── Path charts on bars (shared/perfPaths on the coarse series = the table cells) ──
+{
+  const cM = Float64Array.from(mB.dates, (_, i) => mB.closeMap.get(i) ?? NaN);
+  const md = monthDetail(mB.dates, cM, 1);
+  const jan = [...mS.ymRet.entries()].filter(([ym]) => ym.endsWith("-01"));
+  ok(!!md && md.instances.length === jan.length && md.instances.every((ins) => close(ins.final, mS.ymRet.get(`${ins.label}-01`), 1e-9)), "monthly path: every January final = the Monthly table's month return");
+  const pd = periodDetail(mB.dates, cM, "12M");
+  ok(!!pd && close(pd.instances[0].final, rowM["12M"], 1e-9), "monthly 12M path ends on the Periods cell");
+  const qd = quarterDetail(mB.dates, cM, 1);
+  ok(!!qd && qd.instances.length > 10, "monthly quarter paths");
+  const ev = eventDetail(axM.dates, Float64Array.from(axM.dates, (_, i) => mM.get(i) ?? NaN), ["2019-02-20"], 1, 3, null, "mo");
+  ok(!!ev && ev.xLabels[0] === "-1mo" && close(ev.instances[0].points[4], row1.avg[63], 1e-9), "monthly event path +3mo = the Event Returns cell");
+}
+
+// ── Group calls on bars ──
+{
+  const mBars = resampleBars(bD, "monthly");
+  const tb = monthTable(mBars, undefined, "monthly");
+  let eq = 0, n2 = 0;
+  for (const y of tb.years) for (let m = 1; m <= 12; m++) { const v = tb.rets.get(y)![m - 1]; const ref = mS.ymRet.get(`${y}-${String(m).padStart(2, "0")}`); if (Number.isFinite(v) && ref != null) { n2++; if (close(v, ref, 1e-9)) eq++; } }
+  ok(n2 > 100 && eq === n2, `group monthTable on monthly bars = Monthly table (${eq}/${n2})`);
+  const tbDailyRule = monthTable(mBars);
+  ok([...tbDailyRule.rets.values()].flat().filter(Number.isFinite).length < n2 / 2, "daily pricing on monthly bars would lose most months (why bar is needed)");
+  ok(close(eventReaction(mBars, "2019-02-20", 3, undefined, "monthly"), row1.avg[63], 1e-9), "group eventReaction (monthly, 3 bars) = Event Returns +3M");
+  ok(eventReaction(mBars, "2019-02-20", 3) === null, "daily 5-day tolerance can't find the monthly event bar");
+  const pr = barsPricingOn(mBars, null, "monthly");
+  ok(close(pr.returnFor("2019-03-01", "2019-05-31"), want), "barsPricingOn = server seasonal pricing on monthly bars");
+  const P = load("PLD");
+  const wk = { O: resampleBars(bD, "weekly"), PLD: resampleBars(P.dates.map((d, i) => ({ date: d, close: P.closes[i] })), "weekly") };
+  ok(momentumScores(wk, barsFor(63, "weekly")).size === 2, "weekly momentum scores (13-week lookback)");
+}
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

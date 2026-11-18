@@ -100,7 +100,7 @@ import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 // Seasonal Rank / their group calls run on any metric; the other views stay on price (M2).
 import MetricChangeControl from "@/components/MetricChangeControl";
 import { metricView, withBar, isCoarse, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, heatSpan, type MetricView } from "@/lib/metricView";
-import { resampleBars, parseBarMode, BAR_MODES, type BarMode } from "@shared/barMode";
+import { resampleBars, parseBarMode, BAR_MODES, barsFor, horizonBars, type BarMode } from "@shared/barMode";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { classifyDensity, densityGate, type DensityInfo, type GateResult } from "@shared/metricDensity";
 import { excessVsOthersLevelBars } from "@/lib/excessBars";
@@ -527,7 +527,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
     });
   }, [baseWindows, cfUp.apply, sortKey, sortAsc]);
   const upSparkItems = useMemo(() => (showPaths ? windows.slice(0, 400).map((r: any) => ({ key: `${r.ticker}|${r.window.startMMDD}|${r.window.calendarDays}`, row: r, startMMDD: r.window.startMMDD, days: r.window.calendarDays ?? 30 })) : []), [showPaths, windows]);
-  const upSparks = useSeasonalSparksLive(upSparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale });
+  const upSparks = useSeasonalSparksLive(upSparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale }, mv.bar);
 
   const activeCount = windows.filter((w) => w.isActive).length;
   const upcomingCount = windows.filter((w) => !w.isActive && w.daysUntilStart > 0).length;
@@ -1665,19 +1665,27 @@ export default function PerfFamily() {
     },
   });
   // Monthly group calls (docs/perf-group-calls-plan.md P1).
-  const exBarsObj = useMemo(() => (scopeBars ? Object.fromEntries(scopeBars.ex) as Record<string, BasketBar[]> : null), [scopeBars]);
+  // On the page's bars: each name's excess index resampled to weekly / monthly closes (daily = as loaded).
+  const exBarsObj = useMemo(() => (scopeBars ? Object.fromEntries([...scopeBars.ex].map(([t, b]) => [t, resampleBars(b as BasketBar[], barMode)])) as Record<string, BasketBar[]> : null), [scopeBars, barMode]);
+  /** Group-call bar settings: windows / lookbacks in this view's bars, `bar` for the engines. */
+  const gcBarMsg = barMode === "daily" ? {} : { bar: barMode };
+  const gcBar = barMode === "daily" ? undefined : barMode;
   const [pgcMonthOffset, setPgcMonthOffset] = useState<0 | 1>(0);
   const pgcMonth = ((new Date().getMonth() + pgcMonthOffset) % 12) + 1;
   // Seasonal Rank group calls (P2): the view's own point-in-time seasonal score, on excess bars.
   // The change definition rides along (omitted on price, so the price run is unchanged).
   const srChangeOpt = useMemo<{ change?: { mode: ChangeMode; scale: number } }>(() => (mv.isPrice ? {} : { change: { mode: mv.mode, scale: mv.spec.scale } }), [mv]);
-  const srOpts = useMemo(() => ({ horizonDays: srHorizon(seasonalRank.horizon).days, minYears: seasonalRank.minYears, lookback: seasonalRank.lookback, shrinkK: seasonalRank.shrinkK, ...srChangeOpt }), [seasonalRank.horizon, seasonalRank.minYears, seasonalRank.lookback, seasonalRank.shrinkK, srChangeOpt]);
+  const srOpts = useMemo(() => ({ horizonDays: srHorizon(seasonalRank.horizon).days, minYears: seasonalRank.minYears, lookback: seasonalRank.lookback, shrinkK: seasonalRank.shrinkK, ...srChangeOpt, ...(barMode !== "daily" ? { bar: barMode } : {}) }), [seasonalRank.horizon, seasonalRank.minYears, seasonalRank.lookback, seasonalRank.shrinkK, srChangeOpt, barMode]);
   const srGroupScores = useMemo(() => (viewMode === "seasonal-rank" && exBarsObj ? seasonalRankScores(exBarsObj, new Date().toISOString().slice(0, 10), srOpts) : null), [viewMode, exBarsObj, srOpts]);
   // Periods / Quarterly group calls (P3): trailing excess return = relative momentum.
   const [pgcLookback, setPgcLookback] = useState<21 | 63 | 126 | 252>(63);
-  const momentumGroupScores = useMemo(() => ((viewMode === "periods" || viewMode === "seasonality") && exBarsObj ? momentumScores(exBarsObj, pgcLookback, undefined, mvChange) : null), [viewMode, exBarsObj, pgcLookback, mvChange]);
+  /** The lookback in this view's bars (63 trading days = 13 weeks = 3 months). */
+  const pgcL = barMode === "daily" ? pgcLookback : barsFor(pgcLookback, barMode);
+  const momentumGroupScores = useMemo(() => ((viewMode === "periods" || viewMode === "seasonality") && exBarsObj ? momentumScores(exBarsObj, pgcL, undefined, mvChange) : null), [viewMode, exBarsObj, pgcL, mvChange]);
   // Event Returns group calls (P4): average excess reaction to the selected event type.
   const [pgcEventWin, setPgcEventWin] = useState<1 | 5 | 21>(5);
+  /** The reaction window in bars: 0 when shorter than one bar (+1D on weekly, +1W on monthly) — no calls, like the table's blank cells. */
+  const pgcW = horizonBars(pgcEventWin, barMode);
   const { data: allEventsData } = useQuery({ queryKey: ["pgc-events"], queryFn: getEvents, enabled: viewMode === "events", staleTime: 30 * 60_000 });
   const pgcEventsBy = useMemo(() => {
     if (!allEventsData) return null;
@@ -1693,13 +1701,13 @@ export default function PerfFamily() {
     }
     return { by, macro };
   }, [allEventsData, eventType, sgcScope]);
-  const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcEventWin, undefined, undefined, mvChange) : null), [viewMode, exBarsObj, pgcEventsBy, pgcEventWin, mvChange]);
+  const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcW, undefined, undefined, mvChange, gcBar) : null), [viewMode, exBarsObj, pgcEventsBy, pgcW, mvChange, gcBar]);
   // Ranges per view (docs/perf-group-calls-plan.md: "Ranges"): the group's own past outcomes.
-  const pgcRangeMonthly = useCallback((mem: string[]) => (exBarsObj ? monthlyGroupRange(exBarsObj, mem, pgcMonth, mvChange) : null), [exBarsObj, pgcMonth, mvChange]);
-  const pgcRangeSR = useCallback((mem: string[]) => (exBarsObj ? seasonalRankGroupRange(exBarsObj, mem, new Date().toISOString().slice(0, 10), srOpts.horizonDays, srOpts.change) : null), [exBarsObj, srOpts.horizonDays, srOpts.change]);
-  const pgcRangeMomentum = useCallback((mem: string[]) => (exBarsObj ? momentumGroupRange(exBarsObj, mem, pgcLookback, mvChange) : null), [exBarsObj, pgcLookback, mvChange]);
-  const pgcRangeEvents = useCallback((mem: string[]) => (exBarsObj && pgcEventsBy ? eventGroupRange(exBarsObj, pgcEventsBy.by, mem, pgcEventWin, pgcEventsBy.macro, mvChange) : null), [exBarsObj, pgcEventsBy, pgcEventWin, mvChange]);
-  const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth, undefined, undefined, mvChange) : null), [viewMode, exBarsObj, pgcMonth, mvChange]);
+  const pgcRangeMonthly = useCallback((mem: string[]) => (exBarsObj ? monthlyGroupRange(exBarsObj, mem, pgcMonth, mvChange, gcBar) : null), [exBarsObj, pgcMonth, mvChange, gcBar]);
+  const pgcRangeSR = useCallback((mem: string[]) => (exBarsObj ? seasonalRankGroupRange(exBarsObj, mem, new Date().toISOString().slice(0, 10), srOpts.horizonDays, srOpts.change, gcBar) : null), [exBarsObj, srOpts.horizonDays, srOpts.change, gcBar]);
+  const pgcRangeMomentum = useCallback((mem: string[]) => (exBarsObj ? momentumGroupRange(exBarsObj, mem, pgcL, mvChange) : null), [exBarsObj, pgcL, mvChange]);
+  const pgcRangeEvents = useCallback((mem: string[]) => (exBarsObj && pgcEventsBy ? eventGroupRange(exBarsObj, pgcEventsBy.by, mem, pgcW, pgcEventsBy.macro, mvChange, gcBar) : null), [exBarsObj, pgcEventsBy, pgcW, mvChange, gcBar]);
+  const monthlyGroupScores = useMemo(() => (viewMode === "monthly" && exBarsObj ? monthlyScores(exBarsObj, pgcMonth, undefined, undefined, mvChange, gcBar) : null), [viewMode, exBarsObj, pgcMonth, mvChange, gcBar]);
   /** Group-call text per view: price keeps its old wording; a metric says what it measures. */
   const gcWhat = mv.isPrice ? "excess return" : `excess change in ${mv.metric}`;
   const gcFmt = useCallback((d: number) => (x: number) => (mv.isPrice ? `${x >= 0 ? "+" : ""}${x.toFixed(d)}%` : fmtChange(x, mv.unit, d)), [mv.isPrice, mv.unit]);
@@ -1707,11 +1715,12 @@ export default function PerfFamily() {
   /** Validate messages carry the change rule only on a metric (price messages are unchanged). */
   const gcChangeMsg = mvChange ? { change: mvChange } : {};
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
-    queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars, mvKey],
+    queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars, mvKey, barMode],
     enabled: viewMode === "seasonal-patterns" && sgcEx && !!scopeBars,
     queryFn: async () => {
       const series = scopeBars!.series;
-      const bars = scopeBars!.ex;
+      // The page's bars (weekly / monthly excess indices; daily = as loaded).
+      const bars = new Map([...scopeBars!.ex].map(([t, b]) => [t, resampleBars(b as BasketBar[], barMode)] as const));
       const seasonal: any[] = [];
       let i = 0;
       for (const [t, b] of bars) {
@@ -1728,8 +1737,9 @@ export default function PerfFamily() {
       for (const [g, members] of groups) {
         if (members.length < 3) continue;
         const inBars = (mv.mode === "level" ? excessVsOthersLevelBars : excessVsOthersBars)(new Map(members.map((m) => [m, series.get(m)!])), 2);
-        for (const [t, b] of inBars) {
+        for (const [t, b0] of inBars) {
           if (++i % 10 === 0) await yieldMain();
+          const b = resampleBars(b0 as BasketBar[], barMode);
           const row: any = basketSeasonalRow({ id: `IN:${t}`, name: `${t} ÷ ${g}`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan, mv);
           inSeasonal.push(Object.assign(row, { name: "vs own sub-industry", isIn: true, inOf: t, inLevel: "subindustry", inGroup: g, isBasket: false }));
         }
@@ -1801,7 +1811,7 @@ export default function PerfFamily() {
   }, [viewMode, showBaskets, pairsOnly, basketRowData, pairRowData, mv.isPrice]);
   const regimeRows = useMemo(() => (viewMode === "regimes" && pairsOnly && pairDefs.length ? [] : baseRows), [viewMode, pairsOnly, pairDefs.length, baseRows]);
   const pathView: PerfPathView | null = viewMode === "periods" || viewMode === "seasonality" || viewMode === "monthly" || viewMode === "events" ? viewMode : null;
-  const pathOpts = useMemo(() => ({ customStart: customStart || undefined, customEnd: customEnd || undefined, eventType: eventType as EventType, barsByName: seasonalBarsByName, ...(mv.isPrice ? {} : { metric: mv.metric, change: mvChange }) }), [customStart, customEnd, eventType, seasonalBarsByName, mv.isPrice, mv.metric, mvChange]);
+  const pathOpts = useMemo(() => ({ customStart: customStart || undefined, customEnd: customEnd || undefined, eventType: eventType as EventType, barsByName: seasonalBarsByName, ...(mv.isPrice ? {} : { metric: mv.metric, change: mvChange }), ...(barMode !== "daily" ? { bar: barMode } : {}) }), [customStart, customEnd, eventType, seasonalBarsByName, mv.isPrice, mv.metric, mvChange, barMode]);
   // The first 400 rows in the current order (the table windows past 200).
   const sparkRows = useMemo(() => (pathView ? (displayRows as any[]).slice(0, 400) : []), [pathView, displayRows]);
   const sparks = usePerfSparks(viewMode, sparkRows, pathOpts, showPaths && !!pathView);
@@ -2535,7 +2545,7 @@ export default function PerfFamily() {
                   ))}
                 </div>
               }
-              validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcLookback, ...gcChangeMsg } : null}
+              validateMsg={exBarsObj ? { view: "momentum", bars: exBarsObj, lookbackBars: pgcL, ...gcChangeMsg, ...gcBarMsg } : null}
               outcomeLabel={`the group's mean ${gcWhat} over the next ${PGC_LOOKBACKS.find((l) => l.bars === pgcLookback)!.label}`}
               rangeFor={pgcRangeMomentum}
               widenDefaults={PGC_WIDEN_DEFAULTS.momentum}
@@ -2561,7 +2571,7 @@ export default function PerfFamily() {
                   ))}
                 </div>
               }
-              validateMsg={exBarsObj && pgcEventsBy ? { view: "events", bars: exBarsObj, eventsBy: pgcEventsBy.by, macro: pgcEventsBy.macro, windowBars: pgcEventWin, ...gcChangeMsg } : null}
+              validateMsg={exBarsObj && pgcEventsBy ? { view: "events", bars: exBarsObj, eventsBy: pgcEventsBy.by, macro: pgcEventsBy.macro, windowBars: pgcW, ...gcChangeMsg, ...gcBarMsg } : null}
               outcomeLabel={mv.isPrice ? "the group's mean excess reaction at the next event" : `the group's mean excess change in ${mv.metric} at the next event`}
               rangeFor={pgcRangeEvents}
               widenDefaults={PGC_WIDEN_DEFAULTS.events}
@@ -2587,7 +2597,7 @@ export default function PerfFamily() {
                   ))}
                 </div>
               }
-              validateMsg={exBarsObj ? { view: "monthly", bars: exBarsObj, minYears: 5, ...gcChangeMsg } : null}
+              validateMsg={exBarsObj ? { view: "monthly", bars: exBarsObj, minYears: 5, ...gcChangeMsg, ...gcBarMsg } : null}
               outcomeLabel={`the group's mean ${gcWhat} in that month of that year`}
               rangeFor={pgcRangeMonthly}
               widenDefaults={PGC_WIDEN_DEFAULTS.monthly}
@@ -2779,7 +2789,7 @@ export default function PerfFamily() {
                         ticker={row.ticker}
                         name={row.name}
                         title={viewMode === "periods" ? (pathOpen.key === "custom" ? "Custom range" : `Last ${pathOpen.key}`) : viewMode === "events" ? `Around ${String(eventType).replace("_", "-")}` : pathOpen.key}
-                        subtitle={viewMode === "periods" ? "daily path, highest / lowest close marked" : viewMode === "events" ? "−1M … +3M trading days, rebased at the event close" : "every year's path through it"}
+                        subtitle={viewMode === "periods" ? `${barMode} path, highest / lowest close marked` : viewMode === "events" ? `−1M … +3M ${barMode === "daily" ? "trading days" : barMode === "weekly" ? "in weekly bars" : "in monthly bars"}, rebased at the event close` : barMode === "daily" ? "every year's path through it" : `every year's path through it (${barMode} bars)`}
                         queryKey={["/perf-path", viewMode, row.ticker, pathOpen.key, customStart, customEnd, eventType, row.isBasket || row.isPair ? "c" : row.priceOnly ? "y" : "w", ...(mv.isPrice ? [] : [mvKey, mv.spec.scale]), barMode]}
                         load={() => pathDetailFor(pathView, row, pathOpen.key, pathOpts)}
                         unit={mv.unit}

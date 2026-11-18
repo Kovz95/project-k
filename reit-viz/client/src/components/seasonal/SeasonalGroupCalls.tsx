@@ -231,7 +231,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
   function startValidate() {
     if (!exBars || !scan || !view) return;
     setValErr(""); setValBusy([0, 1]);
-    const job = runGroupValidationJob({ bars: exBars, metas, scope, levels: [...tax.keys].reverse(), scan, view, lookahead, bearWiden, bullWiden, ...(change ? { change } : {}) }, (d, t) => setValBusy([d, t]));
+    const job = runGroupValidationJob({ bars: exBars, metas, scope, levels: [...tax.keys].reverse(), scan, view, lookahead, bearWiden, bullWiden, ...(change ? { change } : {}), ...(mv.bar && mv.bar !== "daily" ? { bar: mv.bar } : {}) }, (d, t) => setValBusy([d, t]));
     setValCancel(() => job.cancel);
     job.promise.then((r) => setVal(r)).catch((e) => setValErr(String(e?.message ?? e))).finally(() => { setValBusy(null); setValCancel(null); });
   }
@@ -261,11 +261,11 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
       const key = `${r.level}|${r.group}|${r.period.start}|${r.period.end}`;
       if (cache.has(key)) return cache.get(key)!;
       const members = scope.filter((t) => (metaBy.get(t) as any)?.[r.level] === r.group);
-      const rg = groupPeriodRange(exBars, members, iso(Math.max(0, r.period.start)), iso(r.period.end), todayIso, 0.2, 5, 20, change);
+      const rg = groupPeriodRange(exBars, members, iso(Math.max(0, r.period.start)), iso(r.period.end), todayIso, 0.2, 5, 20, change, mv.bar);
       cache.set(key, rg);
       return rg;
     };
-  }, [exBars, scope, metas, change?.mode, change?.scale]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [exBars, scope, metas, change?.mode, change?.scale, mv.bar]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const contrastLevels = res?.levels.filter((l) => l.contrast).map((l) => l.level) ?? [];
   const lv = level && contrastLevels.includes(level) ? level : contrastLevels[0] ?? "";

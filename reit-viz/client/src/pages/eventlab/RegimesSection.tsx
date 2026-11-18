@@ -235,8 +235,8 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const tl2 = useMemo(() => (rSpec2 && k2.data ? regimeTimeline(k2.data.known, rSpec2, end) : null), [k2.data, rSpec2, end]);
   const tl = useMemo<Timeline | null>(() => (k1.data && (!dSpec2 || k2.data) ? buildTimeline(k1.data.known, rSpec, end, k2.data?.known ?? null, rSpec2) : null), [k1.data, k2.data, rSpec, rSpec2, dSpec2, end]);
   const gcState = useMemo(() => (tl ? stateAt({ start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, end) : -1), [tl, end]);
-  const gcRangeFor = useCallback((mem: string[]) => (groupCalls?.bars && tl && gcState >= 0 ? regimeGroupRange(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, mem, gcState, 21, cChange) : null), [groupCalls?.bars, tl, gcState, cChange]);
-  const gcScores = useMemo(() => (groupCalls?.bars && tl && gcState >= 0 ? regimeScores(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, gcState, undefined, 126, cChange) : null), [groupCalls?.bars, tl, gcState, cChange]);
+  const gcRangeFor = useCallback((mem: string[]) => (groupCalls?.bars && tl && gcState >= 0 ? regimeGroupRange(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, mem, gcState, barsFor(21, bar), cChange) : null), [groupCalls?.bars, tl, gcState, cChange, bar]);
+  const gcScores = useMemo(() => (groupCalls?.bars && tl && gcState >= 0 ? regimeScores(groupCalls.bars, { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, gcState, undefined, barsFor(126, bar), cChange, bar) : null), [groupCalls?.bars, tl, gcState, cChange, bar]);
   const summary = useMemo(() => (tl ? timelineSummary(tl) : null), [tl]);
   const names: string[] = tl?.names ?? serverQ.data?.names ?? driverOf(spec).dirNames;
 
@@ -463,7 +463,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           scope={groupCalls.scope}
           fmtScore={(x) => fv(x, 1)}
           scoreNote={`Score = each name's ${onMetric ? `${mv.mode === "level" ? "per-year" : "annualised"} excess change in ${mv.metric}` : "annualised excess return"} vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ 126 days in the state.`}
-          validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, ...(cChange ? { change: cChange } : {}) } : null}
+          validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, ...(cChange ? { change: cChange } : {}), ...(bar !== "daily" ? { bar } : {}) } : null}
           outcomeLabel={onMetric ? `the group's excess change in ${mv.metric} over the next month` : "the group's excess return over the next month"}
           rangeFor={gcRangeFor}
           widenDefaults={REGIME_WIDEN_DEFAULTS}
@@ -720,7 +720,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                             <PathPanel
                               ticker={r.ticker} name={r.name}
                               title={`After ${names[pathState ?? visible[0] ?? 0]} starts`}
-                              subtitle={`each start, −1M … +6M trading days, rebased at the start ${onMetric ? "value" : "close"}`}
+                              subtitle={`each start, −1M … +6M ${bar === "daily" ? "trading days" : `in ${bar} bars`}, rebased at the start ${onMetric ? "value" : "close"}`}
                               queryKey={["/perf-regimes-path", dSpecKey, dSpec2Key, r.ticker, pathState ?? visible[0] ?? 0, ...(onMetric ? [mKey, mv.spec.scale] : [])]}
                               unit={mv.unit}
                               metric={onMetric ? mv.metric : undefined}

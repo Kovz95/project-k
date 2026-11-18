@@ -3,7 +3,17 @@
 //
 // Inputs are each scope name's EXCESS bars (name ÷ the equal-weight rest of the scope,
 // lib/excessBars), so every score is already relative: a market-wide month is never a call.
-import { barsPricing } from "@shared/seasonalCourse";
+import { barsPricingOn } from "@shared/seasonalCourse";
+import { barsFor, BARS_PER_YEAR, type BarMode } from "@shared/barMode";
+
+// ── Daily / Weekly / Monthly bars (shared/barMode) ──
+// Callers pass weekly / monthly EXCESS bars plus `bar`; window / lookback arguments arrive
+// already in bars. Constants here scale: a year of bars, the six-month placebo shift, event
+// date tolerance, annualising.
+const perYear = (bar?: BarMode) => BARS_PER_YEAR[bar ?? "daily"];
+const inBars = (dailyBars: number, bar?: BarMode) => (bar && bar !== "daily" ? barsFor(dailyBars, bar) : dailyBars);
+/** Calendar days one bar spans (event look-ups, day-based placebo shifts). */
+const barDays = (bar?: BarMode) => (bar === "monthly" ? 31 : bar === "weekly" ? 7 : 1);
 import { groupScoreCalls, type GSMeta, type GSStatus } from "./groupScoreCalls";
 import { buildReturnTable, forecastAt, calendarPlacebo, yearAxis, doyIndex, srChange, type SRChange } from "@shared/seasonalRank";
 import { isoAddDays } from "@shared/seasonalScan";
@@ -67,8 +77,8 @@ function monthReturn(rf: (s: string, e: string) => number | null, y: number, m: 
  *  `change` (docs/metric-expansion-plan.md M2): a level-change metric's bars price as
  *  (b − a) × scale; omitted = % (price, unchanged). */
 export interface MonthTable { years: number[]; rets: Map<number, number[]> }
-export function monthTable(bars: Bars, change?: SRChange): MonthTable {
-  const { years, returnFor } = barsPricing(bars, change);
+export function monthTable(bars: Bars, change?: SRChange, bar?: BarMode): MonthTable {
+  const { years, returnFor } = barsPricingOn(bars, change, bar);
   const rets = new Map<number, number[]>();
   for (const y of years) rets.set(y, Array.from({ length: 12 }, (_, i) => { const r = monthReturn(returnFor, y, i + 1); return r == null || !Number.isFinite(r) ? NaN : r; }));
   return { years, rets };
@@ -81,10 +91,10 @@ export function monthScore(t: MonthTable, m: number, years: number[], minYears: 
 }
 
 /** Scores for the panel: month m over every complete year before the current one. */
-export function monthlyScores(barsBy: Record<string, Bars>, m: number, minYears = 5, asOfYear = new Date().getFullYear(), change?: SRChange): Map<string, number> {
+export function monthlyScores(barsBy: Record<string, Bars>, m: number, minYears = 5, asOfYear = new Date().getFullYear(), change?: SRChange, bar?: BarMode): Map<string, number> {
   const out = new Map<string, number>();
   for (const [t, b] of Object.entries(barsBy)) {
-    const tb = monthTable(b, change);
+    const tb = monthTable(b, change, bar);
     const v = monthScore(tb, m, tb.years.filter((y) => y < asOfYear || (y === asOfYear && m < new Date().getMonth() + 1)), minYears);
     if (Number.isFinite(v)) out.set(t, v);
   }
@@ -120,7 +130,7 @@ export function outcomeStat(byDate: Map<string, number[]>): PGOutcome {
   return { n: all.length, hit: (all.filter((x) => x > 0).length / all.length) * 100, mean: all.reduce((a, b) => a + b, 0) / all.length, t };
 }
 
-export interface MonthlyValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; minYears?: number; permutations?: number; kBear?: number; kBull?: number;
+export interface MonthlyValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; minYears?: number; permutations?: number; kBear?: number; kBull?: number; bar?: BarMode;
   /** Level-change metric (docs/metric-expansion-plan.md M2): scores, outcomes and ranges use it. Omitted = % (price). */
   change?: SRChange }
 
@@ -133,7 +143,7 @@ export interface MonthlyValidateInput { bars: Record<string, Bars>; metas: GSMet
 export function validateMonthly(p: MonthlyValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
   const minYears = p.minYears ?? 5;
   const names = p.scope.filter((t) => p.bars[t]?.length);
-  const tables = new Map(names.map((t) => [t, monthTable(p.bars[t], p.change)]));
+  const tables = new Map(names.map((t) => [t, monthTable(p.bars[t], p.change, p.bar)]));
   const allYears = [...new Set(names.flatMap((t) => tables.get(t)!.years))].sort((a, b) => a - b);
   const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
   let seed = 4242; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
@@ -199,7 +209,7 @@ export type { GSStatus };
 
 // ── P2: Seasonal Rank ────────────────────────────────────────────────────────
 
-export interface SRScoreOpts { horizonDays: number; minYears: number; lookback: number; shrinkK: number }
+export interface SRScoreOpts { horizonDays: number; minYears: number; lookback: number; shrinkK: number; bar?: BarMode }
 
 /** Every name's point-in-time seasonal score (shrunk t of its EXCESS return over the next
  *  horizon, prior years only — shared/seasonalRank forecastAt) as of `iso`. */
@@ -208,7 +218,7 @@ export function seasonalRankScores(barsBy: Record<string, Bars>, iso: string, o:
   const axis = yearAxis(list.map(([, b]) => b));
   const out = new Map<string, number>();
   for (const [t, b] of list) {
-    const st = forecastAt(buildReturnTable(b, o.horizonDays, axis, o.change), iso, o);
+    const st = forecastAt(buildReturnTable(b, o.horizonDays, axis, o.change, o.bar ?? "daily"), iso, o);
     if (st.score != null && Number.isFinite(st.score)) out.set(t, st.score);
   }
   return out;
@@ -228,7 +238,7 @@ export interface SRValidateInput extends SRScoreOpts { bars: Record<string, Bars
 export function validateSeasonalRank(p: SRValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
   const names = p.scope.filter((t) => p.bars[t]?.length);
   const axis = yearAxis(names.map((t) => p.bars[t]));
-  const tables = new Map(names.map((t) => [t, buildReturnTable(p.bars[t], p.horizonDays, axis, p.change)]));
+  const tables = new Map(names.map((t) => [t, buildReturnTable(p.bars[t], p.horizonDays, axis, p.change, p.bar ?? "daily")]));
   const placebo = new Map(names.map((t, i) => [t, calendarPlacebo(tables.get(t)!, 97 + i)]));
   const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
   let seed = 777; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
@@ -330,7 +340,7 @@ export function momentumScores(barsBy: Record<string, Bars>, lookbackBars: numbe
   return out;
 }
 
-export interface MomentumValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; lookbackBars: number; permutations?: number; kBear?: number; kBull?: number; change?: SRChange }
+export interface MomentumValidateInput { bars: Record<string, Bars>; metas: GSMeta[]; scope: string[]; levels: string[]; lookbackBars: number; permutations?: number; kBear?: number; kBull?: number; change?: SRChange; bar?: BarMode }
 
 /**
  * Momentum: at every month-end, score each name on its trailing excess return over the lookback,
@@ -340,7 +350,7 @@ export interface MomentumValidateInput { bars: Record<string, Bars>; metas: GSMe
  */
 export function validateMomentum(p: MomentumValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
   const names = p.scope.filter((t) => p.bars[t]?.length);
-  const L = p.lookbackBars, SHIFT = 126;
+  const L = p.lookbackBars, SHIFT = inBars(126, p.bar), YEAR = perYear(p.bar);
   const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
   let seed = 31337; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   // Month-end check dates on the longest name's calendar, with room for the forward window.
@@ -349,7 +359,7 @@ export function validateMomentum(p: MomentumValidateInput, onProgress?: (d: numb
   // Non-overlapping: checks one forward window (L bars) apart — overlapping forward windows
   // share outcomes and inflate t (pure noise gave t 3.0 with monthly checks at L = 63).
   const checks: string[] = [];
-  for (let i = L + 252; i + L < cal.length; i += L) checks.push(cal[i]);
+  for (let i = L + YEAR; i + L < cal.length; i += L) checks.push(cal[i]);
   const fwd = (t: string, iso: string, shift: number) => { const b = p.bars[t]; const i = idxAtOrBefore(b, iso); return i < 0 ? null : chg(b, i + shift, i + shift + L, p.change); };
   const groupFwd = (members: string[], iso: string, shift: number) => {
     const xs = members.map((t) => fwd(t, iso, shift)).filter((x): x is number => x !== null && Number.isFinite(x));
@@ -409,25 +419,26 @@ export function validateMomentum(p: MomentumValidateInput, onProgress?: (d: numb
 // ── P4: Event Returns ────────────────────────────────────────────────────────
 
 /** First bar index with date ≥ iso, within 5 calendar days (−1 otherwise). */
-function idxOnOrAfter(b: Bars, iso: string): number {
+function idxOnOrAfter(b: Bars, iso: string, tolDays = 5): number {
   let lo = 0, hi = b.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (b[m].date < iso) lo = m + 1; else hi = m; }
-  return lo < b.length && b[lo].date <= isoAddDays(iso, 5) ? lo : -1;
+  return lo < b.length && b[lo].date <= isoAddDays(iso, tolDays) ? lo : -1;
 }
 /** Excess % reaction from the event-day close to `w` bars later (the view's post-event convention). */
-export function eventReaction(b: Bars, iso: string, w: number, change?: SRChange): number | null {
-  const i = idxOnOrAfter(b, iso);
+export function eventReaction(b: Bars, iso: string, w: number, change?: SRChange, bar?: BarMode): number | null {
+  // Weekly / monthly bars: the event lands on the bar that contains it.
+  const i = idxOnOrAfter(b, iso, bar && bar !== "daily" ? barDays(bar) : 5);
   return i < 0 ? null : chg(b, i, i + w, change);
 }
 
 /** Average excess reaction per name over its events before `before` (all when omitted); ≥ minEvents. */
-export function eventScores(barsBy: Record<string, Bars>, eventsBy: Record<string, string[]>, w: number, minEvents = 4, before?: string, change?: SRChange): Map<string, number> {
+export function eventScores(barsBy: Record<string, Bars>, eventsBy: Record<string, string[]>, w: number, minEvents = 4, before?: string, change?: SRChange, bar?: BarMode): Map<string, number> {
   const out = new Map<string, number>();
   for (const [t, b] of Object.entries(barsBy)) {
     const xs: number[] = [];
     for (const e of eventsBy[t] ?? []) {
       if (before && e >= before) continue;
-      const r = eventReaction(b, e, w, change);
+      const r = eventReaction(b, e, w, change, bar);
       if (r !== null && Number.isFinite(r)) xs.push(r);
     }
     if (xs.length >= minEvents) out.set(t, xs.reduce((a, c) => a + c, 0) / xs.length);
@@ -435,7 +446,7 @@ export function eventScores(barsBy: Record<string, Bars>, eventsBy: Record<strin
   return out;
 }
 
-export interface EventValidateInput { bars: Record<string, Bars>; eventsBy: Record<string, string[]>; macro: boolean; windowBars: number; minEvents?: number; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number; kBear?: number; kBull?: number; change?: SRChange }
+export interface EventValidateInput { bars: Record<string, Bars>; eventsBy: Record<string, string[]>; macro: boolean; windowBars: number; minEvents?: number; metas: GSMeta[]; scope: string[]; levels: string[]; permutations?: number; kBear?: number; kBull?: number; change?: SRChange; bar?: BarMode }
 
 /**
  * Event Returns: macro events — each event date is a check; company events — each calendar
@@ -448,6 +459,9 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
   const names = p.scope.filter((t) => p.bars[t]?.length);
   const minEvents = p.minEvents ?? 4;
   const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
+  // Calendar room for the forward window, and the non-event placebo shift (≥ one bar on).
+  const winDays = Math.ceil(p.windowBars * 1.5 * (p.bar === "monthly" ? 30.4 : p.bar === "weekly" ? 7 : 1)) + 20;
+  const placeboDays = p.bar === "monthly" ? 45 : 15;
   let seed = 2718; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const lastDate = names.reduce((m, t) => { const b = p.bars[t]; const d = b[b.length - 1].date; return d > m ? d : m; }, "");
   // Check points and, per check, each name's outcome event date.
@@ -456,18 +470,18 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
   const all = [...new Set(names.flatMap((t) => p.eventsBy[t] ?? []))].filter((d) => d >= firstDate && d <= lastDate).sort();
   const checks: { at: string; eventOf: (t: string) => string | null }[] = [];
   if (p.macro) {
-    for (const e of all) if (isoAddDays(e, Math.ceil(p.windowBars * 1.5) + 20) < lastDate) checks.push({ at: e, eventOf: (t) => ((p.eventsBy[t] ?? []).includes(e) ? e : null) });
+    for (const e of all) if (isoAddDays(e, winDays) < lastDate) checks.push({ at: e, eventOf: (t) => ((p.eventsBy[t] ?? []).includes(e) ? e : null) });
   } else if (all.length) {
     const y0 = +all[0].slice(0, 4), y1 = +lastDate.slice(0, 4);
     for (let y = y0; y <= y1; y++) for (let q = 0; q < 4; q++) {
       const s = `${y}-${MM(q * 3 + 1)}-01`, e = q === 3 ? `${y + 1}-01-01` : `${y}-${MM(q * 3 + 4)}-01`;
-      if (isoAddDays(e, Math.ceil(p.windowBars * 1.5) + 20) >= lastDate) continue;
+      if (isoAddDays(e, winDays) >= lastDate) continue;
       checks.push({ at: s, eventOf: (t) => (p.eventsBy[t] ?? []).find((d) => d >= s && d < e) ?? null });
     }
   }
   const groupOut = (members: string[], eventOf: (t: string) => string | null, shiftDays: number) => {
     const xs: number[] = [];
-    for (const t of members) { const e = eventOf(t); if (!e) continue; const r = eventReaction(p.bars[t], shiftDays ? isoAddDays(e, shiftDays) : e, p.windowBars, p.change); if (r !== null && Number.isFinite(r)) xs.push(r); }
+    for (const t of members) { const e = eventOf(t); if (!e) continue; const r = eventReaction(p.bars[t], shiftDays ? isoAddDays(e, shiftDays) : e, p.windowBars, p.change, p.bar); if (r !== null && Number.isFinite(r)) xs.push(r); }
     return xs.length >= Math.max(2, Math.ceil(members.length / 2)) ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
   };
   const buckets = { call: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() }, lean: { real: new Map<string, number[]>(), p1: new Map<string, number[]>(), p2: new Map<string, number[]>() } };
@@ -485,7 +499,7 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
   for (const c of checks) {
     const sub: Record<string, Bars> = {};
     for (const t of names) sub[t] = p.bars[t];
-    const sc = eventScores(sub, p.eventsBy, p.windowBars, minEvents, c.at, p.change);
+    const sc = eventScores(sub, p.eventsBy, p.windowBars, minEvents, c.at, p.change, p.bar);
     if (sc.size >= 6) {
       used++; usedAt.push(c.at);
       const rows = groupScoreCalls(sc, p.metas, names, { levels: p.levels, permutations: p.permutations ?? 300 }).rows.filter((r) => r.status === "call" || r.status === "lean");
@@ -496,7 +510,7 @@ export function validateEvents(p: EventValidateInput, onProgress?: (d: number, t
         if (o === null) continue;
         const b = buckets[r.status as "call" | "lean"];
         push(b.real, c.at, sign * o);
-        const pl = groupOut(members, c.eventOf, 15);
+        const pl = groupOut(members, c.eventOf, placeboDays);
         if (pl !== null) push(b.p1, c.at, sign * pl);
         const pool = names.slice();
         for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
@@ -536,7 +550,7 @@ function dayChange(a: number, c: number, change?: SRChange): number | null {
   if (change?.mode === "level") return Number.isFinite(a) && Number.isFinite(c) ? ((c - a) * change.scale) / 100 : null;
   return a > 0 && c > 0 ? c / a - 1 : null;
 }
-function stateMean(b: Bars, tl: RegimeTL, state: number, before: string | undefined, minDays: number, change?: SRChange): number | null {
+function stateMean(b: Bars, tl: RegimeTL, state: number, before: string | undefined, minDays: number, change?: SRChange, bar?: BarMode): number | null {
   let s = 0, n = 0;
   for (let i = 1; i < b.length; i++) {
     if (before && b[i].date >= before) break;
@@ -544,17 +558,17 @@ function stateMean(b: Bars, tl: RegimeTL, state: number, before: string | undefi
     const r = dayChange(b[i - 1].close, b[i].close, change);
     if (r !== null) { s += r; n++; }
   }
-  return n >= minDays ? (s / n) * 252 * 100 : null;
+  return n >= minDays ? (s / n) * perYear(bar) * 100 : null;
 }
 
-export function regimeScores(barsBy: Record<string, Bars>, tl: RegimeTL, state: number, before?: string, minDays = 126, change?: SRChange): Map<string, number> {
+export function regimeScores(barsBy: Record<string, Bars>, tl: RegimeTL, state: number, before?: string, minDays = 126, change?: SRChange, bar?: BarMode): Map<string, number> {
   const out = new Map<string, number>();
   if (state < 0) return out;
-  for (const [t, b] of Object.entries(barsBy)) { const v = stateMean(b, tl, state, before, minDays, change); if (v !== null && Number.isFinite(v)) out.set(t, v); }
+  for (const [t, b] of Object.entries(barsBy)) { const v = stateMean(b, tl, state, before, minDays, change, bar); if (v !== null && Number.isFinite(v)) out.set(t, v); }
   return out;
 }
 
-export interface RegimeValidateInput { bars: Record<string, Bars>; tl: RegimeTL; metas: GSMeta[]; scope: string[]; levels: string[]; horizonBars?: number; minDays?: number; permutations?: number; kBear?: number; kBull?: number; change?: SRChange }
+export interface RegimeValidateInput { bars: Record<string, Bars>; tl: RegimeTL; metas: GSMeta[]; scope: string[]; levels: string[]; horizonBars?: number; minDays?: number; permutations?: number; kBear?: number; kBull?: number; change?: SRChange; bar?: BarMode }
 
 /**
  * Regimes: every `horizonBars` (non-overlapping), read the state known that day, score each name
@@ -563,14 +577,14 @@ export interface RegimeValidateInput { bars: Record<string, Bars>; tl: RegimeTL;
  * scores of a DIFFERENT state (is it the regime, or just the group?); (2) a random same-size group.
  */
 export function validateRegimes(p: RegimeValidateInput, onProgress?: (d: number, t: number) => void): PGValidateResult {
-  const H = p.horizonBars ?? 21, minDays = p.minDays ?? 126;
+  const H = p.horizonBars ?? inBars(21, p.bar), minDays = p.minDays ?? inBars(126, p.bar), YEAR = perYear(p.bar);
   const names = p.scope.filter((t) => p.bars[t]?.length);
   const metaBy = new Map(p.metas.map((m) => [m.ticker, m]));
   let seed = 1618; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const ref = names.reduce((best, t) => (p.bars[t].length > (p.bars[best]?.length ?? 0) ? t : best), names[0]);
   const cal = ref ? p.bars[ref].map((x) => x.date) : [];
   const checks: string[] = [];
-  for (let i = 756; i + H < cal.length; i += H) checks.push(cal[i]);
+  for (let i = 3 * YEAR; i + H < cal.length; i += H) checks.push(cal[i]);
   const fwd = (t: string, iso: string) => { const b = p.bars[t]; const i = idxAtOrBefore(b, iso); return i < 0 ? null : chg(b, i, i + H, p.change); };
   const groupFwd = (members: string[], iso: string) => {
     const xs = members.map((t) => fwd(t, iso)).filter((x): x is number => x !== null && Number.isFinite(x));
@@ -601,7 +615,7 @@ export function validateRegimes(p: RegimeValidateInput, onProgress?: (d: number,
       const b = p.bars[t], pr = pre.get(t)!;
       let lo = 0, hi = b.length; while (lo < hi) { const m = (lo + hi) >> 1; if (b[m].date < iso) lo = m + 1; else hi = m; }
       const n = pr.cnt[state]?.[lo] ?? 0;
-      if (n >= minDays) out.set(t, (pr.sum[state][lo] / n) * 252 * 100);
+      if (n >= minDays) out.set(t, (pr.sum[state][lo] / n) * YEAR * 100);
     }
     return out;
   };
@@ -662,27 +676,29 @@ export function validateRegimes(p: RegimeValidateInput, onProgress?: (d: number,
 
 // ── Current ranges for the panels (same history rules, as of today) ─────────
 
-const mtCache = new WeakMap<Bars, MonthTable>();
-const mtCacheLevel = new WeakMap<Bars, MonthTable>();
-const mt = (b: Bars, change?: SRChange) => {
-  const cache = change?.mode === "level" ? mtCacheLevel : mtCache;
-  let t = cache.get(b); if (!t) { t = monthTable(b, change); cache.set(b, t); } return t;
+const mtCache = new WeakMap<Bars, Map<string, MonthTable>>();
+const mt = (b: Bars, change?: SRChange, bar?: BarMode) => {
+  const key = `${change?.mode === "level" ? "l" : "p"}|${bar ?? "daily"}`;
+  let m = mtCache.get(b); if (!m) { m = new Map(); mtCache.set(b, m); }
+  let t = m.get(key); if (!t) { t = monthTable(b, change, bar); m.set(key, t); } return t;
 };
 /** Monthly: the group's excess in month m over every complete prior year. */
-export function monthlyGroupRange(bars: Record<string, Bars>, members: string[], m: number, change?: SRChange): GroupRange | null {
+export function monthlyGroupRange(bars: Record<string, Bars>, members: string[], m: number, change?: SRChange, bar?: BarMode): GroupRange | null {
   const now = new Date(), Y = now.getFullYear(), curM = now.getMonth() + 1;
   const years = new Set<number>();
-  for (const t of members) if (bars[t]) for (const y of mt(bars[t], change).years) if (y < Y || (y === Y && m < curM)) years.add(y);
-  const vals = [...years].map((y) => meanOf(members.map((t) => { const v = bars[t] ? mt(bars[t], change).rets.get(y)?.[m - 1] : undefined; return v === undefined || !Number.isFinite(v) ? null : v; }), Math.max(2, Math.ceil(members.length / 2))) ?? NaN);
+  for (const t of members) if (bars[t]) for (const y of mt(bars[t], change, bar).years) if (y < Y || (y === Y && m < curM)) years.add(y);
+  const vals = [...years].map((y) => meanOf(members.map((t) => { const v = bars[t] ? mt(bars[t], change, bar).rets.get(y)?.[m - 1] : undefined; return v === undefined || !Number.isFinite(v) ? null : v; }), Math.max(2, Math.ceil(members.length / 2))) ?? NaN);
   return rangeFromValues(vals);
 }
 /** Seasonal Rank: the group's excess over the next horizon from today's MM-DD in every prior year. */
-export function seasonalRankGroupRange(bars: Record<string, Bars>, members: string[], iso: string, horizonDays: number, change?: SRChange): GroupRange | null {
+export function seasonalRankGroupRange(bars: Record<string, Bars>, members: string[], iso: string, horizonDays: number, change?: SRChange, bar?: BarMode): GroupRange | null {
   const y0 = +iso.slice(0, 4);
   const vals: number[] = [];
+  const coarse = !!bar && bar !== "daily";
   for (let y = y0 - 1; y >= y0 - 25; y--) {
     const s = `${y}${iso.slice(4)}`.replace(/-02-29$/, "-02-28"), e = isoAddDays(s, horizonDays);
-    const v = meanOf(members.map((t) => { const b = bars[t]; if (!b) return null; const i = idxOnOrAfter(b, s), j = idxOnOrAfter(b, e); return i < 0 || j < 0 ? null : change?.mode === "level" ? (j > i ? srChange(b[i].close, b[j].close, change) : null) : chg(b, i, j); }), Math.max(2, Math.ceil(members.length / 2)));
+    // Weekly / monthly bars: the bar on or before each end (as the Seasonal Rank table).
+    const v = meanOf(members.map((t) => { const b = bars[t]; if (!b) return null; const i = coarse ? idxAtOrBefore(b, s) : idxOnOrAfter(b, s), j = coarse ? (e <= b[b.length - 1].date ? idxAtOrBefore(b, e) : -1) : idxOnOrAfter(b, e); return i < 0 || j < 0 ? null : change?.mode === "level" ? (j > i ? srChange(b[i].close, b[j].close, change) : null) : chg(b, i, j); }), Math.max(2, Math.ceil(members.length / 2)));
     if (v !== null) vals.push(v);
   }
   return rangeFromValues(vals);
@@ -699,15 +715,15 @@ export function momentumGroupRange(bars: Record<string, Bars>, members: string[]
   return rangeFromValues(vals);
 }
 /** Event Returns: the group's reaction at past events (macro: each release; company: each quarter's first event per member). */
-export function eventGroupRange(bars: Record<string, Bars>, eventsBy: Record<string, string[]>, members: string[], w: number, macro: boolean, change?: SRChange): GroupRange | null {
+export function eventGroupRange(bars: Record<string, Bars>, eventsBy: Record<string, string[]>, members: string[], w: number, macro: boolean, change?: SRChange, bar?: BarMode): GroupRange | null {
   const need = Math.max(2, Math.ceil(members.length / 2));
   const vals: number[] = [];
   if (macro) {
     const all = [...new Set(members.flatMap((t) => eventsBy[t] ?? []))].sort().slice(-80);
-    for (const e of all) { const v = meanOf(members.map((t) => (bars[t] && (eventsBy[t] ?? []).includes(e) ? eventReaction(bars[t], e, w, change) : null)), need); if (v !== null) vals.push(v); }
+    for (const e of all) { const v = meanOf(members.map((t) => (bars[t] && (eventsBy[t] ?? []).includes(e) ? eventReaction(bars[t], e, w, change, bar) : null)), need); if (v !== null) vals.push(v); }
   } else {
     const byQ = new Map<string, (number | null)[]>();
-    for (const t of members) for (const e of eventsBy[t] ?? []) { if (!bars[t]) continue; const q = `${e.slice(0, 4)}Q${Math.floor((+e.slice(5, 7) - 1) / 3)}`; const arr = byQ.get(q) ?? []; arr.push(eventReaction(bars[t], e, w, change)); byQ.set(q, arr); }
+    for (const t of members) for (const e of eventsBy[t] ?? []) { if (!bars[t]) continue; const q = `${e.slice(0, 4)}Q${Math.floor((+e.slice(5, 7) - 1) / 3)}`; const arr = byQ.get(q) ?? []; arr.push(eventReaction(bars[t], e, w, change, bar)); byQ.set(q, arr); }
     for (const arr of byQ.values()) { const v = meanOf(arr, need); if (v !== null) vals.push(v); }
   }
   return rangeFromValues(vals);
