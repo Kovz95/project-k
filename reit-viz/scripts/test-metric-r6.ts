@@ -2,6 +2,8 @@
 //   P14 Universal technical-on-metric: the close-only view, refusals, a planted metric dip fires
 //   z-score longs whose outcome is price's rally; price rows bit-identical to the pre-change sweep
 //   (scripts/fixtures/metric-r6-old/universalSweep.ts); pairs untouched.
+//   P15 MTF Setups conditions on a metric: close-only bundle, no high / low families or hourly,
+//   refusals, returns on price; price scan bit-identical vs scripts/fixtures/metric-r6-old/mtfEngine.ts.
 //   P13 metric features (lib/similarMetricFeatures): keys, labels, z252 / Δ63 math and units,
 //   causality, density gate; Setups Screener price-only run bit-identical to the pre-change engine.
 //   P12 Fib on a metric: the close-only feed (high = low = close) on a synthetic metric finds the
@@ -15,6 +17,11 @@ import * as OLD_SWEEP from "./fixtures/metric-r6-old/universalSweep";
 import * as MF from "../client/src/lib/similarMetricFeatures";
 import * as SETUPS from "../client/src/lib/setupsScreenEngine";
 import * as OLD_SETUPS from "./fixtures/metric-r6-old/setupsScreenEngine";
+import * as MTFD from "../client/src/lib/mtfData";
+import * as MTFC from "../client/src/lib/mtfConditions";
+import * as MTFE from "../client/src/lib/mtfEngine";
+import * as OLD_MTFC from "./fixtures/metric-r6-old/mtfConditions";
+import * as OLD_MTFE from "./fixtures/metric-r6-old/mtfEngine";
 import { UNIVERSAL_SIGNAL_CATALOG, defaultEnabledSignalIds, type SeriesBundle } from "../client/src/lib/universalSignalCatalog";
 
 let fails = 0;
@@ -154,6 +161,44 @@ function weekdays(from: string, n: number): string[] {
   // A pair subject never loads a metric (no network call, no note).
   const ap = await SETUPS.analyzeOneTicker({ ...args, ticker: "A/B", enabled: new Set([...args.enabled, key]) });
   check("a pair skips metric features (same result as price-only)", same({ ...ap, ticker: "SYN" }, a1));
+}
+
+// ═══ P15 MTF Setups conditions on a metric ═══
+{
+  const N = 1500;
+  const dates = weekdays("2019-01-01", N);
+  const r = (() => { let a = 5; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
+  let px = 50; const closes = dates.map(() => (px *= Math.exp(0.012 * (r() - 0.5))));
+  const price: MTFD.DailySeriesInput = { dates, opens: closes, highs: closes.map((c) => c * 1.01), lows: closes.map((c) => c * 0.99), closes, adjCloses: closes, volumes: closes.map(() => 1e6) };
+  // A metric that starts at bar 40, daily, mean-reverting around 15.
+  let m = 15; const pts = dates.slice(40).map((time) => ({ time, value: (m = 15 + 0.95 * (m - 15) + 0.3 * (r() - 0.5)) }));
+  const b = MTFD.metricMtfBundleFrom("SYN", "P/FFO FY2", price, pts);
+  check("metric bundle: close-only, no hourly, from the metric's first value", b.closeOnly === "P/FFO FY2" && !b.hourly && b.daily.keys[0] === dates[40] && b.daily.bars.every((x) => x.high === x.close && x.low === x.close));
+  check("outcome is the price on the same daily / monthly bars", b.outcome!.daily.length === b.daily.keys.length && b.outcome!.daily[10] === closes[50] && b.outcome!.monthly.length === b.monthly.keys.length && b.outcome!.monthly.every((v, i) => v === b.outcome!.daily[b.monthlyDailyIndexMap[i]]));
+  const inst = MTFC.conditionInstances(b);
+  check("no high / low families and no hourly legs on a metric", inst.length > 0 && inst.every((i) => !MTFC.OHLC_FAMILIES.has(i.def.family) && i.tf !== "H"), `${inst.length} legs`);
+  const priceLike: any = { ...b }; delete priceLike.closeOnly; delete priceLike.outcome;
+  check("the same bars without closeOnly offer the high / low families too", OLD_MTFC.conditionInstances(priceLike).length > inst.length);
+  const throws = (fn: () => unknown) => { try { fn(); return false; } catch { return true; } };
+  check("a ≤0 metric is refused", throws(() => MTFD.metricMtfBundleFrom("SYN", "M", price, pts.map((p) => ({ ...p, value: p.value - 15 })))));
+  check("a quarterly metric is refused", throws(() => MTFD.metricMtfBundleFrom("SYN", "M", price, dates.filter((_, i) => i % 63 === 0).map((time, i) => ({ time, value: 10 + i })))));
+  check("a name without the metric is refused", throws(() => MTFD.metricMtfBundleFrom("SYN", "M", price, [])));
+
+  const settings = { ...MTFE.DEFAULT_MTF_SETTINGS, deepScan: false, hitRateThreshold: 0, minOccurrences: 5, freqFloorPerYear: 0 };
+  const cancelRef = { current: false };
+  const res = await MTFE.runMtfScan({ bundle: b, settings, onProgress: () => {}, cancelRef });
+  check("metric scan finds setups, each tagged with the metric", res.qualified.length > 0 && res.qualified.every((x) => x.source === "P/FFO FY2"), `${res.qualified.length} rows`);
+  // Re-derive one row's stats on price (outcome) and on the metric: they must match price.
+  const row = res.qualified[0];
+  const matrix = MTFC.computeConditionMatrix(b, "D", row.legs);
+  const { entries } = MTFE.conjunctionEntries(row.legs.map((l) => matrix.get(l.key)!));
+  const onPrice = MTFE.evaluateForwardStats(b.outcome!.daily, entries, row.direction, settings.targetPct / 100, settings.cooldownBars, MTFE.DAILY_MTF_HORIZONS).rows;
+  const onMetric = MTFE.evaluateForwardStats(b.daily.closes, entries, row.direction, settings.targetPct / 100, settings.cooldownBars, MTFE.DAILY_MTF_HORIZONS).rows;
+  check("its returns are measured on price, not the metric", same(row.rows, onPrice) && !same(row.rows, onMetric));
+  // Price path: on a bundle without closeOnly the scan is bit-identical to the pre-change engine.
+  const nNew = await MTFE.runMtfScan({ bundle: priceLike, settings, onProgress: () => {}, cancelRef });
+  const nOld = await OLD_MTFE.runMtfScan({ bundle: priceLike, settings: settings as any, onProgress: () => {}, cancelRef });
+  check("price scan is bit-identical to the pre-change engine", same(nNew, nOld) && nNew.qualified.every((x) => !x.source), `${nNew.qualified.length} rows`);
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

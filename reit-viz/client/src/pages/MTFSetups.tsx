@@ -27,7 +27,11 @@ import { RUN_LANES, scopeTargets } from "@/lib/boundedRun";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
-import { buildMtfBundle, buildPairMtfBundle, type MtfBundle, type Timeframe } from "@/lib/mtfData";
+import { buildMtfBundle, buildPairMtfBundle, buildMetricMtfBundle, primeDailyMetrics, type MtfBundle, type Timeframe } from "@/lib/mtfData";
+import MetricChangeControl from "@/components/MetricChangeControl";
+import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { OHLC_FAMILIES } from "@/lib/mtfConditions";
 import {
   MTF_CONDITIONS,
   conditionInstances,
@@ -259,6 +263,8 @@ export default function MTFSetups() {
   const [bundleErr, setBundleErr] = useState<string | null>(null);
   const [bundleLoading, setBundleLoading] = useState(false);
   const ambientLabel = scope === "pair" ? (pairA && pairB ? `${pairA}/${pairB}` : "") : ticker;
+  // Conditions on a metric (P15): single names only; pairs keep their ratio.
+  const metricSel = scope === "pair" || scope === "combos" ? null : settings.condMetric ?? null;
   useEffect(() => {
     let active = true;
     setBundle(null);
@@ -274,12 +280,12 @@ export default function MTFSetups() {
       return;
     }
     setBundleLoading(true);
-    (scope === "pair" ? buildPairMtfBundle(pairA, pairB) : buildMtfBundle(ticker))
+    (scope === "pair" ? buildPairMtfBundle(pairA, pairB) : metricSel ? buildMetricMtfBundle(ticker, metricSel) : buildMtfBundle(ticker))
       .then((b) => { if (active) setBundle(b); })
       .catch((e) => { if (active) setBundleErr(String(e?.message ?? e)); })
       .finally(() => { if (active) setBundleLoading(false); });
     return () => { active = false; };
-  }, [ticker, scope, pairA, pairB, workbookTickers.length > 0]);
+  }, [ticker, scope, pairA, pairB, workbookTickers.length > 0, metricSel]);
 
   const effectiveBase: "H" | "D" | "M" = settings.baseTf === "H" && bundle && !bundle.hourly ? "D" : settings.baseTf;
 
@@ -306,8 +312,10 @@ export default function MTFSetups() {
     const keep = perSymbolKeep(scanTargets.length);
     // Only an Hourly base reads hourly bars.
     const loadOpts = { skipHourly: multi && settings.baseTf !== "H" };
+    // A metric run over many names batch-loads the metric once (P15).
+    if (metricSel && multi) await primeDailyMetrics(scanTargets.filter((t) => t.kind === "ticker").map((t) => (t as any).ticker), metricSel);
     const load = (t: ScanTarget): Promise<MtfBundle> => t.kind === "ticker"
-      ? scope === "single" && bundle && !asOf ? Promise.resolve(bundle) : buildMtfBundle(t.ticker, asOf || undefined, loadOpts)
+      ? scope === "single" && bundle && !asOf ? Promise.resolve(bundle) : metricSel ? buildMetricMtfBundle(t.ticker, metricSel, asOf || undefined) : buildMtfBundle(t.ticker, asOf || undefined, loadOpts)
       : scope === "pair" && bundle && !asOf ? Promise.resolve(bundle) : buildPairMtfBundle(t.a, t.b, asOf || undefined, loadOpts);
     // The engine is CPU work, so symbols run in turn while the next few load.
     const loading = new Map<number, Promise<MtfBundle | string>>();
@@ -370,6 +378,7 @@ export default function MTFSetups() {
     return MTF_CONDITIONS.map((def) => {
       const cells = (["H", "D", "W", "M"] as Timeframe[]).map((tf) => {
         if (!def.tfs.includes(tf)) return null;
+        if (bundle.closeOnly && OHLC_FAMILIES.has(def.family)) return { on: null as boolean | null, value: "n/a" };
         const tfs = tf === "H" ? bundle.hourly : tf === "D" ? bundle.daily : tf === "W" ? bundle.weekly : bundle.monthly;
         if (!tfs) return { on: null as boolean | null, value: null as string | null };
         const states = def.compute(tfs);
@@ -405,8 +414,9 @@ export default function MTFSetups() {
     if (entries.length === 0) { setCustomErr("This combination never turned on in the available history."); return; }
     const base = effectiveBase === "H" ? bundle.hourly! : effectiveBase === "M" ? bundle.monthly : bundle.daily;
     const horizons = horizonsForBase(effectiveBase);
+    const outCloses = bundle.outcome ? (effectiveBase === "M" ? bundle.outcome.monthly : bundle.outcome.daily) : base.closes;
     const { rows, acceptedIndices } = evaluateForwardStats(
-      base.closes, entries, customDir, settings.targetPct / 100, settings.cooldownBars, horizons,
+      outCloses, entries, customDir, settings.targetPct / 100, settings.cooldownBars, horizons,
     );
     const q = rows.find((r) => r.horizon === settings.horizonLabel) ?? rows[0];
     const entryLabelOf = (idx: number) => (effectiveBase === "H" ? bundle.hourlyDates[idx] : effectiveBase === "M" ? bundle.monthly.keys[idx] : bundle.daily.keys[idx]);
@@ -559,6 +569,18 @@ export default function MTFSetups() {
       window.location.hash = "#/";
       return;
     }
+    if (r.source) {
+      // Conditions found on a metric (P15): open that metric's chart with the entries.
+      sendConfigToCharts({
+        ticker: r.symbol,
+        series: { kind: "metric", metric: r.source },
+        label: `${r.legs.map((l) => l.label).join(" + ")} on ${r.source} (${r.direction})`,
+        source: "research:mtf",
+        indicators: [],
+        signals: r.entryLabels.map((date) => ({ date, direction: r.direction === "long" ? "up" : "down", label: "MTF setup" })),
+      });
+      return;
+    }
     emitChartSignals(signalsFor(r.symbol));
   };
 
@@ -681,6 +703,18 @@ export default function MTFSetups() {
               </div>
             </>
           )}
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" data-testid="mtf-metric-wrap">
+            <Hinted id="mtf-metric" span hint={{ does: "What the conditions read: price (default) or a workbook metric, e.g. RSI, MA and 252-bar-range conditions on P/FFO FY2 across daily, weekly and monthly bars.", read: "On a metric, the bars are the metric carried onto price dates, close-only, daily and up (no hourly). Conditions that need highs / lows (stochastics, ADX / DMI, CCI, %R, Aroon, Supertrend, PSAR, Keltner, Donchian, Ichimoku) are off. Hit rate and returns are still measured on price.", note: "Single names only: pairs keep their ratio. Names whose metric is quarterly / monthly, has gaps or reaches zero or below are skipped. Changing it clears the scan." }}><span>Conditions on</span></Hinted>
+            <MetricChangeControl
+              metric={metricSel ?? "close"}
+              onChange={(v) => {
+                const m = normalizeMetricParam(v.metric);
+                setScan(null); setSkipped([]); setScanNote(null);
+                setSettings((prev) => { const { condMetric: _c, ...rest } = prev; return isPriceMetric(m) ? rest : { ...rest, condMetric: m }; });
+              }}
+              testIdPrefix="mtf-metric" hideChange disabled={scanning || scope === "pair" || scope === "combos"}
+            />
+          </span>
           <div className="flex items-center rounded border border-border overflow-hidden">
             {(["M", "D", "H"] as const).map((tf) => (
               <Hinted key={tf} id={`mtf-base-${tf}`} hint={tf === "H" && !!bundle && !bundle.hourly ? { does: "No usable 60-minute data for this symbol — the scan runs on the Daily base only." } : undefined}><button
@@ -767,6 +801,11 @@ export default function MTFSetups() {
           {scanTargets.length > 1 && (
             <span className="text-[10px] text-muted-foreground font-mono">
               {scanTargets.length} symbols
+            </span>
+          )}
+          {metricSel && (
+            <span className="text-[10px] text-amber-300" data-testid="mtf-metric-note">
+              Conditions read {metricSel} (close-only, daily and up): {OHLC_FAMILIES.size} high / low families and the hourly base are off; returns are on price.
             </span>
           )}
           {settings.baseTf === "H" && scanTargets.length >= LARGE_RUN_NAMES && (

@@ -21,7 +21,9 @@ import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { boundedSet } from "@/lib/boundedCache";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { getMetricSeries } from "@/lib/dataService";
-import { isPriceMetric } from "@shared/metricChange";
+import { isPriceMetric, carryForwardOntoDates } from "@shared/metricChange";
+import { densityGate } from "@shared/metricDensity";
+import { maxStaleLag } from "@shared/derivedMetrics";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { dateOfTimestamp } from "@/lib/chartFrequency";
 import type { DataPoint, OhlcBar } from "@/lib/indicators";
@@ -70,6 +72,12 @@ export interface MtfBundle {
   dailyToWeekly: Int32Array;
   /** Last USABLE monthly idx per daily bar (-1 = none yet). */
   dailyToMonthly: Int32Array;
+  /** Conditions on a METRIC (docs/metric-expansion-partial-plan.md P15): the bars are the
+   *  metric, close-only (O = H = L = C), daily-and-up, so only close-only conditions apply. */
+  closeOnly?: string;
+  /** With `closeOnly`: the traded price on the daily / monthly base axes, where forward
+   *  returns are measured (the conditions read the metric, the outcome stays on price). */
+  outcome?: { daily: number[]; monthly: number[] };
 }
 
 const MIN_HOURLY_BARS = 250; // below this, hourly analysis is meaningless
@@ -181,6 +189,57 @@ export async function fetchDailyMetric(ticker: string, metric = "close"): Promis
   const dates = rows.map((r) => r.d);
   const vals = rows.map((r) => r.v);
   return { dates, opens: vals, highs: vals, lows: vals, closes: vals, adjCloses: vals, volumes: [], synthetic: true };
+}
+
+/**
+ * Conditions on a metric, outcomes on price (P15): the metric carried onto the name's price
+ * dates (as of each print, stale after maxStaleLag) from its first value on, read close-only
+ * (O = H = L = C), no hourly bars. `outcome` carries the adjusted close on the same daily /
+ * monthly bars. Throws (the page lists it as skipped) for a name without the metric, a
+ * quarterly / monthly series, one with holes, or one that reaches zero or below (the
+ * %-threshold conditions — near the 252-bar high / low, % from an MA — need a positive series).
+ */
+export async function buildMetricMtfBundle(ticker: string, metric: string, asOf?: string): Promise<MtfBundle> {
+  const price = await fetchDailyAnySymbol(ticker);
+  if (!price || !price.dates.length) throw new Error(`No daily data for ${ticker}`);
+  const primed = primedDailyMetric.get(`${metric}|${ticker}`);
+  const pts = primed ?? (await getMetricSeries(ticker, metric).catch(() => []));
+  return metricMtfBundleFrom(ticker, metric, price, pts, asOf);
+}
+
+/** buildMetricMtfBundle's assembly from already-loaded price + metric points (pure). */
+export function metricMtfBundleFrom(
+  ticker: string, metric: string, price: DailySeriesInput,
+  rawPts: ReadonlyArray<{ time: string; value: number }>, asOf?: string,
+): MtfBundle {
+  const pts = rawPts
+    .filter((p) => Number.isFinite(p.value))
+    .map((p) => ({ time: p.time.slice(0, 10), value: p.value }));
+  if (!pts.length) throw new Error(`no ${metric} for this name`);
+  const g = densityGate("seasonal", pts);
+  if (g.verdict === "block") throw new Error(`${metric}: ${g.reason}`);
+  const adj = price.adjCloses.length === price.dates.length ? price.adjCloses : price.closes;
+  const carried = carryForwardOntoDates(pts, price.dates, maxStaleLag(metric));
+  const start = carried.findIndex((v) => v !== null);
+  if (start < 0) throw new Error(`no ${metric} on this name's price dates`);
+  let end = carried.length;
+  while (end > start && carried[end - 1] === null) end--;
+  const vals: number[] = [];
+  for (let i = start; i < end; i++) {
+    const v = carried[i];
+    if (v === null) throw new Error(`${metric} has gaps`);
+    if (!(v > 0)) throw new Error(`${metric} reaches zero or below`);
+    vals.push(v);
+  }
+  const dates = price.dates.slice(start, end);
+  const daily0: DailySeriesInput = { dates, opens: vals, highs: vals, lows: vals, closes: vals, adjCloses: vals, volumes: [], synthetic: true };
+  const cut = cutMtfInputsAsOf(daily0, [], asOf);
+  if (cut.daily.dates.length < 60) throw new Error(`only ${cut.daily.dates.length} days of ${metric}${asOf ? ` on or before ${asOf}` : ""}`);
+  const b = assembleBundle(ticker.toUpperCase(), cut.daily, []);
+  const priceByDate = new Map(price.dates.map((d, i) => [d, adj[i]]));
+  const outDaily = b.daily.keys.map((d) => priceByDate.get(d) ?? NaN);
+  const outMonthly = b.monthlyDailyIndexMap.map((di) => (di >= 0 ? outDaily[di] : NaN));
+  return { ...b, closeOnly: metric, outcome: { daily: outDaily, monthly: outMonthly } };
 }
 
 /** Daily + hourly inputs cut after `asOf` (YYYY-MM-DD) — the "As of" replay. */

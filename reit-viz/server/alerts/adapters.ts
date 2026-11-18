@@ -987,6 +987,11 @@ const seasonalUpcoming: Adapter = async (spec) => {
 const mtfSetups: Adapter = async (spec) => {
   const eng = await import("@/lib/mtfScanAlert");
   const multi = spec.targets.length > 1;
+  // Conditions on a metric (P15): batch-load it for the single names first.
+  if (spec.settings?.condMetric && multi) {
+    const md = await import("@/lib/mtfData");
+    await md.primeDailyMetrics((spec.targets as any[]).filter((t) => t.kind === "ticker").map((t) => t.ticker), spec.settings.condMetric);
+  }
   const parts = await boundedMap(spec.targets as any[], (t) => eng.runMtfScanTarget(t, spec.settings, multi), { concurrency: SWEEP_LANES });
   const rows = parts.flatMap((p) => p.rows);
   const baseBars = new Map(parts.flatMap((p) => [...p.baseBars]));

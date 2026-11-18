@@ -520,6 +520,15 @@ for (const p of [50, 200]) {
 
 // ── Instances + projection ──────────────────────────────────────────────────
 
+/** Families that read intrabar highs / lows (stochastics, ADX / DMI, CCI, %R, Aroon,
+ *  Supertrend, PSAR, Keltner, Donchian, Ichimoku). On a close-only metric bundle (P15)
+ *  they'd read H = L = C, so they're left out. */
+export const OHLC_FAMILIES: ReadonlySet<ConditionFamily> = new Set<ConditionFamily>([
+  "stoch", "adx", "dmi", "cci", "willr", "aroon", "supertrend", "psar", "keltner", "donchian", "ichimoku", "ichimoku_tk",
+]);
+/** Does this condition apply to the bundle (close-only metric bundles skip the OHLC families)? */
+export const conditionApplies = (def: ConditionDef, bundle: MtfBundle): boolean => !bundle.closeOnly || !OHLC_FAMILIES.has(def.family);
+
 function tfSeriesOf(bundle: MtfBundle, tf: Timeframe): TfSeries | null {
   return tf === "H" ? bundle.hourly : tf === "D" ? bundle.daily : tf === "W" ? bundle.weekly : bundle.monthly;
 }
@@ -528,6 +537,7 @@ function tfSeriesOf(bundle: MtfBundle, tf: Timeframe): TfSeries | null {
 export function conditionInstances(bundle: MtfBundle): ConditionInstance[] {
   const out: ConditionInstance[] = [];
   for (const def of MTF_CONDITIONS) {
+    if (!conditionApplies(def, bundle)) continue;
     for (const tf of def.tfs) {
       if (tf === "H" && !bundle.hourly) continue;
       out.push({ def, tf, key: `${def.id}@${tf}`, label: `${def.label} @${tf}` });

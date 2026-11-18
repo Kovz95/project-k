@@ -65,6 +65,9 @@ export interface MtfSettings {
    */
   freqFloorPerYear: number;
   deepScan: boolean;
+  /** Conditions on a workbook METRIC (P15; single names only, daily-and-up, close-only
+   *  conditions). Forward returns stay on price. Absent = price. */
+  condMetric?: string;
 }
 
 // targetPct 3: REITs rarely make a 5% favorable excursion inside a month, so
@@ -128,6 +131,8 @@ export interface MtfSetupRow {
   activeNow: boolean;
   /** ≤ 20 recent entry labels (daily-date strings) for chart hand-off. */
   entryLabels: string[];
+  /** The metric the conditions read (P15). Absent = price / the pair ratio. */
+  source?: string;
 }
 
 // ── Kernel ──────────────────────────────────────────────────────────────────
@@ -265,6 +270,8 @@ export async function runMtfScan(opts: {
   const base = baseTf === "H" ? bundle.hourly! : baseTf === "M" ? bundle.monthly : bundle.daily;
   const horizons = horizonsForBase(baseTf);
   const targetFraction = settings.targetPct / 100;
+  // A close-only metric bundle (P15): conditions read the metric, returns are measured on price.
+  const outcomeCloses = bundle.outcome ? (baseTf === "M" ? bundle.outcome.monthly : bundle.outcome.daily) : base.closes;
 
   const instances = conditionInstances(bundle);
   const matrix = computeConditionMatrix(bundle, baseTf, instances);
@@ -289,7 +296,7 @@ export async function runMtfScan(opts: {
     const out: MtfSetupRow[] = [];
     for (const direction of ["long", "short"] as MtfDirection[]) {
       const { rows, acceptedIndices } = evaluateForwardStats(
-        base.closes,
+        outcomeCloses,
         entries,
         direction,
         targetFraction,
@@ -318,6 +325,7 @@ export async function runMtfScan(opts: {
         lastFiredLabel: entryLabelOf(lastFiredIdx),
         activeNow,
         entryLabels: [...new Set(entries.slice(-20).map(entryLabelOf))],
+        ...(bundle.closeOnly ? { source: bundle.closeOnly } : {}),
       });
     }
     return out;

@@ -3,7 +3,7 @@
 // build the bundle (ticker or A/B pair), runMtfScan (which falls back to the
 // Daily base when a symbol has no usable hourly data), and on a multi-symbol
 // scan keep each symbol's top PER_SYMBOL_KEEP by hit rate.
-import { buildMtfBundle, buildPairMtfBundle } from "@/lib/mtfData";
+import { buildMtfBundle, buildPairMtfBundle, buildMetricMtfBundle } from "@/lib/mtfData";
 import { runMtfScan, type MtfSettings, type MtfSetupRow } from "@/lib/mtfEngine";
 
 export const MTF_PER_SYMBOL_KEEP = 300;
@@ -16,7 +16,8 @@ export async function runMtfScanTarget(t: MtfScanTarget, settings: MtfSettings, 
   const baseBars = new Map<string, number>();
   let b;
   try {
-    b = t.kind === "ticker" ? await buildMtfBundle(t.ticker) : await buildPairMtfBundle(t.a, t.b);
+    // Conditions on a metric (P15): single names read the metric; pairs keep the ratio.
+    b = t.kind === "ticker" ? (settings.condMetric ? await buildMetricMtfBundle(t.ticker, settings.condMetric) : await buildMtfBundle(t.ticker)) : await buildPairMtfBundle(t.a, t.b);
   } catch {
     return { rows: [], baseBars };
   }
