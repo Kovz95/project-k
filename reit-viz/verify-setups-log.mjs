@@ -75,7 +75,7 @@ try {
   }
 
   // ── B. a TEST log with a back-filled month-end, scored in the UI ──
-  const legs = ['AMT', 'ARE', 'AVB', 'DLR', 'EQIX', 'EQR', 'O', 'PLD', 'PSA', 'SPG', 'VTR', 'WELL'];
+  const legs = ['AMT', 'ARE', 'DLR', 'EQIX', 'ESS', 'MAA', 'O', 'PLD', 'PSA', 'SPG', 'VTR', 'WELL'];
   const c = await api('POST', '/api/setups-log', { name: 'TEST verify-setups-log', spec: { legs, settings: { zMin: 0.5 } } });
   const tid = c.log.id;
   if (!before.includes(tid)) made.push(tid);
