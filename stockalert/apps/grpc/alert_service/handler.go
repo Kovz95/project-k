@@ -331,6 +331,7 @@ func (s *Server) CreateAlert(ctx context.Context, req *alertv1.CreateAlertReques
 		MultiTimeframeParams: structToJSON(req.GetMultiTimeframeParams()),
 		MixedTimeframeParams: structToJSON(req.GetMixedTimeframeParams()),
 		RawPayload:           structToJSON(req.GetRawPayload()),
+		TriggerOnChange:      req.GetTriggerOnChange(),
 	}
 
 	alert, err := db.New(conn).CreateAlert(ctx, params)
@@ -376,6 +377,9 @@ func (s *Server) UpdateAlert(ctx context.Context, req *alertv1.UpdateAlertReques
 		MultiTimeframeParams: structToJSON(req.GetMultiTimeframeParams()),
 		MixedTimeframeParams: structToJSON(req.GetMixedTimeframeParams()),
 		RawPayload:           structToJSON(req.GetRawPayload()),
+		// Optional field: absent → NULL → the query keeps the stored value, so
+		// a client that doesn't send it can't reset alert-once mode.
+		TriggerOnChange: optionalBool(req.TriggerOnChange),
 	}
 
 	alert, err := db.New(conn).UpdateAlert(ctx, params)
@@ -504,6 +508,7 @@ func dbAlertToProto(a db.Alert) *alertv1.Alert {
 		Country:          a.Country.String,
 		Ratio:            a.Ratio.String,
 		IsRatio:          a.IsRatio.Bool,
+		TriggerOnChange:  a.TriggerOnChange,
 	}
 
 	if a.LastTriggered.Valid {
@@ -522,6 +527,15 @@ func dbAlertToProto(a db.Alert) *alertv1.Alert {
 	alert.RawPayload = jsonToStruct(a.RawPayload)
 
 	return alert
+}
+
+// optionalBool maps a proto3 `optional bool` to a nullable pgtype.Bool:
+// nil (field absent) → NULL, otherwise the value.
+func optionalBool(b *bool) pgtype.Bool {
+	if b == nil {
+		return pgtype.Bool{}
+	}
+	return pgtype.Bool{Bool: *b, Valid: true}
 }
 
 func parseUUID(s string) (pgtype.UUID, error) {

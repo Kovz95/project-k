@@ -210,7 +210,9 @@ CREATE TABLE IF NOT EXISTS alerts (
     mixed_timeframe_params JSONB,
     raw_payload        JSONB,
     created_at         TIMESTAMPTZ DEFAULT NOW(),
-    updated_at         TIMESTAMPTZ DEFAULT NOW()
+    updated_at         TIMESTAMPTZ DEFAULT NOW(),
+    -- Alert-once trigger mode; see database/sql/schema.sql (migration 010).
+    trigger_on_change  BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_ticker

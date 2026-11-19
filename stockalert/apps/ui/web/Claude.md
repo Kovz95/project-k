@@ -457,8 +457,16 @@ type AlertData = {
   createdAt: string | null;
   updatedAt: string | null;
   conditions?: unknown;         // google.protobuf.Struct — backend conditions JSON
+  triggerOnChange: boolean;     // alert-once mode: fire only on the bar the conditions become true
 };
 ```
+
+**`triggerOnChange`** (alerts.trigger_on_change, migration 010). When true, the
+checker re-evaluates the conditions as of the previous bar of the run timeframe
+and fires only if they were false there, so one setup gives one ping instead of
+one per run (`alert/trigger_mode.go`). It is an `optional bool` on
+`UpdateAlertRequest`: leave it `undefined` and the backend keeps the stored
+value, even though the rest of UpdateAlert is a full replace.
 
 **Conditions Struct format** (sent to backend):
 ```json

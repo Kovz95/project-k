@@ -249,7 +249,12 @@ CREATE TABLE IF NOT EXISTS alerts (
     mixed_timeframe_params JSONB,
     raw_payload        JSONB,
     created_at         TIMESTAMPTZ DEFAULT NOW(),
-    updated_at         TIMESTAMPTZ DEFAULT NOW()
+    updated_at         TIMESTAMPTZ DEFAULT NOW(),
+    -- Fire only when the conditions become true (false as of the previous bar
+    -- of the run timeframe) instead of on every run they hold. Kept last so
+    -- fresh and migrated databases share column order (RETURNING * is
+    -- positional). Migration 010.
+    trigger_on_change  BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_ticker

@@ -87,6 +87,8 @@ function EditAlertForm({ alert }: { alert: AlertData }) {
         multiTimeframeParams: alert.multiTimeframeParams,
         mixedTimeframeParams: alert.mixedTimeframeParams,
         rawPayload: alert.rawPayload,
+        // No toggle on this page yet (plan P3); round-trip the stored value.
+        triggerOnChange: alert.triggerOnChange,
       });
       toast.success("Alert updated");
       router.push("/alerts");

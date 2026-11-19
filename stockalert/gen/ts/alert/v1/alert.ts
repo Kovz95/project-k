@@ -72,7 +72,15 @@ export interface Alert {
   mixedTimeframeParams?: { [key: string]: any } | undefined;
   rawPayload?: { [key: string]: any } | undefined;
   createdAt?: Date | undefined;
-  updatedAt?: Date | undefined;
+  updatedAt?:
+    | Date
+    | undefined;
+  /**
+   * Alert-once mode: fire only on the bar the conditions become true (they
+   * were false as of the previous bar of the run timeframe), not on every run
+   * they hold. Default false = level-triggered (the original behaviour).
+   */
+  triggerOnChange: boolean;
 }
 
 /** ListAlerts (paginated) */
@@ -195,7 +203,11 @@ export interface CreateAlertRequest {
   isRatio: boolean;
   multiTimeframeParams?: { [key: string]: any } | undefined;
   mixedTimeframeParams?: { [key: string]: any } | undefined;
-  rawPayload?: { [key: string]: any } | undefined;
+  rawPayload?:
+    | { [key: string]: any }
+    | undefined;
+  /** see Alert.trigger_on_change */
+  triggerOnChange: boolean;
 }
 
 export interface CreateAlertResponse {
@@ -220,7 +232,15 @@ export interface UpdateAlertRequest {
   isRatio: boolean;
   multiTimeframeParams?: { [key: string]: any } | undefined;
   mixedTimeframeParams?: { [key: string]: any } | undefined;
-  rawPayload?: { [key: string]: any } | undefined;
+  rawPayload?:
+    | { [key: string]: any }
+    | undefined;
+  /**
+   * See Alert.trigger_on_change. Optional (has presence) because UpdateAlert
+   * replaces the whole row: an absent field keeps the stored value instead of
+   * resetting it to false.
+   */
+  triggerOnChange?: boolean | undefined;
 }
 
 export interface UpdateAlertResponse {
@@ -695,6 +715,7 @@ function createBaseAlert(): Alert {
     rawPayload: undefined,
     createdAt: undefined,
     updatedAt: undefined,
+    triggerOnChange: false,
   };
 }
 
@@ -759,6 +780,9 @@ export const Alert: MessageFns<Alert> = {
     }
     if (message.updatedAt !== undefined) {
       Timestamp.encode(toTimestamp(message.updatedAt), writer.uint32(178).fork()).join();
+    }
+    if (message.triggerOnChange !== false) {
+      writer.uint32(184).bool(message.triggerOnChange);
     }
     return writer;
   },
@@ -930,6 +954,14 @@ export const Alert: MessageFns<Alert> = {
           message.updatedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
           continue;
         }
+        case 23: {
+          if (tag !== 184) {
+            break;
+          }
+
+          message.triggerOnChange = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1001,6 +1033,11 @@ export const Alert: MessageFns<Alert> = {
         : isSet(object.updated_at)
         ? fromJsonTimestamp(object.updated_at)
         : undefined,
+      triggerOnChange: isSet(object.triggerOnChange)
+        ? globalThis.Boolean(object.triggerOnChange)
+        : isSet(object.trigger_on_change)
+        ? globalThis.Boolean(object.trigger_on_change)
+        : false,
     };
   },
 
@@ -1066,6 +1103,9 @@ export const Alert: MessageFns<Alert> = {
     if (message.updatedAt !== undefined) {
       obj.updatedAt = message.updatedAt.toISOString();
     }
+    if (message.triggerOnChange !== false) {
+      obj.triggerOnChange = message.triggerOnChange;
+    }
     return obj;
   },
 
@@ -1094,6 +1134,7 @@ export const Alert: MessageFns<Alert> = {
     message.rawPayload = object.rawPayload ?? undefined;
     message.createdAt = object.createdAt ?? undefined;
     message.updatedAt = object.updatedAt ?? undefined;
+    message.triggerOnChange = object.triggerOnChange ?? false;
     return message;
   },
 };
@@ -2490,6 +2531,7 @@ function createBaseCreateAlertRequest(): CreateAlertRequest {
     multiTimeframeParams: undefined,
     mixedTimeframeParams: undefined,
     rawPayload: undefined,
+    triggerOnChange: false,
   };
 }
 
@@ -2542,6 +2584,9 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     }
     if (message.rawPayload !== undefined) {
       Struct.encode(Struct.wrap(message.rawPayload), writer.uint32(146).fork()).join();
+    }
+    if (message.triggerOnChange !== false) {
+      writer.uint32(152).bool(message.triggerOnChange);
     }
     return writer;
   },
@@ -2681,6 +2726,14 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
           message.rawPayload = Struct.unwrap(Struct.decode(reader, reader.uint32()));
           continue;
         }
+        case 19: {
+          if (tag !== 152) {
+            break;
+          }
+
+          message.triggerOnChange = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2732,6 +2785,11 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
         : isObject(object.raw_payload)
         ? object.raw_payload
         : undefined,
+      triggerOnChange: isSet(object.triggerOnChange)
+        ? globalThis.Boolean(object.triggerOnChange)
+        : isSet(object.trigger_on_change)
+        ? globalThis.Boolean(object.trigger_on_change)
+        : false,
     };
   },
 
@@ -2785,6 +2843,9 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     if (message.rawPayload !== undefined) {
       obj.rawPayload = message.rawPayload;
     }
+    if (message.triggerOnChange !== false) {
+      obj.triggerOnChange = message.triggerOnChange;
+    }
     return obj;
   },
 
@@ -2809,6 +2870,7 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     message.multiTimeframeParams = object.multiTimeframeParams ?? undefined;
     message.mixedTimeframeParams = object.mixedTimeframeParams ?? undefined;
     message.rawPayload = object.rawPayload ?? undefined;
+    message.triggerOnChange = object.triggerOnChange ?? false;
     return message;
   },
 };
@@ -2890,6 +2952,7 @@ function createBaseUpdateAlertRequest(): UpdateAlertRequest {
     multiTimeframeParams: undefined,
     mixedTimeframeParams: undefined,
     rawPayload: undefined,
+    triggerOnChange: undefined,
   };
 }
 
@@ -2945,6 +3008,9 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     }
     if (message.rawPayload !== undefined) {
       Struct.encode(Struct.wrap(message.rawPayload), writer.uint32(154).fork()).join();
+    }
+    if (message.triggerOnChange !== undefined) {
+      writer.uint32(160).bool(message.triggerOnChange);
     }
     return writer;
   },
@@ -3092,6 +3158,14 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
           message.rawPayload = Struct.unwrap(Struct.decode(reader, reader.uint32()));
           continue;
         }
+        case 20: {
+          if (tag !== 160) {
+            break;
+          }
+
+          message.triggerOnChange = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3147,6 +3221,11 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
         ? object.rawPayload
         : isObject(object.raw_payload)
         ? object.raw_payload
+        : undefined,
+      triggerOnChange: isSet(object.triggerOnChange)
+        ? globalThis.Boolean(object.triggerOnChange)
+        : isSet(object.trigger_on_change)
+        ? globalThis.Boolean(object.trigger_on_change)
         : undefined,
     };
   },
@@ -3204,6 +3283,9 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     if (message.rawPayload !== undefined) {
       obj.rawPayload = message.rawPayload;
     }
+    if (message.triggerOnChange !== undefined) {
+      obj.triggerOnChange = message.triggerOnChange;
+    }
     return obj;
   },
 
@@ -3229,6 +3311,7 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     message.multiTimeframeParams = object.multiTimeframeParams ?? undefined;
     message.mixedTimeframeParams = object.mixedTimeframeParams ?? undefined;
     message.rawPayload = object.rawPayload ?? undefined;
+    message.triggerOnChange = object.triggerOnChange ?? undefined;
     return message;
   },
 };

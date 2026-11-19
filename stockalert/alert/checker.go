@@ -482,6 +482,13 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		triggered bool
 		diags     []string
 		err       error
+
+		// view holds every series this alert is evaluated against (normalized
+		// timeframe → OHLCV) and evalView evaluates the alert on such a view.
+		// Each path below sets both, so alert-once mode can re-run the exact
+		// same evaluation as of the previous bar (see previousBarView).
+		view     map[string]*indicator.OHLCV
+		evalView func(map[string]*indicator.OHLCV) (bool, []string, error)
 	)
 
 	if HasMixedTimeframeGroups(alert.MixedTimeframeParams) {
@@ -527,7 +534,10 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		audit.PriceDataSource = "cache"
 		audit.CacheHit = true
 
-		triggered, diags, err = ch.evaluator.EvaluateAlertMixedDiag(dataMap, params, ticker)
+		view = dataMap
+		evalView = func(v map[string]*indicator.OHLCV) (bool, []string, error) {
+			return ch.evaluator.EvaluateAlertMixedDiag(v, params, ticker)
+		}
 	} else {
 		// For a ratio alert this synthesizes the ticker1/ticker2 ratio series;
 		// otherwise it's the primary ticker's cached bars.
@@ -543,24 +553,30 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		audit.CacheHit = true
 
 		combinationLogic := textStr(alert.CombinationLogic)
+		view = map[string]*indicator.OHLCV{normalizedTF: data}
 		// Cross-timeframe conditions (e.g. `Close[-1] > sma(50)_weekly[-1]`) need
 		// the referenced timeframes' data too. Only alerts that use a `_<tf>`
 		// suffix take this path; everything else evaluates exactly as before.
 		refTFs := ReferencedTimeframes(alert.Conditions, normalizedTF)
 		if len(refTFs) > 0 {
-			tfData := map[string]*indicator.OHLCV{normalizedTF: data}
 			for _, tf := range refTFs {
 				if d, ok := ch.seriesForAlert(alert, tf); ok {
-					tfData[tf] = d
+					view[tf] = d
 				}
 			}
-			triggered, diags, err = ch.evaluator.EvaluateAlertDiagCrossTF(
-				data, alert.Conditions, combinationLogic, ticker, tfData)
+			evalView = func(v map[string]*indicator.OHLCV) (bool, []string, error) {
+				return ch.evaluator.EvaluateAlertDiagCrossTF(
+					v[normalizedTF], alert.Conditions, combinationLogic, ticker, v)
+			}
 		} else {
-			triggered, diags, err = ch.evaluator.EvaluateAlertDiag(
-				data, alert.Conditions, combinationLogic, ticker)
+			evalView = func(v map[string]*indicator.OHLCV) (bool, []string, error) {
+				return ch.evaluator.EvaluateAlertDiag(
+					v[normalizedTF], alert.Conditions, combinationLogic, ticker)
+			}
 		}
 	}
+
+	triggered, diags, err = evalView(view)
 
 	audit.ConditionsEvaluated = true
 
@@ -577,6 +593,20 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 	// broken conditions visible in the audit trail.
 	if len(diags) > 0 {
 		audit.ErrorMessage = strings.Join(diags, "; ")
+	}
+
+	// Alert-once mode: a setup that already held on the previous bar of the
+	// run timeframe was announced then (or deliberately skipped), so only the
+	// bar where it first becomes true fires. If the previous-bar view can't be
+	// formed or errors, fall through and fire: a suppression bug must never
+	// swallow an alert.
+	if triggered && alert.TriggerOnChange {
+		if prev, ok := previousBarView(view, normalizedTF); ok {
+			if wasTrue, _, perr := evalView(prev); perr == nil && wasTrue {
+				triggered = false
+				audit.TriggerReason = "conditions_still_met"
+			}
+		}
 	}
 
 	audit.AlertTriggered = triggered

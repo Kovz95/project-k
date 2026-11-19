@@ -1,0 +1,149 @@
+# Plan: Multi-timeframe "pullback in trend" alerts
+
+_Drafted 2026-11-19 on branch `feat/mtf-pullback-alerts` (from `main` 339793a).
+Status: **P1 (alert-once trigger mode) done 2026-11-19. P2 (hourly↔daily alignment) in progress.**
+All 12 `go.work` modules build and test; UI tsc/lint/build clean; migration and UpdateAlert
+semantics verified against the local Postgres in a rolled-back transaction. P3–P5 not started._
+
+## 0. Ask (user's words)
+
+> "there needs to be a way to be alerted when the hourly or daily has pulled back but the weekly or
+> one higher up time frame is still intact … i.e. if weekly or daily is bullish, and the daily or
+> hourly pulls back I am alerted of this in discord."
+
+Two pairings: **Weekly → Daily** (evaluated by the daily job at close + 40 min) and
+**Daily → Hourly** (evaluated by the hourly job intraday). The higher timeframe has to be "intact"
+(bullish). The lower timeframe has to have pulled back. Discord gets a ping when that setup appears.
+
+---
+
+## 1. What already exists (verified 2026-11-19)
+
+| Capability | Where | Notes |
+|---|---|---|
+| Cross-timeframe operands: `ema(20)_weekly[-1]`, `Close_daily[-1]` inside a lower-TF alert | `expr/parser.go` (`timeframeSuffix`), `expr/evaluator.go` (`computeCrossTimeframe`, `alignSeries`) | Higher-TF series is computed on its own bars and carried forward onto the primary bars by date. |
+| Checker loads referenced timeframes automatically | `alert/checker.go` (`PreWarmCache` second pass, `ReferencedTimeframes`) | Secondary lookback: weekly 5y, daily 750d, hourly 90d. |
+| Mixed-timeframe groups (`mixed_timeframe_params`) | `alert/evaluator.go` (`EvaluateAlertMixedDiag`) | Each group evaluates on its own TF; cross-TF operands also work inside groups. |
+| UI: Cross-Timeframe Builder + mixed-TF section | `apps/ui/web/app/alerts/add/_components/CrossTimeframeBuilder.tsx`, `AddAlertForm.tsx`, scanner | Shared between Add Alert and Scanner. |
+| Weekly bars are completed weeks only | `apps/scheduler/internal/price/updater.go` (`resampleDailyToWeekly`) | Stamped with the **Friday week-ending date** and rebuilt only by the Friday weekly job, so a daily alert mid-week sees the last completed week, never a half-built one. |
+
+A hand-built version works today (all four expressions were checked in a throwaway `expr` test on
+2026-11-19: they parse and evaluate with no diagnostics). On a **daily** alert:
+
+```
+Close[-1] > ema(20)_weekly[-1]            # weekly still intact (today's price vs the 20-week EMA)
+ema(10)_weekly[-1] > ema(20)_weekly[-1]   # weekly trend pointing up
+rsi(14)[-1] < 40                          # daily pulled back
+rsi(14)[-2] >= 40                         # ...and it started on this bar
+```
+
+Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
+
+## 2. Gaps
+
+1. **Repeat pings.** The only dedupe is "already triggered today" on the exchange's local day
+   (`alert/checker.go`, `shouldSkipAlreadyTriggered`). A 6-day pullback sends 6 pings. The `[-2]`
+   trick only works when the pullback is a single condition.
+2. **Manual assembly.** Four raw expressions per alert, per ticker. No pullback concept in the UI.
+3. **Discord.** The embed lists raw expressions and omits the alert name (`discord/formatter.go`).
+   Routing follows the alert's timeframe + economy; custom channels only match exact condition
+   strings (`discord/custom.go`), so pullbacks can't be sent to their own channel.
+4. **Hourly↔daily look-ahead in history.** `alignSeries` uses `other_date <= primary_date`. Daily
+   bars are stamped `D 00:00:00`, so a historical hourly bar on day D picks up **day D's final
+   daily close** before the day ended (confirmed in the throwaway test). Live alerts are unaffected
+   (today's daily row isn't written until after the close) but scanner charts and any
+   "how often would this have fired" preview are optimistic.
+
+## 3. Decisions (locked 2026-11-19, user accepted the recommendations)
+
+| # | Question | Decision |
+|---|---|---|
+| D1 | Default trend rule (higher TF) | Price above the higher-TF 20 EMA **and** higher-TF 10 EMA > 20 EMA. "Intact" is judged with the **current lower-TF price** against the higher-TF level, not the last higher-TF close, so a mid-week breakdown cancels the setup instead of lagging up to a week. |
+| D2 | Default pullback rule (lower TF) | RSI(14) dips below 40. Alternative preset: price touches the lower-TF 20 EMA. |
+| D3 | One ping per pullback, or daily reminders? | **One per pullback** (alert-once trigger mode, P1). |
+| D4 | Long only, or the short mirror too? | **Both.** Short = higher TF bearish (price below the 20 EMA, 10 < 20) + lower-TF bounce (RSI(14) above 60). |
+| D5 | Discord destination | **Dedicated channel** via a new custom-channel keyword (P4). |
+
+## 4. Phases
+
+### P1: "Alert once per setup" trigger mode (backend). DONE
+
+- New alert column `trigger_on_change BOOLEAN NOT NULL DEFAULT FALSE`:
+  `database/sql/schema.sql` + `db/postgres_schema.sql` (appended **after `updated_at`** so fresh and
+  migrated databases have the same column order, since `RETURNING *` reads by position) and the
+  idempotent migration `010_add_alert_trigger_on_change.sql`.
+- Proto: `Alert.trigger_on_change`, `CreateAlertRequest.trigger_on_change`, and
+  `UpdateAlertRequest.trigger_on_change` as **`optional bool`**. `UpdateAlert` replaces the whole
+  row, so an absent field must keep the stored value instead of resetting it.
+- Regenerate: `buf generate` (gen/go + gen/ts), `sqlc generate`. Thread the field through
+  `apps/grpc/alert_service` (create/update/mapping + the raw top-triggered query in
+  `audit_handler.go`) and the UI server actions (so edits round-trip it).
+- Checker semantics: when the flag is set and the conditions are true on the latest bar, evaluate
+  them again **as of the previous bar of the run's timeframe** and fire only if they were false
+  there.
+  - The "as of" view truncates every loaded series to bars dated at or before the previous
+    run-TF bar. Higher-TF series lose bars that didn't exist yet, so a higher-TF bar that completed
+    between the two bars counts as a change (correct). The run-TF series loses exactly its last bar.
+  - Stateless: no per-run writes, deterministic, and the scanner can reuse it later.
+  - Applies to the whole alert: "trend intact AND pulled back" newly true. It also fires when the
+    trend turns back on during an ongoing pullback (acceptable).
+  - Trade-off: if the worker misses the run where the setup first appears, the next run sees
+    "already true on the previous bar" and stays quiet. A stateful last-seen flag would catch that
+    but costs a write per alert per run. Revisit only if missed runs become a problem.
+  - Errors in the previous-bar evaluation fall back to firing (never lose an alert to a
+    suppression bug).
+  - The once-per-day dedupe still applies on top.
+  - Audit: a suppressed evaluation records `alert_triggered=false`,
+    `trigger_reason=conditions_still_met`.
+- Tests (`alert/`): weekly→daily and daily→hourly cross-TF, "already true on the previous bar
+  doesn't re-fire", flag off keeps level behaviour, mixed-TF groups, too-short history.
+
+### P2: Hourly↔daily alignment fix (`expr`)
+
+- A date-only higher-TF bar (daily/weekly/monthly) becomes visible to **intraday** primary bars only
+  from the next date onward. Daily↔weekly is unchanged: a Friday daily bar still sees that Friday's
+  week, since both are complete at the same close.
+- Decide "intraday" from the primary **timeframe**, not the timestamp. Tokyo's first hourly bar is
+  stamped `00:00:00` UTC and would look date-only.
+- Tests in `expr/cross_timeframe_test.go`.
+
+### P3: "Pullback in trend" preset (UI)
+
+- New condition category in Add Alert (and Scanner via the shared `types.ts`):
+  - pair (Weekly→Daily, Daily→Hourly)
+  - direction (long / short)
+  - trend rule: D1 default, also SuperTrend up, EMA stack 10 > 20 > 50
+  - pullback rule: D2 default, also touch the 20 EMA, Stoch %K < 20, % off the 20-bar high
+- It emits the suffixed conditions, sets the alert timeframe to the lower TF, turns on
+  `trigger_on_change`, and names the alert e.g. "Pullback · Weekly→Daily".
+- Works with bulk create (portfolio/watchlist).
+- Generic "Alert once per setup" checkbox on Add/Edit for any alert.
+- Files: `types.ts`, `conditionCatalog.ts`, `conditionGroups.ts`, `ConditionBuilder.tsx`,
+  `lib/indicator-library.ts`, `alerts/[id]/edit/page.tsx`.
+- Sanity check: run the preset in the Scanner before turning alerts on. Hundreds of matches means
+  the rule is too loose.
+
+### P4: Discord
+
+- Add the alert name to `AlertInfo`/embed. Split the condition list into
+  "Trend (Weekly)" vs "Pullback (Daily)" by suffix (works for any cross-TF alert).
+- Custom-channel keyword `multi_timeframe` modelled on `price_level` (`discord/custom.go`): it
+  matches any alert with a `_<tf>` operand or mixed-TF groups, so these go to a dedicated channel.
+- Later: live values in the embed ("RSI 38.2, 2.1% above the 20-week EMA").
+
+### P5: Verify and roll out
+
+- `go build ./... && go test ./...` per `go.work` module; `corepack pnpm lint && corepack pnpm build`
+  in `apps/ui/web`.
+- Local stack: create pullback alerts on a few tickers, `RunExchangeJob` (daily) from `/scheduler`,
+  check the audit rows and a test webhook.
+- Merge to `main` only when ready: **push to `main` auto-deploys to Vultr.** Migration 010 applies
+  itself at service startup.
+
+## 5. Known edges
+
+- **Friday race:** the daily and weekly jobs both run at close + 40 min. Depending on which finishes
+  first, a Friday daily evaluation sees this week's or last week's weekly bar. Judging "intact"
+  with the current price against the weekly EMA keeps the effect small.
+- **Weeks whose Friday is a holiday:** the weekly job only runs on Fridays, so that week's bar
+  appears on the next Friday's rebuild. The trend input is one week stale for that week.
