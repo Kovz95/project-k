@@ -65,8 +65,15 @@ Status: PLAN (2026-11-19). Research behind it:
     not kept.
   - Today's 1M model is weak (max |t| 1.9), so few pairs clear |z| ≥ 1. 2M and 3M
     have hundreds.
-- **Not built:** P4 (nightly alert, Pair Book hookup); Setups in workspaces; the
-  composite-kernel integration.
+- **Not built:** P4 (nightly alert, Pair Book hookup); the composite-kernel
+  integration.
+- **v2 (2026-11-19), `docs/pair-setups-v2-plan.md` / `-results.md`:**
+  - 9 pre-registered variants; none beat v1.
+  - On the 2021 → today holdout, v1 has **no edge**: the criteria flipped sign
+    after 2021.
+  - The tab now shows the before / since-2021 split (banner, Model, Validate).
+  - The Setups settings save with the Pair Rank workspace tab (`setups` key).
+  - Alert and Pair Book are held.
 
 ## 1. What the user asked for
 

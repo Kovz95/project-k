@@ -327,8 +327,20 @@ export const PRK_HINTS: HintCatalog = {
   "prk-setups-val-cs": { does: "Each month-end: the realized spread of every call, in the direction of the call (bp), averaged." },
   "prk-setups-val-hit": { does: "Share of calls whose realized spread went the called way." },
   "prk-setups-val-pic": { does: "Each month-end: correlation between expected and realized spread across every pair, averaged." },
-  "prk-setups-val-early": { does: "The ranking's top − bottom over month-ends before 2019." },
-  "prk-setups-val-late": { does: "The ranking's top − bottom over month-ends from 2019 on." },
+  "prk-setups-val-early": { does: "The same out-of-sample measures over month-ends before 2021 — the 2012–2020 period in which the study's effects held." },
+  "prk-setups-val-late": {
+    does: "The same out-of-sample measures over month-ends from 2021 on — the recent record. This was the untouched holdout in the v2 experiments (docs/pair-setups-v2-results.md).",
+    read: "t near 0 = no edge lately, whatever the full-history numbers say.",
+  },
+  "prk-setups-model-col-label": { does: "The criterion, signed toward the long leg." },
+  "prk-setups-model-col-w": { does: "Weight used for today's calls: the all-history average coefficient shrunk by t² / (t² + 1), in bp of expected spread per unit." },
+  "prk-setups-model-col-t": { does: "Newey-West t of the average coefficient over all of history." },
+  "prk-setups-model-col-pre": { does: "Average coefficient (bp) and t over month-ends before 2021." },
+  "prk-setups-model-col-post": { does: "Average coefficient (bp) and t over month-ends from 2021 on." },
+  "prk-setups-model-col-status": {
+    does: "How the criterion behaved after 2021, for one that mattered before (|t| ≥ 1.5): flipped sign / held (same sign, t ≥ 1 since) / faded (same sign, weak since). 'New' = only significant since 2021.",
+    read: "A flipped criterion still pushes today's calls the old way, because the weights average all history.",
+  },
 
   // ── Ranking tab controls ──────────────────────────────────────────────────
   "prk-judge-ranks": {

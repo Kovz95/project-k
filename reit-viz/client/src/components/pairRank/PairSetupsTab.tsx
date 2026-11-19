@@ -2,7 +2,7 @@
 // MA-extension / pullback / percentile / HARSI study, a learned walk-forward model per
 // horizon (1M / 2M / 3M), the 1..N stock ranking (Pair Rank's aggregate / nameStats) and
 // the model's out-of-sample record. Heavy work runs in workers/pairSetups.worker.ts.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Play, Loader2, ExternalLink, AlertTriangle, ArrowUpDown, ChevronUp, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
@@ -10,23 +10,45 @@ import { ScrollTable, STICKY_HEAD, HEAD_CELL } from "@/components/ScrollTable";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { SETUPS_DEFAULTS, SETUPS_HORIZON_LABEL, type SetupsCfg } from "@/lib/pairSetups";
-import type { SetupsRunResult, HorizonResult, PairCall, ValStat } from "@/lib/pairSetupsRun";
+import { SETUPS_SPLIT_DATE, type SetupsRunResult, type HorizonResult, type PairCall, type ValStat, type PeriodVal } from "@/lib/pairSetupsRun";
 import type { Aggregation } from "@/lib/pairRank";
 
 const SETTINGS_KEY = "reit-viz:pair-rank:setups-v1";
-interface Settings { maDType: MaType; maDLen: number; maWType: MaType; maWLen: number; zMin: number; aggregation: Aggregation; market: boolean; h: number; view: View }
-type View = "rank" | "pairs" | "model" | "validate";
-const DEFAULTS: Settings = {
+export type SetupsView = "rank" | "pairs" | "model" | "validate";
+/** The tab's settings. Owned by the Pair Rank page so they save / restore with its workspace tab. */
+export interface SetupsSettings { maDType: MaType; maDLen: number; maWType: MaType; maWLen: number; zMin: number; aggregation: Aggregation; market: boolean; h: number; view: SetupsView }
+type Settings = SetupsSettings;
+type View = SetupsView;
+const VIEWS: SetupsView[] = ["rank", "pairs", "model", "validate"];
+export const SETUPS_SETTINGS_DEFAULTS: SetupsSettings = {
   maDType: SETUPS_DEFAULTS.maDaily.type, maDLen: SETUPS_DEFAULTS.maDaily.len,
   maWType: SETUPS_DEFAULTS.maWeekly.type, maWLen: SETUPS_DEFAULTS.maWeekly.len,
   zMin: 1, aggregation: "mean", market: true, h: 21, view: "rank",
 };
+/** Validate stored / workspace settings: unknown or out-of-range fields fall back to the defaults. */
+export function normalizeSetupsSettings(s: any): SetupsSettings {
+  const d = SETUPS_SETTINGS_DEFAULTS;
+  if (!s || typeof s !== "object" || Array.isArray(s)) return d;
+  const num = (v: any, lo: number, hi: number, def: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def);
+  const ma = (v: any, def: MaType): MaType => ((MA_TYPES as readonly string[]).includes(v) ? (v as MaType) : def);
+  return {
+    maDType: ma(s.maDType, d.maDType), maDLen: Math.round(num(s.maDLen, 5, 400, d.maDLen)),
+    maWType: ma(s.maWType, d.maWType), maWLen: Math.round(num(s.maWLen, 4, 100, d.maWLen)),
+    zMin: num(s.zMin, 0, 4, d.zMin),
+    aggregation: s.aggregation === "mean" || s.aggregation === "copeland" || s.aggregation === "bt" ? s.aggregation : d.aggregation,
+    market: typeof s.market === "boolean" ? s.market : d.market,
+    h: s.h === 21 || s.h === 42 || s.h === 63 ? s.h : d.h,
+    view: VIEWS.includes(s.view) ? s.view : d.view,
+  };
+}
+export function loadSetupsSettings(): SetupsSettings {
+  try { return normalizeSetupsSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null")); } catch { return SETUPS_SETTINGS_DEFAULTS; }
+}
+const saveSetupsSettings = (s: SetupsSettings) => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* storage off */ } };
+const SPLIT_YEAR = SETUPS_SPLIT_DATE.slice(0, 4);
 const MAX_LEGS = 300;
 const PHASE_LABEL: Record<string, string> = { load: "Loading prices", legs: "Preparing legs", pairs: "Pair states", fit: "Fitting the model", validate: "Walk-forward validation" };
 
-function loadSettings(): Settings {
-  try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null"); return s ? { ...DEFAULTS, ...s } : DEFAULTS; } catch { return DEFAULTS; }
-}
 const runKey = (legs: string[], s: Settings) => JSON.stringify([legs, s.maDType, s.maDLen, s.maWType, s.maWLen, s.zMin, s.aggregation, s.market]);
 const fmtBp = (v: number | null | undefined, d = 0) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}`);
 const fmtT = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(2));
@@ -45,9 +67,8 @@ function useSort<K extends string>(initial: K, initialAsc = false) {
   return { key, asc, click, icon, cmp };
 }
 
-export function PairSetupsTab({ legs }: { legs: string[] }) {
-  const [settings, setSettings] = useState<Settings>(loadSettings);
-  const patch = (p: Partial<Settings>) => setSettings((s) => { const n = { ...s, ...p }; try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(n)); } catch { /* storage off */ } return n; });
+export function PairSetupsTab({ legs, settings, onSettings }: { legs: string[]; settings: SetupsSettings; onSettings: Dispatch<SetStateAction<SetupsSettings>> }) {
+  const patch = (p: Partial<Settings>) => onSettings((s) => { const n = { ...s, ...p }; saveSetupsSettings(n); return n; });
   const [result, setResult] = useState<SetupsRunResult | null>(null);
   const [resultKey, setResultKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -146,9 +167,10 @@ export function PairSetupsTab({ legs }: { legs: string[] }) {
             </div>
           </div>
           {!H.model && <div className="text-xs text-amber-300">Not enough history to fit the {SETUPS_HORIZON_LABEL[H.h]} model (needs 24 month-ends of training).</div>}
+          <TrackRecord result={result} H={H} />
           {settings.view === "rank" && <RankView result={result} H={H} />}
           {settings.view === "pairs" && <PairsView result={result} H={H} zMin={result.zMin} />}
-          {settings.view === "model" && <ModelView result={result} />}
+          {settings.view === "model" && <ModelView result={result} H={H} />}
           {settings.view === "validate" && <ValidateView result={result} />}
         </>
       )}
@@ -288,26 +310,81 @@ function PairDetail({ result, H, c, onClose }: { result: SetupsRunResult; H: Hor
 
 // ── Model ──────────────────────────────────────────────────────────────────
 
-function ModelView({ result }: { result: SetupsRunResult }) {
+/** How a criterion has behaved since SETUPS_SPLIT_DATE compared with before. */
+type CritStatus = "flipped" | "held" | "faded" | "new" | "";
+const EST_T = 1.5;
+function criterionStatus(m: NonNullable<HorizonResult["model"]>, k: number): CritStatus {
+  if (m.pre.nDates < 12 || m.post.nDates < 12) return "";
+  const a = m.pre.mean[k], ta = m.pre.t[k], b = m.post.mean[k], tb = m.post.t[k];
+  if (Math.abs(ta) >= EST_T) return Math.sign(a) !== Math.sign(b) ? "flipped" : Math.abs(tb) >= 1 ? "held" : "faded";
+  return Math.abs(tb) >= EST_T ? "new" : "";
+}
+const STATUS_LABEL: Record<CritStatus, string> = { flipped: "flipped sign", held: "held", faded: "faded", new: `new since ${SPLIT_YEAR}`, "": "—" };
+const STATUS_CLS: Record<CritStatus, string> = { flipped: "text-red-400", held: "text-emerald-400", faded: "text-amber-300", new: "text-sky-400", "": "text-muted-foreground" };
+
+function TrackRecord({ result, H }: { result: SetupsRunResult; H: HorizonResult }) {
+  const post = H.validation.late.topMinusBottom;
+  if (post.dates < 12) return null;
+  const t = post.t ?? 0;
+  const tone = t >= 2 ? "good" : t >= 1 ? "weak" : "none";
+  const lab = SETUPS_HORIZON_LABEL[H.h];
+  const flipped = H.model ? result.features.map((ft, k) => ({ ft, st: criterionStatus(H.model!, k) })).filter((x) => x.st === "flipped").map((x) => x.ft.label) : [];
+  const per = (get: (v: HorizonResult["validation"]) => ValStat) => result.horizons.map((x) => `${SETUPS_HORIZON_LABEL[x.h]} ${fmtBp(get(x.validation).mean)} bp (t ${fmtT(get(x.validation).t)})`).join(" · ");
+  const cls = tone === "good" ? "border-emerald-500/40 bg-emerald-500/5" : tone === "weak" ? "border-border bg-muted/30" : "border-amber-500/50 bg-amber-500/10";
+  return (
+    <div className={`border rounded px-3 py-2 text-xs space-y-1 ${cls}`} data-testid="prk-setups-track" data-tone={tone}>
+      <div className="flex items-center gap-1.5 font-medium">
+        {tone !== "good" && <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+        {tone === "good" ? `The ${lab} ranking has held up out of sample since ${SPLIT_YEAR}.`
+          : tone === "weak" ? `Weak ${lab} track record since ${SPLIT_YEAR} — treat these calls as a tilt, not a signal.`
+          : `No ${lab} edge since ${SPLIT_YEAR} — treat these calls as context, not signals.`}
+      </div>
+      <div className="text-muted-foreground">
+        Out-of-sample ranking, top fifth − bottom fifth · since {SPLIT_YEAR}: <span className="text-foreground font-mono">{per((v) => v.late.topMinusBottom)}</span> · before {SPLIT_YEAR}: <span className="font-mono">{per((v) => v.early.topMinusBottom)}</span>
+      </div>
+      {flipped.length > 0 && (
+        <div className="text-muted-foreground" data-testid="prk-setups-track-flipped">
+          {flipped.length} criteri{flipped.length === 1 ? "on" : "a"} that mattered before {SPLIT_YEAR} (|t| ≥ {EST_T}) {flipped.length === 1 ? "has" : "have"} flipped sign since at {lab}: <span className="text-foreground">{flipped.join("; ")}</span>. The model averages all history, so it still leans the old way on {flipped.length === 1 ? "it" : "them"} — see Model.
+        </div>
+      )}
+    </div>
+  );
+}
+
+type ModelKey = "label" | "w" | "t" | "pre" | "post" | "status";
+const STATUS_ORDER: Record<CritStatus, number> = { flipped: 4, new: 3, faded: 2, held: 1, "": 0 };
+function ModelView({ result, H }: { result: SetupsRunResult; H: HorizonResult }) {
+  const sort = useSort<ModelKey>("status");
+  const m = H.model;
+  const rows = useMemo(() => (m ? result.features.map((ft, k) => {
+    const st = criterionStatus(m, k);
+    return { k, id: ft.id, label: ft.label, w: m.w[k] * 1e4, t: m.t[k], pre: m.pre.mean[k] * 1e4, preT: m.pre.t[k], post: m.post.mean[k] * 1e4, postT: m.post.t[k], st, status: STATUS_ORDER[st] };
+  }) : []), [m, result.features]);
+  const sorted = useMemo(() => [...rows].sort((a, b) => sort.cmp(a[sort.key] as number | string, b[sort.key] as number | string) || a.k - b.k), [rows, sort.key, sort.asc]);
+  if (!m) return null;
+  const th = (k: ModelKey, label: string, hint: string, right = true) => (
+    <th className={`${HEAD_CELL} px-2 py-1 ${right ? "text-right" : "text-left"}`}><Hinted id={hint} span><button className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" onClick={() => sort.click(k)} data-testid={`prk-setups-model-sort-${k}`}>{label} {sort.icon(k)}</button></Hinted></th>
+  );
   return (
     <div className="space-y-2" data-testid="prk-setups-model">
-      <div className="text-xs text-muted-foreground">How much each criterion is worth, per horizon, from every month-end since the start of the data (cross-sectional regression on pair spreads, averaged over time; t = Newey-West). The weight used for today's calls is the average shrunk toward 0 by t² / (t² + 1), so weak criteria count for little. bp = expected log spread over the horizon per unit of the criterion.</div>
+      <div className="text-xs text-muted-foreground">
+        The <span className="text-foreground">{SETUPS_HORIZON_LABEL[H.h]}</span> model (switch with 1M / 2M / 3M above): what each criterion has been worth, from a cross-sectional regression on pair spreads at every month-end, averaged over {m.nDates} month-ends ({m.pre.nDates} before {SPLIT_YEAR}, {m.post.nDates} since); t = Newey-West. The weight used today is the all-history average shrunk toward 0 by t² / (t² + 1). bp = expected log spread over the horizon per unit of the criterion. The before / since columns split the same coefficients at {SPLIT_YEAR}: the study's effects held 2012–2020, and several reversed after the 2021–22 rate shock.
+      </div>
       <ScrollTable maxHeight="64vh">
         <table className="w-full text-xs">
           <thead className={STICKY_HEAD}><tr className="border-b border-border">
-            <th className={`${HEAD_CELL} px-2 py-1 text-left text-muted-foreground`}>Criterion</th>
-            {result.horizons.map((x) => <th key={x.h} className={`${HEAD_CELL} px-2 py-1 text-right text-muted-foreground`} colSpan={2}>{SETUPS_HORIZON_LABEL[x.h]} ({x.model?.nDates ?? 0} month-ends)</th>)}
+            {th("label", "Criterion", "prk-setups-model-col-label", false)}{th("w", "Weight today (bp)", "prk-setups-model-col-w")}{th("t", "t (all history)", "prk-setups-model-col-t")}
+            {th("pre", `Before ${SPLIT_YEAR}: bp (t)`, "prk-setups-model-col-pre")}{th("post", `${SPLIT_YEAR} on: bp (t)`, "prk-setups-model-col-post")}{th("status", `Since ${SPLIT_YEAR}`, "prk-setups-model-col-status")}
           </tr></thead>
           <tbody>
-            {result.features.map((ft, k) => (
-              <tr key={ft.id} className="border-b border-border/30" data-testid={`prk-setups-model-row-${ft.id}`}>
-                <td className="px-2 py-1">{ft.label}</td>
-                {result.horizons.map((x) => (
-                  <Fragment key={x.h}>
-                    <td className="px-2 py-1 text-right font-mono">{x.model ? fmtBp(x.model.w[k] * 1e4, 1) : "—"}</td>
-                    <td className={`px-2 py-1 text-right font-mono ${tCls(x.model?.t[k])}`}>t {fmtT(x.model?.t[k])}</td>
-                  </Fragment>
-                ))}
+            {sorted.map((r) => (
+              <tr key={r.id} className="border-b border-border/30" data-testid={`prk-setups-model-row-${r.id}`} data-status={r.st}>
+                <td className="px-2 py-1">{r.label}</td>
+                <td className="px-2 py-1 text-right font-mono">{fmtBp(r.w, 1)}</td>
+                <td className={`px-2 py-1 text-right font-mono ${tCls(r.t)}`}>{fmtT(r.t)}</td>
+                <td className="px-2 py-1 text-right font-mono">{fmtBp(r.pre, 1)} <span className={tCls(r.preT)}>({fmtT(r.preT)})</span></td>
+                <td className="px-2 py-1 text-right font-mono">{fmtBp(r.post, 1)} <span className={tCls(r.postT)}>({fmtT(r.postT)})</span></td>
+                <td className={`px-2 py-1 text-right ${STATUS_CLS[r.st]}`}>{STATUS_LABEL[r.st]}</td>
               </tr>
             ))}
           </tbody>
@@ -323,15 +400,30 @@ function ValidateView({ result }: { result: SetupsRunResult }) {
   /** `hit`: the stat is the hit rate minus 50 % (pp) — shown as the hit rate, t vs a coin flip. */
   const row = (label: string, hint: string, get: (x: HorizonResult) => ValStat, unit: string, d = 1, hit = false) => (
     <tr className="border-b border-border/30">
-      <td className="px-2 py-1"><Hinted id={hint} span><span>{label}</span></Hinted></td>
+      <td className={`px-2 py-1 ${label.startsWith("  ") ? "pl-5" : ""}`}><Hinted id={hint} span><span>{label.trim()}</span></Hinted></td>
       {result.horizons.map((x) => { const v = get(x); return (
         <td key={x.h} className="px-2 py-1 text-right font-mono">{v.mean == null ? "—" : hit ? `${(50 + v.mean).toFixed(1)}%` : `${fmtBp(v.mean, d)}${unit}`} <span className={tCls(v.t)}>(t {fmtT(v.t)}{hit ? " vs 50%" : ""})</span>{v.pctPos != null && <span className="text-muted-foreground"> · {v.pctPos.toFixed(0)}% {hit ? "> 50%" : "+"}</span>}</td>
       ); })}
     </tr>
   );
+  const period = (title: string, hint: string, which: "early" | "late") => {
+    const g = (get: (p: PeriodVal) => ValStat) => (x: HorizonResult) => get(x.validation[which]);
+    return (
+      <>
+        <tr className="border-b border-border bg-muted/30" data-testid={`prk-setups-val-${which}`}>
+          <td className="px-2 py-1 font-medium" colSpan={result.horizons.length + 1}><Hinted id={hint} span><span>{title}</span></Hinted>
+            <span className="text-muted-foreground font-normal"> · {result.horizons.map((x) => `${SETUPS_HORIZON_LABEL[x.h]} ${x.validation[which].topMinusBottom.dates}`).join(" / ")} month-ends</span></td>
+        </tr>
+        {row("  Ranking: top fifth − bottom fifth (bp)", "prk-setups-val-tmb", g((p) => p.topMinusBottom), "")}
+        {row("  Ranking: rank IC", "prk-setups-val-ric", g((p) => p.rankIC), "", 3)}
+        {row("  Pair calls: spread in the call's direction (bp)", "prk-setups-val-cs", g((p) => p.callSpread), "")}
+        {row("  Pair calls: hit rate", "prk-setups-val-hit", g((p) => p.callHit), "", 1, true)}
+      </>
+    );
+  };
   return (
     <div className="space-y-2" data-testid="prk-setups-validate">
-      <div className="text-xs text-muted-foreground">Out of sample: at every month-end the model is re-fit using only months whose forward window had already closed, then scores every pair and ranks every name. Entries at the next close. Nothing here was seen by the model when it made the call.</div>
+      <div className="text-xs text-muted-foreground">Out of sample: at every month-end the model is re-fit using only months whose forward window had already closed, then scores every pair and ranks every name. Entries at the next close. Nothing here was seen by the model when it made the call. The record is also split at {SPLIT_YEAR}: the study behind these criteria used the whole sample, and its effects held 2012–2020 but not since (docs/pair-setups-v2-results.md).</div>
       <ScrollTable maxHeight="64vh">
         <table className="w-full text-xs">
           <thead className={STICKY_HEAD}><tr className="border-b border-border">
@@ -344,8 +436,8 @@ function ValidateView({ result }: { result: SetupsRunResult }) {
             {row("Pair calls: spread in the call's direction (bp)", "prk-setups-val-cs", (x) => x.validation.callSpread, "")}
             {row("Pair calls: hit rate", "prk-setups-val-hit", (x) => x.validation.callHit, "", 1, true)}
             {row("Pairs: IC of expected vs realized spread", "prk-setups-val-pic", (x) => x.validation.pairIC, "", 3)}
-            {row("Ranking top − bottom, 2012–18 (bp)", "prk-setups-val-early", (x) => x.validation.early.topMinusBottom, "")}
-            {row("Ranking top − bottom, 2019 on (bp)", "prk-setups-val-late", (x) => x.validation.late.topMinusBottom, "")}
+            {period(`Before ${SPLIT_YEAR}`, "prk-setups-val-early", "early")}
+            {period(`${SPLIT_YEAR} on — the recent record`, "prk-setups-val-late", "late")}
             <tr className="border-b border-border/30"><td className="px-2 py-1">Calls per month-end</td>{result.horizons.map((x) => <td key={x.h} className="px-2 py-1 text-right font-mono">{x.validation.callsPerDate}</td>)}</tr>
             <tr><td className="px-2 py-1">Window</td>{result.horizons.map((x) => <td key={x.h} className="px-2 py-1 text-right font-mono text-muted-foreground">{x.validation.firstDate} → {x.validation.lastDate}</td>)}</tr>
           </tbody>

@@ -45,9 +45,18 @@ export interface PairCall {
 }
 
 export interface ValStat { mean: number | null; t: number | null; pctPos: number | null; dates: number }
+/** Track-record split (docs/pair-setups-v2-results.md): the study's effects held 2012–2020
+ *  and flipped after the 2021–22 rate shock, so validation and weights are shown both sides. */
+export const SETUPS_SPLIT_DATE = "2021-01-01";
+export interface PeriodVal { topMinusBottom: ValStat; rankIC: ValStat; callSpread: ValStat; callHit: ValStat }
 export interface HorizonResult {
   h: number;
-  model: { w: number[]; mean: number[]; t: number[]; nDates: number } | null;
+  model: {
+    w: number[]; mean: number[]; t: number[]; nDates: number;
+    /** Per-criterion monthly coefficient (log spread per unit) and NW t, before / from SETUPS_SPLIT_DATE. */
+    pre: { mean: number[]; t: number[]; nDates: number };
+    post: { mean: number[]; t: number[]; nDates: number };
+  } | null;
   calls: PairCall[];
   /** Per-leg score (mean of tanh(z/2) over its pairs), order (best first), stats. */
   score: number[];
@@ -67,8 +76,9 @@ export interface HorizonResult {
     /** Hit rate minus 50 %, in percentage points (t vs a coin flip; pctPos = dates above 50 %). */
     callHit: ValStat;
     callsPerDate: number;
-    early: { topMinusBottom: ValStat; callSpread: ValStat };
-    late: { topMinusBottom: ValStat; callSpread: ValStat };
+    /** Before / from SETUPS_SPLIT_DATE. */
+    early: PeriodVal;
+    late: PeriodVal;
     firstDate: string | null;
     lastDate: string | null;
   };
@@ -227,7 +237,14 @@ export function runPairSetups(input: SetupsRunInput, onProgress?: (phase: string
       const t2 = tt[k] * tt[k];
       w[k] = mean[k] * (t2 / (t2 + 1));
     }
-    return { w, mean, t: tt, se, nDates: use.length };
+    // the same coefficients split at SETUPS_SPLIT_DATE (display only — the model uses them all)
+    const part = (sel: typeof use) => {
+      const pm: number[] = [], pt: number[] = [];
+      for (let k = 0; k < K; k++) { const xs = sel.map((c) => c.b[k]); pm.push(xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0); pt.push(nwT(xs, lag) ?? 0); }
+      return { mean: pm, t: pt, nDates: sel.length };
+    };
+    const pre = part(use.filter((c) => axis[c.t] < SETUPS_SPLIT_DATE)), post = part(use.filter((c) => axis[c.t] >= SETUPS_SPLIT_DATE));
+    return { w, mean, t: tt, se, nDates: use.length, pre, post };
   };
   /** Predicted edge and z for the pair (a < b) at bar t. */
   const scorePair = (m: NonNullable<ReturnType<typeof modelAt>>, a: number, b: number, t: number, contrib?: Float64Array) => {
@@ -239,10 +256,12 @@ export function runPairSetups(input: SetupsRunInput, onProgress?: (phase: string
   };
 
   // ── pass 2: out-of-sample validation at each month-end ──
-  const half = axis.findIndex((d) => d >= "2019-01-01");
+  const halfAt = axis.findIndex((d) => d >= SETUPS_SPLIT_DATE);
+  const half = halfAt < 0 ? axis.length : halfAt;
   const horizonsOut: HorizonResult[] = horizons.map((h, hi) => {
     const tmb: number[] = [], ric: number[] = [], pic: number[] = [], cs: number[] = [], ch: number[] = [];
     const tmbE: number[] = [], tmbL: number[] = [], csE: number[] = [], csL: number[] = [];
+    const ricE: number[] = [], ricL: number[] = [], chE: number[] = [], chL: number[] = [];
     let callsTot = 0, firstDate: string | null = null, lastDate: string | null = null;
     for (const t of me) {
       if (t + 1 + h > T) break;
@@ -274,9 +293,9 @@ export function runPairSetups(input: SetupsRunInput, onProgress?: (phase: string
       const q = Math.max(1, Math.floor(live.length / 5));
       const top = ord.slice(0, q).reduce((s, i) => s + rr[i] - mr, 0) / q, bot = ord.slice(-q).reduce((s, i) => s + rr[i] - mr, 0) / q;
       tmb.push(top - bot); (t < half ? tmbE : tmbL).push(top - bot);
-      const ic = corr(ranks(sc), ranks(rr)); if (ic != null) ric.push(ic);
+      const ic = corr(ranks(sc), ranks(rr)); if (ic != null) { ric.push(ic); (t < half ? ricE : ricL).push(ic); }
       const pc = corr(eds, ys); if (pc != null) pic.push(pc);
-      if (nC) { cs.push(sC / nC); ch.push(hC / nC); callsTot += nC; (t < half ? csE : csL).push(sC / nC); }
+      if (nC) { cs.push(sC / nC); ch.push(hC / nC); callsTot += nC; (t < half ? csE : csL).push(sC / nC); (t < half ? chE : chL).push(hC / nC - 0.5); }
       firstDate ??= axis[t]; lastDate = axis[t];
     }
     const lag = Math.max(1, Math.ceil(h / 21));
@@ -285,8 +304,8 @@ export function runPairSetups(input: SetupsRunInput, onProgress?: (phase: string
       // hit rate measured against a 50 % coin flip: mean = percentage points above 50 %
       callSpread: stat(cs, lag, 1e4), callHit: stat(ch.map((v) => v - 0.5), lag, 100),
       callsPerDate: cs.length ? Math.round(callsTot / cs.length) : 0,
-      early: { topMinusBottom: stat(tmbE, lag, 1e4), callSpread: stat(csE, lag, 1e4) },
-      late: { topMinusBottom: stat(tmbL, lag, 1e4), callSpread: stat(csL, lag, 1e4) },
+      early: { topMinusBottom: stat(tmbE, lag, 1e4), rankIC: stat(ricE, lag), callSpread: stat(csE, lag, 1e4), callHit: stat(chE, lag, 100) },
+      late: { topMinusBottom: stat(tmbL, lag, 1e4), rankIC: stat(ricL, lag), callSpread: stat(csL, lag, 1e4), callHit: stat(chL, lag, 100) },
       firstDate, lastDate,
     };
     onProgress?.("validate", (hi + 1) / horizons.length);
@@ -318,7 +337,7 @@ export function runPairSetups(input: SetupsRunInput, onProgress?: (phase: string
     const stats = nameStats(vm, order, tau, 0.5, score);
     return {
       h,
-      model: m ? { w: Array.from(m.w), mean: Array.from(m.mean), t: Array.from(m.t), nDates: m.nDates } : null,
+      model: m ? { w: Array.from(m.w), mean: Array.from(m.mean), t: Array.from(m.t), nDates: m.nDates, pre: m.pre, post: m.post } : null,
       calls, score, order, stats,
       avgEdgeBp: Array.from(edgeSum, (s, k) => (edgeCnt[k] ? Math.round((s / edgeCnt[k]) * 1e5) / 10 : 0)),
       validation,

@@ -46,7 +46,7 @@ import { navigateToPairs } from "@/lib/navigateToPairs";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { PairChartFreq } from "@/components/pairs/MiniChart";
 import { PairRatiosTab } from "@/components/pairRank/PairRatiosTab";
-import { PairSetupsTab } from "@/components/pairRank/PairSetupsTab";
+import { PairSetupsTab, loadSetupsSettings, normalizeSetupsSettings, type SetupsSettings } from "@/components/pairRank/PairSetupsTab";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
 import { stashWeeklyRanksImport, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
@@ -1307,6 +1307,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
   // ── Ranking table ────────────────────────────────────────────────────────
   const [tab, setTab] = useState<Tab>("rank");
+  // Setups tab settings live here (not in the tab) so they save / restore with the workspace.
+  const [setupsSettings, setSetupsSettings] = useState<SetupsSettings>(loadSetupsSettings);
   const [expanded, setExpanded] = usePersistedExpanded<string | null>("pair-rank", null);
   const sort = useTableSort<any>("", "asc", "desc", "pair-rank");
   const grpCollapse = useCollapsedGroups("reit-viz:pair-rank:collapsed-v1");
@@ -1533,8 +1535,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     callMin,
     callMax,
     universePin: universePin.serialize(),
+    setups: setupsSettings,
   }), [basketScope.basketId, classFilters, legEdits, cfg, showJudgeEditor, compareId, compareWr, valYears, valAll,
-    detailIndicators, tab, sort.sortKey, sort.sortDir, grpCollapse.collapsed, cf.filters, cfCalls.filters, callMin, callMax, universePin.serialize]);
+    detailIndicators, tab, sort.sortKey, sort.sortDir, grpCollapse.collapsed, cf.filters, cfCalls.filters, callMin, callMax, universePin.serialize, setupsSettings]);
   const { setBasketId: setPrBasketId } = basketScope;
   const { setSort: setPrSort } = sort;
   const { toggle: togglePrGroup } = grpCollapse;
@@ -1565,6 +1568,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (typeof s.callMin === "number" && Number.isFinite(s.callMin)) setCallMin(s.callMin);
     if (typeof s.callMax === "number" && Number.isFinite(s.callMax)) setCallMax(s.callMax);
     if ("universePin" in s) universePin.hydrate(s.universePin);
+    if (s.setups && typeof s.setups === "object") setSetupsSettings(normalizeSetupsSettings(s.setups));
   }, [setPrBasketId, setClassFilters, setLegEdits, setCfg, setValYears, setValAll, setDetailIndicators, setPrSort, togglePrGroup, cf.setAll, cfCalls.setAll, universePin.hydrate]);
   useWorkspaceTab("pair-rank", serializePairRank, restorePairRank);
   // Declared after the restore so the alias wins; re-runs per entrance (the instance
@@ -2115,7 +2119,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         {/* Ratios: the former /pair-ratios page on this scope — needs no run */}
         {tab === "ratios" && <PairRatiosTab legs={legsAll} priceOnly={legsAll.filter((l) => !workbookLegs.has(l)).length} />}
         {/* Setups: MA / pullback / percentile / HARSI pair model — its own worker, needs no run */}
-        {tab === "setups" && <PairSetupsTab legs={legsAll} />}
+        {tab === "setups" && <PairSetupsTab legs={legsAll} settings={setupsSettings} onSettings={setSetupsSettings} />}
         {!result && !busy && tab !== "validate" && tab !== "setups" && (
           <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="prk-empty">
             <div className="text-base font-semibold">What makes a pair “good” for you?</div>

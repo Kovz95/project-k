@@ -169,8 +169,17 @@ const pairIdx = (a: number, b: number) => (a < b ? a * T - (a * (a + 1)) / 2 + (
     full.horizons.map((x) => `${x.h}d: ${x.validation.topMinusBottom.dates} dates ${x.validation.firstDate}→${x.validation.lastDate}`).join(" · "));
   for (const x of full.horizons) {
     const v = x.validation;
-    console.log(`     ${x.h}d  top−bottom ${v.topMinusBottom.mean?.toFixed(1)} bp (t ${v.topMinusBottom.t?.toFixed(2)}) · rank IC ${v.rankIC.mean?.toFixed(3)} (t ${v.rankIC.t?.toFixed(2)}) · pair IC ${v.pairIC.mean?.toFixed(3)} (t ${v.pairIC.t?.toFixed(2)}) · calls ${v.callSpread.mean?.toFixed(1)} bp hit +${v.callHit.mean?.toFixed(1)}pp vs 50% (t ${v.callHit.t?.toFixed(2)}) (${v.callsPerDate}/date) · early/late t−b ${v.early.topMinusBottom.mean?.toFixed(0)}/${v.late.topMinusBottom.mean?.toFixed(0)} bp`);
+    console.log(`     ${x.h}d  top−bottom ${v.topMinusBottom.mean?.toFixed(1)} bp (t ${v.topMinusBottom.t?.toFixed(2)}) · rank IC ${v.rankIC.mean?.toFixed(3)} (t ${v.rankIC.t?.toFixed(2)}) · pair IC ${v.pairIC.mean?.toFixed(3)} (t ${v.pairIC.t?.toFixed(2)}) · calls ${v.callSpread.mean?.toFixed(1)} bp hit +${v.callHit.mean?.toFixed(1)}pp vs 50% (t ${v.callHit.t?.toFixed(2)}) (${v.callsPerDate}/date) · t−b before 2021 ${v.early.topMinusBottom.mean?.toFixed(0)} bp (t ${v.early.topMinusBottom.t?.toFixed(2)}) / 2021 on ${v.late.topMinusBottom.mean?.toFixed(0)} bp (t ${v.late.topMinusBottom.t?.toFixed(2)})`);
   }
+  // Parity with scripts/exp-pair-setups.ts E0 (docs/pair-setups-v2-results.md): development
+  // window (before 2021) and holdout (2021 on), computed there by an independent loop.
+  const EXP: Record<number, [number, number]> = { 21: [53, -0], 42: [101, 42], 63: [158, -65] };
+  check("before/after-2021 split = experiment script E0 (dev / holdout, ±1 bp)", full.horizons.every((x) => {
+    const [e, l] = EXP[x.h]; return Math.abs((x.validation.early.topMinusBottom.mean ?? NaN) - e) < 1 && Math.abs((x.validation.late.topMinusBottom.mean ?? NaN) - l) < 1;
+  }), full.horizons.map((x) => `${x.h}d ${x.validation.early.topMinusBottom.mean?.toFixed(1)} / ${x.validation.late.topMinusBottom.mean?.toFixed(1)}`).join(" · "));
+  const m1 = h1.model!;
+  check("per-criterion before/after weights cover the model's dates", m1.pre.nDates + m1.post.nDates === m1.nDates && m1.pre.mean.length === m1.mean.length,
+    `${m1.pre.nDates} + ${m1.post.nDates} = ${m1.nDates} month-ends`);
 
   const D = "2022-06-30";
   const enough = tickers.filter((t) => raw[t].dates.filter((d: string) => d <= D).length > SETUPS_DEFAULTS.pctBurnIn + 60);
